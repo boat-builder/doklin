@@ -4127,6 +4127,36 @@ async fn a_410_stops_the_sync_until_the_domain_answers_again() {
     assert_eq!(manifest_of(&be).files.len(), 2);
 }
 
+/// An app left open, with nothing typed, only polls. A `410` heard there
+/// stops it and says so as one heard by a cycle does: dropped, the app would
+/// look in step while the domain turns everything it sends away.
+#[tokio::test]
+async fn a_410_heard_on_a_poll_stops_the_sync_and_says_so() {
+    const SAID: &str = "This is Doklin 0.1.1, and notes.example.com needs 0.1.2 or newer. Update Doklin to keep working.";
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.write("doc.md", "# doc\n");
+    a.cycle().await;
+    assert_eq!(a.phase(), Phase::Idle);
+
+    be.lock().unwrap().too_old = Some(SAID.into());
+    a.engine.poll_for_test().await;
+    assert_eq!(a.phase(), Phase::AppOutdated);
+    assert_eq!(a.status().error.as_deref(), Some(SAID));
+
+    // Waiting on the update, as after a cycle: what is written stays here.
+    a.write("more.md", "# more\n");
+    let requests = be.lock().unwrap().requests;
+    a.cycle().await;
+    assert_eq!(be.lock().unwrap().requests, requests);
+
+    be.lock().unwrap().too_old = None;
+    a.engine.probe_worker().await;
+    a.cycle().await;
+    assert_eq!(a.phase(), Phase::Idle);
+    assert_eq!(manifest_of(&be).files.len(), 2);
+}
+
 /// "Check again" in the update card: a Probe command re-asks the worker, and
 /// an engine parked on a 426 resumes — with the cycle it had been holding —
 /// the moment a newer version answers.

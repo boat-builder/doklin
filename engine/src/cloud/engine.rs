@@ -3087,8 +3087,12 @@ impl<R: Remote> Engine<R> {
                 match e {
                     RemoteError::Removed => self.heard_removed(),
                     // What the account or the worker says of this device is
-                    // the status, whichever request heard it.
-                    RemoteError::DailyLimit | RemoteError::Slowed(_) => self.heard_failure(&e),
+                    // the status, whichever request heard it. An idle device
+                    // only polls: a `410` dropped here would leave it looking
+                    // in step while the domain turns it away.
+                    RemoteError::DailyLimit | RemoteError::Slowed(_) | RemoteError::TooOld(_) => {
+                        self.heard_failure(&e)
+                    }
                     _ => {}
                 }
                 // A lock nobody can confirm is no lock: an editor kept
