@@ -1098,15 +1098,11 @@ impl<R: Remote> Engine<R> {
                 }
                 Ok(())
             }
-            Err(RemoteError::Removed) => {
-                self.heard_removed();
-                Err(RemoteError::Removed)
-            }
             // Until the domain has answered once, the probe is the only
             // request this engine makes, so its failure is the status — and
-            // so is the account's daily limit, whenever it is heard.
+            // so is what the domain says of this device, whenever it is heard.
             Err(e) => {
-                if self.me.is_none() || matches!(e, RemoteError::DailyLimit | RemoteError::TooOld(_)) {
+                if self.me.is_none() || e.about_this_device() {
                     self.heard_failure(&e);
                 }
                 Err(e)
@@ -1362,7 +1358,9 @@ impl<R: Remote> Engine<R> {
             ),
             RemoteError::DailyLimit => self.enter_limited(),
             // Heard from the domain, which is all it wants this Mac to know:
-            // the retry clock does the slowing down.
+            // the retry clock does the slowing down. It says nothing of why
+            // sync is stopped, when it is: an update, or the day's limit.
+            RemoteError::Slowed(_) if self.waiting_on_update() || self.limited.is_some() => {}
             RemoteError::Slowed(_) => self.set_status(
                 self.settled_phase(),
                 Some(format!("The domain asked this {} to slow down.", self.cfg.device_kind)),
@@ -3084,12 +3082,11 @@ impl<R: Remote> Engine<R> {
         let poll = match self.remote.poll(beat.as_ref()).await {
             Ok(poll) => poll,
             Err(e) => {
-                match e {
-                    RemoteError::Removed => self.heard_removed(),
-                    // What the account or the worker says of this device is
-                    // the status, whichever request heard it.
-                    RemoteError::DailyLimit | RemoteError::Slowed(_) => self.heard_failure(&e),
-                    _ => {}
+                // What the domain says of this device is the status, whichever
+                // request heard it. An idle device sends nothing but polls:
+                // dropped here, it would look in step while turned away.
+                if e.about_this_device() {
+                    self.heard_failure(&e);
                 }
                 // A lock nobody can confirm is no lock: an editor kept
                 // view-only by a lease this Mac can no longer hear about
