@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "doklin"
-version = "0.1.153"
+version = "0.1.154"
 dependencies = [
  "base64 0.23.1",
  "doklin-engine",
