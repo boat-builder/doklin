@@ -32,6 +32,8 @@ mod external_open;
 mod links;
 // A note's tags, read for the search (src/tags.ts has the rules).
 mod tags;
+// Files copied in Finder, or dragged in from it, brought into a workspace.
+mod bring_in;
 #[cfg(target_os = "macos")]
 mod cli_install;
 
@@ -551,7 +553,7 @@ pub(crate) fn is_app_sidecar(path: &Path) -> bool {
     }
 }
 
-fn is_html(path: &Path) -> bool {
+pub(crate) fn is_html(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         Some(ext) => ext.eq_ignore_ascii_case("html"),
         None => false,
@@ -1018,21 +1020,48 @@ fn copy_path(app: AppHandle, from: String, to: String) -> Result<(), String> {
 
 /// The app-wide file clipboard behind the sidebar's Cut/Copy/Paste. It lives
 /// in the Rust process so every workspace window shares it — copy in one
-/// window, paste in another. Deliberately not the system pasteboard: Finder
-/// never sees it, and text copy/paste is untouched.
+/// window, paste in another. The sidebar's Cut and Copy never reach the
+/// system pasteboard: Finder can't paste them, and text copy/paste is
+/// untouched. Paste reads the pasteboard too, for files another app copied
+/// (`bring_in::pasteboard`): whichever was copied last is pasted.
 #[derive(Default)]
-struct FileClipboard(Mutex<Option<ClipboardPayload>>);
+struct FileClipboard(Mutex<ClipboardState>);
 
-#[derive(Clone, Serialize, Deserialize)]
-struct ClipboardItem {
-    path: String,
-    kind: String, // "file" | "dir"
+#[derive(Default)]
+struct ClipboardState {
+    payload: Option<ClipboardPayload>,
+    /// The pasteboard's change count at the sidebar's last Cut or Copy. Files
+    /// on the pasteboard are newer only once it has moved on; with no Cut or
+    /// Copy yet, any are.
+    stamp: Option<isize>,
+}
+
+impl ClipboardState {
+    /// What Paste pastes, given the pasteboard's change count and a reading
+    /// of the files on it.
+    fn to_paste(&self, count: isize, files: impl FnOnce() -> Vec<ClipboardItem>) -> Option<ClipboardPayload> {
+        if self.stamp != Some(count) {
+            let items = files();
+            if !items.is_empty() {
+                return Some(ClipboardPayload { items, cut: false, elsewhere: true });
+            }
+        }
+        self.payload.clone()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ClipboardItem {
+    pub(crate) path: String,
+    pub(crate) kind: String, // "file" | "dir"
+}
+
+#[derive(Clone, Serialize)]
 struct ClipboardPayload {
     items: Vec<ClipboardItem>,
     cut: bool,
+    /// Copied by another app (Finder), not by the sidebar: never a cut.
+    elsewhere: bool,
 }
 
 /// Stores entries on the file clipboard (the sidebar's Cut/Copy) and notifies
@@ -1045,24 +1074,30 @@ fn clipboard_set_files(
     cut: bool,
     state: State<'_, FileClipboard>,
 ) {
-    let payload = ClipboardPayload { items, cut };
+    let payload = ClipboardPayload { items, cut, elsewhere: false };
     if let Ok(mut guard) = state.0.lock() {
-        *guard = Some(payload.clone());
+        guard.payload = Some(payload.clone());
+        guard.stamp = Some(bring_in::pasteboard().0);
     }
     let _ = app.emit("file-clipboard-changed", Some(payload));
 }
 
+/// What Paste would paste: files another app copied since the sidebar's last
+/// Cut or Copy, else what that Cut or Copy parked.
 #[tauri::command]
 fn clipboard_get_files(state: State<'_, FileClipboard>) -> Option<ClipboardPayload> {
-    state.0.lock().ok().and_then(|guard| guard.clone())
+    let guard = state.0.lock().ok()?;
+    let (count, paths) = bring_in::pasteboard();
+    guard.to_paste(count, || bring_in::entries_at(paths))
 }
 
 /// Clears the file clipboard — a cut is consumed by its paste. Notifies all
-/// windows so cut-dimmed rows light back up.
+/// windows so cut-dimmed rows light back up. The stamp stays: files copied
+/// elsewhere before that Cut are still older than it.
 #[tauri::command]
 fn clipboard_clear_files(app: AppHandle, state: State<'_, FileClipboard>) {
     if let Ok(mut guard) = state.0.lock() {
-        *guard = None;
+        guard.payload = None;
     }
     let _ = app.emit("file-clipboard-changed", None::<ClipboardPayload>);
 }
@@ -1782,6 +1817,8 @@ pub fn run() {
             clipboard_set_files,
             clipboard_get_files,
             clipboard_clear_files,
+            bring_in::file_entries,
+            bring_in::bring_folder,
             path_exists,
             search_workspace,
             take_pending_folder,
@@ -1997,6 +2034,42 @@ pub fn run() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    fn item(path: &str) -> ClipboardItem {
+        ClipboardItem { path: path.to_string(), kind: "file".to_string() }
+    }
+
+    fn pasted(state: &ClipboardState, count: isize, files: &[&str]) -> Option<(Vec<String>, bool)> {
+        state
+            .to_paste(count, || files.iter().map(|f| item(f)).collect())
+            .map(|p| (p.items.into_iter().map(|i| i.path).collect(), p.elsewhere))
+    }
+
+    /// Whichever was copied last is pasted: files on the pasteboard once its
+    /// count has moved past the sidebar's last Cut/Copy, else that Cut/Copy.
+    /// Text copied since moves the count but holds no files.
+    #[test]
+    fn the_last_copy_is_pasted() {
+        let fresh = ClipboardState::default();
+        assert_eq!(pasted(&fresh, 3, &["/f/a.md"]), Some((vec!["/f/a.md".into()], true)), "Finder before any Cut/Copy");
+        assert_eq!(pasted(&fresh, 3, &[]), None);
+
+        let copied = ClipboardState {
+            payload: Some(ClipboardPayload { items: vec![item("/w/b.md")], cut: false, elsewhere: false }),
+            stamp: Some(5),
+        };
+        assert_eq!(pasted(&copied, 5, &["/f/a.md"]), Some((vec!["/w/b.md".into()], false)), "Finder's are older");
+        assert_eq!(pasted(&copied, 6, &[]), Some((vec!["/w/b.md".into()], false)), "text copied since");
+        assert_eq!(pasted(&copied, 7, &["/f/a.md"]), Some((vec!["/f/a.md".into()], true)), "Finder copied since");
+
+        let consumed = ClipboardState { payload: None, stamp: Some(5) };
+        assert_eq!(pasted(&consumed, 5, &["/f/a.md"]), None, "a pasted cut leaves nothing older behind");
+    }
 }
 
 #[cfg(test)]

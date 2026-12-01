@@ -228,6 +228,19 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   clicked) holds no document: nothing reads, watches or autosaves it
   (`isUnsupportedTab`), and it can't be split. A rename that changes which it
   is reloads the tab.
+- The sidebar's Cut/Copy park entries in the Rust process (`FileClipboard`),
+  never on the system pasteboard. Paste takes whichever was copied last:
+  files on the pasteboard win once its change count has moved past the one
+  stamped at the sidebar's last Cut/Copy (`clipboard_get_files`, `elsewhere`).
+- Files from another app, pasted or dropped on the tree (`bringIn`), come in
+  as copies of documents only: a document with its parts, a folder through
+  `bring_folder`, which makes a folder only where a document lands. What was
+  left out is named in one notice. Nothing lands straight under a connected
+  `Restricted`.
+- Traps: Finder copies file *reference* URLs (`file:///.file/id=…`), read
+  through `filePathURL`. wry hands a Mac's drag point over as points, under
+  the name `PhysicalPosition`: the page's own pixels, never divided by the
+  scale. A test writes a private pasteboard, never the general one.
 
 ## The title
 

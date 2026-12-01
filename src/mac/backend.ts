@@ -10,6 +10,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -17,6 +18,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import {
   SaveConflict,
   type Backend,
+  type BroughtIn,
   type Cloud,
   type CloudAccess,
   type CloudSpaces,
@@ -508,6 +510,21 @@ const localFiles: LocalFiles = {
       filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
     }),
   reveal: (path) => invoke<void>("reveal_in_finder", { path }),
+  bringFolder: (from, to) => invoke<BroughtIn>("bring_folder", { from, to }),
+  onFileDrag(cb) {
+    // wry hands a Mac's drag point over in the window's points, under the
+    // name of physical pixels: they are the page's own pixels as they come.
+    const un = getCurrentWebview().onDragDropEvent(({ payload: drag }) => {
+      if (drag.type === "leave") return cb({ type: "leave" });
+      const { x, y } = drag.position;
+      if (drag.type !== "drop") return cb({ type: "over", x, y });
+      // A drop that can't be read still ends the drag, bringing nothing.
+      void invoke<FileClipboardPayload["items"]>("file_entries", { paths: drag.paths })
+        .catch(() => [])
+        .then((items) => cb({ type: "drop", x, y, items: listOf(items) }));
+    });
+    return () => void un.then((f) => f()).catch(() => {});
+  },
 };
 
 /* ---------- PDF export (src-tauri/src/pdf_export.rs) ---------- */

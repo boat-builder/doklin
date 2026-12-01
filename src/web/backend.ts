@@ -137,7 +137,7 @@ function fileClipboard(): FileClipboard {
   };
   return {
     get: async () => clip,
-    set: async (items, cut) => set({ items, cut }),
+    set: async (items, cut) => set({ items, cut, elsewhere: false }),
     clear: async () => set(null),
     onChange(cb) {
       heard.add(cb);
