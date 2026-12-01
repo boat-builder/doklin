@@ -4127,6 +4127,68 @@ async fn a_410_stops_the_sync_until_the_domain_answers_again() {
     assert_eq!(manifest_of(&be).files.len(), 2);
 }
 
+/// What the domain says of this device, not of the request that heard it, is
+/// the status on a poll and on a probe as on a pass
+/// (`RemoteError::about_this_device`): the poll is all an idle device sends,
+/// and the probe all one waiting on an update does.
+#[tokio::test]
+async fn what_the_domain_says_of_this_device_is_the_status_on_any_request() {
+    const SAID: &str = "This is Doklin 0.1.1, and notes.example.com needs 0.1.2 or newer. Update Doklin to keep working.";
+    type Set = fn(&SharedWorker);
+    let cases: [(&str, Set); 5] = [
+        ("too old", |be| be.lock().unwrap().too_old = Some(SAID.into())),
+        ("an unknown sign-in", |be| {
+            let mut b = be.lock().unwrap();
+            b.tokens.clear();
+            b.superadmin_token = None;
+        }),
+        ("access removed", |be| be.lock().unwrap().says_removed_to_all = true),
+        ("the day's limit", |be| be.lock().unwrap().daily_limit = true),
+        ("slow down", |be| be.lock().unwrap().slowed = 1),
+    ];
+    for (what, set) in cases {
+        for poll in [true, false] {
+            let via = if poll { "poll" } else { "probe" };
+            let be = fake_worker();
+            let mut a = device("Alice", &be);
+            a.write("doc.md", "# doc\n");
+            a.cycle().await;
+            assert_eq!(a.phase(), Phase::Idle, "{what} on a {via}: in step first");
+            set(&be);
+            if poll {
+                a.engine.poll_for_test().await;
+            } else {
+                a.engine.probe_worker().await;
+            }
+            let (phase, error) = (a.phase(), a.status().error.unwrap_or_default());
+            let heard = match what {
+                "too old" => phase == Phase::AppOutdated && error == SAID,
+                "an unknown sign-in" => phase == Phase::Revoked,
+                "access removed" => a.engine.was_removed(),
+                "the day's limit" => phase == Phase::Limited,
+                _ => phase == Phase::Idle && error.contains("slow down"),
+            };
+            assert!(heard, "{what} on a {via}: {phase:?}, {error:?}");
+        }
+    }
+
+    // A slow-down says nothing of why sync is stopped: waiting on an update,
+    // the cover stays up.
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.cycle().await;
+    be.lock().unwrap().too_old = Some(SAID.into());
+    a.engine.poll_for_test().await;
+    {
+        let mut b = be.lock().unwrap();
+        b.too_old = None;
+        b.slowed = 1;
+    }
+    a.engine.probe_worker().await;
+    assert_eq!(a.phase(), Phase::AppOutdated);
+    assert_eq!(a.status().error.as_deref(), Some(SAID));
+}
+
 /// An app left open, with nothing typed, only polls. A `410` heard there
 /// stops it and says so as one heard by a cycle does: dropped, the app would
 /// look in step while the domain turns everything it sends away.

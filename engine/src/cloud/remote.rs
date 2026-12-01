@@ -321,7 +321,8 @@ pub enum RemoteError {
     /// Transport-level failure — the domain is unreachable, not wrong.
     Offline(String),
     /// Token rejected: the domain does not know it — a rotated secret, a
-    /// wiped domain, a database that could not answer.
+    /// wiped domain. Never a database that could not answer: the worker says
+    /// that with a `503` (cloud-worker/src/api.ts).
     Unauthorized,
     /// An owner took this credential away: the person was removed, or this
     /// Mac signed out (`401 {removed: true}`). The one refusal that has this
@@ -356,6 +357,27 @@ pub enum RemoteError {
     /// 1027): nothing on this domain answers until 00:00 UTC.
     DailyLimit,
     Other(String),
+}
+
+impl RemoteError {
+    /// An answer about this device or its account, not about the request
+    /// that heard it: this app is too old, its sign-in is unknown or was
+    /// taken away, the account's day is used up, the domain asks it to slow
+    /// down. Whichever request hears one, it is the status
+    /// (`Engine::heard_failure`): an idle device sends nothing but polls. The
+    /// browser reads a `410` the same way on every request
+    /// (`src/web/http.ts`), and so does `doklin` (`cli/src/http.rs`). Not
+    /// `Offline`: a dropped connection is not the domain's word.
+    pub fn about_this_device(&self) -> bool {
+        matches!(
+            self,
+            RemoteError::TooOld(_)
+                | RemoteError::Unauthorized
+                | RemoteError::Removed
+                | RemoteError::DailyLimit
+                | RemoteError::Slowed(_)
+        )
+    }
 }
 
 impl std::fmt::Display for RemoteError {
