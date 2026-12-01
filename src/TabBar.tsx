@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useDismiss } from "./dismiss";
-import ContextMenu from "./ContextMenu";
+import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { backend } from "./backend";
 import { keys } from "./keys";
 import { dragWindowFromGap } from "./windowDrag";
-import { isUnsaved, isUnsupportedTab, tabLabel, type Tab } from "./tabs";
+import { isUnsaved, tabLabel, type DocTab, type Tab } from "./tabs";
 
 // What hovering a tab says: where a file is, or that a note isn't one yet.
 const tabHint = (t: Tab) =>
@@ -20,6 +20,10 @@ type Props = {
   dirty: boolean;
   onSwitch: (id: string) => void;
   onClose: (id: string) => void;
+  // Close Others, Close to the Right and Close All, from a tab's right-click
+  // menu: close `ids`. `keep` is the tab the menu was raised on (null for
+  // Close All), which comes to the front if the active tab is closing.
+  onCloseTabs: (ids: string[], keep: string | null) => void;
   /** A new untitled note; absent where the platform keeps none. */
   onNewNote?: () => void;
   onReorder: (tabs: Tab[]) => void;
@@ -42,9 +46,9 @@ type Props = {
   // `steps` says which way it can go.
   onStep: (by: -1 | 1) => void;
   steps: { back: boolean; forward: boolean };
-  // Version history for this tab's file — the tab's right-click menu is one
-  // of the ways in. An untitled note has no history, so it has no item.
-  onHistory?: (path: string) => void;
+  // What a file's tab offers in its right-click menu after the Close items,
+  // in groups a line apart. An untitled note's offers only those.
+  fileItems: (tab: DocTab) => ContextMenuItem[][];
   // The absolute paths with a page of their own on the workspace's domain:
   // those tabs carry the live glyph.
   live: ReadonlySet<string>;
@@ -60,6 +64,7 @@ export default function TabBar({
   dirty,
   onSwitch,
   onClose,
+  onCloseTabs,
   onNewNote,
   onReorder,
   onDragOut,
@@ -69,11 +74,11 @@ export default function TabBar({
   trailing,
   onStep,
   steps,
-  onHistory,
+  fileItems,
   live,
 }: Props) {
   const activeRef = useRef<HTMLButtonElement>(null);
-  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
 
   // Keep the active tab in view when switching (e.g. via ⌘N or the sidebar).
@@ -201,6 +206,32 @@ export default function TabBar({
 
   useDismiss(() => setMenuOpen(false), menuWrapRef, menuOpen);
 
+  // A tab's right-click menu, with VS Code's tab menu as its model: closing
+  // it and its neighbours, then what its file offers. The tab is looked up
+  // again each render, so one that closes takes its menu with it.
+  const menuTab = tabMenu ? (tabs.find((t) => t.id === tabMenu.id) ?? null) : null;
+  const menuGroups = (t: Tab): ContextMenuItem[][] => {
+    const at = tabs.indexOf(t);
+    const ids = (list: Tab[]) => list.map((o) => o.id);
+    return [
+      [
+        { label: "Close", onClick: () => onClose(t.id) },
+        {
+          label: "Close other tabs",
+          disabled: tabs.length < 2,
+          onClick: () => onCloseTabs(ids(tabs.filter((o) => o !== t)), t.id),
+        },
+        {
+          label: "Close tabs to the right",
+          disabled: at === tabs.length - 1,
+          onClick: () => onCloseTabs(ids(tabs.slice(at + 1)), t.id),
+        },
+        { label: "Close all tabs", onClick: () => onCloseTabs(ids(tabs), null) },
+      ],
+      ...(t.kind === "file" ? fileItems(t) : []),
+    ];
+  };
+
   return (
     // The bar is the window's title row: its empty stretches move the window.
     <div className={`tab-bar ${leading ? "has-lead" : ""}`} onMouseDown={dragWindowFromGap}>
@@ -241,6 +272,10 @@ export default function TabBar({
               className={`tab ${active ? "is-active" : ""} ${
                 t.id === draggingId ? "is-dragging" : ""
               } ${t.missing ? "is-missing" : ""}`}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setTabMenu({ x: e.clientX, y: e.clientY, id: t.id });
+              }}
             >
               <button
                 ref={active ? activeRef : undefined}
@@ -264,11 +299,6 @@ export default function TabBar({
                     e.preventDefault();
                     onClose(t.id); // middle-click closes
                   }
-                }}
-                onContextMenu={(e) => {
-                  if (!onHistory || t.kind !== "file" || isUnsupportedTab(t)) return;
-                  e.preventDefault();
-                  setTabMenu({ x: e.clientX, y: e.clientY, path: t.path });
                 }}
               >
                 <span className="tab-icon">
@@ -312,11 +342,11 @@ export default function TabBar({
           </button>
         )}
       </div>
-      {tabMenu && onHistory && (
+      {tabMenu && menuTab && (
         <ContextMenu
           x={tabMenu.x}
           y={tabMenu.y}
-          items={[{ label: "Version history…", onClick: () => onHistory(tabMenu.path) }]}
+          groups={menuGroups(menuTab)}
           onClose={() => setTabMenu(null)}
         />
       )}

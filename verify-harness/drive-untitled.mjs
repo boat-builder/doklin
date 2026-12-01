@@ -426,6 +426,54 @@ await poll(async () => (await ask().count()) === 1);
 await ask().locator("button", { hasText: "Don’t Save" }).click();
 await poll(async () => same(await labels(), ["notes"]));
 
+/* 13b — a tab's menu closes its neighbours: an unsaved note among them is
+         asked about like any close, and its Cancel stops the rest. */
+const tabMenu = async (label) => {
+  await tab(label).click({ button: "right" });
+  await poll(async () => (await page.locator(".tree-context-menu").count()) === 1);
+};
+const menuItem = (label) => page.locator(".tree-context-menu .sidebar-menu-item", { hasText: exactly(label) });
+await page.locator('[data-tree-path="/docs/other.md"]').click();
+await poll(async () => same(await labels(), ["notes", "other"]));
+await newNote();
+await typeTitle("Kept note");
+await poll(async () => same(await unsavedLabels(), ["Kept note"]));
+await tabMenu("Kept note");
+const lastTabRightDisabled = await menuItem("Close tabs to the right").isDisabled();
+const noteMenuItems = await page.locator(".tree-context-menu .sidebar-menu-item").allTextContents();
+await page.keyboard.press("Escape");
+await tabMenu("notes");
+await menuItem("Close tabs to the right").click();
+await poll(async () => (await ask().count()) === 1);
+const otherClosedFirst = same(await labels(), ["notes", "Kept note"]);
+await ask().locator("button", { hasText: "Cancel" }).click();
+await poll(async () => (await ask().count()) === 0);
+await settle();
+step(
+  "Close tabs to the right closes them; an unsaved note among them asks, and Cancel keeps it",
+  lastTabRightDisabled &&
+    noteMenuItems.every((l) => l.startsWith("Close")) &&
+    otherClosedFirst &&
+    same(await labels(), ["notes", "Kept note"]) &&
+    same(await unsavedLabels(), ["Kept note"]),
+  (await labels()).join(" | "),
+);
+await tabMenu("Kept note");
+await menuItem("Close other tabs").click();
+await poll(async () => same(await labels(), ["Kept note"]));
+await tabMenu("Kept note");
+const onlyTabOthersDisabled = await menuItem("Close other tabs").isDisabled();
+await menuItem("Close all tabs").click();
+await poll(async () => (await ask().count()) === 1);
+await ask().locator("button", { hasText: "Don’t Save" }).click();
+await poll(async () => (await labels()).length === 0);
+step(
+  "Close other tabs keeps the one asked on; Close all tabs asks about the note, and Don't Save empties the bar",
+  onlyTabOthersDisabled && (await buffers()).length === 0,
+);
+await page.locator('[data-tree-path="/docs/notes.md"]').click();
+await poll(async () => same(await labels(), ["notes"]));
+
 /* 14 — a note no window has open is recovered at launch, an empty buffer is
         swept, and a note ANOTHER window holds is left to that window. */
 await page.evaluate(() => {

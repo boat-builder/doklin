@@ -1696,7 +1696,7 @@ export default function Sidebar({
         <ContextMenu
           x={ctxMenu.x}
           y={ctxMenu.y}
-          items={ctxItems}
+          groups={[ctxItems]}
           onClose={() => setCtxMenu(null)}
         />
       )}

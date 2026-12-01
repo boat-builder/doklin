@@ -3,7 +3,7 @@
 // sidebar tree and a tab raise the same one, so "Version history…" reads
 // identically wherever it is reached from.
 
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 import { useDismiss } from "./dismiss";
 
 export type ContextMenuItem = {
@@ -14,41 +14,52 @@ export type ContextMenuItem = {
   onClick: () => void;
 };
 
+const ITEM_PX = 30;
+const SEPARATOR_PX = 9;
+
 export default function ContextMenu({
   x,
   y,
-  items,
+  groups,
   onClose,
 }: {
   x: number;
   y: number;
-  items: ContextMenuItem[];
+  // The items, in groups a line apart. An empty group draws nothing, so a
+  // caller can leave out what a target doesn't offer.
+  groups: ContextMenuItem[][];
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   useDismiss(onClose, menuRef);
 
+  const shown = groups.filter((g) => g.length > 0);
   // Keep the menu on-screen when invoked near the bottom/right edges.
-  const estHeight = items.length * 30 + 12;
+  const estHeight = shown.flat().length * ITEM_PX + (shown.length - 1) * SEPARATOR_PX + 12;
   const left = Math.min(x, window.innerWidth - 190);
   const top = Math.min(y, window.innerHeight - estHeight - 8);
 
   return (
     <div ref={menuRef} className="tree-context-menu" role="menu" style={{ left, top }}>
-      {items.map((item) => (
-        <button
-          key={item.label}
-          role="menuitem"
-          className={`sidebar-menu-item ${item.danger ? "is-danger" : ""}`}
-          disabled={item.disabled}
-          onClick={() => {
-            onClose();
-            item.onClick();
-          }}
-        >
-          {item.label}
-        </button>
+      {shown.map((group, i) => (
+        <Fragment key={i}>
+          {i > 0 && <div className="sidebar-menu-sep" role="separator" />}
+          {group.map((item) => (
+            <button
+              key={item.label}
+              role="menuitem"
+              className={`sidebar-menu-item ${item.danger ? "is-danger" : ""}`}
+              disabled={item.disabled}
+              onClick={() => {
+                onClose();
+                item.onClick();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </Fragment>
       ))}
     </div>
   );

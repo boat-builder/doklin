@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addsQuestion,
+  agentPath,
   cloudForWorkspace,
   cloudNeedsAttention,
   leaseFor,
@@ -59,6 +60,7 @@ import Sidebar, {
   type SidebarSelection,
 } from "./Sidebar";
 import TabBar from "./TabBar";
+import type { ContextMenuItem } from "./ContextMenu";
 import {
   docName,
   isUnsaved,
@@ -3921,6 +3923,20 @@ export default function App() {
     ],
   );
 
+  // Close several tabs (a tab's menu: Close other tabs, to the right, all).
+  // The active tab closes last, or `keep` comes to the front first, so no
+  // tab that is about to close is loaded on the way. A note's Cancel stops
+  // the rest, as it stops a window closing.
+  const closeTabs = useCallback(
+    async (ids: string[], keep: string | null) => {
+      if (keep && activeIdRef.current && ids.includes(activeIdRef.current)) await switchTab(keep);
+      const active = activeIdRef.current;
+      const order = [...ids.filter((id) => id !== active), ...ids.filter((id) => id === active)];
+      for (const id of order) if (!(await closeTab(id))) return;
+    },
+    [switchTab, closeTab],
+  );
+
   // Delete a file or folder (⌘⌫ / the sidebar's context menu). Where a
   // delete can be taken back the backend hands over how (on a Mac: straight
   // back out of the Trash, leaving no stale copy), and undoDelete keeps it.
@@ -5430,6 +5446,29 @@ export default function App() {
   const onPickFolder = backend.localFiles ? openFolderPicker : undefined;
   const ownWindows = backend.localFiles != null && backend.windows != null;
   const onHistory = versionStore ? (path: string) => void openHistory(path) : undefined;
+  // A file tab's menu after its Close items: what the file's row in the
+  // sidebar offers that fits a tab, offered as the sidebar offers it — a
+  // link and a path for a document in a section of the connected
+  // workspace, Finder for anything on this Mac, history for a document.
+  // A tab whose file is missing has nowhere to point at.
+  const tabFileItems = (tab: DocTab): ContextMenuItem[][] => {
+    const doc = !isUnsupportedTab(tab);
+    const rel = workspaceRoot ? relPathIn(workspaceRoot, tab.path) : null;
+    const forAgent =
+      doc && !tab.missing && cloudForRoot && rel !== null ? agentPath(cloudForRoot, rel, false) : null;
+    const copy: ContextMenuItem[] = forAgent
+      ? [
+          { label: "Copy link", onClick: () => void copyPageLink(tab.path) },
+          { label: "Copy path", onClick: () => copyAgentPath(forAgent) },
+        ]
+      : [];
+    const more: ContextMenuItem[] = [];
+    if (backend.localFiles && !tab.missing) {
+      more.push({ label: "Reveal in Finder", onClick: () => void revealInFinder(tab.path) });
+    }
+    if (doc && onHistory) more.push({ label: "Version history…", onClick: () => onHistory(tab.path) });
+    return [copy, more];
+  };
   const activeFilePath = activeTab?.kind === "file" ? activeTab.path : null;
   // The tree shows where the open document is: each time another becomes
   // the active tab (from search, a link, another tab, an open from outside)
@@ -6356,12 +6395,13 @@ export default function App() {
         dirty={dirty}
         onSwitch={(id) => void switchTab(id)}
         onClose={(id) => void closeTab(id)}
+        onCloseTabs={(ids, keep) => void closeTabs(ids, keep)}
         onNewNote={onNewNote}
         onReorder={reorderTabs}
         onDragOut={handleTabDragOut}
         onDragOutEnd={handleTabDragEnd}
         onDragOutCancel={handleTabDragCancel}
-        onHistory={onHistory}
+        fileItems={tabFileItems}
         live={livePaths}
         onStep={goStep}
         steps={{
