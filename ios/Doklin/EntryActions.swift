@@ -185,6 +185,11 @@ struct EntryMenu: View {
                 Label("New folder here", systemImage: "folder.badge.plus")
             }
         }
+        switch entry {
+        case .document: CopyItems(workspace: workspace, path: entry.path)
+        case .folder: CopyItems(workspace: workspace, path: entry.path, isFolder: true)
+        case .file: EmptyView()
+        }
         if mayChange, model.renamable(entry) {
             Button {
                 acting.rename(entry)

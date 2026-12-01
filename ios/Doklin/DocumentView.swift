@@ -494,20 +494,6 @@ struct DocumentView: View {
         return "\(state.label) · /\(page.slug)"
     }
 
-    /// *Copy link*: a link that opens this document in Doklin, for anybody
-    /// who can see it — and who that is, said as it is copied.
-    private func copyLink() {
-        Task {
-            do {
-                let link = try await workspace.link(to: model.path)
-                UIPasteboard.general.string = link.url
-                toaster.show("Link copied. \(link.who)")
-            } catch {
-                model.problem = (error as? DoklinError)?.message ?? error.localizedDescription
-            }
-        }
-    }
-
     /// Follow a link written in the note, the way the Mac app does: another
     /// document opens, a heading scrolls into view, the web opens in the system.
     private func follow(_ href: String) {
@@ -662,13 +648,8 @@ struct DocumentView: View {
                 Label("Share the text", systemImage: "square.and.arrow.up")
             }
         }
-        if workspace.status != nil, model.isNote || model.kind == .html, workspace.audience(of: model.path) != .nowhere {
-            Button {
-                copyLink()
-            } label: {
-                Label("Copy link", systemImage: "link")
-            }
-            .accessibilityIdentifier("copy-link")
+        if model.isNote || model.kind == .html {
+            CopyItems(workspace: workspace, path: model.path)
         }
         Button {
             shell.showInBrowse(model.path)

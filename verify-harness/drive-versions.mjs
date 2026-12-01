@@ -250,25 +250,46 @@ await page.keyboard.press("Meta+Alt+KeyH");
 await poll(async () => (await tid("history-rail").count()) === 0);
 step("⌘⌥H toggles the rail for the open document", true);
 
-/* 15 — the tab's own menu is the second way in. */
+/* 15 — the tab's own menu is the second way in: after its Close items, a
+       document's tab offers Finder and its history — and, in a folder that
+       is not connected, no link and no path. */
 await page.locator(".tab.is-active").click({ button: "right" });
 await poll(async () => (await page.locator(".tree-context-menu").count()) === 1);
+const fileTabMenu = await page.locator(".tree-context-menu .sidebar-menu-item").allTextContents();
 await page.locator(".tree-context-menu .sidebar-menu-item", { hasText: "Version history" }).click();
 await poll(async () => (await tid("history-rail").count()) === 1);
-step("the tab's right-click menu opens the rail", (await tid("history-rail").count()) === 1);
+step(
+  "the tab's right-click menu: Close items, Finder, history (no link or path unconnected) — and it opens the rail",
+  JSON.stringify(fileTabMenu) ===
+    JSON.stringify([
+      "Close",
+      "Close other tabs",
+      "Close tabs to the right",
+      "Close all tabs",
+      "Reveal in Finder",
+      "Version history…",
+    ]) && (await tid("history-rail").count()) === 1,
+  fileTabMenu.join(" · "),
+);
 await page.locator(".history-rail-close").click();
 await poll(async () => (await tid("history-rail").count()) === 0);
 
 /* 16 — an untitled note has no history: it is unsaved until it is a file,
-       and gone when its tab closes. Its tab has no menu and ⌘⌥H does nothing. */
+       and gone when its tab closes. Its tab's menu has only the Close items
+       and ⌘⌥H does nothing. */
 await page.keyboard.press("Meta+KeyN");
 await poll(async () => (await page.locator(".tab.is-active .tab-label").innerText()) === "Untitled");
 await page.locator(".tab.is-active").click({ button: "right" });
+await poll(async () => (await page.locator(".tree-context-menu").count()) === 1);
+const noteTabMenu = await page.locator(".tree-context-menu .sidebar-menu-item").allTextContents();
+await page.keyboard.press("Escape");
+await poll(async () => (await page.locator(".tree-context-menu").count()) === 0);
 await page.keyboard.press("Meta+Alt+KeyH");
 await page.waitForTimeout(200);
 step(
   "an untitled note has no version history, from its tab or from ⌘⌥H",
-  (await page.locator(".tree-context-menu").count()) === 0 && (await tid("history-rail").count()) === 0,
+  noteTabMenu.every((l) => l.startsWith("Close")) && (await tid("history-rail").count()) === 0,
+  noteTabMenu.join(" · "),
 );
 await page.keyboard.press("Meta+KeyW"); // nothing typed: it closes without a question
 await poll(async () => (await page.locator(".tab-label", { hasText: "Untitled" }).count()) === 0);

@@ -475,6 +475,37 @@ step(
   `${note.length} characters in the note`,
 );
 
+/* 3d — a tab's right-click menu copies the same link and path as its row;
+        a tab on a note in no section offers neither. */
+await row("/docs/Library/notes.md").click();
+await poll(async () => (await page.locator(".tab.is-active .tab-label").innerText()) === "notes");
+const tabCopied = async (label) => {
+  await menuOn(page.locator(".tab.is-active"));
+  await pick(label);
+  await poll(async () => (await page.locator(".toast").count()) === 1);
+  const toast = (await page.locator(".toast").textContent()).trim();
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  await page.locator(".toast-close").click();
+  await poll(async () => (await page.locator(".toast").count()) === 0);
+  return { toast, clip };
+};
+const tabLink = await tabCopied("Copy link");
+const tabPath = await tabCopied("Copy path");
+await row("/docs/Restricted/stray.md").click();
+await poll(async () => (await page.locator(".tab.is-active .tab-label").innerText()) === "stray");
+const strayTabMenu = await menuOn(page.locator(".tab.is-active"));
+await closeMenu();
+step(
+  "a tab's menu: Copy link and Copy path as its row copies them; none on a note in no section",
+  tabLink.clip === sharedLink.clip &&
+    tabLink.toast.includes("Link copied. Everyone in Notes can open it.") &&
+    tabPath.clip === "Library/notes" &&
+    strayTabMenu.includes("Close") &&
+    !strayTabMenu.includes("Copy link") &&
+    !strayTabMenu.includes("Copy path"),
+  `${tabPath.clip} // ${strayTabMenu.join(" · ")}`,
+);
+
 /* 4 — New restricted folder…: a name, and who is in it. */
 await tid("section-restricted").hover();
 await tid("new-restricted").click();

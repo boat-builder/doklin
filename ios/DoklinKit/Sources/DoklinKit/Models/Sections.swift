@@ -33,6 +33,11 @@ extension Workspace {
 
     /// Whether this person may make a restricted folder in this workspace.
     public var mayRestrict: Bool { status != nil && may("work") }
+
+    /// *Copy path* on what is at `path`: see `Sections.agentPath`.
+    public func agentPath(of path: String, isFolder: Bool) -> String? {
+        Sections.agentPath(path, isFolder: isFolder, in: status)
+    }
 }
 
 public enum Sections {
@@ -80,6 +85,31 @@ public enum Sections {
         default:
             return nil
         }
+    }
+
+    /// What *Copy path* puts on the clipboard: `path` (workspace-relative) as
+    /// an agent's `doklin` names it, for a person to hand an agent. Its
+    /// section comes first, spelled the CLI's way; a folder ends in `/`; a
+    /// document loses its extension, as its markdown and html are one
+    /// document: `Library/GTM/launch-plan`, `Restricted/Finance/Q3/`. Nil for
+    /// a path in no section, which no agent can reach. `agentPath`
+    /// (src/cloud.ts) — change both.
+    public static func agentPath(_ path: String, isFolder: Bool, in status: CloudStatus?) -> String? {
+        guard status != nil else { return nil }
+        switch Audience.of(path, in: status) {
+        case .nowhere, .folders: return nil
+        case .everyone, .onlyYou, .folder: break
+        }
+        var parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let sections = [TreeModel.libraryFolder, TreeModel.privateFolder, TreeModel.restrictedFolder]
+        if let section = sections.first(where: { $0.lowercased() == parts[0].lowercased() }) {
+            parts[0] = section
+        }
+        let spelled = parts.joined(separator: "/")
+        if isFolder { return spelled + "/" }
+        return spelled
+            .replacingOccurrences(of: #"\.(md|markdown|mdown|mkd)$"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"\.html$"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
 }
 

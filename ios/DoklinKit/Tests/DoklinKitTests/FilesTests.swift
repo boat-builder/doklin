@@ -258,6 +258,30 @@ final class AudienceTests: XCTestCase {
         XCTAssertEqual(Audience.of("anything", in: nil), .everyone)
     }
 
+    /// The Mac's `agentPath` (src/cloud.ts), held to what drive-sections
+    /// checks it copies.
+    func testCopyPathIsThePathAnAgentsDoklinTakes() throws {
+        let spaces = """
+        [{"id":"s-p","kind":"private","name":"Private","path":"Private","by":"Ada","members":["m-1"]},
+         {"id":"s-f","kind":"restricted","name":"Finance","path":"Restricted/Finance","by":"Ada","members":["m-1","m-2"]}]
+        """
+        let s = try status(spaces: spaces)
+        XCTAssertEqual(Sections.agentPath("Library/notes.md", isFolder: false, in: s), "Library/notes")
+        XCTAssertEqual(Sections.agentPath("Restricted/Finance/budget.md", isFolder: false, in: s), "Restricted/Finance/budget")
+        XCTAssertEqual(Sections.agentPath("Private/journal.MD", isFolder: false, in: s), "Private/journal")
+        XCTAssertEqual(Sections.agentPath("Library/Projects/plan.html", isFolder: false, in: s), "Library/Projects/plan")
+        XCTAssertEqual(Sections.agentPath("Library/Projects", isFolder: true, in: s), "Library/Projects/")
+        XCTAssertEqual(Sections.agentPath("Restricted/Finance", isFolder: true, in: s), "Restricted/Finance/")
+        // The section spelled the CLI's way, whatever the disk says.
+        XCTAssertEqual(Sections.agentPath("library/a b/c.md", isFolder: false, in: s), "Library/a b/c")
+        // Nothing in no section has one, nor the folder of restricted folders.
+        XCTAssertNil(Sections.agentPath("Restricted/stray.md", isFolder: false, in: s))
+        XCTAssertNil(Sections.agentPath("todo.md", isFolder: false, in: s))
+        XCTAssertNil(Sections.agentPath("Scratch", isFolder: true, in: s))
+        XCTAssertNil(Sections.agentPath("Restricted", isFolder: true, in: s))
+        XCTAssertNil(Sections.agentPath("Library/notes.md", isFolder: false, in: nil))
+    }
+
     func testAStatusFromBeforeTheDomainAnsweredMayEverything() throws {
         let s = try status(spaces: "[]")
         XCTAssertTrue(s.may("people.invite"))
