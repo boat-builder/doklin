@@ -11,7 +11,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 38;
+export const WORKER_VERSION = 39;
 
 // The manifest schema this worker understands.
 // A PUT carrying any other version is a 426 in both directions, with a
@@ -30,8 +30,8 @@ export const MANIFEST_VERSION = 6;
 // ("1.2.0") once every release has its own. "0.0.0" turns nobody away. Keep
 // each declaration on one line in exactly this shape: release.yml rewrites
 // them with /^export const MINIMUM_(APP|IOS) = "([^"]+)";$/m and reads them.
-export const MINIMUM_APP = "0.1.156";
-export const MINIMUM_IOS = "0.1.0+8";
+export const MINIMUM_APP = "0.1.159";
+export const MINIMUM_IOS = "0.1.0+9";
 
 // The Workers runtime compatibility date wrangler.toml pins — the app writes
 // that file verbatim into the setup prompt, so this is its one source.
