@@ -338,7 +338,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
         <p>{sentence}</p>
         {more}
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} groups={[menu.items]} onClose={() => setMenu(null)} />}
     </div>
   );
   if (read.missing) return said("This folder isn’t here any more.");
@@ -460,7 +460,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
           {drag.card.replace(DOC_RE, "")}
         </div>
       )}
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} groups={[menu.items]} onClose={() => setMenu(null)} />}
     </div>
   );
 }
