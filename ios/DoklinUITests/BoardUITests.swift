@@ -44,8 +44,14 @@ final class BoardUITests: UITestCase {
         // Held and dragged onto the next column, at the board's edge. Held
         // a moment and moved, as a person drags; held still longer, the card
         // gives its menu instead. A slower simulator lifts it later: held a
-        // little longer each time, until it moves.
-        for hold in [0.5, 0.8, 1.1] {
+        // little longer each time, until it moves. Moved before it lifts, the
+        // drag can be a swipe back (iOS 26.2 on CI), and the board closes:
+        // opened again.
+        for hold in [0.5, 0.8, 1.1, 1.5] {
+            if !app.navigationBars["Sprint"].exists {
+                reveal(marked("entry-Sprint"), "the Sprint folder, to open its board again").tap()
+                expect(app.navigationBars["Sprint"], "the board, opened again")
+            }
             let docs = expect(card("Write the docs", in: "none"), "Write the docs, to drag")
             if !docs.isHittable { app.swipeRight() }
             docs.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
