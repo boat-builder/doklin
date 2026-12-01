@@ -50,14 +50,25 @@ png = "0.18.1"
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"
 
-# macOS-only: trashing files via NSFileManager (see trash_file in lib.rs). This
+# macOS-only: trashing files via NSFileManager (see trash_file in lib.rs), and
+# reading the files Finder copied off the pasteboard (bring_in.rs). This
 # app currently targets macOS only. If we ever go cross-platform,
 # grep for "macOS-only" to find every spot that needs a portable fallback.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "NSArray",
     "NSError",
     "NSFileManager",
     "NSString",
     "NSURL",
 ] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSPasteboard",
+    "NSPasteboardItem",
+] }
+
+# macOS-only: bring_in.rs's test writes a private pasteboard.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"

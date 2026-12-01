@@ -100,6 +100,8 @@ import {
   isHtmlPath,
   htmlSiblingOf,
   mdSiblingOf,
+  stemOf,
+  META_SUFFIX,
   parseEntityMeta,
   serializeEntityMeta,
   metaIsEmpty,
@@ -132,6 +134,7 @@ import TagsSettings from "./TagsSettings";
 import {
   backend,
   SaveConflict,
+  type BroughtIn,
   type DocumentChange,
   type DocumentPart,
   type DocumentText,
@@ -255,6 +258,21 @@ const uniquePastePath = async (
     const full = `${destDir}/${candidate}`;
     if (!(await taken(full))) return full;
   }
+};
+
+// The notice after files from another app came in: said only when some
+// were left out, or nothing came. A few names, then how many more.
+const broughtInNotice = (documents: number, leftOut: string[]): string | null => {
+  if (documents > 0 && leftOut.length === 0) return null;
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const shown = [...new Set(leftOut)].slice(0, 3);
+  const more = leftOut.length - shown.length;
+  const parts = more > 0 ? [...shown, `${more} more`] : shown;
+  const names = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  if (documents === 0) {
+    return `Nothing added. Doklin opens only Markdown and HTML files${leftOut.length > 0 ? `, so it left out ${names}` : ""}.`;
+  }
+  return `Added ${count(documents, "document")}. Left out ${count(leftOut.length, "file")} Doklin doesn’t open: ${names}.`;
 };
 
 type DocView = "md" | "html";
@@ -4285,13 +4303,22 @@ export default function App() {
   // Local mirror of the backend clipboard, for the UI only: enabling Paste
   // and dimming rows a Cut is about to move. The backend copy is the truth —
   // paste re-reads it — so a stale mirror can't misfile anything.
+  // Read again whenever the window comes forward: files copied in Finder
+  // since then tell nobody, and enable Paste.
   const [fileClipboard, setFileClipboard] = useState<FileClipboardPayload | null>(null);
   useEffect(() => {
-    backend.fileClipboard
-      .get()
-      .then(setFileClipboard)
-      .catch(() => {});
-    return backend.fileClipboard.onChange(setFileClipboard);
+    const read = () =>
+      void backend.fileClipboard
+        .get()
+        .then(setFileClipboard)
+        .catch(() => {});
+    read();
+    window.addEventListener("focus", read);
+    const unsubscribe = backend.fileClipboard.onChange(setFileClipboard);
+    return () => {
+      window.removeEventListener("focus", read);
+      unsubscribe();
+    };
   }, []);
 
   // Cut/Copy: park the selection on the app-wide clipboard. The files aren't
@@ -4306,6 +4333,79 @@ export default function App() {
     }
   }, []);
 
+  // Files from another app — copied in Finder, or dropped from it — come in
+  // as copies, documents only: a document with its parts, as Copy takes it,
+  // and a folder holding just its documents. One notice says what was left
+  // out, and the documents that came are selected.
+  const bringIn = useCallback(
+    async (items: FileClipboardPayload["items"], destDir: string) => {
+      const local = backend.localFiles;
+      if (!local) return;
+      // Nothing is made straight under a connected workspace's Restricted: a
+      // note there is in no folder, and only the engine makes a restricted one.
+      const cloud = cloudForRootRef.current;
+      if (cloud && relPathIn(cloud.root, destDir)?.toLowerCase() === "restricted") {
+        destDir = libraryDirOf(cloud.root);
+      }
+      // Markdown chosen with its html beside it: the html is its rendition,
+      // and comes with it.
+      const markdownStems = new Set(items.filter((i) => i.kind === "file" && MD_EXT_RE.test(i.path)).map((i) => stemOf(i.path)));
+      const pasted: SidebarSelection[] = [];
+      const leftOut: string[] = [];
+      let documents = 0;
+      let failed = false;
+      for (const item of items) {
+        const name = basename(item.path);
+        if (item.kind === "dir") {
+          if (destDir === item.path || destDir.startsWith(item.path + "/")) {
+            window.alert(`Can't copy "${name}" into itself`);
+            failed = true;
+            continue;
+          }
+          const to = await uniquePastePath(destDir, name, "dir");
+          let brought: BroughtIn;
+          try {
+            brought = await local.bringFolder(item.path, to);
+          } catch (e) {
+            window.alert(`Could not copy ${name}\n${e}`);
+            failed = true;
+            continue;
+          }
+          documents += brought.documents;
+          leftOut.push(...brought.leftOut);
+          if (brought.documents > 0) pasted.push({ path: to, kind: "dir" });
+          continue;
+        }
+        // A document's comments come with it; alone they are nobody's.
+        if (name.toLowerCase().endsWith(META_SUFFIX)) continue;
+        if (!MD_EXT_RE.test(name) && !HTML_EXT_RE.test(name)) {
+          leftOut.push(name);
+          continue;
+        }
+        if (HTML_EXT_RE.test(name) && markdownStems.has(stemOf(item.path))) continue;
+        const to = await uniquePastePath(destDir, name, "file");
+        let left: LeftBehind[];
+        try {
+          left = await backend.documents.copy(item.path, to, "file");
+        } catch (e) {
+          window.alert(`Could not copy ${name}\n${e}`);
+          failed = true;
+          continue;
+        }
+        for (const l of left) {
+          window.alert(`Copied ${name} but not its ${PART_LABEL[l.part]}.\n${l.error}`);
+        }
+        documents += 1;
+        pasted.push({ path: to, kind: "file" });
+      }
+      if (documents > 0) setTreeRefreshToken((t) => t + 1);
+      if (pasted.length > 0) selectSidebarEntries(pasted);
+      const notice = failed && documents === 0 ? null : broughtInNotice(documents, leftOut);
+      if (notice) pushToast("info", notice);
+    },
+    [selectSidebarEntries, pushToast],
+  );
+
   // Paste into `destDir`: copy → duplicate on disk (companions ride along,
   // like delete/move); cut → a real move through movePath, which repoints
   // tabs and watchers. Collisions get a fresh "name copy.md"-style
@@ -4319,6 +4419,7 @@ export default function App() {
         return;
       }
       if (!clip || clip.items.length === 0) return;
+      if (clip.elsewhere) return bringIn(clip.items, destDir);
       // A cut is a move, and a move can change who sees what.
       if (clip.cut) {
         const leaving = clip.items.filter((item) => dirname(item.path) !== destDir);
@@ -4372,7 +4473,7 @@ export default function App() {
       if (copiedAny) setTreeRefreshToken((t) => t + 1); // moves refresh on their own
       if (pasted.length > 0) selectSidebarEntries(pasted);
     },
-    [movePath, selectSidebarEntries, confirmMove],
+    [movePath, selectSidebarEntries, confirmMove, bringIn],
   );
 
   // Trash a whole selection, outermost entries only — deleting a folder
@@ -6386,6 +6487,7 @@ export default function App() {
           onMovePath={movePath}
           onCopyEntries={(entries, cut) => void copyEntries(entries, cut)}
           onPasteEntries={(dir) => void pasteEntries(dir)}
+          onBringIn={backend.localFiles ? (items, dir) => void bringIn(items, dir) : undefined}
           onSwitchToSearch={() => {
             setSidebarMode("search");
             setWsFocusToken((t) => t + 1);

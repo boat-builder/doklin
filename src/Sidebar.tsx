@@ -14,7 +14,7 @@ import {
   type CloudStatus,
   type PublicPage,
 } from "./cloud";
-import { backend, type FileClipboardPayload, type TreeNode } from "./backend";
+import { backend, type FileClipboardPayload, type FileDrag, type TreeNode } from "./backend";
 import { keys } from "./keys";
 
 // A file row the app can open (markdown, html, or a bundled pair). Folders and
@@ -117,6 +117,9 @@ type Props = {
   // the clipboard's contents into a destination folder.
   onCopyEntries: (entries: SidebarSelection[], cut: boolean) => void;
   onPasteEntries: (destDir: string) => void;
+  // Files dragged in from another app (Finder) and dropped on a folder:
+  // copied in. Absent where the platform hands no drags over.
+  onBringIn?: (items: FileClipboardPayload["items"], destDir: string) => void;
   // Move/rename `from` to `to` on disk and repoint app state (tabs, watcher…).
   // Resolves to an error message to surface, or null on success.
   onMovePath: (from: string, to: string, kind: "file" | "dir") => Promise<string | null>;
@@ -340,6 +343,7 @@ export default function Sidebar({
   onDelete,
   onCopyEntries,
   onPasteEntries,
+  onBringIn,
   onMovePath,
   onSwitchToSearch,
   onDragFileToEditor,
@@ -650,6 +654,8 @@ export default function Sidebar({
   } | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
   const dropDirRef = useRef<string | null>(null);
+  // True while files dragged from another app are over the window.
+  const fileDragRef = useRef(false);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -685,6 +691,13 @@ export default function Sidebar({
     [sectioned, root, restrictedDir, onNewRestricted],
   );
 
+  // Files from another app land in any folder a document can be made in.
+  const canBringIn = useCallback(
+    (toDir: string | null): toDir is string =>
+      toDir != null && !(sectioned && (toDir === root || toDir === restrictedDir)),
+    [sectioned, root, restrictedDir],
+  );
+
   const setDropState = useCallback((dir: string | null) => {
     dropDirRef.current = dir;
     setDropDir(dir);
@@ -710,11 +723,12 @@ export default function Sidebar({
 
   // Hit-test the pointer against the tree: a folder row targets that folder, a
   // file row targets its parent, empty tree space targets the folder of the
-  // list it is in.
+  // list it is in. Rows dragged within the tree, or files from another app.
   const updateDropTarget = useCallback(
     (x: number, y: number) => {
       const drag = dragRef.current;
-      if (!drag || !drag.moved || drag.cancelled) return;
+      const fromOutside = fileDragRef.current;
+      if (!fromOutside && (!drag || !drag.moved || drag.cancelled)) return;
       const el = document.elementFromPoint(x, y) as HTMLElement | null;
       const row = el?.closest<HTMLElement>("[data-tree-path]") ?? null;
       let toDir: string | null = null;
@@ -730,9 +744,10 @@ export default function Sidebar({
       } else if (el && bodyRef.current?.contains(el)) {
         toDir = sectionAt(y)?.dataset.sectionDir ?? libraryDir;
       }
-      const valid = canDrop(drag.entries, toDir);
+      const valid = fromOutside ? canBringIn(toDir) : drag != null && canDrop(drag.entries, toDir);
       setDropState(valid ? toDir : null);
-      document.body.classList.toggle("tree-drag-invalid", !valid);
+      // The system draws the pointer of a drag from another app.
+      if (!fromOutside) document.body.classList.toggle("tree-drag-invalid", !valid);
 
       // Hovering a collapsed folder springs it open after a beat (VS Code-
       // style), so a drag can descend into subtrees closed when it started.
@@ -752,7 +767,7 @@ export default function Sidebar({
         };
       }
     },
-    [libraryDir, sectionAt, canDrop, setDropState, openFolders],
+    [libraryDir, sectionAt, canDrop, canBringIn, setDropState, openFolders],
   );
 
   // Dragging near the tree's top/bottom edge scrolls it (rAF loop, so the
@@ -977,6 +992,32 @@ export default function Sidebar({
     },
     [],
   );
+
+  // Files dragged in from another app (Finder): the tree's own drop targets,
+  // and on the drop they are copied in. The handler is the render's latest,
+  // so the subscription outlives the renders a drag causes.
+  const onFileDragRef = useRef<((drag: FileDrag) => void) | null>(null);
+  useEffect(() => {
+    onFileDragRef.current = onBringIn
+      ? (drag) => {
+          if (drag.type !== "leave") {
+            fileDragRef.current = true;
+            lastPointRef.current = { x: drag.x, y: drag.y };
+            updateDropTarget(drag.x, drag.y);
+          }
+          if (drag.type === "over") return startAutoScroll();
+          const toDir = dropDirRef.current;
+          fileDragRef.current = false;
+          clearDragVisuals();
+          if (drag.type === "drop" && toDir && drag.items.length > 0) onBringIn(drag.items, toDir);
+        }
+      : null;
+  });
+  const bringsIn = onBringIn != null;
+  useEffect(() => {
+    if (!bringsIn) return;
+    return backend.localFiles?.onFileDrag((drag) => onFileDragRef.current?.(drag));
+  }, [bringsIn]);
 
   /* ---------- Create & rename ---------- */
 

@@ -197,10 +197,13 @@ export interface Documents {
 
 /* ---------- The file clipboard ---------- */
 
-/** What Cut or Copy in the tree parked, for every window of the app. */
-export type FileClipboardPayload = { items: { path: string; kind: EntryKind }[]; cut: boolean };
+/** What Paste would paste, for every window of the app: what Cut or Copy in
+ *  the tree parked, or files another app (Finder) copied since then
+ *  (`elsewhere`, never a cut). */
+export type FileClipboardPayload = { items: { path: string; kind: EntryKind }[]; cut: boolean; elsewhere: boolean };
 
 export interface FileClipboard {
+  /** Read afresh each time: what another app copies tells nobody. */
   get(): Promise<FileClipboardPayload | null>;
   set(items: FileClipboardPayload["items"], cut: boolean): Promise<void>;
   clear(): Promise<void>;
@@ -560,6 +563,17 @@ export interface UntitledNotes {
   orphans(open: string[]): Promise<string[]>;
 }
 
+/** What bringing a folder in did: the documents that came, and the names of
+ *  the files left out for being no document. */
+export type BroughtIn = { documents: number; leftOut: string[] };
+
+/** Files dragged over the window from another app (Finder): where the
+ *  pointer is, in the page's own pixels, and on the drop what was dropped. */
+export type FileDrag =
+  | { type: "over"; x: number; y: number }
+  | { type: "drop"; x: number; y: number; items: FileClipboardPayload["items"] }
+  | { type: "leave" };
+
 /** This computer's own files and folders, outside any workspace. */
 export interface LocalFiles {
   /** Ask for a folder; null when the question was dismissed. */
@@ -570,6 +584,10 @@ export interface LocalFiles {
   pickSaveAs(defaultPath: string): Promise<string | null>;
   /** Show a file or a folder where it lives. */
   reveal(path: string): Promise<void>;
+  /** Copy the folder `from` in at `to` (a free name), holding only its
+   *  documents and their comments; a folder with none is not made. */
+  bringFolder(from: string, to: string): Promise<BroughtIn>;
+  onFileDrag(cb: (drag: FileDrag) => void): Unsubscribe;
 }
 
 /** A stage of a PDF export, and how far through it where that is known. */
