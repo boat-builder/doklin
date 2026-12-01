@@ -488,7 +488,8 @@ export function placeOf(cloud: CloudStatus | null, rel: string): Place {
  *  extension, as its md and html versions are one document (`nameOf`,
  *  cloud-worker/src/documents.ts): `Library/GTM/launch-plan`,
  *  `Restricted/Finance/Q3/`. Null for a path in no section, which no agent
- *  can reach. */
+ *  can reach. The iPhone's is `Sections.agentPath` (ios/DoklinKit) — change
+ *  both. */
 export function agentPath(cloud: CloudStatus, rel: string, isDir: boolean): string | null {
   if (placeOf(cloud, rel).kind === "nowhere") return null;
   const [top, ...rest] = rel.split("/");

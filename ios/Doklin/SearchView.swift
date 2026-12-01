@@ -9,7 +9,6 @@ struct SearchView: View {
     @Binding var path: [Route]
 
     @Environment(Shell.self) private var shell
-    @Environment(Toaster.self) private var toaster
     @State private var model: SearchModel
     @State private var query = ""
     @State private var recents: [String] = []
@@ -121,13 +120,7 @@ struct SearchView: View {
             } label: {
                 SwiftUI.Label("Open", systemImage: "doc.text")
             }
-            if workspace.status != nil {
-                Button {
-                    copyLink(result.path)
-                } label: {
-                    SwiftUI.Label("Copy link", systemImage: "link")
-                }
-            }
+            CopyItems(workspace: workspace, path: result.path)
             Button {
                 shell.showInBrowse(result.path)
             } label: {
@@ -135,18 +128,6 @@ struct SearchView: View {
             }
         } preview: {
             DocumentPeek(workspace: workspace, path: result.path, find: route == .document(result.path) ? nil : model.query)
-        }
-    }
-
-    private func copyLink(_ path: String) {
-        Task {
-            do {
-                let link = try await workspace.link(to: path)
-                UIPasteboard.general.string = link.url
-                toaster.show("Link copied. \(link.who)")
-            } catch {
-                toaster.show((error as? DoklinError)?.message ?? error.localizedDescription, tone: .error)
-            }
         }
     }
 

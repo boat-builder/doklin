@@ -42,7 +42,18 @@ final class DoklinUITests: UITestCase {
         expect(app.staticTexts["The plan"], "the plan's heading")
         expect(text(containing: "Ship it by June"), "the plan's first paragraph")
         record("a note, read")
+
+        // Its path as an agent's doklin names it, from More; its link, from
+        // its row's long press in the tree.
+        marked("more").tap()
+        expect(app.buttons["Copy path"], "Copy path in More").tap()
+        expect(text(containing: "Path copied: Library/Projects/plan"), "the path, copied")
         back()
+        plan.press(forDuration: 1.2)
+        expect(app.buttons["Copy path"], "Copy path in the plan's menu")
+        expect(app.buttons["Copy link"], "Copy link in the plan's menu").tap()
+        expect(text(containing: "Link copied."), "the link, copied")
+        record("a note's link, copied from the tree")
 
         // A flowchart is a picture; another kind of diagram is its source,
         // under the sentence that says why.
