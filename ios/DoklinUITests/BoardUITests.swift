@@ -3,7 +3,7 @@
 // in Library with two notes, shown as a board by a tag made from its menu;
 // a card moved from its menu, which sets its note's tag, and another
 // dragged to the next column; "+ New" in a column; and the board shown as a
-// folder again, its chevron and its notes as they were.
+// folder again, open in the tree with its notes.
 
 import XCTest
 
@@ -40,6 +40,15 @@ final class BoardUITests: UITestCase {
         expect(card("Write the docs", in: "none"), "Write the docs, in No Stage")
         XCTAssertTrue(marked("column-Todo").exists && marked("column-Doing").exists && marked("column-Done").exists, "a column for each value")
         record("a board, made")
+
+        // In the tree the board's folder is shut, its notes on the board
+        // alone; its row opens the board.
+        back()
+        let board = reveal(marked("entry-Sprint"), "the Sprint board's row")
+        XCTAssertEqual(board.value as? String, "Board")
+        XCTAssertFalse(marked("entry-Fix the login").exists, "none of the board's notes in the tree")
+        board.tap()
+        expect(app.navigationBars["Sprint"], "the board, from its row")
 
         // Held and dragged onto the next column, at the board's edge. Held
         // a moment and moved, as a person drags; held still longer, the card
@@ -88,15 +97,14 @@ final class BoardUITests: UITestCase {
         XCTAssertFalse(marked("column-none").exists, "No Stage, with no cards left")
         record("a card, moved from its menu")
 
-        // Shown as a folder again: back in the tree, where the folder opens
-        // in place with its notes.
+        // Shown as a folder again: back in the tree, where the folder is
+        // open with its notes.
         marked("board-menu").tap()
         expect(app.buttons["Show as Folder"], "Show as Folder in the board's menu").tap()
         expect(app.navigationBars["Browse"], "the tree, once the board is gone")
         let folder = reveal(marked("entry-Sprint"), "the Sprint folder")
-        if !marked("entry-Ship it").waitForExistence(timeout: 2) { folder.tap() }
         expect(marked("entry-Ship it"), "the notes, in the folder opened in place")
-        XCTAssertFalse(marked("chevron-Sprint").exists, "the folder is no longer a board")
+        XCTAssertEqual(folder.value as? String, "Open", "the folder is no longer a board")
         record("the folder, a folder again")
     }
 

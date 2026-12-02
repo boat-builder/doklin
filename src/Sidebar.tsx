@@ -92,34 +92,41 @@ type Props = {
   // The workspace's cloud status when it is connected (the dot beside its
   // name); null or absent when it is purely local.
   cloud?: CloudStatus | null;
+  // The open document, or the folder whose board is open: its row is the
+  // active one.
   currentPath: string | null;
   // The title being typed over the open document's name, which its row
   // shows until the file is renamed to it.
   currentTitle?: string;
   selection: SidebarSelection[];
-  // What to bring into view: the open document each time another becomes
-  // active, or a folder asked for from outside the app (`doklin open
-  // <folder>`). One asked for while the tree is not drawn (in Search, the
-  // sidebar hidden) is taken when it is; `onRevealTaken` says it was, and
-  // the app then clears it, so a tree drawn again stays as it was left.
-  reveal?: { path: string; kind: "file" | "dir" } | null;
+  // What to bring into view: the open document or board each time another
+  // becomes active, or a folder asked for from outside the app (`doklin open
+  // <folder>`). A folder opens; a board's folder does not. One asked for
+  // while the tree is not drawn (in Search, the sidebar hidden) is taken
+  // when it is; `onRevealTaken` says it was, and the app then clears it, so
+  // a tree drawn again stays as it was left.
+  reveal?: { path: string; kind: "file" | "dir" | "board" } | null;
   onRevealTaken?: () => void;
   // The shared file clipboard (null/empty = nothing to paste).
   clipboard: FileClipboardPayload | null;
   refreshToken: number;
   onSelect: (sels: SidebarSelection[]) => void;
   onOpenFile: (path: string) => void;
-  // A board folder's name clicked: its board (src/Board.tsx). Its chevron
-  // still opens the folder, whose notes list as any folder's do.
+  // A board folder's row clicked: its board (src/Board.tsx). The tree never
+  // opens a board's folder; what is in it is on the board, and *Show as
+  // Folder* makes it a folder again.
   onOpenBoard?: (dir: string) => void;
   // A folder's menu: *Show as Board…*, or on a board folder *Show as Folder*.
   onShowAsBoard?: (dir: string) => void;
   onShowAsFolder?: (dir: string) => void;
   // A card right-clicked on a board: this menu for its file, at the
-  // pointer, with its row brought into view. `onMenuTaken` says it opened;
-  // the app then clears it.
+  // pointer, with its board's row brought into view. `onMenuTaken` says it
+  // opened; the app then clears it.
   menuAt?: { path: string; x: number; y: number } | null;
   onMenuTaken?: () => void;
+  // *Rename…* on a card, which has no row here to rename in: its note,
+  // with the title (the file's name) selected.
+  onRenameCard?: (path: string) => void;
   // A document just made here: opened with the caret in its title.
   onOpenNewDocument: (path: string) => void;
   // This computer's own files and folders: absent where the platform has no
@@ -379,6 +386,7 @@ export default function Sidebar({
   onShowAsFolder,
   menuAt = null,
   onMenuTaken,
+  onRenameCard,
   onOpenNewDocument,
   onOpenFolder,
   onOpenFilePicker,
@@ -471,9 +479,46 @@ export default function Sidebar({
     return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
 
-  const openFolders = useCallback((dirs: string[]) => {
-    setOpenDirs((prev) => (dirs.every((d) => prev.has(d)) ? prev : new Set([...prev, ...dirs])));
-  }, []);
+  // Every folder in the tree, and those of them shown as a board.
+  const [dirPaths, boardDirs] = useMemo(() => {
+    const dirs = new Set<string>();
+    const boards = new Set<string>();
+    const walk = (node: TreeNode) => {
+      if (node.kind !== "dir") return;
+      dirs.add(node.path);
+      if (node.board) boards.add(node.path);
+      node.children.forEach(walk);
+    };
+    if (tree) walk(tree);
+    return [dirs, boards];
+  }, [tree]);
+  // The board `path` is on: the topmost board folder that is it or holds
+  // it, whose row is where it shows, since the tree never opens a board.
+  const boardOf = useCallback(
+    (path: string) =>
+      foldersDownTo(root, path)
+        .reverse()
+        .find((dir) => boardDirs.has(dir)) ?? null,
+    [root, boardDirs],
+  );
+
+  // Open folders — never a board's, nor one inside it.
+  const openFolders = useCallback(
+    (dirs: string[]) => {
+      const shown = dirs.filter((d) => !boardOf(d));
+      setOpenDirs((prev) => (shown.every((d) => prev.has(d)) ? prev : new Set([...prev, ...shown])));
+    },
+    [boardOf],
+  );
+
+  // A folder that stops being a board opens: what was on its board shows
+  // as its rows (*Show as Folder*, here or on another device).
+  const boardsBeforeRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const before = boardsBeforeRef.current;
+    boardsBeforeRef.current = boardDirs;
+    if (before) openFolders([...before].filter((d) => !boardDirs.has(d) && dirPaths.has(d)));
+  }, [boardDirs, dirPaths, openFolders]);
 
   const toggleOpen = useCallback((path: string) => {
     setOpenDirs((prev) => {
@@ -594,8 +639,8 @@ export default function Sidebar({
       ),
     );
     unfoldSectionOf(path);
-    setScrollTarget(path);
-  }, [reveal, tree, root, sectioned, libraryDir, mineDir, sharedDir, openFolders, unfoldSectionOf, onRevealTaken]);
+    setScrollTarget(boardOf(path) ?? path);
+  }, [reveal, tree, root, sectioned, libraryDir, mineDir, sharedDir, openFolders, boardOf, unfoldSectionOf, onRevealTaken]);
   useEffect(() => {
     if (!scrollTarget) return;
     const row = document.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(scrollTarget)}"]`);
@@ -603,18 +648,6 @@ export default function Sidebar({
     setScrollTarget(null);
     row.scrollIntoView({ block: "nearest" });
   }, [scrollTarget, tree, openDirs, folded]);
-
-  // Every folder that is shown as a board.
-  const boardDirs = useMemo(() => {
-    const out = new Set<string>();
-    const walk = (node: TreeNode) => {
-      if (node.kind !== "dir") return;
-      if (node.board) out.add(node.path);
-      node.children.forEach(walk);
-    };
-    if (tree) walk(tree);
-    return out;
-  }, [tree]);
 
   /* ---------- Selection (single, ⌘-toggle, ⇧-range) ---------- */
 
@@ -625,7 +658,7 @@ export default function Sidebar({
     const walk = (nodes: TreeNode[]) => {
       for (const c of nodes) {
         out.push({ path: c.path, kind: c.kind });
-        if (c.kind === "dir" && openDirs.has(c.path)) walk(c.children);
+        if (c.kind === "dir" && !c.board && openDirs.has(c.path)) walk(c.children);
       }
     };
     if (layout) {
@@ -1085,8 +1118,9 @@ export default function Sidebar({
   /* ---------- Create & rename ---------- */
 
   // Where something new is made for `wantedDir`, opened (with the folders
-  // above it, and its list) so what is made there shows. Nothing is made
-  // straight under Shared with me: nobody would have shared it.
+  // above it, and its list) so what is made there shows — on its board, for
+  // a board's folder, which stays shut. Nothing is made straight under
+  // Shared with me: nobody would have shared it.
   const makeRoomIn = useCallback(
     (wantedDir: string): string => {
       const parentDir = sectioned && wantedDir === sharedDir ? libraryDir : wantedDir;
@@ -1102,10 +1136,14 @@ export default function Sidebar({
     [root, sectioned, libraryDir, mineDir, sharedDir, openFolders, unfoldSectionOf],
   );
 
-  // New Folder: its name row, at the top of the folder.
+  // New Folder: its name row, at the top of the folder. A board shows no
+  // folders, so one asked for on a board is made beside it.
   const startNewFolder = useCallback(
-    (wantedDir: string) => setPendingCreate({ parentDir: makeRoomIn(wantedDir) }),
-    [makeRoomIn],
+    (wantedDir: string) => {
+      const board = boardOf(wantedDir);
+      setPendingCreate({ parentDir: makeRoomIn(board ? dirname(board) : wantedDir) });
+    },
+    [boardOf, makeRoomIn],
   );
 
   // New Document: "Untitled" in the folder (else "Untitled 2", and so on),
@@ -1246,8 +1284,8 @@ export default function Sidebar({
     [selection, onSelect, shareOf],
   );
 
-  // A card's menu, asked for from its board: the file's row is opened to
-  // and selected, as a right-click on it would, so Rename has its row.
+  // A card's menu, asked for from its board: the file selected, as a
+  // right-click on its row would, and its board's row brought into view.
   useEffect(() => {
     if (!menuAt || !tree) return;
     onMenuTaken?.();
@@ -1257,12 +1295,12 @@ export default function Sidebar({
       foldersDownTo(root, dirname(path)).filter((dir) => !(sectioned && [libraryDir, mineDir, sharedDir].includes(dir))),
     );
     unfoldSectionOf(path);
-    setScrollTarget(path);
+    setScrollTarget(boardOf(path) ?? path);
     selectionAnchorRef.current = path;
     onSelect([{ path, kind: "file" }]);
     const target = { path, kind: "file" as const, openable: true };
     setCtxMenu({ x, y, target: { ...target, space: shareOf(target) ?? undefined } });
-  }, [menuAt, tree, root, sectioned, libraryDir, mineDir, sharedDir, openFolders, unfoldSectionOf, onMenuTaken, onSelect, shareOf]);
+  }, [menuAt, tree, root, sectioned, libraryDir, mineDir, sharedDir, openFolders, boardOf, unfoldSectionOf, onMenuTaken, onSelect, shareOf]);
 
   const rootName = useMemo(() => basename(root), [root]);
 
@@ -1440,10 +1478,16 @@ export default function Sidebar({
     }
     if (target.kind === "file" || target.kind === "dir") {
       const kind = target.kind;
-      items.push({
-        label: "Rename…",
-        onClick: () => startRename({ path: target.path, kind, openable: target.openable }),
-      });
+      // A card: a file on a board, which has no row to rename in.
+      const card = kind === "file" && boardOf(dirname(target.path)) !== null;
+      if (!card) {
+        items.push({
+          label: "Rename…",
+          onClick: () => startRename({ path: target.path, kind, openable: target.openable }),
+        });
+      } else if (onRenameCard) {
+        items.push({ label: "Rename…", onClick: () => onRenameCard(target.path) });
+      }
       // Something shared is deleted for everyone it is shared with by
       // whoever keeps it, and left by anyone else: the app asks first.
       items.push({
@@ -1484,8 +1528,10 @@ export default function Sidebar({
     onShare,
     onCopyToMine,
     boardDirs,
+    boardOf,
     onShowAsBoard,
     onShowAsFolder,
+    onRenameCard,
   ]);
 
   // Right-edge drag handle: the app owns the width (grid CSS variable);
@@ -2243,11 +2289,13 @@ function TreeItem({
   }
 
   const share = shares.get(shareKey(node.path, "dir")) ?? null;
-  const isOpen = openDirs.has(node.path);
+  // A board's folder never opens: what is in it is on its board.
+  const isOpen = !node.board && openDirs.has(node.path);
+  const active = node.board && node.path === currentPath;
   const creatingHere = pendingCreate?.parentDir === node.path;
   const isDropTarget = dropDir === node.path;
   return (
-    <li role="treeitem" aria-expanded={isOpen} aria-selected={isSelected}>
+    <li role="treeitem" aria-expanded={node.board ? undefined : isOpen} aria-selected={active || isSelected}>
       {renamingHere ? (
         <NameRow
           depth={depth}
@@ -2261,7 +2309,7 @@ function TreeItem({
         />
       ) : (
         <button
-          className={`tree-row tree-dir ${isSelected ? "is-selected" : ""} ${isCut ? "is-cut" : ""} ${isDragSource ? "is-drag-source" : ""} ${isDropTarget ? "is-drop-target" : ""} ${inDropDir ? "is-drop-within" : ""} ${loose ? "is-nowhere" : ""}`}
+          className={`tree-row tree-dir ${active ? "is-active" : ""} ${isSelected ? "is-selected" : ""} ${isCut ? "is-cut" : ""} ${isDragSource ? "is-drag-source" : ""} ${isDropTarget ? "is-drop-target" : ""} ${inDropDir ? "is-drop-within" : ""} ${loose ? "is-nowhere" : ""}`}
           style={{ paddingLeft: 8 + depth * 14 }}
           data-tree-path={node.path}
           data-tree-kind="dir"
@@ -2269,10 +2317,8 @@ function TreeItem({
           onClick={(e) => {
             if (dnd.suppressClick()) return;
             if (onRowClick(e, { path: node.path, kind: "dir" })) return;
-            // A board folder's name opens its board; its chevron, the folder.
-            const onChevron = (e.target as HTMLElement).closest(".tree-chevron") !== null;
-            if (node.board && onOpenBoard && !onChevron) onOpenBoard(node.path);
-            else onToggle(node.path);
+            if (!node.board) onToggle(node.path);
+            else onOpenBoard?.(node.path);
           }}
           // What is shared with this person stays where its owner keeps it.
           onPointerDown={
@@ -2284,15 +2330,16 @@ function TreeItem({
           onContextMenu={(e) => onRowMenu(e, { path: node.path, kind: "dir" })}
           title={node.path}
         >
-          <span className={`tree-chevron ${isOpen ? "" : "is-collapsed"}`}>
-            <ChevronRightIcon />
-          </span>
-          <span className="tree-label tree-dir-label">{node.name}</span>
-          {node.board && (
+          {node.board ? (
             <span className="tree-board" title="Shown as a board" data-testid="tree-board">
               <BoardIcon />
             </span>
+          ) : (
+            <span className={`tree-chevron ${isOpen ? "" : "is-collapsed"}`}>
+              <ChevronRightIcon />
+            </span>
           )}
+          <span className="tree-label tree-dir-label">{node.name}</span>
           {loose && <NowhereMark line={loose} />}
           {share && <SharedMark share={share} />}
           {published.get(node.path)?.kind === "dir" && (

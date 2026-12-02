@@ -267,10 +267,13 @@ struct EntryMenu: View {
             } label: {
                 Label("New note here", systemImage: "square.and.pencil")
             }
-            Button {
-                acting.newFolder(in: dir)
-            } label: {
-                Label("New folder here", systemImage: "folder.badge.plus")
+            // A board shows no folders: none is made in one.
+            if !workspace.files.isBoard(dir) {
+                Button {
+                    acting.newFolder(in: dir)
+                } label: {
+                    Label("New folder here", systemImage: "folder.badge.plus")
+                }
             }
         }
         switch entry {
