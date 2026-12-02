@@ -91,9 +91,9 @@ final class BoardUITests: UITestCase {
         // Held still, a card's menu moves it: its note gets the value. The
         // last card leaves "No Stage", which then shows only while a card is
         // dragged.
-        choose("Move to", on: card("Fix the login", in: "none"), "Move to on a card")
-        expect(app.buttons["Doing"], "Doing, to move it to").tap()
-        expect(card("Fix the login", in: "Doing"), "Fix the login, moved to Doing")
+        let moveTo = offered("Move to", on: card("Fix the login", in: "none"), "Move to on a card")
+        tapInCardMenu(moveTo, until: app.buttons["Doing"], "Doing, to move it to")
+        tapInCardMenu(app.buttons["Doing"], until: card("Fix the login", in: "Doing"), "Fix the login, moved to Doing")
         XCTAssertFalse(marked("column-none").exists, "No Stage, with no cards left")
         record("a card, moved from its menu")
 
@@ -113,14 +113,32 @@ final class BoardUITests: UITestCase {
         marked("column-\(column)").descendants(matching: .any).matching(identifier: "card-\(name)").firstMatch
     }
 
-    /// A row's or a card's long press, and an item of its menu. A press made
-    /// as the screen settles can be lost: press again until it is offered.
+    /// A row's long press, and an item of its menu.
     private func choose(_ item: String, on element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        offered(item, on: element, what, file: file, line: line).tap()
+    }
+
+    /// An item of a row's or a card's menu, held for. A press made as the
+    /// screen settles can be lost: press again until it is offered.
+    private func offered(_ item: String, on element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let offered = app.buttons[item]
         for _ in 0..<4 where !offered.exists {
             element.press(forDuration: 1.2)
             if offered.waitForExistence(timeout: 3) { break }
         }
-        expect(offered, what, file: file, line: line).tap()
+        return expect(offered, what, file: file, line: line)
+    }
+
+    /// A tap in a card's menu, made again until `next` shows. A card is
+    /// draggable, so its lift stays unfinished while its menu is open and
+    /// the app never says its animations are done: each step waits 60
+    /// seconds and then acts without XCUITest's synchronisation, and such a
+    /// tap can be lost.
+    private func tapInCardMenu(_ item: XCUIElement, until next: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<3 {
+            if item.exists { item.tap() }
+            if next.waitForExistence(timeout: 10) { return }
+        }
+        expect(next, what, file: file, line: line)
     }
 }
