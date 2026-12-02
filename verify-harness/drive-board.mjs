@@ -9,11 +9,14 @@
 // and ranks the column; one dragged within its column changes only
 // boards.json; an html document can't change column. "+ New" makes a note
 // with the column's value, ranked at its end, open with the caret in its
-// title. A card clicked opens after the board and closing it comes back; ⌘
-// opens it behind. Group by regroups; a right-click on a card is the
-// sidebar's menu for its file, and a rename there keeps its card's place;
-// another device's write shows; a tag renamed rewrites the board; the
-// folder renamed takes its board along; *Show as Folder* takes it away.
+// title. The tree never opens a board's folder: its row opens the board,
+// and nothing opened from the board opens the folder. A card clicked opens
+// after the board and closing it comes back; ⌘ opens it behind. Group by
+// regroups; a right-click on a card is the sidebar's menu for its file, and
+// its Rename… opens the note with the title selected, the new name keeping
+// its card's place; another device's write shows; a tag renamed rewrites
+// the board; the folder renamed takes its board along; *Show as Folder*
+// takes it away and opens the folder in the tree.
 //
 // `PORT` picks the vite server (default 1420).
 import { chromium } from "playwright";
@@ -83,6 +86,16 @@ const columnOf = (label) => page.locator(`[data-testid="board-col"][aria-label="
 const card = (name) => page.locator(`[data-card="${name}"]`);
 const menuItems = () => page.locator(".tree-context-menu button").allInnerTexts();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Rows drawn inside a folder in the tree.
+const rowsIn = (path) => page.locator(`[data-tree-parent="${path}"]`).count();
+// The board's folder as the tree draws it: its mark where a chevron would
+// be, and nothing inside.
+const shut = async () =>
+  (await row(DIR).locator(".tree-chevron").count()) === 0 &&
+  (await row(DIR).locator('[data-testid="tree-board"]').count()) === 1 &&
+  (await rowsIn(DIR)) === 0 &&
+  (await row(DIR).locator("xpath=..").getAttribute("aria-expanded")) === null;
+const isActive = async (path) => (await row(path).getAttribute("class")).includes("is-active");
 
 /** Drag `name` with the pointer to above `before` in column `to`, or to
  *  the end of that column. */
@@ -113,8 +126,11 @@ await page.goto(`http://localhost:${PORT}/verify-harness/board.html`);
 await poll(async () => (await activeLabel()) === "Ideas", 15000);
 
 /* 1 — *Show as Board…* on a folder: the tags to pick from, then the file and
-       the board in a tab of its own. */
+       the board in a tab of its own. The folder, open in the tree, shuts:
+       its row is the board's. */
 {
+  await row(DIR).click();
+  await poll(async () => (await rowsIn(DIR)) > 0);
   await row(DIR).click({ button: "right" });
   const items = await menuItems();
   await page.locator(".tree-context-menu button", { hasText: "Show as Board…" }).click();
@@ -134,6 +150,11 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
       (await page.locator(".tab.is-active .tab-icon svg rect").count()) === 1 &&
       (await row(DIR).locator('[data-testid="tree-board"]').count()) === 1,
     JSON.stringify({ items, picks, tabs: await tabs() }),
+  );
+  step(
+    "the board's folder, open in the tree before, is shut: its mark in the chevron's place, no rows inside, and its row the active one",
+    (await tried(() => poll(shut))) && (await isActive(DIR)),
+    JSON.stringify({ rows: await rowsIn(DIR), cls: await row(DIR).getAttribute("class") }),
   );
 }
 
@@ -229,15 +250,26 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   await poll(async () => (await activeLabel()) === "Launch");
 }
 
-/* 7 — a card clicked opens after the board, and closing it comes back; ⌘
-       opens one behind. */
+/* 7 — the board's row opens its board; a card clicked opens after the
+       board, and closing it comes back; ⌘ opens one behind. The tree opens
+       the board's folder for none of it. */
 {
   await page.locator(".tab", { hasText: "Ideas" }).click();
   await poll(async () => (await activeLabel()) === "Ideas");
-  await page.locator(".tab", { hasText: "Launch" }).click();
+  const leftShut = (await shut()) && !(await isActive(DIR));
+  await row(DIR).click();
   await poll(async () => (await activeLabel()) === "Launch");
+  await settle();
+  const fromRow = (await shut()) && (await isActive(DIR)) && same(await tabs(), ["Ideas", "Launch"]);
   await card("Ship it.md").click();
   await poll(async () => (await activeLabel()) === "Ship it");
+  await settle();
+  const shutForCard = await shut();
+  step(
+    "the board's row opens its board and stays shut, and a card opened from the board leaves it shut",
+    leftShut && fromRow && shutForCard,
+    JSON.stringify({ leftShut, fromRow, shutForCard, rows: await rowsIn(DIR) }),
+  );
   const opened = await tabs();
   await page.locator(".tab.is-active .tab-close").click();
   await poll(async () => (await activeLabel()) === "Launch");
@@ -273,27 +305,49 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   );
 }
 
-/* 9 — a right-click on a card is the sidebar's menu for its file; a rename
-       there keeps the card's place. */
+/* 9 — a right-click on a card is the sidebar's menu for its file, the
+       board's folder still shut; its Rename… opens the note after the board
+       with the title selected, and the new name keeps the card's place. */
 {
   await poll(async () => (await columns()).some((c) => c[0] === "Doing"));
   await card("Fix the login.md").click({ button: "right" });
   await poll(async () => (await page.locator(".tree-context-menu").count()) === 1);
   const items = await menuItems();
+  await settle();
+  const shutForMenu = await shut();
   await page.locator(".tree-context-menu button", { hasText: "Rename…" }).click();
-  const input = page.locator('.sidebar input[aria-label^="Rename"]');
-  await poll(async () => (await input.count()) === 1);
-  await input.fill("Fix sign-in");
-  await input.press("Enter");
+  await poll(async () => (await activeLabel()) === "Fix the login");
+  const selected = await tried(() =>
+    poll(() =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return (
+          el instanceof HTMLTextAreaElement &&
+          el.closest(".doc-title") != null &&
+          el.value === "Fix the login" &&
+          el.selectionStart === 0 &&
+          el.selectionEnd === el.value.length
+        );
+      }),
+    ),
+  );
+  await page.keyboard.type("Fix sign-in");
   await poll(async () => (await ranks())["Fix sign-in.md"] === "a0");
+  await poll(async () => (await tabs()).includes("Fix sign-in"));
+  const order = await tabs();
+  await page.locator(".tab.is-active .tab-close").click();
+  await poll(async () => (await activeLabel()) === "Launch");
   await poll(async () => (await columns()).find((c) => c[0] === "Doing")?.[1].includes("Fix sign-in.md"));
   step(
-    "a card's right-click is the sidebar's file menu, and a rename there keeps its card's place",
+    "a card's right-click is the sidebar's file menu, the board's folder still shut; Rename… opens the note after the board with its title selected, and the new name keeps its card's place",
     items.includes("Rename…") &&
       !items.some((i) => /board/i.test(i)) &&
+      shutForMenu &&
+      selected &&
+      same(order, ["Ideas", "Launch", "Fix sign-in"]) &&
       !("Fix the login.md" in (await ranks())) &&
       same((await columns()).find((c) => c[0] === "Doing")[1], ["Write the docs.md", "Fix sign-in.md"]),
-    JSON.stringify({ items, ranks: await ranks() }),
+    JSON.stringify({ items, shutForMenu, selected, order, ranks: await ranks() }),
   );
 }
 
@@ -349,19 +403,48 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
 }
 
 /* 13 — *Show as Folder*: the file goes, the tab closes, the folder is a
-       folder again. */
+       folder again, open in the tree. */
 {
   await page.locator('[data-testid="board-show-folder"]').click();
   await poll(async () => (await text(`${DIR}/boards.json`)) === null);
   await poll(async () => !(await tabs()).includes("Launch 2"));
   await poll(async () => (await row(DIR).locator('[data-testid="tree-board"]').count()) === 0);
+  const open = await tried(() =>
+    poll(async () => (await row(DIR).locator(".tree-chevron").count()) === 1 && (await rowsIn(DIR)) > 0),
+  );
   await row(DIR).click({ button: "right" });
   const items = await menuItems();
   await page.keyboard.press("Escape");
   step(
-    "Show as Folder deletes boards.json and closes the board's tab; the folder offers Show as Board… again",
-    items.includes("Show as Board…") && !items.includes("Show as Folder"),
-    JSON.stringify(items),
+    "Show as Folder deletes boards.json and closes the board's tab; the folder is open in the tree and offers Show as Board… again",
+    open && items.includes("Show as Board…") && !items.includes("Show as Folder"),
+    JSON.stringify({ open, items }),
+  );
+}
+
+/* 14 — a folder shut in the tree when it became a board opens when the
+       sidebar's *Show as Folder* makes it a folder again. */
+{
+  await row(DIR).click();
+  await poll(async () => (await rowsIn(DIR)) === 0);
+  await row(DIR).click({ button: "right" });
+  await page.locator(".tree-context-menu button", { hasText: "Show as Board…" }).click();
+  const dialog = page.locator('[data-testid="board-show-dialog"]');
+  await poll(async () => (await dialog.count()) === 1);
+  // Status is called Stage since 11.
+  await dialog.locator('[data-testid="board-tag-pick"]', { hasText: "Stage" }).click();
+  await poll(async () => (await activeLabel()) === "Launch 2");
+  await poll(shut);
+  await row(DIR).click({ button: "right" });
+  await page.locator(".tree-context-menu button", { hasText: "Show as Folder" }).click();
+  await poll(async () => (await text(`${DIR}/boards.json`)) === null);
+  const open = await tried(() =>
+    poll(async () => (await row(DIR).locator(".tree-chevron").count()) === 1 && (await rowsIn(DIR)) > 0),
+  );
+  step(
+    "a folder shut when it became a board opens when the sidebar's Show as Folder makes it a folder again",
+    open && !(await tabs()).includes("Launch 2"),
+    JSON.stringify({ open, rows: await rowsIn(DIR), tabs: await tabs() }),
   );
 }
 

@@ -2348,7 +2348,7 @@ export default function App() {
   // folder of this workspace shown in the sidebar. Taken once the window is
   // ready and again each time something arrives. One that cannot be shown is
   // said in the backend's own sentence.
-  const [revealRequest, setRevealRequest] = useState<{ path: string; kind: "file" | "dir" } | null>(null);
+  const [revealRequest, setRevealRequest] = useState<{ path: string; kind: "file" | "dir" | "board" } | null>(null);
   const clearRevealRequest = useCallback(() => setRevealRequest(null), []);
   const openTabRef = useRef(openTab);
   useEffect(() => {
@@ -5753,12 +5753,19 @@ export default function App() {
     return [copy, more];
   };
   const activeFilePath = activeTab?.kind === "file" ? activeTab.path : null;
-  // The tree shows where the open document is: each time another becomes
-  // the active tab (from search, a link, another tab, an open from outside)
-  // the folders above it open and its row scrolls into view.
+  const activeBoardPath = activeTab?.kind === "board" ? activeTab.path : null;
+  // The tree shows where the open document or board is: each time another
+  // becomes the active tab (from search, a link, another tab, an open from
+  // outside) the folders above it open and its row scrolls into view.
   useEffect(() => {
-    setRevealRequest(activeFilePath ? { path: activeFilePath, kind: "file" } : null);
-  }, [activeFilePath]);
+    setRevealRequest(
+      activeFilePath
+        ? { path: activeFilePath, kind: "file" }
+        : activeBoardPath
+          ? { path: activeBoardPath, kind: "board" }
+          : null,
+    );
+  }, [activeFilePath, activeBoardPath]);
   // The document this window is editing — never a file that isn't one.
   const activeDocPath = activeUnsupported ? null : activeFilePath;
   // Presence: tell the engines which document this window is editing (a
@@ -6227,6 +6234,15 @@ export default function App() {
     setSidebarMode("files");
     setCardMenu({ path, x, y });
   }, []);
+  // *Rename…* in that menu: the note, opened from its board, with its title
+  // (the file's name) selected.
+  const retitleCard = useCallback(
+    (path: string) => {
+      const board = tabsRef.current.find((t) => t.kind === "board" && t.path === dirname(path));
+      if (board) void openFromBoard(path, board.id, false, true);
+    },
+    [openFromBoard],
+  );
 
   // A note's own *New tag…* and *Edit…*, and Settings' *Tags*.
   const [tagDialog, setTagDialog] = useState<{ kind: "new"; note: string | null } | { kind: "edit"; def: TagDef } | null>(null);
@@ -6914,7 +6930,7 @@ export default function App() {
           key={treeViewEpoch}
           root={workspaceRoot}
           cloud={cloudForRoot}
-          currentPath={activeFilePath}
+          currentPath={activeFilePath ?? activeBoardPath}
           currentTitle={activeTab?.kind === "file" ? activeTab.title : undefined}
           selection={sidebarSelection}
           reveal={revealRequest}
@@ -6928,6 +6944,7 @@ export default function App() {
           onShowAsFolder={(dir) => void showAsFolder(dir)}
           menuAt={cardMenu}
           onMenuTaken={() => setCardMenu(null)}
+          onRenameCard={retitleCard}
           onOpenNewDocument={(p) => void openNewDocument(p)}
           onOpenFolder={onPickFolder}
           onOpenFilePicker={onPickFile}

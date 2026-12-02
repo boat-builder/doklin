@@ -49,8 +49,8 @@ public struct TreeRow: Identifiable, Hashable, Sendable {
     public let depth: Int
     /// A folder shown open.
     public let open: Bool
-    /// A folder shown as a board (`boards.json`): its name opens the board,
-    /// its chevron the folder.
+    /// A folder shown as a board (`boards.json`): it opens the board, and
+    /// never opens in place — what is in it is on the board.
     public var board = false
 
     public var id: String { entry.id }
@@ -82,6 +82,9 @@ public final class TreeModel {
     }
 
     @ObservationIgnored private var open: Set<String>
+    /// The board folders the last load showed, by id: one that is a folder
+    /// again opens.
+    @ObservationIgnored private var boards = Set<String>()
     @ObservationIgnored private let defaults: UserDefaults
     /// Where `open` is kept: by the workspace's id, or by its folder while
     /// the engine has not said the id yet — as just after joining, when the
@@ -155,16 +158,24 @@ public final class TreeModel {
         load()
     }
 
-    /// Open every folder `path` is in, so its row shows.
-    public func reveal(_ path: String) {
+    /// Open every folder `path` is in, so its row shows — but a board's
+    /// folder never opens, and something in one shows on the board's row.
+    /// Says the path of the row that shows it.
+    @discardableResult
+    public func reveal(_ path: String) -> String {
+        var above: [String] = []
         var folder = DocLinks.directory(of: path)
         while !folder.isEmpty {
-            open.insert(folder.lowercased())
+            above.append(folder)
             folder = DocLinks.directory(of: folder)
         }
+        // From the top down to the first board, which is where it shows.
+        let board = above.lastIndex { workspace.files.isBoard($0) }
+        for folder in board.map({ above[($0 + 1)...] }) ?? above[...] { open.insert(folder.lowercased()) }
         settle()
         defaults.set(Array(open).sorted(), forKey: key)
         load()
+        return board.map { above[$0] } ?? path
     }
 
     /// Something shared is somewhere else on this iPhone now: the folders
@@ -199,15 +210,29 @@ public final class TreeModel {
         let strays = top.filter { TreeSection.of(top: $0) == .nowhere }
         let wanted = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let keep: Set<String>? = wanted.isEmpty ? nil : matching(wanted)
+        var boardsNow = Set<String>()
+        var reopened = false
         func flatten(_ entries: [FolderEntry], depth: Int) -> [TreeRow] {
             guard depth < 12 else { return [] }
             var rows: [TreeRow] = []
             for entry in entries {
                 if let keep, !keep.contains(entry.id) { continue }
-                let isOpen: Bool
-                if case .folder = entry { isOpen = keep != nil || open.contains(entry.id) } else { isOpen = false }
+                var board = false
+                var isOpen = false
+                if case .folder(let path) = entry {
+                    board = files.isBoard(path)
+                    if board {
+                        boardsNow.insert(entry.id)
+                    } else if boards.contains(entry.id), !open.contains(entry.id) {
+                        // A folder again: what was on its board shows as its rows.
+                        open.insert(entry.id)
+                        reopened = true
+                    }
+                    // A board's folder never opens: what is in it is on its board.
+                    isOpen = !board && (keep != nil || open.contains(entry.id))
+                }
                 var row = TreeRow(entry: entry, depth: depth, open: isOpen)
-                if case .folder(let path) = entry { row.board = files.isBoard(path) }
+                row.board = board
                 rows.append(row)
                 if isOpen, case .folder(let path) = entry { rows += flatten((try? files.list(path)) ?? [], depth: depth + 1) }
             }
@@ -223,6 +248,8 @@ public final class TreeModel {
         }
         if !strays.isEmpty { out.append(TreeGroup(section: .nowhere, folder: "", rows: flatten(strays, depth: 0))) }
         if keep != nil { out = out.filter { !$0.rows.isEmpty } }
+        boards = boardsNow
+        if reopened { defaults.set(Array(open).sorted(), forKey: key) }
         groups = out
         phase = .loaded
     }

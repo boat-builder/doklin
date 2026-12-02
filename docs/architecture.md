@@ -455,6 +455,11 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - **A board is a tab of its own** (`kind: "board"`, the folder's path): no
   document is read, watched or autosaved for it, and it can't be split. A
   card opens after it, and closing that tab comes back to the board.
+- **The sidebar never opens a board's folder**: its row, with the board's
+  mark where a chevron would be, opens the board, and nothing else opens it
+  (a reveal, a card's menu, a drag hovering). What is in it is on the board;
+  something shown from inside it shows on its row, and a card's *Rename…*
+  selects its note's title. A folder that stops being a board opens.
 - **A list's heading is never a board** (Library, My files, Shared with me);
   a shared folder's top is a folder row, and can be.
 - **Renaming a tag rewrites every board grouped by it**, after the notes and

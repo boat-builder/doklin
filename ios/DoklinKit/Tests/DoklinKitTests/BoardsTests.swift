@@ -227,6 +227,43 @@ final class BoardModelTests: XCTestCase {
         XCTAssertFalse(workspace.files.isBoard("Library/Sprint"))
     }
 
+    /// The tree never opens a board's folder: one open shuts once it is a
+    /// board, what is in it is revealed on the board's row, and it opens
+    /// when it is a folder again.
+    func testTheTreeNeverOpensABoardsFolder() async throws {
+        let rows = { (tree: TreeModel) in tree.groups.first?.rows ?? [] }
+        let inside = { (tree: TreeModel) in rows(tree).map(\.entry.path).filter { $0.hasPrefix("Library/Sprint/") } }
+        let tree = TreeModel(workspace: workspace, defaults: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
+        tree.load()
+        tree.toggle("Library/Sprint")
+        XCTAssertTrue(inside(tree).contains("Library/Sprint/a.md"), "a folder opens in place")
+
+        let made = await workspace.showAsBoard("Library/Sprint", by: "Status")
+        XCTAssertNil(made)
+        tree.load()
+        let sprint = rows(tree).first { $0.entry.path == "Library/Sprint" }
+        XCTAssertEqual(sprint?.board, true)
+        XCTAssertEqual(sprint?.open, false, "shut, though it was open")
+        XCTAssertEqual(inside(tree), [])
+
+        let fresh = TreeModel(workspace: workspace, defaults: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
+        fresh.load()
+        XCTAssertEqual(fresh.reveal("Library/Sprint/a.md"), "Library/Sprint", "a card shows on its board's row")
+        XCTAssertEqual(fresh.reveal("Library/Sprint/Sub/c.md"), "Library/Sprint", "so does what is in a folder inside it")
+        XCTAssertTrue(fresh.isOpen("Library"))
+        XCTAssertFalse(fresh.isOpen("Library/Sprint"))
+        XCTAssertFalse(fresh.isOpen("Library/Sprint/Sub"))
+        XCTAssertEqual(inside(fresh), [])
+
+        let model = BoardModel(workspace: workspace, dir: "Library/Sprint")
+        await model.reload()
+        await model.showAsFolder()
+        fresh.load()
+        XCTAssertTrue(fresh.isOpen("Library/Sprint"), "a folder again opens")
+        XCTAssertTrue(inside(fresh).contains("Library/Sprint/a.md"))
+        XCTAssertFalse(fresh.isOpen("Library/Sprint/Sub"))
+    }
+
     func testAMoveWritesTheNoteThenTheBoard() async throws {
         try put("Library/Sprint/boards.json", file([("a.md", "a0")]))
         let model = BoardModel(workspace: workspace, dir: "Library/Sprint")

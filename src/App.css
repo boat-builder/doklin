@@ -7080,11 +7080,16 @@ button.published-row-name:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A board's row: its mark in the chevron's 12px place, so its name lines up
+   with the folders beside it. */
 .tree-board {
   display: inline-flex;
-  flex: 0 0 auto;
-  margin-left: 6px;
+  flex: 0 0 12px;
+  justify-content: center;
   color: var(--text-3);
+}
+.tree-row.is-active .tree-board {
+  color: var(--accent);
 }
 .board-tag-picks {
   list-style: none;

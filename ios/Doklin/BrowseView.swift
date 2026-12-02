@@ -77,8 +77,6 @@ struct BrowseView: View {
                         ForEach(group.rows) { row in
                             TreeRowView(row: row, workspace: workspace, chosen: chosen?.lowercased() == row.id) {
                                 tap(row)
-                            } toggle: {
-                                withAnimation(.snappy(duration: 0.2)) { tree.toggle(row.entry.path) }
                             }
                             .id(row.id)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -101,9 +99,9 @@ struct BrowseView: View {
             .listStyle(.sidebar)
             .onChange(of: shell.revealing, initial: true) { _, revealing in
                 guard let revealing else { return }
-                tree.reveal(revealing)
+                let shown = tree.reveal(revealing)
                 shell.revealing = nil
-                withAnimation { proxy.scrollTo(revealing.lowercased(), anchor: .center) }
+                withAnimation { proxy.scrollTo(shown.lowercased(), anchor: .center) }
             }
         }
         .overlay { emptiness }
@@ -151,8 +149,8 @@ struct BrowseView: View {
         Binding(get: { tree.filter }, set: { tree.filter = $0 })
     }
 
-    /// A folder opens in place — or, shown as a board, opens its board; its
-    /// chevron still opens the folder (`toggle`).
+    /// A folder opens in place — or, shown as a board, opens its board, and
+    /// never in place: what is in it is on the board.
     private func tap(_ row: TreeRow) {
         switch row.entry {
         case .folder(let dir) where row.board:
@@ -231,48 +229,27 @@ struct BrowseView: View {
 
 /// One row of the tree: indented by how deep it is, a folder with its
 /// chevron, a document with when it changed, something shared with its mark.
-/// A folder shown as a board opens its board; its chevron is a button of its
-/// own, which opens the folder.
+/// A folder shown as a board has no chevron, as a document has none: it
+/// opens its board.
 struct TreeRowView: View {
     let row: TreeRow
     let workspace: Workspace
     let chosen: Bool
     let tap: () -> Void
-    /// Open or shut the folder, from a board folder's chevron.
-    let toggle: () -> Void
+
+    /// A folder that opens in place.
+    private var opens: Bool { row.isFolder && !row.board }
 
     var body: some View {
-        if row.board {
-            HStack(spacing: 0) {
-                Button(action: toggle) {
-                    chevron
-                        .frame(width: 22, height: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(row.open ? "Close the folder \(row.entry.name)" : "Open the folder \(row.entry.name)")
-                .accessibilityIdentifier("chevron-\(row.entry.name)")
-                Button(action: tap) {
-                    label(withChevron: false)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(.isLink)
-                .accessibilityValue("Board")
-                .accessibilityIdentifier("entry-\(row.entry.name)")
-            }
-            .padding(.leading, CGFloat(row.depth) * 18)
-            .listRowBackground(chosen ? Theme.accentWash : nil)
-        } else {
-            Button(action: tap) {
-                label(withChevron: true)
-                    .padding(.leading, CGFloat(row.depth) * 18)
-            }
-            .buttonStyle(.plain)
-            .listRowBackground(chosen ? Theme.accentWash : nil)
-            .accessibilityAddTraits(row.isFolder ? [] : .isLink)
-            .accessibilityValue(row.isFolder ? (row.open ? "Open" : "Closed") : "")
-            .accessibilityIdentifier("entry-\(row.entry.name)")
+        Button(action: tap) {
+            label
+                .padding(.leading, CGFloat(row.depth) * 18)
         }
+        .buttonStyle(.plain)
+        .listRowBackground(chosen ? Theme.accentWash : nil)
+        .accessibilityAddTraits(opens ? [] : .isLink)
+        .accessibilityValue(row.board ? "Board" : opens ? (row.open ? "Open" : "Closed") : "")
+        .accessibilityIdentifier("entry-\(row.entry.name)")
     }
 
     private var chevron: some View {
@@ -283,16 +260,14 @@ struct TreeRowView: View {
             .frame(width: 14)
     }
 
-    private func label(withChevron: Bool) -> some View {
+    private var label: some View {
         let share = workspace.share(row.entry)
         let place = workspace.place(of: row.entry.path)
         return HStack(spacing: 8) {
-                if withChevron {
-                    if row.isFolder {
-                        chevron
-                    } else {
-                        Color.clear.frame(width: 14, height: 1)
-                    }
+                if opens {
+                    chevron
+                } else {
+                    Color.clear.frame(width: 14, height: 1)
                 }
                 EntryIcon(entry: row.entry, synced: place != .nowhere, board: row.board)
                 VStack(alignment: .leading, spacing: 1) {
