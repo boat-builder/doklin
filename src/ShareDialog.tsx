@@ -33,8 +33,11 @@ import { backend, type CloudAccess, type CloudShares } from "./backend";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
 
-/** What the dialog is opened on: a folder, or a document by any of its files. */
-export type ShareTarget = { path: string; kind: "file" | "dir" };
+/** What the dialog is opened on: a folder, or a document by any of its
+ *  files. `pick`: somebody to share it with, by member id, already entered
+ *  when it opens (a mention of them was just written in it); nothing is
+ *  shared until the person here says so. */
+export type ShareTarget = { path: string; kind: "file" | "dir"; pick?: string };
 
 /** "“A”", "“A” and “B”", "“A”, “B” and “C”". */
 const listed = (names: string[]) => {
@@ -85,7 +88,7 @@ export default function ShareDialog({
 
   const [everyone, setEveryone] = useState<CloudMember[] | null>(null);
   const [me, setMe] = useState<string | null>(cloud.meId);
-  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(target.pick ? [target.pick] : []));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** Which row is asking "are you sure": `out:<id>`, `leave`, `delete`. */
@@ -262,7 +265,10 @@ export default function ShareDialog({
   const through = space.above.filter((p) => p !== owner);
   const withThem = space.members.filter((p) => p !== owner && !through.includes(p));
   const everyoneOn = [...new Set([owner, ...through, ...withThem].filter((p) => p !== ""))];
-  const addable = (everyone ?? []).filter((m) => !everyoneOn.includes(m.id));
+  // Whoever it was opened for comes first.
+  const addable = (everyone ?? [])
+    .filter((m) => !everyoneOn.includes(m.id))
+    .sort((a, b) => Number(b.id === target.pick) - Number(a.id === target.pick));
   const mineToLeave = me !== null && space.members.includes(me) && !space.placed;
 
   return (

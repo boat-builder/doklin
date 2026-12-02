@@ -1,5 +1,6 @@
-/* Links to documents in the editor (src/linkMark.ts, src/mentionMenu.ts),
-   on the Mac, in a browser and on the iPhone alike. */
+/* Links to documents and mentions of people in the editor (src/linkMark.ts,
+   src/personNode.ts, src/mentionMenu.ts), on the Mac, in a browser and on
+   the iPhone alike. */
 
 /* A link whose file can't be opened here: its words as they were saved,
    greyed. */
@@ -8,6 +9,28 @@
   color: var(--text-3);
   text-decoration-color: var(--border-strong);
   cursor: default;
+}
+
+/* A mention of a person: a pill with their name, one unit in the text. In
+   a comment's body too (src/CommentsRail.tsx). The iPhone's reader draws it
+   by these two rules (`InlineText.attributed`, ios/Doklin/MarkdownView.swift:
+   change both). */
+.person-pill {
+  padding: 0.05em 0.3em;
+  border-radius: 5px;
+  background: var(--accent-wash);
+  color: var(--link);
+  white-space: nowrap;
+}
+
+/* Somebody removed from the workspace: their name stays, greyed. */
+.person-pill.is-gone {
+  background: var(--hover);
+  color: var(--text-3);
+}
+
+.milkdown .person-pill.ProseMirror-selectednode {
+  outline: 2px solid var(--accent-ring);
 }
 
 /* The list `@` opens. */
@@ -81,4 +104,24 @@
 .doc-mention-menu .none {
   padding: 6px 10px;
   color: var(--text-2);
+}
+
+/* What its rows are: Date, People, Documents. */
+.doc-mention-menu .group {
+  padding: 6px 10px 2px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+/* Above it, the people who can open the note. */
+.doc-mention-menu .rule {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--border);
+}
+
+/* The people a comment's box offers: the same list, beside the box. */
+.doc-mention-menu.for-comment {
+  min-width: 200px;
 }

@@ -50,18 +50,32 @@ png = "0.18.1"
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"
 
-# macOS-only: trashing files via NSFileManager (see trash_file in lib.rs), and
-# reading the files Finder copied off the pasteboard (bring_in.rs). This
+# macOS-only: trashing files via NSFileManager (see trash_file in lib.rs),
+# reading the files Finder copied off the pasteboard (bring_in.rs), and the
+# Mac's own banners through UserNotifications (banners.rs). This
 # app currently targets macOS only. If we ever go cross-platform,
 # grep for "macOS-only" to find every spot that needs a portable fallback.
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
+    "NSBundle",
     "NSError",
     "NSFileManager",
     "NSString",
     "NSURL",
+] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
@@ -69,6 +83,3 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSPasteboardItem",
 ] }
 
-# macOS-only: bring_in.rs's test writes a private pasteboard.
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2 = "0.6"

@@ -100,6 +100,43 @@ export type LeaseEntry = {
   until: number;
 };
 
+/* ---------- What somebody is told ---------- */
+
+/** `shared`: something was shared with them. `mention`: they were mentioned
+ *  in a document. */
+export type NotificationKind = "shared" | "mention";
+
+/**
+ * One notification, as its reader is told it: ids, and no name of anything.
+ * The app names the thing as its person can open it now.
+ */
+export type Notification = {
+  id: string;
+  kind: NotificationKind;
+  /** Who did it: a person's id, or an agent's. */
+  actor: string;
+  /** What it is about: for `shared` the share, for `mention` the section
+   *  the document is in, "" the shared workspace. */
+  space: string;
+  /** A `mention`'s document, by its file's id. */
+  file?: string;
+  at: number;
+  read: boolean;
+};
+
+/** What the poll says of the caller's notifications: how many are unread
+ *  (100 at most: `UNREAD_MOST`, notifications.ts), and when the newest of
+ *  those was written (0 when none is). */
+export type Unread = { unread: number; latest: number };
+
+/** `GET /api/notifications`: one page, newest first. */
+export type NotificationsAnswer = {
+  notifications: Notification[];
+  unread: number;
+  /** There are older ones: ask again with `before` set to this. */
+  next?: string;
+};
+
 /* ---------- Searching ---------- */
 
 /** One document `GET /api/web/search` found: its section and its file there
@@ -139,8 +176,10 @@ export type SearchIndexing = { indexing: true; pending: number };
 
 /* ---------- The answers ---------- */
 
-/** One row of the directory: a person, or an agent with whose it is. */
-export type DirectoryEntry = { id: string; name: string; person?: string };
+/** One row of the directory: a person, or an agent with whose it is. `gone`
+ *  is a person who was removed: still the name on what they wrote, and
+ *  offered nowhere. */
+export type DirectoryEntry = { id: string; name: string; person?: string; gone?: true };
 
 /** Who a credential is, and what it may do. An agent's is never told so
  *  here (it is answered on the document API alone): `agent` and a null
@@ -167,12 +206,13 @@ export type MetaAnswer = {
 };
 
 /** `GET|POST /api/poll`. When the database cannot say, `presence` is empty
- *  and `leases` and `spaces` are null: nobody holds anything, and nothing is
- *  known of the sections. */
+ *  and `leases`, `spaces` and `notifications` are null: nobody holds
+ *  anything, and nothing is known of the sections or of what is unread. */
 export type PollAnswer = {
   manifestEtag: string;
   presence: PresenceMap;
   leases: LeaseEntry[] | null;
   spaces: Space[] | null;
+  notifications: Unread | null;
   limits: Limits;
 };

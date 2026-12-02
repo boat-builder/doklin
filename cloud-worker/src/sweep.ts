@@ -26,7 +26,9 @@
 // The same run ends what is over (`sweepShares`), first: a share deleted
 // thirty days ago is erased — what it stored, then its rows — and so is a
 // shared document that never got its document, a day after it was made: the
-// device that was sharing it never finished, and nobody can see it.
+// device that was sharing it never finished, and nobody can see it. And
+// before any of it, what people were told ninety days ago goes
+// (notifications.ts): one statement, and no call to the bucket.
 
 import type { Env } from "./env";
 import { BLOBS_PREFIX, MANIFEST_KEY, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
@@ -43,6 +45,8 @@ export const SWEEP_CALLS = 40;
 export const SWEEP_STRIDE = 10;
 /** How long a deleted share can be restored (`deleted_at`, schema.ts). */
 export const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long a notification is kept, read or not. */
+export const NOTIFICATIONS_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 /** Calls to the bucket a run spends on erasing what is over, at most. */
 const ERASE_CALLS = 12;
 /** R2 deletes at most this many keys in one call. */
@@ -81,6 +85,7 @@ type Outcome = "swept" | "empty" | "cut" | "unreadable";
 export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const budget = new Budget(SWEEP_CALLS);
   const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0 };
+  await withDb(env, (db) => db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS).run());
   await sweepShares(env, now, budget, report);
 
   // The shared workspace, then every space the bucket holds a prefix for.

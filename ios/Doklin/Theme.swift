@@ -15,6 +15,8 @@ enum Theme {
     static let text3 = Color("text-3")
     static let accent = Color("accent")
     static let accentWash = Color("accent-wash")
+    static let link = Color("link")
+    static let hover = Color("hover")
     static let codeBg = Color("code-bg")
     static let codeInlineBg = Color("code-inline-bg")
     static let quoteBar = Color("quote-bar")

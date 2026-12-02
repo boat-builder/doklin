@@ -32,8 +32,10 @@
 // open in a space is told only to the people in that space: to everyone else
 // they are here, and that is all. The poll's own batch also answers which
 // spaces the caller is in (spaces.ts), which is how a Mac learns it was added
-// to one, or taken out — and the domain's `limits` (limits.ts), so the
-// numbers a device paces itself by cost no request of their own.
+// to one, or taken out — how many of their notifications are unread
+// (notifications.ts), so the list costs no request until something is new —
+// and the domain's `limits` (limits.ts), so the numbers a device paces itself
+// by cost no request of their own.
 //
 // No reaper. A read filters by `until`, and a beat sweeps the rows that have
 // lapsed in the same batch it writes in — so the tables hold the devices that
@@ -44,15 +46,16 @@ import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { MAX_PRESENCE_TTL_MS, PRESENCE_TTL_MS } from "./layout";
 import { limitsFrom, limitsReads } from "./limits";
+import { unreadFrom, unreadStatement } from "./notifications";
 import { withDb } from "./schema";
 import { OPEN_CTE, spacesStatement, toSpace, type SpaceRow } from "./spaces";
-import type { LeaseEntry, Limits, PresenceMap, Space } from "./wire";
+import type { LeaseEntry, Limits, PresenceMap, Space, Unread } from "./wire";
 
 /** What the poll answers beside the etag. When the database cannot say, the
- *  poll answers `presence: {}`, `leases: null`, `spaces: null` and the Free
- *  limits with no `fleetToday` — and an editor reads a null exactly as
- *  "nobody holds anything". */
-export type Here = { presence: PresenceMap; leases: LeaseEntry[]; spaces: Space[]; limits: Limits };
+ *  poll answers `presence: {}`, `leases: null`, `spaces: null`,
+ *  `notifications: null` and the Free limits with no `fleetToday` — and an
+ *  editor reads a null exactly as "nobody holds anything". */
+export type Here = { presence: PresenceMap; leases: LeaseEntry[]; spaces: Space[]; notifications: Unread; limits: Limits };
 
 /** What a beat says: here (editing `path` in `space`, when set — which claims
  *  it, and `take` claims it from whoever holds it) for `ttl` ms, or leaving. */
@@ -109,7 +112,7 @@ const LEASES_SQL = `${OPEN}
 SELECT space_id, path, device_id, member_id, device_name, until
   FROM leases WHERE until > ?2 AND (${SEEN}) ORDER BY space_id, path`;
 
-function toHere(presenceRows: PresenceRow[], leaseRows: LeaseRow[], spaces: Space[], limits: Limits): Here {
+function toHere(presenceRows: PresenceRow[], leaseRows: LeaseRow[], spaces: Space[], notifications: Unread, limits: Limits): Here {
   const presence: PresenceMap = {};
   for (const r of presenceRows) {
     presence[r.device_id] = {
@@ -127,7 +130,7 @@ function toHere(presenceRows: PresenceRow[], leaseRows: LeaseRow[], spaces: Spac
     name: r.device_name,
     until: Number(r.until),
   }));
-  return { presence, leases, spaces, limits };
+  return { presence, leases, spaces, notifications, limits };
 }
 
 /** The reads every poll ends on, and what their results — the last of a
@@ -136,20 +139,23 @@ const reads = (db: D1Database, auth: Auth, now: number): D1PreparedStatement[] =
   db.prepare(PRESENCE_SQL).bind(auth.memberId, now),
   db.prepare(LEASES_SQL).bind(auth.memberId, now),
   spacesStatement(db, auth),
+  unreadStatement(db, auth),
   ...limitsReads(db, now),
 ];
 const answer = (results: D1Result[]): Here => {
-  const [presence, leases, spaces, ...limits] = results;
+  const [presence, leases, spaces, unread, ...limits] = results;
   return toHere(
     (presence?.results ?? []) as PresenceRow[],
     (leases?.results ?? []) as LeaseRow[],
     ((spaces?.results ?? []) as SpaceRow[]).map(toSpace),
+    unreadFrom(unread),
     limitsFrom(limits),
   );
 };
 
 /** Everyone whose last beat still holds, what they hold, the spaces the
- *  caller can open, and the domain's limits. Reads only — the idle poll. */
+ *  caller can open, how many of their notifications are unread, and the
+ *  domain's limits. Reads only — the idle poll. */
 export async function readHere(env: Env, auth: Auth, now = Date.now()): Promise<Here | null> {
   return withDb(env, async (db) => answer(await db.batch(reads(db, auth, now))));
 }

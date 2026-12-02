@@ -1,114 +1,55 @@
-# Notifications plan
+# Notifications, what is left — the plan (not built)
 
 Not built. Delete this file once it is built; the rules move to `cloud.md`, `cloud-people-agents.md`, `ios.md` and `cloud-worker/README.md`.
 
-Built on sharing in place (`docs/cloud-people-agents.md`, *Spaces*): its shares, "Shared with me" and its rights are the ones named here. Each release moves `WORKER_VERSION` and the D1 step once, from what `main` has when it is built.
-
-How a person is mentioned in a note (people in `@`) is piece 4 of [`links-phase2-plan.md`](links-phase2-plan.md); release 2 here builds it together with the notification a mention sends.
+Built on the Notifications list: its `notifications` table and routes, the poll's count, `shared` and `mention` rows, banners while an app runs, and the rule that a notification shows only while its reader can open what it is about. Its rules are in [`cloud-worker/README.md`](../cloud-worker/README.md) *Notifications* (the rows and routes), [`cloud.md`](cloud.md) *Notifications* (the engine), [`architecture.md`](architecture.md) *Notifications* (the list and banners) and [`ios.md`](ios.md). Each release here moves `WORKER_VERSION` and the D1 step once, from what `main` has when it is built.
 
 ## What people get
 
-- **A Notifications list** in every app: a bell with the unread count at the top of the sidebar (Mac, browser), a fourth tab on the iPhone. Newest first; a click opens the thing and marks it read; *Mark all as read*.
-- **Three kinds:** "Maya shared “Q3 plan” with you", "Dave asks to open “Marketing”" (with **Share** and **Dismiss**), and "Maya mentioned you in “Launch notes”".
-- **Banners while an app runs:** a macOS banner when the workspace's window isn't in front, an in-app toast when it is; the same in a browser tab and on the iPhone while it is open.
+- **Request access:** a third kind in the list, "Dave asks to open “Marketing”", with **Share** and **Dismiss**.
 - **An email digest** of what is still unread after a while, through whichever email provider the workspace's admin connects. Only to addresses that are proven: an invitation that arrived by email, or a confirm link.
-- Read is the person's, not the device's: read on the Mac, read on the phone.
+- **Push to a closed app**, later.
 
 ## Decided
 
 By the user, 2026-11-26:
 
-1. All three tiers are designed: the list, in-app push, email.
-2. A digest names who did what and to which document ("Maya mentioned you in Q3 plan"), though the names pass through the team's email provider.
-3. The digest's default is hourly.
-4. For an app that is closed, email is enough for now. Web Push for the browser and iPhone push through a relay come in the near future (*Later: push to a closed app*).
-5. How a mention is written in a note was left to me (`links-phase2-plan.md`, piece 4).
+1. A digest names who did what and to which document ("Maya mentioned you in Q3 plan"), though the names pass through the team's email provider.
+2. The digest's default is hourly.
+3. For an app that is closed, email is enough for now. Web Push for the browser and iPhone push through a relay come in the near future (*Later: push to a closed app*).
 
 Mine, not yet objected to:
 
-- The list is called **Notifications**, behind a bell.
-- Three releases, each useful alone, after the sharing release: (1) the list, shares and requests, banners; (2) people in `@` and mention notifications; (3) email. Then the two pushes.
+- Two releases, each useful alone: (1) Request access; (2) email. Then the two pushes.
 - A request goes to everyone who can open the share, since everyone on a share may add people. Whoever settles it settles it for all; the asker is told only when they are added.
-- A person mentioned who can't open the document gets nothing; the editor offers to share it with them as they are picked.
 - Five email providers first: Cloudflare Email Service, Amazon SES, Loops, Resend, Postmark. Others are added when someone needs one (each is a fetch of ~30 lines). No SMTP.
-
-## The rule
-
-**A notification shows only while its reader can open what it is about.** Taken off a share, or the share deleted: its notifications are gone from the list and the digest. Nothing in D1 names a document: a row holds ids, and each app names the thing as its person can open it now, as a link does.
-
-## The worker
-
-**D1** (`schema.ts`, one step):
-
-```
-notifications (id n-…, member_id, kind, actor, space_id, file_id, at, read_at, emailed_at, done_by)
-              index (member_id, at); kind: shared | request | mention
-```
-
-- `actor`: a member id, or an agent's (an agent's write can mention).
-- `space_id` + `file_id`: what it is about. `file_id` empty for a folder share.
-- `done_by` (requests): who settled it, by sharing or dismissing.
-- The daily sweep deletes rows older than 90 days. Removing a person deletes the rows that are theirs to read; rows they caused stay (the directory keeps their name).
-
-**Who writes a row:**
-
-| Kind | Written by | To |
-| --- | --- | --- |
-| `shared` | the people routes (`POST /api/spaces` with people, `PUT …/members/<id>`), in the same batch | each person added but the caller |
-| `request` | `POST /api/requests` | everyone who can open the share but the asker |
-| `mention` | `POST /api/notifications/mentions` (a Mac, an iPhone), a browser's save, an agent's write (*Mentions*) | each person mentioned who can open the document, but the writer and the writer's own person |
-
-- A mention of one person by one actor in one file while the earlier row is unread moves that row's `at`; no second row.
-- One pending request per person per share; asking again while one is pending writes nothing. At most 20 asks a day per person.
-
-**Routes** (people only; browsers too, all in `ALSO`; agents get none):
-
-```
-GET  /api/notifications[?before=<at>]  {notifications: [{id, kind, actor, space, file, at, read, doneBy}],
-     unread, more}; 50 a page, newest first, filtered by The rule
-POST /api/notifications/read  {ids} | {all: true} → {unread}
-POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} → 202
-POST /api/requests  {space, file?} → 202 {} — the same answer whether the share exists, is deleted,
-     or never was
-POST /api/requests/dismiss  {space, member} → 204; whoever can open the share
-```
-
-- **The poll** carries `notifications: {unread, latest}` (`latest`: the newest unread row's `at`) from one more statement in the batch it already sends: no new request. `null` when D1 fails, as `spaces` is.
-- A request is settled when anyone adds the asker by the people route (their `shared` row is their answer) or dismisses it; every recipient's row gets `done_by`.
 
 ## Request access
 
 - **Where:** wherever a link is refused because the person can't open it (`cloud_follow_link` on a Mac and an iPhone, `followLink` in a browser), for a link into a workspace this device is in. The refusal gets a **Request access** button.
 - `cloud_request_access {url}` → `POST /api/requests {space, file}`. The app answers "If it's still there, the people on it will get your request." That sentence is the same for a share that exists and one that doesn't, so a request never tells a share apart from nothing.
-- The recipients' row offers **Share** (the people route, adding the asker to that share) and **Dismiss**. Settled, it says who settled it and how.
+- The recipients' row offers **Share** (the people route, adding the asker to that share) and **Dismiss** (`cloud_request_dismiss`). Settled, it says who settled it and how.
 
-## Mentions
+**D1** (one step): `notifications` gains `done_by` (who settled a request, by sharing or dismissing) and the kind `request`.
 
-What a mention is in a note, how a save writes it, the `@` list and what agents write: [`links-phase2-plan.md`](links-phase2-plan.md), piece 4. In short, the text says `@Maya Chen` and the sidecar's `{"t":"person",…}` record says whom it means. What follows is only the notification.
+**Who writes a row:** `POST /api/requests`, to everyone who can open the share but the asker.
 
-**A new mention** is a person of whom the document holds more mentions than the version it was last synced from, counted over its markdown and every comment body (`mentionCounts`, `src/docPeople.ts` ⇄ `engine/src/mentions.rs`, held to `verify-harness/mentions-fixture.json`: **change both**). Moving a mention, or taking one out while adding another, sends nothing.
+**Routes** (people only; browsers too, in `ALSO`; agents get none):
 
-- **A Mac and an iPhone:** the engine compares against its merge base when a push carrying the file lands. It queues the people in the unit's state (a quit or offline sends them later) and sends one `POST /api/notifications/mentions` per pass. None on a connect, a join or a resume (first contact). At most 20 documents a pass, so a bulk edit from outside the app can't page everyone.
-- **A browser:** its save (`PUT /api/web/doc`) says whom it newly mentions; it has both versions already.
-- **An agent:** the worker counts in `commit`, which already reads the old text for the marker check.
-- Person records merge like link records (`engine/src/sidecar.rs` ⇄ `mergeMeta`, held by `comments-fixture.json`).
+```
+POST /api/requests  {space, file?} → 202 {} — the same answer whether the share exists, is deleted,
+     or never was
+POST /api/requests/dismiss  {space, member} → 204; whoever can open the share
+```
 
-## The apps
-
-- **Contract:** `CloudStatus.notifications: {unread, latest}` (`status.rs` ⇄ `src/cloud.ts` ⇄ `Payloads.swift`, **change all three**). `cloud_notifications {root, before?}`: the page, each row's thing named as its person can open it, offline-resolved from synced state as `follow` does. `cloud_notifications_read {root, ids | all}`, `cloud_request_access {url}`, `cloud_request_dismiss`. The browser answers each in `src/web/`, saying which engine function it follows.
-- **Mac and browser** (one component in `src/`): the bell beside the workspace name, its list as a panel over the sidebar. Each row: avatar, sentence, the thing's section, time. A row opens its thing as a link does: one not here yet waits a poll.
-- **iPhone:** a fourth tab, **Notifications**, with the unread count as its badge. The same rows and actions.
-
-## In-app push
-
-- A poll whose `notifications.latest` is newer than what this device last showed (kept in the engine's state): the engine reads the newest page and emits `cloud-notified {root, items}` with the new rows, named.
-- **Mac:** a banner when no window of that workspace is in front; a toast and the bell's count when one is. Clicking a banner brings the window forward and opens the thing. It uses `UNUserNotificationCenter` through a macOS-only module, not `tauri-plugin-notification`, which posts through the deprecated `NSUserNotificationCenter` (reports of banners landing silently, suppressed when frontmost). Permission is asked the first time a banner would show. Trap: an unbundled `tauri dev` build can't post one; test with a bundled build under its own identifier.
-- **Browser:** the tab's title carries the count ("(2) Acme"), plus a toast. The panel offers *Show notifications on this computer* (the Notification API, asked on that click), while a tab is open.
-- **iPhone:** an in-app banner and the tab's badge while it is open; the app icon's badge, once notification permission is given.
-- **How soon:** the poll's gap. 15 s while someone works, 1 min in the background, 5 min idle (`Engine::poll_gap`).
-- Each device has *Show banners* on or off in Settings; macOS and iOS have their own switch too.
+- `GET /api/notifications` gains `doneBy` on a row.
+- One pending request per person per share; asking again while one is pending writes nothing. At most 20 asks a day per person.
+- A request is settled when anyone adds the asker by the people route (their `shared` row is their answer) or dismisses it; every recipient's row gets `done_by`.
+- A request's batch is bounded by the people who can open the share.
 
 ## Email
+
+**D1** (one step): `notifications` gains `emailed_at`; `members` gains `email_verified_at`.
 
 ### Proven addresses
 
@@ -149,29 +90,17 @@ type Mailer = { send(mail: Mail): Promise<void> };   // throws a sentence
 - **Footer:** why they get it and *Turn off*. `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), answered by `POST /api/mail/off`. The footer link goes to `/app/mail#t=…`, which asks for a click: link scanners fetch what an email links to.
 - At most 40 emails a run (Free: 50 subrequests an invocation); the rest go in the next run.
 - A failing provider leaves the rows unmailed and says why in Settings → Email (`settings.mail_error`, the last refusal).
-
-## Limits
-
-- The list costs no request: the poll carries the count. Reading a page is one request, and only when `latest` moves or the list is opened.
-- A row is a D1 write per recipient; a request's batch is bounded by the people who can open the share.
-- A Mac sends one mentions request per pass that has new mentions, counted like every request (`HttpRemote::auth`).
 - The cron: 24 invocations a day. Email costs whatever the provider charges.
 
 ## Build order
 
-**Release 1** (after the sharing release): the shared core, shares, requests and banners.
-1. Worker: table, routes, the poll's field, the people routes' rows, the sweep. `cloud-worker/test/run.mjs`.
-2. Engine: the commands, the poll's field, `cloud-notified`. `tests.rs`.
-3. Mac and browser: the bell and list, Request access, banners (the macOS-only module), the browser's title and toast. A `verify-harness` drive.
-4. iPhone: the tab, banners. Journeys on CI.
+**Release 1:** Request access.
+1. Worker: the column and the kind, the two routes, `doneBy`. `cloud-worker/test/run.mjs`.
+2. Engine: `cloud_request_access`, `cloud_request_dismiss`. `tests.rs`.
+3. Mac and browser: the button on a refused link, the row's **Share** and **Dismiss**. A `verify-harness` drive.
+4. iPhone: the same. Journeys on CI.
 
-**Release 2:** people in `@` (`links-phase2-plan.md`, piece 4) and mention notifications.
-1. `peopleToSave`, `src/docPeople.ts` and the fixtures; the list, the pill, the comment box.
-2. Engine: person records in the sidecar merge, `mentions.rs`, the queue.
-3. Worker: rule 3 for agents' writes, their counting, the browser's save, `doklin help documents`.
-4. iPhone: the reader's pill.
-
-**Release 3:** email.
+**Release 2:** email.
 1. Worker: `mail/` and the five adapters, settings routes, tokens, confirm and unsubscribe, the digest, the hourly cron.
 2. Prompts, the update script, the example, `cloudprompts.test.mjs`.
 3. Invite by email: the route, the dialog (Mac, browser, iPhone), `i=` across the link's places.
@@ -179,7 +108,7 @@ type Mailer = { send(mail: Mail): Promise<void> };   // throws a sentence
 
 ## Later: push to a closed app
 
-The user's, for the near future, after the three releases. These are outlines; each gets its design pass before it is built.
+The user's, for the near future, after the two releases. These are outlines; each gets its design pass before it is built.
 
 **Web Push, for a browser** (a release of its own):
 

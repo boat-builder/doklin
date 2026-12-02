@@ -650,6 +650,7 @@ await page.evaluate(() => {
       public: [],
       presence: [],
       leases: [],
+      notifications: { unread: 0, latest: 0 },
       spaces: [],
     },
   ]);

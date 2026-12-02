@@ -448,6 +448,36 @@
       const versionsFor = (path) =>
         window.__versions.histories[path] ?? { root: "/docs", currentHash: null, versions: [] };
 
+      // What this person was told, as the engine names each row
+      // (`CloudNotification`, src/cloud.ts), newest first: what
+      // `cloud_notifications` pages through and `cloud_notifications_read`
+      // marks. `__tell` adds rows the way a poll hears of them — the count
+      // in the status, and `cloud-notified` unless this Mac shows no
+      // banners — with `front` as the engine would say it.
+      window.__told = [];
+      window.__banners = true;
+      window.__notificationsError = null;
+      const NOTIFICATIONS_PAGE = 50;
+      const unreadOf = () => {
+        const unread = window.__told.filter((n) => !n.read);
+        return { unread: Math.min(unread.length, 100), latest: unread[0]?.at ?? 0 };
+      };
+      const restateUnread = () => {
+        for (const s of window.__cloud.statuses) patchStatus(s.root, { notifications: unreadOf() });
+      };
+      window.__tell = (rows, front = true, root = "/docs") => {
+        window.__told = [...rows, ...window.__told];
+        restateUnread();
+        if (window.__banners) window.__emit("cloud-notified", { root, items: rows, front });
+      };
+      // What an open from outside the app queued for this window (a banner
+      // chosen, `doklin open`): `__show` queues one and pings the window.
+      window.__shows = [];
+      window.__show = (show) => {
+        window.__shows.push(show);
+        window.__emit("window-shows", null);
+      };
+
       const record = (cmd, args) => window.__cloud.calls.push({ cmd, args });
       const recordVersion = (cmd, args) => window.__versions.calls.push({ cmd, args });
       const hostOf = (endpoint) => endpoint.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -473,6 +503,7 @@
         public: [],
         presence: [],
         leases: [],
+        notifications: unreadOf(),
         spaces: [],
       });
 
@@ -511,9 +542,10 @@
           if (cmd.startsWith("cloud_")) record(cmd, args);
           if (cmd.startsWith("versions_")) recordVersion(cmd, args);
           switch (cmd) {
-            // Nothing opened from outside the app is waiting for this window.
+            // What was opened from outside the app for this window: nothing,
+            // until a drive queues something (`__show`).
             case "take_window_shows":
-              return Promise.resolve([]);
+              return Promise.resolve(window.__shows.splice(0));
             case "take_window_init":
               return Promise.resolve({
                 isMain: true,
@@ -604,6 +636,43 @@
             /* ----- the fake engine ----- */
             case "cloud_status":
               return Promise.resolve(window.__cloud.statuses);
+            // The Notifications list: a page of fifty, the page after by
+            // what the one before ended on, and the count in the status at
+            // once, as the engine has it.
+            case "cloud_notifications": {
+              if (window.__notificationsError) return Promise.reject(window.__notificationsError);
+              const from = args.before == null ? 0 : window.__told.findIndex((n) => n.id === args.before) + 1;
+              const items = window.__told.slice(from, from + NOTIFICATIONS_PAGE);
+              const more = window.__told.length > from + NOTIFICATIONS_PAGE;
+              restateUnread();
+              return Promise.resolve({
+                items: items.map((n) => ({ ...n })),
+                unread: unreadOf().unread,
+                next: more ? items[items.length - 1].id : null,
+              });
+            }
+            case "cloud_notifications_read": {
+              window.__told = window.__told.map((n) => (args.ids == null || args.ids.includes(n.id) ? { ...n, read: true } : n));
+              restateUnread();
+              return Promise.resolve(unreadOf().unread);
+            }
+            // The workspace's people and agents as the engine holds them:
+            // the People list's members, somebody removed, and an agent of
+            // this person's. Every ask is among the recorded calls, with
+            // whether it may ask the domain again (`fresh`).
+            case "cloud_directory": {
+              const people = window.__cloud.people;
+              return Promise.resolve([
+                ...people.members.map((m) => ({ id: m.id, name: m.name || m.email, person: null, gone: false })),
+                { id: "m-gone", name: "Dana Old", person: null, gone: true },
+                { id: "a-helper", name: "Helper", person: people.me, gone: false },
+              ]);
+            }
+            case "cloud_banners":
+              return Promise.resolve(window.__banners);
+            case "cloud_set_banners":
+              window.__banners = args.on;
+              return Promise.resolve(null);
             case "cloud_mint_token":
               return Promise.resolve(window.__cloud.token);
             case "cloud_probe":

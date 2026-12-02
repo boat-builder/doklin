@@ -33,6 +33,9 @@ import type {
   CloudInvited,
   CloudMarker,
   CloudMember,
+  CloudNotifications,
+  CloudNotifiedEvent,
+  DirectoryPerson,
   CloudPageLink,
   CloudPastedInvite,
   CloudPendingAddsEvent,
@@ -299,6 +302,34 @@ export interface Cloud {
   /** Take a tag out of the list. The notes that have it keep their line,
    *  which is then plain frontmatter. */
   removeTag(root: string, name: string): Promise<void>;
+
+  /** The workspace's people and agents, as this device holds them: whom a
+   *  mention can mean (`peopleOf`, src/cloud.ts). `fresh`: somebody is about
+   *  to pick one (the `@` list opened), so the domain is asked again first
+   *  when what is held is a few minutes old; a person invited since is then
+   *  in it. */
+  directory(root: string, fresh: boolean): Promise<DirectoryPerson[]>;
+
+  /** What this person was told, newest first, a page at a time: the newest,
+   *  or the one after a page (`before`: that page's `next`). Only what they
+   *  can open now is in it; how many are unread is the status's
+   *  (`CloudStatus.notifications`). */
+  notifications(root: string, before?: string | null): Promise<CloudNotifications>;
+  /** Mark notifications read, by their ids, or — `null` — every one shown.
+   *  Read is the person's, on every device of theirs. Resolves to how many
+   *  are unread after; the status says so at once. */
+  notificationsRead(root: string, ids: string[] | null): Promise<number>;
+  /** There is something new. With `front`, this workspace's window has
+   *  focus and the app says it (a toast); without, the device's own banner
+   *  has said it, where it shows one, and choosing that banner arrives as a
+   *  `Show`. */
+  onNotified(cb: (e: CloudNotifiedEvent) => void): Unsubscribe;
+  /** Whether this device shows banners for what is new: toasts and its own
+   *  banners both, for every workspace on it. They show until turned off. */
+  banners(): Promise<boolean>;
+  /** Show them, or stop. While they are off nothing is kept to show later:
+   *  the list has what came, and the unread count still moves. */
+  setBanners(on: boolean): Promise<void>;
 }
 
 /* ---------- What a platform may not have ---------- */
@@ -527,17 +558,29 @@ export type WindowInit = {
 };
 
 /** Something an open from outside the app asked this window to show
- *  (`Show` in src-tauri/src/external_open.rs — change both). */
-export type Show = { path: string; kind: "file" | "folder" };
+ *  (`Show` in src-tauri/src/external_open.rs — change both): a file, a
+ *  folder, or — `path` being the workspace's — its Notifications list. */
+export type Show = { path: string; kind: "file" | "folder" | "notifications" };
 
 /** Opens from outside the app that land in this window: a link followed, a
- *  document handed over by whatever opens those here. */
+ *  document handed over by whatever opens those here, a banner chosen. */
 export interface Shows {
   /** What has been asked for since this was last asked. Rejects, with the
    *  reason as a sentence, when what was asked for cannot be shown. */
   take(): Promise<Show[]>;
   /** There is something to take. */
   onArrive(cb: () => void): Unsubscribe;
+}
+
+/** The device's own banners, where it has to be asked before it shows one:
+ *  a browser. Absent where the device asks by itself, the first time one
+ *  would show. */
+export interface BannerAsk {
+  /** Whether there is still something to ask: the device has neither
+   *  allowed them nor refused. */
+  open(): boolean;
+  /** Ask it, on a click. Resolves to whether it allowed them. */
+  ask(): Promise<boolean>;
 }
 
 /** A browser's own Back and Forward. Each step a tab takes by a link
@@ -699,6 +742,7 @@ export interface Backend {
   readonly session?: Session;
   readonly versions?: Versions;
   readonly shows?: Shows;
+  readonly bannerAsk?: BannerAsk;
   readonly leaving?: Leaving;
   readonly browserHistory?: BrowserHistory;
   readonly windows?: Windows;

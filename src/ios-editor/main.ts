@@ -11,7 +11,7 @@
 // (src/metaFile.ts). Links to other documents are the Mac's too
 // (src/linkMark.ts): each is shown where its file is now, `@` lists the
 // workspace's documents above the keyboard, and what the editor hands back
-// is the note with the link records its sidecar is to hold. Nothing here
+// is the note with the link and person records its sidecar is to hold. Nothing here
 // fetches: the app serves this page and the workspace's pictures itself, and
 // blocks every other load.
 //
@@ -22,11 +22,14 @@
 //
 // The bridge (change both sides with NoteEditor.swift):
 //   native → page   window.doklin.load({markdown, meta, note, name, documents,
-//                     recent, workspace, block, prefix, naming, tags})
+//                     recent, workspace, people, readers, block, prefix,
+//                     naming, tags})
 //                   window.doklin.head({head, tags})  the block is this now
 //                     (a tag set on another device while nothing in the
 //                     body changed): put back on every write from now on
 //                   window.doklin.documents(list)  the workspace's documents changed
+//                   window.doklin.people({people, readers})  its people
+//                     changed, or who can open the note did
 //                   window.doklin.named({name, note, title, problem})  the
 //                     name now, after the title asked for (problem: why it
 //                     could not be; null when it is)
@@ -36,12 +39,14 @@
 //                   window.doklin.markdown()       what a write now would hold
 //                   window.doklin.editable(on)     off while another device holds it
 //                   window.doklin.blur()
-//   page → native   {kind: "ready"} once, {kind: "loaded", markdown, links}
-//                   (the baseline: the note as the editor would write it),
-//                   {kind: "changed", markdown, links}, {kind: "relinked",
-//                   markdown, links} (its links shown anew: not an edit),
-//                   {kind: "selection", marks, block}, {kind: "notice",
-//                   message}, {kind: "failed", message}, {kind: "title",
+//   page → native   {kind: "ready"} once, {kind: "loaded", markdown, links,
+//                   people} (the baseline: the note as the editor would
+//                   write it), {kind: "changed", markdown, links, people},
+//                   {kind: "relinked", markdown, links, people} (its links
+//                   shown anew: not an edit), {kind: "selection", marks,
+//                   block}, {kind: "notice", message, share} (`share`: the
+//                   member id of somebody just mentioned who cannot open
+//                   the note, else null), {kind: "failed", message}, {kind: "title",
 //                   title, left} (make it the name; `left`: the title was
 //                   left that way)
 // `links` are the records the note's sidecar is to hold, `[id, file]` each.
@@ -83,6 +88,7 @@ import { CALLOUT_PICK_EVENT, calloutPlugins, removeCallout, setCalloutKind, type
 import { CALLOUTS, CALLOUT_KINDS, calloutIconSvg } from "../calloutTypes";
 import { criticCopyPlugin } from "../criticPlugin";
 import { indexDocuments, sectionOf, splitLinkRecords, type WorkspaceDocument } from "../docLinks";
+import type { Person } from "../docPeople";
 import {
   configureLinkClipboard,
   configureLinkMark,
@@ -90,7 +96,7 @@ import {
   linkPlugins,
   NO_LINKS,
   relinkDocument,
-  setLinkRecords,
+  setNoteRecords,
   type LinkContext,
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
@@ -125,6 +131,11 @@ export type Load = {
   documents: WorkspaceDocument[];
   recent: string[];
   workspace: string;
+  /** The workspace's people, whom a mention can mean (never an agent); null
+   *  where nobody can be mentioned. And who can open the note, by member
+   *  id: null when everyone in the workspace can. */
+  people: Person[] | null;
+  readers: string[] | null;
   /** The top-level block to start at, counted from 0; null for the top. */
   block: number | null;
   /** What that block's text begins with: the check that it is the one meant. */
@@ -135,8 +146,9 @@ export type Load = {
   tags: TagDef[];
 };
 
-/** The note as a write would hold it, and its sidecar's link records. */
-type Written = { markdown: string; links: [string, string][] };
+/** The note as a write would hold it, and its sidecar's link records and
+ *  the person records its text uses. */
+type Written = { markdown: string; links: [string, string][]; people: [string, string][] };
 
 type Message =
   | { kind: "ready" }
@@ -144,7 +156,7 @@ type Message =
   | ({ kind: "changed" } & Written)
   | ({ kind: "relinked" } & Written)
   | { kind: "selection"; marks: string[]; block: string }
-  | { kind: "notice"; message: string }
+  | { kind: "notice"; message: string; share: string | null }
   | { kind: "failed"; message: string }
   | { kind: "title"; title: string; left: boolean };
 
@@ -179,7 +191,7 @@ const title = makeTitle(document.getElementById("title") as HTMLElement, {
     v.dispatch(v.state.tr.setSelection(Selection.atStart(v.state.doc)).scrollIntoView());
     v.focus();
   },
-  putBack: (message) => post({ kind: "notice", message }),
+  putBack: (message) => post({ kind: "notice", message, share: null }),
 });
 
 /** The note's tags under its title, as the reader shows them
@@ -205,24 +217,34 @@ function showTags() {
 }
 
 /** What the file would hold: the frontmatter, then the editor's markdown
- *  with its comments as bare markers; and the records of its links. */
+ *  with its comments as bare markers; and the records of its links and of
+ *  the people it mentions. */
 function toDisk(editorMarkdown: string): Written {
-  const { md, records } = splitLinkRecords(editorMarkdown);
+  const { md, records, people } = splitLinkRecords(editorMarkdown);
   return {
     markdown: head + (keepInline ? md : extractMarkdown(md).md),
     links: records.map((r) => [r.id, r.file]),
+    people: people.map((r) => [r.id, r.member]),
   };
 }
 
-function contextFor(note: string, documents: WorkspaceDocument[], recent: string[], workspace: string): LinkContext {
+/** The note's context at `note` among `documents`; whom it can mention and
+ *  who can open it are `from`'s. */
+function contextFor(
+  note: string,
+  documents: WorkspaceDocument[],
+  from: Pick<LinkContext, "recent" | "workspace" | "people" | "readers">,
+): LinkContext {
   const docs = indexDocuments(documents);
   return {
     note: { path: note, section: sectionOf(note, docs) },
     docs,
-    recent,
-    workspace,
+    recent: from.recent,
+    workspace: from.workspace,
     placement: "keyboard",
-    notify: (message) => post({ kind: "notice", message }),
+    people: from.people,
+    readers: from.readers,
+    notify: (message, share) => post({ kind: "notice", message, share: share?.id ?? null }),
   };
 }
 
@@ -260,7 +282,12 @@ async function load(input: Load): Promise<void> {
     const meta = input.meta ? parseEntityMeta(input.meta) : null;
     const threads = meta?.mthreads ?? [];
     listed = input.documents;
-    links = contextFor(input.note, input.documents, input.recent, input.workspace);
+    links = contextFor(input.note, input.documents, {
+      recent: input.recent,
+      workspace: input.workspace,
+      people: input.people,
+      readers: input.readers && new Set(input.readers),
+    });
     title.load(input.name);
     const editor = new Crepe({
       root,
@@ -312,7 +339,7 @@ async function load(input: Load): Promise<void> {
       configureLinkMark(ctx);
       configureLinkClipboard(ctx);
       ctx.set(linkContextCtx.key, links);
-      setLinkRecords(ctx, meta?.links ?? []);
+      setNoteRecords(ctx, { links: meta?.links ?? [], people: meta?.people ?? [] });
     });
     editor.on((api) => {
       api.markdownUpdated((_ctx, markdown) => post({ kind: "changed", ...toDisk(markdown) }));
@@ -425,11 +452,26 @@ function blockAt(v: EditorView): string {
 }
 
 /** The workspace's documents changed: each link shown where its file is
- *  now. The app hears what the note held first, then what it holds. */
+ *  now. */
 function documents(list: WorkspaceDocument[]) {
   if (!links.note) return;
   listed = list;
-  links = contextFor(links.note.path, list, links.recent, links.workspace);
+  links = contextFor(links.note.path, list, links);
+  follow();
+}
+
+/** The workspace's people changed, or who can open the note did (a share
+ *  made from the notice, say): the list `@` opens offers them as they are
+ *  now, and each mention shows its person's name now. */
+function people(now: Pick<Load, "people" | "readers">) {
+  if (!links.note) return;
+  links = { ...links, people: now.people, readers: now.readers && new Set(now.readers) };
+  follow();
+}
+
+/** The editor takes the note's context as it is now. The app hears what
+ *  the note held first, then what it holds. */
+function follow() {
   const v = view();
   if (!crepe || !v) return;
   crepe.editor.ctx.set(linkContextCtx.key, links);
@@ -442,7 +484,7 @@ function documents(list: WorkspaceDocument[]) {
 function named(answer: { name: string; note: string; title: string; problem: string | null }) {
   title.named(answer.name, answer.title, answer.problem);
   if (!links.note || links.note.path === answer.note) return;
-  links = contextFor(answer.note, listed, links.recent, links.workspace);
+  links = contextFor(answer.note, listed, links);
   crepe?.editor.ctx.set(linkContextCtx.key, links);
 }
 
@@ -601,6 +643,7 @@ declare global {
       load: (input: Load) => Promise<void>;
       head: (now: { head: string; tags: TagDef[] }) => void;
       documents: (list: WorkspaceDocument[]) => void;
+      people: (now: Pick<Load, "people" | "readers">) => void;
       named: (answer: { name: string; note: string; title: string; problem: string | null }) => void;
       command: (name: string) => void;
       markdown: () => Written | null;
@@ -618,6 +661,7 @@ window.doklin = {
     showTags();
   },
   documents,
+  people,
   named,
   command,
   markdown: () => (crepe ? toDisk(crepe.getMarkdown()) : null),

@@ -1042,6 +1042,7 @@ name = "doklin"
 version = "0.1.162"
 dependencies = [
  "base64 0.23.1",
+ "block2",
  "doklin-engine",
  "futures-util",
  "getrandom 0.2.17",
@@ -1051,6 +1052,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-user-notifications",
  "pdf-extract",
  "pdfium-render",
  "png",
@@ -3002,6 +3004,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags 2.13.1",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]

@@ -49,17 +49,19 @@
   records nothing uses, never a text without its records. A browser's save
   is one manifest write, so it needs neither.
 - **The editor's markdown ends with a records line** when its note has links
-  to documents: an html comment marked by a private-use character, holding
-  the `link` records the sidecar is to hold (`recordsLine`,
-  `src/docLinks.ts`). It is the editor's form, like a comment's inline body:
+  to documents or mentions people: an html comment marked by a private-use
+  character, holding the `link` and `person` records the sidecar is to hold
+  for its text (`recordsLine`, `src/docLinks.ts`). It is the editor's form,
+  like a comment's inline body:
   `splitLinkRecords` takes it off before anything is written, copied or
   compared with disk (`writeToDisk`, the untitled save, *Copy with
   comments*, the iPhone's `toDisk`). A save's records are the editor's; a
   meta-only write (the rail's) writes the ones of the text on disk
   (`metaLinksRef`), so it never drops a record that text uses.
 - What a platform may not have is an optional group on `Backend` (`setup`,
-  `sync`, `domain`, `access`, `spaces`, `session`, `versions`, `shows`,
-  `leaving`, `windows`, `untitled`, `localFiles`, `pdf`, `updater`), never a flag and
+  `sync`, `domain`, `access`, `shares`, `session`, `versions`, `shows`,
+  `bannerAsk`, `leaving`, `browserHistory`, `windows`, `untitled`,
+  `localFiles`, `pdf`, `updater`), never a flag and
   never a check of which platform this is. The group is asked for where the
   feature comes into view; what is behind that takes the group, or a handler,
   as a prop, and a missing one is a button, a menu row or a shortcut that is
@@ -466,6 +468,168 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   before the old name leaves the list. An html-only document has no tags, so
   its card sits with the notes that have no value and never changes column.
 
+## Mentions (`src/docPeople.ts`, `src/personNode.ts`, `src/mentionMenu.ts`)
+
+Who is told of one: [cloud.md](cloud.md) *Notifications*.
+
+- **A mention's text is `@Maya Chen`**: an `@` and the person's name as the
+  directory has it. The `@` is kept so that anyone reading the text can tell
+  a mention from a name: people, agents, other editors, a search. It is the
+  one `@` a note keeps: a date leaves words, a document leaves a link. No
+  member id is in the text, as no file id is.
+- **The sidecar says whom it means**:
+  `{"t":"person","id":<the name, folded>,"member":"m-…"}`, one record per
+  name for the whole document: its markdown and every comment on it. As
+  with a link, the text says it and the record only finds the person again
+  after a rename, or when a second person takes the same name. Read and
+  written in `metaFile.ts` ⇄ `MetaFile.swift`, merged in `sidecar.rs` ⇄
+  `mergeMeta` (**change all four**; `comments-fixture.json`'s `meta` and
+  `mergeMeta`). One name filed under two people on two sides keeps the
+  lowest member id (`merge_people` ⇄ `mergePeople`).
+- **Folded** (`foldName`): ends trimmed, each run of spaces one space, each
+  character lowered on its own, never by its neighbours, so every port
+  folds alike (a whole-string lowering makes a final sigma another letter).
+- **A mention in text is found by one rule** (`mentionsIn`): an `@` at the
+  start or after a space, punctuation or a symbol, then a name in any case,
+  then the end or anything but a letter or a digit; the longer of two names
+  that fit; any run of spaces inside a name but never a line's end; a
+  backslash before punctuation read past (markdown's escape, also before
+  the `@`: a name with `_` or `*` in it is stored escaped).
+- **The rules are held to one answer**: `foldName`, `mentionsIn` and
+  `peopleForSidecar` are ported to Swift (`Markdown/Mentions.swift`), and
+  `mentionsIn` with the count of new mentions (`proseOf`, `mentionCounts`,
+  `newlyMentioned`) to Rust (`engine/src/cloud/mentions.rs`), held by
+  `verify-harness/people-fixture.json` and `mentions-fixture.json`:
+  **change all three**. The worker runs the module itself (`agentPeople.ts`).
+- **What a save writes** (`peopleToSave`, which has no port: an iPhone's
+  note is saved by its editor's page, which is this code):
+  1. A mention picked from `@`, or pasted from another note, gets a record
+     from the person it was made with.
+  2. A mention that has a record keeps it, written as `@` and that person's
+     name now: a rename reaches the text at the next save.
+  3. An `@` followed by a name that exactly one person here has (any case,
+     nobody removed) and no record gets one. That is how a mention typed by
+     hand, and an agent's, become mentions. A name two people share, or
+     nobody has, stays text.
+  4. A record whose words are gone from the document is dropped.
+- **In the editor a mention is one node** (`personNode.ts`, wired by
+  `linkMark.ts`): a pill the caret does not enter and Backspace removes
+  whole. Text becomes pills when a note is read (`readPeople`), each pill
+  is written `@` and its person's name now (`writePeople`), and the records
+  ride the editor's records line beside the links'. A rename while a note
+  is open goes with `relinkDocument`, out of the undo history. A mention
+  typed by hand is a pill the next time the note is read.
+- **A pill shows the person's name now**, grey for somebody removed (`gone`
+  in the directory). Somebody the directory does not list yet shows as
+  written, not grey. A public page and a PDF show the words, with no pill.
+- **A comment keeps the words it was written with** through a rename; its
+  pill shows the name now (`mentionParts`). Its mention is found by the
+  document's records, else by a name one person has; its record stays under
+  the words it says, so a document can hold two names for one person. The
+  sidecar's records are the note's and the comments' together
+  (`peopleForSidecar`): a save of the text drops the ones nothing uses; a
+  write of a comment alone drops none, since it does not read the text.
+  Somebody picked in a comment's box is filed at once (`pickedInComment`,
+  `src/App.tsx`), which is how a name two people share means the one
+  picked.
+
+The `@` list:
+
+- **Three groups: Date, People, Documents**, of three, five and six rows at
+  most. With nothing typed its first row is *Today*, so Enter on a bare `@`
+  writes today's date. Where it opens is `opensAt`: after a space or
+  punctuation, never inside a word (an email address stays one), in code or
+  in a link's words.
+- **The people are the directory's** (`Cloud.directory`, `cloud_directory
+  {root, fresh}`; `peopleOf`, `src/cloud.ts`, leaves the agents out): never
+  an agent, never somebody removed, and the person themself like anybody.
+  The list opening asks `fresh` (`LinkContext.asked`), so somebody invited
+  a minute ago is in it ([cloud.md](cloud.md) *Notifications*). A note in no
+  section, an untitled one and a folder that does not sync offer no people
+  (`LinkContext.people` null).
+- **Who can open the note comes first** (`LinkContext.readers`, from
+  `audienceOf`, `src/cloud.ts`: everyone in Library, its person alone in My
+  files, a share's `members` and `above`), then a line, then everyone else.
+- **Picking somebody below the line warns and offers Share**
+  (`cannotOpenNotice`; `LinkContext.notify(message, share)` names the
+  person): the app's toast opens the Share dialog on that one document with
+  them entered (`ShareTarget.pick`), also when it sits in a folder shared
+  with others, and nothing is shared until the author confirms there. The
+  mention is written either way, and until the document is shared the
+  person is told nothing.
+- **Two people of one name in one document**: the list warns
+  (`sameNameNotice`), and the first keeps the words.
+- **A comment's box** (`CommentsRail.tsx`, `useMentionBox`) opens the same
+  list, people only, six at most.
+- **The pointer chooses a row only by moving** (`MentionList.pointer`): a
+  list that opens, or is drawn again, under a pointer at rest leaves the
+  choice with the keyboard. A browser tells a row the pointer is on it when
+  the row appears under it, and Enter would then pick that row: the wrong
+  person, who would be told.
+- **Dates** (`src/docDates.ts`): `@today`, `@tomorrow`, `@yesterday`, a
+  weekday (`@friday` is the next one) or a typed date, words in any case. A
+  typed date is a month's name, short or whole, with a day on either side
+  of it ("dec 5", "5 December"), or the day first in numbers: `dd/mm`,
+  `dd/mm/yy`, `dd/mm/yyyy`, and the same three with `-`. With no year it is
+  this year's; `yy` is 20yy; one digit will do for a day or a month; a date
+  that does not exist offers nothing. Picking writes the date as words
+  ("November 28, 2026"), with no record and no `@`, and tells nobody. A
+  typed date has a space in it, and a space with nothing to pick otherwise
+  ends the list: it stays open while what is typed could still become a
+  date (`dateBegun`).
+- Every editor on a page has a list of its own (`.doc-mention-menu`): a
+  drive with more than one finds the one that is not hidden.
+
+## Notifications (`src/Notifications.tsx`, `src/web/banners.ts`, `src-tauri/src/banners.rs`)
+
+What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.md)
+*Notifications*. What the engine answers: [cloud.md](cloud.md) *Notifications*.
+
+- **The bell** is in `SidebarHeader` (`src/Sidebar.tsx`), with the unread
+  count ("99+" from 100, `unreadLabel`). The list takes the sidebar's
+  column, as Search does (`sidebarMode`, `src/App.tsx`), newest first, with
+  *Mark all as read*.
+- **`openNotification` (`src/App.tsx`) is the one way a notification
+  opens**, from a row or a toast: a document in its tab, a shared folder
+  shown in the tree, and a sentence for what is not here yet. It marks the
+  row read. The list stays in the sidebar beside a document its row opened.
+- **A row, a toast and a banner say one sentence**, the engine's (`text`):
+  nothing here words a notification.
+- The list reads its newest page when it opens and again only when the
+  status says something it did not do itself (`known`): a mark made in it
+  costs no second read.
+- **What is new is said once, by one of two**: `cloud-notified` carries
+  `front` (a window of the workspace has focus; `document.hasFocus()` in a
+  browser). With `front` the app says it, in a toast that leaves on its own
+  (`pushNews`); without, the device's own banner does. More than three at
+  once are one line, "4 new notifications", which opens the list
+  (`NOTIFIED_EACH`, `src/cloud.ts` ⇄ `EACH_MOST`, `src-tauri/src/banners.rs`:
+  **change both**).
+- **A Mac's banner** (macOS-only, `banners.rs`, handed the event by
+  `MacHost::emit`) posts through `UNUserNotificationCenter`, which asks the
+  person the first time. It is titled with the workspace's name and makes
+  no sound; its id is its row's, its thread the workspace's folder. Choosing
+  one marks the row read and goes the way every open from outside does
+  (`show_chosen`, `external_open.rs`): a `Show` of a file, a folder, or the
+  kind `notifications` (the list) when there is nothing here to open.
+- **A browser's banner** (`src/web/banners.ts`) posts through the
+  Notification API once the person has allowed it; the list offers *Show
+  notifications on this computer* until they are asked (`Backend.bannerAsk`:
+  the permission needs that click). Choosing one arrives as a `Show` too.
+  The tab's title carries the count before whatever the app titled it
+  ("(2) Plan.md", `retitle`, `src/web/backend.ts`).
+- ***Show banners*** (Settings) is the device's, for every workspace on it,
+  on until turned off (`Cloud.banners`, `Cloud.setBanners`). Off, nothing
+  new is said, toasts included, and nothing is kept to say later; the bell
+  still counts.
+- Traps: an unbundled `tauri dev` build cannot post a macOS banner, and
+  asking for the notification center there raises, so `bundled`
+  (`banners.rs`) goes by the app's path: a development build has an
+  identifier (its Info.plist is embedded) and still no bundle. A page nobody
+  is looking at answers `document.hasFocus()` differently in each browser
+  engine. A hidden tab stalls `requestAnimationFrame`: nothing about a toast
+  waits on one.
+
 ## Editor traps
 
 - A picture a note names by a path is asked for nowhere (`pictureAddress`,
@@ -488,7 +652,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - Links to documents (`src/linkMark.ts`): Crepe's link mark carries one more
   attribute, `doklin` (the file id, and what the link was read and shown
   as). The note's records and its place in the workspace must be in the
-  editor's ctx before Crepe parses (`linkRecords`, `links`), and a change of
+  editor's ctx before Crepe parses (`linkRecords`, `personRecords`,
+  `links`), and a change of
   `links` relinks in place, outside the undo history. A relink is not an
   edit: the editor reports the text as it stood through `onChange`, then the
   relinked text through `onRelinked`, which the host takes as its baseline
@@ -499,8 +664,14 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   (`clipboardTextSerializer`, a view prop, so it is asked before Milkdown's
   clipboard plugin).
 - The `@` list (`src/mentionMenu.ts`) opens on an `@` typed through
-  `handleTextInput`, never on the caret landing after one, and the `@` is
-  never stored.
+  `handleTextInput`, never on the caret landing after one. Only a person's
+  mention keeps its `@` in the text (*Mentions*, above).
+- The mentions are read out of a note's text after its comments are
+  (`criticRemark` before `linkPlugins`, in every editor): a comment has to
+  be whole in one run of text to be found, and its body is no place for a
+  pill.
+- Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
+  reused and a handler can run twice.
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*
   source, never both, driven by `:focus-within` plus the `.dk-figure-editing`

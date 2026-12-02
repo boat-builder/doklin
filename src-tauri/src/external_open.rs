@@ -31,9 +31,11 @@ const SHOWS_EVENT: &str = "window-shows";
 pub(crate) enum ShowKind {
     File,
     Folder,
+    /// The workspace's Notifications list; `path` is the workspace's folder.
+    Notifications,
 }
 
-/// One thing a window is asked to show. Mirrored by `WindowShow` in
+/// One thing a window is asked to show. Mirrored by `Show` in
 /// src/backend.ts — change both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Show {
@@ -104,6 +106,19 @@ enum Placement {
     LoneFile(String),
     /// Inside a connected workspace: that workspace's window, showing this.
     InWorkspace { root: String, show: Show },
+}
+
+/// A banner was chosen (banners.rs): what it is about goes the way every
+/// open from outside does, when it is on this Mac. Otherwise — a banner
+/// that stood for many, one whose document is not here, or is gone — the
+/// workspace's window comes forward showing its Notifications list. Must
+/// run on the main thread.
+#[cfg(target_os = "macos")] // macOS-only: banners.rs is
+pub(crate) fn show_chosen(app: &AppHandle, root: String, target: Option<String>) {
+    match target.map(PathBuf::from).filter(|path| path.exists()) {
+        Some(path) => handle_external_open(app, vec![path]),
+        None => deliver(app, root.clone(), Some(Show { path: root, kind: ShowKind::Notifications })),
+    }
 }
 
 /// Where `path` (resolved) goes, given each connected workspace's root as

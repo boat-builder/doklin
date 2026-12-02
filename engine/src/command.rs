@@ -123,6 +123,13 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_link_target" => json(cloud::cloud_link_target(core, a.get("url")?)?),
         "cloud_recent" => json(cloud::cloud_recent(core, a.get("root")?, a.get("limit")?).await?),
         "cloud_documents" => json(cloud::cloud_documents(core, a.get("root")?).await?),
+        "cloud_directory" => json(cloud::cloud_directory(core, a.get("root")?, a.get("fresh")?).await?),
+        "cloud_notifications" => json(cloud::cloud_notifications(core, a.get("root")?, a.get("before")?).await?),
+        "cloud_notifications_read" => {
+            json(cloud::cloud_notifications_read(core, a.get("root")?, a.get("ids")?).await?)
+        }
+        "cloud_banners" => json(cloud::cloud_banners(core)?),
+        "cloud_set_banners" => json(cloud::cloud_set_banners(core, a.get("on")?)?),
         "cloud_pages" => json(cloud::cloud_pages(core, a.get("root")?).await?),
         "cloud_page_take_down" => json(cloud::cloud_page_take_down(core, a.get("root")?, a.get("slug")?).await?),
         "cloud_wipe" => json(cloud::cloud_wipe(core, a.get("root")?).await?),

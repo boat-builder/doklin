@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { pressedOutside } from "./dismiss";
 import { backend } from "./backend";
 import { isAppShortcut, type AppShortcut } from "./keys";
-import CommentsRail, { type EditTarget, type RailThread } from "./CommentsRail";
+import CommentsRail, { type EditTarget, type RailPeople, type RailThread } from "./CommentsRail";
 import {
   addHtmlReply,
   anchorFromFrame,
@@ -74,6 +74,8 @@ type Props = {
   threads: HtmlThread[];
   onThreadsChange: (next: HtmlThread[]) => void;
   commentAuthor: string;
+  // Whom a comment can mention (CommentsRail). Omit where nobody can be.
+  railPeople?: RailPeople;
   // A link clicked in the rendition, as the app follows one in a note: a web
   // address as the frame resolved it, anything else (a path to a document)
   // as the markup writes it, and whether ⌘ or Ctrl asked for a new tab.
@@ -201,6 +203,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
     threads,
     onThreadsChange,
     commentAuthor,
+    railPeople,
     onFollowLink,
     commentsEnabled = true,
     commentsVisible = true,
@@ -873,6 +876,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
               activeId={activeId}
               editing={editing}
               selfAuthor={commentAuthor}
+              people={railPeople}
               hoverId={hover}
               onHover={setCardHover}
               floor={pageHeight ?? undefined}

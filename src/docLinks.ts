@@ -15,7 +15,7 @@
 // and `shownWords` (ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift),
 // held to the same cases (verify-harness/links-fixture.json): change both.
 
-import type { LinkRecord } from "./metaFile";
+import type { LinkRecord, PersonRecord } from "./metaFile";
 
 // Fold "." and ".." out of a slash path, the way the filesystem would. A ".."
 // that walks past an absolute root is dropped; on a relative path it is kept,
@@ -329,45 +329,53 @@ export function shownLink(from: string, link: { href: string; words: string }, d
 /* ---------- The editor's form ---------- */
 
 // What the editor hands the app for a note is its markdown with one more
-// line at the end: the link records the note's sidecar is to hold, in an
-// html comment. The app splits it off before anything is written
-// (`splitLinkRecords`), so it never reaches a file, a clipboard or a
-// person. A private-use character marks it as the editor's own.
-const RECORDS_LINE = "<!--\u{E000}doklin-links ";
+// line at the end: the records the note's sidecar is to hold, of its links
+// and of the people it mentions (src/docPeople.ts), in an html comment. The
+// app splits it off before anything is written (`splitLinkRecords`), so it
+// never reaches a file, a clipboard or a person. A private-use character
+// marks it as the editor's own.
+const RECORDS_LINE = "<!--\u{E000}doklin-records ";
 
 /** The records line the editor ends its markdown with: empty for none. */
-export function recordsLine(records: LinkRecord[]): string {
-  if (records.length === 0) return "";
-  const json = JSON.stringify(records.map((r) => [r.id, r.file])).replace(/>/g, "\\u003e");
-  return `${RECORDS_LINE}${json}-->`;
+export function recordsLine(links: LinkRecord[], people: PersonRecord[]): string {
+  if (links.length === 0 && people.length === 0) return "";
+  const said = { links: links.map((r) => [r.id, r.file]), people: people.map((r) => [r.id, r.member]) };
+  return `${RECORDS_LINE}${JSON.stringify(said).replace(/>/g, "\\u003e")}-->`;
 }
+
+const pairs = (rows: unknown): [string, string][] =>
+  Array.isArray(rows)
+    ? rows.filter((r): r is [string, string] => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "string" && r[0] !== "" && r[1] !== "")
+    : [];
 
 /** `text` with the records line it ends with taken off, and the records;
  *  null when it ends with none. */
-export function takeRecordsLine(text: string): { rest: string; records: LinkRecord[] } | null {
+export function takeRecordsLine(text: string): { rest: string; records: LinkRecord[]; people: PersonRecord[] } | null {
   const at = text.lastIndexOf(RECORDS_LINE);
   if (at < 0) return null;
   const body = text.slice(at + RECORDS_LINE.length).trimEnd();
   if (!body.endsWith("-->")) return null;
-  let rows: unknown;
+  let said: unknown;
   try {
-    rows = JSON.parse(body.slice(0, -3));
+    said = JSON.parse(body.slice(0, -3));
   } catch {
     return null;
   }
-  if (!Array.isArray(rows)) return null;
-  const records = rows
-    .filter((r): r is [string, string] => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "string" && r[0] !== "" && r[1] !== "")
-    .map(([id, file]) => ({ id, file }));
-  return { rest: text.slice(0, at), records };
+  if (!said || typeof said !== "object" || Array.isArray(said)) return null;
+  const { links, people } = said as { links?: unknown; people?: unknown };
+  return {
+    rest: text.slice(0, at),
+    records: pairs(links).map(([id, file]) => ({ id, file })),
+    people: pairs(people).map(([id, member]) => ({ id, member })),
+  };
 }
 
 /** The editor's markdown split into the note's markdown and the records its
  *  sidecar is to hold (none when it has no records line). */
-export function splitLinkRecords(editorMarkdown: string): { md: string; records: LinkRecord[] } {
+export function splitLinkRecords(editorMarkdown: string): { md: string; records: LinkRecord[]; people: PersonRecord[] } {
   const taken = takeRecordsLine(editorMarkdown);
-  if (!taken || !taken.rest.endsWith("\n\n")) return { md: editorMarkdown, records: [] };
-  return { md: taken.rest.slice(0, -1), records: taken.records };
+  if (!taken || !taken.rest.endsWith("\n\n")) return { md: editorMarkdown, records: [], people: [] };
+  return { md: taken.rest.slice(0, -1), records: taken.records, people: taken.people };
 }
 
 /* ---------- What a save writes ---------- */

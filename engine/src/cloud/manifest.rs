@@ -204,10 +204,28 @@ pub struct PollResponse {
     /// could not answer, which means "change nothing".
     #[serde(default)]
     pub spaces: Option<Vec<SpaceEntry>>,
+    /// What is unread of this person's notifications. `None` from a database
+    /// that could not answer, which means "change nothing".
+    #[serde(default)]
+    pub notifications: Option<Unread>,
     /// The domain's plan's limits, with everyone's spending today
     /// (`super::pace`).
     #[serde(default)]
     pub limits: Option<super::pace::Limits>,
+}
+
+/// How many of a person's notifications are unread — 100 at most, which is
+/// where the worker stops counting — and when the newest of those was
+/// written, 0 when none is (`Unread`, cloud-worker/src/wire.ts). The status
+/// carries it as it came (`CloudStatus::notifications`), so it is mirrored
+/// in src/cloud.ts and ios/DoklinKit (`Payloads.swift`), both `CloudUnread`:
+/// change all three.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    #[serde(default)]
+    pub unread: u32,
+    #[serde(default)]
+    pub latest: u64,
 }
 
 /// `Private` a person's My files; `Folder` and `Document` something shared.

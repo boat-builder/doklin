@@ -20,6 +20,9 @@ public indirect enum Inline: Equatable, Sendable {
     case image(source: String, alt: String)
     /// Words a comment thread is on. `thread` is nil for a marker with no id.
     case highlight(thread: String?, children: [Inline])
+    /// Somebody mentioned: `@` and their name now (`Mentions.resolving`).
+    /// `gone`: they were removed from the workspace.
+    case person(name: String, gone: Bool)
     case lineBreak
 }
 
@@ -36,12 +39,16 @@ public struct InlineRun: Equatable, Sendable {
     /// Carries a comment thread's highlight.
     public var highlighted = false
     public var thread: String?
+    /// A mention's pill (`Inline.person`); `gone`: of somebody removed.
+    public var person = false
+    public var gone = false
 
     public init(_ text: String) { self.text = text }
 
     fileprivate func sameStyle(as other: InlineRun) -> Bool {
         bold == other.bold && italic == other.italic && code == other.code && strike == other.strike
             && link == other.link && closed == other.closed && highlighted == other.highlighted && thread == other.thread
+            && !person && !other.person
     }
 }
 
@@ -54,6 +61,7 @@ public extension Array where Element == Inline {
             case .emphasis(let c), .strong(let c), .strikethrough(let c): return c.plainText
             case .link(_, let c), .highlight(_, let c), .closedLink(let c): return c.plainText
             case .image(_, let alt): return alt
+            case .person(let name, _): return "@" + name
             case .lineBreak: return " "
             }
         }.joined()
@@ -100,6 +108,11 @@ public extension Array where Element == Inline {
                     // A picture in a line of text reads as its caption, and opens.
                     next.text = alt.isEmpty ? "image" : alt
                     next.link = next.link ?? source
+                    add(next)
+                case .person(let name, let gone):
+                    next.text = "@" + name
+                    next.person = true
+                    next.gone = gone
                     add(next)
                 case .lineBreak:
                     next.text = "\n"

@@ -43,6 +43,12 @@ extension Workspace {
         status?.spaces.first { $0.id == id }
     }
 
+    /// Who can open what is at `path`, by member id; nil when everyone in
+    /// the workspace can, and before the engine has said who is where.
+    public func readers(of path: String) -> Set<String>? {
+        status.flatMap { Sections.people(of: place(of: path), in: $0) }.map(Set.init)
+    }
+
     /// The share whose own item is at `path`: a shared folder at that
     /// folder, a shared document at any of its files.
     public func share(at path: String, isFolder: Bool) -> SpaceStatus? {
@@ -373,10 +379,14 @@ public struct ShareTarget: Hashable, Identifiable, Sendable {
     /// Workspace-relative.
     public let path: String
     public let isFolder: Bool
+    /// Somebody to share it with, by member id, already picked when the
+    /// sheet opens: who was just mentioned and can't open it.
+    public let pick: String?
 
-    public init(path: String, isFolder: Bool) {
+    public init(path: String, isFolder: Bool, pick: String? = nil) {
         self.path = path
         self.isFolder = isFolder
+        self.pick = pick
     }
 
     /// A row of the tree: a folder, or a document. No other file is shared.
@@ -388,7 +398,7 @@ public struct ShareTarget: Hashable, Identifiable, Sendable {
         }
     }
 
-    public var id: String { (isFolder ? "folder:" : "document:") + path }
+    public var id: String { (isFolder ? "folder:" : "document:") + path + (pick.map { "?" + $0 } ?? "") }
 
     /// What a person calls it: a folder's name, a document's without its
     /// extension.

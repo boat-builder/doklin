@@ -196,13 +196,15 @@ function front(listen) {
       res.end(JSON.stringify({ error: refusal.error }));
       return;
     }
-    // What a save carried: which of a document's parts. And what was asked
-    // of a page: its address.
+    // What a save carried: which of a document's parts, and whom it said
+    // it newly mentions. And what was asked of a page: its address.
     const save = req.method === "PUT" && req.url.startsWith("/api/web/doc");
     const publish = req.method === "PUT" && req.url.startsWith("/api/web/pages");
     // And what a call that makes a code carried, whole; so with one that
     // makes a share.
-    const coded = req.method === "POST" && (req.url.startsWith("/api/auth/") || req.url === "/api/spaces");
+    // And which notifications a browser marked read.
+    const coded =
+      req.method === "POST" && (req.url.startsWith("/api/auth/") || req.url === "/api/spaces" || req.url === "/api/notifications/read");
     const sent = [];
     if (save || publish || coded) req.on("data", (chunk) => sent.push(chunk));
     const upstream = httpRequest(
@@ -216,14 +218,19 @@ function front(listen) {
       (answer) => {
         let parts;
         let slug;
+        let mentions;
         try {
-          if (save) parts = Object.keys(JSON.parse(Buffer.concat(sent).toString()));
+          if (save) {
+            const saved = JSON.parse(Buffer.concat(sent).toString());
+            parts = Object.keys(saved);
+            mentions = saved.mentions;
+          }
           if (publish) slug = JSON.parse(Buffer.concat(sent).toString()).slug ?? null;
         } catch {
           // not a body of the app's
         }
         const body = coded ? Buffer.concat(sent).toString() : undefined;
-        answered.push({ method: req.method, path: req.url, status: answer.statusCode, at: Date.now(), parts, slug, body, cookie: Boolean(req.headers.cookie), dest: req.headers["sec-fetch-dest"], site: req.headers["sec-fetch-site"], client: req.headers["x-doklin-client"] });
+        answered.push({ method: req.method, path: req.url, status: answer.statusCode, at: Date.now(), parts, mentions, slug, body, cookie: Boolean(req.headers.cookie), dest: req.headers["sec-fetch-dest"], site: req.headers["sec-fetch-site"], client: req.headers["x-doklin-client"] });
         res.writeHead(answer.statusCode, answer.headers);
         answer.pipe(res);
       },
@@ -1644,6 +1651,7 @@ async function driveSharing(name) {
   const HALF = `Half in ${name}`;
   const NONE = `None in ${name}`;
   const SECRET = `Secret ${name}`;
+  const ASK = `Ask ${name}`;
   const other = await elsewhere(browser);
   const mine = (await (await owner("/api/spaces/private", { method: "PUT" })).json()).space.id;
   const put = (path, text) =>
@@ -1656,6 +1664,7 @@ async function driveSharing(name) {
   for (const n of ["one", "two"]) await put(`${NONE}/${n}.md`, `# ${n}\n`);
   await put(`${PLANS}/p.md`, "# P\n\nThe plan.\n");
   await put(`${SECRET}.md`, "# Secret\n\nFor two people.\n");
+  await put(`${ASK}.md`, "# Ask\n\nA draft.\n");
 
   // A second person, with a browser of their own.
   const EMAIL = `fo-${name}@example.com`;
@@ -1664,6 +1673,46 @@ async function driveSharing(name) {
   if (invited.status !== 201) throw new Error(`could not invite a second person: ${invited.status}`);
   const boss = await open("the owner");
   const fo = await open("a second person");
+  // The second person's browser, where being told shows. Its own banners
+  // are a stand-in the drive can read and choose, which allows them once
+  // asked; whether the tab is in front is the drive's to say, since each
+  // engine answers that differently for a page nobody is looking at; and
+  // every toast is written down as it shows, whichever poll brought it.
+  await fo.context.addInitScript(() => {
+    const posted = [];
+    class Banner {
+      static get permission() {
+        return localStorage.getItem("drive:banners") ?? "default";
+      }
+      static async requestPermission() {
+        localStorage.setItem("drive:banners", "granted");
+        return "granted";
+      }
+      constructor(title, options) {
+        Object.assign(this, { title, body: options?.body, tag: options?.tag, closed: false });
+        posted.push(this);
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    window.Notification = Banner;
+    window.__posted = posted;
+    document.hasFocus = () => localStorage.getItem("drive:behind") === null;
+    new MutationObserver(() => {
+      const seen = JSON.parse(localStorage.getItem("drive:toasts") ?? "[]");
+      for (const el of document.querySelectorAll(".toast-text")) if (!seen.includes(el.textContent)) seen.push(el.textContent);
+      localStorage.setItem("drive:toasts", JSON.stringify(seen));
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const toastsOf = (who) => who.page.evaluate(() => JSON.parse(localStorage.getItem("drive:toasts") ?? "[]"));
+  const postedTo = (who) => who.page.evaluate(() => window.__posted.map((b) => ({ title: b.title, body: b.body, tag: b.tag })));
+  /** The bell's count, "" for none — null while the bell is not on screen (the list is in its place). */
+  const bellOf = (who) =>
+    who.page.evaluate(() =>
+      document.querySelector('[data-testid="bell"]') ? (document.querySelector('[data-testid="bell-count"]')?.textContent ?? "").trim() : null,
+    );
+  const selected = async (who, path) => /\bis-selected\b/.test((await row(who, path).first().getAttribute("class")) ?? "");
   await boss.signIn(`doklin-invite ${ORIGIN} ${await deviceCode()}`);
   await fo.signIn(`doklin-invite ${ORIGIN} dkln-${code.slice(0, 5)}-${code.slice(5, 10)}-${code.slice(10, 15)}-${code.slice(15)}`);
   const them = (await (await owner("/api/auth/members")).json()).members.find((m) => m.email === EMAIL);
@@ -1715,12 +1764,55 @@ async function driveSharing(name) {
   await row(fo, `${SHARED}/${PLANS}/p.md`).click();
   say("the person it is shared with finds it under Shared with me, in their own browser, and opens a note of it", foSees && (await editorHas(fo, "The plan.")));
 
+  /* 1n — and is told: the bell and the tab's title count it, a toast says
+          it, and the list has it. A row opens what was shared and is read. */
+  const SAID = `shared “${PLANS}” with you`;
+  const counted = await until(async () => (await bellOf(fo)) === "1", 30_000);
+  const toasted = await until(async () => (await toastsOf(fo)).some((t) => t.endsWith(SAID)), 30_000);
+  const titled = await fo.page.title();
+  say(
+    "the person something is shared with is told in their browser: the bell counts it, the tab's title carries the count, and a toast says who shared what",
+    counted && toasted && /^\(1\) /.test(titled) && (await postedTo(fo)).length === 0,
+    `title “${titled}”; toasts ${JSON.stringify(await toastsOf(fo))}`,
+  );
+  from = answered.length;
+  await fo.at("bell").click();
+  await fo.at("notification").first().waitFor({ timeout: 30_000 });
+  const toldRow = (await fo.at("notification").first().innerText()).replace(/\s+/g, " ").trim();
+  const offeredBanners = (await fo.at("notifications-ask").count()) === 1;
+  await fo.at("notifications-ask").click();
+  const allowed = await until(async () => (await fo.at("notifications-ask").count()) === 0, 15_000);
+  await fo.at("notification").first().click();
+  const shownInTree = (await there(fo, `${SHARED}/${PLANS}`)) && (await until(() => selected(fo, `${SHARED}/${PLANS}`), 15_000));
+  const readNow = await until(async () => (await bellOf(fo)) === "", 15_000);
+  const marks = answered.slice(from).filter((a) => a.method === "POST" && a.path === "/api/notifications/read");
+  say(
+    "the list says it in a sentence and offers the browser's own banners once; its row shows the folder in the tree and is read, on the domain too",
+    (await fo.at("notification").count()) === 0 &&
+      toldRow.includes(SAID) &&
+      toldRow.includes("Shared with me · ") &&
+      offeredBanners &&
+      allowed &&
+      shownInTree &&
+      readNow &&
+      !/^\(/.test(await fo.page.title()) &&
+      marks.length === 1 &&
+      marks[0].status === 200 &&
+      JSON.parse(marks[0].body).ids?.length === 1,
+    `row “${toldRow}”; marked ${marks.map((m) => `${m.status} ${m.body}`).join(", ")}`,
+  );
+
   /* 2 — who it is shared with: stopped, and shared again */
   await boss.at(`share-out-${them.id}`).click();
   await boss.at(`share-out-yes-${them.id}`).click();
   const stopped = await until(async () => (await boss.at(`share-member-${them.id}`).count()) === 0, 15_000);
   await again(fo);
   const hidden = (await row(fo, `${SHARED}/${PLANS}`).count()) === 0;
+  // From here the second person's tab is behind another: what is new is the
+  // browser's own banner to say.
+  const untold = (await bellOf(fo)) === "";
+  const toastsBefore = (await toastsOf(fo)).length;
+  await fo.page.evaluate(() => localStorage.setItem("drive:behind", "1"));
   await boss.at(`share-add-${them.id}`).click();
   const sharedAgain = await until(async () => (await boss.at(`share-member-${them.id}`).count()) === 1, 15_000);
   await closeDialog(boss);
@@ -1728,6 +1820,202 @@ async function driveSharing(name) {
   say(
     "the Share dialog stops sharing with a person, who no longer sees it, and shares it with them again",
     stopped && hidden && sharedAgain && (await there(fo, `${SHARED}/${PLANS}`)),
+  );
+
+  /* 2n — told again, with the tab not in front: the browser's own banner,
+          once allowed, and no toast. Choosing it shows what was shared. */
+  const bannered = await until(async () => (await postedTo(fo)).length === 1, 30_000);
+  const banner = (await postedTo(fo))[0];
+  const calledAs = (await fo.page.locator(".sidebar-header-name").first().innerText()).trim();
+  const againCounted = await until(async () => (await bellOf(fo)) === "1", 15_000);
+  from = answered.length;
+  await fo.page.evaluate(() => window.__posted[0].onclick());
+  const chosenShown = await until(() => selected(fo, `${SHARED}/${PLANS}`), 15_000);
+  const chosenRead = await until(async () => (await bellOf(fo)) === "", 15_000);
+  say(
+    "taken off a share, its notification goes with it; shared again while the tab is behind, the browser's banner says so and no toast does, and choosing it shows the folder and reads it",
+    untold &&
+      bannered &&
+      banner?.title === calledAs &&
+      banner?.body.endsWith(SAID) &&
+      typeof banner?.tag === "string" &&
+      banner.tag !== "" &&
+      againCounted &&
+      (await toastsOf(fo)).length === toastsBefore &&
+      chosenShown &&
+      chosenRead &&
+      answered.slice(from).some((a) => a.method === "POST" && a.path === "/api/notifications/read" && a.status === 200),
+    `banner ${JSON.stringify(banner)} under “${calledAs}”`,
+  );
+  await fo.page.evaluate(() => localStorage.removeItem("drive:behind"));
+
+  /* 2s — Show banners, in Settings: the browser's own, kept in it. */
+  await fo.page.locator(".settings-fab").click();
+  const bannersOn = (await fo.at("settings-banners").getAttribute("aria-checked")) === "true";
+  await fo.at("settings-banners").click();
+  const turnedOff = await until(async () => (await fo.at("settings-banners").getAttribute("aria-checked")) === "false", 15_000);
+  const keptOff = await fo.page.evaluate(() => localStorage.getItem("doklin:web:quiet"));
+  await fo.at("settings-banners").click();
+  await until(async () => (await fo.at("settings-banners").getAttribute("aria-checked")) === "true", 15_000);
+  const keptOn = await fo.page.evaluate(() => localStorage.getItem("doklin:web:quiet"));
+  await fo.page.locator(".settings-fab").click();
+  say("Show banners is on until a browser turns it off, and the browser keeps the choice", bannersOn && turnedOff && keptOff === "1" && keptOn === null);
+
+  /* 2m — a mention: somebody picked from `@` in a note they can open is a
+          pill, the save says whom it newly mentions, and they are told — the
+          bell, a toast, and a row that opens the note. Typing on tells
+          nobody again. */
+  // A note nobody has open: one somebody else is in is read-only here.
+  await other.ask(`/api/web/doc?space=${plans.id}&path=q.md`, { method: "PUT", body: JSON.stringify({ md: { text: "# Q\n\nA question.\n", ifRev: null } }) });
+  await again(boss);
+  if (!(await there(boss, `${MINE}/${PLANS}/q.md`, 3_000))) await row(boss, `${MINE}/${PLANS}`).click();
+  await row(boss, `${MINE}/${PLANS}/q.md`).click();
+  await editorHas(boss, "A question.");
+  from = answered.length;
+  const toastsSoFar = (await toastsOf(fo)).length;
+  await boss.page.locator(".ProseMirror p", { hasText: "A question." }).first().click();
+  await boss.page.keyboard.press("End");
+  await boss.page.keyboard.type(" Ask @fo");
+  const offeredPerson = boss.page.locator(".doc-mention-menu:not(.for-comment) [aria-selected='true']").first();
+  const listed = await until(async () => (await boss.page.locator(".doc-mention-menu:not(.for-comment)").filter({ hasText: them.name }).count()) > 0, 15_000);
+  const firstRow = listed ? ((await offeredPerson.innerText().catch(() => "")) ?? "").replace(/\s+/g, " ").trim() : "";
+  await boss.page.keyboard.press("Enter");
+  const pill = await until(async () => (await boss.page.locator(".ProseMirror .person-pill").allInnerTexts()).join("|") === `@${them.name}`, 15_000);
+  // They can open the folder it is in, so nothing warns.
+  const warned = (await boss.page.locator(".toast-text").allInnerTexts()).some((t) => t.includes("can't open this"));
+  const saidSave = await until(() => answered.slice(from).some((a) => a.method === "PUT" && a.path.startsWith("/api/web/doc") && a.status === 200 && a.mentions), 60_000);
+  const mentionSave = answered.slice(from).find((a) => a.method === "PUT" && a.path.startsWith("/api/web/doc") && a.mentions);
+  const MENTIONED = "mentioned you in “q”";
+  const mentionCounted = await until(async () => (await bellOf(fo)) === "1", 60_000);
+  const mentionToasted = await until(async () => (await toastsOf(fo)).slice(toastsSoFar).some((t) => t.endsWith(MENTIONED)), 30_000);
+  await fo.at("bell").click();
+  await fo.at("notification").first().waitFor({ timeout: 30_000 });
+  const mentionRow = (await fo.at("notification").first().innerText()).replace(/\s+/g, " ").trim();
+  await fo.at("notification").first().click();
+  const opensNote = (await editorHas(fo, "Ask")) && (await until(async () => (await fo.page.locator(".ProseMirror .person-pill").allInnerTexts()).join("|") === `@${them.name}`, 15_000));
+  // The list stays where it is beside a document it opened: read is what the domain was told, and the tab's title.
+  const mentionRead =
+    (await until(() => answered.slice(from).some((a) => a.method === "POST" && a.path === "/api/notifications/read" && a.status === 200), 15_000)) &&
+    (await until(async () => !/^\(/.test(await fo.page.title()), 15_000));
+  // Typed on, around the mention: a save, and nobody newly mentioned.
+  from = answered.length;
+  await boss.page.keyboard.type("to look at this.");
+  const typedOn = await until(() => answered.slice(from).some((a) => a.method === "PUT" && a.path.startsWith("/api/web/doc") && a.status === 200), 60_000);
+  const quietSaves = answered.slice(from).filter((a) => a.method === "PUT" && a.path.startsWith("/api/web/doc"));
+  say(
+    "a person picked from @ in a browser is a pill; the save says whom it newly mentions, and their own browser tells them: the bell, a toast, and a row that opens the note. Typing on tells nobody again",
+    listed &&
+      firstRow.includes(them.name) &&
+      pill &&
+      saidSave &&
+      JSON.stringify(mentionSave?.mentions) === JSON.stringify([them.id]) &&
+      mentionSave.parts.includes("md") &&
+      mentionSave.parts.includes("meta") &&
+      !warned &&
+      mentionCounted &&
+      mentionToasted &&
+      mentionRow.includes(MENTIONED) &&
+      opensNote &&
+      mentionRead &&
+      typedOn &&
+      quietSaves.every((a) => a.mentions === undefined) &&
+      !/^\(/.test(await fo.page.title()),
+    `first row “${firstRow}”; save ${JSON.stringify(mentionSave ? { parts: mentionSave.parts, mentions: mentionSave.mentions } : null)}; row “${mentionRow}”; toasts ${JSON.stringify((await toastsOf(fo)).slice(toastsSoFar))}; later saves ${JSON.stringify(quietSaves.map((a) => a.parts))}`,
+  );
+  // Closed again, for what follows.
+  await row(boss, `${MINE}/${PLANS}`).click();
+  await gone(boss, `${MINE}/${PLANS}/q.md`, 5_000);
+
+  /* 2n — a mention in My files, which nobody else can open: the pick is
+          written, and warns, and the warning's Share opens the dialog with
+          that person picked. Until it is shared they are told nothing; the
+          share is what tells them. */
+  await row(boss, `${MINE}/${ASK}.md`).click();
+  await editorHas(boss, "A draft.");
+  from = answered.length;
+  await boss.page.locator(".ProseMirror p", { hasText: "A draft." }).first().click();
+  await boss.page.keyboard.press("End");
+  await boss.page.keyboard.type(" Ask @fo");
+  const askListed = await until(async () => (await boss.page.locator(".doc-mention-menu:not(.for-comment)").filter({ hasText: them.name }).count()) > 0, 15_000);
+  const askRow = askListed
+    ? ((await boss.page.locator(".doc-mention-menu:not(.for-comment) [aria-selected='true']").first().innerText().catch(() => "")) ?? "").replace(/\s+/g, " ").trim()
+    : "";
+  await boss.page.keyboard.press("Enter");
+  const askPill = await until(async () => (await boss.page.locator(".ProseMirror .person-pill").allInnerTexts()).join("|") === `@${them.name}`, 15_000);
+  const askWarning = boss.page.locator(".toast").filter({ hasText: `${them.name} can't open this. Share it?` });
+  const askWarned = await askWarning.first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  const askOffers = askWarned ? (await askWarning.first().locator(".toast-btn").allInnerTexts()).map((t) => t.trim()) : [];
+  const askSaved = await until(() => answered.slice(from).some((a) => a.method === "PUT" && a.path.startsWith("/api/web/doc") && a.status === 200), 60_000);
+  // Written and saved, and they can't open it: they are told nothing.
+  await again(fo);
+  const askQuiet = (await bellOf(fo)) === "";
+  await askWarning.first().locator(".toast-btn", { hasText: "Share" }).click();
+  await boss.at("share-people").waitFor({ timeout: 15_000 });
+  const askEntered = await boss.at(`share-pick-${them.id}`).isChecked();
+  const askReady = !(await boss.at("share-submit").isDisabled());
+  await boss.at("share-submit").click();
+  await boss.at("share-members").waitFor({ timeout: 60_000 });
+  await closeDialog(boss);
+  const askShare = (await spacesNow()).find((s) => s.name === ASK);
+  await again(fo);
+  const askCounted = await until(async () => (await bellOf(fo)) === "1", 60_000);
+  await fo.at("bell").click();
+  await fo.at("notification").first().waitFor({ timeout: 30_000 });
+  const askRows = (await fo.at("notification").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  const askSaid = askRows[0] ?? "";
+  await fo.at("notification").first().click();
+  const askOpens = (await editorHas(fo, "A draft.")) && (await until(async () => (await fo.page.locator(".ProseMirror .person-pill").allInnerTexts()).join("|") === `@${them.name}`, 15_000));
+  say(
+    "a person picked from @ in a note in My files can't open it: the pick is written and warns, Share on the warning opens the dialog with them picked, and sharing it is what tells them",
+    askListed &&
+      askRow.includes(them.name) &&
+      askRow.includes("can't open this") &&
+      askPill &&
+      askWarned &&
+      askOffers.join("|") === "Share" &&
+      askSaved &&
+      askQuiet &&
+      askEntered &&
+      askReady &&
+      JSON.stringify(askShare?.members) === JSON.stringify([them.id]) &&
+      askCounted &&
+      askSaid.includes(`shared “${ASK}” with you`) &&
+      !askRows.some((t) => t.includes(`mentioned you in “${ASK}”`)) &&
+      askOpens,
+    `row “${askRow}”; offers ${JSON.stringify(askOffers)}; quiet before the share ${askQuiet}; their rows ${JSON.stringify(askRows.slice(0, 3))}`,
+  );
+  await fo.page.locator('[data-testid="notifications"] .sidebar-header-button').click();
+
+  /* 2o — somebody who joined after this browser last asked who is here
+          tells its person something: the toast and the row name them, not
+          their id. */
+  const zedCode = Array.from({ length: 20 }, () => CROCKFORD[Math.floor(Math.random() * 32)]).join("");
+  const ZED = `Zed ${name}`;
+  await owner("/api/auth/invites", { method: "POST", json: { email: `zed-${name}@example.com`, name: ZED, codeHash: sha(zedCode), expiresAt: Date.now() + 86_400_000 } });
+  const zedJoin = await fetch(`http://localhost:${WORKER_PORT}/api/auth/join`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: `dkln-${zedCode.slice(0, 5)}-${zedCode.slice(5, 10)}-${zedCode.slice(10, 15)}-${zedCode.slice(15)}`, deviceId: `d-zed-${name}`, deviceName: "Zed's Mac" }),
+  });
+  const zed = await zedJoin.json().catch(() => ({}));
+  const home = Object.entries((await (await owner("/api/manifest")).json()).files).find(([, f]) => f.path === "Home.md" && !f.deleted)?.[0];
+  const toastsBeforeZed = (await toastsOf(fo)).length;
+  const zedTold = await fetch(`http://localhost:${WORKER_PORT}/api/notifications/mentions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${zed.token}`, "content-type": "application/json", "x-doklin-device": `d-zed-${name}` },
+    body: JSON.stringify({ items: [{ space: "", file: home, people: [them.id] }] }),
+  });
+  const ZED_SAID = `${ZED} mentioned you in “Home”`;
+  const zedToasted = await until(async () => (await toastsOf(fo)).slice(toastsBeforeZed).some((t) => t.includes("mentioned you in “Home”")), 90_000);
+  const zedToasts = (await toastsOf(fo)).slice(toastsBeforeZed).filter((t) => t.includes("mentioned you in “Home”"));
+  await fo.at("bell").click();
+  await fo.at("notification").first().waitFor({ timeout: 30_000 });
+  const zedRow = (await fo.at("notification").first().innerText()).replace(/\s+/g, " ").trim();
+  await fo.page.locator('[data-testid="notifications"] .sidebar-header-button').click();
+  say(
+    "a notification from somebody who joined a moment ago names them: the browser asks who they are before it says so",
+    zedJoin.status === 201 && zedTold.status === 202 && zedToasted && zedToasts.every((t) => t === ZED_SAID) && zedRow.includes(ZED_SAID),
+    `join ${zedJoin.status}, told ${zedTold.status}; toasts ${JSON.stringify(zedToasts)}; row “${zedRow}”`,
   );
 
   /* 3 — a folder larger than one request carries, with a note of it open */
@@ -1904,7 +2192,7 @@ async function driveSharing(name) {
       restoredHere &&
       back &&
       (await marked(boss, `${MINE}/${PLANS}`)) &&
-      (await filesOf(plans.id)).join() === "p.md" &&
+      (await filesOf(plans.id)).sort().join() === "p.md,q.md,q.meta.jsonl" &&
       (await spacesNow()).find((s) => s.id === plans.id)?.deletedAt === undefined &&
       (await there(fo, `${SHARED}/${PLANS}`)),
     deletedRow,

@@ -93,7 +93,7 @@ const MANIFEST_VERSION = Number(
 );
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 13;
+const D1_SCHEMA = 14;
 const D1_TABLES = [
   "addresses",
   "agent_codes",
@@ -104,6 +104,7 @@ const D1_TABLES = [
   "links",
   "members",
   "meta",
+  "notifications",
   "presence",
   "removed_tokens",
   "search_state",
@@ -278,7 +279,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(
     db.tables(),
     D1_TABLES,
-    "people and the superadmin, who is here, what they hold, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, and the runner's own anchor",
+    "people and the superadmin, who is here, what they hold, what they are told, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, and the runner's own anchor",
   );
   assert.equal(db.value("SELECT schema_version FROM meta WHERE key = 'schema'"), D1_SCHEMA);
   assert.equal(db.rows("SELECT * FROM meta").length, 1, "one row, and re-running never adds another");
@@ -290,7 +291,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(db.queries, [], "a migrated isolate's probe asks the database nothing");
 });
 
-await test("d1: a database at schema 9 takes steps 10 to 13 — settings, usage, links and tags made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
+await test("d1: a database at schema 9 takes steps 10 to 14 — settings, usage, links, tags and notifications made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
   const at9 = new FakeD1();
   const probe = (isolate) =>
     isolate.fetch(new Request("https://nine.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
@@ -304,6 +305,7 @@ await test("d1: a database at schema 9 takes steps 10 to 13 — settings, usage,
   at9.run("DROP TABLE usage");
   at9.run("DROP TABLE links");
   at9.run("DROP TABLE tags");
+  at9.run("DROP TABLE notifications");
   at9.run("DROP TABLE presence");
   at9.run(
     "CREATE TABLE presence (device_id TEXT PRIMARY KEY, member_id TEXT, device_name TEXT NOT NULL, space_id TEXT NOT NULL DEFAULT '', path TEXT, ts INTEGER NOT NULL)",
@@ -610,8 +612,8 @@ await test("identity: removing a person takes every credential they hold, and ke
   assert.equal(db.value("SELECT disabled FROM members WHERE id = ?", erin.id), 1);
   assert.ok(!(await here()).some((m) => m.id === erin.id), "not in the People list");
   assert.ok(
-    (await call("/api/meta", { token: OWNER })).json.people.some((p) => p.id === erin.id && p.name === "Erin"),
-    "what she wrote keeps her name",
+    (await call("/api/meta", { token: OWNER })).json.people.some((p) => p.id === erin.id && p.name === "Erin" && p.gone === true),
+    "what she wrote keeps her name, and the directory says she is gone",
   );
   assert.equal(
     (await call(`/api/auth/members/${erin.id}`, { method: "PATCH", token: OWNER, body: { role: "owner" } })).status,
@@ -632,6 +634,7 @@ await test("identity: removing a person takes every credential they hold, and ke
   assert.equal(back.json.member.id, erin.id);
   assert.equal(back.json.member.role, "member");
   assert.equal((await here()).find((m) => m.id === erin.id).devices, 1, "back in the People list, on the one Mac that joined");
+  assert.deepEqual((await call("/api/meta", { token: OWNER })).json.people.find((p) => p.id === erin.id), { id: erin.id, name: "Erin" }, "and gone no longer");
   assert.equal((await call("/api/meta", { token: one.json.token })).json.removed, true, "a Mac she was removed from stays removed");
   assert.equal((await call(`/api/auth/members/${erin.id}`, { method: "DELETE", token: OWNER })).status, 204);
 
@@ -1178,14 +1181,15 @@ await test("meta: the probe says who the bearer is, and what everyone here is ca
 
   // The directory rides on the probe — a manifest names ids, so every Mac has
   // to be able to put a name to one without a request of its own — and it is
-  // names and nothing else. The People list, with addresses, roles and
-  // devices, is a route of its own.
+  // names, and who is gone, and nothing else. The People list, with
+  // addresses, roles and devices, is a route of its own.
   assert.ok(mine.people.length >= 2);
   assert.deepEqual(
-    [...new Set(mine.people.filter((p) => p.id.startsWith("m-")).map((p) => Object.keys(p).sort().join(",")))],
-    ["id,name"],
+    [...new Set(mine.people.filter((p) => p.id.startsWith("m-")).map((p) => Object.keys(p).sort().join(",")))].sort(),
+    ["gone,id,name", "id,name"],
     "no address, no role, no device count",
   );
+  assert.ok(mine.people.every((p) => p.gone === undefined || p.gone === true));
   assert.ok(mine.people.some((p) => p.id === ALICE.id && p.name === "Alice"));
   assert.ok(mine.people.some((p) => p.id === owner.you.memberId), "the owner is in it too");
   assert.deepEqual(owner.people, mine.people, "the same list, whoever asks");
@@ -2501,20 +2505,286 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   assert.equal((await call(`/api/spaces/${FINANCE.id}`, { method: "DELETE", token: MEMBER })).json.kept, true);
 });
 
-await test("poll: a database that fails past the sign-in costs presence, leases and spaces, never the etag", async () => {
+/* ---------- What somebody is told ---------- */
+
+const notified = async (token, device = DEVICE, query = "") => (await call(`/api/notifications${query}`, { token, device })).json;
+const unreadOf = async (token, device = DEVICE) => (await call("/api/poll", { token, device })).json.notifications;
+const markRead = (token, body, device = DEVICE) => call("/api/notifications/read", { method: "POST", token, device, body });
+const mention = (token, items, device = DEVICE) => call("/api/notifications/mentions", { method: "POST", token, device, body: { items } });
+/** A notification without what differs each run. */
+const plain = ({ id: _id, at: _at, ...rest }) => rest;
+/** The daily run, quietly. */
+const dailyRun = async () => {
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+  } finally {
+    console.log = log;
+  }
+};
+
+await test("notifications: sharing tells each person it is now shared with, in their list and in the poll's count — never the sharer, never anybody twice, never somebody who could open it already; read is the person's own", async () => {
+  db.run("DELETE FROM notifications"); // what the shares above told people
+  const jo = [JO.token, "d-jo"];
+  const kim = [KIM.token, "d-kim"];
+  assert.deepEqual(await notified(...jo), { notifications: [], unread: 0 });
+  assert.deepEqual(await unreadOf(...jo), { unread: 0, latest: 0 });
+
+  const before = Date.now();
+  const id = shareId();
+  const made = await share(MEMBER, { id, name: "Told", members: [JO.member.id] });
+  assert.equal(made.status, 201, made.text);
+  const first = await notified(...jo);
+  assert.equal(first.notifications.length, 1);
+  const [row] = first.notifications;
+  assert.match(row.id, /^n-[a-f0-9]{16}$/);
+  assert.deepEqual(plain(row), { kind: "shared", actor: ALICE.id, space: id, read: false }, "ids and nothing else: who, and what. No name of anything, and no file for a share");
+  assert.ok(row.at >= before && row.at <= Date.now());
+  assert.equal(first.unread, 1);
+  assert.deepEqual(await unreadOf(...jo), { unread: 1, latest: row.at }, "the poll carries the count, and when the newest unread one was written");
+  assert.deepEqual(await notified(MEMBER), { notifications: [], unread: 0 }, "the one who shared it is told nothing");
+  assert.deepEqual(await notified(...kim), { notifications: [], unread: 0 }, "nor is anybody it is not shared with");
+
+  // The same share asked for again, and a person put on it twice: nobody is told twice.
+  assert.equal((await share(MEMBER, { id, name: "Told", members: [JO.member.id, KIM.member.id] })).status, 201);
+  assert.equal((await call(`/api/spaces/${id}/members/${KIM.member.id}`, { method: "PUT", token: MEMBER })).status, 200);
+  assert.equal((await call(`/api/spaces/${id}/members/${JO.member.id}`, { method: "PUT", token: KIM.token, device: "d-kim" })).status, 200);
+  assert.equal((await notified(...jo)).notifications.length, 1);
+  assert.deepEqual((await notified(...kim)).notifications.map(plain), [{ kind: "shared", actor: ALICE.id, space: id, read: false }]);
+
+  // Something shared inside it: whoever opens the folder it sits in could open it already.
+  const inner = (await share(MEMBER, { name: "Inner", parent: id, members: [JO.member.id] })).json.space;
+  assert.deepEqual(inner.members, [JO.member.id]);
+  assert.equal((await call(`/api/spaces/${inner.id}/members/${KIM.member.id}`, { method: "PUT", token: MEMBER })).status, 200);
+  assert.equal((await notified(...jo)).notifications.length, 1, "Jo opens it through Told: there is nothing new to tell him");
+  assert.equal((await notified(...kim)).notifications.length, 1, "nor Kim");
+  // Whoever put them on it is the one named.
+  const sherin = (await call("/api/meta", { token: OWNER })).json.you.memberId;
+  assert.equal((await call(`/api/spaces/${inner.id}/members/${sherin}`, { method: "PUT", token: JO.token, device: "d-jo" })).status, 200);
+  assert.deepEqual((await notified(OWNER)).notifications.map(plain), [{ kind: "shared", actor: JO.member.id, space: inner.id, read: false }]);
+
+  // Read is the person's: marked from one device, read on every one. Only their own.
+  assert.deepEqual((await markRead(KIM.token, { ids: [row.id] }, "d-kim")).json, { unread: 1 }, "somebody else's id marks nothing: Kim still has her one");
+  assert.equal((await notified(...jo)).unread, 1);
+  const read = await markRead(JO.token, { ids: [row.id] }, "d-jo");
+  assert.deepEqual([read.status, read.json], [200, { unread: 0 }]);
+  assert.deepEqual((await notified(JO.token, "d-jo-phone")).notifications.map((n) => n.read), [true], "on his other device too");
+  assert.deepEqual(await unreadOf(...jo), { unread: 0, latest: 0 });
+  assert.deepEqual((await markRead(KIM.token, { all: true }, "d-kim")).json, { unread: 0 });
+  assert.deepEqual((await notified(...kim)).notifications.map((n) => n.read), [true]);
+  assert.deepEqual((await notified(OWNER)).unread, 1, "everybody else's are as they were");
+
+  for (const body of [{}, { ids: [] }, { ids: "all" }, { ids: ["nope"] }, { ids: [row.id, 7] }, { all: "yes" }, { ids: Array(101).fill(row.id) }]) {
+    assert.equal((await markRead(JO.token, body, "d-jo")).status, 400, JSON.stringify(body).slice(0, 60));
+  }
+  assert.equal((await call("/api/notifications/read", { token: JO.token, device: "d-jo" })).status, 405);
+  assert.equal((await call("/api/notifications", { method: "POST", token: JO.token, device: "d-jo", body: {} })).status, 405);
+  assert.equal((await call("/api/notifications/nope", { token: JO.token, device: "d-jo" })).status, 404);
+  assert.equal((await call("/api/notifications?before=yesterday", { token: JO.token, device: "d-jo" })).status, 400);
+  assert.equal((await call("/api/notifications")).status, 401, "and nobody without a bearer");
+
+  // A share erased takes what was said of it along.
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE space_id IN (?, ?)", id, inner.id), 3);
+  for (const gone of [inner.id, id]) assert.equal((await call(`/api/spaces/${gone}`, { method: "DELETE", token: MEMBER })).json.kept, false);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications"), 0);
+});
+
+await test("notifications: a device says whom a document it synced newly mentions — each of them who is here is told, never the writer; said again while the row is unread, the row moves and no second one is made", async () => {
+  db.run("DELETE FROM notifications");
+  const jo = [JO.token, "d-jo"];
+  const kim = [KIM.token, "d-kim"];
+  const sherin = (await call("/api/meta", { token: OWNER })).json.you.memberId;
+  const erin = db.value("SELECT id FROM members WHERE email = 'erin@example.com'");
+  assert.equal(db.value("SELECT disabled FROM members WHERE id = ?", erin), 1, "Erin was removed");
+
+  const said = await mention(MEMBER, [{ space: "", file: "f-doc00001", people: [JO.member.id, KIM.member.id, ALICE.id, erin, "m-00000000"] }]);
+  assert.deepEqual([said.status, said.json], [202, {}]);
+  const [mine] = (await notified(...jo)).notifications;
+  assert.deepEqual(plain(mine), { kind: "mention", actor: ALICE.id, space: "", file: "f-doc00001", read: false }, "the section and the file, by id");
+  assert.equal((await notified(...kim)).notifications.length, 1);
+  assert.deepEqual(
+    db.rows("SELECT member_id FROM notifications ORDER BY member_id").map((r) => r.member_id),
+    [JO.member.id, KIM.member.id].sort(),
+    "not the writer, not somebody removed, not an id nobody has",
+  );
+
+  // Said again while it is unread: the row moves, and there is still one.
+  db.run("UPDATE notifications SET at = at - 60000");
+  const was = (await notified(...jo)).notifications[0].at;
+  assert.equal((await mention(MEMBER, [{ space: "", file: "f-doc00001", people: [JO.member.id] }])).status, 202);
+  const moved = await notified(...jo);
+  assert.deepEqual([moved.notifications.length, moved.notifications[0].id, moved.unread], [1, mine.id, 1]);
+  assert.ok(moved.notifications[0].at >= was + 60000, "it is the newest again");
+  assert.deepEqual(await unreadOf(...jo), { unread: 1, latest: moved.notifications[0].at }, "which is what a device shows a banner by");
+  assert.equal((await notified(...kim)).notifications[0].at, was, "Kim's was not said again");
+
+  // Another document, and another writer: rows of their own. One request names several.
+  await mention(MEMBER, [
+    { space: "", file: "f-doc00002", people: [JO.member.id] },
+    { space: "", file: "f-doc00001", people: [JO.member.id] },
+  ]);
+  await mention(OWNER, [{ space: "", file: "f-doc00001", people: [JO.member.id, JO.member.id] }]);
+  assert.deepEqual(
+    (await notified(...jo)).notifications.map((n) => `${n.actor} ${n.file}`).sort(),
+    [`${ALICE.id} f-doc00001`, `${ALICE.id} f-doc00002`, `${sherin} f-doc00001`].sort(),
+  );
+  // Once it is read, the next mention is news again.
+  assert.deepEqual((await markRead(JO.token, { all: true }, "d-jo")).json, { unread: 0 });
+  await mention(MEMBER, [{ space: "", file: "f-doc00001", people: [JO.member.id] }]);
+  const after = await notified(...jo);
+  assert.deepEqual([after.notifications.length, after.unread], [4, 1]);
+  assert.deepEqual(plain(after.notifications[0]), { kind: "mention", actor: ALICE.id, space: "", file: "f-doc00001", read: false }, "newest first");
+
+  const item = { space: "", file: "f-doc00001", people: [JO.member.id] };
+  for (const items of [
+    undefined,
+    [],
+    "x",
+    [7],
+    [{ ...item, space: "nope" }],
+    [{ ...item, space: 7 }],
+    [{ ...item, file: "../x" }],
+    [{ ...item, people: "jo" }],
+    [{ ...item, people: [7] }],
+    Array(21).fill(item),
+  ]) {
+    assert.equal((await mention(MEMBER, items)).status, 400, JSON.stringify(items ?? null).slice(0, 60));
+  }
+  assert.equal((await call("/api/notifications/mentions", { token: MEMBER })).status, 405);
+  assert.equal((await notified(...jo)).notifications.length, 4, "a refused request told nobody");
+
+  // The ids come out of sidecars, which any editor can write: what is no
+  // member's id is nobody, and is passed over; of many, the first fifty are told.
+  const rows = () => db.value("SELECT COUNT(*) FROM notifications");
+  const held = rows();
+  for (const people of [[], ["jo", "m-zzzzzzzz", ""], [...Array(50).fill("m-0000000f"), KIM.member.id]]) {
+    assert.equal((await mention(MEMBER, [{ ...item, file: "f-doc00009", people }])).status, 202, JSON.stringify(people).slice(0, 40));
+  }
+  assert.equal(rows(), held, "and nobody was told");
+  assert.equal((await mention(MEMBER, [{ ...item, file: "f-doc00009", people: ["nobody", KIM.member.id] }])).status, 202);
+  assert.equal(rows(), held + 1, "the one of them who is somebody was");
+  db.run("DELETE FROM notifications WHERE file_id = 'f-doc00009'");
+
+  // A page is fifty, newest first. `next` is where the page after starts, and rows of one millisecond are told apart.
+  db.run("DELETE FROM notifications WHERE member_id = ?", KIM.member.id);
+  const base = Date.now() - DAY;
+  for (let i = 0; i < 120; i += 1) {
+    db.run(
+      "INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at) VALUES (?, 'mention', ?, '', ?, ?)",
+      KIM.member.id,
+      ALICE.id,
+      `f-page${String(i).padStart(4, "0")}`,
+      base + Math.floor(i / 7),
+    );
+  }
+  const pages = [await notified(...kim)];
+  while (pages.at(-1).next) pages.push(await notified(...kim, `?before=${pages.at(-1).next}`));
+  assert.deepEqual(pages.map((p) => p.notifications.length), [50, 50, 20]);
+  assert.match(pages[0].next, /^\d+\.n-[a-f0-9]{16}$/);
+  const all = pages.flatMap((p) => p.notifications);
+  assert.equal(new Set(all.map((n) => n.id)).size, 120, "none twice, and none lost");
+  assert.deepEqual(all.map((n) => n.at), all.map((n) => n.at).sort((a, b) => b - a));
+  // The count says a hundred at most: the poll asks it every few seconds, and reads no more rows than that.
+  assert.deepEqual(pages.map((p) => p.unread), [100, 100, 100]);
+  assert.deepEqual(await unreadOf(...kim), { unread: 100, latest: all[0].at });
+  assert.deepEqual((await markRead(KIM.token, { ids: all.slice(0, 30).map((n) => n.id) }, "d-kim")).json, { unread: 90 });
+  assert.deepEqual(await unreadOf(...kim), { unread: 90, latest: all[30].at }, "the newest of what is still unread");
+
+  // A person removed: what they were told goes with them. What they said to others stays, under their name.
+  const back = await joinAs("erin@example.com", "Erin", "EEEEEEEEEEEEEEEEEEE4", "d-erin4");
+  assert.equal(back.member.id, erin);
+  await mention(back.token, [{ space: "", file: "f-doc00003", people: [JO.member.id] }], "d-erin4");
+  await mention(MEMBER, [{ space: "", file: "f-doc00003", people: [erin] }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE member_id = ?", erin), 1, "here, she is told");
+  assert.equal((await call(`/api/auth/members/${erin}`, { method: "DELETE", token: OWNER })).status, 204);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE member_id = ?", erin), 0);
+  assert.ok((await notified(...jo)).notifications.some((n) => n.actor === erin && n.file === "f-doc00003"));
+  assert.deepEqual((await call("/api/meta", { token: OWNER })).json.people.find((p) => p.id === erin), { id: erin, name: "Erin", gone: true });
+
+  // Ninety days on, the daily run takes a row, read or not.
+  db.run("UPDATE notifications SET at = ? WHERE member_id = ? AND file_id = 'f-doc00002'", Date.now() - 91 * DAY, JO.member.id);
+  db.run("UPDATE notifications SET at = ? WHERE member_id = ? AND file_id = 'f-doc00003'", Date.now() - 89 * DAY, JO.member.id);
+  await dailyRun();
+  const kept = (await notified(...jo)).notifications.map((n) => n.file);
+  assert.ok(!kept.includes("f-doc00002") && kept.includes("f-doc00003"));
+  assert.equal(kept.length, 4);
+});
+
+await test("notifications: one shows only while its reader can open what it is about — taken off a share, or the share deleted, it is out of the list and the count; shared again or restored, it is back; nobody is told of what they cannot open", async () => {
+  db.run("DELETE FROM notifications");
+  const jo = [JO.token, "d-jo"];
+  const kim = [KIM.token, "d-kim"];
+  const sherin = (await call("/api/meta", { token: OWNER })).json.you.memberId;
+  const rule = (await share(MEMBER, { name: "Rule", members: [JO.member.id, KIM.member.id] })).json.space;
+  const about = async (who) => (await notified(...who)).notifications.filter((n) => n.space === rule.id).map((n) => n.kind).sort();
+  const put = await call(`/api/spaces/${rule.id}/manifest`, {
+    method: "PUT",
+    token: MEMBER,
+    headers: { "x-base-etag": rule.etag },
+    body: manifest(1, { "f-rule0001": fileEntry("r.md", 1, "r") }, { name: "Rule" }),
+  });
+  assert.equal(put.status, 200, put.text);
+
+  // A mention in it reaches the people who can open it, and nobody else.
+  assert.equal((await mention(MEMBER, [{ space: rule.id, file: "f-rule0001", people: [JO.member.id, KIM.member.id, sherin] }])).status, 202);
+  assert.deepEqual(await about(jo), ["mention", "shared"]);
+  assert.deepEqual(await about(kim), ["mention", "shared"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE member_id = ?", sherin), 0, "Sherin cannot open it: until it is shared with them, they are told nothing");
+  // Somebody who cannot open it says nothing of it: the same answer, and no row.
+  assert.equal((await mention(OWNER, [{ space: rule.id, file: "f-rule0001", people: [JO.member.id] }])).status, 202);
+  assert.equal((await mention(OWNER, [{ space: "s-00000000", file: "f-rule0001", people: [JO.member.id] }])).status, 202);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE actor = ?", sherin), 0);
+
+  // Taken off it: gone from her list and her count. The others' are untouched.
+  assert.deepEqual(await unreadOf(...kim), { unread: 2, latest: (await notified(...kim)).notifications[0].at });
+  assert.equal((await call(`/api/spaces/${rule.id}/members/${KIM.member.id}`, { method: "DELETE", token: MEMBER })).status, 204);
+  assert.deepEqual(await notified(...kim), { notifications: [], unread: 0 });
+  assert.deepEqual(await unreadOf(...kim), { unread: 0, latest: 0 });
+  assert.deepEqual(await about(jo), ["mention", "shared"]);
+  // Shared with her again, she is told again — once — and what she was mentioned in is hers to read again.
+  assert.equal((await call(`/api/spaces/${rule.id}/members/${KIM.member.id}`, { method: "PUT", token: JO.token, device: "d-jo" })).status, 200);
+  assert.deepEqual((await notified(...kim)).notifications.map((n) => [n.kind, n.actor]).sort(), [["mention", ALICE.id], ["shared", JO.member.id]]);
+  assert.equal((await unreadOf(...kim)).unread, 2);
+
+  // The share deleted: nobody can open it, so nobody is shown anything of it. Restored, it is all back.
+  assert.equal((await call(`/api/spaces/${rule.id}`, { method: "DELETE", token: MEMBER })).json.kept, true);
+  for (const who of [jo, kim]) {
+    assert.deepEqual(await notified(...who), { notifications: [], unread: 0 });
+    assert.deepEqual(await unreadOf(...who), { unread: 0, latest: 0 });
+  }
+  assert.deepEqual((await markRead(JO.token, { all: true }, "d-jo")).json, { unread: 0 }, "and marking all read marks what is shown");
+  assert.equal((await call(`/api/spaces/${rule.id}/restore`, { method: "POST", token: MEMBER })).status, 200);
+  assert.deepEqual(await about(jo), ["mention", "shared"]);
+  assert.equal((await notified(...jo)).unread, 2, "unread still: he never saw them");
+  assert.equal((await unreadOf(...kim)).unread, 2);
+
+  // Thirty days after it is deleted the daily run erases it, and what was said of it.
+  assert.equal((await call(`/api/spaces/${rule.id}`, { method: "DELETE", token: MEMBER })).json.kept, true);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE space_id = ?", rule.id), 4);
+  db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE id = ?", 31 * DAY, rule.id);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", rule.id), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications"), 0);
+});
+
+await test("poll: a database that fails past the sign-in costs presence, leases, spaces and what is unread, never the etag", async () => {
   const etag = await currentEtag();
-  for (const bindings of [{ OWNER_TOKEN: KEY, DATA: fake, DB: failingPast(/presence|leases|space/) }]) {
+  for (const pattern of [/presence|leases|space/, /notifications/]) {
+    const bindings = { OWNER_TOKEN: KEY, DATA: fake, DB: failingPast(pattern) };
     const read = await call("/api/poll", { token: OWNER, bindings });
     assert.equal(read.status, 200, "presence is never on the sync path");
     assert.equal(read.json.manifestEtag, etag);
     assert.deepEqual(read.json.presence, {});
     assert.equal(read.json.leases, null, "not 'nobody holds anything' — the database could not say");
     assert.equal(read.json.spaces, null, "nor which spaces they are in");
+    assert.equal(read.json.notifications, null, "nor how many of their notifications are unread: not none");
     const beat = await call("/api/poll", { method: "POST", token: OWNER, bindings, body: { name: "Mac", path: "Home.md" } });
     assert.equal(beat.status, 200, "…not even when it carries a beat nobody can write");
     assert.equal(beat.json.manifestEtag, etag);
     assert.deepEqual(beat.json.presence, {});
     assert.equal(beat.json.leases, null, "no lease is no lock, and never a refused poll");
+    assert.equal(beat.json.notifications, null);
   }
 });
 
@@ -3485,6 +3755,9 @@ await test("agents: the gate — an agent's token is answered on /api/agent and 
     ["POST", "/api/spaces", { name: "An agent's" }],
     ["PUT", "/api/spaces/private"],
     ["GET", `/api/spaces/${FINANCE.id}/manifest`],
+    ["GET", "/api/notifications"],
+    ["POST", "/api/notifications/read", { all: true }],
+    ["POST", "/api/notifications/mentions", { items: [] }],
     ["GET", "/api/versions/snapshots/1700000000000-d-macbook"],
     ["GET", "/api/versions/blobs"],
     ["GET", "/api/auth/members"],
@@ -7281,6 +7554,8 @@ await test("web: a browser's sign-in is answered on /api/web and the reads a bro
     ["/api/manifest", "GET"],
     [`/api/blobs/${fid}/${file.hash}`, "GET"],
     [`/api/spaces/${space}/manifest`, "GET"],
+    ["/api/notifications", "GET"],
+    ["/api/notifications/read", "POST", { all: true }],
     ["/api/pages", "GET"],
   ]) {
     const res = await browser(path, { method, cookie: WEB, body });
@@ -7308,6 +7583,8 @@ await test("web: a browser's sign-in is answered on /api/web and the reads a bro
     ["/api/auth/join", "GET"],
     ["/api/spaces", "GET"],
     [`/api/spaces/${space}/versions/index`, "GET"],
+    // Whom a note newly mentions, a browser's save says: this is a device's.
+    ["/api/notifications/mentions", "POST", { items: [] }],
     ["/api/pages/notes", "PUT", {}],
     ["/api/admin/wipe", "POST", { confirm: "wipe" }],
     ["/api/agent/me", "GET"],
@@ -7705,6 +7982,154 @@ await test("web: a note and its comments are saved in one manifest write, each o
   assert.equal(db.value("SELECT etag FROM spaces WHERE id = ?", space), priv.json.etag, "the poll is told where the space's manifest is");
   assert.equal((await save("x.md", { md: { text: "x", ifRev: null } }, "&space=s-00000000")).status, 404, "a folder they are not in is no folder");
   assert.equal((await save("x.md", { md: { text: "x", ifRev: null } }, "&space=nope")).status, 400);
+});
+
+/* ---------- Mentions: whom a write newly mentions ---------- */
+
+/** A document's person records, from its sidecar's text. */
+const peopleRecordsOf = (text) =>
+  recordsOf(text ?? "")
+    .filter((r) => r.t === "person")
+    .map(({ id, member }) => ({ id, member }))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+/** A sidecar that says whom each name means, with one comment. */
+const PEOPLE = (people, body = "") =>
+  `{"doklin":"meta","v":1}\n` +
+  (body ? `{"t":"mthread","id":"m1ppl","comments":[{"author":"Sherin","at":1782900000000,"body":${JSON.stringify(body)}}]}\n` : "") +
+  people.map(([id, member]) => `{"t":"person","id":"${id}","member":"${member}"}\n`).join("");
+/** Every mention told, as (whom, who by, where, which file), in the order of whom. */
+const mentionRows = () =>
+  db
+    .rows("SELECT member_id, actor, space_id, file_id FROM notifications WHERE kind = 'mention' ORDER BY member_id, file_id")
+    .map((r) => [r.member_id, r.actor, r.space_id, r.file_id]);
+let MAYA;
+let BO;
+
+await test("mentions: a browser's save says whom it newly mentions — each of them is told of the note once it has landed, never the one who wrote it; a save that is refused tells nobody", async () => {
+  MAYA = await joinAs("maya@example.com", "Maya Chen", "MAYAMAYAMAYAMAYAMAYA", "d-maya");
+  BO = await joinAs("bo@example.com", "Bo Li", "BQBQBQBQBQBQBQBQBQBQ", "d-bo");
+  db.run("DELETE FROM notifications");
+  const save = (path, body) => browser(`/api/web/doc?path=${encodeURIComponent(path)}`, { method: "PUT", cookie: WEB, body });
+  const sherin = (await browser("/api/meta", { cookie: WEB })).json.you.memberId;
+  const [maya, bo] = [MAYA.member.id, BO.member.id];
+
+  const made = await save("mentions/Plan.md", {
+    md: { text: "For @Maya Chen\n", ifRev: null },
+    meta: { text: PEOPLE([["maya chen", maya]]), ifRev: null },
+    mentions: [maya, sherin, "nobody"],
+  });
+  assert.equal(made.status, 200, made.text);
+  const note = made.json.md.fid;
+  assert.deepEqual(mentionRows(), [[maya, sherin, "", note]], "the note's file, in its section; not the writer, not an id nobody has");
+  assert.deepEqual(Object.keys(made.json).sort(), ["etag", "md", "meta", "over"], "the answer is the save's own");
+
+  // A comment alone: its mention is the note's, not the sidecar's.
+  const reply = await save("mentions/Plan.md", { meta: { text: PEOPLE([["bo li", bo], ["maya chen", maya]], "@Bo Li ?"), ifRev: 1 }, mentions: [bo] });
+  assert.equal(reply.status, 200, reply.text);
+  assert.deepEqual(mentionRows(), [[bo, sherin, "", note], [maya, sherin, "", note]].sort());
+
+  // A save with nobody new says nothing, and one that is refused tells nobody.
+  assert.equal((await save("mentions/Plan.md", { md: { text: "For @Maya Chen, still\n", ifRev: 1 } })).status, 200);
+  const stale = await save("mentions/Plan.md", { md: { text: "x", ifRev: 1 }, mentions: [ALICE.id] });
+  assert.equal(stale.status, 409);
+  for (const mentions of ["maya", [7], {}]) {
+    assert.equal((await save("mentions/Plan.md", { md: { text: "y", ifRev: 2 }, mentions })).status, 400, JSON.stringify(mentions));
+  }
+  assert.equal(mentionRows().length, 2);
+  assert.equal(textAt("mentions/Plan.md"), "For @Maya Chen, still\n", "and what was malformed wrote nothing");
+
+  // Maya's list says who and where; a browser of hers names the note by the file.
+  const told = (await notified(MAYA.token, "d-maya")).notifications;
+  assert.deepEqual(told.map(plain), [{ kind: "mention", actor: sherin, space: "", file: note, read: false }]);
+});
+
+await test("mentions: an agent's write gives a name exactly one person has its record, tells whom it newly mentions — its own person too — and answers which names are mentions and which are not", async () => {
+  db.run("DELETE FROM notifications");
+  await joinAs("sam1@example.com", "Sam Lee", "SAMSAMSAMSAMSAMSAMSA", "d-sam1");
+  await joinAs("sam2@example.com", "Sam Lee", "SAM2SAM2SAM2SAM2SAM2", "d-sam2");
+  const pat = as(PAT_BOT);
+  const [maya, bo, patId] = [MAYA.member.id, BO.member.id, PAT.member.id];
+  const gone = db.value("SELECT name FROM members WHERE disabled = 1 ORDER BY id LIMIT 1");
+  assert.ok(gone, "somebody was removed");
+
+  const text = `# Plan\n\nAsk @maya chen and @Pat, not @Sam Lee, @${gone} or @Pat's bot.\n\n\`@Bo Li\` is code, and bo@Maya Chen is no mention.\n`;
+  const wrote = await put(pat, "Library/Ping/plan", text);
+  assert.equal(wrote.status, 201, wrote.text);
+  assert.equal(textAt("Ping/plan.md"), text, "the text is stored as it was sent");
+  assert.deepEqual(wrote.json.mentions, ["Maya Chen", "Pat"], "by the names the directory has");
+  assert.deepEqual(wrote.json.newMentions, ["Maya Chen", "Pat"]);
+  assert.deepEqual(wrote.json.notMentions, [
+    { name: "Sam Lee", why: "2 people here are called Sam Lee, so the name alone mentions nobody." },
+    { name: gone, why: `${gone} is no longer in this workspace.` },
+    { name: "Pat's bot", why: "Pat's bot is an agent, and only a person is mentioned." },
+  ]);
+  assert.equal(wrote.json.told, undefined, "whom it tells is not in the answer by id");
+  assert.deepEqual(peopleRecordsOf(textAt("Ping/plan.meta.jsonl")), [
+    { id: "maya chen", member: maya },
+    { id: "pat", member: patId },
+  ]);
+  const [note] = entryAt(storedManifest(), "Ping/plan.md");
+  assert.deepEqual(
+    mentionRows(),
+    [[maya, PAT_BOT.id, "", note], [patId, PAT_BOT.id, "", note]].sort(),
+    "by the agent, of the note — and its own person is told like anybody",
+  );
+
+  // Moved and typed around: nobody new, and nobody told again.
+  db.run("UPDATE notifications SET at = 1");
+  const rev = () => Number(storedManifest().files[note].rev);
+  const write = (body, more = "") => pat(docUrl("Library/Ping/plan", "", more), { method: "PUT", body, headers: { "if-rev": String(rev()) } });
+  const moved = await write("# Plan\n\n@Pat first now. Then, much later, @Maya Chen.\n");
+  assert.equal(moved.status, 200, moved.text);
+  assert.deepEqual([moved.json.mentions, moved.json.newMentions, moved.json.notMentions], [["Pat", "Maya Chen"], undefined, undefined]);
+  assert.equal(db.value("SELECT MAX(at) FROM notifications"), 1, "a mention moved tells nobody");
+
+  // One more of Maya: she is told again, which while it is unread moves her row.
+  const more = await write("# Plan\n\n@Pat first now. Then @Maya Chen. @Maya Chen?\n");
+  assert.deepEqual(more.json.newMentions, ["Maya Chen"]);
+  assert.equal(mentionRows().length, 2);
+  assert.ok(db.value("SELECT at FROM notifications WHERE member_id = ?", maya) > 1);
+  assert.equal(db.value("SELECT at FROM notifications WHERE member_id = ?", patId), 1);
+
+  // A dry run answers the same and tells nobody.
+  db.run("DELETE FROM notifications");
+  const dry = await write("# Plan\n\n@Bo Li, @Pat and @Maya Chen.\n", "&dry=1");
+  assert.deepEqual([dry.status, dry.json.written, dry.json.newMentions], [200, false, ["Bo Li"]]);
+  assert.equal(mentionRows().length, 0);
+
+  // No mention left: the records go, and the sidecar with them.
+  assert.equal((await write("# Plan\n\nWe sail from the harbour.\n")).json.mentions, undefined);
+  assert.equal(textAt("Ping/plan.meta.jsonl"), undefined);
+
+  // A comment takes a mention as the text does: told of its document.
+  const say = (body) => pat("/api/agent/comments", { method: "POST", body: { path: "Library/Ping/plan", ...body } });
+  const said = await say({ on: "the harbour", body: "@Bo Li which one? cc @Sam Lee" });
+  assert.equal(said.status, 201, said.text);
+  assert.deepEqual([said.json.mentions, said.json.newMentions], [["Bo Li"], ["Bo Li"]]);
+  assert.equal(said.json.notMentions[0].name, "Sam Lee");
+  assert.deepEqual(peopleRecordsOf(textAt("Ping/plan.meta.jsonl")), [{ id: "bo li", member: bo }]);
+  assert.deepEqual(mentionRows(), [[bo, PAT_BOT.id, "", note]]);
+  const answered = await say({ thread: said.json.thread, body: "and @Maya Chen" });
+  assert.equal(answered.status, 200, answered.text);
+  assert.deepEqual(peopleRecordsOf(textAt("Ping/plan.meta.jsonl")), [
+    { id: "bo li", member: bo },
+    { id: "maya chen", member: maya },
+  ]);
+  assert.equal(mentionRows().length, 2);
+  // A write of the text keeps the records its comments use.
+  assert.equal((await write("# Plan\n\nWe sail from {==the harbour==}{>>#" + said.json.thread + "<<}, soon.\n")).status, 200);
+  assert.equal(peopleRecordsOf(textAt("Ping/plan.meta.jsonl")).length, 2);
+
+  // An html page's own text mentions nobody; a comment on it does, under the page's file.
+  db.run("DELETE FROM notifications");
+  const page = await pat(docUrl("Library/Ping/page", "html"), { method: "PUT", body: "<h1>Sightings</h1><p>@Maya Chen saw none.</p>" });
+  assert.equal(page.status, 201, page.text);
+  assert.equal(page.json.mentions, undefined);
+  assert.equal(mentionRows().length, 0);
+  const onPage = await pat("/api/agent/comments", { method: "POST", body: { path: "Library/Ping/page", on: "Sightings", body: "@Maya Chen ?" } });
+  assert.equal(onPage.status, 201, onPage.text);
+  const [html] = entryAt(storedManifest(), "Ping/page.html");
+  assert.deepEqual(mentionRows(), [[maya, PAT_BOT.id, "", html]]);
 });
 
 await test("web: a document or a folder is moved to exactly where the browser said, removed whole or by one version, and a folder with everything under it", async () => {
@@ -8468,6 +8893,9 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
     assert.ok(db.value(`SELECT COUNT(*) FROM ${table}`) > 0, `${table} holds something to wipe`);
   }
   assert.ok([...fake.store.keys()].some((k) => k.startsWith("spaces/")), "and what they stored is in the bucket");
+  // So is what people were told.
+  assert.equal((await call("/api/notifications/mentions", { method: "POST", token: OWNER, body: { items: [{ space: "", file: "f-doomed01", people: [ALICE.id] }] } })).status, 202);
+  assert.ok(db.value("SELECT COUNT(*) FROM notifications") > 0);
   // The plan and today's spend are the Cloudflare account's, not the workspace's.
   assert.equal((await call("/api/settings/plan", { method: "PUT", token: OWNER, body: { plan: "paid" } })).status, 200);
   await call("/api/poll", { token: OWNER, headers: { "x-doklin-used": "4321" } });
@@ -8513,7 +8941,7 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
     assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, `${table} is empty`);
   }
   // And no space outlives the workspace it was in.
-  for (const table of ["spaces", "space_members", "addresses"]) {
+  for (const table of ["spaces", "space_members", "addresses", "notifications"]) {
     assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, `${table} is empty`);
   }
   assert.equal((await call("/api/spaces", { token: OWNER })).status, 200);

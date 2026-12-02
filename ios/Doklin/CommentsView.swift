@@ -14,9 +14,31 @@ struct CommentStart: Identifiable {
     var composing = false
 }
 
+/// What one comment field holds: its text, and whom it picked.
+private struct Draft {
+    var text = ""
+    /// The records the picks file, each under the name the field wrote.
+    var picked: [PersonRecord] = []
+    /// Where what was picked last ends, in UTF-16 units: an `@` before it
+    /// is settled, and asks the list for nobody.
+    var settled = 0
+
+    var isBlank: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+}
+
+/// What picking somebody told the author: they can't open the document
+/// (`share`: this person may share it with them), or the document already
+/// means somebody else by that name.
+private struct PickNotice: Identifiable {
+    let id = UUID()
+    let text: String
+    let share: MentionPerson?
+}
+
 /// The threads on a document: reading them, answering, starting one on
 /// words of the note, removing one. Everything is written to the note's
-/// files on this iPhone, and syncs from there.
+/// files on this iPhone, and syncs from there. A comment mentions somebody
+/// as a note does: `@`, and a person chosen from the rows under the field.
 struct CommentsView: View {
     let model: CommentsModel
     let start: CommentStart
@@ -27,11 +49,14 @@ struct CommentsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var composing: Bool
     @State private var words: String
-    @State private var bodyText = ""
+    @State private var comment = Draft()
     @State private var replyingTo: String?
-    @State private var reply = ""
+    @State private var reply = Draft()
     @State private var removing: CommentThread?
     @State private var failure: String?
+    @State private var notice: PickNotice?
+    /// *Share*, opened from a notice, over this sheet.
+    @State private var sharing: ShareTarget?
 
     init(model: CommentsModel, start: CommentStart, mayComment: Bool) {
         self.model = model
@@ -94,6 +119,27 @@ struct CommentsView: View {
             } message: {
                 Text(failure ?? "")
             }
+            .alert("Doklin", isPresented: noticeShown, presenting: notice) { notice in
+                if let person = notice.share {
+                    Button("Share") {
+                        sharing = ShareTarget(path: model.path, isFolder: false, pick: person.id)
+                    }
+                    .accessibilityIdentifier("mention-share")
+                    Button("Not now", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            } message: { notice in
+                Text(notice.text)
+            }
+            .sheet(item: $sharing) { target in
+                ShareSheet(workspace: model.workspace, target: target)
+            }
+            // Somebody invited a minute ago can be mentioned: the domain is
+            // asked who is here, when what this device holds is old.
+            .task {
+                if mayComment { await model.workspace.loadDirectory(fresh: true) }
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -111,17 +157,62 @@ struct CommentsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("comment-words")
-            TextField("Comment", text: $bodyText, axis: .vertical)
+            TextField("Comment", text: $comment.text, axis: .vertical)
                 .lineLimit(2...8)
                 .accessibilityIdentifier("comment-body")
+            people(for: $comment)
             Button("Add comment") { startThread() }
-                .disabled(model.busy || words.trimmingCharacters(in: .whitespaces).isEmpty || bodyText.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(model.busy || words.trimmingCharacters(in: .whitespaces).isEmpty || comment.isBlank)
                 .accessibilityIdentifier("add-comment")
         } header: {
             Text("New comment")
         } footer: {
             Text("Quote a few plain words from one line of the note, exactly as they are written — enough of them that they are there once.")
         }
+    }
+
+    /* ---------- Mentioning somebody ---------- */
+
+    /// The people a field offers while its text ends with an `@` and what
+    /// was typed after it: who can open the document first, the rest
+    /// marked. A tap writes the name.
+    @ViewBuilder private func people(for draft: Binding<Draft>) -> some View {
+        if let asking = Mentions.asking(in: draft.wrappedValue.text, from: draft.wrappedValue.settled) {
+            ForEach(Array(model.offered(for: asking.query).prefix(CommentsModel.offeredAtOnce)), id: \.person.id) { row in
+                Button {
+                    pick(row.person, at: asking.at, in: draft)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "at")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.text3)
+                            .accessibilityHidden(true)
+                        Text(row.person.name)
+                            .foregroundStyle(Theme.text1)
+                        if !row.opens {
+                            Spacer(minLength: 8)
+                            Text("Can’t open this")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.text3)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("mention-\(row.person.name)")
+            }
+        }
+    }
+
+    /// Write `person` where the field's `@` is, at UTF-16 offset `at`, and
+    /// keep whom the name means for the comment's write.
+    private func pick(_ person: MentionPerson, at: Int, in draft: Binding<Draft>) {
+        var next = draft.wrappedValue
+        let said = model.notice(onPicking: person, picked: next.picked)
+        next.text = String(decoding: Array(next.text.utf16)[0..<at], as: UTF16.self) + "@\(person.name) "
+        next.settled = next.text.utf16.count
+        let record = CommentsModel.record(of: person)
+        if !next.picked.contains(where: { $0.id == record.id }) { next.picked.append(record) }
+        draft.wrappedValue = next
+        if let said { notice = PickNotice(text: said.text, share: said.share ? person : nil) }
     }
 
     /* ---------- A thread ---------- */
@@ -134,7 +225,7 @@ struct CommentsView: View {
     private func section(_ thread: CommentThread) -> some View {
         Section {
             ForEach(Array(thread.comments.enumerated()), id: \.offset) { index, entry in
-                CommentRow(entry: entry)
+                CommentRow(entry: entry, said: model.parts(of: entry))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(index == 0 ? "thread-\(thread.id)" : "reply-\(thread.id)-\(index)")
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -157,15 +248,16 @@ struct CommentsView: View {
             }
             if mayComment {
                 if replyingTo == thread.id {
-                    TextField("Reply", text: $reply, axis: .vertical)
+                    TextField("Reply", text: $reply.text, axis: .vertical)
                         .lineLimit(1...6)
                         .accessibilityIdentifier("reply-field")
+                    people(for: $reply)
                     Button("Send") { send(to: thread) }
-                        .disabled(model.busy || reply.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(model.busy || reply.isBlank)
                         .accessibilityIdentifier("send-reply")
                 } else {
                     Button("Reply") {
-                        reply = ""
+                        reply = Draft()
                         replyingTo = thread.id
                     }
                     .accessibilityIdentifier("reply-to-\(thread.id)")
@@ -187,6 +279,10 @@ struct CommentsView: View {
         Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
     }
 
+    private var noticeShown: Binding<Bool> {
+        Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+    }
+
     private func run(_ work: @escaping () async throws -> Void, then done: @escaping () -> Void = {}) {
         Task {
             do {
@@ -200,19 +296,19 @@ struct CommentsView: View {
 
     private func startThread() {
         let on = words
-        let said = bodyText
-        run({ try await model.start(on: on, saying: said) }) {
+        let said = comment
+        run({ try await model.start(on: on, saying: said.text, picked: said.picked) }) {
             composing = false
             words = ""
-            bodyText = ""
+            comment = Draft()
         }
     }
 
     private func send(to thread: CommentThread) {
         let said = reply
-        run({ try await model.reply(to: thread.id, saying: said) }) {
+        run({ try await model.reply(to: thread.id, saying: said.text, picked: said.picked) }) {
             replyingTo = nil
-            reply = ""
+            reply = Draft()
         }
     }
 
@@ -227,9 +323,25 @@ struct CommentsView: View {
     }
 }
 
-/// One comment of a thread: who, when, what.
+/// One comment of a thread: who, when, what — each mention in it a pill
+/// with its person's name now.
 private struct CommentRow: View {
     let entry: CommentEntry
+    let said: [MentionPart]
+
+    private var runs: [InlineRun] {
+        said.map { part in
+            switch part {
+            case .text(let text):
+                return InlineRun(text)
+            case .person(_, let name, let gone):
+                var run = InlineRun("@" + name)
+                run.person = true
+                run.gone = gone
+                return run
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -243,7 +355,7 @@ private struct CommentRow: View {
                         .foregroundStyle(Theme.text3)
                 }
             }
-            Text(entry.body.string)
+            Text(InlineText.attributed(runs))
                 .foregroundStyle(Theme.text1)
         }
         .padding(.vertical, 2)

@@ -16,6 +16,7 @@ struct ShareSheet: View {
 
     init(workspace: Workspace, target: ShareTarget) {
         _model = State(initialValue: ShareModel(workspace: workspace, target: target))
+        _picked = State(initialValue: target.pick.map { [$0] } ?? [])
     }
 
     private var workspace: Workspace { model.workspace }
@@ -132,7 +133,9 @@ struct ShareSheet: View {
                     if model.addable.isEmpty {
                         Hint(ShareWords.everyoneOn(in: workspace.name))
                     }
-                    ForEach(model.addable) { member in
+                    // Somebody the sheet was opened for is first.
+                    let pick = model.target.pick
+                    ForEach(model.addable.filter { $0.id == pick } + model.addable.filter { $0.id != pick }) { member in
                         HStack {
                             person(member)
                             Spacer(minLength: 8)

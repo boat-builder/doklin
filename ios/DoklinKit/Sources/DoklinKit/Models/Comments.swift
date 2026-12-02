@@ -14,6 +14,9 @@ public final class CommentsModel {
     /// The document: a note's markdown, or a page's html.
     public let path: String
     public private(set) var threads: [CommentThread] = []
+    /// Whom the document's mentions mean, from its sidecar: what a
+    /// comment's pills are drawn by.
+    public private(set) var records: [PersonRecord] = []
     /// A change is being written.
     public private(set) var busy = false
 
@@ -53,20 +56,65 @@ public final class CommentsModel {
 
     /// Read the threads again. A document that cannot be read has none to show.
     public func load() {
-        threads = (try? read().document.threads) ?? []
+        let document = try? read().document
+        threads = document?.threads ?? []
+        records = document?.meta.people ?? []
+    }
+
+    /* ---------- People ---------- */
+
+    /// What a comment says, as its mentions show: each with its person's
+    /// name now. The comment keeps the words it was written with.
+    public func parts(of entry: CommentEntry) -> [MentionPart] {
+        Mentions.parts(of: entry.body.string, records: records, people: workspace.mentionable)
+    }
+
+    /// The people a field offers for what was typed after an `@`: who can
+    /// open the document first.
+    public func offered(for query: String) -> [(person: MentionPerson, opens: Bool)] {
+        Mentions.offered(for: query, people: workspace.mentionable, readers: workspace.readers(of: path))
+    }
+
+    /// How many people a field's list shows at once (`BOX_ROWS`,
+    /// src/CommentsRail.tsx).
+    public static let offeredAtOnce = 6
+
+    /// What picking `person` in a field tells the author, when it tells
+    /// them anything: the document, or the field (`picked`), already means
+    /// somebody else by that name, or the person can't open it (`share`:
+    /// sharing it with them would let them). As a Mac says it
+    /// (`pickedInComment`, src/App.tsx: change both).
+    public func notice(onPicking person: MentionPerson, picked: [PersonRecord]) -> (text: String, share: Bool)? {
+        let name = JSString(Mentions.fold(person.name))
+        if let held = (records + picked).first(where: { $0.id == name }), held.member.string != person.id {
+            return (Mentions.sameNameNotice(person), false)
+        }
+        if !Mentions.canOpen(person, readers: workspace.readers(of: path)) {
+            return (Mentions.cannotOpenNotice(person), workspace.shareable(shareTarget))
+        }
+        return nil
+    }
+
+    /// The document, as *Share* takes it.
+    public var shareTarget: ShareTarget { ShareTarget(path: path, isFolder: false) }
+
+    /// The record a pick files: the name as the field wrote it, folded.
+    public static func record(of person: MentionPerson) -> PersonRecord {
+        PersonRecord(id: JSString(Mentions.fold(person.name)), member: JSString(person.id))
     }
 
     /* ---------- Changing ---------- */
 
-    /// Start a thread on `words` of the note.
-    public func start(on words: String, saying body: String) async throws {
-        try await change { document, author, now, random in
+    /// Start a thread on `words` of the note. `picked`: the people chosen
+    /// from the field's list, each to be filed under the name it wrote.
+    public func start(on words: String, saying body: String, picked: [PersonRecord] = []) async throws {
+        try await change(picked: picked) { document, author, now, random in
             try document.start(on: words, body: body, author: author, at: now, id: document.freshId(using: &random))
         }
     }
 
-    public func reply(to id: String, saying body: String) async throws {
-        try await change { document, author, now, _ in
+    public func reply(to id: String, saying body: String, picked: [PersonRecord] = []) async throws {
+        try await change(picked: picked) { document, author, now, _ in
             try document.reply(to: id, body: body, author: author, at: now)
         }
     }
@@ -87,7 +135,9 @@ public final class CommentsModel {
         (try? await Engine.shared.call("device_name", as: String.self)) ?? "This iPhone"
     }
 
-    private func change(_ edit: (inout DocumentComments, String, Double, inout SystemRandomNumberGenerator) throws -> Void) async throws {
+    private func change(
+        picked: [PersonRecord] = [], _ edit: (inout DocumentComments, String, Double, inout SystemRandomNumberGenerator) throws -> Void
+    ) async throws {
         busy = true
         defer { busy = false }
         let author = await author()
@@ -99,6 +149,8 @@ public final class CommentsModel {
         } catch let refusal as CommentRefusal {
             throw DoklinError(refusal.message)
         }
+        // Whom the comments mention goes into the sidecar with them.
+        document.filePeople(picked: picked, directory: workspace.mentionable)
         // Only what changed is written: a file written for nothing is one
         // more change for every other device to take.
         var changed: [String] = []

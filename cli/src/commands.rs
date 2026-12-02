@@ -609,6 +609,32 @@ fn wrote_words(v: &Value, dry: bool) -> String {
     if v.get("htmlBehind").is_some() {
         out.push_str("\nIts html version is now behind: it was made from an older text. Rewrite it with --html, or remove it with `doklin rm --html`.");
     }
+    out.push_str(&mention_words(v, dry));
+    out
+}
+
+/// What a write or a comment says of the people it mentions, each on a line
+/// of its own after the first: who is newly mentioned, and which `@` and
+/// name is nobody's mention, with why.
+fn mention_words(v: &Value, dry: bool) -> String {
+    let mut out = String::new();
+    let new: Vec<&str> = v["newMentions"].as_array().map(|names| names.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if !new.is_empty() {
+        let who = match new.as_slice() {
+            [one] => one.to_string(),
+            [rest @ .., last] => format!("{} and {}", rest.join(", "), last),
+            [] => String::new(),
+        };
+        let told = match (dry, new.len()) {
+            (true, _) => "would be told",
+            (false, 1) => "is told",
+            (false, _) => "are told",
+        };
+        out.push_str(&format!("\nMentions {}, who {} if they can open it.", who, told));
+    }
+    for not in v["notMentions"].as_array().into_iter().flatten() {
+        out.push_str(&format!("\n@{} is not a mention: {}", text(not, "name"), text(not, "why")));
+    }
     out
 }
 
@@ -967,11 +993,12 @@ pub fn comment(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             format!("\"{}\", line {}", text(&v, "on"), v["line"])
         };
         format!(
-            "{} thread #{} on {} in {}.",
+            "{} thread #{} on {} in {}.{}",
             if ctx.dry_run { "Would start" } else { "Started" },
             text(&v, "thread"),
             place,
-            text(&v, "path")
+            text(&v, "path"),
+            mention_words(&v, ctx.dry_run)
         )
     });
     Ok(())
@@ -988,11 +1015,12 @@ pub fn reply(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let v = s.client.send("POST", "comments", &[], &[], Some(Body::Json(&body)))?.json()?;
     ctx.answer(&v, || {
         format!(
-            "{} thread #{} in {} — it has {} now.",
+            "{} thread #{} in {} — it has {} now.{}",
             if ctx.dry_run { "Would answer" } else { "Answered" },
             text(&v, "thread"),
             text(&v, "path"),
-            plural(v["comments"].as_u64().unwrap_or(0) as usize, "comment", "comments")
+            plural(v["comments"].as_u64().unwrap_or(0) as usize, "comment", "comments"),
+            mention_words(&v, ctx.dry_run)
         )
     });
     Ok(())

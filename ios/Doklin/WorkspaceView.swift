@@ -1,12 +1,13 @@
 import DoklinKit
 import SwiftUI
 
-/// One workspace, in three tabs: Browse (its tree, the first), Recent (what
-/// changed) and Search — each with its own screens pushed over it. A followed
-/// link's page opens over Browse, whatever tab was showing, so Back always
-/// leads to the tree.
-/// What sync needs from this person, and what was just done, sit in one bar
-/// above the tabs.
+/// One workspace, in four tabs: Browse (its tree, the first), Recent (what
+/// changed), Notifications (what this person was told, its unread count the
+/// tab's badge) and Search — each with its own screens pushed over it. A
+/// followed link's page opens over Browse, whatever tab was showing, so Back
+/// always leads to the tree.
+/// What sync needs from this person, what was just done and what they were
+/// just told sit in one bar above the tabs.
 struct WorkspaceView: View {
     let workspace: Workspace
 
@@ -26,6 +27,13 @@ struct WorkspaceView: View {
                         .destinations(workspace, path: $shell.recent)
                 }
             }
+            Tab("Notifications", systemImage: "bell", value: Shell.Tab.notifications) {
+                NavigationStack(path: $shell.notifications) {
+                    NotificationsView(workspace: workspace)
+                        .destinations(workspace, path: $shell.notifications)
+                }
+            }
+            .badge(NotificationWords.badge(workspace.status?.notifications.unread ?? 0).map { Text($0) })
             Tab(value: Shell.Tab.search, role: .search) {
                 NavigationStack(path: $shell.search) {
                     SearchView(workspace: workspace, path: $shell.search)
@@ -60,6 +68,17 @@ struct WorkspaceView: View {
             shell.tab = .browse
             if shell.browse.last != .arriving { shell.browse = [.arriving] }
         }
+        // What this person was just told, in any workspace on this device:
+        // one line that leaves on its own. The list keeps it.
+        .onChange(of: device.news, initial: true) { _, news in
+            if let news { say(news) }
+        }
+        // A banner about this workspace, chosen while another was on screen.
+        .onChange(of: device.listing, initial: true) { _, listing in
+            guard listing == workspace.root else { return }
+            device.listed(workspace.root)
+            shell.showNotifications()
+        }
         .sheet(isPresented: $shell.switching) {
             WorkspaceSwitcher(workspace: workspace)
         }
@@ -72,6 +91,36 @@ struct WorkspaceView: View {
         // questions, the sheets — finds them.
         .environment(toaster)
         .environment(shell)
+    }
+
+    /// Say what is new. One notification is its own sentence, with the way
+    /// to what it is about; more are one line, with the way to the list. In
+    /// another workspace on this device, the line names it and leads there.
+    private func say(_ news: News) {
+        device.said(news)
+        guard news.root == workspace.root else {
+            guard let other = device.statuses.first(where: { $0.root == news.root }) else { return }
+            toaster.show(
+                NotificationWords.banner(news.items, workspace: other.name), tone: .info,
+                action: .init(label: "Show") { device.showNotifications(in: news.root) }, fades: true
+            )
+            return
+        }
+        if news.items.count > NotificationWords.each {
+            toaster.show(
+                NotificationWords.banner(news.items), tone: .info,
+                action: .init(label: "Show") { shell.showNotifications() }, fades: true
+            )
+        } else if let item = news.items.first {
+            toaster.show(
+                NotificationWords.banner(news.items), tone: .info,
+                action: .init(label: "Open") {
+                    Task { try? await workspace.readNotifications([item.id]) }
+                    shell.open(item, in: workspace, on: device.kind, toaster: toaster)
+                },
+                fades: true
+            )
+        }
     }
 
     /// Something shared left this iPhone: every screen of it or inside it

@@ -10,7 +10,10 @@
 //
 // What is written is what the person's editor made of the document, markers
 // and sidecar included: nothing here second-guesses it, as nothing
-// second-guesses the files a Mac syncs.
+// second-guesses the files a Mac syncs. Whom the save newly mentions the
+// browser says too (`mentions`): it holds the version it saved over, as a
+// Mac's engine does, and they are told once the save has landed
+// (notifications.ts).
 //
 // Every change answers `etag`, the manifest's once it was made, and `over`,
 // the manifest's it was made to. A browser that held `over` holds the
@@ -22,6 +25,7 @@ import { Index, docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, 
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
 import { setMount } from "./mounts";
+import { tellAfter } from "./notifications";
 import { askOf, mirrorAfter, searchIn } from "./search";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
 import { filtersOf } from "./tagList";
@@ -84,6 +88,12 @@ export async function putDoc(c: WebCall): Promise<Response> {
   const meta = saveOf(body.meta, "meta");
   if (meta instanceof Refusal) return refuse(meta);
   if (!md && !meta) return json({ error: "say what to save: md, meta or both" }, 400);
+  const mentions: unknown = body.mentions ?? [];
+  if (!Array.isArray(mentions) || !mentions.every((m): m is string => typeof m === "string")) {
+    return json({ error: "mentions is the member ids of the people this save newly mentions" }, 400);
+  }
+  // The file people open, which a mention is told of.
+  const opened: { fid?: string } = {};
 
   const made = await change(c, where, async (tx) => {
     const index = new Index(tx.files);
@@ -118,10 +128,12 @@ export async function putDoc(c: WebCall): Promise<Response> {
       comments = { fid, file: await tx.write(fid, target, meta.bytes, contentTypeOf(target)) };
     }
     keepPublic(tx);
+    opened.fid = (text ?? primaryOf(doc))?.fid;
     return { ...(text ? { md: savedAs(text) } : {}), ...(comments ? { meta: savedAs(comments) } : {}) };
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
+  if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions }]);
   return answered(made);
 }
 

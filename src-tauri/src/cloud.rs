@@ -8,8 +8,8 @@ use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::invite::Pasted;
 use doklin_engine::cloud::remote::{AgentRecord, EveryPages, MemberRecord};
 use doklin_engine::cloud::status::{
-    AgentAdded, AgentLogin, CloudStatus, DeviceCode, HeldWorkspace, Invited, PageLinkCopy, People, Probe, RecentFiles,
-    Redeemed, Removed, SpaceStatus, WorkspaceDocument,
+    AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
+    PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, WorkspaceDocument,
 };
 use doklin_engine::cloud::tags::TagDef;
 use tauri::{AppHandle, Manager};
@@ -340,11 +340,50 @@ pub(crate) async fn cloud_recent(app: AppHandle, root: String, limit: Option<usi
     cloud::cloud_recent(&core(&app)?, root, limit).await
 }
 
+/// The people and agents of a workspace, for a mention; `fresh` asks the
+/// domain again first when what the engine holds is old.
+#[tauri::command]
+pub(crate) async fn cloud_directory(app: AppHandle, root: String, fresh: bool) -> Result<Vec<DirectoryPerson>, String> {
+    cloud::cloud_directory(&core(&app)?, root, fresh).await
+}
+
 /// Every document of a workspace on this Mac, in every section, with its
 /// file id; None for a folder that doesn't sync (the app lists its tree).
 #[tauri::command]
 pub(crate) async fn cloud_documents(app: AppHandle, root: String) -> Result<Option<Vec<WorkspaceDocument>>, String> {
     cloud::cloud_documents(&core(&app)?, root).await
+}
+
+/// One page of what this person was told, newest first.
+#[tauri::command]
+pub(crate) async fn cloud_notifications(
+    app: AppHandle,
+    root: String,
+    before: Option<String>,
+) -> Result<Notifications, String> {
+    cloud::cloud_notifications(&core(&app)?, root, before).await
+}
+
+/// Mark notifications read: the ones named, or every one shown.
+#[tauri::command]
+pub(crate) async fn cloud_notifications_read(
+    app: AppHandle,
+    root: String,
+    ids: Option<Vec<String>>,
+) -> Result<u32, String> {
+    cloud::cloud_notifications_read(&core(&app)?, root, ids).await
+}
+
+/// Whether this Mac shows banners for what is new.
+#[tauri::command]
+pub(crate) fn cloud_banners(app: AppHandle) -> Result<bool, String> {
+    cloud::cloud_banners(&core(&app)?)
+}
+
+/// Show banners on this Mac, or stop.
+#[tauri::command]
+pub(crate) fn cloud_set_banners(app: AppHandle, on: bool) -> Result<(), String> {
+    cloud::cloud_set_banners(&core(&app)?, on)
 }
 
 /// *Copy link*.

@@ -1,0 +1,57 @@
+// What the Notifications tab says, in the Mac's words (src/cloud.ts,
+// src/Notifications.tsx, src/App.tsx). The list itself, and what a row
+// opens, are driven against a worker in EngineLiveTests.
+
+import XCTest
+@testable import DoklinKit
+
+final class NotificationsTests: XCTestCase {
+    private func notification(
+        _ kind: NotificationKind, name: String? = "Plan", section: String? = "Library", at: Int = 1_000_000, read: Bool = false
+    ) throws -> CloudNotification {
+        let text = kind == .shared ? "Maya shared “\(name ?? "something")” with you" : "Maya mentioned you in “\(name ?? "a document")”"
+        let fields: [String: Any?] = [
+            "id": "n-\(kind.rawValue)-\(at)", "kind": kind.rawValue, "actor": "m-maya", "by": "Maya", "text": text, "name": name,
+            "path": name.map { "Library/\($0).md" }, "dir": kind == .shared, "section": section, "at": at, "read": read,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: fields.mapValues { $0 ?? NSNull() })
+        return try JSONDecoder().decode(CloudNotification.self, from: data)
+    }
+
+    func testTheBadgeIsTwoDigitsAtMostAndNothingForNone() {
+        XCTAssertNil(NotificationWords.badge(0))
+        XCTAssertEqual(NotificationWords.badge(1), "1")
+        XCTAssertEqual(NotificationWords.badge(99), "99")
+        XCTAssertEqual(NotificationWords.badge(100), "99+")
+    }
+
+    func testARowSaysWhereAndHowLongAgo() throws {
+        let minute = 60_000
+        XCTAssertEqual(NotificationWords.sub(try notification(.mention), now: 1_000_000 + 5 * minute), "Library · 5 min ago")
+        XCTAssertEqual(
+            NotificationWords.sub(try notification(.shared, section: "Budget"), now: 1_000_000), "Shared with me · just now",
+            "what was shared is under Shared with me, whatever it is called"
+        )
+        XCTAssertEqual(NotificationWords.sub(try notification(.mention, section: nil), now: 1_000_000), "just now", "a section not heard of yet")
+    }
+
+    func testABannerSaysOneAsItsSentenceAndMoreAsACount() throws {
+        let one = try notification(.mention)
+        let two = [try notification(.shared, at: 2_000_000), one]
+        XCTAssertEqual(NotificationWords.banner([one]), "Maya mentioned you in “Plan”")
+        XCTAssertEqual(NotificationWords.banner(two), "2 new notifications")
+        XCTAssertEqual(NotificationWords.banner([one], workspace: "Acme"), "Acme: Maya mentioned you in “Plan”", "another workspace's is named")
+        XCTAssertEqual(NotificationWords.banner(two, workspace: "Acme"), "Acme: 2 new notifications")
+    }
+
+    func testWhatIsNotHereYetSaysSo() throws {
+        XCTAssertEqual(
+            NotificationWords.notHere(try notification(.mention), on: "iPhone"),
+            "“Plan” isn't on this iPhone yet. It opens once sync has brought it."
+        )
+        XCTAssertEqual(
+            NotificationWords.notHere(try notification(.mention, name: nil), on: "iPad"),
+            "That isn't on this iPad yet. It opens once sync has brought it."
+        )
+    }
+}

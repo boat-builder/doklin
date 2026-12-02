@@ -69,6 +69,9 @@ public struct CloudStatus: Decodable, Equatable, Sendable, Identifiable {
     /// This person's sections besides Library: their My files, and everything
     /// shared — by them, or with them.
     public let spaces: [SpaceStatus]
+    /// What is unread of this person's notifications, as the domain last
+    /// said. The list itself is `cloud_notifications`.
+    public let notifications: CloudUnread
 
     public var id: String { root }
 
@@ -78,6 +81,15 @@ public struct CloudStatus: Decodable, Equatable, Sendable, Identifiable {
     public func may(_ action: String) -> Bool {
         can.isEmpty || can.contains(action)
     }
+}
+
+/// How many notifications are unread (100 at most: a badge says "99+" from
+/// there), and when the newest of those was written, 0 when none is.
+/// Mirrors `Unread` (engine/src/cloud/manifest.rs ⇄ `CloudUnread`,
+/// src/cloud.ts): change all three.
+public struct CloudUnread: Decodable, Equatable, Sendable {
+    public let unread: Int
+    public let latest: Int
 }
 
 /// How the engine paces this workspace today.
@@ -393,12 +405,68 @@ public struct DirectoryPerson: Decodable, Equatable, Sendable {
     public let name: String
     /// For an agent, whose it is (a member id).
     public let person: String?
+    /// A person who was removed: still the name on what they wrote, and
+    /// offered nowhere.
+    public let gone: Bool
 
-    public init(id: String, name: String, person: String?) {
+    public init(id: String, name: String, person: String?, gone: Bool = false) {
         self.id = id
         self.name = name
         self.person = person
+        self.gone = gone
     }
+}
+
+public enum NotificationKind: String, Decodable, Sendable {
+    /// Something was shared with this person.
+    case shared
+    /// They were mentioned in a document.
+    case mention
+}
+
+/// One notification. The domain's row holds ids alone; what it is about is
+/// named here as this device has it now. Mirrors `Notification`
+/// (engine/src/cloud/status.rs ⇄ `CloudNotification`, src/cloud.ts): change
+/// all three.
+public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let kind: NotificationKind
+    /// Who did it: a member id, or an agent's.
+    public let actor: String
+    /// The same, in words.
+    public let by: String
+    /// The whole of it as one sentence, "Maya shared “Q3 plan” with you":
+    /// what a row and a banner both say.
+    public let text: String
+    /// What it is about, by name: what was shared, or the document the
+    /// mention is in. Null while this device cannot say: a document that is
+    /// not here yet, a share not heard of.
+    public let name: String?
+    /// Where that is on this device, workspace-relative: a shared folder, or
+    /// a document's file. Null while it is not here.
+    public let path: String?
+    /// `path` is a folder.
+    public let dir: Bool
+    /// The section the row names, in words: `Library`, `My files`, or what a
+    /// share is called — what a mention says of where it is while `name` is
+    /// null. For something shared, the share itself. Null for a section not
+    /// heard of yet.
+    public let section: String?
+    public let at: Int
+    /// Read by this person, here or on another device of theirs. The list
+    /// marks a row read as it is opened, before the domain has answered.
+    public internal(set) var read: Bool
+}
+
+/// `cloud_notifications`: one page, newest first. Mirrors `Notifications`
+/// (engine/src/cloud/status.rs ⇄ `CloudNotifications`, src/cloud.ts): change
+/// all three.
+public struct CloudNotifications: Decodable, Equatable, Sendable {
+    public let items: [CloudNotification]
+    /// How many are unread, 100 at most.
+    public let unread: Int
+    /// There are older ones: the `before` of the page after.
+    public let next: String?
 }
 
 /// `cloud_device_code`: a code for another device of yours.
@@ -545,6 +613,16 @@ public struct CloudProgress: Decodable, Sendable {
     public let kind: String
     public let done: Int
     public let total: Int
+}
+
+/// `cloud-notified`: what this person was told since this device last showed
+/// them anything, newest first. Each notification is in one of these at most,
+/// and a device that shows no banners (`cloud_set_banners`) hears none.
+public struct CloudNotified: Decodable, Sendable {
+    public let root: String
+    public let items: [CloudNotification]
+    /// The workspace is in front (`cloud_set_focus`).
+    public let front: Bool
 }
 
 /// `cloud-address-taken`: a page asked for an address another has.

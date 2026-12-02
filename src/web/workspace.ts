@@ -28,17 +28,29 @@
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { Manifest, ManifestFile } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
-import type { Limits, MetaAnswer, PollAnswer, Space } from "../../cloud-worker/src/wire";
+import type {
+  Limits,
+  MetaAnswer,
+  Notification as NotificationRow,
+  NotificationsAnswer,
+  PollAnswer,
+  Space,
+  Unread,
+} from "../../cloud-worker/src/wire";
 import type { DocumentChange, TreeNode, WatchedDocument } from "../backend";
 import { isBoardsFile } from "../boards";
 import type {
   CloudAppliedEvent,
   CloudConflictEvent,
+  CloudNotification,
+  CloudNotifications,
+  CloudNotifiedEvent,
   CloudSpace,
   CloudSpaceLeftEvent,
   CloudSpaceMovedEvent,
   CloudStatus,
   CloudUsage,
+  DirectoryPerson,
   LeaseHolder,
   PresenceDevice,
   PublicPage,
@@ -70,9 +82,22 @@ const BEAT_TTL_MAX_MS = 15 * 60_000;
  *  and the claim on it lapses. */
 const ACTIVITY_FRESH_MS = 5 * 60_000;
 
+/** How old what is known of the people may be before somebody about to pick
+ *  one has the domain asked again (`DIRECTORY_MIN_GAP`,
+ *  engine/src/cloud/engine.rs — change both). */
+const DIRECTORY_MIN_GAP_MS = 5 * 60_000;
+
 /** How many stored copies are kept in memory. The browser's own cache keeps
  *  the rest: a copy never changes under its address. */
 const TEXTS_KEPT = 64;
+
+/** Where this browser keeps when the newest notification it has shown was
+ *  written, for one workspace (`Shown`, engine/src/cloud/engine.rs): shared
+ *  by its tabs, so the one that takes over asking shows nothing twice. */
+const shownKey = (wsId: string): string => `doklin:web:notified:${wsId}`;
+/** Set while this browser shows no banners. The browser's, as a Mac's is the
+ *  Mac's: one for every workspace opened in it. */
+const QUIET_KEY = "doklin:web:quiet";
 
 type Entry = { fid: string; file: ManifestFile };
 
@@ -155,6 +180,9 @@ export class Workspace {
   /** Deleted shares this person can still restore, as the last poll listed them. */
   private deleted: Space[] = [];
   private poll: PollAnswer | null = null;
+  /** What is unread of this person's notifications, as the domain last
+   *  said: a poll, a page read here, a mark made here. */
+  private unread: Unread = { unread: 0, latest: 0 };
   private limits: Limits;
   private phase: CloudStatus["phase"] = "idle";
   private error: string | null = null;
@@ -178,6 +206,13 @@ export class Workspace {
   private readonly conflictHeard: Listeners<CloudConflictEvent> = new Set();
   private readonly spaceLeftHeard: Listeners<CloudSpaceLeftEvent> = new Set();
   private readonly spaceMovedHeard: Listeners<CloudSpaceMovedEvent> = new Set();
+  private readonly notifiedHeard: Listeners<CloudNotifiedEvent> = new Set();
+
+  /** When the domain was last asked who is here, answered or not. */
+  private peopleAt = Date.now();
+  /** Who did something this person was told of, whom the domain asked then
+   *  did not name: asked about once (`learnActors`). */
+  private readonly unnamed = new Set<string>();
 
   private tabs: Tabs | null = null;
   private timer: number | null = null;
@@ -241,6 +276,7 @@ export class Workspace {
    *  invited, or an agent added, has a name from then on. What the page was
    *  told when it opened is replaced, and the status says so. */
   async probe(): Promise<MetaAnswer> {
+    this.peopleAt = Date.now();
     const meta = await askJson<MetaAnswer>("GET", "/api/meta");
     this.meta = meta;
     for (const p of meta.people) this.people.set(p.id, p.name);
@@ -704,6 +740,9 @@ export class Workspace {
   onSpaceMoved(cb: (e: CloudSpaceMovedEvent) => void) {
     return hear(this.spaceMovedHeard, cb);
   }
+  onNotified(cb: (e: CloudNotifiedEvent) => void) {
+    return hear(this.notifiedHeard, cb);
+  }
 
   /** What this page has yet to send, asked each time the status is said. */
   setOutbox(probe: () => { waiting: boolean; error: string | null }): void {
@@ -894,6 +933,7 @@ export class Workspace {
       leases: this.leases(),
       spaces: this.spaces(),
       tags: this.sections.get("")?.manifest.tags ?? [],
+      notifications: this.unread,
     };
   }
 
@@ -1011,6 +1051,8 @@ export class Workspace {
     ]);
     this.adopt(read, false);
     this.poll = poll;
+    // Null: the database could not say. The count held stays as it is.
+    if (poll.notifications) this.unread = poll.notifications;
     this.phase = "idle";
     this.error = null;
     this.lastSyncMs = Date.now();
@@ -1029,6 +1071,185 @@ export class Workspace {
     );
     this.adopt(read, true);
     this.restate();
+  }
+
+  /* ---------- Notifications ---------- */
+
+  /** A section in words: Library, My files, or what a share is called. Null
+   *  for one this page does not hold (`section_name`, engine.rs). */
+  private sectionName(id: string): string | null {
+    if (id === "") return LIBRARY_FOLDER;
+    const space = this.sections.get(id)?.space;
+    if (!space) return null;
+    return space.kind === "private" ? MY_FILES_FOLDER : space.name;
+  }
+
+  /** A notification as the UI is told it: the domain's row, which holds ids
+   *  alone, with what it is about named from the manifests held. Something
+   *  shared is its share, where it sits in the tree; a mention is its
+   *  document, in whichever section it is now. What is not held has no path,
+   *  and a document no name: the row says its section. The engine names one
+   *  the same way (`named`, engine/src/cloud/engine.rs): change both. */
+  private named(row: NotificationRow): CloudNotification {
+    let name: string | null = null;
+    let path: string | null = null;
+    let dir = false;
+    if (row.kind === "shared") {
+      const section = this.sections.get(row.space);
+      name = this.sectionName(row.space);
+      if (section && !section.at.named) {
+        path = section.at.mount;
+        dir = true;
+      } else if (section) {
+        // A shared document's own file: its markdown, else its html.
+        const files = [...section.files.keys()].filter((p) => !p.toLowerCase().endsWith(META_SUFFIX));
+        const file = files.find((p) => MD_EXT_RE.test(p)) ?? files[0];
+        path = file === undefined ? null : shownPath(section.at, file);
+      }
+    } else {
+      const abs = row.file === undefined ? null : this.pathOfFile(row.space, row.file);
+      path = abs === null ? null : this.relOf(abs);
+      name = path === null ? null : splitName(nameIn(path))[0];
+    }
+    const by = this.nameOf(row.actor);
+    const section = this.sectionName(row.space);
+    const text =
+      row.kind === "shared"
+        ? name === null
+          ? `${by} shared something with you`
+          : `${by} shared “${name}” with you`
+        : name !== null
+          ? `${by} mentioned you in “${name}”`
+          : section === null
+            ? `${by} mentioned you in a document`
+            : `${by} mentioned you in a document in ${section}`;
+    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, at: row.at, read: row.read };
+  }
+
+  /** When the newest notification this browser has shown was written; null
+   *  when it has shown none yet. */
+  private shownAt(): number | null {
+    try {
+      const kept = localStorage.getItem(shownKey(this.wsId));
+      const at = kept === null ? Number.NaN : Number(kept);
+      return Number.isFinite(at) ? at : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private setShown(at: number): void {
+    try {
+      localStorage.setItem(shownKey(this.wsId), String(at));
+    } catch {
+      // A browser that keeps nothing shows nothing as new: each load is its first.
+    }
+  }
+
+  /** The domain said how many are unread, outside a poll: a page read, or a
+   *  mark made. `newest` is the newest unread one's time where the answer
+   *  showed it (`heard_unread`, engine.rs). */
+  private heardUnread(unread: number, newest?: number): void {
+    this.unread = { unread, latest: unread === 0 ? 0 : (newest ?? this.unread.latest) };
+    this.restate();
+  }
+
+  /** One page of what this person was told, newest first, each row named
+   *  (`Engine::notifications`, engine/src/cloud/engine.rs — change both).
+   *  The newest page read is this browser showing it: nothing in it is then
+   *  shown as new. */
+  async notifications(before: string | null): Promise<CloudNotifications> {
+    const at = before === null ? "/api/notifications" : `/api/notifications?before=${encodeURIComponent(before)}`;
+    const page = await askJson<NotificationsAnswer>("GET", at);
+    if (before === null) this.setShown(Math.max(this.shownAt() ?? 0, page.notifications[0]?.at ?? 0));
+    this.heardUnread(page.unread, before === null ? page.notifications.find((n) => !n.read)?.at : undefined);
+    await this.learnActors(page.notifications);
+    return { items: page.notifications.map((n) => this.named(n)), unread: page.unread, next: page.next ?? null };
+  }
+
+  /** Ask who is here again when one of `rows` is from somebody this browser
+   *  cannot name: a person invited, or an agent added, since it last asked.
+   *  A notification is a sentence that says who, and a banner says it once,
+   *  so this waits out no gap: whoever just did something is here, and the
+   *  answer names them. An id it does not name is asked about once, never
+   *  once a page (`learn_actors`, engine/src/cloud/engine.rs — change both). */
+  private async learnActors(rows: NotificationRow[]): Promise<void> {
+    const strangers = [...new Set(rows.map((row) => row.actor))].filter((actor) => !this.people.has(actor) && !this.unnamed.has(actor));
+    if (strangers.length === 0) return;
+    try {
+      await this.probe();
+    } catch {
+      return;
+    }
+    for (const actor of strangers) if (!this.people.has(actor)) this.unnamed.add(actor);
+  }
+
+  /** Mark notifications read: the ones named, or — null — every one shown
+   *  (`Engine::read_notifications`). Resolves to how many are unread after. */
+  async notificationsRead(ids: string[] | null): Promise<number> {
+    if (ids !== null && ids.length === 0) return this.unread.unread;
+    const { unread } = await askJson<{ unread: number }>("POST", "/api/notifications/read", {
+      body: ids === null ? { all: true } : { ids },
+    });
+    this.heardUnread(unread);
+    return unread;
+  }
+
+  /** Show this person what they were told since this browser last showed
+   *  them anything, each once: a poll whose newest unread notification is
+   *  newer than that reads the newest page and says which rows are new. A
+   *  browser's first poll shows nothing, a page that cannot be read is
+   *  asked for again by the next poll, and a browser that shows no banners
+   *  reads no page and says nothing (`show_new`, engine.rs — change both).
+   *  Asked only by the tab that asks for its browser. */
+  private async showNew(heard: Unread): Promise<void> {
+    const shown = this.shownAt();
+    if (shown === null || (heard.latest > shown && !this.banners())) {
+      this.setShown(heard.latest);
+      return;
+    }
+    if (heard.latest <= shown) return;
+    let page: NotificationsAnswer;
+    try {
+      page = await askJson<NotificationsAnswer>("GET", "/api/notifications");
+    } catch {
+      return;
+    }
+    const fresh = page.notifications.filter((n) => !n.read && n.at > shown);
+    await this.learnActors(fresh);
+    const items = fresh.map((n) => this.named(n));
+    this.setShown(Math.max(heard.latest, page.notifications[0]?.at ?? 0));
+    this.heardUnread(page.unread, page.notifications.find((n) => !n.read)?.at);
+    if (items.length > 0) tell(this.notifiedHeard, { root: this.root, items, front: document.hasFocus() });
+  }
+
+  /** The workspace's people and agents: whom a mention can mean. `fresh`
+   *  is somebody about to pick one: the domain is asked again first when
+   *  it was last asked a while ago, once a gap at most
+   *  (`Engine::directory`, engine/src/cloud/engine.rs). */
+  async directory(fresh: boolean): Promise<DirectoryPerson[]> {
+    if (fresh && Date.now() - this.peopleAt >= DIRECTORY_MIN_GAP_MS) await this.probe().catch(() => {});
+    return this.meta.people.map((p) => ({ id: p.id, name: p.name, person: p.person ?? null, gone: p.gone === true }));
+  }
+
+  /** Whether this browser shows banners for what its person is told: they
+   *  show until it is turned off (`cloud_banners`, engine/src/cloud/mod.rs). */
+  banners(): boolean {
+    try {
+      return localStorage.getItem(QUIET_KEY) === null;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Show them, or stop. A browser that keeps nothing keeps showing them. */
+  setBanners(on: boolean): void {
+    try {
+      if (on) localStorage.removeItem(QUIET_KEY);
+      else localStorage.setItem(QUIET_KEY, "1");
+    } catch {
+      // Nothing to keep it in.
+    }
   }
 
   /* ---------- Sharing ---------- */
@@ -1285,6 +1506,9 @@ export class Workspace {
         }
         await this.take(poll);
         this.tabs?.tell(poll);
+        // After what moved was read: a document somebody was mentioned in
+        // is then held, and has a name.
+        if (poll.notifications) void this.showNew(poll.notifications);
       } catch (e) {
         if (e instanceof Unreachable) {
           this.phase = "offline";

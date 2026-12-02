@@ -362,6 +362,14 @@ const cloud: Cloud = {
   pageTakeDown: (root, slug) => invoke("cloud_page_take_down", { root, slug }),
   setTag: (root, at, def) => invoke("cloud_set_tag", { root, at, def }),
   removeTag: (root, name) => invoke("cloud_remove_tag", { root, name }),
+
+  notifications: (root, before = null) => invoke("cloud_notifications", { root, before }),
+  notificationsRead: (root, ids) => invoke("cloud_notifications_read", { root, ids }),
+  onNotified: (cb) => on("cloud-notified", cb),
+  // A harness that answers nothing leaves them showing, as a new Mac does.
+  directory: (root, fresh) => invoke("cloud_directory", { root, fresh }),
+  banners: async () => (await invoke<boolean | null>("cloud_banners")) !== false,
+  setBanners: (on) => invoke("cloud_set_banners", { on }),
 };
 
 const setup: CloudSetup = {

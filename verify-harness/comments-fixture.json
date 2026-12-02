@@ -775,6 +775,12 @@
       "raw": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"hthread\",\"id\":\"hu1\",\"anchor\":{\"path\":\"\",\"tag\":\"p\",\"text\":\"“Ships” in June — 🛶\",\"ids\":[\"a\\\"b\"],\"quote\":\"“Ships” in June — 🛶\",\"prefix\":\"\",\"suffix\":\"\"},\"comments\":[{\"author\":\"A\",\"at\":1,\"body\":\"x\"}]}\n",
       "serialized": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"hthread\",\"id\":\"hu1\",\"anchor\":{\"path\":\"\",\"tag\":\"p\",\"text\":\"“Ships” in June — 🛶\",\"ids\":[\"a\\\"b\"],\"quote\":\"“Ships” in June — 🛶\",\"prefix\":\"\",\"suffix\":\"\"},\"comments\":[{\"author\":\"A\",\"at\":1,\"body\":\"x\"}]}\n",
       "empty": false
+    },
+    {
+      "about": "people: a record is the name a mention says, folded, and that person's member id; one with no member, an empty one or no name is dropped, and of two for one name the first is kept",
+      "raw": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"maya chen\",\"member\":\"m-2\"}\n{\"t\":\"tcols\",\"id\":\"t1\",\"cols\":[120,0]}\n{\"t\":\"person\",\"id\":\"maya\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"no member\"}\n{\"t\":\"person\",\"id\":\"empty member\",\"member\":\"\"}\n{\"t\":\"person\",\"member\":\"m-9\"}\n{\"t\":\"person\",\"id\":\"a number\",\"member\":7}\n{\"t\":\"person\",\"id\":\"maya\",\"member\":\"m-7\"}\n{\"t\":\"link\",\"id\":\"plan.md\",\"file\":\"f-1\"}\n{\"member\":\"m-3\",\"id\":\"josé álvarez\",\"t\":\"person\"}\n",
+      "serialized": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"link\",\"id\":\"plan.md\",\"file\":\"f-1\"}\n{\"t\":\"person\",\"id\":\"josé álvarez\",\"member\":\"m-3\"}\n{\"t\":\"person\",\"id\":\"maya\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"maya chen\",\"member\":\"m-2\"}\n{\"t\":\"tcols\",\"id\":\"t1\",\"cols\":[120,0]}\n",
+      "empty": false
     }
   ],
   "expand": [
@@ -2189,6 +2195,44 @@
       "ours": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"hthread\",\"id\":\"hm1\",\"anchor\":{\"path\":\"main > p:nth-of-type(2)\",\"tag\":\"p\",\"text\":\"The boat ships in June if the paint dries.\",\"ids\":[\"launch\",\"plan\"],\"quote\":\"ships in June\",\"prefix\":\"The boat \",\"suffix\":\" if the paint dries.\"},\"comments\":[{\"author\":\"Ada\",\"at\":1700000000000,\"body\":\"First\"},{\"author\":\"Ada\",\"at\":1700000009000,\"body\":\"Reply here\"}]}\n",
       "theirs": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"hthread\",\"id\":\"hm1\",\"anchor\":{\"path\":\"main > p:nth-of-type(2)\",\"tag\":\"p\",\"text\":\"The boat ships in June if the paint dries.\",\"ids\":[\"launch\",\"plan\"],\"quote\":\"ships in June\",\"prefix\":\"The boat \",\"suffix\":\" if the paint dries.\"},\"comments\":[{\"author\":\"Ada\",\"at\":1700000000000,\"body\":\"First\"},{\"author\":\"Bo\",\"at\":1700000010000,\"body\":\"Reply there\"}]}\n",
       "out": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"hthread\",\"id\":\"hm1\",\"anchor\":{\"path\":\"main > p:nth-of-type(2)\",\"tag\":\"p\",\"text\":\"The boat ships in June if the paint dries.\",\"ids\":[\"launch\",\"plan\"],\"quote\":\"ships in June\",\"prefix\":\"The boat \",\"suffix\":\" if the paint dries.\"},\"comments\":[{\"author\":\"Ada\",\"at\":1700000000000,\"body\":\"First\"},{\"author\":\"Ada\",\"at\":1700000009000,\"body\":\"Reply here\"},{\"author\":\"Bo\",\"at\":1700000010000,\"body\":\"Reply there\"}]}\n"
+    },
+    {
+      "about": "people: a mention added on each side keeps both",
+      "base": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"ada\",\"member\":\"m-1\"}\n",
+      "ours": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"ada\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"bo\",\"member\":\"m-2\"}\n",
+      "theirs": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"ada\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"cy\",\"member\":\"m-3\"}\n",
+      "out": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"ada\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"bo\",\"member\":\"m-2\"}\n{\"t\":\"person\",\"id\":\"cy\",\"member\":\"m-3\"}\n"
+    },
+    {
+      "about": "people: one dropped here and untouched there stays dropped; one changed there and untouched here is theirs",
+      "base": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"ada\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"bo\",\"member\":\"m-2\"}\n",
+      "ours": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"bo\",\"member\":\"m-2\"}\n",
+      "theirs": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"ada\",\"member\":\"m-1\"}\n{\"t\":\"person\",\"id\":\"bo\",\"member\":\"m-5\"}\n",
+      "out": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"bo\",\"member\":\"m-5\"}\n"
+    },
+    {
+      "about": "people: one name, two people, both new: the lowest member id",
+      "base": "{\"doklin\":\"meta\",\"v\":1}\n",
+      "ours": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-9\"}\n",
+      "theirs": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-4\"}\n",
+      "out": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-4\"}\n"
+    },
+    {
+      "about": "people: one name, two people, both new: the lowest member id, whichever side",
+      "base": "{\"doklin\":\"meta\",\"v\":1}\n",
+      "ours": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-4\"}\n",
+      "theirs": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-9\"}\n",
+      "out": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-4\"}\n"
+    },
+    {
+      "about": "people: a name changed here to another person and untouched there is this side's",
+      "base": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-4\"}\n",
+      "ours": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-9\"}\n",
+      "theirs": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-4\"}\n{\"t\":\"link\",\"id\":\"a.md\",\"file\":\"f-1\"}\n",
+      "files": [
+        "f-1"
+      ],
+      "out": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"link\",\"id\":\"a.md\",\"file\":\"f-1\"}\n{\"t\":\"person\",\"id\":\"sam lee\",\"member\":\"m-9\"}\n"
     }
   ],
   "pages": [

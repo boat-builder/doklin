@@ -222,6 +222,32 @@ async function sharedWithSherin(name) {
   return `shared ${name}`;
 }
 
+/** Cy, told of being mentioned by Sherin in the document at `path` of
+ *  something shared with them both: a `mention` row of Cy's, from Sherin,
+ *  for that file. A device says whom a sync newly mentions once the sync has
+ *  landed, so the row is waited for. */
+async function cyWasMentioned(path) {
+  const who = await asCy();
+  const read = async (at) => {
+    const res = await fetch(`${WORKER}${at}`, { headers: who.headers });
+    if (!res.ok) throw new Error(`Cy could not read ${at}: ${res.status} ${await res.text()}`);
+    return res.json();
+  };
+  const members = await (await fetch(`${WORKER}/api/auth/members`, { headers: asOwner })).json();
+  const sherin = members.members.find((m) => m.email === "sherin@example.com");
+  if (!sherin) throw new Error("Sherin is not among the workspace's people");
+  const until = Date.now() + 30_000;
+  for (;;) {
+    const rows = (await read("/api/notifications")).notifications.filter((n) => n.kind === "mention" && n.actor === sherin.id);
+    for (const row of rows) {
+      const manifest = await read(`/api/spaces/${row.space}/manifest`);
+      if (manifest.files?.[row.file]?.path === path) return `Cy was told of the mention in ${path}`;
+    }
+    if (Date.now() > until) throw new Error(`Cy was never told that Sherin mentioned him in ${path}; his mentions: ${JSON.stringify(rows)}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 /** Whether the shared workspace's manifest lists a file at `path`. */
 async function onTheDomain(path) {
   const res = await fetch(`${WORKER}/api/manifest`, { headers: asOwner });
@@ -337,7 +363,8 @@ async function eventually(check) {
  *                          only the last would still work.
  *    /editing?path=<rel>   another device editing a document of the workspace.
  *    /shared?name=<name>   another person sharing a folder, with a note in it, with Sherin.
- *    /deleted?name=<name>  a folder Sherin shares deleted for everyone on another device of hers. */
+ *    /deleted?name=<name>  a folder Sherin shares deleted for everyone on another device of hers.
+ *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document. */
 async function serveAsks() {
   const server = createHttpServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -346,6 +373,7 @@ async function serveAsks() {
       "/editing": () => editingElsewhere(url.searchParams.get("path") ?? ""),
       "/shared": () => sharedWithSherin(url.searchParams.get("name") ?? ""),
       "/deleted": () => deletedElsewhere(url.searchParams.get("name") ?? ""),
+      "/mentioned": () => cyWasMentioned(url.searchParams.get("path") ?? ""),
     };
     const asked = asks[url.pathname]?.() ?? Promise.reject(new Error(`nothing at ${url.pathname}`));
     asked.then(

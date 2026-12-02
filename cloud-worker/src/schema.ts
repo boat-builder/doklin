@@ -342,6 +342,35 @@ const STEPS: readonly Step[] = [
     ],
     sql: [`CREATE INDEX IF NOT EXISTS spaces_by_parent ON spaces(parent)`],
   },
+  {
+    // What somebody is told (notifications.ts): a row per person told.
+    // `space_id` and `file_id` are what it is about, as ids and nothing
+    // else: a row names no document, and shows only while its reader can
+    // open that section. `actor` is who did it: a person, or an agent.
+    // The id is minted here, so no statement that writes a row carries one.
+    // `read_at` is on the row: read is the person's, on every device.
+    //
+    // Two indexes, for the two reads there are. A person's list, newest
+    // first, is the first. The second is the poll's: how many are unread is
+    // asked every few seconds by every device, so it is answered from the
+    // unread rows alone, and never by walking what somebody has read.
+    to: 14,
+    tables: ["notifications"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS notifications (
+         id        TEXT PRIMARY KEY DEFAULT ('n-' || lower(hex(randomblob(8)))),
+         member_id TEXT NOT NULL,               -- whose it is to read
+         kind      TEXT NOT NULL,               -- 'shared' | 'mention'
+         actor     TEXT NOT NULL,               -- m-xxxxxxxx, or an agent's a-xxxxxxxx
+         space_id  TEXT NOT NULL,               -- 'shared': the share. 'mention': the document's section, '' the shared workspace
+         file_id   TEXT NOT NULL DEFAULT '',    -- 'mention': the document's file. '' for a share itself
+         at        INTEGER NOT NULL,
+         read_at   INTEGER                      -- NULL while unread
+       )`,
+      `CREATE INDEX IF NOT EXISTS notifications_by_member ON notifications(member_id, at, id)`,
+      `CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(member_id, at, space_id) WHERE read_at IS NULL`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

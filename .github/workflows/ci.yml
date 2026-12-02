@@ -88,6 +88,17 @@ jobs:
       - name: Board rules against the shared cases
         run: node verify-harness/boards.test.mjs
 
+      # A mention's rules (the folded name, finding one in text, what a save
+      # and the sidecar hold), against the cases the iPhone's port and the
+      # engine read too.
+      - name: Mention rules against the shared cases
+        run: node verify-harness/people.test.mjs
+
+      # Whom a save newly mentions, against the cases the engine's count
+      # reads too.
+      - name: New mentions against the shared cases
+        run: node verify-harness/mentions.test.mjs
+
       # A code made in a browser is hashed there and typed back to the
       # worker: both ends of that, and the bytes the engine's tests hold.
       - name: The codes a browser makes, against the worker's reading of them

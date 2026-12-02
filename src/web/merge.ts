@@ -12,7 +12,7 @@
 
 import { canonicalJson, newBoard, parseBoards, serializeBoards, type Board } from "../boards";
 import { mergeHtmlThreads, type HtmlThread } from "../htmlComments";
-import { parseEntityMeta, serializeEntityMeta, type LinkRecord, type MdThread } from "../metaFile";
+import { parseEntityMeta, serializeEntityMeta, type LinkRecord, type MdThread, type PersonRecord } from "../metaFile";
 
 /* ---------- Text ---------- */
 
@@ -191,6 +191,21 @@ function mergeLinks(base: LinkRecord[], ours: LinkRecord[], theirs: LinkRecord[]
   });
 }
 
+/** People, three ways, as whole records by the name they are filed under
+ *  (`mergePeople` ⇄ `merge_people`, engine/src/sidecar.rs). When both sides
+ *  filed one name under two different people, which only two people of one
+ *  name mentioned at once does, the lowest member id is kept: every device
+ *  merging the two keeps the same one. */
+function mergePeople(base: PersonRecord[], ours: PersonRecord[], theirs: PersonRecord[]): PersonRecord[] {
+  const was = new Map(base.map((p) => [p.id, p]));
+  const other = new Map(theirs.map((p) => [p.id, p]));
+  return mergeKeyed(base, ours, theirs, (p) => p.id).map((p) => {
+    const o = other.get(p.id);
+    if (o === undefined || o.member === p.member || was.get(p.id)?.member === o.member) return p;
+    return p.member < o.member ? p : o;
+  });
+}
+
 const NO_ANCHOR = { path: "", tag: "", text: "" };
 const anchored = (threads: MdThread[]): HtmlThread[] => threads.map((t) => ({ ...t, anchor: NO_ANCHOR }));
 
@@ -211,6 +226,7 @@ export function mergeMeta(base: string | null, ours: string, theirs: string, exi
     mthreads: mergeHtmlThreads(anchored(b.mthreads), anchored(o.mthreads), anchored(t.mthreads)).map(({ id, comments }) => ({ id, comments })),
     tcols: mergeKeyed(b.tcols, o.tcols, t.tcols, (c) => c.id),
     links: mergeLinks(b.links, o.links, t.links, exists),
+    people: mergePeople(b.people, o.people, t.people),
     foreign: mergeKeyed(b.foreign, o.foreign, t.foreign, (f) => f.raw),
   });
 }

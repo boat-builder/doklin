@@ -32,6 +32,7 @@
 import type { ManifestFile } from "../../cloud-worker/src/manifest";
 import type { Space } from "../../cloud-worker/src/wire";
 import { documentStem, type CloudSpace } from "../cloud";
+import { countsOf, newlyMentioned } from "../docPeople";
 import {
   SaveConflict,
   type DocumentText,
@@ -42,7 +43,7 @@ import {
   type Rev,
   type Saved,
 } from "../backend";
-import { MD_EXT_RE, htmlSiblingOf, metaFileOf } from "../metaFile";
+import { MD_EXT_RE, htmlSiblingOf, metaFileOf, parseEntityMeta } from "../metaFile";
 import { KEEPALIVE_BYTES, Refused, Unreachable, ask, askJson, send } from "./http";
 import { conflictCopyNames, mergeMeta, mergeText } from "./merge";
 import type { StoredFile, Workspace } from "./workspace";
@@ -163,6 +164,28 @@ const isCopy = (c: unknown): c is Copy => {
   const copy = c as Copy | null;
   return !!copy && typeof copy.fid === "string" && typeof copy.rev === "number" && typeof copy.hash === "string";
 };
+
+/**
+ * What `p` settles with, when it settles from what this page already holds;
+ * `otherwise` when it is waiting on something else, a request say. Nothing
+ * here waits on a timer or the network, so it answers while a page unloads.
+ */
+async function inHand<T>(p: Promise<T>, otherwise: T): Promise<T> {
+  let settled = false;
+  let value = otherwise;
+  void p.then(
+    (v) => {
+      settled = true;
+      value = v;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  // Each turn lets one link of a chain of settled promises through.
+  for (let turn = 0; turn < 64 && !settled; turn += 1) await null;
+  return value;
+}
 
 /** A document's own files: its text, its sidecar, and the rendition beside a
  *  markdown one. */
@@ -412,9 +435,14 @@ export class Saving {
       if (sent.text === null && sent.meta === null) return;
       const place = this.ws.place(path);
       if (!place || place.path === "") throw new Error("The folder it was in is no longer one you can open.");
+      // A page that is going waits for no request: whom the save mentions
+      // is said when the texts to count are in hand, which they are for a
+      // document that was opened here.
+      const mentions = leaving ? await inHand(this.newMentions(path, sent), []) : await this.newMentions(path, sent);
       const body = {
         ...(text && sent.text !== null ? { md: { text: sent.text, ifRev: text.at?.rev ?? null } } : {}),
         ...(meta && sent.meta !== null ? { meta: { text: sent.meta, ifRev: meta.at?.rev ?? null } } : {}),
+        ...(mentions.length > 0 ? { mentions } : {}),
       };
       const url = `/api/web/doc?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`;
       const size = bytesOf(body);
@@ -440,6 +468,40 @@ export class Saving {
       return;
     }
     throw new Error("It kept changing somewhere else.");
+  }
+
+  /** The text of the stored copy a file's send goes over; null when there
+   *  is none. Rejects when there is one and it cannot be had. */
+  private async storedText(file: string): Promise<string | null> {
+    const h = this.held.get(file);
+    if (h && h.out !== null) {
+      if (!h.at) return null;
+      const base = await h.base;
+      if (base === null) throw new Error("The stored copy cannot be read.");
+      return base;
+    }
+    const at = this.ws.stored(file);
+    return at ? this.ws.textOf({ space: at.space, fid: at.fid, hash: at.file.hash }) : null;
+  }
+
+  /**
+   * Whom a send newly mentions, by member id: the people the document
+   * mentions more often with what is sent than its stored copy does
+   * (`newlyMentioned`, src/docPeople.ts), which is what the engine works out
+   * for a Mac (`Unit::new_mentions`, engine/src/cloud/unit.rs). The save
+   * tells the worker, and the worker tells them. Nobody when the stored
+   * copy cannot be read: nothing then says what is new.
+   */
+  private async newMentions(path: string, sent: { text: string | null; meta: string | null }): Promise<string[]> {
+    try {
+      // An html page's own text holds no mentions: its comments do.
+      const note = MD_EXT_RE.test(path);
+      const was = { md: note ? await this.storedText(path) : null, meta: await this.storedText(metaFileOf(path)) };
+      const count = (md: string | null, meta: string | null) => countsOf(note ? md : null, parseEntityMeta(meta ?? ""));
+      return newlyMentioned(count(was.md, was.meta), count(sent.text ?? was.md, sent.meta ?? was.meta));
+    } catch {
+      return [];
+    }
   }
 
   /** A file's text was written: it is the stored copy now. What was handed

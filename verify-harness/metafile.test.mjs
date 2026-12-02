@@ -140,6 +140,9 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
     `{"t":"tcols","id":"bad","cols":[220,-3]}`, // a negative width: drop the record
     `{"t":"tcols","id":"nan","cols":["220"]}`, // not numbers: drop the record
     `{"t":"tcols","cols":[220]}`, // no id: invalid
+    `{"t":"person","id":"maya chen","member":"m-1"}`,
+    `{"t":"person","id":"bo li","member":"m-2"}`,
+    `{"t":"person","id":"nobody"}`, // no member: invalid
   ].join("\n");
   const meta = parseEntityMeta(lines);
   assert.equal(meta.mthreads.length, 1);
@@ -149,6 +152,7 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
   assert.equal(meta.foreign[0].t, "prop");
   assert.equal(meta.tcols.length, 2);
   assert.deepEqual(meta.tcols.find((t) => t.id === "t1").cols, [220, 140]);
+  assert.deepEqual(meta.people, [{ id: "maya chen", member: "m-1" }, { id: "bo li", member: "m-2" }]);
 
   const ser = serializeEntityMeta(meta);
   assert.ok(ser.includes(`{"t":"prop","id":"color","value":"blue"}`)); // verbatim
@@ -162,6 +166,7 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
     hthreads: [...meta.hthreads].reverse(),
     tcols: [...meta.tcols].reverse(),
     links: [...meta.links].reverse(),
+    people: [...meta.people].reverse(),
     foreign: [...meta.foreign].reverse(),
   };
   assert.equal(serializeEntityMeta(shuffled), ser);
@@ -197,6 +202,7 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
     mthreads: [thread("gone1", "dropped by this save"), thread("kept1", "as it was")],
     tcols: [{ id: "old", cols: [100] }],
     links: [{ id: "../a.md", file: "f-111111111111" }],
+    people: [{ id: "maya chen", member: "m-1" }],
     foreign: [{ t: "board", sortId: "b1", raw: '{"t":"board","id":"b1"}' }],
   });
   const next = serializeEntityMeta({ ...emptyMeta(), mthreads: [thread("kept1", "edited"), thread("new1", "added")] });
@@ -208,6 +214,7 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
   );
   assert.deepEqual(meanwhile.tcols.map((c) => c.id), ["old"]);
   assert.deepEqual(meanwhile.links, [{ id: "../a.md", file: "f-111111111111" }], "the old text's links keep their files");
+  assert.deepEqual(meanwhile.people, [{ id: "maya chen", member: "m-1" }], "and its mentions their people");
   assert.deepEqual(meanwhile.foreign.map((f) => f.sortId), ["b1"], "records it doesn't know too");
   assert.equal(sidecarWhileWriting(null, next), next, "no sidecar on disk: the new one");
   assert.equal(sidecarWhileWriting(next, next), next, "nothing dropped: the new one, byte for byte");

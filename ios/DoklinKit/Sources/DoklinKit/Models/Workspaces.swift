@@ -27,6 +27,16 @@ public struct Arriving: Identifiable, Equatable, Sendable {
     public var problem: String?
 }
 
+/// What a person was just told in one workspace (`cloud-notified`): the
+/// notifications no screen of this device has shown yet, newest first.
+public struct News: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let root: String
+    public let items: [CloudNotification]
+
+    public static func == (a: News, b: News) -> Bool { a.id == b.id }
+}
+
 /// Something sync said that a person should read once.
 public struct Notice: Identifiable, Equatable, Sendable {
     public let id = UUID()
@@ -77,6 +87,12 @@ public final class Workspaces {
     /// The last question about many new documents, by workspace root, until
     /// it is answered. Shown only while the workspace's phase asks it.
     public private(set) var adds: [String: CloudPendingAdds] = [:]
+    /// What this person was just told, until a screen has said it
+    /// (`cloud-notified`).
+    public private(set) var news: News?
+    /// The workspace whose Notifications list was asked for from outside
+    /// its own screens, until they show it.
+    public private(set) var listing: String?
 
     @ObservationIgnored private var open: [String: Workspace] = [:]
     @ObservationIgnored private let remembered: UserDefaults
@@ -465,6 +481,8 @@ public final class Workspaces {
             }
         case "cloud-pending-adds":
             if let asked = event.decode(CloudPendingAdds.self) { adds[asked.root] = asked }
+        case "cloud-notified":
+            if let told = event.decode(CloudNotified.self), !told.items.isEmpty { news = News(root: told.root, items: told.items) }
         case "cloud-removed":
             if let gone = event.decode(Removed.self) {
                 removed = gone
@@ -489,6 +507,39 @@ public final class Workspaces {
 
     public func dismiss(_ notice: Notice) {
         notices.removeAll { $0.id == notice.id }
+    }
+
+    /* ---------- Notifications ---------- */
+
+    /// How many notifications are unread in every workspace on this device:
+    /// what the app's icon says.
+    public var unread: Int { statuses.reduce(0) { $0 + $1.notifications.unread } }
+
+    /// A screen said what was new.
+    public func said(_ told: News) {
+        if news == told { news = nil }
+    }
+
+    /// Show a workspace's Notifications list: it is the one looked at, and
+    /// its screens open the list.
+    public func showNotifications(in root: String) {
+        select(root)
+        listing = root
+    }
+
+    /// The workspace's screens are showing the list that was asked for.
+    public func listed(_ root: String) {
+        if listing == root { listing = nil }
+    }
+
+    /// *Show banners*: whether this device says what is new as it comes.
+    /// The device's, for every workspace on it; on until turned off.
+    public func banners() async -> Bool {
+        (try? await Engine.shared.call("cloud_banners", as: Bool.self)) ?? true
+    }
+
+    public func setBanners(_ on: Bool) async throws {
+        try await Engine.shared.run("cloud_set_banners", ["on": .bool(on)])
     }
 
     /// The question about many new documents in `root` was answered.
@@ -534,6 +585,9 @@ public final class Workspace: Identifiable {
     /// them (`cloud_documents`): what links to documents are resolved
     /// against.
     public private(set) var documents = DocumentIndex([])
+    /// The workspace's people, then its agents, as the engine last listed
+    /// them (`cloud_directory`): whom a mention can mean, and by what name.
+    public private(set) var directory: [DirectoryPerson] = []
     /// Moves whenever something is marked read here, so the dots follow.
     public private(set) var reads = 0
 
@@ -564,6 +618,32 @@ public final class Workspace: Identifiable {
         guard let listed: [WorkspaceDocument]? = try? await Engine.shared.call("cloud_documents", ["root": .string(root)]) else { return }
         let index = DocumentIndex(listed ?? [])
         if index != documents { documents = index }
+    }
+
+    /// Ask the engine who is in the workspace. `fresh`: somebody is about
+    /// to pick a person, so the domain is asked first when what the device
+    /// holds is old (`Engine::directory`), and somebody invited a minute
+    /// ago is in it.
+    public func loadDirectory(fresh: Bool = false) async {
+        guard let listed: [DirectoryPerson] = try? await Engine.shared.call(
+            "cloud_directory", ["root": .string(root), "fresh": .bool(fresh)]
+        ) else { return }
+        if listed != directory { directory = listed }
+    }
+
+    /// The people a mention can mean, each by their name now: nobody's agent
+    /// is one. Somebody removed is among them, `gone`.
+    public var mentionable: [MentionPerson] {
+        directory.filter { $0.person == nil }.map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
+    }
+
+    /// Mark notifications read: these, or (nil) every one. Answers how many
+    /// are still unread; the status says the same from then on.
+    @discardableResult
+    public func readNotifications(_ ids: [String]?) async throws -> Int {
+        try await Engine.shared.call(
+            "cloud_notifications_read", ["root": .string(root), "ids": ids.map(JSONValue.strings) ?? .null]
+        )
     }
 
     /// Every document by when it last changed, newest first — Recent's rows.

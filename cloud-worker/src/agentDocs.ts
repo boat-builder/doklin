@@ -68,6 +68,7 @@ import {
 } from "./documents";
 import type { Env } from "./env";
 import { PersonDocs, linksWritten, sectionOfCall, shownNote } from "./agentLinks";
+import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
 import {
@@ -83,12 +84,15 @@ import {
 } from "./layout";
 import type { Manifest } from "./manifest";
 import { listDirectory } from "./members";
+import { tellAfter } from "./notifications";
 import { mounted, shownPath, storedPath } from "./mount";
 import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
+import type { DirectoryEntry } from "./wire";
 import { filtersOf, listedFilters, readTagList, tagsKept } from "./tagList";
 import { isHtmlPath, isMarkdownPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
+import { proseOf, samePeople } from "../../src/docPeople";
 import { CRITIC_BLOCK_RE, parseSpans, stripComments } from "../../src/criticMarkup";
 import { META_SUFFIX, emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
 import { keyedLines, noteTags, type NoteTag, type TagDef, type TagFilter } from "../../src/tags";
@@ -567,13 +571,15 @@ export async function putDoc(c: Call): Promise<Response> {
   const person = new PersonDocs(c);
   let listed: Promise<TagDef[]> | undefined;
   const tagList = (): Promise<TagDef[]> => (listed ??= readTagList(c.env));
+  let everyone: Promise<DirectoryEntry[] | null> | undefined;
+  const directory = (): Promise<DirectoryEntry[] | null> => (everyone ??= listDirectory(c.env));
   const done = await change(
     c,
     async (tx) => {
       const index = new Index(tx.files);
       const at = locate(index, path, flag);
       if (at instanceof Refusal) return at;
-      const value = await writeVersion(tx, index, at, bytes, pre, force, person.own(tx.files), sectionOfCall(c), tagList);
+      const value = await writeVersion(tx, index, at, bytes, pre, force, person.own(tx.files), sectionOfCall(c), tagList, directory);
       if (!(value instanceof Refusal)) keepPublic(tx);
       return value;
     },
@@ -581,11 +587,14 @@ export async function putDoc(c: Call): Promise<Response> {
   );
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
-  const { created, ...answer } = done.value;
+  const { created, told, ...answer } = done.value;
+  if (done.wrote && told) await tellAfter(c, c.auth, [{ space: spaceOf(c.env), ...told }]);
   return json({ ...answer, created, ...(done.wrote ? {} : { written: false }) }, created && done.wrote ? 201 : 200);
 }
 
-type Written = Record<string, unknown> & { created: boolean };
+/** What a write answers, and beside it what is not said: whom it newly
+ *  mentions, by the document's file and their member ids, for who is told. */
+type Written = Record<string, unknown> & { created: boolean; told?: { file: string; people: string[] } };
 
 async function writeVersion(
   tx: Tx,
@@ -597,6 +606,7 @@ async function writeVersion(
   person: PersonDocs,
   section: string | null,
   tagList: () => Promise<TagDef[]>,
+  directory: () => Promise<DirectoryEntry[] | null>,
 ): Promise<Written | Refusal> {
   const { doc } = at;
   let version: Version;
@@ -639,10 +649,18 @@ async function writeVersion(
   const untagged = await tagsChecked(tagList, now, text);
   if (untagged) return untagged;
   const written = await linksWritten(person, { path: target, section }, text, { text: now, records: meta.links });
-  const value = await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text));
-  // The sidecar in the same write: what a note is linked by never lands apart from its text.
-  if (!sameRecords(meta.links, written.records)) {
-    const next = { ...meta, links: written.records };
+  // The people it mentions (agentPeople.ts): an html page's own text holds none.
+  const people = await peopleWritten(directory, mentionsBefore({ md: current ? now : null, meta }), { md: written.text, meta }, proseOf(written.text));
+  const value: Written = {
+    ...(await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text))),
+    ...people.answer,
+  };
+  const file = Object.keys(tx.files).find((fid) => tx.files[fid].path === target);
+  if (file !== undefined && people.told.length > 0) value.told = { file, people: people.told };
+  // The sidecar in the same write: what a note is linked by, and whom it
+  // mentions, never land apart from its text.
+  if (!sameRecords(meta.links, written.records) || !samePeople(meta.people, people.records)) {
+    const next = { ...meta, links: written.records, people: people.records };
     if (metaIsEmpty(next)) {
       if (doc.meta) tx.remove(doc.meta.fid);
     } else {
