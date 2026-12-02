@@ -50,28 +50,39 @@ final class BoardUITests: UITestCase {
         board.tap()
         expect(app.navigationBars["Sprint"], "the board, from its row")
 
-        // Held and dragged onto the next column, at the board's edge. Held
-        // a moment and moved, as a person drags; held still longer, the card
-        // gives its menu instead. A slower simulator lifts it later: held a
-        // little longer each time, until it moves. Moved before it lifts, the
-        // drag can be a swipe back (iOS 26.2 on CI), and the board closes:
-        // opened again.
+        // Held and dragged onto the next column, which shows at the board's
+        // edge. Held a moment and moved, as a person drags; held still
+        // longer, the card gives its menu instead. A slower simulator lifts
+        // it later: held a little longer each time, until it moves. Let go
+        // just inside the column, short of the edge: held at the edge, the
+        // board turns a column, and on a slow simulator the hold outlasted
+        // the turn and the card was let go past Todo.
         for hold in [0.5, 0.8, 1.1, 1.5] {
+            // Moved before it lifts, the drag can be a swipe back (iOS 26.2
+            // on CI), and the board closes; a try let go off every column
+            // leaves the board turned away from the card. Opened again, the
+            // board starts at its first column.
+            let docs = card("Write the docs", in: "none")
+            if app.navigationBars["Sprint"].exists && !(docs.exists && docs.isHittable) { back() }
             if !app.navigationBars["Sprint"].exists {
                 reveal(marked("entry-Sprint"), "the Sprint folder, to open its board again").tap()
                 expect(app.navigationBars["Sprint"], "the board, opened again")
             }
-            let docs = expect(card("Write the docs", in: "none"), "Write the docs, to drag")
-            if !docs.isHittable { app.swipeRight() }
+            expect(docs, "Write the docs, to drag")
+            let todo = expect(marked("column-Todo"), "Todo, to drag to").frame
             docs.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
                 forDuration: hold,
-                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.3)),
+                thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: todo.minX + 6, dy: todo.minY + todo.height * 0.3)),
                 withVelocity: .fast,
                 thenHoldForDuration: 0.2
             )
             if card("Write the docs", in: "Todo").waitForExistence(timeout: 8) { break }
-            // Its menu, when it was held too still: shut with a tap on the title.
-            if app.buttons["Move to"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap() }
+            // Its menu, when it was held too still: shut with a tap on the
+            // title, made again while the menu stays (`tapInCardMenu`).
+            for _ in 0..<3 where app.buttons["Move to"].exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap()
+                _ = app.buttons["Move to"].waitForNonExistence(timeout: 5)
+            }
         }
         expect(card("Write the docs", in: "Todo"), "Write the docs, dragged to Todo", timeout: 15)
         record("a card, dragged")
