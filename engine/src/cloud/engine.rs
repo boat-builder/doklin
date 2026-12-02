@@ -1294,6 +1294,15 @@ impl<R: Remote> Engine<R> {
         emit_statuses(self.events.as_ref(), &self.statuses);
     }
 
+    /// Before anything is asked of the domain: the workspace is listed as
+    /// syncing from the moment this device holds an engine for it, so a
+    /// screen that shows what the device holds shows it at once — a phone
+    /// opening, a Mac's window — and not after the first answer, which is a
+    /// round trip and a look over every file away.
+    pub(crate) fn list(&mut self) {
+        self.set_status(Phase::Syncing, None);
+    }
+
     /// What the manager sets when it stops this engine.
     pub(crate) fn stopped(&self) -> Arc<AtomicBool> {
         self.stopped.clone()
@@ -3628,6 +3637,11 @@ impl<R: Remote> Engine<R> {
             let result = self.cycle().await;
             self.clock(&result);
         } else {
+            // No first pass: the syncing it was listed with (`list`) is not
+            // so, unless what the domain said has already set another phase.
+            if self.phase == Phase::Syncing {
+                self.phase = self.settled_phase();
+            }
             self.refresh_status();
         }
         self.remote.usage().save();

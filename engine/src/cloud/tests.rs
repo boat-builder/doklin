@@ -9706,6 +9706,41 @@ fn mac_holding(data: &Path, root: &str, endpoint: &str) -> Arc<crate::Core> {
     core
 }
 
+/// What a device holds is listed the moment its engine starts — syncing,
+/// before its domain has answered anything — so a phone opening shows its
+/// workspace rather than the screen for joining one. Nothing the domain
+/// says is assumed meanwhile, and what it says, once heard, is the phase.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_workspace_is_listed_before_its_domain_answers() {
+    // Takes the connection, never answers.
+    let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    let core = mac_holding(data.path(), &root_str, &format!("http://{}", quiet.local_addr().unwrap()));
+    let listed = super::cloud_status(&core).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].root.as_str(), listed[0].name.as_str(), listed[0].phase),
+        (root_str.as_str(), "company-os", Phase::Syncing)
+    );
+    assert!(listed[0].me_id.is_none() && listed[0].can.is_empty() && listed[0].worker_version.is_none());
+
+    // A domain that isn't there: offline, not syncing for ever.
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    let core = mac_holding(data.path(), &root_str, &silent_endpoint());
+    let phase = || super::cloud_status(&core).unwrap().into_iter().find(|s| s.root == root_str).map(|s| s.phase);
+    for _ in 0..200 {
+        if phase() == Some(Phase::Offline) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(phase(), Some(Phase::Offline));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_never_trades_a_code_or_a_key_for_a_domain_it_already_holds() {
     let endpoint = refusing_worker();
