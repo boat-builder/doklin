@@ -287,7 +287,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<EngineCmd>();
     let (watcher, fs_rx) = watch_folder(core, &root, "cloud");
 
-    let engine = Engine::new(
+    let mut engine = Engine::new(
         EngineConfig {
             ws_id: ws.ws_id.clone(),
             name: ws.name.clone(),
@@ -317,6 +317,9 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
         core.sync_events(),
         inner.statuses.clone(),
     );
+    // Listed here, before its task runs: `cloud_status` asked the moment the
+    // app starts already names every workspace this device holds.
+    engine.list();
     let stopped = engine.stopped();
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
