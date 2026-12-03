@@ -95,6 +95,9 @@ public final class Workspaces {
     public private(set) var listing: String?
 
     @ObservationIgnored private var open: [String: Workspace] = [:]
+    /// The numbers of the newest status lists heard.
+    @ObservationIgnored private var heardStatuses: UInt64 = 0
+    @ObservationIgnored private var heardVersions: UInt64 = 0
     @ObservationIgnored private let remembered: UserDefaults
     /// A workspace just joined, whose status the engine has not sent yet.
     @ObservationIgnored private var arriving: String?
@@ -154,8 +157,22 @@ public final class Workspaces {
 
     /// Ask the engine for its whole model again.
     public func refresh() async {
-        if let all: [CloudStatus] = try? await Engine.shared.call("cloud_status") { take(all) }
-        if let all: [VersionsStatus] = try? await Engine.shared.call("versions_status") { versions = all }
+        if let list: StatusList<CloudStatus> = try? await Engine.shared.call("cloud_status") { heard(list) }
+        if let list: StatusList<VersionsStatus> = try? await Engine.shared.call("versions_status") { heard(list) }
+    }
+
+    /// The workspaces, unless a list taken after this one was heard first.
+    func heard(_ list: StatusList<CloudStatus>) {
+        guard list.seq >= heardStatuses else { return }
+        heardStatuses = list.seq
+        take(list.all)
+    }
+
+    /// The version stores, unless a list taken after this one was heard first.
+    func heard(_ list: StatusList<VersionsStatus>) {
+        guard list.seq >= heardVersions else { return }
+        heardVersions = list.seq
+        versions = list.all
     }
 
     /// The engine's whole model, as it last said it.
@@ -444,9 +461,9 @@ public final class Workspaces {
     private func hear(_ event: EngineEvent) {
         switch event.name {
         case "cloud-status":
-            if let all = event.decode([CloudStatus].self) { take(all) }
+            if let list = event.decode(StatusList<CloudStatus>.self) { heard(list) }
         case "versions-status":
-            if let all = event.decode([VersionsStatus].self) { versions = all }
+            if let list = event.decode(StatusList<VersionsStatus>.self) { heard(list) }
         case "cloud-applied":
             if let applied = event.decode(CloudApplied.self) {
                 open[applied.root]?.changed(applied.paths)

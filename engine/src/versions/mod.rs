@@ -48,7 +48,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::cloud::space::Reach;
-use crate::cloud::status::Events;
+use crate::cloud::status::{list_of, Events, StatusList};
 use crate::cloud::versions::VersionsEntry;
 use crate::Core;
 
@@ -1142,8 +1142,8 @@ pub async fn flush_all(core: &Core, deadline: Duration) {
 /* ---------- The commands ---------- */
 
 /// Every version store's status — the frontend's whole model.
-pub fn versions_status(core: &Arc<Core>) -> Result<Vec<VersionsStatus>, String> {
-    with_inner(core, |inner| Ok(status::snapshot(&inner.statuses)))
+pub fn versions_status(core: &Arc<Core>) -> Result<StatusList<VersionsStatus>, String> {
+    with_inner(core, |inner| Ok(list_of(&inner.statuses)))
 }
 
 /// A folder's retained snapshots, newest first.

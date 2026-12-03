@@ -155,6 +155,7 @@
               return Promise.resolve(null);
             case "cloud_status":
             case "versions_status":
+              return Promise.resolve({ seq: 0, all: [] });
             case "versions_deleted":
               return Promise.resolve([]);
             case "device_name":

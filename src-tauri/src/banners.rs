@@ -147,7 +147,7 @@ pub(crate) fn notified(app: &AppHandle, payload: &serde_json::Value) {
 fn workspace_name(app: &AppHandle, root: &str) -> String {
     try_core(app)
         .and_then(|core| doklin_engine::cloud::cloud_status(&core).ok())
-        .and_then(|statuses| statuses.into_iter().find(|s| s.root == root).map(|s| s.name))
+        .and_then(|list| list.all.into_iter().find(|s| s.root == root).map(|s| s.name))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| Path::new(root).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
 }

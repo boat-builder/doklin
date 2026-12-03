@@ -9,7 +9,7 @@ use doklin_engine::cloud::invite::Pasted;
 use doklin_engine::cloud::remote::{AgentRecord, EveryPages, MemberRecord};
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
-    PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, WorkspaceDocument,
+    PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
 };
 use doklin_engine::cloud::tags::TagDef;
 use tauri::{AppHandle, Manager};
@@ -18,7 +18,7 @@ use crate::engine::{core, try_core};
 use crate::WindowRegistry;
 
 #[tauri::command]
-pub(crate) fn cloud_status(app: AppHandle) -> Result<Vec<CloudStatus>, String> {
+pub(crate) fn cloud_status(app: AppHandle) -> Result<StatusList<CloudStatus>, String> {
     cloud::cloud_status(&core(&app)?)
 }
 
