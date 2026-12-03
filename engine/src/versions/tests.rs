@@ -8,12 +8,12 @@ use std::fs::FileTimes;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration as StdDuration, SystemTime};
+use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 
 use tempfile::TempDir;
 use tokio::time::{Duration, Instant};
 
-use crate::cloud::scan::MAX_SYNC_ENTRIES;
+use crate::cloud::scan::{stat_pair, MAX_SYNC_ENTRIES};
 use crate::cloud::space::Reach;
 use crate::cloud::status::Events;
 use crate::cloud::versions::{snapshot_id, VersionsEntry};
@@ -83,7 +83,7 @@ impl Fixture {
     fn write(&self, rel: &str, body: &str) {
         let path = self.root.path().join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, body).unwrap();
+        write_later(&path, body).unwrap();
     }
 
     fn remove(&self, rel: &str) {
@@ -172,7 +172,7 @@ impl Fixture {
         let path = self.root.path().join(rel);
         self.versioner
             .restore_file(&path, ts, hash, None, &|path, contents| {
-                std::fs::write(path, contents).map_err(|e| e.to_string())
+                write_later(path, contents).map_err(|e| e.to_string())
             })
             .expect("restore")
     }
@@ -185,7 +185,7 @@ impl Fixture {
             .restore_snapshot(
                 ts,
                 only,
-                &|path, bytes| std::fs::write(path, bytes).map_err(|e| e.to_string()),
+                &|path, bytes| write_later(path, bytes).map_err(|e| e.to_string()),
                 &|path| std::fs::remove_file(path).is_ok(),
             )
             .expect("restore the workspace")
@@ -200,6 +200,24 @@ impl Fixture {
     fn shared(self) -> (TempDir, TempDir, Arc<Mutex<Versioner>>) {
         (self.root, self.data, Arc::new(Mutex::new(self.versioner)))
     }
+}
+
+/// Write a file the way a later save lands on a real disk: with an mtime
+/// past the one it replaces. A file system's clock can tick slower than a
+/// test writes (ext4's moves every few milliseconds), and a same-size body
+/// under an unchanged mtime is, to the capture's stat cache, the file it
+/// already hashed.
+fn write_later(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let before = path.exists().then(|| stat_pair(path).1);
+    std::fs::write(path, bytes)?;
+    if let Some(before) = before {
+        if stat_pair(path).1 <= before {
+            let later = UNIX_EPOCH + StdDuration::from_millis(before + 1);
+            let file = std::fs::File::options().write(true).open(path)?;
+            file.set_times(FileTimes::new().set_modified(later))?;
+        }
+    }
+    Ok(())
 }
 
 /// Backdate a file so the sweep's grace period has passed for it.
@@ -577,7 +595,7 @@ async fn a_versioner_captures_the_session_on_the_way_out() {
     let (_root, _data, store, cmd_tx, task) = spawn(f).await;
 
     cmd_tx.send(VersionerCmd::Touched("plan.md".into())).unwrap();
-    std::fs::write(root.join("plan.md"), "# plan, edited after the seed\n").unwrap();
+    write_later(&root.join("plan.md"), "# plan, edited after the seed\n").unwrap();
     cmd_tx.send(VersionerCmd::Shutdown).unwrap();
     task.await.unwrap();
 
@@ -596,7 +614,7 @@ async fn a_flush_captures_what_is_pending_and_answers() {
     let (_root, _data, store, cmd_tx, task) = spawn(f).await;
 
     cmd_tx.send(VersionerCmd::Touched("plan.md".into())).unwrap();
-    std::fs::write(root.join("plan.md"), "# plan, typed right up to the quit\n").unwrap();
+    write_later(&root.join("plan.md"), "# plan, typed right up to the quit\n").unwrap();
     let (reply, answer) = tokio::sync::oneshot::channel();
     cmd_tx.send(VersionerCmd::Flush { reply }).unwrap();
     answer.await.unwrap();
