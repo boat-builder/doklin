@@ -93,6 +93,76 @@ pub struct Person {
     /// An agent's person, by member id. A worker before 23 says none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// A person who was removed: still the name on what they wrote, and
+    /// offered nowhere. Said only of one who is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+/* ---------- What somebody is told ---------- */
+
+/// What a notification says happened (`NotificationKind`,
+/// cloud-worker/src/wire.ts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationKind {
+    /// Something was shared with them.
+    Shared,
+    /// They were mentioned in a document.
+    Mention,
+}
+
+/// One notification as the worker tells it: ids, and no name of anything
+/// (`Notification`, cloud-worker/src/wire.ts). The engine names the thing as
+/// this device has it (`Engine::named`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct NotificationRecord {
+    pub id: String,
+    /// As the worker spells it: one this app does not know is a kind from a
+    /// newer worker, and its row is left out (`kind`).
+    pub kind: String,
+    /// Who did it: a member id, or an agent's.
+    pub actor: String,
+    /// What it is about: the share, or the section a mention's document is
+    /// in — `""` the shared workspace.
+    #[serde(default)]
+    pub space: String,
+    /// A mention's document, by its file's id.
+    #[serde(default)]
+    pub file: Option<String>,
+    pub at: u64,
+    #[serde(default)]
+    pub read: bool,
+}
+
+impl NotificationRecord {
+    pub fn kind(&self) -> Option<NotificationKind> {
+        serde_json::from_value(serde_json::Value::String(self.kind.clone())).ok()
+    }
+}
+
+/// `GET /api/notifications`: one page, newest first (`NotificationsAnswer`,
+/// cloud-worker/src/wire.ts).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct NotificationsPage {
+    #[serde(default)]
+    pub notifications: Vec<NotificationRecord>,
+    #[serde(default)]
+    pub unread: u32,
+    /// There are older ones: the `before` of the page after.
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+/// A document a push of this device newly mentions people in, as
+/// `POST /api/notifications/mentions` is told of it (`Mentioned`,
+/// cloud-worker/src/notifications.ts): its section (`""` the shared
+/// workspace), the file people open, and the member ids.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Mentioned {
+    pub space: String,
+    pub file: String,
+    pub people: Vec<String>,
 }
 
 /// What a won bind answers with.
@@ -421,6 +491,30 @@ pub trait Remote: Send + Sync + 'static {
     /// The 15-second poll. With no beat it is a `GET` and writes nothing;
     /// with one it is a `POST` that also says this Mac is here, or leaving.
     fn poll(&self, beat: Option<&Beat>) -> impl std::future::Future<Output = RemoteResult<PollResponse>> + Send;
+
+    /* ----- notifications ----- */
+
+    /// `GET /api/notifications`: one page of what this person was told,
+    /// newest first — the newest, or the one a page's `next` leads to
+    /// (`before`). Only what they can open now is in it.
+    fn notifications(
+        &self,
+        before: Option<&str>,
+    ) -> impl std::future::Future<Output = RemoteResult<NotificationsPage>> + Send;
+
+    /// `POST /api/notifications/read`: mark these read, or — with none named
+    /// — every one this person is shown. Read is the person's, on every
+    /// device of theirs. Answers how many are unread after.
+    fn read_notifications(
+        &self,
+        ids: Option<&[String]>,
+    ) -> impl std::future::Future<Output = RemoteResult<u32>> + Send;
+
+    /// `POST /api/notifications/mentions`: the documents this device just
+    /// synced a new mention in, and whom each mentions — `MENTION_DOCS` of
+    /// them at most. The domain tells each of those people who can open the
+    /// document, and never this device's own person.
+    fn tell_mentioned(&self, items: &[Mentioned]) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
 
     /* ----- spaces ----- */
 
@@ -1002,6 +1096,42 @@ impl Remote for HttpRemote {
             let res = expect_status(res).await?;
             res.json::<PollResponse>().await.map_err(transport_err)
         }
+    }
+
+    fn notifications(
+        &self,
+        before: Option<&str>,
+    ) -> impl std::future::Future<Output = RemoteResult<NotificationsPage>> + Send {
+        let url = self.url("notifications");
+        let before = before.map(String::from);
+        async move {
+            let mut req = self.client.get(url);
+            if let Some(before) = &before {
+                req = req.query(&[("before", before)]);
+            }
+            let res = self.auth(req).send().await.map_err(transport_err)?;
+            let res = expect_status(res).await?;
+            res.json::<NotificationsPage>().await.map_err(transport_err)
+        }
+    }
+
+    fn read_notifications(
+        &self,
+        ids: Option<&[String]>,
+    ) -> impl std::future::Future<Output = RemoteResult<u32>> + Send {
+        let body = match ids {
+            Some(ids) => json!({ "ids": ids }),
+            None => json!({ "all": true }),
+        };
+        async move {
+            let v = self.post_json("notifications/read", &body).await?;
+            Ok(v.get("unread").and_then(|n| n.as_u64()).unwrap_or(0) as u32)
+        }
+    }
+
+    fn tell_mentioned(&self, items: &[Mentioned]) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        let body = json!({ "items": items });
+        async move { self.post_json("notifications/mentions", &body).await.map(|_| ()) }
     }
 
     fn space(&self, id: &str) -> Self {

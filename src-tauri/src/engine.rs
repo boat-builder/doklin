@@ -19,6 +19,12 @@ struct MacHost(AppHandle);
 
 impl Host for MacHost {
     fn emit(&self, event: &str, payload: serde_json::Value) {
+        // What this person was told while no window of the workspace was in
+        // front is the Mac's own banner to say; the windows hear it too.
+        #[cfg(target_os = "macos")] // macOS-only: UserNotifications
+        if event == doklin_engine::cloud::status::EV_NOTIFIED {
+            crate::banners::notified(&self.0, &payload);
+        }
         let _ = self.0.emit(event, payload);
     }
 

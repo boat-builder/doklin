@@ -215,7 +215,7 @@ export async function handleAgent(
       403,
     );
   }
-  const call: Call = { request, env, mount: "", url, ctx, who, places };
+  const call: Call = { request, env, mount: "", url, ctx, who, auth, places };
   if (pathIn === "self") return handler(call);
   // The handler reads the request itself: a body is looked at in a copy.
   const typed = pathIn === "query" ? url.searchParams.get("path") : (await readJsonObject(request.clone()))?.path;

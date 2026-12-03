@@ -3,13 +3,14 @@
 // verify-harness/drive-ios.mjs, which also mints the device code this joins
 // with, and answers what only the domain's side can do (another person
 // sharing a folder with this one, something shared deleted on another
-// device). Skipped when run without it.
+// device, whether somebody was told they were mentioned). Skipped when run
+// without it.
 //
 // One journey, because the engine is one per process and a device code
 // works once: join as a device through the models the screens use, hold the
 // whole workspace locally — what everyone has in `Library/` — sync a change
 // up, make and rename the workspace's tags, share from My files, take what is
-// shared with this person, and leave.
+// shared with this person, be told of it, mention somebody, and leave.
 
 import XCTest
 #if canImport(FoundationNetworking)
@@ -72,7 +73,10 @@ final class EngineLiveTests: XCTestCase {
             asked += 1
             try await Task.sleep(nanoseconds: 300_000_000)
         }
-        XCTFail("\(what) — never: \(String(describing: device.status(root)?.spaces))")
+        let status = device.status(root)
+        XCTFail(
+            "\(what) — never: \(String(describing: status?.phase)), \(status?.error ?? "no error"), hold \(String(describing: status?.hold)), \(String(describing: status?.spaces))"
+        )
     }
 
     func testJoinAsADeviceHoldTheWorkspaceSyncAndLeave() async throws {
@@ -359,6 +363,64 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(budget.members, [people.me])
         XCTAssertEqual(workspace.audience(of: theirNote), "You and 1 other")
         XCTAssertEqual(ShareWords.mark(budget), "Shared with you")
+
+        // She is told: a line says so as it comes, the Notifications tab
+        // and the icon count it, and its row leads to the folder and is
+        // read from then on.
+        try await eventually(device, root, "what Cy shared, said as it came") {
+            device.news?.items.contains { $0.kind == .shared } == true
+        }
+        let news = try XCTUnwrap(device.news)
+        XCTAssertEqual(news.root, root)
+        // Cy joined after this device last asked who is here: the line
+        // names him all the same.
+        XCTAssertEqual(news.items.first { $0.kind == .shared }?.by, "Cy")
+        device.said(news)
+        XCTAssertNil(device.news, "said once")
+        let unread = try XCTUnwrap(workspace.status?.notifications.unread)
+        XCTAssertGreaterThanOrEqual(unread, 1)
+        XCTAssertEqual(device.unread, unread, "the icon counts every workspace's")
+        let told = NotificationsModel(workspace: workspace)
+        await told.load()
+        XCTAssertNil(told.error)
+        let sharedRow = try XCTUnwrap(told.items?.first { $0.kind == .shared && $0.name == "Budget" }, "\(String(describing: told.items))")
+        XCTAssertEqual(sharedRow.text, "Cy shared “Budget” with you")
+        XCTAssertEqual(sharedRow.path, "Shared with me/Budget")
+        XCTAssertTrue(sharedRow.dir)
+        XCTAssertFalse(sharedRow.read)
+        XCTAssertEqual(NotificationWords.sub(sharedRow, now: sharedRow.at), "Shared with me · just now")
+        XCTAssertEqual(NotificationWords.banner([sharedRow]), sharedRow.text)
+        told.chose(sharedRow)
+        XCTAssertEqual(told.items?.first { $0.id == sharedRow.id }?.read, true, "read here at once")
+        try await eventually(device, root, "the row she opened, read for her everywhere") {
+            workspace.status?.notifications.unread == unread - 1
+        }
+        await told.follow(try XCTUnwrap(workspace.status?.notifications))
+        XCTAssertEqual(told.items?.first { $0.id == sharedRow.id }?.read, true)
+
+        // She mentions Cy in his note, as the editor's page hands a save
+        // over: the words, and whom the name means. He can open it, so the
+        // list offers him first; the reader shows his name as a pill; and
+        // once the save has synced, he is told.
+        await workspace.loadDirectory(fresh: true)
+        let cy = try XCTUnwrap(workspace.mentionable.first { $0.name == "Cy" }, "\(workspace.directory)")
+        let offered = Mentions.offered(for: "c", people: workspace.mentionable, readers: workspace.readers(of: theirNote))
+        XCTAssertEqual(offered.first?.person.id, cy.id)
+        XCTAssertEqual(offered.first?.opens, true)
+        let numbers = DocumentModel(workspace: workspace, path: theirNote)
+        numbers.load()
+        let asShared = try XCTUnwrap(numbers.text)
+        try await numbers.save(asShared + "\n@Cy are these final?\n", links: [], people: [CommentsModel.record(of: cy)], over: asShared)
+        XCTAssertEqual(
+            MetaFile.parse(try workspace.files.text(DocLinks.metaFile(of: theirNote))).people, [CommentsModel.record(of: cy)]
+        )
+        XCTAssertTrue(
+            numbers.document?.blocks.contains { $0.block == .paragraph([.person(name: "Cy", gone: false), .text(" are these final?")]) } ?? false,
+            "\(String(describing: numbers.document?.blocks))"
+        )
+        try await sent(device, root)
+        try await ask("mentioned?path=Numbers.md")
+
         let sharedWithMe = FolderModel(workspace: workspace, dir: "Shared with me")
         XCTAssertFalse(sharedWithMe.movable(.folder("Shared with me/Budget")))
         XCTAssertTrue(sharedWithMe.copiesToMyFiles(.folder("Shared with me/Budget")))

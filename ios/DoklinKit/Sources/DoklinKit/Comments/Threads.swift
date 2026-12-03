@@ -266,6 +266,20 @@ public struct DocumentComments: Equatable, Sendable {
         }
     }
 
+    /// What every comment on the document says now.
+    public var bodies: [String] { meta.bodies }
+
+    /// File whom the comments mention, as a Mac's write of a comment does
+    /// (`peopleForSidecar` with no text, src/docPeople.ts): each record
+    /// there is stays, somebody picked from the list (`picked`) gets theirs
+    /// unless the name has one, and a name a comment says that exactly one
+    /// person of `directory` has gets one.
+    public mutating func filePeople(picked: [PersonRecord], directory: [MentionPerson]) {
+        var records = meta.people
+        for record in picked where !records.contains(where: { $0.id == record.id }) { records.append(record) }
+        meta.people = Mentions.forSidecar(note: nil, bodies: bodies, records: records, people: directory)
+    }
+
     /// What the meta file should now say, or nil when there should be none:
     /// a file is never made for nothing, and once made it is emptied, not
     /// deleted, as the Mac keeps it.

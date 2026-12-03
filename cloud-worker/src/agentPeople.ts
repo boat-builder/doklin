@@ -1,0 +1,132 @@
+// People an agent mentions.
+//
+// An agent mentions somebody as anyone typing does: an `@` and the person's
+// name, in a note's text or in a comment. It never sees a sidecar or an id,
+// so the worker does for it what the app's save does for a person
+// (src/docPeople.ts):
+//
+//   · a name exactly one person here has gets its record, filed under the
+//     words the text says, and a name that has a record keeps it;
+//   · a record neither the text nor a comment uses any more is dropped;
+//   · whoever the write leaves mentioned more often than they were is told
+//     (notifications.ts), the agent's own person among them.
+//
+// The text is stored as the agent wrote it: a mention's words follow a
+// rename when somebody next saves the note in the app.
+//
+// The write's answer says whom what was written mentions (`mentions`), who
+// of them is new (`newMentions`), and each `@` and name that is nobody's
+// mention, with why (`notMentions`): a name two people have, somebody
+// removed, an agent.
+
+import type { DirectoryEntry } from "./wire";
+import {
+  countsOf,
+  foldName,
+  mentionsIn,
+  newlyMentioned,
+  peopleForSidecar,
+  proseOf,
+  type Person,
+} from "../../src/docPeople";
+import type { EntityMeta, PersonRecord } from "../../src/metaFile";
+
+/** A document as its mentions are read: its markdown (null: it has none)
+ *  and its sidecar. */
+export type Said = { md: string | null; meta: EntityMeta };
+
+/** What a write's answer says of the people it mentions; nothing of it when
+ *  what was written has no `@` and a name in it. */
+export type MentionsAnswer = {
+  mentions?: string[];
+  newMentions?: string[];
+  notMentions?: { name: string; why: string }[];
+};
+
+export type PeopleWritten = {
+  /** The person records the sidecar is to hold. */
+  records: PersonRecord[];
+  /** Whom the write newly mentions, by member id: who is to be told. */
+  told: string[];
+  answer: MentionsAnswer;
+};
+
+const bodiesOf = (meta: EntityMeta): string[] => [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+
+/** A document's count before a write changes it, and the records it had. */
+export const mentionsBefore = (was: Said): { counts: Map<string, number>; records: PersonRecord[] } => ({
+  counts: countsOf(was.md, was.meta),
+  records: [...was.meta.people],
+});
+
+/** Why an `@` and each of these names (folded) mentions nobody, for the
+ *  names `meant` does not hold. */
+function whyNot(directory: readonly DirectoryEntry[], meant: ReadonlyMap<string, string>): Map<string, string> {
+  const here = new Map<string, DirectoryEntry[]>();
+  const other = new Map<string, string>();
+  for (const entry of directory) {
+    const key = foldName(entry.name);
+    if (key === "" || meant.has(key)) continue;
+    if (entry.person !== undefined) other.set(key, `${entry.name} is an agent, and only a person is mentioned.`);
+    else if (entry.gone) other.set(key, `${entry.name} is no longer in this workspace.`);
+    else here.set(key, [...(here.get(key) ?? []), entry]);
+  }
+  const why = new Map<string, string>();
+  for (const [key, sentence] of other) if (!here.has(key)) why.set(key, sentence);
+  for (const [key, same] of here) {
+    if (same.length > 1) why.set(key, `${same.length} people here are called ${same[0].name}, so the name alone mentions nobody.`);
+  }
+  return why;
+}
+
+/**
+ * What a write that leaves a document saying `now` does about the people it
+ * mentions, given the document as it was (`mentionsBefore`). `written` is
+ * the text the write itself wrote, as mentions are read in it: a note's
+ * prose, or a comment's body. `now.meta.people` is not read: the records
+ * are what this answers.
+ *
+ * The directory is read only when something has an `@` in it. When it
+ * cannot be, the records stay as they were and nobody is told.
+ */
+export async function peopleWritten(
+  directory: () => Promise<DirectoryEntry[] | null>,
+  before: { counts: ReadonlyMap<string, number>; records: readonly PersonRecord[] },
+  now: Said,
+  written: string,
+): Promise<PeopleWritten> {
+  const texts = [...(now.md === null ? [] : [proseOf(now.md)]), ...bodiesOf(now.meta)];
+  if (!texts.some((text) => text.includes("@"))) return { records: [], told: [], answer: {} };
+  const listed = await directory();
+  if (listed === null) return { records: [...before.records], told: [], answer: {} };
+  const people: Person[] = listed.filter((e) => e.person === undefined).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
+  const records = peopleForSidecar([], texts, [...before.records], people);
+  const told = newlyMentioned(before.counts, countsOf(now.md, { ...now.meta, people: records }));
+
+  const meant = new Map(records.map((r) => [r.id, r.member]));
+  const nameOf = new Map(people.map((p) => [p.id, p.name]));
+  const why = whyNot(listed, meant);
+  const mentions: string[] = [];
+  const newMentions: string[] = [];
+  const notMentions: { name: string; why: string }[] = [];
+  for (const found of mentionsIn(written, [...meant.keys(), ...why.keys()])) {
+    const words = written.slice(found.at + 1, found.end);
+    const member = meant.get(found.name);
+    if (member === undefined) {
+      if (!notMentions.some((n) => foldName(n.name) === found.name)) notMentions.push({ name: words, why: why.get(found.name) ?? "" });
+      continue;
+    }
+    const name = nameOf.get(member) || words;
+    if (!mentions.includes(name)) mentions.push(name);
+    if (told.includes(member) && !newMentions.includes(name)) newMentions.push(name);
+  }
+  return {
+    records,
+    told,
+    answer: {
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(newMentions.length > 0 ? { newMentions } : {}),
+      ...(notMentions.length > 0 ? { notMentions } : {}),
+    },
+  };
+}

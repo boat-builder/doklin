@@ -1,8 +1,9 @@
 //! The two files that say what is connected:
 //!
-//! `<app_data_dir>/cloud.json` — this machine's device identity and, per
-//! connected workspace, the folder, the domain, the endpoint, the workspace
-//! id and the token. One entry per root, one per domain. Parsed by shape: a
+//! `<app_data_dir>/cloud.json` — this machine's device identity, whether it
+//! shows banners (`quiet`) and, per connected workspace, the folder, the
+//! domain, the endpoint, the workspace id and the token. One entry per root,
+//! one per domain. Parsed by shape: a
 //! malformed file reads as "nothing connected". The token lives here and
 //! nowhere else — unless the app keeps sign-ins itself (`Host::secrets`, the
 //! iPhone's Keychain): then the token is there, by workspace id, and the
@@ -51,6 +52,10 @@ pub struct WorkspaceEntry {
 pub struct CloudFile {
     pub device: Option<DeviceIdentity>,
     pub workspaces: Vec<WorkspaceEntry>,
+    /// This device shows no banners for what its person is told
+    /// (`cloud_set_banners`). Absent means they show.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Entries whose sign-in the app's keeper could not read just now: not
     /// connected for as long as that lasts, and written back as they were —
     /// a passing failure to read is never taken to mean the sign-in is gone.

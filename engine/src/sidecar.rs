@@ -1,6 +1,7 @@
 //! A document's sidecar, `<stem>.meta.jsonl`: what the document owns that
 //! isn't its prose (comment-thread bodies, table widths, the file each link
-//! to another document means, and records a newer app writes). The app writes it (src/metaFile.ts); the engine only merges
+//! to another document means, the person each mention means, and records a
+//! newer app writes). The app writes it (src/metaFile.ts); the engine only merges
 //! it, and does so by its records rather than its lines.
 //!
 //! A line merge of a sorted list of records calls two records added next to
@@ -93,6 +94,14 @@ struct Link {
     file: String,
 }
 
+/// Whom a mention means: the name the document says, folded (`id`), and
+/// that person's member id.
+#[derive(Clone, Debug, PartialEq)]
+struct Person {
+    id: String,
+    member: String,
+}
+
 /// A record this engine doesn't know, carried as it was written.
 #[derive(Clone, Debug, PartialEq)]
 struct Foreign {
@@ -107,6 +116,7 @@ struct Meta {
     mthreads: Vec<Thread>,
     tcols: Vec<Cols>,
     links: Vec<Link>,
+    people: Vec<Person>,
     foreign: Vec<Foreign>,
 }
 
@@ -262,11 +272,30 @@ fn parse(raw: &str) -> Meta {
                 let Some(file) = r.get("file").and_then(Value::as_str).filter(|f| !f.is_empty() && !id.is_empty()) else { continue };
                 meta.links.push(Link { id, file: file.to_string() });
             }
+            "person" => {
+                let Some(member) = r.get("member").and_then(Value::as_str).filter(|m| !m.is_empty() && !id.is_empty()) else { continue };
+                meta.people.push(Person { id, member: member.to_string() });
+            }
             _ => meta.foreign.push(Foreign { t: t.to_string(), id, raw: trimmed.to_string() }),
         }
         seen.insert(key);
     }
     meta
+}
+
+/// What a sidecar holds of its document's mentions: the person records, as
+/// (the name folded, the member), and every comment's body. What the count
+/// of a document's mentions reads beside its markdown (cloud/mentions.rs).
+pub(crate) fn mentions_of(raw: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let meta = parse(raw);
+    let records = meta.people.into_iter().map(|p| (p.id, p.member)).collect();
+    let bodies = meta
+        .mthreads
+        .into_iter()
+        .chain(meta.hthreads)
+        .flat_map(|t| t.comments.into_iter().map(|e| e.body))
+        .collect();
+    (records, bodies)
 }
 
 /// `text` with each `\\uXXXX` escape of a surrogate made U+FFFD's.
@@ -313,6 +342,10 @@ fn serialize(meta: &Meta) -> String {
     for l in &meta.links {
         let line = format!(r#"{{"t":"link","id":{},"file":{}}}"#, js_string(&l.id), js_string(&l.file));
         rows.push((format!("link {}", l.id), line));
+    }
+    for p in &meta.people {
+        let line = format!(r#"{{"t":"person","id":{},"member":{}}}"#, js_string(&p.id), js_string(&p.member));
+        rows.push((format!("person {}", p.id), line));
     }
     for f in &meta.foreign {
         rows.push((format!("{} {} {}", f.t, f.id, f.raw), f.raw.clone()));
@@ -436,6 +469,25 @@ fn merge_links(base: &[Link], ours: &[Link], theirs: &[Link], exists: &dyn Fn(&s
         .collect()
 }
 
+/// People, three ways, as whole records by the name they are filed under
+/// (`mergePeople`). When both sides filed one name under two different
+/// people, which only two people of one name mentioned at once does, the
+/// lowest member id is kept: every device merging the two keeps the same one.
+fn merge_people(base: &[Person], ours: &[Person], theirs: &[Person]) -> Vec<Person> {
+    let was: HashMap<&str, &Person> = base.iter().map(|p| (p.id.as_str(), p)).collect();
+    let other: HashMap<&str, &Person> = theirs.iter().map(|p| (p.id.as_str(), p)).collect();
+    merge_keyed(base, ours, theirs, |p| p.id.as_str())
+        .into_iter()
+        .map(|p| {
+            let Some(o) = other.get(p.id.as_str()).filter(|o| o.member != p.member) else { return p };
+            if was.get(p.id.as_str()).is_some_and(|b| b.member == o.member) {
+                return p;
+            }
+            if p.member < o.member { p } else { (*o).clone() }
+        })
+        .collect()
+}
+
 /// Two versions of a sidecar in one, against the one both started from
 /// (None: it had none). Never fails: a sidecar never gets a conflict copy.
 /// `exists` says whether a file id is one of the workspace's, in any
@@ -452,6 +504,7 @@ pub fn merge(base: Option<&str>, ours: &str, theirs: &str, exists: &dyn Fn(&str)
         mthreads: merge_threads(&b.mthreads, &o.mthreads, &t.mthreads),
         tcols: merge_keyed(&b.tcols, &o.tcols, &t.tcols, |c| c.id.as_str()),
         links: merge_links(&b.links, &o.links, &t.links, exists),
+        people: merge_people(&b.people, &o.people, &t.people),
         foreign: merge_keyed(&b.foreign, &o.foreign, &t.foreign, |f| f.raw.as_str()),
     })
 }
@@ -471,6 +524,7 @@ pub fn with_records_of(current: Option<&str>, other: &str) -> String {
     add(&mut now.mthreads, &then.mthreads, |t| t.id.clone());
     add(&mut now.tcols, &then.tcols, |c| c.id.clone());
     add(&mut now.links, &then.links, |l| l.id.clone());
+    add(&mut now.people, &then.people, |p| p.id.clone());
     add(&mut now.foreign, &then.foreign, |f| format!("{} {}", f.t, f.id));
     serialize(&now)
 }

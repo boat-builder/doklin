@@ -15,13 +15,18 @@
 
 import { change, notBound, openTree, refuse, type Call } from "./agentCall";
 import { documentAt } from "./agentDocs";
+import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { Refusal, newFileId, type Tx } from "./commit";
 import { Index, askedVersion, versionFlag, type Doc, type Version } from "./documents";
 import { json, readJsonObject } from "./http";
 import { ANCHOR_TEXT_LEN } from "../../src/htmlComments";
 import { elementsStartingWith, elementsWithId, idsAround, normalizeText, placeOf, readPage, type HtmlElement } from "./htmlText";
 import { blobKey, contentTypeOf } from "./layout";
+import { listDirectory } from "./members";
+import { tellAfter } from "./notifications";
 import { mirrorAfter } from "./search";
+import { spaceOf } from "./spaces";
+import type { DirectoryEntry } from "./wire";
 import {
   CRITIC_BLOCK_RE,
   newThreadId,
@@ -309,11 +314,15 @@ export async function postComment(c: Call): Promise<Response> {
   const asked = thread ? null : askedVersion(path, flag);
   if (asked instanceof Refusal) return refuse(asked);
 
+  // Read once for every attempt, and only for a comment with an `@` in it.
+  let everyone: Promise<DirectoryEntry[] | null> | undefined;
+  const directory = (): Promise<DirectoryEntry[] | null> => (everyone ??= listDirectory(c.env));
   const done = await change(c, async (tx) => {
     const doc = documentAt(new Index(tx.files), path);
     if (doc instanceof Refusal) return doc;
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;
+    const before = mentionsBefore(open);
     // To the second: the markdown form of a thread keeps no finer time
     // (criticMarkup.ts, `formatEntry`), so a record stamped more finely would
     // differ from its own round trip — and the app's next save of the
@@ -321,12 +330,18 @@ export async function postComment(c: Call): Promise<Response> {
     const entry: CommentEntry = { author: sanitizeAuthor(who.name), at: Math.floor(tx.now / 1000) * 1000, body: said };
     const value = thread ? reply(doc, open, thread, entry) : await start(tx, doc, open, on, asked, entry);
     if (value instanceof Refusal) return value;
+    // The people the comment mentions (agentPeople.ts), told of its document.
+    const people = await peopleWritten(directory, before, { md: value.md, meta: open.meta }, said);
+    open.meta.people = people.records;
     await saveThreads(tx, doc, value.md, open.meta);
-    return value.answer;
+    const file = doc.md?.fid ?? doc.html?.fid;
+    return { answer: { ...value.answer, ...people.answer }, told: file !== undefined && people.told.length > 0 ? { file, people: people.told } : null };
   }, body.dryRun === true);
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
-  return json({ ...done.value, ...(done.wrote ? {} : { written: false }) }, thread || !done.wrote ? 200 : 201);
+  const { answer, told } = done.value;
+  if (done.wrote && told) await tellAfter(c, c.auth, [{ space: spaceOf(c.env), ...told }]);
+  return json({ ...answer, ...(done.wrote ? {} : { written: false }) }, thread || !done.wrote ? 200 : 201);
 }
 
 type Changed = { md: string | null; answer: Record<string, unknown> };

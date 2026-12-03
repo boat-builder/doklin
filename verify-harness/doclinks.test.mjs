@@ -300,14 +300,14 @@ const NOTE_IN = "Library/Roadmap/q1.md";
 /* ---------- The editor's records line ---------- */
 {
   const records = [{ id: "../GTM/a-->b.md", file: "f-a" }, { id: "plan.md", file: "f-plan" }];
-  const line = recordsLine(records);
+  const line = recordsLine(records, []);
   assert.ok(!line.slice(4, -3).includes("-->"), "nothing in it ends the comment early");
   const editor = `# Note\n\nSee [a](plan.md).\n\n${line}\n`;
-  assert.deepEqual(splitLinkRecords(editor), { md: "# Note\n\nSee [a](plan.md).\n", records });
-  assert.equal(recordsLine([]), "", "no records, no line");
-  assert.deepEqual(splitLinkRecords("# Note\n"), { md: "# Note\n", records: [] });
-  const typed = "# Note\n\n<!--doklin-links [[\"a.md\",\"f-x\"]]-->\n";
-  assert.deepEqual(splitLinkRecords(typed), { md: typed, records: [] }, "a comment a person wrote is theirs");
+  assert.deepEqual(splitLinkRecords(editor), { md: "# Note\n\nSee [a](plan.md).\n", records, people: [] });
+  assert.equal(recordsLine([], []), "", "no records, no line");
+  assert.deepEqual(splitLinkRecords("# Note\n"), { md: "# Note\n", records: [], people: [] });
+  const typed = "# Note\n\n<!--doklin-records {\"links\":[[\"a.md\",\"f-x\"]],\"people\":[]}-->\n";
+  assert.deepEqual(splitLinkRecords(typed), { md: typed, records: [], people: [] }, "a comment a person wrote is theirs");
 }
 
 /* ---------- Sections ---------- */

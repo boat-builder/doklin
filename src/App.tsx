@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  NOTIFIED_EACH,
   addsQuestion,
   agentPath,
   cloudForWorkspace,
@@ -13,12 +14,16 @@ import {
   livePathsOf,
   mayOn,
   MY_FILES_DIR,
+  audienceOf,
+  peopleOf,
   placeOf,
   relPathIn,
   SHARED_DIR,
   shareAt,
   toLibraryLayout,
   widerAudience,
+  newNotifications,
+  type CloudNotification,
   type CloudPendingAddsEvent,
   type CloudPendingDeletesEvent,
   type CloudRemovedEvent,
@@ -92,6 +97,7 @@ import {
 } from "./tabs";
 import FindBar from "./FindBar";
 import WorkspaceSearch from "./WorkspaceSearch";
+import Notifications from "./Notifications";
 import FigureZoom from "./FigureZoom";
 import {
   THEMES,
@@ -126,6 +132,7 @@ import {
   type MdThread,
   type ForeignRecord,
   type LinkRecord,
+  type PersonRecord,
   type TableCols,
 } from "./metaFile";
 import { tableWidthsKey } from "./tableWidths";
@@ -137,6 +144,8 @@ import {
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
+import { cannotOpenNotice, canOpen, foldName, peopleForSidecar, sameNameNotice, samePeople, type Person } from "./docPeople";
+import type { RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
 import { splitFrontmatter } from "./frontmatter";
@@ -216,12 +225,22 @@ const PART_LABEL: Record<DocumentPart, string> = { rendition: "HTML version", me
 const NO_RECENT: string[] = [];
 const NO_STEPS: Steps = { back: [], forward: [] };
 
-// Two lists of link records as one, a destination's record once: `next`'s
-// where both have one.
-const unionRecords = (prev: LinkRecord[], next: LinkRecord[]): LinkRecord[] => {
+// Two lists of records as one, a record's id once: `next`'s where both
+// have one. Link records, by their destination; person records, by their
+// name.
+const unionRecords = <T extends { id: string }>(prev: T[], next: T[]): T[] => {
   const have = new Set(next.map((r) => r.id));
   return [...next, ...prev.filter((r) => !have.has(r.id))];
 };
+
+// What every comment of some threads says: where a document's comments
+// mention people (`peopleForSidecar`, src/docPeople.ts).
+const bodiesOf = (...threads: { comments: { body: string }[] }[][]): string[] =>
+  threads.flatMap((list) => list.flatMap((t) => t.comments.map((c) => c.body)));
+
+// The same people, in the same order, under the same names.
+const samePersons = (a: Person[], b: Person[]): boolean =>
+  a.length === b.length && a.every((p, i) => p.id === b[i].id && p.name === b[i].name && p.gone === b[i].gone);
 
 // The same documents, in the same places, under the same ids.
 const sameDocuments = (a: WorkspaceDocument[], b: WorkspaceDocument[]): boolean =>
@@ -342,6 +361,7 @@ type CompanionDoc = {
   mdOrphans: MdThread[];
   tcols: TableCols[];
   metaLinks: LinkRecord[];
+  metaPeople: PersonRecord[];
   metaForeign: ForeignRecord[];
   // The pane document's frontmatter block, split off the same way the active
   // document's is: `contents` above is the BODY, so promoting this pane must
@@ -889,6 +909,14 @@ export default function App() {
   // widths are.
   const metaLinksRef = useRef<LinkRecord[]>([]);
   const [linkRecords, setLinkRecords] = useState<LinkRecord[]>([]);
+  // The same of its person records (src/docPeople.ts), with whoever was
+  // picked in a comment's box since: whom each mention in the document
+  // means. A save writes the ones its text and its comments use.
+  const metaPeopleRef = useRef<PersonRecord[]>([]);
+  const [personRecords, setPersonRecords] = useState<PersonRecord[]>([]);
+  // The workspace's people, for the writers that compose a sidecar outside
+  // a render (set where they are read, below).
+  const peopleRef = useRef<Person[]>([]);
   const metaForeignRef = useRef<ForeignRecord[]>([]);
   // The hybrid markdown as last read from / written to disk — lets a
   // body-only comment edit skip the (byte-identical) markdown write. This is
@@ -1171,6 +1199,31 @@ export default function App() {
   }, [workspaceRoot, treeRefreshToken, syncsHere]);
   const workspaceDocs = listedDocs && listedDocs.root === workspaceRoot ? listedDocs.index : null;
   const recentDocs = listedDocs && listedDocs.root === workspaceRoot ? listedDocs.recent : NO_RECENT;
+  // The workspace's people, whom a mention can mean (src/docPeople.ts):
+  // read with the documents, as its backend holds them, and asked for anew
+  // when an `@` list opens (`fresh`), so somebody invited a minute ago is
+  // in it. None in a folder that doesn't sync.
+  const [directory, setDirectory] = useState<{ root: string; people: Person[] } | null>(null);
+  const readDirectory = useCallback(
+    (fresh: boolean) => {
+      if (!workspaceRoot || !syncsHere) return;
+      const root = workspaceRoot;
+      void backend.cloud
+        .directory(root, fresh)
+        .then((rows) => {
+          const people = peopleOf(rows);
+          setDirectory((prev) => (prev && prev.root === root && samePersons(prev.people, people) ? prev : { root, people }));
+        })
+        .catch((e) => console.error("reading the people failed", e));
+    },
+    [workspaceRoot, syncsHere],
+  );
+  useEffect(() => readDirectory(false), [readDirectory, treeRefreshToken]);
+  const askForPeople = useCallback(() => readDirectory(true), [readDirectory]);
+  const workspacePeople = directory && syncsHere && directory.root === workspaceRoot ? directory.people : null;
+  useEffect(() => {
+    peopleRef.current = workspacePeople ?? [];
+  }, [workspacePeople]);
 
   // The workspaces this Mac belongs to — every connected one has an engine,
   // so the statuses are the list. What the sidebar's switcher shows.
@@ -1244,8 +1297,15 @@ export default function App() {
   const pushToast = useCallback((tone: ToastTone, text: string, ...actions: ToastAction[]): number => {
     toastSeq.current += 1;
     const id = toastSeq.current;
-    setToasts((ts) => [...ts.slice(-3), { id, tone, text, actions } satisfies Toast]);
+    setToasts((ts) => [...ts.slice(-3), { id, tone, text, actions, fades: actions.length === 0 } satisfies Toast]);
     return id;
+  }, []);
+  // News the Notifications list keeps: said once, with a way to it, and gone
+  // on its own.
+  const pushNews = useCallback((text: string, action: ToastAction) => {
+    toastSeq.current += 1;
+    const id = toastSeq.current;
+    setToasts((ts) => [...ts.slice(-3), { id, tone: "info", text, actions: [action], fades: true } satisfies Toast]);
   }, []);
   const dismissToast = useCallback(
     (id: number) => setToasts((ts) => ts.filter((t) => t.id !== id)),
@@ -1303,21 +1363,27 @@ export default function App() {
   // it, with this save's thread bodies, keeping the sections this save
   // doesn't own — html threads, table widths, foreign records — and any
   // orphaned bodies whose marker is still missing from the given hybrid
-  // markdown. Its link records are this save's (`links`, from the editor).
-  // Undefined for a document that has no meta and needs none.
+  // markdown. Its link records are this save's (`links`, from the editor),
+  // and so are its text's person records (`people`), beside the ones its
+  // comments use. Undefined for a document that has no meta and needs none.
   const metaWithMdThreads = useCallback(
-    async (target: string, hybridMd: string, mthreads: MdThread[], links: LinkRecord[]): Promise<string | undefined> => {
+    async (
+      target: string,
+      hybridMd: string,
+      mthreads: MdThread[],
+      links: LinkRecord[],
+      people: PersonRecord[],
+    ): Promise<string | undefined> => {
       const { meta: base, metaExists: exists } = metaOf(await backend.documents.meta(target));
       const rooted = new Set(mthreads.map((t) => t.id));
       const ids = markerIds(hybridMd);
+      const kept = [...mthreads, ...base.mthreads.filter((t) => !rooted.has(t.id) && !ids.has(t.id))];
       const out: EntityMeta = {
         hthreads: base.hthreads,
-        mthreads: [
-          ...mthreads,
-          ...base.mthreads.filter((t) => !rooted.has(t.id) && !ids.has(t.id)),
-        ],
+        mthreads: kept,
         tcols: base.tcols,
         links,
+        people: peopleForSidecar(people, bodiesOf(base.hthreads, kept), base.people, peopleRef.current),
         foreign: base.foreign,
       };
       return metaIsEmpty(out) && !exists ? undefined : serializeEntityMeta(out);
@@ -1355,7 +1421,7 @@ export default function App() {
 
   // Workspace search (⌘⇧F): the left sidebar toggles between the file tree
   // ("files") and a folder-wide search view ("search").
-  const [sidebarMode, setSidebarMode] = useState<"files" | "search" | "deleted">("files");
+  const [sidebarMode, setSidebarMode] = useState<"files" | "search" | "deleted" | "notifications">("files");
   const [wsQuery, setWsQuery] = useState("");
   const [wsCase, setWsCase] = useState(false);
   const [wsFocusToken, setWsFocusToken] = useState(0);
@@ -1464,28 +1530,42 @@ export default function App() {
   // write goes through this one composer — the html rail and the markdown
   // save path both mutate sections of the same file, and independent writers
   // would clobber each other's records.
-  const composeActiveMeta = useCallback(
-    (): EntityMeta => ({
+  // Its person records: every one there is while the document has text
+  // (which only a save of the text reads), and for a page with no markdown,
+  // the ones its comments use.
+  const composeActiveMeta = useCallback((): EntityMeta => {
+    const mthreads = [...mdThreadsRef.current, ...mdOrphansRef.current];
+    return {
       hthreads: htmlThreadsRef.current,
-      mthreads: [...mdThreadsRef.current, ...mdOrphansRef.current],
+      mthreads,
       tcols: tableWidthsRef.current,
       links: metaLinksRef.current,
+      people: peopleForSidecar(
+        pathRef.current ? null : [],
+        bodiesOf(htmlThreadsRef.current, mthreads),
+        metaPeopleRef.current,
+        peopleRef.current,
+      ),
       foreign: metaForeignRef.current,
-    }),
-    [],
-  );
+    };
+  }, []);
 
 
   // `contents` is the editor's serialization — FULL CriticMarkup, and the
-  // records line of its links (src/linkMark.ts). What is saved is the
-  // hybrid split: markers-only markdown plus thread-body and link records in
-  // the entity meta (see metaFile.ts), the two as ONE save. A body-only
+  // records line of its links and its mentions (src/linkMark.ts). What is
+  // saved is the hybrid split: markers-only markdown plus thread-body, link
+  // and person records in the entity meta (see metaFile.ts), the two as ONE
+  // save. A body-only
   // edit (a reply typed in the rail) leaves the hybrid markdown
   // byte-identical and its text is not sent at all — only the meta moves.
   const writeToDisk = useCallback(async (target: string, contents: string): Promise<void> => {
-    const { md: noteMd, records: links } = splitLinkRecords(contents);
+    const { md: noteMd, records: links, people: said } = splitLinkRecords(contents);
     const { md: hybrid, mthreads } = extractMarkdown(noteMd);
     const isActive = pathRef.current === target;
+    // The person records this save leaves the active document with, and the
+    // ones it had when the save began.
+    let people: PersonRecord[] = [];
+    const peopleBefore = metaPeopleRef.current;
     // The editor never saw the document's frontmatter block; put it back,
     // byte for byte, in front of what it did see. Captured now, because the
     // active document can change while the write is in flight.
@@ -1511,17 +1591,16 @@ export default function App() {
     let meta: string | undefined;
     try {
       if (isActive) {
-        const next: EntityMeta = {
-          ...composeActiveMeta(),
-          mthreads: [...mthreads, ...mdOrphansRef.current.filter(stillOrphan)],
-          links,
-        };
+        const kept = [...mthreads, ...mdOrphansRef.current.filter(stillOrphan)];
+        people = peopleForSidecar(said, bodiesOf(htmlThreadsRef.current, kept), metaPeopleRef.current, peopleRef.current);
+        const next: EntityMeta = { ...composeActiveMeta(), mthreads: kept, links, people };
         if (!metaIsEmpty(next) || htmlSidecarExistsRef.current) meta = serializeEntityMeta(next);
         // Until this save is down, a meta-only write keeps the records of
         // both texts: whichever is on disk then has its own.
         metaLinksRef.current = unionRecords(metaLinksRef.current, links);
+        metaPeopleRef.current = unionRecords(metaPeopleRef.current, people);
       } else {
-        meta = await metaWithMdThreads(target, hybrid, mthreads, links);
+        meta = await metaWithMdThreads(target, hybrid, mthreads, links, said);
       }
       const saved =
         mdUnchanged && meta === undefined
@@ -1554,7 +1633,15 @@ export default function App() {
         lastDiskMdRef.current = hybrid;
         diskHeadRef.current = head;
       }
-      if (saved || meta === undefined) metaLinksRef.current = links;
+      if (saved || meta === undefined) {
+        metaLinksRef.current = links;
+        // What it wrote, and whoever was picked in a comment's box while it
+        // was on its way: theirs is the next write's.
+        const known = new Set([...peopleBefore, ...people].map((r) => r.id));
+        const landed = [...people, ...metaPeopleRef.current.filter((r) => !known.has(r.id))];
+        metaPeopleRef.current = landed;
+        setPersonRecords((prev) => (samePeople(prev, landed) ? prev : landed));
+      }
       lastSavedRef.current = contents;
       mdThreadsRef.current = mthreads;
       // Read again, not kept from above: the rail may have changed the
@@ -1661,6 +1748,12 @@ export default function App() {
     metaLinksRef.current = records;
     setLinkRecords(records);
   }, []);
+  // And its person records: the same two, and what the rail draws its
+  // comments' mentions by.
+  const adoptPersonRecords = useCallback((records: PersonRecord[]) => {
+    metaPeopleRef.current = records;
+    setPersonRecords((prev) => (samePeople(prev, records) ? prev : records));
+  }, []);
 
   // Read an entity's meta from disk WITHOUT touching the active-doc refs
   // (missing file = no comments yet). Never writes.
@@ -1682,6 +1775,7 @@ export default function App() {
       applyHtmlThreads(meta.hthreads);
       adoptTableWidths(meta.tcols);
       adoptLinkRecords(meta.links);
+      adoptPersonRecords(meta.people);
       metaForeignRef.current = meta.foreign;
       if (md !== null) {
         const ids = markerIds(md);
@@ -1695,7 +1789,7 @@ export default function App() {
         setMdOrphans([]);
       }
     },
-    [applyHtmlThreads, adoptTableWidths, adoptLinkRecords],
+    [applyHtmlThreads, adoptTableWidths, adoptLinkRecords, adoptPersonRecords],
   );
 
   // Read an entity's meta and install it as the active one's (no document =
@@ -1910,6 +2004,7 @@ export default function App() {
       mdOrphans: mdOrphansRef.current,
       tcols: tableWidthsRef.current,
       metaLinks: metaLinksRef.current,
+      metaPeople: metaPeopleRef.current,
       metaForeign: metaForeignRef.current,
       head: frontmatterRef.current,
       conflict: conflictRef.current,
@@ -1941,6 +2036,7 @@ export default function App() {
           mdOrphans: [],
           tcols: [],
           metaLinks: [],
+          metaPeople: [],
           metaForeign: [],
           head: "",
           conflict: null,
@@ -2004,6 +2100,7 @@ export default function App() {
             : meta.mthreads.filter((t) => !ids.has(t.id)),
           tcols: meta.tcols,
           metaLinks: meta.links,
+          metaPeople: meta.people,
           metaForeign: meta.foreign,
           head: htmlOnly ? "" : fm.head,
           conflict: null,
@@ -2371,6 +2468,9 @@ export default function App() {
           setSidebarMode("files");
           selectSidebarEntries([{ path: show.path, kind: "dir" }]);
           setRevealRequest({ path: show.path, kind: "dir" });
+        } else if (show.kind === "notifications") {
+          setSidebarOpen(true);
+          setSidebarMode("notifications");
         } else {
           await openTabRef.current(show.path);
         }
@@ -2383,6 +2483,82 @@ export default function App() {
       un();
     };
   }, [ready, selectSidebarEntries, pushToast]);
+
+  // A notification chosen — its row in the list, or the toast that said it:
+  // what it is about opens as a link to it would, a document in its tab and
+  // a shared folder shown in the tree, and it is read from then on. (A
+  // banner of the device's own arrives as a `Show`, already read.) The
+  // iPhone opens one the same way (`Shell.open(_:in:on:toaster:)`,
+  // ios/Doklin/NotificationsView.swift: change both).
+  const openNotification = useCallback(
+    (item: CloudNotification) => {
+      const root = sessionWorkspaceRoot;
+      if (!root) return;
+      if (!item.read) void backend.cloud.notificationsRead(root, [item.id]).catch(() => {});
+      if (item.path === null) {
+        pushToast(
+          "info",
+          `${item.name === null ? "That" : `“${item.name}”`} isn't on this ${backend.device} yet. It opens once sync has brought it.`,
+        );
+        return;
+      }
+      const at = `${root}/${item.path}`;
+      if (item.dir) {
+        setSidebarOpen(true);
+        setSidebarMode("files");
+        selectSidebarEntries([{ path: at, kind: "dir" }]);
+        setRevealRequest({ path: at, kind: "dir" });
+      } else {
+        void openTabRef.current(at);
+      }
+    },
+    [pushToast, selectSidebarEntries],
+  );
+  // Something new while this workspace's window is in front: a toast for
+  // each, or one line for many, that leaves on its own. The list keeps it.
+  // (With no window in front the device's own banner says it instead.)
+  useEffect(
+    () =>
+      backend.cloud.onNotified((e) => {
+        if (!e.front || e.root !== sessionWorkspaceRoot) return;
+        if (e.items.length > NOTIFIED_EACH) {
+          pushNews(newNotifications(e.items.length), {
+            label: "Show",
+            run: () => {
+              setSidebarOpen(true);
+              setSidebarMode("notifications");
+            },
+          });
+          return;
+        }
+        // Oldest first, so the newest is the one on top.
+        for (const item of [...e.items].reverse()) {
+          pushNews(item.text, { label: "Open", run: () => openNotification(item) });
+        }
+      }),
+    [pushNews, openNotification],
+  );
+  // *Show banners* (Settings): the device's, so every window of the app
+  // reads it again when it comes forward.
+  const [banners, setBanners] = useState(true);
+  useEffect(() => {
+    const read = () =>
+      void backend.cloud
+        .banners()
+        .then(setBanners)
+        .catch(() => {});
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, []);
+  const toggleBanners = useCallback(() => {
+    const on = !banners;
+    setBanners(on);
+    backend.cloud.setBanners(on).catch((e) => {
+      setBanners(!on);
+      pushToast("error", errText(e));
+    });
+  }, [banners, pushToast]);
 
   const setWorkspace = useCallback((root: string) => {
     sessionWorkspaceRoot = root;
@@ -3231,6 +3407,7 @@ export default function App() {
       // records — the widths on screen are already the ones it mounted with.
       adoptTableWidths(incoming.tcols);
       adoptLinkRecords(incoming.metaLinks);
+      adoptPersonRecords(incoming.metaPeople);
       metaForeignRef.current = incoming.metaForeign;
       setConflict(incoming.conflict);
       applyDocView(incomingView);
@@ -3258,6 +3435,7 @@ export default function App() {
       stashActiveDoc,
       adoptTableWidths,
       adoptLinkRecords,
+      adoptPersonRecords,
       applyDocView,
       scheduleAutosave,
       setSplitState,
@@ -4968,6 +5146,7 @@ export default function App() {
                   head: htmlOnly ? cur.doc.head : fm.head,
                   contents: full,
                   metaLinks: meta.links,
+                  metaPeople: meta.people,
                   snapshot: htmlOnly ? null : r.rev,
                   htmlContent: htmlOnly ? r.text : cur.doc.htmlContent,
                   dirty: false,
@@ -5027,6 +5206,7 @@ export default function App() {
                   mdThreads: meta.mthreads.filter((t) => ids.has(t.id)),
                   mdOrphans: meta.mthreads.filter((t) => !ids.has(t.id)),
                   metaLinks: meta.links,
+                  metaPeople: meta.people,
                   metaForeign: meta.foreign,
                 },
               });
@@ -5063,6 +5243,7 @@ export default function App() {
             // rather than resurrecting what we loaded.
             adoptTableWidths(meta.tcols);
             adoptLinkRecords(meta.links);
+            adoptPersonRecords(meta.people);
             metaForeignRef.current = meta.foreign;
             if (pathRef.current) {
               const ids = markerIds(currentMarkdownRef.current);
@@ -5136,6 +5317,7 @@ export default function App() {
     applyHtmlThreads,
     adoptTableWidths,
     adoptLinkRecords,
+    adoptPersonRecords,
     captureCompanionScroll,
     bumpEditorSeq,
     setSplitState,
@@ -6057,7 +6239,6 @@ export default function App() {
   // the workspace, and the workspace's documents. One object per note and
   // list, so an editor relinks only when one of them changed.
   const workspaceName = cloudForRoot?.name ?? "this workspace";
-  const notifyLink = useCallback((message: string) => pushToast("info", message), [pushToast]);
   // The workspace's sections as the status last listed them: the same
   // object until one of them changed, where the status itself is a new one
   // with every pass.
@@ -6075,9 +6256,16 @@ export default function App() {
     }
     return named;
   }, [sections, meId]);
+  // Whether this window can share a document: what the warning about
+  // somebody who can't open a note offers.
+  const canShare = sharing !== undefined && cloudForRoot != null;
   const linkContextOf = useCallback(
     (path: string | null): LinkContext => {
       const rel = path && workspaceRoot ? relPathIn(workspaceRoot, path) : null;
+      // Who can open the note is its section's answer; in no section,
+      // nobody is there to mention.
+      const place = rel ? placeOf(sections, rel) : null;
+      const readers = place ? audienceOf({ meId }, place) : null;
       return {
         note: rel ? { path: rel, section: sectionIdOf(sections, rel) } : null,
         docs: workspaceDocs,
@@ -6085,14 +6273,53 @@ export default function App() {
         workspace: workspaceName,
         shares: sharesNamed,
         placement: "caret",
-        notify: notifyLink,
+        people: place && place.kind !== "nowhere" ? workspacePeople : null,
+        readers: readers && new Set(readers),
+        asked: askForPeople,
+        notify: (message, share) => {
+          if (share && path && canShare) {
+            pushToast("info", message, { label: "Share", run: () => setShareTarget({ path, kind: "file", pick: share.id }) });
+          } else pushToast("info", message);
+        },
       };
     },
-    [workspaceRoot, workspaceDocs, recentDocs, workspaceName, notifyLink, sections, sharesNamed],
+    [workspaceRoot, workspaceDocs, recentDocs, workspaceName, pushToast, sections, sharesNamed, meId, workspacePeople, askForPeople, canShare],
   );
   const activeLinks = useMemo(() => linkContextOf(activeFilePath), [linkContextOf, activeFilePath]);
   const companionPath = split?.doc?.kind === "file" ? split.doc.path : null;
   const companionLinks = useMemo(() => linkContextOf(companionPath), [linkContextOf, companionPath]);
+
+  // Whom the active document's comments can mention, and by which records
+  // they are drawn. A pick in a comment's box files its record, which the
+  // next write of the sidecar carries when the comment says the name. What
+  // a pick tells the author is the iPhone's too (`CommentsModel.notice`,
+  // ios/DoklinKit/Sources/DoklinKit/Models/Comments.swift: change both).
+  const pickedInComment = useCallback(
+    (person: Person) => {
+      const id = foldName(person.name);
+      const held = metaPeopleRef.current.find((r) => r.id === id);
+      if (!held) adoptPersonRecords([...metaPeopleRef.current, { id, member: person.id }]);
+      if (held && held.member !== person.id) activeLinks.notify(sameNameNotice(person));
+      else if (!canOpen(person, activeLinks.readers)) activeLinks.notify(cannotOpenNotice(person), person);
+    },
+    [activeLinks, adoptPersonRecords],
+  );
+  const activeRailPeople = useMemo(
+    (): RailPeople | undefined =>
+      activeLinks.people
+        ? { list: activeLinks.people, readers: activeLinks.readers, records: personRecords, onPick: pickedInComment, asked: askForPeople }
+        : undefined,
+    [activeLinks, personRecords, pickedInComment, askForPeople],
+  );
+  // The other pane's comments are read, not written.
+  const companionPeopleSaid = split?.doc?.kind === "file" ? split.doc.metaPeople : null;
+  const companionRailPeople = useMemo(
+    (): RailPeople | undefined =>
+      companionLinks.people && companionPeopleSaid
+        ? { list: companionLinks.people, readers: companionLinks.readers, records: companionPeopleSaid }
+        : undefined,
+    [companionLinks, companionPeopleSaid],
+  );
 
   /* ---------- Tags (src/tags.ts) ----------
      The workspace's tags are its status's (`CloudStatus.tags`): a folder
@@ -6609,6 +6836,8 @@ export default function App() {
               }
               links={focused || isMirror ? activeLinks : companionLinks}
               linkRecords={focused || isMirror ? linkRecords : doc!.metaLinks}
+              personRecords={focused || isMirror ? personRecords : doc!.metaPeople}
+              railPeople={focused || isMirror ? activeRailPeople : companionRailPeople}
               onRelinked={
                 focused
                   ? (md) => onActiveRelinked(editorKey, md)
@@ -6650,6 +6879,7 @@ export default function App() {
               threads={focused || !doc ? htmlThreads : doc.threads}
               onThreadsChange={focused || !doc ? onHtmlThreadsChange : noopThreadsChange}
               commentAuthor={deviceName}
+              railPeople={focused || !doc ? activeRailPeople : companionRailPeople}
               commentsEnabled={focused || !doc}
               commentsVisible={commentsVisible}
               onRequestShowComments={showComments}
@@ -6753,6 +6983,8 @@ export default function App() {
       cloudAttention={cloudNeedsAttention(cloudStatuses)}
       onOpenVersions={versionStore ? () => setVersionsSettingsOpen(true) : undefined}
       onOpenTags={workspaceRoot ? () => setTagsPageOpen(true) : undefined}
+      banners={cloudStatuses.length > 0 ? banners : null}
+      onToggleBanners={toggleBanners}
     />
   );
 
@@ -6925,7 +7157,16 @@ export default function App() {
           onError={(message) => pushToast("error", message)}
         />
       )}
-      {showSidebar && workspaceRoot && sidebarMode === "files" && (
+      {showSidebar && workspaceRoot && cloudForRoot && sidebarMode === "notifications" && (
+        <Notifications
+          root={workspaceRoot}
+          unread={cloudForRoot.notifications}
+          banners={banners}
+          onBackToFiles={() => setSidebarMode("files")}
+          onOpen={openNotification}
+        />
+      )}
+      {showSidebar && workspaceRoot && (sidebarMode === "files" || (sidebarMode === "notifications" && !cloudForRoot)) && (
         <Sidebar
           key={treeViewEpoch}
           root={workspaceRoot}
@@ -6966,6 +7207,7 @@ export default function App() {
           onOpenPeople={access && cloudForRoot ? () => setAccessTab("people") : undefined}
           onOpenDevices={access && mayOn(cloudForRoot, "devices.own") ? () => setAccessTab("devices") : undefined}
           onOpenAgents={access && mayOn(cloudForRoot, "agents.own") ? () => setAccessTab("agents") : undefined}
+          onOpenNotifications={cloudForRoot ? () => setSidebarMode("notifications") : undefined}
           onShare={sharing && cloudForRoot ? (path, kind) => setShareTarget({ path, kind }) : undefined}
           onCopyToMine={cloudForRoot ? (path, kind) => void copyToMine(path, kind) : undefined}
           onConfirmMove={confirmMove}
@@ -7012,7 +7254,7 @@ export default function App() {
       )}
       {shareTarget && cloudForRoot && sharing && (
         <ShareDialog
-          key={`${shareTarget.kind}:${shareTarget.path}`}
+          key={`${shareTarget.kind}:${shareTarget.path}:${shareTarget.pick ?? ""}`}
           access={sharing.access}
           shares={sharing.shares}
           cloud={cloudForRoot}
@@ -7966,6 +8208,8 @@ function Settings({
   cloudAttention,
   onOpenVersions,
   onOpenTags,
+  banners,
+  onToggleBanners,
 }: {
   /** In the left column's footer (true) or floating bottom-left. */
   docked: boolean;
@@ -7996,6 +8240,11 @@ function Settings({
   onOpenVersions?: () => void;
   /** Open the workspace's tags (TagsSettings.tsx); absent with no folder open. */
   onOpenTags?: () => void;
+  /** *Show banners*: whether this device says what is new as it comes, in a
+   *  toast or a banner of its own. Null with no workspace connected, where
+   *  there is nothing to say. */
+  banners: boolean | null;
+  onToggleBanners: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -8173,6 +8422,23 @@ function Settings({
               >
                 <span className="settings-option-check" />
                 <span className="settings-option-label">Version history…</span>
+              </button>
+            </>
+          )}
+          {banners !== null && (
+            <>
+              <div className="settings-divider" />
+              <div className="settings-section-label">Notifications</div>
+              <button
+                role="menuitemcheckbox"
+                aria-checked={banners}
+                className="settings-option"
+                data-testid="settings-banners"
+                title={`Say so on this ${backend.device} when something is shared with you or you are mentioned. The bell counts either way.`}
+                onClick={onToggleBanners}
+              >
+                <span className="settings-option-check">{banners ? <CheckIcon /> : null}</span>
+                <span className="settings-option-label">Show banners</span>
               </button>
             </>
           )}

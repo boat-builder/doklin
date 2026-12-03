@@ -21,6 +21,7 @@
 //! layout.rs     the Library layout, and each device's one move into it
 //! link.rs       a link to a page — the grammar of what *Copy link* copies
 //! merge.rs      the three-way merge and conflict copies
+//! mentions.rs   whom a change newly mentions: the count of a document's mentions
 //! pace.rs       the request counter, the daily allowances, the bulk lane
 //! scan.rs       the local walk, hashing, atomic writes
 //! bus.rs        the edit bus (every write command → the engine)
@@ -39,6 +40,7 @@ pub mod invite;
 pub mod layout;
 pub mod link;
 pub mod manifest;
+mod mentions;
 mod merge;
 pub mod pace;
 pub mod remote;
@@ -81,9 +83,9 @@ use remote::{HttpRemote, Remote as _};
 use scan::{rel_path, write_json};
 use tags::{TagDef, TagOp};
 use status::{
-    emit_statuses, snapshot, AgentAdded, AgentLogin, CloudStatus, DeviceCode, HeldWorkspace, Invited, PageLinkCopy,
-    People, LinkTarget, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusTable, WorkspaceDocument,
-    EV_REMOVED,
+    emit_statuses, snapshot, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
+    LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
+    StatusTable, WorkspaceDocument, EV_REMOVED,
 };
 
 /// The worker version this app was built against, parsed out of
@@ -167,6 +169,9 @@ pub(crate) struct ManagerInner {
     /// The windows that have focus now, and the folder each shows (if any):
     /// what makes a workspace's engine poll at its quickest.
     focus: HashMap<String, Option<String>>,
+    /// This device shows no banners (cloud.json's `quiet`), as every engine
+    /// reads it.
+    quiet: Arc<AtomicBool>,
     /// Every workspace taken off this Mac since the app started
     /// (`access_removed`). An event says so as it happens, but an engine can
     /// hear it on first contact — before any window is listening — so a
@@ -204,6 +209,7 @@ pub fn init(core: &Arc<Core>) {
         activity: HashMap::new(),
         activity_seq: 0,
         focus: HashMap::new(),
+        quiet: Arc::new(AtomicBool::new(file.quiet)),
         removed: Vec::new(),
         layout_moved: Vec::new(),
     };
@@ -302,6 +308,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
                 Box::new(move |changed| spaces_changed(&core, &ws_id, changed))
             }),
             sections: core.sections.clone(),
+            quiet: inner.quiet.clone(),
         },
         Arc::new(
             HttpRemote::new(&ws.endpoint, &ws.token, &inner.device.id, &core.client)
@@ -1585,6 +1592,53 @@ pub async fn cloud_recent(core: &Arc<Core>, root: String, limit: Option<usize>) 
 pub async fn cloud_documents(core: &Arc<Core>, root: String) -> Result<Option<Vec<WorkspaceDocument>>, String> {
     let Ok(tx) = engine_of(core, &root) else { return Ok(None) };
     ask(tx, |reply| EngineCmd::Documents { reply }).await.map(Some)
+}
+
+/// The people and agents of the workspace at `root`, as its engine holds
+/// them: whom a mention can mean. `fresh`: ask the domain again first when
+/// that is old (`Engine::directory`).
+pub async fn cloud_directory(core: &Arc<Core>, root: String, fresh: bool) -> Result<Vec<DirectoryPerson>, String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::Directory { fresh, reply }).await
+}
+
+/* ---------- Notifications ---------- */
+
+/// What this person was told in the workspace at `root`, newest first, a
+/// page at a time: the newest, or — with `before`, a page's `next` — the one
+/// after it. Something shared with them, a document they were mentioned in:
+/// each named as this device has it, and only what they can open now.
+pub async fn cloud_notifications(core: &Arc<Core>, root: String, before: Option<String>) -> Result<Notifications, String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::Notifications { before, reply }).await
+}
+
+/// Mark notifications read, by their ids — or, with no `ids`, every one this
+/// person is shown. Read is the person's: it holds on every device of
+/// theirs. Answers how many are unread after, which the status says too.
+pub async fn cloud_notifications_read(core: &Arc<Core>, root: String, ids: Option<Vec<String>>) -> Result<u32, String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::NotificationsRead { ids, reply }).await
+}
+
+/// Whether this device shows banners for what its person is told: a toast
+/// while the workspace's window is in front, the device's own banner
+/// otherwise (`cloud-notified`). They show until it is turned off.
+pub fn cloud_banners(core: &Arc<Core>) -> Result<bool, String> {
+    with_inner(core, |inner| Ok(!inner.quiet.load(Ordering::Relaxed)))
+}
+
+/// Show banners on this device, or stop: every workspace's, kept across
+/// launches. While they are off nothing is kept to show later: what came
+/// meanwhile is in the list.
+pub fn cloud_set_banners(core: &Arc<Core>, on: bool) -> Result<(), String> {
+    with_inner(core, |inner| {
+        let mut file = read_cloud_file(&inner.data_dir, core.secrets());
+        file.quiet = !on;
+        write_cloud_file(&inner.data_dir, &file, core.secrets())?;
+        inner.quiet.store(!on, Ordering::Relaxed);
+        Ok(())
+    })
 }
 
 /* ---------- Sharing ---------- */

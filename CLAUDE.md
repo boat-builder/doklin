@@ -50,17 +50,18 @@ Read a doc only when the change is in its area.
 
 | Area | Doc |
 |---|---|
-| App shell, `src/backend.ts`, `src/web/`, saving, tabs, windows, editor, frontmatter | `docs/architecture.md` |
+| App shell, `src/backend.ts`, `src/web/`, saving, tabs, windows, editor, frontmatter, mentions, the Notifications list | `docs/architecture.md` |
 | `engine/` (not `versions/`), `src-tauri/src/engine.rs`, `src/cloud.ts`, sync | `docs/cloud.md` |
 | Publishing, public pages | `docs/cloud-publishing.md` |
-| People, spaces, leases, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
+| People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, manifest format | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
 | `pdf_export.rs` | `docs/pdf-export.md` |
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
-| Building links phase 2 (not built): backlinks, rewriting links on a move, dates and people in `@` | `docs/links-phase2-plan.md` |
+| Building what is left of notifications (not built): Request access, the email digest, push to a closed app | `docs/notifications-plan.md` |
+| Building links phase 2 (not built): backlinks, rewriting links on a move, `[[` | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a

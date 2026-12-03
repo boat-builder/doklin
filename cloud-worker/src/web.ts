@@ -26,12 +26,15 @@
 //                                      401 when the code is unknown or expired. Answered only
 //                                      to the app's own script (auth.ts, `ownScript`)
 //
-//   PUT    /api/web/doc?space=&path=   {md?: {text, ifRev}, meta?: {text, ifRev}} → {md?, meta?,
-//                                      etag, over}: a note and its comments in ONE write. `ifRev`
-//                                      is the revision that was read, or null for a file that
-//                                      must not exist yet. 409 {part, rev} when either moved on —
-//                                      and then nothing was written. `md` and `meta` are each
-//                                      {fid, …the file's entry in the manifest}
+//   PUT    /api/web/doc?space=&path=   {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?} →
+//                                      {md?, meta?, etag, over}: a note and its comments in ONE
+//                                      write. `ifRev` is the revision that was read, or null for
+//                                      a file that must not exist yet. 409 {part, rev} when
+//                                      either moved on — and then nothing was written. `md` and
+//                                      `meta` are each {fid, …the file's entry in the manifest}.
+//                                      `mentions`: the member ids of the people the save newly
+//                                      mentions, who are told once it has landed
+//                                      (notifications.ts, `tellMentioned`)
 //   DELETE /api/web/doc?space=&path=[&v=md|html]   the document, or one version of two
 //   DELETE /api/web/folder?space=&path=            everything under a folder
 //   POST   /api/web/move               {from: {space, path}, to: {space, path}, kind: "document" |
@@ -149,10 +152,11 @@ export async function signIn(request: Request, env: Env): Promise<Response> {
 
 /** Outside /api/web: the reads a client with no copy of the workspace is
  *  built from, the beat that says where it is, its person's own My files
- *  and what is shared from it or with them, an owner's view of every
- *  public page, its own sign-out — and people, devices and agents, which
- *  each route gates by role as it does for a Mac (roles.ts). By method and
- *  by the path after `/api/`. */
+ *  and what is shared from it or with them, what its person is told
+ *  (notifications.ts; not `mentions`, which a browser's save says), an
+ *  owner's view of every public page, its own sign-out — and people,
+ *  devices and agents, which each route gates by role as it does for a Mac
+ *  (roles.ts). By method and by the path after `/api/`. */
 const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["GET", /^meta$/],
   ["GET", /^poll$/],
@@ -168,6 +172,8 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["POST", /^spaces\/[^/]+\/restore$/],
   ["PUT", /^spaces\/[^/]+\/members\/[^/]+$/],
   ["DELETE", /^spaces\/[^/]+\/members\/[^/]+$/],
+  ["GET", /^notifications$/],
+  ["POST", /^notifications\/read$/],
   ["GET", /^pages$/],
   ["DELETE", /^pages\/[^/]+$/],
   ["DELETE", /^auth\/session$/],

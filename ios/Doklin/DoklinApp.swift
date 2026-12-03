@@ -5,13 +5,17 @@ import UIKit
 @main
 struct DoklinApp: App {
     @State private var device = Workspaces()
+    @State private var icon = IconBadge()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(device)
+                .environment(icon)
                 .tint(Theme.accent)
+                // The icon's badge: every workspace's unread notifications.
+                .task(id: device.unread) { await icon.show(device.unread) }
                 .task {
                     device.start(.onThisPhone)
                     // The note editor is ready before the first Edit, made

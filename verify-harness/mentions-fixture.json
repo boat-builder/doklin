@@ -1,0 +1,203 @@
+{
+  "about": "Cases the count of a document's mentions must answer alike wherever it is made: in a browser and the worker (src/docPeople.ts) and in the engine of a Mac and an iPhone (engine/src/cloud/mentions.rs). prose: a note's markdown with its code taken out. counts: how many times a document mentions each person, from its markdown (null for a document with none), its comments' bodies and its person records. news: whom a change newly mentions, in the order of their ids. Read by verify-harness/mentions.test.mjs and by the engine's own tests.",
+  "prose": [
+    {
+      "about": "text with no code is itself",
+      "md": "# Plan\n\nAsk @Maya Chen about *this*.\n",
+      "prose": "# Plan\n\nAsk @Maya Chen about *this*.\n"
+    },
+    {
+      "about": "every line of a fenced block is an empty line",
+      "md": "before\n```js\n@Maya Chen\n```\nafter",
+      "prose": "before\n\n\n\nafter"
+    },
+    {
+      "about": "a tilde fence closes on as many tildes or more, never on fewer",
+      "md": "~~~~\n~~~\n@Maya Chen\n~~~~~\nafter @Bo Li",
+      "prose": "\n\n\n\nafter @Bo Li"
+    },
+    {
+      "about": "a fence that never closes runs to the end",
+      "md": "a\n```\n@Maya Chen\nb",
+      "prose": "a\n\n\n"
+    },
+    {
+      "about": "three spaces before a fence, not four",
+      "md": "   ```\nin\n   ```\n    ```\nout @Bo Li",
+      "prose": "\n\n\n    ```\nout @Bo Li"
+    },
+    {
+      "about": "a closing fence has nothing after it but spaces",
+      "md": "```\na\n``` not the end\nb\n```  \nc",
+      "prose": "\n\n\n\n\nc"
+    },
+    {
+      "about": "backticks with a backtick after them on the line are a code span, not a fence",
+      "md": "```not a fence``` @Maya Chen",
+      "prose": "  @Maya Chen"
+    },
+    {
+      "about": "a code span is one space",
+      "md": "run `@Maya Chen` and ``a ` b`` then @Bo Li",
+      "prose": "run   and   then @Bo Li"
+    },
+    {
+      "about": "a backtick with none to close it is a backtick",
+      "md": "it's 5` long, @Maya Chen",
+      "prose": "it's 5` long, @Maya Chen"
+    },
+    {
+      "about": "a code span runs over a line's end, never over an empty line",
+      "md": "a `b\n@Maya Chen` c\n\nd `e\n\n@Bo Li` f",
+      "prose": "a   c\n\nd `e\n\n@Bo Li` f"
+    },
+    {
+      "about": "a backslash takes the backtick after it",
+      "md": "\\`@Maya Chen\\` and \\\\`@Bo Li`",
+      "prose": "\\`@Maya Chen\\` and \\\\ "
+    },
+    {
+      "about": "a run of another length does not close a span",
+      "md": "`a `` b` @Maya Chen",
+      "prose": "  @Maya Chen"
+    },
+    {
+      "about": "lines that end with a carriage return",
+      "md": "a\r\n```\r\n@Maya Chen\r\n```\r\nb `c`\r\n",
+      "prose": "a\r\n\n\n\nb  \r\n"
+    }
+  ],
+  "counts": [
+    {
+      "about": "the markdown and every comment",
+      "md": "@Maya Chen wrote this. Thanks, @maya chen!\n\n- [ ] @Bo Li to check\n",
+      "bodies": ["@Maya Chen can you look?", "done, @Bo Li"],
+      "records": [
+        { "id": "maya chen", "member": "m-1" },
+        { "id": "bo li", "member": "m-2" }
+      ],
+      "counts": { "m-1": 3, "m-2": 2 }
+    },
+    {
+      "about": "only a name the records hold",
+      "md": "@Maya Chen and @Bo Li",
+      "bodies": [],
+      "records": [{ "id": "bo li", "member": "m-2" }],
+      "counts": { "m-2": 1 }
+    },
+    {
+      "about": "no records, nobody",
+      "md": "@Maya Chen",
+      "bodies": ["@Maya Chen"],
+      "records": [],
+      "counts": {}
+    },
+    {
+      "about": "never in the markdown's code; a comment has no code",
+      "md": "`@Maya Chen`\n\n```\n@Maya Chen\n```\n\n@Maya Chen\n",
+      "bodies": ["`@Maya Chen`"],
+      "records": [{ "id": "maya chen", "member": "m-1" }],
+      "counts": { "m-1": 2 }
+    },
+    {
+      "about": "a document with no markdown: its comments alone",
+      "md": null,
+      "bodies": ["@Maya Chen, @Maya Chen"],
+      "records": [{ "id": "maya chen", "member": "m-1" }],
+      "counts": { "m-1": 2 }
+    },
+    {
+      "about": "two names for one person are one person",
+      "md": "@Maya Lopez here",
+      "bodies": ["as @Maya Chen said"],
+      "records": [
+        { "id": "maya chen", "member": "m-1" },
+        { "id": "maya lopez", "member": "m-1" }
+      ],
+      "counts": { "m-1": 2 }
+    },
+    {
+      "about": "the longer of two names that fit",
+      "md": "@Sam Lee and @Sam, and @Sam Leeds",
+      "bodies": [],
+      "records": [
+        { "id": "sam", "member": "m-3" },
+        { "id": "sam lee", "member": "m-4" }
+      ],
+      "counts": { "m-3": 2, "m-4": 1 }
+    },
+    {
+      "about": "a name as markdown escapes it, and an address that is no mention",
+      "md": "@a\\_b said so; mail maya@a_b.io; **@A\\_B**",
+      "bodies": [],
+      "records": [{ "id": "a_b", "member": "m-6" }],
+      "counts": { "m-6": 2 }
+    },
+    {
+      "about": "of two records under one name, the first",
+      "md": "@Bo Li",
+      "bodies": [],
+      "records": [
+        { "id": "bo li", "member": "m-2" },
+        { "id": "bo li", "member": "m-9" }
+      ],
+      "counts": { "m-2": 1 }
+    }
+  ],
+  "news": [
+    {
+      "about": "a first mention",
+      "before": { "md": "Plan\n", "bodies": [], "records": [] },
+      "after": { "md": "Plan for @Maya Chen\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "new": ["m-1"]
+    },
+    {
+      "about": "a mention moved, and typing around it, tell nobody",
+      "before": { "md": "@Maya Chen first\n\nlast\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "after": { "md": "first, more\n\nlast @Maya Chen!\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "new": []
+    },
+    {
+      "about": "one more of somebody already mentioned tells them",
+      "before": { "md": "@Maya Chen\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "after": { "md": "@Maya Chen\n", "bodies": ["@Maya Chen ?"], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "new": ["m-1"]
+    },
+    {
+      "about": "a mention removed tells nobody",
+      "before": { "md": "@Maya Chen @Bo Li\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }, { "id": "bo li", "member": "m-2" }] },
+      "after": { "md": "@Bo Li\n", "bodies": [], "records": [{ "id": "bo li", "member": "m-2" }] },
+      "new": []
+    },
+    {
+      "about": "a rename rewrites the words and the record, and tells nobody",
+      "before": { "md": "@Maya Chen\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "after": { "md": "@Maya Lopez\n", "bodies": [], "records": [{ "id": "maya lopez", "member": "m-1" }] },
+      "new": []
+    },
+    {
+      "about": "one person in another's place",
+      "before": { "md": "@Maya Chen\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "after": { "md": "@Bo Li\n", "bodies": [], "records": [{ "id": "bo li", "member": "m-2" }] },
+      "new": ["m-2"]
+    },
+    {
+      "about": "a new document tells everyone it mentions, in the order of their ids",
+      "before": { "md": null, "bodies": [], "records": [] },
+      "after": { "md": "@Sam Lee and @Bo Li\n", "bodies": ["@Maya Chen"], "records": [{ "id": "sam lee", "member": "m-4" }, { "id": "bo li", "member": "m-2" }, { "id": "maya chen", "member": "m-1" }] },
+      "new": ["m-1", "m-2", "m-4"]
+    },
+    {
+      "about": "words that were there, once a record says whom they mean",
+      "before": { "md": "@Sam Lee\n", "bodies": [], "records": [] },
+      "after": { "md": "@Sam Lee\n", "bodies": [], "records": [{ "id": "sam lee", "member": "m-4" }] },
+      "new": ["m-4"]
+    },
+    {
+      "about": "a mention taken out of code is new",
+      "before": { "md": "`@Maya Chen`\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "after": { "md": "@Maya Chen\n", "bodies": [], "records": [{ "id": "maya chen", "member": "m-1" }] },
+      "new": ["m-1"]
+    }
+  ]
+}

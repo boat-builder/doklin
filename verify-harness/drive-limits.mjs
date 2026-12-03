@@ -88,6 +88,7 @@ const status = (over = {}, usage = {}) => ({
   public: [],
   presence: [],
   leases: [],
+  notifications: { unread: 0, latest: 0 },
   spaces: [],
   ...over,
 });

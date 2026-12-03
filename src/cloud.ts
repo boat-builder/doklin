@@ -6,6 +6,7 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, WORKER_VERSION } from "virtual:cloud-worker-version";
+import type { Person } from "./docPeople";
 import { HTML_EXT_RE, META_SUFFIX } from "./metaFile";
 import type { TagDef } from "./tags";
 
@@ -190,6 +191,68 @@ export type CloudStatus = {
    *  shared workspace's list with the changes made here and not yet sent
    *  (`tags` in status.rs; a browser's own, src/web/workspace.ts). */
   tags: TagDef[];
+  /** What is unread of this person's notifications, as the domain last
+   *  said. The list itself is `Cloud.notifications`. */
+  notifications: CloudUnread;
+};
+
+/** How many notifications are unread (100 at most: a bell shows "99+" from
+ *  there), and when the newest of those was written, 0 when none is: it
+ *  moves when there is something new to read. Mirrors `Unread`
+ *  (engine/src/cloud/manifest.rs ⇄ Payloads.swift): change all three. */
+export type CloudUnread = { unread: number; latest: number };
+
+/** A count of unread notifications as a badge says it: two digits at most. */
+export const unreadLabel = (unread: number): string => (unread > 99 ? "99+" : String(unread));
+
+/** One notification: something was shared with this person, or they were
+ *  mentioned in a document. The domain's row holds ids alone; what it is
+ *  about is named here as this device has it now. Mirrors `Notification`
+ *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
+export type CloudNotification = {
+  id: string;
+  kind: "shared" | "mention";
+  /** Who did it: a member id, or an agent's. */
+  actor: string;
+  /** The same, as a name. */
+  by: string;
+  /** The whole of it as one sentence, "Maya shared “Q3 plan” with you":
+   *  what a row, a toast and a banner all say. */
+  text: string;
+  /** What it is about, by name: what was shared, or the document the
+   *  mention is in. Null while this device cannot say: a document that is
+   *  not here yet, a share not heard of. */
+  name: string | null;
+  /** Where that is on this device, workspace-relative: a shared folder, or
+   *  a document's file. Null while it is not here. */
+  path: string | null;
+  /** `path` is a folder. */
+  dir: boolean;
+  /** The section the row names, in words — `Library`, `My files`, or what a
+   *  share is called: what a mention says of where it is while `name` is
+   *  null. For something shared, the share itself. Null for a section not
+   *  heard of yet. */
+  section: string | null;
+  at: number;
+  read: boolean;
+};
+
+/** How what is new is said, in a toast or a banner: each notification on
+ *  its own up to this many at once, and past it one line for them all
+ *  (`EACH_MOST`, src-tauri/src/banners.rs: change both). */
+export const NOTIFIED_EACH = 3;
+
+/** That one line (`many`, src-tauri/src/banners.rs: change both). */
+export const newNotifications = (count: number): string => `${count} new notifications`;
+
+/** `Cloud.notifications`: one page, newest first. Mirrors `Notifications`
+ *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
+export type CloudNotifications = {
+  items: CloudNotification[];
+  /** How many are unread, 100 at most. */
+  unread: number;
+  /** There are older ones: what the page after is asked for with. */
+  next: string | null;
 };
 
 /** One section of a workspace beside Library: this person's My files, or
@@ -269,11 +332,22 @@ export type CloudPageLink = { url: string; who: string };
  *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
 export type CloudRecentFiles = {
   files: CloudRecentFile[];
-  /** People, then agents, each agent with whose it is (`person`). */
-  people: { id: string; name: string; person: string | null }[];
+  /** People, then agents, each agent with whose it is. */
+  people: DirectoryPerson[];
   /** Who this device works as, by member id; null until the domain has said. */
   me: string | null;
 };
+
+/** One row of the workspace's directory: a person, or an agent with whose
+ *  it is (`person`). `gone`: a person who was removed, still the name on
+ *  what they wrote and offered nowhere. Mirrors `DirectoryPerson`
+ *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
+export type DirectoryPerson = { id: string; name: string; person: string | null; gone: boolean };
+
+/** The people of a directory, for mentions (src/docPeople.ts): no agent is
+ *  one. */
+export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
+  directory.filter((row) => row.person === null).map(({ id, name, gone }) => ({ id, name, gone }));
 
 export type CloudRecentFile = {
   /** Workspace-relative. */
@@ -429,6 +503,14 @@ export type CloudSpaceLeftEvent = { root: string; name: string; path: string };
  *  workspace-relative; `dir` for a folder, else one file. */
 export type CloudSpaceMovedEvent = { root: string; moves: { from: string; to: string; dir: boolean }[] };
 export type CloudProgressEvent = { root: string; kind: "upload" | "download"; done: number; total: number };
+/** What this person was told since this device last showed them anything,
+ *  newest first. Each notification is in one of these at most; none is for
+ *  what was there before the device first heard, was read somewhere else
+ *  first, or was first seen in the list, and a device that shows no banners
+ *  (`Cloud.setBanners`) hears none. `front`: a window of the workspace has
+ *  focus, and the app says it itself (a toast); otherwise the device's own
+ *  banner has said it, where it shows one. */
+export type CloudNotifiedEvent = { root: string; items: CloudNotification[]; front: boolean };
 /** An owner took this Mac's access to a workspace away, and its copy here is
  *  gone: the folder, and what Doklin kept for it. `deleted` is false when the
  *  folder could not be removed — the notice says so rather than pretending.
@@ -554,7 +636,7 @@ export function sectionIdOf(cloud: Pick<CloudStatus, "spaces"> | null, rel: stri
 /** Everyone who can open what is in `place`, by member id; null for
  *  Library, which is everyone (`Sections.people` on the iPhone — change
  *  both). */
-export function audienceOf(cloud: CloudStatus, place: Place): string[] | null {
+export function audienceOf(cloud: Pick<CloudStatus, "meId">, place: Place): string[] | null {
   if (place.kind === "library") return null;
   if (place.kind === "nowhere") return [];
   if (place.kind === "mine") return cloud.meId ? [cloud.meId] : [];

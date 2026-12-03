@@ -160,7 +160,7 @@ class UITestCase: XCTestCase {
         return true
     }
 
-    /// A tab, by its name: Browse, Recent, Search. A document hides the tab
+    /// A tab, by its name: Browse, Recent, Notifications, Search. A document hides the tab
     /// bar, so it is backed out of first. A list scrolled down shrinks the
     /// bar to the tab in front, which a tap opens out again, as scrolling
     /// back up does.

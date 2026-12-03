@@ -259,7 +259,7 @@ final class RoleTests: XCTestCase {
          "lastSyncMs":1,"error":null,"pendingDeletes":0,"pendingAdds":0,
          "usage":{"mode":"normal","cause":null,"today":0,"fleetToday":null,"cap":null,"plan":null,"resumesAt":null,"waiting":0,"liftable":false,"lifted":false},
          "me":"Ada","meId":"m-1","can":[],"workerVersion":35,
-         "public":[],"tags":[],"presence":[],"leases":[],"spaces":[]}
+         "public":[],"tags":[],"presence":[],"leases":[],"notifications":{"unread":0,"latest":0},"spaces":[]}
         """
         let status = try JSONDecoder().decode(CloudStatus.self, from: Data(json.utf8))
         XCTAssertTrue(status.may("people.invite"))

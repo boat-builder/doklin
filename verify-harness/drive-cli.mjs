@@ -1487,6 +1487,35 @@ await check("links: a link written through the CLI keeps its document when that 
   };
 });
 
+await check("mentions: an @ and a person's name written through the CLI mentions them, in the text or in a comment — the answer says who is newly mentioned and which @names are no mention, to a program and to a person; they are told once, and help says how", async () => {
+  const maya = await joins("maya@example.com", "Maya Chen", "d-maya");
+  const told = async () => (await (await maya.mac("/api/notifications")).json()).notifications;
+  const wrote = await doklin(editorBox, ["write", "Library/Mentions/plan"], { input: "# Plan\n\nAsk @maya chen, not @Editor bot.\n\nWe sail from the harbour.\n" });
+  const first = await told();
+  const around = await doklin(editorBox, ["edit", "Library/Mentions/plan", "--find", "Ask @maya chen", "--replace", "Do tell @Maya Chen"]);
+  const dry = await doklin(editorBox, ["write", "Library/Mentions/other", "--dry-run"], { input: "@Maya Chen\n" });
+  const second = await told();
+  const said = await doklin(editorBox, ["comment", "Library/Mentions/plan", "--on", "the harbour", "-m", "@Maya Chen which one?"]);
+  const reply = (await doklin(editorBox, ["reply", "Library/Mentions/plan", said.json.thread, "-m", "@Maya Chen, or ask @Editor bot"], { tty: true })).out;
+  const edited = (await doklin(editorBox, ["edit", "Library/Mentions/plan", "--find", "We sail", "--replace", "@Maya Chen, we sail"], { tty: true })).out;
+  const page = await doklin(editorBox, ["write", "Library/Mentions/page", "--html"], { input: "<h1>Sightings</h1><p>@Maya Chen saw none.</p>" });
+  const after = await told();
+  const help = (await doklin(editorBox, ["help", "documents"])).out;
+  return {
+    "the write answers who it mentions, who newly, and what is no mention": wrote.code === 0 && same(wrote.json.mentions, ["Maya Chen"]) && same(wrote.json.newMentions, ["Maya Chen"]) && same(wrote.json.notMentions, [{ name: "Editor bot", why: "Editor bot is an agent, and only a person is mentioned." }]),
+    "she is told, by the agent, of a document in Library": first.length === 1 && first[0].kind === "mention" && first[0].actor === editor.id && first[0].space === "" && first[0].read === false,
+    "typing around a mention tells nobody again": around.code === 0 && around.json.newMentions === undefined && same(around.json.mentions, ["Maya Chen"]),
+    "a dry run says who would be told, and tells nobody": dry.code === 0 && dry.json.written === false && same(dry.json.newMentions, ["Maya Chen"]) && second.length === 1 && second[0].at === first[0].at,
+    "a comment mentions as the text does": said.code === 0 && same(said.json.newMentions, ["Maya Chen"]),
+    "a person reads who is told, and what is no mention, as sentences":
+      /Answered thread #\S+ in Library\/Mentions\/plan — it has 2 comments now\.\nMentions Maya Chen, who is told if they can open it\.\n@Editor bot is not a mention: Editor bot is an agent, and only a person is mentioned\./.test(reply) &&
+      /Changed 1 place in .*\nMentions Maya Chen, who is told if they can open it\./.test(edited),
+    "an html page's own text mentions nobody": page.code === 0 && page.json.mentions === undefined,
+    "told again of one document while it is unread, it is one row, newer": after.length === 1 && after[0].id === first[0].id && after[0].at > first[0].at,
+    "help documents says how": /To mention somebody, write @ and their name as people here see it: @Maya Chen/.test(help),
+  };
+});
+
 /* ====================================================================== */
 /* 9 — tags                                                               */
 /* ====================================================================== */

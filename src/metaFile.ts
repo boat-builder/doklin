@@ -29,6 +29,13 @@
 //       id it means. The link itself stays an ordinary markdown link in the
 //       prose; the record only lets it find its file again after a rename
 //       or a move. One record per destination.
+//   {"t":"person", id, member}             — whom a mention means: `id` is
+//       the name the document says after an `@`, folded (`foldName`,
+//       src/docPeople.ts), `member` that person's member id. The mention
+//       itself stays `@Maya Chen` in the prose, or in a comment's body; the
+//       record only finds the person again after a rename, or when a second
+//       person takes the name. One record per name, for the markdown and
+//       every comment alike.
 //   {"t":"tcols", id, cols}                — one table's column widths in
 //       px (0 = auto). Unlike a thread this record has NO anchor in the
 //       prose: its id is derived from the table's own shape (see
@@ -68,6 +75,10 @@ export type TableCols = { id: string; cols: number[] };
 // `file` the id of the file it means.
 export type LinkRecord = { id: string; file: string };
 
+// Whom a mention means: `id` is the name it says, folded (`foldName`,
+// src/docPeople.ts), `member` the person's member id.
+export type PersonRecord = { id: string; member: string };
+
 // A record this app version doesn't understand, carried through rewrites.
 // `sortId` is whatever `id` the line declared ("" when it had none).
 export type ForeignRecord = { t: string; sortId: string; raw: string };
@@ -77,6 +88,7 @@ export type EntityMeta = {
   hthreads: HtmlThread[];
   tcols: TableCols[];
   links: LinkRecord[];
+  people: PersonRecord[];
   foreign: ForeignRecord[];
 };
 
@@ -85,6 +97,7 @@ export const emptyMeta = (): EntityMeta => ({
   hthreads: [],
   tcols: [],
   links: [],
+  people: [],
   foreign: [],
 });
 
@@ -166,6 +179,10 @@ export function parseEntityMeta(raw: string): EntityMeta {
       if (id === "" || typeof r.file !== "string" || r.file === "") continue;
       seen.add(key);
       meta.links.push({ id, file: r.file });
+    } else if (r.t === "person") {
+      if (id === "" || typeof r.member !== "string" || r.member === "") continue;
+      seen.add(key);
+      meta.people.push({ id, member: r.member });
     } else {
       seen.add(key);
       meta.foreign.push({ t: r.t, sortId: id, raw: trimmed });
@@ -216,6 +233,12 @@ export function serializeEntityMeta(meta: EntityMeta): string {
       line: JSON.stringify({ t: "link", id: l.id, file: l.file }),
     });
   }
+  for (const p of meta.people) {
+    rows.push({
+      key: `person ${p.id}`,
+      line: JSON.stringify({ t: "person", id: p.id, member: p.member }),
+    });
+  }
   for (const f of meta.foreign) {
     rows.push({ key: `${f.t} ${f.sortId} ${f.raw}`, line: f.raw });
   }
@@ -246,6 +269,7 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
     hthreads: missing(a.hthreads, b.hthreads),
     tcols: missing(a.tcols, b.tcols),
     links: missing(a.links, b.links),
+    people: missing(a.people, b.people),
     foreign: b.foreign.filter((f) => !haveForeign.has(foreignKey(f))),
   };
   if (metaIsEmpty(extra)) return next;
@@ -254,6 +278,7 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
     hthreads: [...a.hthreads, ...extra.hthreads],
     tcols: [...a.tcols, ...extra.tcols],
     links: [...a.links, ...extra.links],
+    people: [...a.people, ...extra.people],
     foreign: [...a.foreign, ...extra.foreign],
   });
 }
@@ -264,6 +289,7 @@ export const metaIsEmpty = (meta: EntityMeta): boolean =>
   meta.hthreads.length === 0 &&
   meta.tcols.length === 0 &&
   meta.links.length === 0 &&
+  meta.people.length === 0 &&
   meta.foreign.length === 0;
 
 /* ---------- entry / thread union (fold-ins) ---------- */

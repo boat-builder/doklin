@@ -23,8 +23,10 @@ public final class DocumentModel {
     /// The markdown, read into blocks, each link to a document resolved
     /// (`DocLinks.resolving`).
     public private(set) var document: MarkdownDocument?
-    /// The files the note's links mean, from its sidecar.
+    /// The files the note's links mean, from its sidecar, and the people
+    /// its mentions mean.
     private var links: [LinkRecord] = []
+    private var people: [PersonRecord] = []
     /// The html: a page's own, or a note's rendition beside it.
     public private(set) var html: String?
     /// Any other file, as bytes.
@@ -122,7 +124,7 @@ public final class DocumentModel {
             case .markdown:
                 let source = try workspace.files.text(path)
                 text = source
-                links = (try? workspace.files.text(DocLinks.metaFile(of: path))).map { MetaFile.parse($0).links } ?? []
+                readRecords()
                 document = reading(source)
                 html = try htmlPath.map { try workspace.files.text($0) }
             case .html:
@@ -138,13 +140,23 @@ public final class DocumentModel {
         }
     }
 
-    /// The note as the reader shows it: its links to documents lead where
-    /// their files are now, as the workspace last listed them.
-    private func reading(_ source: String) -> MarkdownDocument {
-        DocLinks.resolving(MarkdownDocument.parse(source), in: path, records: links, documents: workspace.documents)
+    /// What the note's sidecar files for its links and its mentions.
+    private func readRecords() {
+        let meta = (try? workspace.files.text(DocLinks.metaFile(of: path))).map(MetaFile.parse)
+        links = meta?.links ?? []
+        people = meta?.people ?? []
     }
 
-    /// The workspace's documents changed: read the links again.
+    /// The note as the reader shows it: its links to documents lead where
+    /// their files are now, as the workspace last listed them, and each
+    /// mention is a pill with its person's name now.
+    private func reading(_ source: String) -> MarkdownDocument {
+        let linked = DocLinks.resolving(MarkdownDocument.parse(source), in: path, records: links, documents: workspace.documents)
+        return Mentions.resolving(linked, records: people, people: workspace.mentionable)
+    }
+
+    /// The workspace's documents or its people changed: read the links and
+    /// the mentions again.
     public func relink() {
         guard isNote, let text else { return }
         let next = reading(text)
@@ -201,13 +213,14 @@ public final class DocumentModel {
     /// now, sync wrote it from another device: `ChangedElsewhere`, and
     /// nothing is written over it.
     ///
-    /// `links`, from the editor, are the records its sidecar is to hold
-    /// (nil: the links are not this save's). The sidecar is written first,
+    /// `links` and `people`, from the editor, are the records its sidecar
+    /// is to hold for the text's links and its mentions (nil: the records
+    /// are not this save's). The sidecar is written first,
     /// with the records of the text there now as well, then the text, then
     /// the sidecar with only the new records: whatever stops a save halfway
     /// leaves every link of the text on disk its record. If the sidecar
     /// can't be written, neither is the text.
-    public func save(_ source: String, links: [LinkRecord]? = nil, over expected: String) async throws {
+    public func save(_ source: String, links: [LinkRecord]? = nil, people: [PersonRecord] = [], over expected: String) async throws {
         guard isNote else { throw DoklinError("Only a note's markdown can be edited here.") }
         guard exists else {
             throw DoklinError("\(title) was not saved: it is no longer on this iPhone — moved or removed on another device, or its folder left.")
@@ -218,14 +231,17 @@ public final class DocumentModel {
         var plan: (whileWriting: String?, then: String?)?
         if let links {
             // A sidecar that is there but can't be read is never written over.
-            plan = MetaFile.withLinks(workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links)
+            plan = MetaFile.withRecords(
+                workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links: links, people: people,
+                directory: workspace.mentionable
+            )
         }
         var wrote: [String] = []
         if let during = plan?.whileWriting { wrote += try workspace.files.write(sidecar, Data(during.utf8)) }
         if now != source { wrote += try workspace.files.write(path, Data(source.utf8)) }
         if let after = plan?.then { wrote += try workspace.files.write(sidecar, Data(after.utf8)) }
         text = source
-        if let links { self.links = links }
+        if links != nil { readRecords() }
         document = reading(source)
         if !wrote.isEmpty { await workspace.wrote(Array(Set(wrote))) }
     }

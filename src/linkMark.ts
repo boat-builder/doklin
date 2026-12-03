@@ -6,7 +6,7 @@
 // one that can't be opened here is greyed out.
 //
 // - **Reading a note.** The editor is handed the note as its file has it
-//   and the link records of its sidecar (`setLinkRecords`). Each link with a
+//   and the records of its sidecar (`setNoteRecords`). Each link with a
 //   record gets its file's id, and is shown where its file is now: its
 //   destination from this note, a named link's words the file's name now
 //   (`shownLink`, src/docLinks.ts). That happens before the editor reports
@@ -24,6 +24,11 @@
 //   records beside it in a type of the app's own: pasted into another note
 //   of the workspace, each link keeps its file and leads there from the
 //   note it lands in. Anywhere else gets the plain markdown.
+//
+// The people a note mentions go the same way: a pill in the editor
+// (src/personNode.ts), read in by the person records of the sidecar, written
+// back as `@` and a name, with their records in the same line. What a pill
+// is and what a save writes for one are that module's; the wiring is here.
 //
 // Like every serializer handler here, the one that writes links keeps no
 // state between runs (src/criticMark.ts says why).
@@ -50,7 +55,9 @@ import {
   type WorkspaceDocument,
   type ShareNamed,
 } from "./docLinks";
-import type { LinkRecord } from "./metaFile";
+import type { Person } from "./docPeople";
+import type { LinkRecord, PersonRecord } from "./metaFile";
+import { MD_PERSON, goneDecorations, personMarkdown, personSchema, readPeople, renamePeople, writePeople } from "./personNode";
 
 /** What a link to a document carries in the editor. `href` and `words` are
  *  what the editor showed it as; a link whose address is changed by hand no
@@ -67,9 +74,10 @@ export type LinkFile = {
   said: string | null;
 };
 
-/** Where the editor's note is, and the workspace's documents, for its
- *  links. `note` null: a note with no place in a workspace (untitled), whose
- *  links are left as written. `docs` null: not listed yet. */
+/** Where the editor's note is, and the workspace's documents and people,
+ *  for its links and its mentions. `note` null: a note with no place in a
+ *  workspace (untitled), whose links are left as written. `docs` null: not
+ *  listed yet. */
 export type LinkContext = {
   note: { path: string; section: string | null } | null;
   docs: DocumentIndex | null;
@@ -83,26 +91,50 @@ export type LinkContext = {
   /** Where the `@` list shows: under the caret, or above an on-screen
    *  keyboard (the iPhone). */
   placement: "caret" | "keyboard";
-  /** Tell the author something about a pick (`pickNotice`). */
-  notify: (message: string) => void;
+  /** The workspace's people, whom a mention can mean (src/docPeople.ts):
+   *  never an agent. Null where nobody can be mentioned: a folder that
+   *  doesn't sync, or a directory not heard yet. */
+  people: Person[] | null;
+  /** Who can open the note, by member id; null when everyone in the
+   *  workspace can (Library). The `@` list offers them first. */
+  readers: ReadonlySet<string> | null;
+  /** The `@` list opened: the people may have changed since they were last
+   *  asked for (somebody invited a minute ago). */
+  asked?: () => void;
+  /** Tell the author something about a pick (`pickNotice`). `share`: it is
+   *  about this person, who cannot open the note, and sharing it with them
+   *  is the way out. */
+  notify: (message: string, share?: Person) => void;
 };
 
-export const NO_LINKS: LinkContext = { note: null, docs: null, recent: [], workspace: "", placement: "caret", notify: () => {} };
+export const NO_LINKS: LinkContext = {
+  note: null,
+  docs: null,
+  recent: [],
+  workspace: "",
+  placement: "caret",
+  people: null,
+  readers: null,
+  notify: () => {},
+};
 
 export const linkContextCtx = $ctx<LinkContext, "doklinLinkContext">(NO_LINKS, "doklinLinkContext");
 
-/** The note's link records, for the one parse that reads it in; taken by
- *  that parse, so a paste later never reads them. */
-const loadRecordsCtx = $ctx<LinkRecord[] | null, "doklinLoadRecords">(null, "doklinLoadRecords");
+/** A note's records: of its links, and of the people it mentions. */
+export type NoteRecords = { links: LinkRecord[]; people: PersonRecord[] };
+
+/** The note's records, for the one parse that reads it in; taken by that
+ *  parse, so a paste later never reads them. */
+const loadRecordsCtx = $ctx<NoteRecords | null, "doklinLoadRecords">(null, "doklinLoadRecords");
 
 /** Where pasted markdown was copied from, for the parse of the paste. */
-type PasteSource = { from: string | null; records: LinkRecord[] };
+type PasteSource = { from: string | null; records: LinkRecord[]; people: PersonRecord[] };
 const pasteSourceCtx = $ctx<PasteSource | null, "doklinPasteSource">(null, "doklinPasteSource");
 
 /** The clipboard type a copy puts its links' records in. */
 const LINKS_TYPE = "application/x-doklin-links";
 
-export function setLinkRecords(ctx: Ctx, records: LinkRecord[]) {
+export function setNoteRecords(ctx: Ctx, records: NoteRecords) {
   ctx.set(loadRecordsCtx.key, records);
 }
 
@@ -135,17 +167,18 @@ const destinationRest = (href: string): string => {
   return at < 0 ? "" : href.trim().slice(at);
 };
 
-/** The note as read in: its records line taken off, and each link with a
- *  record given its file and shown where that file is now. A paste's links
- *  lead from the note they land in to where they led, and keep their
- *  records as made here. */
-function readLinks(tree: MdNode, ctx: Ctx) {
-  let records: LinkRecord[] | null = null;
+/** The note as read in: its records line taken off, each link with a
+ *  record given its file and shown where that file is now, and each mention
+ *  of a person made a pill (`readPeople`). A paste's links lead from the
+ *  note they land in to where they led, and keep their records as made
+ *  here; its mentions keep their people. */
+function readNote(tree: MdNode, ctx: Ctx) {
+  let said: NoteRecords | null = null;
   const last = tree.children?.[tree.children.length - 1];
   if (last?.type === "html" && typeof last.value === "string") {
     const taken = takeRecordsLine(last.value);
     if (taken) {
-      records = taken.records;
+      said = { links: taken.records, people: taken.people };
       if (taken.rest.trim() === "") tree.children!.pop();
       else last.value = taken.rest.trimEnd();
     }
@@ -153,7 +186,8 @@ function readLinks(tree: MdNode, ctx: Ctx) {
   const loading = ctx.get(loadRecordsCtx.key);
   if (loading !== null) ctx.set(loadRecordsCtx.key, null);
   const paste = ctx.get(pasteSourceCtx.key);
-  const { note, docs } = ctx.get(linkContextCtx.key);
+  const { note, docs, people } = ctx.get(linkContextCtx.key);
+  readPeople(tree, paste ? paste.people : (said ?? loading)?.people ?? [], people);
 
   if (paste) {
     for (const node of linkNodes(tree)) {
@@ -166,8 +200,8 @@ function readLinks(tree: MdNode, ctx: Ctx) {
     }
     return;
   }
-  records = records ?? loading;
-  if (!records || records.length === 0) return;
+  const records = (said ?? loading)?.links ?? [];
+  if (records.length === 0) return;
   for (const node of linkNodes(tree)) {
     const key = linkKey(node.url!)!;
     const record = records.find((r) => r.id === key);
@@ -235,10 +269,11 @@ function dedupe(records: LinkRecord[]): LinkRecord[] {
   return records.filter((r) => !seen.has(r.id) && (seen.add(r.id), true));
 }
 
-const PHRASING = new Set(["text", "emphasis", "strong", "delete", "link", "inlineCode", "image", "break", "criticComment"]);
+const PHRASING = new Set(["text", "emphasis", "strong", "delete", "link", "inlineCode", "image", "break", "criticComment", MD_PERSON]);
 
-/** Both directions in one remark plugin: read links in as a note is parsed,
- *  write them out (and the records line after them) as it is serialized. */
+/** Both directions in one remark plugin: read links and mentions in as a
+ *  note is parsed, write them out (and the records line after them) as it
+ *  is serialized. */
 export const linkRemark = $remark("doklinLinks", (ctx) => {
   // A normal `function`, so `this` is the unified processor.
   return function (this: any) {
@@ -248,14 +283,16 @@ export const linkRemark = $remark("doklinLinks", (ctx) => {
       handlers: {
         root(node: MdNode, _parent: unknown, state: any, info: unknown) {
           const records = writeLinks(node, ctx);
+          const people = writePeople(node, ctx.get(linkContextCtx.key).people);
           const phrasing = (node.children ?? []).some((c) => PHRASING.has(c.type));
           const body: string = phrasing ? state.containerPhrasing(node, info) : state.containerFlow(node, info);
-          const line = recordsLine(records);
+          const line = recordsLine(records, people);
           return line ? `${body}\n\n${line}` : body;
         },
+        [MD_PERSON]: personMarkdown,
       },
     });
-    return (tree: unknown) => readLinks(tree as MdNode, ctx);
+    return (tree: unknown) => readNote(tree as MdNode, ctx);
   };
 });
 
@@ -342,12 +379,16 @@ export function hasClosedLink(view: EditorView, href: string, ctx: LinkContext):
   return linkRuns(view.state.doc).some((r) => r.mark.attrs.href === href && isClosed(r.mark.attrs.doklin as LinkFile | null, ctx));
 }
 
+/** What the note greys: a link that can't be opened here, and the pill of
+ *  somebody removed. */
 function closedDecorations(doc: ProseNode, ctx: LinkContext): DecorationSet {
-  if (!ctx.docs) return DecorationSet.empty;
-  const decos = linkRuns(doc)
-    .filter((r) => isClosed(r.mark.attrs.doklin as LinkFile | null, ctx))
-    .map((r) => Decoration.inline(r.from, r.to, { class: "doc-link-closed" }));
-  return DecorationSet.create(doc, decos);
+  const closed = ctx.docs
+    ? linkRuns(doc)
+        .filter((r) => isClosed(r.mark.attrs.doklin as LinkFile | null, ctx))
+        .map((r) => Decoration.inline(r.from, r.to, { class: "doc-link-closed" }))
+    : [];
+  const decos = [...closed, ...goneDecorations(doc, ctx.people)];
+  return decos.length === 0 ? DecorationSet.empty : DecorationSet.create(doc, decos);
 }
 
 export const linkClosedPlugin = $prose(
@@ -364,14 +405,17 @@ export const linkClosedPlugin = $prose(
 );
 
 /**
- * Show each link with a file where that file is now, after the documents
- * or the note's own place changed. The step stays out of the undo history:
- * undoing an edit never puts an old name back. False when nothing changed.
+ * Show each link with a file where that file is now, and each pill its
+ * person's name now, after the documents, the people or the note's own
+ * place changed. The step stays out of the undo history: undoing an edit
+ * never puts an old name back. False when nothing changed.
  */
 export function relinkDocument(view: EditorView, ctx: LinkContext): boolean {
   const { note, docs } = ctx;
   let tr: Transaction = view.state.tr;
-  let changed = false;
+  // First, while every position is still the document's: a pill is as wide
+  // whatever it says.
+  let changed = renamePeople(view.state.doc, tr, ctx.people);
   if (note && docs) {
     for (const run of linkRuns(view.state.doc)) {
       const d = run.mark.attrs.doklin as LinkFile | null;
@@ -429,10 +473,11 @@ export function insertDocumentLink(view: EditorView, from: number, to: number, d
 /* ---------- Copy and paste ---------- */
 
 /** The clipboard's text for markdown the editor wrote, and the records its
- *  links had, for a paste into another note. */
+ *  links and its mentions had, for a paste into another note. */
 export function clipboardOf(editorMarkdown: string, ctx: LinkContext): { text: string; links: string | null } {
-  const { md, records } = splitLinkRecords(editorMarkdown);
-  const links = ctx.note || records.length > 0 ? JSON.stringify({ from: ctx.note?.path ?? null, records }) : null;
+  const { md, records, people } = splitLinkRecords(editorMarkdown);
+  const links =
+    ctx.note || records.length > 0 || people.length > 0 ? JSON.stringify({ from: ctx.note?.path ?? null, records, people }) : null;
   return { text: md, links };
 }
 
@@ -440,12 +485,15 @@ export { LINKS_TYPE };
 
 const readPasteSource = (raw: string): PasteSource | null => {
   try {
-    const v = JSON.parse(raw) as { from?: unknown; records?: unknown };
-    if (!Array.isArray(v.records)) return null;
+    const v = JSON.parse(raw) as { from?: unknown; records?: unknown; people?: unknown };
+    if (!Array.isArray(v.records) || !Array.isArray(v.people)) return null;
     const records = v.records.filter(
       (r): r is LinkRecord => !!r && typeof (r as LinkRecord).id === "string" && typeof (r as LinkRecord).file === "string",
     );
-    return { from: typeof v.from === "string" ? v.from : null, records };
+    const people = v.people.filter(
+      (r): r is PersonRecord => !!r && typeof (r as PersonRecord).id === "string" && typeof (r as PersonRecord).member === "string",
+    );
+    return { from: typeof v.from === "string" ? v.from : null, records, people };
   } catch {
     return null;
   }
@@ -499,5 +547,6 @@ export function configureLinkClipboard(ctx: Ctx) {
   }));
 }
 
-/** Every piece the editor's links need, in the order they are used. */
-export const linkPlugins = [linkContextCtx, loadRecordsCtx, pasteSourceCtx, linkRemark, linkClosedPlugin].flat();
+/** Every piece the editor's links and mentions need, in the order they are
+ *  used. */
+export const linkPlugins = [linkContextCtx, loadRecordsCtx, pasteSourceCtx, personSchema, linkRemark, linkClosedPlugin].flat();

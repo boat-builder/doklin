@@ -7,12 +7,13 @@ import SwiftUI
 @Observable
 final class Shell {
     enum Tab: Hashable {
-        case browse, recent, search
+        case browse, recent, notifications, search
     }
 
     var tab: Tab = .browse
     var browse: [Route] = []
     var recent: [Route] = []
+    var notifications: [Route] = []
     var search: [Route] = []
     /// The workspace switcher.
     var switching = false
@@ -38,8 +39,15 @@ final class Shell {
         switch tab {
         case .browse: browse.append(route)
         case .recent: recent.append(route)
+        case .notifications: notifications.append(route)
         case .search: search.append(route)
         }
+    }
+
+    /// Show the Notifications list itself.
+    func showNotifications() {
+        notifications = []
+        tab = .notifications
     }
 
     /// Show `path` in the tree.
@@ -53,6 +61,7 @@ final class Shell {
     func close(where gone: (Route) -> Bool) {
         browse.removeAll(where: gone)
         recent.removeAll(where: gone)
+        notifications.removeAll(where: gone)
         search.removeAll(where: gone)
     }
 
@@ -60,6 +69,7 @@ final class Shell {
     func rewrite(_ moved: (Route) -> Route?) {
         browse = browse.map { moved($0) ?? $0 }
         recent = recent.map { moved($0) ?? $0 }
+        notifications = notifications.map { moved($0) ?? $0 }
         search = search.map { moved($0) ?? $0 }
     }
 

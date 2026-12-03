@@ -2,8 +2,9 @@
 // the binary from there, never mirrored by hand: the cloud worker's versions,
 // from cloud-worker/src/version.ts (the engine writes manifests of
 // MANIFEST_VERSION and the app compares a domain's worker against
-// WORKER_VERSION), and the tag list's limits, from src/tags.ts (the engine
-// never puts up a list the worker would refuse).
+// WORKER_VERSION), the tag list's limits, from src/tags.ts (the engine
+// never puts up a list the worker would refuse), and how many documents one
+// request says new mentions of, from src/docPeople.ts.
 
 use std::path::{Path, PathBuf};
 
@@ -31,4 +32,7 @@ fn main() {
     for name in ["NAME_MAX", "VALUE_MAX", "DESC_MAX", "TAGS_MAX", "VALUES_MAX"] {
         println!("cargo:rustc-env=DOKLIN_TAG_{}={}", name, constant(&tags_ts, &src, name));
     }
+    let people_ts = repo.join("src").join("docPeople.ts");
+    let src = read(&people_ts);
+    println!("cargo:rustc-env=DOKLIN_MENTION_DOCS={}", constant(&people_ts, &src, "MENTION_DOCS"));
 }

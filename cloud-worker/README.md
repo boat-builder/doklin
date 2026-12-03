@@ -26,21 +26,22 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 ```
 GET  /api/meta  {version, workspace: {id,name,createdAt,createdBy}|null, d1: schema|null,
      you: {role, can: [actions], tokenId, memberId, email, name}, superadmin: {id, name}|null,
-     people: [{id, name, person?}], limits}; people = members then agents, an agent with
-     `person`, whose it is. With the key: {version,
+     people: [{id, name, person?, gone?}], limits}; people = members then agents, an agent
+     with `person`, whose it is, a removed person with `gone: true`. With the key: {version,
      workspace, d1}. Runs the D1 migration (once per isolate).
 POST /api/workspace  superadmin; {name, deviceName?} → 201 {id, name, createdAt, createdBy,
      manifestEtag}; 409 {workspace} when bound
 GET  /api/workspace  {id, name, createdAt, createdBy, files, bytes}
 GET  /api/poll  {manifestEtag, presence: {<deviceId>: {memberId, name, path?, space?, ts}},
      leases: [{path, space?, deviceId, memberId, name, until}]|null, spaces: [space]|null,
-     limits}; writes nothing. spaces = the caller's. path/space are absent, and a lease
-     unlisted, for a space the caller is not in; no space = the shared workspace
+     notifications: {unread, latest}|null, limits}; writes nothing. spaces = the caller's.
+     path/space are absent, and a lease unlisted, for a space the caller is not in; no space =
+     the shared workspace. notifications = the caller's unread (Notifications)
 POST /api/poll  same answer; body {name, path?, space?, take?, ttl?} | {leave: true} records the
      beat (needs x-doklin-device); a space the caller is not in = no path. ttl (ms) = how long
      the beat holds, clamped to [90 s, 15 min], missing or not a number = 90 s; the presence row
-     and the lease it claims hold until now + ttl. D1 failure → presence {}, leases null, spaces
-     null, the Free limits with fleetToday null, etag still answered
+     and the lease it claims hold until now + ttl. D1 failure → presence {}, leases, spaces and
+     notifications null, the Free limits with fleetToday null, etag still answered
 PUT  /api/settings/plan  superadmin (`workspace.manage`); {plan: "free"|"paid"} → {limits};
      400 another plan; 503 D1 down
 GET  /api/manifest[?since=e]  body + x-manifest-etag; 304 unchanged
@@ -93,6 +94,8 @@ version store.
 The same run first ends what is over (`sweepShares`): a share deleted `DELETED_KEPT_MS` (30 days)
 ago is erased — what it stored, its rows, its place in the manifest of the section it sat in —
 and so is a shared document that still holds no file a day after it was made (`eraseUnfilled`).
+Before either, every notification written more than `NOTIFICATIONS_KEPT_MS` (90 days) ago is
+deleted, read or not.
 
 ## Spaces (`src/spaces.ts`, `src/mounts.ts`, `src/api.ts`)
 
@@ -133,15 +136,56 @@ POST   /api/spaces/<id>/restore  → {space}, as it was; 409 while the folder it
        404 once its thirty days are up
 PUT    /api/spaces/<id>/members/<memberId>  → {space}; 404 not a person here
 DELETE /api/spaces/<id>/members/<memberId>  204 (self = leave); 404 not on it; 409 somebody who
-       opens it through the section it sits in
+       opens it through the section it sits in. Their `shared` notification of it goes
 *      /api/spaces/<id>/manifest · /blobs/… · /versions/…  the engine routes above, on that space
 ```
+
+Each person a `POST` or a members `PUT` newly puts on a share is told (a `shared` row,
+*Notifications*), in the batch that puts them on it: never the caller, never somebody who
+could open it already through the section it sits in.
 
 Anyone who can open a share changes who it is shared with, and renames it. Moving it (`PATCH
 {parent}`), `DELETE` and `restore` are for somebody who can open the section it sits in: `403`
 with a sentence for anyone else. All of them are `409` on a My files. A deleted share answers `restore` alone. A space's manifest may not name a `root`
 page (`400`); a shared document's holds that one document at its root, and a write from somebody
 who cannot open its parent that would leave it without its document is `409`.
+
+## Notifications (`src/notifications.ts`; any person, never an agent)
+
+```
+GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention, actor, space,
+     file?, at, read}], unread, next?}: the caller's, newest first, 50 a page; `next` is the
+     `before` of the page after; 400 a `before` that is no `next`
+POST /api/notifications/read  {ids: [id]} (≤ 100) | {all: true} → {unread}; another person's id
+     marks nothing
+POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} → 202 {}: the
+     documents the caller's device just synced a new mention in (≤ 20, `MENTION_DOCS`,
+     src/docPeople.ts; `space` "" = the shared workspace); 400 anything else. Of `people`, what is
+     no member's id is passed over, and the first 50 that are, are told
+```
+
+- **A notification shows only while its reader can open what it is about.** The list, `unread`
+  and the poll's count all leave out a row whose `space` the caller cannot open now (taken off
+  the share, or the share deleted), and it is back when they can again. `{all: true}` marks what
+  is shown.
+- A row holds ids and no name. `shared`: `space` is the share, `actor` who put the reader on it,
+  no `file`. `mention`: `space` is the section the document is in, `file` its file id, `actor`
+  the writer (a member id, or an agent's).
+- `mentions` writes a `mention` row for each person named who is here and can open `space`:
+  never the caller, and nothing for a `space` the caller cannot open (the answer is the same).
+  The same person, actor and file again while that row is unread moves its `at`; no second row.
+  The worker takes the caller's word for which mentions are new: it reads no document.
+- The same rows are written (`tellMentioned`, after the response) for a browser's save, which
+  says whom it newly mentions (`PUT /api/web/doc`, `mentions`), and for an agent's write or
+  comment, which the worker counts itself (`agentPeople.ts`): the people the document mentions
+  more often after it than before (`mentionCounts`, src/docPeople.ts ⇄
+  engine/src/cloud/mentions.rs). An agent's own person is told like anybody: only a person's
+  own writing never tells them.
+- The poll's `notifications` = `{unread, latest}`: how many are unread (`UNREAD_MOST`, 100, at
+  most, read from the unread rows alone) and the newest unread row's `at`, 0 when none.
+- Rows go: at 90 days (the daily sweep), with the reader when they are removed (rows they
+  caused stay), with a share when it is erased, and a `shared` row when its reader is taken off
+  that share.
 
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
 
@@ -180,8 +224,8 @@ GET    /api/auth/members  any person; everyone not removed, with role (`superadm
 PATCH  /api/auth/members/<id>  {role: owner|member} → {member}; owner → member withdraws every
        pending invite
 DELETE /api/auth/members/<id>  the row stays with disabled = 1, role member; their invite, tokens,
-       presence, leases, what was shared with them and agents go (their My files stays); token
-       hashes go to removed_tokens; removing an owner withdraws every pending invite
+       presence, leases, notifications, what was shared with them and agents go (their My files
+       stays); token hashes go to removed_tokens; removing an owner withdraws every pending invite
 POST   /api/auth/devices/code  anyone; {codeHash, expiresAt ≤ 24 h} → 201 {code: {id, createdAt, expiresAt}}:
        a code for a device of the caller's own, stored as their pending invite (replacing it) and
        redeemed by join
@@ -265,8 +309,11 @@ GET pages[?after=]  {pages: [{slug, url, kind: document|folder, path, title?, de
 GET tags  {tags: [{name, values, desc?}]}: Library's manifest's list
 edit:
 PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
-       file, rev, size, created, unchanged?, htmlBehind?}; 409 {rev}; 413 > 25 MB. Markdown: the
-       sidecar's link records in the same commit (cloud-people-agents.md, *Links between documents*)
+       file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?};
+       409 {rev}; 413 > 25 MB. Markdown: the sidecar's link and person records in the same commit
+       (cloud-people-agents.md, *Links between documents*). mentions: the people its text
+       mentions, by name; newMentions: those of them who are told; notMentions: [{name, why}],
+       each `@` and name that is nobody's (two people of the name, somebody removed, an agent)
 DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, stillPublic, threadsRemoved?};
        409 {code: "shared"} a shared document whole: it is its owner's to delete
 POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, tags, unchanged?}; a
@@ -285,6 +332,7 @@ POST   move {from, to, dryRun?}  document/folder; to ending in /, or a section's
 comment:
 POST   comments {path, on, body, v?} → 201 {path, thread, version, on, line?|tag?}
        {path, thread, body} → 200 {path, thread, version, comments}
+       each with mentions?, newMentions?, notMentions? of the comment's body, as a write's
 DELETE comments?path=&thread= → {path, thread, version, removed}
 publish:
 PUT    pages {path, slug?, title?, desc?}  document or folder/; a section's own folder is the
@@ -338,14 +386,15 @@ authenticates (400 days from the app's last start).
 - `dkw_…` as a bearer → `401`. Any other token as the cookie → `401`.
 - Answered on `/api/web/*` and on `ALSO` (`web.ts`): `GET meta`, `GET|POST
   poll`, `GET manifest`, `GET blobs/…`, the last two under `spaces/<id>/`,
-  `PUT spaces/private`, `GET pages`, `DELETE pages/<slug>`, `DELETE
-  auth/session`, every route under `auth/members`, `auth/invites`,
+  `PUT spaces/private`, `GET notifications`, `POST notifications/read`, `GET
+  pages`, `DELETE pages/<slug>`, `DELETE auth/session`, every route under `auth/members`, `auth/invites`,
   `auth/devices` and `auth/agents` (*People*, *Agents*), each by role as for
   a Mac, and sharing (`POST spaces`, `PATCH|DELETE spaces/<id>`, `POST
   spaces/<id>/restore`, `PUT|DELETE spaces/<id>/members/<id>`), each for the
   people who can open the share as for a Mac. Everything else → `403`: a
   manifest or blob `PUT`, `versions/…`, `workspace`, `settings/plan`,
-  `admin/wipe`, `GET spaces`. **A route added to `ALSO` must change nothing
+  `admin/wipe`, `GET spaces`, `POST notifications/mentions` (a browser's
+  save says whom it mentions). **A route added to `ALSO` must change nothing
   on `GET`.**
 - Ended: `DELETE /api/auth/session` and `401 {removed: true}` answer a browser
   with `Set-Cookie` (`Max-Age=0`) and `Clear-Site-Data: "cache", "storage"`. A
@@ -363,12 +412,14 @@ one write and answers neither). Commit lost 5 times → `503`.
 ```
 POST   session  no credential; {code, deviceId?, deviceName?} → 201 {tokenId, member} + the cookie;
        400 not a code; 401 unknown/expired (identical); 403 not the app's own script; 503
-PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}} → {md?, meta?, etag, over};
-       each saved file is {fid, …its entry in the manifest}. ONE manifest write. ifRev = the
-       revision read, null = the file must not exist yet. Either part moved on → 409 {part:
-       "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's whole text. No marker
-       or anchor check: a thread is a person's to move or remove. An html page is never written
-       here (400). The same bytes are no revision: etag = over
+PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [memberId]} →
+       {md?, meta?, etag, over}; each saved file is {fid, …its entry in the manifest}. ONE
+       manifest write. ifRev = the revision read, null = the file must not exist yet. Either part
+       moved on → 409 {part: "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's
+       whole text. No marker or anchor check: a thread is a person's to move or remove. An html
+       page is never written here (400). The same bytes are no revision: etag = over. mentions:
+       whom the save newly mentions, told of the document's file once it has landed
+       (*Notifications*); not a list of strings → 400
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409)
 DELETE folder?space=&path=  every file under it, its board's too → {kind: "folder", path, files}; 404 none
 POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder"} → {kind, from, to,
@@ -554,7 +605,7 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   for its own change, over the list as it is then: the later change wins.
 - Other `version` → `426`, sentence names which side is behind.
 
-## D1 (`src/schema.ts`, schema 13)
+## D1 (`src/schema.ts`, schema 14)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -582,13 +633,18 @@ spaces        (id s-…|p-…, kind private|folder|document, name, created_by, c
 space_members ((member_id, space_id) PK, added_by, added_at)   who a space is shared with; a My
                files holds its one person
 addresses     (slug PK, space_id)       which space a public address is; '' = shared
+notifications (id n-… minted by the table, member_id, kind shared|mention, actor, space_id,
+               file_id, at, read_at)   member_id = whose it is to read; actor = a member or an
+               agent; space_id = the share, or a mention's section ('' = shared); file_id = a
+               mention's file, '' for a share; by (member_id, at, id), and the unread rows by
+               (member_id, at, space_id)
 settings      (key PK, value)           key plan: free | paid; a wipe keeps it
 usage         (who PK, day, requests, at)  who = tokenId, day = floor(ms / 86400000); one report a
                                         credential, yesterday's swept by the next; a wipe keeps it
 ```
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in
-`/api/meta` `people`. `hash` columns are `sha256(token or code)`. Migrations: ordered `STEPS` run
+`/api/meta` `people`, as `gone`. `hash` columns are `sha256(token or code)`. Migrations: ordered `STEPS` run
 on `/api/meta`, idempotent `CREATE … IF NOT EXISTS`, then `UPDATE meta SET
 schema_version = <to> WHERE key = 'schema' AND schema_version = <the version read>`
 so concurrent isolates converge. A table whose rows are worth keeping never

@@ -15,6 +15,14 @@ import SwiftUI
 import UIKit
 import WebKit
 
+/// Somebody mentioned who cannot open the document, and the sentence that
+/// says so and asks whether to share it (`Mentions.cannotOpenNotice`).
+struct Unshared: Identifiable, Equatable {
+    let id = UUID()
+    let person: MentionPerson
+    let message: String
+}
+
 /// The one web view the editor runs in, and what it last said.
 @MainActor
 @Observable
@@ -42,8 +50,10 @@ final class EditorPage: NSObject {
         case changed(EditorText)
         /// Its links shown where their files are now: not an edit.
         case relinked(EditorText)
-        /// Something to tell the person about what they picked.
-        case notice(String)
+        /// Something to tell the person about what they picked. `share`:
+        /// the member id of somebody just mentioned who cannot open the
+        /// note, whom sharing it would let in.
+        case notice(String, share: String?)
         case failed(String)
         /// A title to make the note's name; `left`: the title was left that way.
         case title(String, left: Bool)
@@ -100,7 +110,7 @@ final class EditorPage: NSObject {
         case "relinked":
             heard?(.relinked(EditorText(message)))
         case "notice":
-            if let text = message["message"] as? String { heard?(.notice(text)) }
+            if let text = message["message"] as? String { heard?(.notice(text, share: message["share"] as? String)) }
         case "failed":
             heard?(.failed(message["message"] as? String ?? "The editor could not open this note."))
         case "title":
@@ -123,11 +133,14 @@ final class EditorPage: NSObject {
     /// start of its top-level block `block` (whose text starts `prefix`) —
     /// or, `naming`, in its title, which is `name`. `path` is where it is in
     /// the workspace, for its links, and `documents` what they can lead to;
+    /// `people` are whom it can mention (nil: nobody can be) and `readers`
+    /// who can open it, by member id (nil: everyone in the workspace);
     /// `tags`, the workspace's list, says which lines of its block are the
     /// tags shown under the title.
     func open(
         _ markdown: String, meta: String?, path: String, name: String, workspace: String, documents: [WorkspaceDocument],
-        recent: [String], files: WorkspaceFiles, block: Int?, prefix: String?, naming: Bool, tags: [TagDef]
+        recent: [String], people: [DirectoryPerson]?, readers: [String]?, files: WorkspaceFiles, block: Int?, prefix: String?,
+        naming: Bool, tags: [TagDef]
     ) async {
         await whenReady()
         self.files = files
@@ -143,6 +156,8 @@ final class EditorPage: NSObject {
             "documents": documents.map(Self.json),
             "recent": recent,
             "workspace": workspace,
+            "people": people.map { $0.map(Self.json) as Any } ?? nothing,
+            "readers": readers.map { $0 as Any } ?? nothing,
             "block": block.map { $0 as Any } ?? nothing,
             "prefix": prefix.map { $0 as Any } ?? nothing,
             "naming": naming,
@@ -162,6 +177,10 @@ final class EditorPage: NSObject {
         ["name": tag.name, "values": tag.values]
     }
 
+    private static func json(_ person: DirectoryPerson) -> [String: Any] {
+        ["id": person.id, "name": person.name, "gone": person.gone]
+    }
+
     /// What a title came to: the note's name and where it is now, and why
     /// `title` could not be its name (nil when it is).
     func named(_ name: String, note: String, title: String, problem: String?) {
@@ -173,6 +192,17 @@ final class EditorPage: NSObject {
     /// The workspace's documents changed: the note's links follow.
     func documents(_ documents: [WorkspaceDocument]) {
         Task { _ = await run("window.doklin.documents(list)", ["list": documents.map(Self.json)]) }
+    }
+
+    /// The workspace's people changed, or who can open the note did: the
+    /// list `@` opens and the note's mentions follow.
+    func people(_ people: [DirectoryPerson]?, readers: [String]?) {
+        let nothing: Any = NSNull()
+        let now: [String: Any] = [
+            "people": people.map { $0.map(Self.json) as Any } ?? nothing,
+            "readers": readers.map { $0 as Any } ?? nothing,
+        ]
+        Task { _ = await run("window.doklin.people(now)", ["now": now]) }
     }
 
     private static func json(_ document: WorkspaceDocument) -> [String: Any] {
@@ -350,18 +380,23 @@ struct EditorSurface: UIViewRepresentable {
     }
 }
 
-/// What the editor would write: the note's markdown, and the link records
-/// its sidecar is to hold.
+/// What the editor would write: the note's markdown, and the records its
+/// sidecar is to hold for the text's links and for the people it mentions.
 struct EditorText: Equatable {
     var markdown: String
     var links: [LinkRecord]
+    var people: [PersonRecord]
 
     init(_ message: [String: Any]) {
         markdown = message["markdown"] as? String ?? ""
-        links = (message["links"] as? [[Any]] ?? []).compactMap { pair in
-            guard pair.count == 2, let id = pair[0] as? String, let file = pair[1] as? String else { return nil }
-            return LinkRecord(id: JSString(id), file: JSString(file))
+        func pairs(_ key: String) -> [(String, String)] {
+            (message[key] as? [[Any]] ?? []).compactMap { pair in
+                guard pair.count == 2, let id = pair[0] as? String, let what = pair[1] as? String else { return nil }
+                return (id, what)
+            }
         }
+        links = pairs("links").map { LinkRecord(id: JSString($0.0), file: JSString($0.1)) }
+        people = pairs("people").map { PersonRecord(id: JSString($0.0), member: JSString($0.1)) }
     }
 }
 
@@ -402,6 +437,9 @@ final class NoteEditing {
     var changedElsewhere = false
     var takingOver = false
     var failure: String?
+    /// Somebody just mentioned who cannot open the note, and the sentence
+    /// that says so: the screen offers to share it with them.
+    var unshared: Unshared?
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// The renames a title asked for, one after another.
     @ObservationIgnored private var renaming: Task<Void, Never>?
@@ -429,12 +467,27 @@ final class NoteEditing {
         let workspace = model.workspace
         head = Frontmatter.split(saved).head
         shownTags = workspace.tagList
+        await workspace.loadDirectory()
+        let (people, readers) = whom()
         await page.open(
             saved, meta: meta, path: model.path, name: model.title, workspace: workspace.name,
-            documents: workspace.documents.documents, recent: workspace.recent?.files.map(\.path) ?? [], files: workspace.files,
-            block: block, prefix: prefix, naming: naming, tags: shownTags
+            documents: workspace.documents.documents, recent: workspace.recent?.files.map(\.path) ?? [], people: people,
+            readers: readers, files: workspace.files, block: block, prefix: prefix, naming: naming, tags: shownTags
         )
         page.editable(lease == nil && !changedElsewhere)
+        // Somebody invited a minute ago can be mentioned: the domain is
+        // asked who is here, when what this device holds is old.
+        await workspace.loadDirectory(fresh: true)
+    }
+
+    /// Whom the note can mention: the workspace's people (no agent is one),
+    /// once it is known who they are and which section the note is in. And
+    /// who can open it, by member id: nil when everyone can.
+    private func whom() -> (people: [DirectoryPerson]?, readers: [String]?) {
+        let workspace = model.workspace
+        let place = workspace.place(of: model.path)
+        let people = workspace.status == nil || place == .nowhere ? nil : workspace.directory.filter { $0.person == nil }
+        return (people, workspace.status.flatMap { Sections.people(of: place, in: $0) })
     }
 
     /// Sync moved the note, or renamed it as somebody renamed it: the editor
@@ -451,6 +504,14 @@ final class NoteEditing {
     func documentsChanged() {
         guard phase == .editing else { return }
         EditorPage.shared.documents(model.workspace.documents.documents)
+    }
+
+    /// The workspace's people changed, or who can open the note did: the
+    /// editor offers them, and names them, as they are now.
+    func peopleChanged() {
+        guard phase == .editing else { return }
+        let (people, readers) = whom()
+        EditorPage.shared.people(people, readers: readers)
     }
 
     private func hear(_ said: EditorPage.Said) {
@@ -474,8 +535,15 @@ final class NoteEditing {
                 current = text
                 written = nil
             }
-        case .notice(let message):
-            model.problem = message
+        case .notice(let message, let share):
+            // Somebody who can't open the note, where this person may share
+            // it: the sentence comes with the way to. Anything else is said.
+            if let share, let person = model.workspace.mentionable.first(where: { $0.id == share }),
+               model.workspace.shareable(ShareTarget(path: model.path, isFolder: false)) {
+                unshared = Unshared(person: person, message: message)
+            } else {
+                model.problem = message
+            }
         case .failed(let message):
             phase = .failed(message)
         case .title(let title, let left):
@@ -527,7 +595,7 @@ final class NoteEditing {
         defer { saving = false }
         written = typed
         do {
-            try await model.save(typed.markdown, links: typed.links, over: saved)
+            try await model.save(typed.markdown, links: typed.links, people: typed.people, over: saved)
             saved = typed.markdown
             return true
         } catch is DocumentModel.ChangedElsewhere {

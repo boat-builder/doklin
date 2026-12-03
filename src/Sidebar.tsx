@@ -14,6 +14,7 @@ import {
   placeOf,
   publishedByPath,
   toLibraryLayout,
+  unreadLabel,
   type CloudSpace,
   type CloudStatus,
   type PublicPage,
@@ -164,6 +165,10 @@ type Props = {
   onOpenPeople?: () => void;
   onOpenDevices?: () => void;
   onOpenAgents?: () => void;
+  // The bell beside the workspace's name: the Notifications list
+  // (Notifications.tsx), with how many are unread (`cloud.notifications`).
+  // Offered only in a connected workspace.
+  onOpenNotifications?: () => void;
   // Sharing (a connected workspace): the Share dialog for a folder or a
   // document — one in My files or in something shared, or something shared
   // already — and, for what is shared with this person and is not theirs to
@@ -405,6 +410,7 @@ export default function Sidebar({
   onOpenPeople,
   onOpenDevices,
   onOpenAgents,
+  onOpenNotifications,
   onShare,
   onCopyToMine,
   onConfirmMove,
@@ -1633,6 +1639,8 @@ export default function Sidebar({
         onOpenPeople={onOpenPeople}
         onOpenDevices={onOpenDevices}
         onOpenAgents={onOpenAgents}
+        unread={cloud?.notifications.unread ?? 0}
+        onOpenNotifications={onOpenNotifications}
       />
       <div
         ref={bodyRef}
@@ -1854,6 +1862,8 @@ function SidebarHeader({
   onOpenPeople,
   onOpenDevices,
   onOpenAgents,
+  unread,
+  onOpenNotifications,
 }: {
   name: string;
   /** The folder this window has open — which of `workspaces` is this one. */
@@ -1876,6 +1886,9 @@ function SidebarHeader({
   onOpenPeople?: () => void;
   onOpenDevices?: () => void;
   onOpenAgents?: () => void;
+  /** How many notifications are unread, and the way to their list. */
+  unread: number;
+  onOpenNotifications?: () => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -2047,6 +2060,22 @@ function SidebarHeader({
               {showAll && <MenuCheckIcon />}
             </button>
           </div>
+        )}
+        {onOpenNotifications && (
+          <button
+            className={`sidebar-bell${unread > 0 ? " has-unread" : ""}`}
+            data-testid="bell"
+            onClick={onOpenNotifications}
+            title={unread > 0 ? `Notifications: ${unreadLabel(unread)} unread` : "Notifications"}
+            aria-label={unread > 0 ? `Notifications, ${unreadLabel(unread)} unread` : "Notifications"}
+          >
+            <BellIcon />
+            {unread > 0 && (
+              <span className="sidebar-bell-count" data-testid="bell-count" aria-hidden>
+                {unreadLabel(unread)}
+              </span>
+            )}
+          </button>
         )}
       </div>
       <div className="sidebar-tools">
@@ -2542,6 +2571,25 @@ function stripDocExt(name: string): string {
 function workspaceInitial(name: string): string {
   const m = name.match(/[\p{L}\p{N}]/u);
   return m ? m[0].toUpperCase() : "·";
+}
+
+function BellIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
+  );
 }
 
 function PlusIcon() {

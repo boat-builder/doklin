@@ -7,6 +7,12 @@
 // picks a document, says who can open one in a narrower section, and leaves
 // typed text alone; and a copy carries the links' records to a paste into a
 // note in another folder, while the clipboard's text holds none of them.
+// And people (src/personNode.ts, src/docPeople.ts): a mention is a pill with
+// its person's name now, greyed for somebody removed; the list offers a
+// date, the people who can open the note, then everyone else, then
+// documents; picking somebody who can't open it says so, with whom to share
+// it with; a date is written as words; a comment's box offers people too,
+// and a comment shows its mentions as pills.
 // Needs the repo-root vite dev server; `PORT` picks it (default 1420).
 import { chromium } from "playwright";
 import { existsSync } from "node:fs";
@@ -43,7 +49,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 
 const PORT = process.env.PORT ?? "1420";
 await page.goto(`http://localhost:${PORT}/verify-harness/doclinks.html`);
-await poll(() => page.evaluate(() => document.querySelectorAll(".milkdown .ProseMirror").length === 2));
+await poll(() => page.evaluate(() => document.querySelectorAll(".milkdown .ProseMirror").length === 3));
 
 const editor = (id) => `[data-note="${id}"] .ProseMirror`;
 const linksOf = (id) =>
@@ -56,8 +62,13 @@ const said = (id, which = "md") =>
     ([id, which]) => {
       const list = window.__said[id][which];
       const last = list[list.length - 1] ?? "";
-      const { md, records } = window.__split(last);
-      return { md, records: Object.fromEntries(records.map((r) => [r.id, r.file])), raw: last };
+      const { md, records, people } = window.__split(last);
+      return {
+        md,
+        records: Object.fromEntries(records.map((r) => [r.id, r.file])),
+        people: Object.fromEntries(people.map((r) => [r.id, r.member])),
+        raw: last,
+      };
     },
     [id, which],
   );
@@ -87,7 +98,7 @@ const said = (id, which = "md") =>
       first.md.includes("[board-plan](<../../Shared with me/Board/board-plan.md>)") &&
       first.md.includes("[old-note](old-note.md)") &&
       first.md.includes("[notes](notes.md)") &&
-      !first.md.includes("doklin-links"),
+      !first.md.includes("doklin-records"),
     first.md.replace(/\n/g, "⏎").slice(0, 300),
   );
   step(
@@ -255,7 +266,7 @@ const menu = () =>
   const carried = copied.links ? JSON.parse(copied.links) : null;
   step(
     "a copy's text is plain markdown, with no records in it",
-    copied.text.includes("[launch-final](../GTM/launch-final.md)") && !copied.text.includes("doklin-links"),
+    copied.text.includes("[launch-final](../GTM/launch-final.md)") && !copied.text.includes("doklin-records"),
     JSON.stringify(copied.text),
   );
   step(
@@ -287,6 +298,372 @@ const menu = () =>
   );
 }
 
+/* ---------- People: a note with mentions ---------- */
+const pillsOf = (id) =>
+  page.$$eval(`${editor(id)} .person-pill`, (els) =>
+    els.map((e) => `${e.textContent}${e.classList.contains("is-gone") ? " (gone)" : ""}=${e.getAttribute("data-person")}`),
+  );
+// The `@` list on screen, whichever note's it is: its group names, rows and
+// the line between the people who can open the note and the rest.
+const listed = () =>
+  page.evaluate(() => {
+    const el = [...document.querySelectorAll(".doc-mention-menu:not(.for-comment)")].find((m) => !m.hidden);
+    if (!el) return null;
+    return [...el.children].map((c) =>
+      c.classList.contains("group")
+        ? `[${c.textContent}]`
+        : c.classList.contains("rule")
+          ? "—"
+          : c.classList.contains("none")
+            ? `(${c.textContent})`
+            : `${c.querySelector(".name").textContent}${c.querySelector(".where").textContent ? ` · ${c.querySelector(".where").textContent}` : ""}${c.classList.contains("selected") ? " *" : ""}`,
+    );
+  });
+const lastLine = (id) => page.$eval(`${editor(id)} p:last-of-type`, (p) => p.textContent);
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const today = new Date();
+const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getFullYear()}`;
+{
+  const pills = await pillsOf("talk");
+  step(
+    "a mention with a record is a pill with its person's name now; somebody removed is greyed; a name one person has needs no record",
+    JSON.stringify(pills) === JSON.stringify(["@Maya Chen=m-1", "@Dana Old (gone)=m-5", "@Bo Li=m-2"]),
+    JSON.stringify(pills),
+  );
+  const text = await page.$eval(`${editor("talk")} p`, (p) => p.textContent);
+  const code = await page.$eval(`${editor("talk")} code`, (c) => c.innerHTML);
+  step(
+    "a name two people share stays text, and so does one in code",
+    text.includes("Not @Sam Lee, nor @Bo Li in code.") && code === "@Bo Li",
+    `${text} | ${code}`,
+  );
+  const first = await said("talk");
+  step(
+    "what it hands back says each mention's name now, with the records its sidecar is to hold",
+    first.md.includes("Ask @Maya Chen and @Dana Old about it, or @Bo Li. Not @Sam Lee, nor `@Bo Li` in code.") &&
+      !first.md.includes("doklin-records") &&
+      JSON.stringify(first.people) === JSON.stringify({ "maya chen": "m-1", "dana old": "m-5", "bo li": "m-2" }),
+    `${JSON.stringify(first.people)} ${first.md.split("\n")[2]}`,
+  );
+  const body = () => page.$$eval('[data-note="talk"] .comment-entry-body', (els) => els.map((e) => e.innerHTML));
+  const comment = await body();
+  step(
+    "a comment shows its mentions as pills, by the document's records",
+    comment[0] ===
+      '<span class="person-pill" data-person="m-1">@Maya Chen</span> can you? cc <span class="person-pill" data-person="m-2">@Bo Li</span>, not @Sam Lee',
+    comment[0],
+  );
+
+  // Somebody is renamed while the note is open.
+  const before = await page.evaluate(() => window.__said.talk.md.length);
+  await page.evaluate(() =>
+    window.__setPeople([
+      { id: "m-1", name: "Maya Patel", gone: false },
+      { id: "m-2", name: "Bo Li", gone: false },
+      { id: "m-3", name: "Sam Lee", gone: false },
+      { id: "m-4", name: "Sam Lee", gone: false },
+      { id: "m-5", name: "Dana Old", gone: true },
+      { id: "m-6", name: "Zed Quill", gone: false },
+    ]),
+  );
+  await poll(() => page.evaluate(() => window.__said.talk.relinked.length === 1));
+  const renamed = await said("talk", "relinked");
+  const after = await page.evaluate(() => window.__said.talk.md.length);
+  step(
+    "a rename shows the pill's new name and writes it, said as a relink after the text as it stood",
+    (await pillsOf("talk"))[0] === "@Maya Patel=m-1" &&
+      renamed.md.includes("Ask @Maya Patel and") &&
+      renamed.people["maya patel"] === "m-1" &&
+      !("maya chen" in renamed.people) &&
+      after === before + 1,
+    `${JSON.stringify(renamed.people)} ${before} → ${after}`,
+  );
+  const commentNow = await body();
+  const saidNow = await said("talk", "relinked");
+  step(
+    "a comment keeps the words it was written with, and its pill says the name now",
+    commentNow[0].startsWith('<span class="person-pill" data-person="m-1">@Maya Patel</span> can you?') &&
+      saidNow.md.includes(": @Maya C can you? cc @Bo Li, not @Sam Lee<<}"),
+    commentNow[0],
+  );
+  const quiet = await page.evaluate(() => [window.__said.q1.relinked.length, window.__said.other.relinked.length]);
+  step("a note that mentions nobody is not relinked for it", JSON.stringify(quiet) === JSON.stringify([1, 0]), JSON.stringify(quiet));
+}
+
+/* ---------- People and dates in the @ list ---------- */
+{
+  await page.click(`${editor("talk")} p:last-of-type`);
+  await page.keyboard.press("End");
+  const asked = await page.evaluate(() => window.__asked);
+  await page.keyboard.type(" @");
+  const open = await poll(listed);
+  step(
+    "with nothing typed: today, the people who can open the note, a line, everyone else, then documents",
+    JSON.stringify(open?.slice(0, 9)) ===
+      JSON.stringify([
+        "[Date]",
+        `Today · ${todayWords} *`,
+        "[People]",
+        "Maya Patel",
+        "Sam Lee",
+        "—",
+        "Bo Li · can't open this",
+        "Sam Lee · can't open this",
+        "Zed Quill · can't open this",
+      ]) &&
+      open[9] === "[Documents]" &&
+      !open.some((r) => r.startsWith("Dana")),
+    JSON.stringify(open),
+  );
+  step("opening it asks for the people anew", (await page.evaluate(() => window.__asked)) === asked + 1);
+
+  await page.keyboard.type("ze");
+  const zed = await poll(async () => {
+    const rows = await listed();
+    return rows?.length === 2 ? rows : null;
+  });
+  step("what is typed filters the people", JSON.stringify(zed) === JSON.stringify(["[People]", "Zed Quill · can't open this *"]), JSON.stringify(zed));
+  await page.keyboard.press("Enter");
+  await poll(async () => !(await listed()));
+  const told = await page.evaluate(() => [window.__notices[window.__notices.length - 1], window.__shares]);
+  step(
+    "picking somebody who can't open the note puts their pill in, and says so with whom to share it with",
+    (await lastLine("talk")) === "End line @Zed Quill " &&
+      (await pillsOf("talk")).includes("@Zed Quill=m-6") &&
+      JSON.stringify(told) === JSON.stringify(["Zed Quill can't open this. Share it?", ["m-6"]]),
+    `${JSON.stringify(await lastLine("talk"))} ${JSON.stringify(told)}`,
+  );
+
+  await page.keyboard.type("@may");
+  await poll(listed);
+  await page.keyboard.press("Enter");
+  await poll(async () => !(await listed()));
+  const notices = await page.evaluate(() => window.__notices.length);
+  step(
+    "somebody who can open it is mentioned with nothing said",
+    (await lastLine("talk")) === "End line @Zed Quill @Maya Patel " && (await page.evaluate(() => window.__shares.length)) === 1,
+    await lastLine("talk"),
+  );
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  step("Backspace takes a pill out whole", (await lastLine("talk")) === "End line @Zed Quill ", JSON.stringify(await lastLine("talk")));
+
+  // The pointer chooses a row only by moving: a list that opens under a
+  // pointer at rest leaves the choice with the keyboard.
+  const FIRST = JSON.stringify(["[People]", "Sam Lee *", "—", "Sam Lee · can't open this"]);
+  const SECOND = JSON.stringify(["[People]", "Sam Lee", "—", "Sam Lee · can't open this *"]);
+  /** The middle of the list's second row, once the list has stopped moving. */
+  const secondRow = () => {
+    let last = null;
+    return poll(async () => {
+      const now = await page.evaluate(() => {
+        const menu = [...document.querySelectorAll(".doc-mention-menu:not(.for-comment)")].find((m) => !m.hidden);
+        const r = menu?.querySelectorAll(".row")[1]?.getBoundingClientRect();
+        return r ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+      });
+      const still = now && last && now.x === last.x && now.y === last.y;
+      last = now;
+      return still ? now : null;
+    });
+  };
+  const shut = async () => {
+    await page.keyboard.press("Escape");
+    await poll(async () => !(await listed()));
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press("Backspace");
+  };
+  // Park the pointer where the list's second row is, until the list opens under it.
+  let parked = null;
+  for (let round = 0; round < 4; round += 1) {
+    await page.keyboard.type("@sam");
+    const at = await secondRow();
+    if (parked && at.x === parked.x && at.y === parked.y) break;
+    await page.mouse.move(at.x, at.y);
+    parked = at;
+    await shut();
+  }
+  await page.waitForTimeout(250);
+  const under = await page.evaluate((at) => Boolean(document.elementFromPoint(at.x, at.y)?.closest(".doc-mention-menu .row")), parked);
+  const rested = JSON.stringify(await listed());
+  await page.mouse.move(parked.x + 2, parked.y + 2);
+  await page.mouse.move(parked.x + 4, parked.y + 3);
+  const moved = await poll(async () => (JSON.stringify(await listed()) === SECOND ? SECOND : null), 2000).catch(() => null);
+  await shut();
+  await page.mouse.move(5, 5);
+  step(
+    "a list that opens under a pointer at rest keeps the first row chosen; the pointer chooses a row when it moves",
+    under && rested === FIRST && moved === SECOND && (await lastLine("talk")) === "End line @Zed Quill ",
+    `${under ? "under the pointer" : "not under the pointer"} ${rested} ${moved} ${JSON.stringify(await lastLine("talk"))}`,
+  );
+
+  // Two people of one name: whoever is picked is who is meant, and a second
+  // of the name is told the first keeps it.
+  await page.keyboard.type("@sam");
+  const sams = await poll(listed);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await poll(async () => !(await listed()));
+  await page.keyboard.type("@sam");
+  await poll(listed);
+  await page.keyboard.press("Enter");
+  await poll(async () => !(await listed()));
+  const said2 = await page.evaluate((from) => [window.__notices.slice(from), window.__shares], notices);
+  step(
+    "of two people of one name the one picked is mentioned; a second of the name is told the first keeps it",
+    JSON.stringify(sams) === JSON.stringify(["[People]", "Sam Lee *", "—", "Sam Lee · can't open this"]) &&
+      JSON.stringify((await pillsOf("talk")).slice(-2)) === JSON.stringify(["@Sam Lee=m-4", "@Sam Lee=m-3"]) &&
+      JSON.stringify(said2) ===
+        JSON.stringify([
+          ["Sam Lee can't open this. Share it?", "This already mentions another Sam Lee. A mention goes by its name, so this one means them too."],
+          ["m-6", "m-4"],
+        ]),
+    `${JSON.stringify(sams)} ${JSON.stringify(said2)}`,
+  );
+
+  await page.keyboard.type("@tod");
+  const tod = await poll(listed);
+  await page.keyboard.press("Enter");
+  await poll(async () => !(await listed()));
+  await page.keyboard.type("@5 dec");
+  const typed = await poll(async () => {
+    const rows = await listed();
+    return rows?.[0] === "[Date]" ? rows : null;
+  });
+  await page.keyboard.press("Tab");
+  await poll(async () => !(await listed()));
+  const year = today.getFullYear();
+  step(
+    "a date is picked by a word or typed, and written as words with no @",
+    JSON.stringify(tod?.slice(0, 2)) === JSON.stringify(["[Date]", `Today · ${todayWords} *`]) &&
+      typed?.[1]?.startsWith(`December 5, ${year} · `) &&
+      (await lastLine("talk")).endsWith(`@Sam Lee @Sam Lee ${todayWords} December 5, ${year} `),
+    `${JSON.stringify(typed)} ${JSON.stringify(await lastLine("talk"))}`,
+  );
+  await page.keyboard.type("@31/02 x");
+  await page.waitForTimeout(150);
+  step("a date that doesn't exist offers nothing, and a space leaves it as typed", (await listed()) === null && (await lastLine("talk")).endsWith("@31/02 x"));
+
+  await page.waitForTimeout(400);
+  const now = await said("talk");
+  step(
+    "what is written: an @ and each person's name, the first of a name its record, a date as words",
+    now.md.includes(`End line @Zed Quill @Sam Lee @Sam Lee ${todayWords} December 5, ${year} @31/02 x`) &&
+      JSON.stringify(now.people) ===
+        JSON.stringify({ "maya patel": "m-1", "dana old": "m-5", "bo li": "m-2", "zed quill": "m-6", "sam lee": "m-4" }),
+    `${JSON.stringify(now.people)} ${now.md.split("\n").filter((l) => l.startsWith("End")).join("")}`,
+  );
+
+  // A name typed by hand, in a note everyone can open.
+  await page.click(`${editor("q1")} p:last-of-type`);
+  await page.keyboard.press("End");
+  await page.keyboard.type(" @zed quill, and @Sam Lee");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  const hand = await said("q1");
+  step(
+    "an @ and a full name typed by hand gets its record when exactly one person has the name",
+    JSON.stringify(hand.people) === JSON.stringify({ "zed quill": "m-6" }) && hand.md.includes("@zed quill, and @Sam Lee"),
+    JSON.stringify(hand.people),
+  );
+}
+
+/* ---------- People in a comment's box ---------- */
+{
+  const boxList = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-testid="comment-people"]');
+      if (!el) return null;
+      return [...el.querySelectorAll(".row, .rule")].map((c) =>
+        c.classList.contains("rule")
+          ? "—"
+          : `${c.querySelector(".name").textContent}${c.querySelector(".where") ? " · can't" : ""}${c.classList.contains("selected") ? " *" : ""}`,
+      );
+    });
+  await page.click('[data-note="talk"] .comment-card');
+  const box = '[data-note="talk"] .comment-reply-composer textarea';
+  await poll(() => page.$(box));
+  await page.click(box);
+  await page.keyboard.type("ok @");
+  const open = await poll(boxList);
+  step(
+    "an @ in a comment's box offers people: those who can open the document, a line, then the rest",
+    JSON.stringify(open) === JSON.stringify(["Maya Patel *", "Sam Lee", "—", "Bo Li · can't", "Sam Lee · can't", "Zed Quill · can't"]),
+    JSON.stringify(open),
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(100);
+  step(
+    "Esc closes the list and leaves the box and its text",
+    (await boxList()) === null && (await page.$eval(box, (e) => e.value)) === "ok @" && (await page.evaluate((sel) => document.activeElement === document.querySelector(sel), box)),
+  );
+  await page.keyboard.type(" @bo");
+  await poll(boxList);
+  await page.keyboard.press("Enter");
+  await poll(async () => (await boxList()) === null);
+  const value = await page.$eval(box, (e) => e.value);
+  const picked = await page.evaluate(() => window.__picked);
+  step(
+    "Enter picks: the box says @ and the name, and the app hears who",
+    value === "ok @ @Bo Li " && JSON.stringify(picked) === JSON.stringify(["m-2"]),
+    `${JSON.stringify(value)} ${JSON.stringify(picked)}`,
+  );
+  await page.keyboard.type("thanks");
+  await page.keyboard.press("Enter");
+  const posted = await poll(async () => {
+    const bodies = await page.$$eval('[data-note="talk"] .comment-entry-body', (els) => els.map((e) => e.innerHTML));
+    return bodies.length === 2 ? bodies : null;
+  });
+  await page.waitForTimeout(400);
+  const now = await said("talk");
+  step(
+    "the reply keeps its words and shows the mention as a pill",
+    posted?.[1] === 'ok @ <span class="person-pill" data-person="m-2">@Bo Li</span> thanks' && now.md.includes(": ok @ @Bo Li thanks<<}"),
+    JSON.stringify(posted),
+  );
+}
+
+/* ---------- A copy takes its mentions' people with it ---------- */
+{
+  await page.evaluate((sel) => {
+    const p = [...document.querySelectorAll(`${sel} p`)].find((x) => x.textContent.startsWith("End line"));
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    const s = window.getSelection();
+    s.removeAllRanges();
+    s.addRange(range);
+  }, editor("talk"));
+  await page.waitForTimeout(150);
+  const copied = await page.evaluate((sel) => {
+    const data = new DataTransfer();
+    document.querySelector(sel).dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    window.__copied = data;
+    return { text: data.getData("text/plain"), links: data.getData("application/x-doklin-links") };
+  }, editor("talk"));
+  const carried = copied.links ? JSON.parse(copied.links) : null;
+  step(
+    "a copy's text says @ and the names, and its people go beside it",
+    copied.text.startsWith("End line @Zed Quill @Sam Lee @Sam Lee ") &&
+      !copied.text.includes("doklin-records") &&
+      carried?.people.some((r) => r.id === "sam lee" && r.member === "m-4") &&
+      carried.people.some((r) => r.id === "zed quill" && r.member === "m-6"),
+    `${JSON.stringify(copied.text)} ${copied.links}`,
+  );
+  await page.click(`${editor("other")} p:last-of-type`);
+  await page.keyboard.press("End");
+  await page.evaluate((sel) => {
+    document.querySelector(sel).dispatchEvent(new ClipboardEvent("paste", { clipboardData: window.__copied, bubbles: true, cancelable: true }));
+  }, editor("other"));
+  await page.waitForTimeout(400);
+  const pasted = await pillsOf("other");
+  const other = await said("other");
+  step(
+    "pasted into another note, a mention of a name two people share still means who it meant",
+    JSON.stringify(pasted) === JSON.stringify(["@Zed Quill=m-6", "@Sam Lee=m-4", "@Sam Lee=m-4"]) &&
+      other.people["sam lee"] === "m-4" &&
+      other.people["zed quill"] === "m-6",
+    `${JSON.stringify(pasted)} ${JSON.stringify(other.people)}`,
+  );
+}
+
 /* ---------- The iPhone's editor page, driven as the app drives it ---------- */
 {
   const phone = await browser.newPage({ viewport: { width: 390, height: 760 } });
@@ -314,6 +691,8 @@ const menu = () =>
         ],
         recent: [],
         workspace: "Acme",
+        people: null,
+        readers: null,
         block: null,
         prefix: null,
         tags: [],
@@ -345,6 +724,62 @@ const menu = () =>
     JSON.stringify(relinked),
   );
 
+  // People: the page is handed whom the note can mention and who can open
+  // it, shows a recorded mention as a pill, and hands back its record; a
+  // pick of somebody who can't open the note is told to the app with who.
+  const people = [
+    { id: "m-1", name: "Maya Chen", gone: false },
+    { id: "m-2", name: "Bo Li", gone: false },
+  ];
+  await phone.evaluate(
+    (people) =>
+      window.doklin.load({
+        markdown: "# Phone\n\nAsk @Maya C.\n\nEnd\n",
+        base: "/doc/My%20files/",
+        meta: '{"doklin":"meta","v":1}\n{"t":"person","id":"maya c","member":"m-1"}\n',
+        note: "My files/phone.md",
+        name: "phone",
+        documents: [{ path: "My files/phone.md", fileId: "f-phone", section: "p-me" }],
+        recent: [],
+        workspace: "Acme",
+        people,
+        readers: ["m-1"],
+        block: null,
+        prefix: null,
+        naming: false,
+        tags: [],
+      }),
+    people,
+  );
+  const mentioned = await poll(() => phone.evaluate(() => window.doklinMessages.filter((m) => m.kind === "loaded")[1]));
+  const phonePills = await phone.$$eval("#editor .person-pill", (els) => els.map((e) => e.textContent));
+  step(
+    "the iPhone's editor shows a mention as a pill and hands back its record",
+    mentioned?.markdown === "# Phone\n\nAsk @Maya Chen.\n\nEnd\n" &&
+      JSON.stringify(mentioned.people) === JSON.stringify([["maya chen", "m-1"]]) &&
+      JSON.stringify(phonePills) === JSON.stringify(["@Maya Chen"]),
+    `${JSON.stringify(mentioned)} ${JSON.stringify(phonePills)}`,
+  );
+  await phone.click("#editor .ProseMirror p:last-of-type");
+  await phone.keyboard.press("End");
+  await phone.keyboard.type(" @bo");
+  const phoneRows = await poll(() =>
+    phone.evaluate(() => {
+      const el = [...document.querySelectorAll(".doc-mention-menu")].find((m) => !m.hidden);
+      const rows = el ? [...el.querySelectorAll(".row .name")].map((r) => r.textContent) : [];
+      return rows.length > 0 ? rows : null;
+    }),
+  );
+  await phone.keyboard.press("Enter");
+  const notice = await poll(() => phone.evaluate(() => window.doklinMessages.find((m) => m.kind === "notice")));
+  step(
+    "its @ list offers people, and a pick of somebody who can't open the note tells the app who",
+    JSON.stringify(phoneRows) === JSON.stringify(["Bo Li"]) &&
+      notice?.message === "Bo Li can't open this. Share it?" &&
+      notice.share === "m-2",
+    `${JSON.stringify(phoneRows)} ${JSON.stringify(notice)}`,
+  );
+
   // A note's tags under its title, read from the block the page holds; a
   // block changed elsewhere is what a write puts back from then on.
   const list = [
@@ -362,6 +797,8 @@ const menu = () =>
         documents: [],
         recent: [],
         workspace: "Acme",
+        people: null,
+        readers: null,
         block: null,
         prefix: null,
         naming: false,

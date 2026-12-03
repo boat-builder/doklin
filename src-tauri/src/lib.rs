@@ -38,6 +38,9 @@ mod bring_in;
 mod boards;
 #[cfg(target_os = "macos")]
 mod cli_install;
+// macOS-only: the Mac's own banners for what this person was told.
+#[cfg(target_os = "macos")]
+mod banners;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use notify_debouncer_full::{new_debouncer, DebounceEventResult, Debouncer, FileIdMap};
@@ -1897,7 +1900,12 @@ pub fn run() {
             cloud::cloud_link,
             cloud::cloud_follow_link,
             cloud::cloud_recent,
+            cloud::cloud_directory,
             cloud::cloud_documents,
+            cloud::cloud_notifications,
+            cloud::cloud_notifications_read,
+            cloud::cloud_banners,
+            cloud::cloud_set_banners,
             cloud::cloud_publish,
             cloud::cloud_unpublish,
             cloud::cloud_set_root,
@@ -1934,6 +1942,9 @@ pub fn run() {
             // The cloud engines start with the app: one per connected
             // workspace, from cloud.json.
             engine::init(&handle);
+            // macOS-only: a banner chosen comes back to this app.
+            #[cfg(target_os = "macos")]
+            banners::init(&handle);
             // The versioners start with it too: one per open folder.
             // `reconcile` starts the rest as windows report in.
             engine::init_versions(&handle);

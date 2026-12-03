@@ -67,6 +67,20 @@ struct WorkspaceSwitcher: View {
                                             .font(.footnote)
                                             .foregroundStyle(Theme.text2)
                                     }
+                                    // What this person was told there and
+                                    // has not read: this tab bar's badge
+                                    // counts the workspace on screen alone.
+                                    if let unread = NotificationWords.badge(status.notifications.unread) {
+                                        Spacer(minLength: 8)
+                                        Text(unread)
+                                            .font(.caption.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Theme.sheet)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Theme.accent, in: Capsule())
+                                            .accessibilityLabel("\(unread) unread notifications")
+                                    }
                                 }
                             }
                         }
@@ -163,6 +177,8 @@ struct SettingsView: View {
     @State private var publishingLibrary = false
     @State private var failure: String?
     @State private var question: Question?
+    /// *Show banners*, as the engine last said: nil until it has.
+    @State private var banners: Bool?
 
     var body: some View {
         List {
@@ -186,6 +202,18 @@ struct SettingsView: View {
                 if workspace.may("agents.own") { row("Your agents", "terminal", .agents) }
                 if workspace.may("devices.own") { row("Your devices", "laptopcomputer.and.iphone", .devices) }
                 row("Here now", "dot.radiowaves.left.and.right", .hereNow, count: workspace.status?.presence.count)
+            }
+            if let banners {
+                Section {
+                    Toggle(isOn: Binding(get: { banners }, set: { show(banners: $0) })) {
+                        Label("Show banners", systemImage: "bell.badge")
+                    }
+                    .accessibilityIdentifier("settings-banners")
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("Say so on this \(device.kind) when something is shared with you or you are mentioned. The Notifications tab counts either way.")
+                }
             }
             Section("Pages and history") {
                 row("Published pages", "globe", .publishedPages, count: workspace.status?.public.count)
@@ -213,6 +241,7 @@ struct SettingsView: View {
         }
         .navigationTitle(workspace.name)
         .navigationBarTitleDisplayMode(.inline)
+        .task { banners = await device.banners() }
         .sheet(isPresented: $publishingLibrary) {
             PublishView(workspace: workspace, path: TreeModel.libraryFolder, kind: .dir) { path.append(.publishedPages) }
         }
@@ -265,6 +294,20 @@ struct SettingsView: View {
 
     private var failureShown: Binding<Bool> {
         Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+    }
+
+    /// *Show banners* is the device's, for every workspace on it.
+    private func show(banners on: Bool) {
+        let before = banners
+        banners = on
+        Task {
+            do {
+                try await device.setBanners(on)
+            } catch {
+                banners = before
+                failure = (error as? DoklinError)?.message ?? error.localizedDescription
+            }
+        }
     }
 
     /// The Cloudflare plan the domain's limits come from: the superadmin's to

@@ -3,7 +3,8 @@ import SwiftUI
 /// A line along the bottom of a workspace saying what just happened, with
 /// the one thing to do about it — "Undo", "Open" — as the Mac's toasts do.
 /// One at a time: a new one takes the place of the last. One with an action
-/// stays until it is dismissed; one without goes after nine seconds.
+/// stays until it is dismissed; one without goes after nine seconds, and so
+/// does news (`fades`), which the Notifications list keeps.
 @MainActor
 @Observable
 final class Toaster {
@@ -23,10 +24,10 @@ final class Toaster {
 
     private(set) var shown: Toast?
 
-    func show(_ text: String, tone: Toast.Tone = .done, action: Action? = nil) {
+    func show(_ text: String, tone: Toast.Tone = .done, action: Action? = nil, fades: Bool = false) {
         let toast = Toast(text: text, tone: tone, action: action)
         shown = toast
-        guard action == nil else { return }
+        guard action == nil || fades else { return }
         Task {
             try? await Task.sleep(nanoseconds: 9_000_000_000)
             if shown?.id == toast.id { shown = nil }

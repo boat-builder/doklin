@@ -331,7 +331,17 @@ final class PeopleUITests: UITestCase {
         }
         says(reveal(budget, "the folder Cy shared, under Shared with me"), "Shared with you", "its row says it is shared with her")
         record("shared with me")
-        budget.tap()
+
+        // She was told of it: Notifications lists what Cy shared, in a
+        // sentence.
+        tab("Notifications")
+        says(
+            expect(marked("notification-shared"), "what Cy shared, in her Notifications", timeout: 60),
+            "Cy shared “Budget” with you", "the row says who shared what"
+        )
+        record("notifications")
+        browse()
+        reveal(budget, "the folder Cy shared, back in Browse").tap()
         reveal(marked("entry-Numbers"), "the note in the folder, opened in place").tap()
         expect(text(containing: "Shared by Cy, in Budget."), "the shared note, read", timeout: 60)
         says(expect(marked("audience"), "who can open the shared note"), "You and 1 other", "Cy and she can open the shared note")

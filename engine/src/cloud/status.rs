@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use super::manifest::{PublicKind, SpaceKind};
+use super::manifest::{PublicKind, SpaceKind, Unread};
 use super::pace::{Cause, Mode, Plan};
-use super::remote::{AgentRecord, InviteRecord, MemberRecord, DeviceRecord, WorkspaceRecord};
+use super::remote::{AgentRecord, DeviceRecord, InviteRecord, MemberRecord, NotificationKind, WorkspaceRecord};
 use super::tags::TagDef;
 
 /// `CloudStatus[]` — the whole model, on every change.
@@ -44,6 +44,12 @@ pub const EV_REMOVED: &str = "cloud-removed";
 /// `{root, slug, path}` — a page asked for an address that is another
 /// section's on this domain, and was not published.
 pub const EV_ADDRESS_TAKEN: &str = "cloud-address-taken";
+/// `{root, items: Notification[], front}` — what this person was told since
+/// this device last showed them anything, newest first. Each once, on one
+/// poll; nothing on a device's first, and nothing on a device that shows no
+/// banners (`cloud_set_banners`). `front`: a window of the workspace has
+/// focus, so the app says it itself; otherwise the device's own banner does.
+pub const EV_NOTIFIED: &str = "cloud-notified";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -124,6 +130,11 @@ pub struct CloudStatus {
     /// and the restricted folders they are in — that have a folder on this
     /// Mac.
     pub spaces: Vec<SpaceStatus>,
+    /// How many of this person's notifications are unread (100 at most), and
+    /// when the newest of those was written, 0 when none is: as the last
+    /// poll that could say said, and as a page read or a mark made here
+    /// since left it. The list itself is `cloud_notifications`.
+    pub notifications: Unread,
 }
 
 /// `CloudStatus.usage`: this device's requests today on this domain, and
@@ -340,6 +351,58 @@ pub struct DirectoryPerson {
     pub name: String,
     /// For an agent, whose it is (a member id).
     pub person: Option<String>,
+    /// A person who was removed: still the name on what they wrote, and
+    /// offered nowhere.
+    pub gone: bool,
+}
+
+/// `cloud_notifications`: one page of what this person was told, newest
+/// first. Mirrored in src/cloud.ts and ios/DoklinKit (`Payloads.swift`), both
+/// `CloudNotifications`: change all three.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notifications {
+    pub items: Vec<Notification>,
+    /// How many are unread, 100 at most.
+    pub unread: u32,
+    /// There are older ones: what `cloud_notifications` takes as `before`
+    /// for the page after.
+    pub next: Option<String>,
+}
+
+/// One notification, as `cloud_notifications` and `cloud-notified` tell it:
+/// the domain's row, which holds ids alone, with what it is about named as
+/// this device has it now. Mirrored in src/cloud.ts and ios/DoklinKit
+/// (`Payloads.swift`), both `CloudNotification`: change all three. A browser
+/// names its own the same way (`named`, src/web/workspace.ts): change both.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notification {
+    pub id: String,
+    pub kind: NotificationKind,
+    /// Who did it: a member id, or an agent's.
+    pub actor: String,
+    /// The same in words, resolved like every other `by`.
+    pub by: String,
+    /// The whole of it as one sentence, "Maya shared “Q3 plan” with you":
+    /// what a row, a toast and a banner all say.
+    pub text: String,
+    /// What it is about, by name: what was shared, or the document a mention
+    /// is in. Null while this device cannot say: a document that is not here
+    /// yet, a share not heard of.
+    pub name: Option<String>,
+    /// Where that is on this device, workspace-relative: a shared folder, or
+    /// a document's file. Null while it is not here.
+    pub path: Option<String>,
+    /// `path` is a folder.
+    pub dir: bool,
+    /// The section the row names, in words — `Library`, `My files`, or what
+    /// a share is called: what a mention says of where it is while its
+    /// document has no name here. For something shared, the share itself.
+    /// Null for one this device has not heard of.
+    pub section: Option<String>,
+    pub at: u64,
+    pub read: bool,
 }
 
 /// Another Mac here now. Resolved by the engine like every other `by`: the

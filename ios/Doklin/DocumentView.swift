@@ -83,6 +83,17 @@ struct DocumentView: View {
             } message: {
                 Text(model.problem ?? "")
             }
+            // Somebody just mentioned can't open the note: the sentence
+            // that says so, with the way to share it with them.
+            .alert("Doklin", isPresented: unsharedShown, presenting: session?.unshared) { unshared in
+                Button("Share") {
+                    sharing = ShareTarget(path: model.path, isFolder: false, pick: unshared.person.id)
+                }
+                .accessibilityIdentifier("mention-share")
+                Button("Not now", role: .cancel) {}
+            } message: { unshared in
+                Text(unshared.message)
+            }
             .modifier(FindQuestion(asking: $askingFind, words: $findWords) { words in
                 let wanted = words.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !wanted.isEmpty else { return }
@@ -113,11 +124,21 @@ struct DocumentView: View {
                 model.load()
                 comments.load()
             }
-            .task { await workspace.loadDocuments() }
+            .task {
+                await workspace.loadDocuments()
+                await workspace.loadDirectory()
+            }
             .onChange(of: workspace.documents) {
                 model.relink()
                 session?.documentsChanged()
             }
+            // Who is in the workspace, and who can open the note (a share
+            // just made): its mentions, and whom it offers, follow.
+            .onChange(of: workspace.directory) {
+                model.relink()
+                session?.peopleChanged()
+            }
+            .onChange(of: workspace.readers(of: model.path)) { session?.peopleChanged() }
             .task(id: model.phase == .loaded) {
                 guard model.phase == .loaded else { return }
                 if naming {
@@ -163,6 +184,10 @@ struct DocumentView: View {
                 // what is shown, edited and outlined is the markdown again.
                 if gone { showingPage = false }
             }
+    }
+
+    private var unsharedShown: Binding<Bool> {
+        Binding(get: { session?.unshared != nil }, set: { if !$0 { session?.unshared = nil } })
     }
 
     private var problemShown: Binding<Bool> {

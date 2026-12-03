@@ -152,7 +152,7 @@ final class LinksTests: XCTestCase {
         {"t":"tcols","id":"x","cols":[100]}
 
         """
-        let (during, then) = MetaFile.withLinks(disk, [LinkRecord(id: "b.md", file: "f-b")])
+        let (during, then) = MetaFile.withRecords(disk, links: [LinkRecord(id: "b.md", file: "f-b")], people: [], directory: [])
         let first = MetaFile.parse(during ?? "")
         let last = MetaFile.parse(then ?? "")
         XCTAssertEqual(Set(first.links.map(\.id.string)), ["a.md", "b.md"])
@@ -160,11 +160,11 @@ final class LinksTests: XCTestCase {
         XCTAssertTrue((then ?? "").contains(#"{"t":"tcols","id":"x","cols":[100]}"#))
 
         // Nothing changes: nothing is written.
-        let same = MetaFile.withLinks(disk, [LinkRecord(id: "a.md", file: "f-a")])
+        let same = MetaFile.withRecords(disk, links: [LinkRecord(id: "a.md", file: "f-a")], people: [], directory: [])
         XCTAssertNil(same.whileWriting)
         XCTAssertNil(same.then)
         // No sidecar and no records: none is made.
-        let none = MetaFile.withLinks(nil, [])
+        let none = MetaFile.withRecords(nil, links: [], people: [], directory: [])
         XCTAssertNil(none.whileWriting)
         XCTAssertNil(none.then)
     }

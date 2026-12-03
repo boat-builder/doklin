@@ -1,0 +1,644 @@
+{
+  "about": "Cases the people rules of the Mac and browser (src/docPeople.ts) and of the iPhone's port (ios/DoklinKit, Markdown/Mentions.swift) must answer alike: the name a record is filed under (fold), the mentions a run of text makes of some names (find; `at` and `end` count UTF-16 units, `names` are folded), and the records a sidecar is to hold with its comments' mentions (sidecar; `note` null is a write that is not of the text). What a save writes for a document's mentions (save: what follows each `@`, null where the words stay, and the records) is src/docPeople.ts's alone: the iPhone's notes are saved by that code, in its editor's page. `people` is the directory every save and sidecar case is read with. Read by verify-harness/people.test.mjs and MentionsTests.swift.",
+  "people": [
+    {
+      "id": "m-1",
+      "name": "Maya Chen",
+      "gone": false
+    },
+    {
+      "id": "m-2",
+      "name": "Bo Li",
+      "gone": false
+    },
+    {
+      "id": "m-3",
+      "name": "Sam Lee",
+      "gone": false
+    },
+    {
+      "id": "m-4",
+      "name": "Sam Lee",
+      "gone": false
+    },
+    {
+      "id": "m-5",
+      "name": "Dana Old",
+      "gone": true
+    }
+  ],
+  "fold": [
+    {
+      "name": "Maya Chen",
+      "folded": "maya chen"
+    },
+    {
+      "name": "  Maya   Chen ",
+      "folded": "maya chen"
+    },
+    {
+      "name": "MAYA\tCHEN",
+      "folded": "maya chen"
+    },
+    {
+      "name": "Maya Chen",
+      "folded": "maya chen"
+    },
+    {
+      "name": "José Álvarez",
+      "folded": "josé álvarez"
+    },
+    {
+      "name": "ΟΔΥΣΣΕΥΣ",
+      "folded": "οδυσσευσ"
+    },
+    {
+      "name": "İpek",
+      "folded": "i̇pek"
+    },
+    {
+      "name": "O'Neil-Smith",
+      "folded": "o'neil-smith"
+    },
+    {
+      "name": "",
+      "folded": ""
+    }
+  ],
+  "find": [
+    {
+      "about": "at the start of the text",
+      "text": "@Maya Chen said so",
+      "names": [
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 0,
+          "end": 10,
+          "name": "maya chen"
+        }
+      ]
+    },
+    {
+      "about": "after a space or punctuation, in any case",
+      "text": "ask @maya chen, (@Maya Chen) —@MAYA CHEN!",
+      "names": [
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 4,
+          "end": 14,
+          "name": "maya chen"
+        },
+        {
+          "at": 17,
+          "end": 27,
+          "name": "maya chen"
+        },
+        {
+          "at": 30,
+          "end": 40,
+          "name": "maya chen"
+        }
+      ]
+    },
+    {
+      "about": "never inside a word: an email address stays one",
+      "text": "mail bo@maya chen",
+      "names": [
+        "maya chen"
+      ],
+      "found": []
+    },
+    {
+      "about": "a name that runs on into a letter or a digit is another word",
+      "text": "@Maya Chenoweth, @Maya Chen2, @Maya Chen's",
+      "names": [
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 30,
+          "end": 40,
+          "name": "maya chen"
+        }
+      ]
+    },
+    {
+      "about": "where two names fit, the longer is meant",
+      "text": "@Maya Chen and @Maya",
+      "names": [
+        "maya",
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 0,
+          "end": 10,
+          "name": "maya chen"
+        },
+        {
+          "at": 15,
+          "end": 20,
+          "name": "maya"
+        }
+      ]
+    },
+    {
+      "about": "any run of spaces between a name's words",
+      "text": "@Maya  \tChen and @Maya Chen",
+      "names": [
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 0,
+          "end": 12,
+          "name": "maya chen"
+        },
+        {
+          "at": 17,
+          "end": 27,
+          "name": "maya chen"
+        }
+      ]
+    },
+    {
+      "about": "never across a line's end",
+      "text": "@Maya\nChen",
+      "names": [
+        "maya chen"
+      ],
+      "found": []
+    },
+    {
+      "about": "across a line's end, the shorter name is the one there",
+      "text": "@Maya\nChen",
+      "names": [
+        "maya",
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 0,
+          "end": 5,
+          "name": "maya"
+        }
+      ]
+    },
+    {
+      "about": "a backslash before punctuation is markdown's escape",
+      "text": "@Maya\\_Chen and x.\\@Maya\\_Chen",
+      "names": [
+        "maya_chen"
+      ],
+      "found": [
+        {
+          "at": 0,
+          "end": 11,
+          "name": "maya_chen"
+        },
+        {
+          "at": 19,
+          "end": 30,
+          "name": "maya_chen"
+        }
+      ]
+    },
+    {
+      "about": "an escaped @ after a letter is still inside a word",
+      "text": "x\\@Maya Chen",
+      "names": [
+        "maya chen"
+      ],
+      "found": []
+    },
+    {
+      "about": "letters outside ASCII, each lowered on its own",
+      "text": "@josé ÁLVAREZ! @İPEK @i̇pek @ΟΔΥΣΣΕΥΣ",
+      "names": [
+        "josé álvarez",
+        "i̇pek",
+        "οδυσσευσ"
+      ],
+      "found": [
+        {
+          "at": 0,
+          "end": 13,
+          "name": "josé álvarez"
+        },
+        {
+          "at": 15,
+          "end": 20,
+          "name": "i̇pek"
+        },
+        {
+          "at": 21,
+          "end": 27,
+          "name": "i̇pek"
+        },
+        {
+          "at": 28,
+          "end": 37,
+          "name": "οδυσσευσ"
+        }
+      ]
+    },
+    {
+      "about": "after a character of two halves",
+      "text": "🎉@Maya Chen",
+      "names": [
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 2,
+          "end": 12,
+          "name": "maya chen"
+        }
+      ]
+    },
+    {
+      "about": "an @ after an @",
+      "text": "@@Maya Chen",
+      "names": [
+        "maya chen"
+      ],
+      "found": [
+        {
+          "at": 1,
+          "end": 11,
+          "name": "maya chen"
+        }
+      ]
+    },
+    {
+      "about": "a name that holds an @",
+      "text": "cc @dave@example.com, please",
+      "names": [
+        "dave@example.com"
+      ],
+      "found": [
+        {
+          "at": 3,
+          "end": 20,
+          "name": "dave@example.com"
+        }
+      ]
+    },
+    {
+      "about": "no names, no mentions",
+      "text": "@Maya Chen",
+      "names": [],
+      "found": []
+    }
+  ],
+  "save": [
+    {
+      "about": "1. made with a person: theirs, even a name two people share",
+      "mentions": [
+        {
+          "name": "Sam Lee",
+          "member": "m-4"
+        }
+      ],
+      "records": [],
+      "names": [
+        "Sam Lee"
+      ],
+      "out": [
+        {
+          "id": "sam lee",
+          "member": "m-4"
+        }
+      ]
+    },
+    {
+      "about": "2. a record is kept, and written as the person's name now",
+      "mentions": [
+        {
+          "name": "Maya C"
+        }
+      ],
+      "records": [
+        {
+          "id": "maya c",
+          "member": "m-1"
+        }
+      ],
+      "names": [
+        "Maya Chen"
+      ],
+      "out": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ]
+    },
+    {
+      "about": "3. a name exactly one person has gets a record, in any case, and its words stay",
+      "mentions": [
+        {
+          "name": "bo li"
+        }
+      ],
+      "records": [],
+      "names": [
+        null
+      ],
+      "out": [
+        {
+          "id": "bo li",
+          "member": "m-2"
+        }
+      ]
+    },
+    {
+      "about": "3. a name two people share, nobody has, or somebody removed had stays text",
+      "mentions": [
+        {
+          "name": "Sam Lee"
+        },
+        {
+          "name": "Nobody"
+        },
+        {
+          "name": "Dana Old"
+        }
+      ],
+      "records": [],
+      "names": [
+        null,
+        null,
+        null
+      ],
+      "out": []
+    },
+    {
+      "about": "4. a record no mention uses is dropped",
+      "mentions": [
+        {
+          "name": "Maya Chen"
+        }
+      ],
+      "records": [
+        {
+          "id": "bo li",
+          "member": "m-2"
+        }
+      ],
+      "names": [
+        null
+      ],
+      "out": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ]
+    },
+    {
+      "about": "two people of one name: the first mentioned keeps it",
+      "mentions": [
+        {
+          "name": "Sam Lee",
+          "member": "m-3"
+        },
+        {
+          "name": "Sam Lee",
+          "member": "m-4"
+        }
+      ],
+      "records": [],
+      "names": [
+        "Sam Lee",
+        "Sam Lee"
+      ],
+      "out": [
+        {
+          "id": "sam lee",
+          "member": "m-3"
+        }
+      ]
+    },
+    {
+      "about": "a typed name a pill also says means the pill's person",
+      "mentions": [
+        {
+          "name": "Sam Lee",
+          "member": "m-4"
+        },
+        {
+          "name": "sam lee"
+        }
+      ],
+      "records": [],
+      "names": [
+        "Sam Lee",
+        null
+      ],
+      "out": [
+        {
+          "id": "sam lee",
+          "member": "m-4"
+        }
+      ]
+    },
+    {
+      "about": "somebody removed keeps their record, under the name the directory has",
+      "mentions": [
+        {
+          "name": "Dana"
+        }
+      ],
+      "records": [
+        {
+          "id": "dana",
+          "member": "m-5"
+        }
+      ],
+      "names": [
+        "Dana Old"
+      ],
+      "out": [
+        {
+          "id": "dana old",
+          "member": "m-5"
+        }
+      ]
+    },
+    {
+      "about": "somebody the directory does not list yet keeps the words they were made with",
+      "mentions": [
+        {
+          "name": "New Person",
+          "member": "m-99"
+        }
+      ],
+      "records": [],
+      "names": [
+        "New Person"
+      ],
+      "out": [
+        {
+          "id": "new person",
+          "member": "m-99"
+        }
+      ]
+    }
+  ],
+  "sidecar": [
+    {
+      "about": "the note's records, and one for a comment's mention of a name one person has",
+      "note": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ],
+      "bodies": [
+        "thanks @Bo Li"
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ],
+      "out": [
+        {
+          "id": "bo li",
+          "member": "m-2"
+        },
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ]
+    },
+    {
+      "about": "a comment keeps its words, and its record under them, after the note's was renamed",
+      "note": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ],
+      "bodies": [
+        "@Maya C please look"
+      ],
+      "records": [
+        {
+          "id": "maya c",
+          "member": "m-1"
+        }
+      ],
+      "out": [
+        {
+          "id": "maya c",
+          "member": "m-1"
+        },
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        }
+      ]
+    },
+    {
+      "about": "a record neither the note nor a comment uses is dropped; one a comment uses stays, though two share the name",
+      "note": [],
+      "bodies": [
+        "@Sam Lee yes"
+      ],
+      "records": [
+        {
+          "id": "bo li",
+          "member": "m-2"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-4"
+        }
+      ],
+      "out": [
+        {
+          "id": "sam lee",
+          "member": "m-4"
+        }
+      ]
+    },
+    {
+      "about": "a write that is not of the text keeps every record",
+      "note": null,
+      "bodies": [],
+      "records": [
+        {
+          "id": "bo li",
+          "member": "m-2"
+        }
+      ],
+      "out": [
+        {
+          "id": "bo li",
+          "member": "m-2"
+        }
+      ]
+    },
+    {
+      "about": "picked in a comment's box: the record is there before the write",
+      "note": null,
+      "bodies": [
+        "@Sam Lee"
+      ],
+      "records": [
+        {
+          "id": "sam lee",
+          "member": "m-3"
+        }
+      ],
+      "out": [
+        {
+          "id": "sam lee",
+          "member": "m-3"
+        }
+      ]
+    },
+    {
+      "about": "one record a name: the note's",
+      "note": [
+        {
+          "id": "sam lee",
+          "member": "m-3"
+        }
+      ],
+      "bodies": [
+        "@Sam Lee"
+      ],
+      "records": [
+        {
+          "id": "sam lee",
+          "member": "m-4"
+        }
+      ],
+      "out": [
+        {
+          "id": "sam lee",
+          "member": "m-3"
+        }
+      ]
+    },
+    {
+      "about": "a comment's mention of a name two share, or of somebody removed, with no record is text",
+      "note": [],
+      "bodies": [
+        "@Sam Lee and @Dana Old",
+        "@nobody"
+      ],
+      "records": [],
+      "out": []
+    }
+  ]
+}

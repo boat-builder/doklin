@@ -8,6 +8,8 @@
 //   {"t":"link","id","file"}                     the file a link to another
 //                                                document means, by the
 //                                                link's destination
+//   {"t":"person","id","member"}                 the person a mention means,
+//                                                by the name it says, folded
 //   anything else                                kept as it is
 //
 // One record a line, sorted, keys in a fixed order: two devices holding the
@@ -65,6 +67,18 @@ public struct LinkRecord: Equatable, Sendable {
     }
 }
 
+/// Whom a mention means: `id` is the name the document says after an `@`,
+/// folded, `member` that person's member id.
+public struct PersonRecord: Equatable, Sendable {
+    public var id: JSString
+    public var member: JSString
+
+    public init(id: JSString, member: JSString) {
+        self.id = id
+        self.member = member
+    }
+}
+
 /// A record of a kind this version does not know, kept line for line.
 struct ForeignRecord: Equatable, Sendable {
     var t: JSString
@@ -77,12 +91,21 @@ public struct EntityMeta: Equatable, Sendable {
     public var hthreads: [HtmlThread] = []
     var tcols: [TableCols] = []
     public var links: [LinkRecord] = []
+    public var people: [PersonRecord] = []
     var foreign: [ForeignRecord] = []
 
     public init() {}
 
+    /// What every comment on the document says, a markdown thread's first:
+    /// where its mentions are read (`Mentions.forSidecar`).
+    public var bodies: [String] {
+        (mthreads.flatMap(\.comments) + hthreads.flatMap(\.comments)).map(\.body.string)
+    }
+
     /// Nothing worth a file.
-    public var isEmpty: Bool { mthreads.isEmpty && hthreads.isEmpty && tcols.isEmpty && links.isEmpty && foreign.isEmpty }
+    public var isEmpty: Bool {
+        mthreads.isEmpty && hthreads.isEmpty && tcols.isEmpty && links.isEmpty && people.isEmpty && foreign.isEmpty
+    }
 }
 
 public enum MetaFile {
@@ -171,6 +194,10 @@ public enum MetaFile {
                 guard !id.isEmpty, let file = value["file"]?.string, !file.isEmpty else { continue }
                 seen.insert(key)
                 meta.links.append(LinkRecord(id: id, file: file))
+            case "person":
+                guard !id.isEmpty, let member = value["member"]?.string, !member.isEmpty else { continue }
+                seen.insert(key)
+                meta.people.append(PersonRecord(id: id, member: member))
             default:
                 seen.insert(key)
                 meta.foreign.append(ForeignRecord(t: t, sortId: id, raw: trimmed))
@@ -215,6 +242,10 @@ public enum MetaFile {
         for link in meta.links {
             let line = JSValue.object([("t", .string("link")), ("id", .string(link.id)), ("file", .string(link.file))]).json
             rows.append(("link " + link.id, line))
+        }
+        for person in meta.people {
+            let line = JSValue.object([("t", .string("person")), ("id", .string(person.id)), ("member", .string(person.member))]).json
+            rows.append(("person " + person.id, line))
         }
         for record in meta.foreign {
             rows.append((record.t + " " + record.sortId + " " + JSString(record.raw), record.raw))
@@ -325,20 +356,32 @@ public enum MetaFile {
     /// a record, and the records whose markers are gone kept. Running it
     /// again changes nothing. `md` nil is a page with no markdown, whose
     /// records are left alone.
-    /// What a save that changes a note's links writes to its sidecar, as it
-    /// is on disk (`onDisk`, nil: it has none): first what it holds while
-    /// the text is written (the new records and the old ones the new drop),
-    /// then, once the text is down, the new records alone. Everything else
-    /// in it is kept as it is. Nil where nothing is to be written. The
-    /// Mac's save does the same (`sidecarWhileWriting`, src/metaFile.ts).
-    public static func withLinks(_ onDisk: String?, _ links: [LinkRecord]) -> (whileWriting: String?, then: String?) {
+    /// What a save that changes a note's links and its mentions writes to
+    /// its sidecar, as it is on disk (`onDisk`, nil: it has none): first
+    /// what it holds while the text is written (the new records and the old
+    /// ones the new drop), then, once the text is down, the new records
+    /// alone. Everything else in it is kept as it is. Nil where nothing is
+    /// to be written. The Mac's save does the same (`sidecarWhileWriting`,
+    /// src/metaFile.ts).
+    ///
+    /// `people` are the person records the text uses; the sidecar keeps
+    /// those and the ones its comments use, found by the records it has,
+    /// else by a name exactly one person of `directory` has
+    /// (`Mentions.forSidecar`). A record nothing uses goes with the second
+    /// write, as a link's does.
+    public static func withRecords(
+        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], directory: [MentionPerson]
+    ) -> (whileWriting: String?, then: String?) {
         let meta = onDisk.map(parse) ?? EntityMeta()
-        if onDisk == nil, links.isEmpty { return (nil, nil) }
+        if onDisk == nil, links.isEmpty, people.isEmpty { return (nil, nil) }
         var next = meta
         next.links = links
+        next.people = Mentions.forSidecar(note: people, bodies: meta.bodies, records: meta.people, people: directory)
         var both = next
         let kept = Set(links.map(\.id))
         both.links += meta.links.filter { !kept.contains($0.id) }
+        let named = Set(next.people.map(\.id))
+        both.people += meta.people.filter { !named.contains($0.id) }
         let during = serialize(both)
         let after = serialize(next)
         return (during == onDisk ? nil : during, after == during ? nil : after)

@@ -6701,6 +6701,171 @@ button.published-row-name:hover {
   margin-top: 3px;
 }
 
+/* ---------- Notifications (Notifications.tsx) ----------
+   The bell beside the workspace's name, and its list in the sidebar's column. */
+
+.sidebar-bell {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.sidebar-bell:hover {
+  color: var(--text-1);
+  background: var(--hover);
+}
+
+.sidebar-bell.has-unread {
+  color: var(--text-1);
+}
+
+/* The count rides the bell's corner, ringed in the sidebar's own surface. */
+.sidebar-bell-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--on-fill);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--canvas);
+}
+
+.notif-all,
+.notif-link {
+  flex-shrink: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.notif-link {
+  padding: 0;
+}
+
+.notif-all:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.notif-all:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.notif-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.notif-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notif-row:hover {
+  background: var(--hover);
+}
+
+.notif-row .avatar {
+  margin-top: 1px;
+}
+
+.notif-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notif-text {
+  font-size: var(--fs-md);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.notif-row.is-unread .notif-text {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.notif-sub {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notif-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* A browser's own banners, offered until it has been asked; and the page
+   after this one. */
+.notif-ask,
+.notif-older {
+  display: block;
+  width: calc(100% - 8px);
+  margin: 2px 4px 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: center;
+  cursor: pointer;
+}
+
+.notif-older {
+  margin-top: 8px;
+}
+
+.notif-ask:hover,
+.notif-older:hover:not(:disabled) {
+  color: var(--text-1);
+  background: var(--hover);
+}
+
 /* The Versions settings (VersionsSettings.tsx): the two horizons as a row of
    choices, and every store on this Mac as a list. */
 .vs-choices {

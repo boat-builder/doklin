@@ -43,12 +43,12 @@ import {
   linkPlugins,
   NO_LINKS,
   relinkDocument,
-  setLinkRecords,
+  setNoteRecords,
   type LinkContext,
 } from "./linkMark";
 import { mentionPlugin } from "./mentionMenu";
 import { leaveTopPlugin } from "./leaveTop";
-import type { LinkRecord } from "./metaFile";
+import type { LinkRecord, PersonRecord } from "./metaFile";
 import type { TableCols } from "./tableWidths";
 import { inlineCodeNewlines } from "./inlineCodeNewlines";
 import { codeTheme } from "./codeTheme";
@@ -65,7 +65,7 @@ import {
   refreshThreadBodies,
   type CommentEntry,
 } from "./criticMark";
-import CommentsRail, { type RailThread, type EditTarget } from "./CommentsRail";
+import CommentsRail, { type RailThread, type EditTarget, type RailPeople } from "./CommentsRail";
 import DocOutline from "./DocOutline";
 import CalloutPicker from "./CalloutPicker";
 import {
@@ -196,6 +196,12 @@ type Props = {
   // The note's link records from its sidecar, read ONCE at mount, with
   // `initialMarkdown`. Markdown this editor wrote carries its own.
   linkRecords?: LinkRecord[];
+  // The same of its person records (src/personNode.ts): whom each mention
+  // in it means.
+  personRecords?: PersonRecord[];
+  // Whom a comment can mention (CommentsRail), read live. Omit where nobody
+  // can be mentioned.
+  railPeople?: RailPeople;
   // The editor showed its links anew for a change of `links` (a rename
   // while the note is open): its markdown now. Not an edit: the host takes
   // it as its baseline when nothing was unsaved before. The host's copy is
@@ -281,6 +287,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onOpenLink,
     links,
     linkRecords,
+    personRecords,
+    railPeople,
     onRelinked,
     onLeaveTop,
   },
@@ -524,7 +532,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       configureLinkMark(ctx);
       configureLinkClipboard(ctx);
       ctx.set(linkContextCtx.key, linksRef.current);
-      setLinkRecords(ctx, linkRecords ?? []);
+      setNoteRecords(ctx, { links: linkRecords ?? [], people: personRecords ?? [] });
     });
     // Click-to-follow for links (linkOpen.ts). Registered for read-only views
     // too — following a link is reading, not editing. Hosts that don't say
@@ -929,6 +937,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           activeId={activeId}
           editing={editing}
           selfAuthor={commentAuthor}
+          people={railPeople}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
           onCommitEdit={onCommitEdit}

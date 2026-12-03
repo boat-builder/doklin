@@ -14,23 +14,26 @@
 //   GET    /api/meta                 {version, workspace|null, d1: schema version|null,
 //                                    you: who this bearer is — {role, memberId, email, name,
 //                                    tokenId, can: [what that role may do]}, superadmin: {id,
-//                                    name}|null, people: [{id, name, person?}] — the directory a
-//                                    manifest's `by` is read with (`person`: an agent's, whose
-//                                    it is), limits}
+//                                    name}|null, people: [{id, name, person?, gone?}] — the
+//                                    directory a manifest's `by` is read with (`person`: an
+//                                    agent's, whose it is; `gone`: a person who was removed),
+//                                    limits}
 //   POST   /api/workspace            superadmin; bind this domain: body {name, deviceName?} → 201
 //                                    409 {workspace} when it already holds one (never overwrites)
 //   GET    /api/workspace            {id, name, createdAt, createdBy, files, bytes}
-//   GET    /api/poll                 {manifestEtag, presence, leases, spaces, limits} — the
-//                                    cheap poll; reads only. `spaces` is every space the caller
-//                                    is in, each with its manifest's etag
+//   GET    /api/poll                 {manifestEtag, presence, leases, spaces, notifications,
+//                                    limits} — the cheap poll; reads only. `spaces` is every
+//                                    space the caller is in, each with its manifest's etag;
+//                                    `notifications` is {unread, latest}: how many of the
+//                                    caller's are unread, and when the newest of those was written
 //   POST   /api/poll                 the same poll, carrying this device's beat:
 //                                    body {name, path?, space?, take?, ttl?} — "here, editing
 //                                    path (in that space), for ttl ms", which claims its lease
 //                                    (take: from whoever holds it) and lets go of any other — or
-//                                    {leave: true}. Presence, leases, spaces and the fleet are
-//                                    best effort: a database that cannot answer costs the lists
-//                                    ({}, null and null come back, and the Free limits with no
-//                                    fleetToday), never the etag
+//                                    {leave: true}. Presence, leases, spaces, notifications and
+//                                    the fleet are best effort: a database that cannot answer
+//                                    costs the lists ({}, and null for the three, come back, and
+//                                    the Free limits with no fleetToday), never the etag
 //   PUT    /api/settings/plan        superadmin; {plan: "free" | "paid"} → {limits}: which
 //                                    Cloudflare plan the account is on
 //   GET    /api/manifest[?since=e]   the manifest + x-manifest-etag (304 when unchanged)
@@ -136,6 +139,13 @@
 //                                    somebody who opens it through the folder it sits in
 //   *      /api/spaces/<id>/manifest · blobs/… · versions/…   the sync routes above, on that space
 //
+//   What the caller is told (notifications.ts): what was shared with them, and where they
+//   were mentioned. A person's only.
+//
+//   GET    /api/notifications        one page of the caller's, newest first
+//   POST   /api/notifications/read   mark some read, or all
+//   POST   /api/notifications/mentions   a device saying whom a document it synced newly mentions
+//
 //   Every public address (everyPage.ts) — an owner's, whichever section published the page.
 //
 //   GET    /api/pages                {pages: [{slug, kind, title, by, at, shared}], truncated} —
@@ -186,6 +196,7 @@ import {
   validPath,
 } from "./layout";
 import { emptyManifest, validateManifest, type Manifest } from "./manifest";
+import { handleNotifications } from "./notifications";
 import {
   ENTITY_ID_RE,
   HASH_RE,
@@ -418,9 +429,9 @@ export async function handleApi(
   }
 
   // The work itself — the poll, the manifest, the blobs, the version store,
-  // and the spaces, which are those three again. Both roles hold it today; a
-  // role that did not would stop here.
-  const working = ["poll", "manifest", "blobs", "versions", "spaces", "web"].includes(section);
+  // the spaces, which are those three again, and what the caller is told of
+  // it. Both roles hold it today; a role that did not would stop here.
+  const working = ["poll", "manifest", "blobs", "versions", "spaces", "notifications", "web"].includes(section);
   if (working && !can(auth.role, "work")) return notAllowed("work");
 
   if (section === "web") return handleWeb(request, env, url, ctx, parts, auth);
@@ -431,6 +442,8 @@ export async function handleApi(
   }
 
   if (section === "spaces") return handleSpaces(request, env, url, parts, auth);
+
+  if (section === "notifications") return handleNotifications(request, env, url, parts, auth);
 
   const synced = await sync(request, env, url, parts.slice(1));
   if (synced) return synced;
@@ -1157,8 +1170,9 @@ async function blob(request: Request, env: Env, fileId: string, hash: string): P
 
 /**
  * The 15-second question every engine asks — "has the manifest moved?" — and
- * the carrier of its presence beat, its leases, and the spaces the caller is
- * in with where each one's manifest is.
+ * the carrier of its presence beat, its leases, the spaces the caller is in
+ * with where each one's manifest is, and how many of their notifications are
+ * unread.
  *
  * The method says whether anything is written. A `GET` reads; a `POST` says
  * "this device is here" (or is leaving), for as long as its `ttl` says, and
@@ -1169,10 +1183,11 @@ async function blob(request: Request, env: Env, fileId: string, hash: string): P
  *
  * Every answer carries the domain's `limits`, read in the same batch.
  *
- * The etag is the poll's job; presence, leases and spaces are not. When the
- * database cannot answer, presence comes back `{}` and leases and spaces
- * `null` while the etag comes back as it always has — so none is ever on the
- * shared workspace's sync path, and no lease is no lock. A beat this cannot
+ * The etag is the poll's job; presence, leases, spaces and the caller's
+ * unread notifications are not. When the database cannot answer, presence
+ * comes back `{}` and the other three `null` while the etag comes back as it
+ * always has — so none is ever on the shared workspace's sync path, and no
+ * lease is no lock. A beat this cannot
  * attribute (no device header) or whose path is not one is still a poll: it
  * answers, and records what it can.
  */
@@ -1199,6 +1214,7 @@ async function poll(request: Request, env: Env, auth: Auth): Promise<Response> {
       presence: here?.presence ?? {},
       leases: here?.leases ?? null,
       spaces: here?.spaces ?? null,
+      notifications: here?.notifications ?? null,
       limits: here?.limits ?? UNKNOWN_LIMITS,
     };
     return json(said);

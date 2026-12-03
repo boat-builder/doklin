@@ -109,6 +109,14 @@ back with `write --if-rev <n>`. If somebody changed the document in between, the
 write is refused and nothing is lost — read it again. `edit` does this for you.
 --force replaces whatever is there.
 
+To mention somebody, write @ and their name as people here see it: @Maya Chen, in
+any case. They are told once, if they can open the document: when a write leaves
+it mentioning them more often than it did. Moving a mention tells nobody again.
+The answer to a write says who is newly mentioned, and which @names are no
+mention: a name two people have, an agent's, somebody who has left. Text in code
+mentions nobody. A comment takes a mention the same way (doklin comment, doklin
+reply), and in an html page only its comments do.
+
 Doklin syncs markdown and html documents, nothing else. Any other file in a person's
 folder stays on their device: it is not part of the workspace, and a path to one is
 refused.
@@ -507,6 +515,9 @@ What matters here
     takes a commented part away is refused, and says what to keep.
   · To say something about a document without changing it, comment on it:
     doklin comment <doc> --on "<words in it>" -m "<what you think>"
+  · To get a person's attention, mention them where it matters: @ and their
+    name, in the text or in a comment. They are told once, if they can open
+    the document (doklin help documents). Mention sparingly.
   · To point your person at a document, give its link from doklin info, not its
     path: it opens in their Doklin app, for whoever can see the document. It is
     not public — publishing is. A rename or a move keeps the link.

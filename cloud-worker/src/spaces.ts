@@ -321,6 +321,28 @@ async function peopleHere(db: D1Database, ids: readonly string[]): Promise<Set<s
   return here;
 }
 
+/**
+ * Tell people something is now shared with them: a `shared` notification
+ * (notifications.ts) for each of `people` who is here and is not on the
+ * share yet. It goes in the batch that puts them on it, ahead of their rows,
+ * so nobody is told twice of one share and nobody is told of one they are
+ * not on. `people` leaves out whoever could open it already.
+ */
+const tellShared = (db: D1Database, me: string, share: string, people: readonly string[], now: number): D1PreparedStatement[] =>
+  people.length === 0
+    ? []
+    : [
+        db
+          .prepare(
+            `INSERT INTO notifications (member_id, kind, actor, space_id, at)
+             SELECT m.id, 'shared', ?2, ?3, ?4
+               FROM json_each(?1) j JOIN members m ON m.id = j.value
+              WHERE m.disabled = 0
+                AND NOT EXISTS (SELECT 1 FROM space_members x WHERE x.member_id = m.id AND x.space_id = ?3)`,
+          )
+          .bind(JSON.stringify(people), me, share, now),
+      ];
+
 /** What a share is made from. The device that makes it mints `id`. */
 export type ShareAsk = {
   id: string;
@@ -344,6 +366,9 @@ export type ShareAsk = {
  * The same id from its maker again is the same share, with these people
  * added: a device that never heard the first answer asks again. "taken" when
  * the id is anybody else's, or was this person's for something else.
+ *
+ * Each person it is now shared with is told so, but the ones who could open
+ * it already because they can open the section it sits in.
  */
 export async function createSpace(env: Env, auth: Auth, ask: ShareAsk): Promise<Space | { unknown: string[] } | "taken" | null> {
   return withDb(env, async (db) => {
@@ -354,11 +379,15 @@ export async function createSpace(env: Env, auth: Auth, ask: ShareAsk): Promise<
     if (unknown.length > 0) return { unknown };
 
     const now = Date.now();
-    const people = wanted.map((person) =>
-      db
-        .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
-        .bind(person, ask.id, me, now),
-    );
+    const opens = new Set([...ask.parent.members, ...ask.parent.above]);
+    const people = [
+      ...tellShared(db, me, ask.id, wanted.filter((id) => !opens.has(id)), now),
+      ...wanted.map((person) =>
+        db
+          .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
+          .bind(person, ask.id, me, now),
+      ),
+    ];
     const there = await db
       .prepare("SELECT kind, parent, created_by, deleted_at FROM spaces WHERE id = ?")
       .bind(ask.id)
@@ -367,7 +396,7 @@ export async function createSpace(env: Env, auth: Auth, ask: ShareAsk): Promise<
       const same = there.created_by === me && there.kind === ask.kind && there.parent === ask.parent.id && there.deleted_at === null;
       if (!same) return "taken" as const;
       await ask.first?.();
-      if (people.length > 0) await db.batch(people);
+      if (wanted.length > 0) await db.batch(people);
     } else {
       await ask.first?.();
       const etag = await makeManifest(env, ask.id, ask.name);
@@ -427,8 +456,9 @@ export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): 
 }
 
 /**
- * Share something with one more person. "missing" when that id is not a
- * person here; adding someone already on it changes nothing.
+ * Share something with one more person, who is told so unless they could
+ * open it already. "missing" when that id is not a person here; adding
+ * someone already on it changes nothing.
  */
 export async function addToSpace(
   env: Env,
@@ -437,14 +467,17 @@ export async function addToSpace(
   person: string,
 ): Promise<Space | "missing" | null> {
   return withDb(env, async (db) => {
-    // `SELECT … FROM members` is the check: no row for a person who is not here.
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at)
-         SELECT id, ?2, ?3, ?4 FROM members WHERE id = ?1 AND disabled = 0`,
-      )
-      .bind(person, space.id, auth.memberId, Date.now())
-      .run();
+    const at = Date.now();
+    await db.batch([
+      ...tellShared(db, auth.memberId, space.id, space.above.includes(person) ? [] : [person], at),
+      // `SELECT … FROM members` is the check: no row for a person who is not here.
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at)
+           SELECT id, ?2, ?3, ?4 FROM members WHERE id = ?1 AND disabled = 0`,
+        )
+        .bind(person, space.id, auth.memberId, at),
+    ]);
     const now = await readSpace(db, auth, space.id);
     return now && now.members.includes(person) ? now : ("missing" as const);
   });
@@ -454,8 +487,9 @@ export async function addToSpace(
  * Stop sharing something with a person — anyone on it, themselves included.
  * "above" when they open it because they can open the section it sits in:
  * nothing in a folder is kept from that folder's people. What they had open
- * there stops being theirs in the same batch. A share with nobody left on it
- * stays what it is.
+ * there stops being theirs in the same batch, and so does having been told
+ * it was shared with them: shared with them again, they are told again. A
+ * share with nobody left on it stays what it is.
  */
 export async function removeFromSpace(
   env: Env,
@@ -467,6 +501,7 @@ export async function removeFromSpace(
     await db.batch([
       db.prepare("DELETE FROM leases WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person),
       db.prepare("UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person),
+      db.prepare("DELETE FROM notifications WHERE space_id = ?1 AND member_id = ?2 AND kind = 'shared'").bind(space.id, person),
       db.prepare("DELETE FROM space_members WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person),
     ]);
     return true as const;
@@ -615,6 +650,7 @@ export async function eraseSpace(
         db.prepare("DELETE FROM leases WHERE space_id = ?").bind(one),
         db.prepare("UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?").bind(one),
         db.prepare("DELETE FROM addresses WHERE space_id = ?").bind(one),
+        db.prepare("DELETE FROM notifications WHERE space_id = ?").bind(one),
         db.prepare("DELETE FROM space_members WHERE space_id = ?").bind(one),
         db.prepare("DELETE FROM spaces WHERE id = ?").bind(one),
       ]),

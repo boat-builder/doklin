@@ -4,6 +4,7 @@
 
 import type { Places, Section } from "./agentPlace";
 import type { Scope } from "./agents";
+import type { Auth } from "./auth";
 import { commit, type Committed, type Refusal, type Tx } from "./commit";
 import type { Env } from "./env";
 import { json } from "./http";
@@ -33,6 +34,9 @@ export type Call = {
   /** Absent under test, where work that would run after the response is awaited instead. */
   ctx: ExecutionContext | undefined;
   who: AgentCaller;
+  /** The credential itself, for what is asked as the agent's person: who
+   *  can open a section, and who is told of a mention (notifications.ts). */
+  auth: Auth;
   /** Every section the agent's person can see. */
   places: Places;
 };

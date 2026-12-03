@@ -49,6 +49,8 @@ export const SHARE_ID_RE = /^s-[a-f0-9]{8}$/;
 export const MEMBER_ID_RE = /^m-[a-f0-9]{8}$/;
 /** An agent: what it signs its changes with. */
 export const AGENT_ID_RE = /^a-[a-f0-9]{8}$/;
+/** A notification, as its table mints one (schema.ts). */
+export const NOTIFICATION_ID_RE = /^n-[a-f0-9]{16}$/;
 /** A content address: a hex prefix (16 characters and up) of the blob's sha256. */
 export const BLOB_HASH_RE = /^[a-f0-9]{16,64}$/;
 /** A mirrored snapshot: the millisecond it was taken, then the device that took it. */

@@ -1,0 +1,306 @@
+// What somebody is told: a row per person told, in D1 (`notifications`).
+//
+// Two kinds. `shared`: something was shared with them, written by the people
+// routes in the batch that puts them on it (spaces.ts). `mention`: they were
+// mentioned in a document, said by whoever wrote the mention
+// (`tellMentioned`).
+//
+// The rule: a notification shows only while its reader can open what it is
+// about. A row holds ids and nothing else (the section, and for a mention
+// the document's file), so nothing here names a document: each app names the
+// thing as its person can open it now. Taken off a share, or the share
+// deleted, its rows are out of the list and the count, and back when it is.
+//
+// Read is the person's, not the device's: `read_at` is on the row.
+//
+// The poll carries the count (`unreadStatement`, presence.ts): one more read
+// in the batch it already sends, so the list costs no request until
+// something is new.
+//
+// A person's only. An agent's token is answered none of these, and neither
+// is a browser's `mentions`: its save says whom it mentions.
+//
+//   GET  /api/notifications[?before=<next>]   {notifications: [{id, kind, actor, space, file?,
+//                                             at, read}], unread, next?}: 50 a page, newest
+//                                             first; `next` is the `before` of the page after;
+//                                             `unread` says 100 at most
+//   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}
+//   POST /api/notifications/mentions          {items: [{space, file, people: [memberId]}]} → 202:
+//                                             the documents this device just synced a new
+//                                             mention in, and whom each mentions: 20 documents
+//                                             at most (`MENTION_DOCS`), and of each the first 50
+//                                             people. What is no member's id is nobody, and is
+//                                             passed over: the ids come out of sidecars, which
+//                                             any editor can write
+
+import type { Auth } from "./auth";
+import type { Env } from "./env";
+import { json, readJsonObject } from "./http";
+import { ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
+import { withDb } from "./schema";
+import { OPEN_CTE, listOpenSpaces } from "./spaces";
+import type { Notification, NotificationsAnswer, Unread } from "./wire";
+import { MENTION_DOCS } from "../../src/docPeople";
+
+/** How many one page lists. */
+const PAGE = 50;
+/** The most the unread count says: the poll asks it every few seconds, so
+ *  it reads no more rows than this, however many somebody has left unread. */
+const UNREAD_MOST = 100;
+/** How many people one document of a `mentions` request tells: the first
+ *  of them. How many documents one request names is `MENTION_DOCS`. */
+const MAX_MENTIONED = 50;
+/** How many ids one `read` request names. */
+const MAX_READ_IDS = 100;
+
+/** The rule, for a statement that begins with `OPEN` and binds the reader's
+ *  member id as ?1. */
+const OPEN = `WITH RECURSIVE ${OPEN_CTE}`;
+const SHOWN = "(space_id = '' OR space_id IN (SELECT id FROM open))";
+
+const UNREAD_SQL = `${OPEN}
+SELECT COUNT(*) AS unread, COALESCE(MAX(at), 0) AS latest FROM (
+  SELECT at FROM notifications
+   WHERE member_id = ?1 AND read_at IS NULL AND ${SHOWN}
+   ORDER BY at DESC LIMIT ${UNREAD_MOST})`;
+
+/** How many of the caller's are unread (`UNREAD_MOST` at most) and when the
+ *  newest of those was written, as one read for a batch of the caller's own
+ *  (the poll's). */
+export const unreadStatement = (db: D1Database, auth: Auth): D1PreparedStatement =>
+  db.prepare(UNREAD_SQL).bind(auth.memberId);
+
+/** What `unreadStatement` answered. */
+export function unreadFrom(result: D1Result | undefined): Unread {
+  const row = result?.results?.[0] as { unread?: unknown; latest?: unknown } | undefined;
+  return { unread: Number(row?.unread ?? 0), latest: Number(row?.latest ?? 0) };
+}
+
+/* ---------- Reading ---------- */
+
+type Row = {
+  id: string;
+  kind: string;
+  actor: string;
+  space_id: string;
+  file_id: string;
+  at: number;
+  read_at: number | null;
+};
+
+const toNotification = (r: Row): Notification => ({
+  id: r.id,
+  kind: r.kind === "mention" ? "mention" : "shared",
+  actor: r.actor,
+  space: r.space_id,
+  ...(r.file_id ? { file: r.file_id } : {}),
+  at: Number(r.at),
+  read: r.read_at !== null,
+});
+
+/** Where a page ends, as the next request says it: the last row's time and
+ *  its id, which tells rows of one millisecond apart. */
+const CURSOR_RE = /^(\d{1,16})\.(n-[a-f0-9]{16})$/;
+
+/** One page of the caller's notifications, newest first, and how many are
+ *  unread. Null when the database cannot say. */
+async function listNotifications(
+  env: Env,
+  auth: Auth,
+  before: { at: number; id: string } | null,
+): Promise<NotificationsAnswer | null> {
+  return withDb(env, async (db) => {
+    const [page, unread] = await db.batch([
+      db
+        .prepare(
+          `${OPEN}
+           SELECT id, kind, actor, space_id, file_id, at, read_at FROM notifications
+            WHERE member_id = ?1 AND ${SHOWN}${before ? " AND (at, id) < (?2, ?3)" : ""}
+            ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}`,
+        )
+        .bind(auth.memberId, ...(before ? [before.at, before.id] : [])),
+      unreadStatement(db, auth),
+    ]);
+    const rows = (page?.results ?? []) as Row[];
+    const shown = rows.slice(0, PAGE);
+    const last = shown.at(-1);
+    return {
+      notifications: shown.map(toNotification),
+      unread: unreadFrom(unread).unread,
+      ...(rows.length > PAGE && last ? { next: `${last.at}.${last.id}` } : {}),
+    };
+  });
+}
+
+/** Mark the caller's notifications read: the ones named, or every one they
+ *  are shown. How many are unread after. Null when the database cannot say. */
+async function markRead(env: Env, auth: Auth, ids: readonly string[] | "all", now = Date.now()): Promise<number | null> {
+  return withDb(env, async (db) => {
+    const mark =
+      ids === "all"
+        ? db
+            .prepare(`${OPEN} UPDATE notifications SET read_at = ?2 WHERE member_id = ?1 AND read_at IS NULL AND ${SHOWN}`)
+            .bind(auth.memberId, now)
+        : db
+            .prepare(
+              `UPDATE notifications SET read_at = ?2
+                WHERE member_id = ?1 AND read_at IS NULL AND id IN (SELECT value FROM json_each(?3))`,
+            )
+            .bind(auth.memberId, now, JSON.stringify(ids));
+    const results = await db.batch([mark, unreadStatement(db, auth)]);
+    return unreadFrom(results[1]).unread;
+  });
+}
+
+/* ---------- Mentions ---------- */
+
+/** A document somebody was newly mentioned in: its section ("" the shared
+ *  workspace), its file, and the people. */
+export type Mentioned = { space: string; file: string; people: readonly string[] };
+
+/**
+ * Tell people they were mentioned. Each person named gets a `mention` row
+ * when they can open the document's section. A person is never told of what
+ * they wrote themself; an agent's own person is told like anybody, since
+ * what an agent writes its person did not. A section the writer cannot open
+ * is passed over: it is not theirs to speak of.
+ *
+ * One person mentioned by one writer in one document, again, while the row
+ * that said so is unread: that row's `at` moves, and no second one is made.
+ *
+ * False when the database could not take it.
+ */
+export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentioned[], now = Date.now()): Promise<boolean> {
+  const spaces = await listOpenSpaces(env, auth);
+  if (spaces === null) return false;
+  const opens = new Map(spaces.map((s) => [s.id, new Set([...s.members, ...s.above])]));
+  const writer = auth.agent ? null : auth.memberId;
+  const told = new Map<string, { p: string; s: string; f: string }>();
+  for (const item of items) {
+    // Everyone here can open the shared workspace.
+    const can = item.space === "" ? null : opens.get(item.space);
+    if (can === undefined) continue;
+    for (const p of item.people.filter((p) => MEMBER_ID_RE.test(p)).slice(0, MAX_MENTIONED)) {
+      if (p === writer || (can && !can.has(p))) continue;
+      told.set(`${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file });
+    }
+  }
+  if (told.size === 0) return true;
+  const actor = auth.agent?.id ?? auth.memberId;
+  const list = JSON.stringify([...told.values()]);
+  // Both bind the list as ?1, the writer as ?2 and the clock as ?3.
+  const SAME = `n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?2 AND n.member_id = json_extract(j.value, '$.p')
+                AND n.space_id = json_extract(j.value, '$.s') AND n.file_id = json_extract(j.value, '$.f')`;
+  const done = await withDb(env, (db) =>
+    db.batch([
+      db
+        .prepare(
+          `UPDATE notifications AS n SET at = ?3
+            WHERE n.read_at IS NULL AND n.member_id IN (SELECT json_extract(value, '$.p') FROM json_each(?1))
+              AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${SAME})`,
+        )
+        .bind(list, actor, now),
+      // `members` is the check that they are here: nobody removed is told.
+      db
+        .prepare(
+          `INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
+           SELECT m.id, 'mention', ?2, json_extract(j.value, '$.s'), json_extract(j.value, '$.f'), ?3
+             FROM json_each(?1) j JOIN members m ON m.id = json_extract(j.value, '$.p')
+            WHERE m.disabled = 0 AND NOT EXISTS (SELECT 1 FROM notifications n WHERE ${SAME})`,
+        )
+        .bind(list, actor, now),
+    ]),
+  );
+  return done !== null;
+}
+
+/**
+ * After a write the worker made that newly mentions somebody: tell them.
+ * Runs after the response where the runtime allows it, and never fails the
+ * write it follows.
+ */
+export async function tellAfter(c: { env: Env; ctx: ExecutionContext | undefined }, auth: Auth, items: readonly Mentioned[]): Promise<void> {
+  const some = items.filter((item) => item.people.length > 0);
+  if (some.length === 0) return;
+  const work = tellMentioned(c.env, auth, some).then(
+    () => undefined,
+    () => undefined,
+  );
+  if (c.ctx) c.ctx.waitUntil(work);
+  else await work;
+}
+
+/** `items` as a `mentions` request carries them, or null when it is not that. */
+function mentionedIn(body: Record<string, unknown>): Mentioned[] | null {
+  const items: unknown = body.items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > MENTION_DOCS) return null;
+  const out: Mentioned[] = [];
+  for (const item of items as unknown[]) {
+    if (item === null || typeof item !== "object") return null;
+    const { space, file, people } = item as Record<string, unknown>;
+    if (typeof space !== "string" || (space !== "" && !SPACE_ID_RE.test(space))) return null;
+    if (typeof file !== "string" || !ID_RE.test(file)) return null;
+    if (!Array.isArray(people) || !people.every((p): p is string => typeof p === "string")) return null;
+    out.push({ space, file, people });
+  }
+  return out;
+}
+
+/* ---------- The routes ---------- */
+
+const noDatabase = (): Response => json({ error: "the domain's database isn't answering — try again in a moment" }, 503);
+const methodNotAllowed = (): Response => json({ error: "method not allowed" }, 405);
+
+export async function handleNotifications(
+  request: Request,
+  env: Env,
+  url: URL,
+  parts: readonly string[],
+  auth: Auth,
+): Promise<Response> {
+  const method = request.method;
+
+  if (parts.length === 2) {
+    if (method !== "GET") return methodNotAllowed();
+    const raw = url.searchParams.get("before");
+    const cursor = raw === null ? null : CURSOR_RE.exec(raw);
+    if (raw !== null && !cursor) return json({ error: "before is the `next` of the page before" }, 400);
+    const page = await listNotifications(env, auth, cursor ? { at: Number(cursor[1]), id: cursor[2] } : null);
+    return page === null ? noDatabase() : json(page);
+  }
+
+  if (parts.length === 3 && parts[2] === "read") {
+    if (method !== "POST") return methodNotAllowed();
+    const body = await readJsonObject(request);
+    if (!body) return json({ error: "invalid json body" }, 400);
+    const ids: unknown = body.ids;
+    const named =
+      Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.length <= MAX_READ_IDS &&
+      ids.every((id): id is string => typeof id === "string" && NOTIFICATION_ID_RE.test(id));
+    if (body.all !== true && !named) {
+      return json({ error: `the body is {"all": true}, or {"ids": […]} with at most ${MAX_READ_IDS} notification ids` }, 400);
+    }
+    const unread = await markRead(env, auth, body.all === true ? "all" : (ids as string[]));
+    return unread === null ? noDatabase() : json({ unread });
+  }
+
+  if (parts.length === 3 && parts[2] === "mentions") {
+    if (method !== "POST") return methodNotAllowed();
+    const body = await readJsonObject(request);
+    if (!body) return json({ error: "invalid json body" }, 400);
+    const items = mentionedIn(body);
+    if (!items) {
+      return json(
+        {
+          error: `items is at most ${MENTION_DOCS} of {space, file, people}: a section's id ("" the shared workspace), a file's id, and member ids`,
+        },
+        400,
+      );
+    }
+    return (await tellMentioned(env, auth, items)) ? json({}, 202) : noDatabase();
+  }
+
+  return json({ error: "not found" }, 404);
+}

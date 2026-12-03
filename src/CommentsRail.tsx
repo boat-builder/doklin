@@ -5,10 +5,35 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import Avatar from "./Avatar";
 import type { CommentEntry } from "./criticMark";
+import { mentionParts, peopleFor, type Person } from "./docPeople";
+import type { PersonRecord } from "./metaFile";
+
+// Mentions in comments (src/docPeople.ts). A comment's body keeps
+// `@Maya Chen` as its words; whom it means is one of the document's person
+// records. A body shows each mention as a pill with the person's name now,
+// and a box being typed in offers people after an `@`, as the note's own
+// list does: those who can open the document, a line, then everyone else.
+export type RailPeople = {
+  /** The workspace's people: never an agent. */
+  list: Person[];
+  /** Who can open the document, by member id; null when everyone can. */
+  readers: ReadonlySet<string> | null;
+  /** The document's person records, which its comments' mentions go by. */
+  records: PersonRecord[];
+  /** Somebody was picked in a box: the mention is theirs from now on, and
+   *  the author is told when they cannot open the document. Absent where
+   *  the comments are only read. */
+  onPick?: (person: Person) => void;
+  /** A box opened its list: the people may have changed. */
+  asked?: () => void;
+};
 
 // One thread as the rail renders it. `anchorTop` is the anchor's vertical
 // offset in the host's coordinate space — the scroll container's content
@@ -54,6 +79,9 @@ type Props = {
   // (an html page's height): a card is kept above it, or its foot could
   // never be reached. A note's rail has none: it grows its own scroller.
   floor?: number;
+  // Whom the comments can mention; omit where nobody can be (a folder that
+  // doesn't sync).
+  people?: RailPeople;
   onActivate: (id: string) => void;
   onStartEdit: (id: string, index: number) => void;
   onCommitEdit: (id: string, index: number, body: string) => void;
@@ -136,6 +164,7 @@ export default function CommentsRail({
   hoverId = null,
   onHover,
   floor,
+  people,
   onActivate,
   onStartEdit,
   onCommitEdit,
@@ -201,6 +230,7 @@ export default function CommentsRail({
           lit={t.id === hoverId}
           editing={editing && editing.id === t.id ? editing.index : null}
           selfAuthor={selfAuthor}
+          people={people}
           onHover={onHover}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
@@ -223,6 +253,7 @@ function ThreadCard({
   lit,
   editing,
   selfAuthor,
+  people,
   onHover,
   onActivate,
   onStartEdit,
@@ -239,6 +270,7 @@ function ThreadCard({
   lit: boolean; // its place is under the pointer
   editing: number | null; // index of the entry being edited, if in this card
   selfAuthor: string;
+  people?: RailPeople;
   onHover?: (id: string | null) => void;
   onActivate: (id: string) => void;
   onStartEdit: (id: string, index: number) => void;
@@ -303,6 +335,7 @@ function ThreadCard({
         entry={opener}
         editing={editing === 0}
         canEdit={mine(opener)}
+        people={people}
         placeholder="Comment…"
         onStartEdit={() => onStartEdit(id, 0)}
         onCommit={(body) => onCommitEdit(id, 0, body)}
@@ -318,6 +351,7 @@ function ThreadCard({
               isReply
               editing={editing === i + 1}
               canEdit={mine(r)}
+              people={people}
               placeholder="Reply…"
               onStartEdit={() => onStartEdit(id, i + 1)}
               onCommit={(body) => onCommitEdit(id, i + 1, body)}
@@ -332,7 +366,7 @@ function ThreadCard({
             </div>
           )}
       {active && editing == null && (
-        <ReplyComposer inputRef={replyInputRef} onSubmit={(body) => onReply(id, body)} />
+        <ReplyComposer inputRef={replyInputRef} people={people} onSubmit={(body) => onReply(id, body)} />
       )}
     </div>
   );
@@ -343,6 +377,7 @@ function EntryRow({
   isReply = false,
   editing,
   canEdit,
+  people,
   placeholder,
   onStartEdit,
   onCommit,
@@ -354,6 +389,7 @@ function EntryRow({
   isReply?: boolean;
   editing: boolean;
   canEdit: boolean;
+  people?: RailPeople;
   placeholder: string;
   onStartEdit: () => void;
   onCommit: (body: string) => void;
@@ -400,6 +436,7 @@ function EntryRow({
         <EntryEditor
           initial={entry.body}
           placeholder={placeholder}
+          people={people}
           onCommit={onCommit}
           onCancel={onCancel}
         />
@@ -408,9 +445,161 @@ function EntryRow({
         // activates the thread (bubbles to the card) rather than opening it
         // for rewriting. Editing your own words is the pencil above.
         <div className="comment-entry-body">
-          {entry.body || <span className="comment-entry-empty">Empty comment</span>}
+          {entry.body ? <Said body={entry.body} people={people} /> : <span className="comment-entry-empty">Empty comment</span>}
         </div>
       )}
+    </div>
+  );
+}
+
+// What a comment says, each mention of a person as a pill with their name
+// now (a removed person's greyed).
+function Said({ body, people }: { body: string; people?: RailPeople }) {
+  if (!people) return <>{body}</>;
+  return (
+    <>
+      {mentionParts(body, people.records, people.list).map((part, i) =>
+        "text" in part ? (
+          part.text
+        ) : (
+          <span key={i} className={part.gone ? "person-pill is-gone" : "person-pill"} data-person={part.person}>
+            @{part.name}
+          </span>
+        ),
+      )}
+    </>
+  );
+}
+
+/* ---------- People in a box ---------- */
+
+/** How many people a box's list shows. */
+const BOX_ROWS = 6;
+/** Past this many characters after the `@`, it was not a pick. */
+const BOX_LONGEST = 60;
+/** What an `@` may follow to open the list (`opensAt`, src/mentionMenu.ts). */
+const BOX_OPENS_AFTER = /[\s\p{P}\p{S}]/u;
+
+type BoxOpen = { at: number; query: string; index: number };
+
+// The people a box offers after an `@`: typed at the start, or after a
+// space or punctuation, as in the note. ↑ ↓ choose, Enter or Tab picks, a
+// click picks; Esc, or a space when nobody matches, leaves the text as
+// typed. Picking writes `@` and the person's name, and a space.
+function useMentionBox(
+  people: RailPeople | undefined,
+  ref: RefObject<HTMLTextAreaElement | null>,
+  setDraft: (text: string) => void,
+): { changed: (el: HTMLTextAreaElement, before: string) => void; key: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean; close: () => void; list: ReactNode } {
+  const [open, setOpen] = useState<BoxOpen | null>(null);
+  const canPick = people?.onPick !== undefined;
+  const found = open && people ? peopleFor(open.query, people.list, people.readers).slice(0, BOX_ROWS) : [];
+  const selected = open ? Math.min(open.index, Math.max(0, found.length - 1)) : 0;
+
+  const changed = (el: HTMLTextAreaElement, before: string) => {
+    if (!people || !canPick) return;
+    const text = el.value;
+    const caret = el.selectionStart;
+    if (!open) {
+      const at = caret - 1;
+      const typed = text.length === before.length + 1 && text[at] === "@";
+      if (typed && (at === 0 || BOX_OPENS_AFTER.test(text[at - 1]))) {
+        setOpen({ at, query: "", index: 0 });
+        people.asked?.();
+      }
+      return;
+    }
+    const query = text.slice(open.at + 1, caret);
+    const still = caret > open.at && text[open.at] === "@" && query.length <= BOX_LONGEST && !query.includes("\n") && !query.startsWith(" ");
+    // A space with nobody to pick: it was text after all.
+    const nobody = query.endsWith(" ") && peopleFor(query, people.list, people.readers).length === 0;
+    setOpen(still && !nobody ? { at: open.at, query, index: query === open.query ? open.index : 0 } : null);
+  };
+
+  const pick = (person: Person) => {
+    const el = ref.current;
+    if (!el || !open || !people?.onPick) return;
+    const said = `@${person.name} `;
+    const text = el.value.slice(0, open.at) + said + el.value.slice(el.selectionStart);
+    const caret = open.at + said.length;
+    setOpen(null);
+    // The box's text first, and the caret after what was written, before
+    // anything more is typed; then the draft, which is the same text and
+    // moves nothing.
+    el.value = text;
+    el.setSelectionRange(caret, caret);
+    autoGrow(el);
+    setDraft(text);
+    people.onPick(person);
+  };
+
+  const key = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!open) return false;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(null);
+      return true;
+    }
+    if (found.length === 0) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : found.length - 1;
+      setOpen({ ...open, index: (selected + step) % found.length });
+      return true;
+    }
+    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      pick(found[selected].person);
+      return true;
+    }
+    return false;
+  };
+
+  const el = ref.current;
+  const list =
+    open && el && found.length > 0
+      ? createPortal(<BoxList box={el} found={found} selected={selected} onPick={pick} />, document.body)
+      : null;
+  return { changed, key, close: () => setOpen(null), list };
+}
+
+function BoxList({
+  box,
+  found,
+  selected,
+  onPick,
+}: {
+  box: HTMLTextAreaElement;
+  found: { person: Person; opens: boolean }[];
+  selected: number;
+  onPick: (person: Person) => void;
+}) {
+  const at = box.getBoundingClientRect();
+  return (
+    <div
+      className="doc-mention-menu for-comment"
+      role="listbox"
+      data-testid="comment-people"
+      style={{ left: Math.max(8, Math.min(at.left, window.innerWidth - 268)), top: at.bottom + 4 }}
+      // A press on a row must not take the caret out of the box.
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      {found.map((row, i) => (
+        <div key={row.person.id}>
+          {i > 0 && found[i - 1].opens && !row.opens && <div className="rule" role="separator" />}
+          <div
+            className={i === selected ? "row selected" : "row"}
+            role="option"
+            aria-selected={i === selected}
+            onClick={() => onPick(row.person)}
+          >
+            <div className="line">
+              <span className="name">{row.person.name}</span>
+              {!row.opens && <span className="where">can't open this</span>}
+            </div>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -420,11 +609,13 @@ function EntryRow({
 function EntryEditor({
   initial,
   placeholder,
+  people,
   onCommit,
   onCancel,
 }: {
   initial: string;
   placeholder: string;
+  people?: RailPeople;
   onCommit: (body: string) => void;
   onCancel: () => void;
 }) {
@@ -432,6 +623,7 @@ function EntryEditor({
   const ref = useRef<HTMLTextAreaElement>(null);
   // Esc must cancel, not also commit through the blur it causes.
   const cancelledRef = useRef(false);
+  const mention = useMentionBox(people, ref, setDraft);
 
   useEffect(() => {
     const el = ref.current;
@@ -443,44 +635,53 @@ function EntryEditor({
   }, []);
 
   return (
-    <textarea
-      ref={ref}
-      className="comment-input"
-      rows={1}
-      value={draft}
-      placeholder={placeholder}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        autoGrow(e.target);
-      }}
-      onMouseDown={(e) => e.stopPropagation()}
-      onBlur={() => {
-        if (!cancelledRef.current) onCommit(draft);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          onCommit(draft);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          cancelledRef.current = true;
-          onCancel();
-        }
-      }}
-    />
+    <>
+      <textarea
+        ref={ref}
+        className="comment-input"
+        rows={1}
+        value={draft}
+        placeholder={placeholder}
+        onChange={(e) => {
+          mention.changed(e.target, draft);
+          setDraft(e.target.value);
+          autoGrow(e.target);
+        }}
+        onMouseDown={(e) => e.stopPropagation()}
+        onBlur={() => {
+          mention.close();
+          if (!cancelledRef.current) onCommit(draft);
+        }}
+        onKeyDown={(e) => {
+          if (mention.key(e)) return;
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            onCommit(draft);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            cancelledRef.current = true;
+            onCancel();
+          }
+        }}
+      />
+      {mention.list}
+    </>
   );
 }
 
 function ReplyComposer({
   inputRef,
+  people,
   onSubmit,
 }: {
   // Owned by the card so a click anywhere on it can focus the composer.
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  people?: RailPeople;
   onSubmit: (body: string) => void;
 }) {
   const [draft, setDraft] = useState("");
   const ref = inputRef;
+  const mention = useMentionBox(people, ref, setDraft);
 
   const post = () => {
     if (!draft.trim()) return;
@@ -502,11 +703,14 @@ function ReplyComposer({
         value={draft}
         placeholder="Reply…"
         onChange={(e) => {
+          mention.changed(e.target, draft);
           setDraft(e.target.value);
           autoGrow(e.target);
         }}
         onMouseDown={(e) => e.stopPropagation()}
+        onBlur={mention.close}
         onKeyDown={(e) => {
+          if (mention.key(e)) return;
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             post();
@@ -516,6 +720,7 @@ function ReplyComposer({
           }
         }}
       />
+      {mention.list}
     </div>
   );
 }

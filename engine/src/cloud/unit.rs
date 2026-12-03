@@ -22,8 +22,9 @@ use super::manifest::{
     ManifestFile, Mount, PublicEntry, PublicKind, SpaceKind, Target, Tombstone, MANIFEST_VERSION, MAX_DESC_LEN,
     MAX_NAME_LEN, MAX_TITLE_LEN,
 };
+use super::mentions::{counts_of, newly_mentioned};
 use super::merge::{conflict_copy_path, merge_texts, MergeOutcome};
-use crate::sidecar::sidecar_of;
+use crate::sidecar::{is_sidecar, sidecar_of};
 use super::pace::{Pacer, BATCH_BYTES, BATCH_FILES, EXPRESS};
 use super::remote::{Remote, RemoteError, RemoteResult};
 use super::scan::{
@@ -145,6 +146,12 @@ pub struct WorkspaceState {
     /// manifest (`Manifest::mounts`) until a won write carries it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mount_ops: BTreeMap<String, String>,
+    /// The people a push of this device newly mentioned, by the document's
+    /// file: owed to the domain, which tells them
+    /// (`Remote::tell_mentioned`), until a request has carried them. A quit
+    /// or a lost connection sends them later.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mentions: BTreeMap<String, BTreeSet<String>>,
 }
 
 /* ---------- What a cycle decides ---------- */
@@ -345,6 +352,10 @@ pub(crate) struct Unit<R: Remote> {
     /// (from, to): a shared document that was given a new name. The next
     /// cycle reads each as the same file (`Ctx::app_moves`).
     pub renamed: Vec<(String, String)>,
+    /// How many more documents this pass may tell new mentions of
+    /// (`MENTION_DOCS`): the engine says before each cycle, and reads what
+    /// is left after it.
+    pub mention_room: usize,
 }
 
 impl<R: Remote> Unit<R> {
@@ -379,6 +390,7 @@ impl<R: Remote> Unit<R> {
             owes: false,
             waiting: 0,
             renamed: Vec::new(),
+            mention_room: 0,
         }
     }
 
@@ -427,6 +439,18 @@ impl<R: Remote> Unit<R> {
             Some(name) => format!("{}/{}", self.prefix, name.local),
             None => self.prefix.clone(),
         }
+    }
+
+    /// A shared document's own file on this device, as the workspace spells
+    /// it: its markdown, else its html. None for a folder's unit, and for a
+    /// document that has not arrived.
+    pub(crate) fn document_file(&self) -> Option<String> {
+        self.reach.only.as_ref()?;
+        let mut files: Vec<&str> =
+            self.state.files.values().map(|f| f.path.as_str()).filter(|path| crate::is_document(path)).collect();
+        // An html file beside a markdown one is that note's rendition.
+        files.sort_by_key(|path| path.to_ascii_lowercase().ends_with(".html"));
+        files.into_iter().find(|path| self.abs(path).is_file()).map(|path| self.ws_rel(path))
     }
 
     /// A workspace-relative path as this unit spells it, when it is this
@@ -638,6 +662,10 @@ impl<R: Remote> Unit<R> {
         let mut refused: HashSet<String> = HashSet::new();
         self.cycles += 1;
         self.poke = false;
+        // A section this device has not applied a manifest of yet: a folder
+        // resumed in place, a section seen for the first time. What it
+        // sends then is what was already there, and tells nobody.
+        let first = self.state.manifest_etag.is_none();
         let cutoff = now_ms().saturating_sub(UPLOADED_TTL_MS);
         self.state.uploaded.retain(|_, at| *at >= cutoff);
         // What the bulk lane gives this cycle, once asked: a lost race goes
@@ -725,6 +753,11 @@ impl<R: Remote> Unit<R> {
                     // pending for a later cycle.
                     self.clear_folded(&folded);
                     self.state.mount_ops.retain(|id, dir| next.mounts.get(id).map(|m| &m.dir) != Some(dir));
+                    // Read before the commit, which makes what went up the
+                    // synced copy; written down with it.
+                    if !first {
+                        self.queue_mentions(&staged, &next, ctx);
+                    }
                     self.commit_staged(&staged, &next, new_etag);
                     changed_paths.extend(staged.pushes.iter().map(|p| self.ws_rel(&p.path)));
                     return Ok(changed_paths);
@@ -1893,6 +1926,106 @@ impl<R: Remote> Unit<R> {
         }
 
         folded
+    }
+
+    /* ----- mentions ----- */
+
+    /// The documents a push that just landed leaves mentioning somebody
+    /// more often than this device last synced them, each with those people:
+    /// (the file people open, the member ids). A document is its markdown
+    /// and its sidecar together, whichever of them went up; the one that did
+    /// not is read as it was last synced.
+    ///
+    /// A file that came from another section on this device is a document
+    /// moved, not written: it tells nobody. Neither does one whose synced
+    /// copy cannot be read, since nothing says what is new in it. This
+    /// device's own person is never among them: nobody is told of what they
+    /// wrote themself.
+    fn new_mentions(&self, staged: &Staged, next: &Manifest, ctx: &Ctx<'_>) -> Vec<(String, Vec<String>)> {
+        #[derive(Default)]
+        struct Doc<'a> {
+            md: Option<&'a str>,
+            html: Option<&'a str>,
+            sidecar: Option<&'a str>,
+        }
+        // By sidecar, which a document's versions share.
+        let key = |path: &str| if is_sidecar(path) { Some(path.to_string()) } else { crate::is_document(path).then(|| sidecar_of(path)) };
+        let mut docs: BTreeMap<String, Doc> = BTreeMap::new();
+        let mut moved: HashSet<String> = HashSet::new();
+        for push in &staged.pushes {
+            let Some(key) = key(&push.path) else { continue };
+            if ctx.moved_in.contains_key(&push.path) {
+                moved.insert(key.clone());
+            }
+            docs.entry(key).or_default();
+        }
+        docs.retain(|key, _| !moved.contains(key));
+        if docs.is_empty() {
+            return Vec::new();
+        }
+        for (fid, file) in &next.files {
+            let Some(doc) = key(&file.path).and_then(|key| docs.get_mut(&key)) else { continue };
+            if is_sidecar(&file.path) {
+                doc.sidecar = Some(fid);
+            } else if file.path.to_ascii_lowercase().ends_with(".html") {
+                doc.html = Some(fid);
+            } else {
+                doc.md.get_or_insert(fid);
+            }
+        }
+
+        let pushed = |fid: &str| staged.pushes.iter().find(|p| p.file_id == fid).map(|p| p.bytes.clone());
+        // A file's synced copy: None for a file this device never synced,
+        // Err when it has one and it cannot be read.
+        let synced = |fid: Option<&str>| -> Result<Option<Vec<u8>>, ()> {
+            match fid.filter(|fid| self.state.files.contains_key(*fid)) {
+                None => Ok(None),
+                Some(fid) => std::fs::read(self.base_path(fid)).map(Some).map_err(|_| ()),
+            }
+        };
+        let mut out = Vec::new();
+        for doc in docs.values() {
+            let Some(opened) = doc.md.or(doc.html) else { continue };
+            let (Ok(md_was), Ok(sidecar_was)) = (synced(doc.md), synced(doc.sidecar)) else { continue };
+            let md_now = doc.md.and_then(pushed).or_else(|| md_was.clone());
+            let sidecar_now = doc.sidecar.and_then(pushed).or_else(|| sidecar_was.clone());
+            let before = counts_of(md_was.as_deref(), sidecar_was.as_deref());
+            let after = counts_of(md_now.as_deref(), sidecar_now.as_deref());
+            let mut people = newly_mentioned(&before, &after);
+            people.retain(|member| member != ctx.signature);
+            if !people.is_empty() {
+                out.push((opened.to_string(), people));
+            }
+        }
+        out
+    }
+
+    /// Write down whom the push that just landed newly mentions, for the
+    /// engine's next request (`Engine::tell_mentioned`): as many documents
+    /// as the pass has room for. Past that it is a bulk change, and the
+    /// rest tell nobody.
+    fn queue_mentions(&mut self, staged: &Staged, next: &Manifest, ctx: &Ctx<'_>) {
+        // Nobody else can open a My files.
+        if self.kind() == SpaceKind::Private {
+            return;
+        }
+        for (file, people) in self.new_mentions(staged, next, ctx) {
+            if !self.state.mentions.contains_key(&file) {
+                if self.mention_room == 0 {
+                    continue;
+                }
+                self.mention_room -= 1;
+            }
+            self.state.mentions.entry(file).or_default().extend(people);
+        }
+    }
+
+    /// The domain has been told of these documents' mentions.
+    pub(crate) fn mentions_told(&mut self, files: &[String]) {
+        for file in files {
+            self.state.mentions.remove(file);
+        }
+        self.persist_state();
     }
 
     /// After a won CAS: make local state mirror what we just published. Each

@@ -23,6 +23,7 @@ import type {
   Leaving,
   SearchResults,
   Session,
+  Show,
   Shows,
 } from "../backend";
 import type {
@@ -34,6 +35,8 @@ import type {
   CloudRole,
   EveryPage,
 } from "../cloud";
+import { unreadLabel } from "../cloud";
+import { bannerAsk, showBanners } from "./banners";
 import { followLink, linkTo, ownLink, takeLink } from "./address";
 import { boardsOf } from "./boards";
 import { browserHistory } from "./steps";
@@ -229,6 +232,13 @@ function cloudOf(ws: Workspace, saving: Saving): Cloud {
       await ask("DELETE", `/api/web/tags?name=${encodeURIComponent(name)}`);
       await ws.reread([""]);
     },
+
+    directory: (_root, fresh) => ws.directory(fresh),
+    notifications: (_root, before = null) => ws.notifications(before),
+    notificationsRead: (_root, ids) => ws.notificationsRead(ids),
+    onNotified: (cb) => ws.onNotified(cb),
+    banners: async () => ws.banners(),
+    setBanners: async (on) => ws.setBanners(on),
   };
 }
 
@@ -388,13 +398,47 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
       location.reload();
     },
   };
+  // What a banner chosen in this browser asked to see, until the app takes it.
+  const chosen: Show[] = [];
+  const arrived = new Set<() => void>();
   const shows: Shows = {
-    take: async () => takeLink(ws),
+    take: async () => [...takeLink(ws), ...chosen.splice(0)],
     onArrive(cb) {
       addEventListener("hashchange", cb);
-      return () => removeEventListener("hashchange", cb);
+      arrived.add(cb);
+      return () => {
+        removeEventListener("hashchange", cb);
+        arrived.delete(cb);
+      };
     },
   };
+  // What is new while this tab is not in front is the browser's own banner
+  // to say, where the person has allowed them. Choosing one opens what it
+  // is about and marks it read, as its row in the list does; the one line
+  // that stands for many opens the list.
+  ws.onNotified((e) => {
+    if (e.front) return;
+    showBanners(ws.name, e.items, (item) => {
+      if (item === null) chosen.push({ path: ws.root, kind: "notifications" });
+      else {
+        void ws.notificationsRead([item.id]).catch(() => {});
+        chosen.push(
+          item.path === null
+            ? { path: ws.root, kind: "notifications" }
+            : { path: `${ws.root}/${item.path}`, kind: item.dir ? "folder" : "file" },
+        );
+      }
+      for (const cb of arrived) cb();
+    });
+  });
+  // The tab's title carries how many are unread, "(2) Plan.md": what a tab
+  // behind others can say.
+  let titled = document.title;
+  const retitle = () => {
+    const { unread } = ws.status().notifications;
+    document.title = unread > 0 ? `(${unreadLabel(unread)}) ${titled}` : titled;
+  };
+  ws.onStatus(retitle);
   return {
     documents: documentsOf(ws, saving),
     boards: boardsOf(ws),
@@ -413,7 +457,8 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     },
     authorName: async () => ws.status().me,
     setTitle(title) {
-      document.title = title;
+      titled = title;
+      retitle();
     },
     device: "browser",
     home: ws.root,
@@ -422,6 +467,7 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     shares: sharesOf(ws, saving),
     session,
     shows,
+    bannerAsk: bannerAsk(),
     leaving,
     browserHistory: browserHistory(),
   };

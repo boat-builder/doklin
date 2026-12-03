@@ -392,6 +392,13 @@ struct InlineText: View {
                     piece.foregroundColor = Theme.text1
                 }
             }
+            if run.person {
+                // A mention: its person's name now, as the editor's pill
+                // (`.person-pill`, src/styles/docLinks.css: change both).
+                // Somebody removed is grey.
+                piece.backgroundColor = run.gone ? Theme.hover : Theme.accentWash
+                piece.foregroundColor = run.gone ? Theme.text3 : Theme.link
+            }
             switch marked.mark {
             case .found?:
                 piece.backgroundColor = Theme.mark
