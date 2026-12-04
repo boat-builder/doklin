@@ -435,6 +435,18 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   tag; moved within its column, it changes only `boards.json`. Only the apps
   read the file: no note, frontmatter or agent surface says how a folder is
   shown, and agents never see the file.
+- **A board's layout never changes under a card**: the tag's own columns are
+  always there, in the list's order, and a drag adds no column and takes
+  none. What has no column of the tag's comes after them, each only while it
+  has cards: the notes with no value (*No Status*), then a marked column per
+  value the list lacks. Cards leave those and none enters, by a drop or by
+  *+ New* (`takesCards`).
+- **Every card starts in a column of the tag's**: a folder made a board, or
+  a board grouped by another tag, asks first (`fillQuestion`), then gives
+  each note with no value the tag's first (`unvalued`; `fillFirst`,
+  `src/boardCards.ts`), and only then writes `boards.json`. A note another
+  device holds is left as it is and said so. A note that turns up later with
+  no value is never written: it waits in *No Status*.
 - **The rules are held to one answer**: `src/boards.ts` and `src/rank.ts`,
   their iPhone port (`Markdown/Boards.swift`) and the engine's merge
   (`engine/src/boards.rs`), by `verify-harness/boards-fixture.json`: **change
@@ -449,7 +461,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - **What a board reads costs no read per card**: names are the folder's
   listing; each note's tags come in one call (`Boards.cards`): the disk on a
   Mac, one `/api/web/tags` request in a browser, asked again only when the
-  folder's notes changed.
+  folder's notes changed. A browser sends a note's save a little later
+  (`saving.ts`): a note with text waiting has that text's pairs, never the
+  worker's, or a card just moved would show where it was until the save went.
 - **A drop ranks the column's unranked cards first**, in the order shown, so
   what was seen stays; the note is written before `boards.json`. A board's
   write never conflicts: over a file that moved on, the two are merged by

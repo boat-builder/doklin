@@ -346,16 +346,22 @@ struct EditTagSheet: View {
 
 /// *Show as Board…* on a folder: the tag its notes are grouped by, as the
 /// Mac asks (`ShowAsBoardDialog`, src/TagDialogs.tsx). With no tags yet,
-/// *New tag…* makes one, and the board is grouped by it. `shown` hears that
-/// the board was made, to open it.
+/// *New tag…* makes one, and the board is grouped by it. When notes in the
+/// folder have no value for the tag, it asks before they get its first.
+/// `shown` hears that the board was made, to open it, and what its notes
+/// still lack when some couldn't be written.
 struct ShowAsBoardSheet: View {
     let workspace: Workspace
     let dir: String
-    let shown: () -> Void
+    let shown: (String?) -> Void
 
     @State private var failure: String?
     @State private var busy = false
     @State private var making = false
+    /// The tag picked has notes with no value for it: asked first.
+    @State private var filling: BoardFill?
+    /// The same, for a tag made a moment ago: asked once its sheet is gone.
+    @State private var fillingNext: BoardFill?
     @Environment(\.dismiss) private var dismiss
 
     private var folder: String { DocLinks.name(of: dir) }
@@ -367,7 +373,7 @@ struct ShowAsBoardSheet: View {
                 Section {
                     ForEach(tags, id: \.name) { tag in
                         Button {
-                            pick(tag.name)
+                            pick(tag)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tag.name).foregroundStyle(Theme.text1)
@@ -407,26 +413,47 @@ struct ShowAsBoardSheet: View {
                 }
             }
             .sheet(isPresented: $making) {
+                filling = fillingNext
+                fillingNext = nil
+            } content: {
                 NewTagSheet(list: tags, forNote: false) { def, _ in
                     if let failed = await workspace.createTag(def, value: nil, on: nil) { return failed }
-                    return await made(def.name)
+                    fillingNext = await workspace.fill(dir, by: def)
+                    return fillingNext == nil ? await made(def.name, filling: nil) : nil
                 }
+            }
+            .alert("Show as Board", isPresented: fillingShown, presenting: filling) { fill in
+                Button("Show as Board") { Task { failure = await made(fill.tag.name, filling: fill) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { fill in
+                Text(fill.question)
             }
         }
     }
 
-    private func pick(_ tag: String) {
-        guard !busy else { return }
-        Task { failure = await made(tag) }
+    private var fillingShown: Binding<Bool> {
+        Binding(get: { filling != nil }, set: { if !$0 { filling = nil } })
     }
 
-    /// The board, grouped by `tag`: nil when it was made, else why not.
-    private func made(_ tag: String) async -> String? {
+    private func pick(_ tag: TagDef) {
+        guard !busy else { return }
+        Task {
+            busy = true
+            let fill = await workspace.fill(dir, by: tag)
+            busy = false
+            if let fill { filling = fill } else { failure = await made(tag.name, filling: nil) }
+        }
+    }
+
+    /// The board, grouped by `tag`, the notes of `fill` given its first
+    /// value before: nil when it was made, else why not.
+    private func made(_ tag: String, filling fill: BoardFill?) async -> String? {
         busy = true
         failure = nil
+        let left = await workspace.fillFirst(fill)
         let failed = await workspace.showAsBoard(dir, by: tag)
         busy = false
-        if failed == nil { shown() }
+        if failed == nil { shown(left) }
         return failed
     }
 }

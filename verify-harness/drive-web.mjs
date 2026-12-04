@@ -2358,11 +2358,13 @@ async function driveTags(name) {
 
 /* ---------- Boards ---------- */
 
-// A folder shown as a board in a browser (src/web/boards.ts): its
-// boards.json written through `/api/web/board`, its notes' tags read in one
-// request (`/api/web/tags`) and never one per card, a move between columns
-// written to the note and the board, a write over somebody else's merged by
-// record, and *Show as Folder*.
+// A folder shown as a board in a browser (src/web/boards.ts): asked first
+// about its note with no value, which gets the tag's first and is a card in
+// that column before its save has gone; its boards.json written through
+// `/api/web/board`, its notes' tags read in one request (`/api/web/tags`)
+// and never one per card, a move between columns written to the note and the
+// board and shown at once, a write over somebody else's merged by record, and
+// *Show as Folder*.
 async function driveBoards(name) {
   const say = (what, ok, detail) => step(`${name}, boards: ${what}`, Boolean(ok), detail);
   const browser = await ENGINES[name].launch();
@@ -2418,46 +2420,106 @@ async function driveBoards(name) {
   await page.click('[data-testid="web-sign-in"]');
   await row("Home.md").waitFor({ timeout: 60_000 });
 
-  /* 1 — Show as Board…: the file through the board route, then the board,
-         its cards' tags in one request and no note read. */
+  /* 1 — Show as Board…: asked about the note with no value, from one
+         request for the folder's tags and no note read; then that note gets
+         the tag's first, the file goes through the board route, and the
+         board opens with every card in a column of the tag's. */
   stage = "show as board";
   await row(DIR).waitFor({ timeout: 30_000 });
   await row(DIR).click({ button: "right" });
   await page.locator(".tree-context-menu button", { hasText: "Show as Board…" }).click();
+  const notes = await Promise.all([A, B, C].map(storedAt));
+  const readOf = (calls, files) => calls.filter((a) => a.method === "GET" && files.some((f) => f && a.path.includes(f.fid)));
+  const tagsAsked = (calls) => calls.filter((a) => a.method === "GET" && a.path.startsWith("/api/web/tags") && a.status === 200).length;
   let from = answered.length;
   await page.locator('[data-testid="board-tag-pick"]', { hasText: "status" }).click();
-  const shown = await until(async () => {
-    const cols = await columns().catch(() => []);
-    return cols.some((c) => c[0] === "Doing" && c[1].length > 0) ? cols : null;
-  }, 45_000);
-  const asked = answered.slice(from);
-  const notes = await Promise.all([A, B, C].map(storedAt));
-  const perCard = asked.filter((a) => a.method === "GET" && notes.some((f) => f && a.path.includes(f.fid)));
+  const question = await page.locator('[data-testid="board-fill"]').innerText({ timeout: 30_000 });
+  const before = answered.slice(from);
   say(
-    "Show as Board… writes boards.json through the board route and opens the board",
-    asked.some((a) => a.method === "PUT" && a.path.startsWith("/api/web/board") && a.status === 200) &&
+    "a folder with a note that has no value asks first, from one request for the folder's tags, and writes nothing yet",
+    question === `1 note in ${DIR} has no status. It will be set to “Todo”, its first value, so every card has a column. You can move it from there.` &&
+      tagsAsked(before) === 1 &&
+      readOf(before, notes).length === 0 &&
+      !before.some((a) => a.method === "PUT") &&
+      (await storedAt(BOARD)) === null &&
+      (await storedAt(C))?.text === "No tag.\n",
+    `${question} | ${before.map((a) => `${a.method} ${a.path} ${a.status}`).join(" ")}`,
+  );
+  from = answered.length;
+  await page.locator('[data-testid="board-fill-confirm"]').click();
+  // A browser sends the note's save a little later (src/web/saving.ts): what
+  // the board shows is watched from the moment it opens until the save has
+  // gone, and a little after.
+  const WANTED = JSON.stringify([["Todo", ["A.md", "C.md"]], ["Doing", ["B.md"]], ["Done", []]]);
+  const seen = [];
+  const look = async () => {
+    const cols = await columns().catch(() => []);
+    if (cols.length > 0) seen.push(JSON.stringify(cols));
+  };
+  const filled = await until(async () => {
+    await look();
+    return (await storedAt(C))?.text === "---\nstatus: Todo\n---\nNo tag.\n" ? true : null;
+  }, 45_000);
+  for (let i = 0; i < 8; i += 1) {
+    await sleep(250);
+    await look();
+  }
+  const asked = answered.slice(from);
+  say(
+    "agreed to, the note gets the tag's first value, boards.json is written through the board route and the board opens",
+    filled &&
+      asked.some((a) => a.method === "PUT" && a.path.startsWith("/api/web/board") && a.status === 200) &&
       (await storedAt(BOARD))?.text === '{\n  "doklin": "boards",\n  "v": 1,\n  "tag": "status",\n  "cards": {}\n}\n',
     asked.map((a) => `${a.method} ${a.path} ${a.status}`).join(" "),
   );
   say(
-    "the columns are the list's values, a subfolder's notes are not cards",
-    JSON.stringify(shown) === JSON.stringify([["No status", ["C.md"]], ["Todo", ["A.md"]], ["Doing", ["B.md"]], ["Done", []]]),
-    JSON.stringify(shown),
+    "the columns are the list's values and nothing else from the moment the board opens, before the note's save has gone and after: every card is in one, a subfolder's notes are not cards",
+    seen.length > 1 && seen.every((cols) => cols === WANTED),
+    `${seen.length} looks: ${[...new Set(seen)].join(" then ")}`,
   );
   say(
-    "the cards' tags come in one request for the folder, and no note is read for them",
-    asked.filter((a) => a.method === "GET" && a.path.startsWith("/api/web/tags") && a.status === 200).length === 1 && perCard.length === 0,
+    "the board's cards' tags are not asked for a card at a time, and no note is read for them but the one that was written",
+    tagsAsked(asked) <= 1 && readOf(asked, notes.slice(0, 2)).length === 0,
     asked.filter((a) => a.method === "GET").map((a) => `${a.path} ${a.status}`).join(" "),
   );
 
-  /* 2 — a card to another column: the note, then the board. */
+  /* 1b — a drag adds no column and takes none: the board a card is lifted
+          from is the board it is put down on. */
+  stage = "a card lifted";
+  {
+    const labels = async () => (await columns()).map((c) => c[0]);
+    const at = await card("C.md").boundingBox();
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + 30, at.y + at.height / 2 + 30, { steps: 4 });
+    const lifted = (await page.locator(".board.is-dragging").count()) === 1;
+    const during = await labels();
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await sleep(400);
+    say(
+      "a card lifted changes no column",
+      lifted && JSON.stringify(during) === JSON.stringify(["Todo", "Doing", "Done"]) && JSON.stringify(await labels()) === JSON.stringify(["Todo", "Doing", "Done"]),
+      JSON.stringify(during),
+    );
+  }
+
+  /* 2 — a card to another column: the note, then the board. The card stays
+         where it was dropped while its note's save waits to go. */
   stage = "a card moved";
   await drag("A.md", "Doing");
+  const columnOf = async (n) => (await columns()).find((c) => c[1].includes(n))?.[0];
+  const dropped = await until(async () => (await columnOf("A.md")) === "Doing", 5_000);
+  const places = new Set();
   const moved = await until(async () => {
+    places.add(await columnOf("A.md"));
     const [a, r] = await Promise.all([storedAt(A), ranks()]);
     return a?.text === "---\nstatus: Doing\n---\nA.\n" && r["A.md"] && r["B.md"] ? r : null;
   }, 30_000);
+  await sleep(800);
+  places.add(await columnOf("A.md"));
   say("a card dragged to another column rewrites its note's tag and ranks the column", moved !== null, JSON.stringify(await ranks()));
+  say("the card stays in the column it was dropped in while its note's save waits to go, and after", dropped && [...places].join() === "Doing", JSON.stringify([...places]));
 
   /* 3 — somebody else wrote the board meanwhile: the write is merged. */
   stage = "a write over somebody else's";

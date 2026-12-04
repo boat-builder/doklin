@@ -304,15 +304,6 @@
       ],
       "columns": [
         {
-          "value": null,
-          "known": true,
-          "cards": [
-            "d.md",
-            "h.md",
-            "Page.html"
-          ]
-        },
-        {
           "value": "Todo",
           "known": true,
           "cards": [
@@ -333,6 +324,15 @@
           "value": "Done",
           "known": true,
           "cards": []
+        },
+        {
+          "value": null,
+          "known": true,
+          "cards": [
+            "d.md",
+            "h.md",
+            "Page.html"
+          ]
         },
         {
           "value": "Archive",
@@ -364,11 +364,6 @@
         }
       ],
       "columns": [
-        {
-          "value": null,
-          "known": true,
-          "cards": []
-        },
         {
           "value": "Todo",
           "known": false,
@@ -404,11 +399,6 @@
       ],
       "columns": [
         {
-          "value": null,
-          "known": true,
-          "cards": []
-        },
-        {
           "value": "Todo",
           "known": true,
           "cards": [
@@ -428,6 +418,115 @@
           "cards": []
         }
       ]
+    }
+  ],
+  "unvalued": [
+    {
+      "def": {
+        "name": "Status",
+        "values": [
+          "Todo",
+          "Doing",
+          "Done"
+        ]
+      },
+      "notes": [
+        {
+          "name": "b.md",
+          "value": null
+        },
+        {
+          "name": "a.md",
+          "value": "Todo"
+        },
+        {
+          "name": "C.md",
+          "value": ""
+        },
+        {
+          "name": "Page.html",
+          "value": null
+        },
+        {
+          "name": "old.markdown",
+          "value": null
+        },
+        {
+          "name": "e.md",
+          "value": "Blocked"
+        },
+        {
+          "name": "A2.MD",
+          "value": null
+        }
+      ],
+      "out": [
+        "A2.MD",
+        "b.md",
+        "C.md",
+        "old.markdown"
+      ]
+    },
+    {
+      "def": {
+        "name": "Status",
+        "values": [
+          "Todo",
+          "Doing",
+          "Done"
+        ]
+      },
+      "notes": [
+        {
+          "name": "a.md",
+          "value": "done"
+        },
+        {
+          "name": "Page.html",
+          "value": null
+        }
+      ],
+      "out": []
+    },
+    {
+      "def": {
+        "name": "Status",
+        "values": []
+      },
+      "notes": [
+        {
+          "name": "a.md",
+          "value": null
+        }
+      ],
+      "out": []
+    }
+  ],
+  "question": [
+    {
+      "count": 1,
+      "folder": "Sprint",
+      "def": {
+        "name": "Status",
+        "values": [
+          "Todo",
+          "Doing",
+          "Done"
+        ]
+      },
+      "out": "1 note in Sprint has no Status. It will be set to “Todo”, its first value, so every card has a column. You can move it from there."
+    },
+    {
+      "count": 7,
+      "folder": "Launch plan",
+      "def": {
+        "name": "Stage",
+        "values": [
+          "Idea",
+          "Built"
+        ]
+      },
+      "out": "7 notes in Launch plan have no Stage. They will be set to “Idea”, its first value, so every card has a column. You can move them from there."
     }
   ],
   "drop": [

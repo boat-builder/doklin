@@ -7,6 +7,12 @@
 // Moving a card to another column sets the note's tag (Tags.swift); moving
 // it up or down changes only `boards.json`.
 //
+// Every card is meant to have a column of the tag's: a folder made a board,
+// or grouped by another tag, gives its notes with no value the tag's first
+// (`unvalued`), once the person has agreed. A note that turns up later with
+// none waits in a column of its own after the tag's, which cards leave and
+// none enters (`takesCards`), and which is there only while it has cards.
+//
 //   {
 //     "doklin": "boards",
 //     "v": 1,
@@ -82,6 +88,10 @@ public struct BoardColumn: Equatable, Identifiable, Sendable {
 
     /// "" for the notes with no value, else `=` and the value, whatever its case.
     public var id: String { value.map { "=" + $0.lowercased() } ?? "" }
+
+    /// Whether a card can be put in the column, by a drag, *Move to* or
+    /// "+ New": only a value of the tag's takes one.
+    public var takesCards: Bool { value != nil && known }
 }
 
 public enum Boards {
@@ -224,8 +234,29 @@ public enum Boards {
         return ranked + names.filter { ranks[$0]! == nil }.sorted(by: beforeByName)
     }
 
-    /// The board's columns: the notes with no value for the tag, then one
-    /// per value of `def` in the list's order, then one per value a note has
+    /// The notes a board grouped by `def` gives the tag's first value as it
+    /// is made: the markdown notes of `notes` with none, in name order. None
+    /// when the tag has no values.
+    public static func unvalued(def: TagDef, notes: [BoardNote]) -> [String] {
+        guard !def.values.isEmpty else { return [] }
+        return notes
+            .filter { FileKind.of($0.name) == .markdown && ($0.value ?? "").isEmpty }
+            .map(\.name)
+            .sorted(by: beforeByName)
+    }
+
+    /// What a person is asked before `count` notes of `folder` get the
+    /// first value of `def`.
+    public static func fillQuestion(_ count: Int, in folder: String, def: TagDef) -> String {
+        let first = def.values.first ?? ""
+        return count == 1
+            ? "1 note in \(folder) has no \(def.name). It will be set to “\(first)”, its first value, so every card has a column. You can move it from there."
+            : "\(count) notes in \(folder) have no \(def.name). They will be set to “\(first)”, its first value, so every card has a column. You can move them from there."
+    }
+
+    /// The board's columns: one per value of `def` in the list's order,
+    /// always, so the tag's own columns never move; then the notes with no
+    /// value for the tag, when there are some; then one per value a note has
     /// that the list lacks (marked, never dropped), in code-point order
     /// whatever their case. Values match whatever their case; a listed one
     /// shows as the list spells it, an unlisted one as the first card in
@@ -246,8 +277,8 @@ public enum Boards {
                 others[lower, default: (value, [])].names.append(note.name)
             }
         }
-        return [BoardColumn(value: nil, known: true, cards: order(none, on: board))]
-            + listed.map { BoardColumn(value: $0.value, known: true, cards: order($0.names, on: board)) }
+        return listed.map { BoardColumn(value: $0.value, known: true, cards: order($0.names, on: board)) }
+            + (none.isEmpty ? [] : [BoardColumn(value: nil, known: true, cards: order(none, on: board))])
             + others.sorted { before($0.key, $1.key) }.map { BoardColumn(value: $0.value.value, known: false, cards: order($0.value.names, on: board)) }
     }
 

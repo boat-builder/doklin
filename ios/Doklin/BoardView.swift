@@ -11,6 +11,10 @@ import UniformTypeIdentifiers
 /// column or to another; near the screen's edge the board turns to the next
 /// column. Hold it without moving for its menu: *Move to*, the way to move
 /// it without dragging, and the folder list's own items for the file.
+///
+/// The tag's own columns are always there, in the list's order, and a drag
+/// adds or takes none: the board a card is lifted from is the board it is
+/// put down on.
 struct BoardView: View {
     let workspace: Workspace
     let dir: String
@@ -28,6 +32,10 @@ struct BoardView: View {
     @State private var paging: Task<Void, Never>?
     /// *New tag…*, from a board with no tags to group by.
     @State private var makingTag = false
+    /// *Group by* picked a tag some notes have no value for: asked first.
+    @State private var filling: BoardFill?
+    /// The same, for a tag made a moment ago: asked once its sheet is gone.
+    @State private var fillingNext: BoardFill?
     /// This screen showed the folder as a folder: it closes once it has.
     @State private var leaving = false
 
@@ -61,17 +69,31 @@ struct BoardView: View {
                 Text(model.problem ?? "")
             }
             .sheet(isPresented: $makingTag) {
+                filling = fillingNext
+                fillingNext = nil
+            } content: {
                 NewTagSheet(list: workspace.tagList, forNote: false) { def, _ in
                     if let failed = await workspace.createTag(def, value: nil, on: nil) { return failed }
-                    await model.group(by: def.name)
+                    fillingNext = model.fill(by: def)
+                    if fillingNext == nil { await model.group(by: def.name) }
                     return nil
                 }
+            }
+            .alert("Group by \(filling?.tag.name ?? "")", isPresented: fillingShown, presenting: filling) { fill in
+                Button("Group by \(fill.tag.name)") { Task { await model.group(by: fill.tag.name, filling: fill) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { fill in
+                Text(fill.question)
             }
             .modifier(EntryActionsHost(workspace: workspace, acting: acting) { route.append($0) })
     }
 
     private var problemShown: Binding<Bool> {
         Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })
+    }
+
+    private var fillingShown: Binding<Bool> {
+        Binding(get: { filling != nil }, set: { if !$0 { filling = nil } })
     }
 
     /* ---------- What it shows ---------- */
@@ -116,12 +138,6 @@ struct BoardView: View {
         ContentUnavailableView(model.name, systemImage: symbol, description: Text(sentence))
     }
 
-    /// The columns: "No …" only when it has cards, and while a card is
-    /// dragged, as somewhere to put it.
-    private var shown: [BoardColumn] {
-        model.columns.filter { $0.value != nil || !$0.cards.isEmpty || dragging != nil }
-    }
-
     /// A sideways scroll view runs under the bars above and below it but
     /// keeps none of its content clear of them: it is let run there, and its
     /// content is kept clear by the safe area measured outside it.
@@ -136,7 +152,7 @@ struct BoardView: View {
     private func columns(width: CGFloat, height: CGFloat, under bars: EdgeInsets) -> some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 12) {
-                ForEach(shown) { column in
+                ForEach(model.columns) { column in
                     BoardColumnView(
                         column: column,
                         model: model,
@@ -198,7 +214,7 @@ struct BoardView: View {
         Menu {
             ForEach(workspace.tagList, id: \.name) { tag in
                 Button {
-                    Task { await model.group(by: tag.name) }
+                    group(by: tag)
                 } label: {
                     if tag.name.lowercased() == model.board?.tag.lowercased() {
                         Label(tag.name, systemImage: "checkmark")
@@ -214,6 +230,17 @@ struct BoardView: View {
     }
 
     /* ---------- What it does ---------- */
+
+    /// *Group by* picked `tag`: asked about first when notes have no value
+    /// for it. The tag it is grouped by already changes nothing.
+    private func group(by tag: TagDef) {
+        guard tag.name.lowercased() != model.board?.tag.lowercased() else { return }
+        if let fill = model.fill(by: tag) {
+            filling = fill
+        } else {
+            Task { await model.group(by: tag.name) }
+        }
+    }
 
     /// "+ New": the note is made in the column and opens to be named.
     private func make(in column: BoardColumn) {
@@ -237,21 +264,12 @@ struct BoardView: View {
         frames.lifted = card
     }
 
-    /// "No …" shows while a card is dragged, at the front: the column at
-    /// the board's leading edge stays there as it comes and goes, so the
-    /// card's own column never slides out from under it.
-    private func keepingLeading(_ change: () -> Void) {
-        let keep = position.viewID(type: String.self) ?? nearest()
-        change()
-        if let keep { position.scrollTo(id: keep, anchor: .leading) }
-    }
-
     /// What a column heard of the drag over it.
     private func heard(_ event: BoardDragEvent) {
         switch event {
         case .over(let column, let index, let x):
             frames.ending?.cancel()
-            if dragging == nil, let card = frames.lifted { keepingLeading { dragging = card } }
+            if dragging == nil, let card = frames.lifted { dragging = card }
             let next = BoardTarget(column: column, index: index)
             if target != next { target = next }
             edge(x)
@@ -261,7 +279,7 @@ struct BoardView: View {
             endUnheard()
         case .dropped:
             frames.lifted = nil
-            keepingLeading { dragging = nil }
+            dragging = nil
         }
     }
 
@@ -273,7 +291,7 @@ struct BoardView: View {
             try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled else { return }
             frames.lifted = nil
-            keepingLeading { dragging = nil }
+            dragging = nil
         }
     }
 
@@ -297,7 +315,7 @@ struct BoardView: View {
 
     /// The drag is over: the board settles on the column nearest its
     /// leading edge — iOS scrolls it a little of its own accord while a
-    /// card is held near the edge, and "No …" goes once it is empty.
+    /// card is held near the edge.
     private func stopPaging() {
         frames.paging = 0
         paging?.cancel()
@@ -311,11 +329,11 @@ struct BoardView: View {
 
     /// The column whose leading edge is nearest the board's.
     private func nearest() -> String? {
-        shown.map(\.id).min { abs((frames.columns[$0] ?? .infinity) - 16) < abs((frames.columns[$1] ?? .infinity) - 16) }
+        model.columns.map(\.id).min { abs((frames.columns[$0] ?? .infinity) - 16) < abs((frames.columns[$1] ?? .infinity) - 16) }
     }
 
     private func turn(_ way: Int) {
-        let ids = shown.map(\.id)
+        let ids = model.columns.map(\.id)
         guard !ids.isEmpty else { return }
         let now = (position.viewID(type: String.self) ?? nearest()).flatMap { ids.firstIndex(of: $0) } ?? 0
         let next = min(max(now + way, 0), ids.count - 1)
@@ -378,7 +396,7 @@ private struct BoardColumnView: View {
     let lifted: (String) -> Void
     let heard: (BoardDragEvent) -> Void
 
-    private var title: String { column.value ?? model.noValue }
+    private var title: String { model.title(of: column) }
 
     var body: some View {
         let others = column.cards.filter { $0 != dragging }
@@ -392,7 +410,7 @@ private struct BoardColumnView: View {
                         cardView(card)
                     }
                     if let at, at >= others.count { BoardDropLine() }
-                    if model.mayChange, column.known || column.value == nil {
+                    if model.mayChange, column.takesCards {
                         Button(action: make) {
                             Label("New", systemImage: "plus")
                                 .font(.subheadline)
@@ -467,15 +485,15 @@ private struct BoardColumnView: View {
         return card
     }
 
-    /// *Move to ▸*: the other listed values, and "No …".
+    /// *Move to ▸*: the tag's other values.
     @ViewBuilder private func moveTo(_ card: String) -> some View {
         let fixed = model.fixed(card)
         Menu {
             if let fixed {
                 Text(fixed)
             } else {
-                ForEach(model.columns.filter { ($0.known || $0.value == nil) && !$0.cards.contains(card) }) { column in
-                    Button(column.value ?? model.noValue) {
+                ForEach(model.columns.filter { $0.takesCards && !$0.cards.contains(card) }) { column in
+                    Button(model.title(of: column)) {
                         Task { await model.move(card, to: column, at: column.cards.count) }
                     }
                 }

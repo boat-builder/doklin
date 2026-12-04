@@ -432,7 +432,7 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
   ws.onStatus(retitle);
   return {
     documents: documentsOf(ws, saving),
-    boards: boardsOf(ws),
+    boards: boardsOf(ws, saving),
     cloud: cloudOf(ws, saving),
     fileClipboard: fileClipboard(),
     // The addresses the Mac agrees to open, and no others (`open_external`,

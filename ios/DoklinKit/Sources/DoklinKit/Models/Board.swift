@@ -9,6 +9,11 @@
 // `boards.json`. Each write of the file is made on the file as it is just
 // then: what sync brought meanwhile is kept, and the change is made on top.
 // Sync merges it with other devices' by its records (engine/src/boards.rs).
+//
+// A folder made a board, or a board grouped by another tag, gives its notes
+// with no value the tag's first, once the person has agreed (`BoardFill`),
+// and before `boards.json` is written: every card then starts in a column
+// of the tag's.
 
 import Foundation
 import Observation
@@ -27,7 +32,15 @@ struct BoardRead: Sendable {
     /// Each note's keyed lines, by its name in lower case.
     let pairs: [String: [KeyedLine]]
 
-    static func of(_ dir: String, in files: WorkspaceFiles) -> BoardRead {
+    /// Each document as a board grouped by `def` sees it: with its value
+    /// for the tag.
+    func notes(by def: TagDef) -> [BoardNote] {
+        names.map { name in BoardNote(name: name, value: pairs[name.lowercased()]?.first { Tags.same($0.key, def.name) }?.value) }
+    }
+
+    /// `becoming`: the folder is about to be a board, so its notes' tags
+    /// are read though it has no `boards.json` yet.
+    static func of(_ dir: String, in files: WorkspaceFiles, becoming: Bool = false) -> BoardRead {
         guard let entries = try? files.list(dir) else { return BoardRead(exists: false, rows: [], file: nil, pairs: [:]) }
         let rows = entries.compactMap { entry -> DocumentRow? in
             if case .document(let row) = entry { return row }
@@ -35,7 +48,7 @@ struct BoardRead: Sendable {
         }
         let file = files.boardsFile(in: dir).flatMap { path in (try? files.text(path)).map { (path: path, text: $0) } }
         var pairs: [String: [KeyedLine]] = [:]
-        if file != nil {
+        if file != nil || becoming {
             for row in rows where !row.isHTML {
                 if let text = try? files.text(row.path) { pairs[DocLinks.name(of: row.path).lowercased()] = Tags.keyedLines(text) }
             }
@@ -131,18 +144,14 @@ public final class BoardModel {
             columns = []
             return
         }
-        let notes = read.names.map { BoardNote(name: $0, value: value(of: $0, for: def, in: read)) }
+        let notes = read.notes(by: def).map { note in moving[note.name].map { BoardNote(name: note.name, value: $0) } ?? note }
         columns = Boards.columns(board, def: def, notes: notes)
         state = .shown
     }
 
-    private func value(of name: String, for def: TagDef, in read: BoardRead) -> String? {
-        if let moved = moving[name] { return moved }
-        return read.pairs[name.lowercased()]?.first { Tags.same($0.key, def.name) }?.value
-    }
-
-    /// The column "No Status" is called, for the tag it is grouped by.
-    public var noValue: String { "No \(def?.name ?? board?.tag ?? "")" }
+    /// What a column is called: its value, or "No Status" for the notes
+    /// with none.
+    public func title(of column: BoardColumn) -> String { column.value ?? "No \(def?.name ?? board?.tag ?? "")" }
 
     /// A note's other tags, in the list's order, as its chips show them.
     public func chips(_ card: String) -> [NoteTag] {
@@ -167,20 +176,15 @@ public final class BoardModel {
     /// Reordering it is still fine: that writes only `boards.json`.
     public func fixed(_ card: String) -> String? {
         guard FileKind.of(card) == .markdown else { return "An html document has no tags, so it stays here." }
-        if let lease = workspace.lease(of: path(of: card)) {
-            return lease.own
-                ? "It’s open on your other device, \(lease.device), so it can’t change columns for now."
-                : "\(lease.name) is editing it, so it can’t change columns for now."
-        }
-        return nil
+        return workspace.held(path(of: card))
     }
 
-    /// Whether `card` may be dropped in `column`: its own, or another
-    /// listed one (or "No …") when it may change columns.
+    /// Whether `card` may be dropped in `column`: its own, or one of the
+    /// tag's values when it may change columns.
     public func takes(_ card: String, in column: BoardColumn) -> Bool {
         guard mayChange, !busy else { return false }
         if column.cards.contains(card) { return true }
-        return (column.known || column.value == nil) && fixed(card) == nil
+        return column.takesCards && fixed(card) == nil
     }
 
     /// The column a card is in now.
@@ -200,10 +204,8 @@ public final class BoardModel {
         // didn't would be wrong; a rank for a card that didn't move is only
         // a rank.
         let failed: String?
-        if moved {
-            failed = await workspace.rewrite(path(of: card)) {
-                Tags.writeTag($0, at: def.name, tag: column.value.map { (name: def.name, value: $0) })
-            }
+        if moved, let value = column.value {
+            failed = await workspace.rewrite(path(of: card)) { Tags.writeTag($0, at: def.name, tag: (name: def.name, value: value)) }
         } else {
             failed = nil
         }
@@ -220,15 +222,15 @@ public final class BoardModel {
     /// with the column's value, at the column's end. Answers its path, to
     /// be opened and named.
     public func newCard(in column: BoardColumn) async -> String? {
-        guard let def, mayChange, !busy else { return nil }
+        guard let def, let value = column.value, column.takesCards, mayChange, !busy else { return nil }
         busy = true
-        let path = await making(in: column, as: def)
+        let path = await making(value, in: column, as: def)
         busy = false
         await reload()
         return path
     }
 
-    private func making(in column: BoardColumn, as def: TagDef) async -> String? {
+    private func making(_ value: String, in column: BoardColumn, as def: TagDef) async -> String? {
         let path: String
         do {
             path = try workspace.files.createNote(in: dir)
@@ -237,7 +239,7 @@ public final class BoardModel {
             return nil
         }
         await workspace.wrote([path])
-        if let value = column.value, let failed = await workspace.rewrite(path, { Tags.writeTag($0, at: def.name, tag: (name: def.name, value: value)) }) {
+        if let failed = await workspace.rewrite(path, { Tags.writeTag($0, at: def.name, tag: (name: def.name, value: value)) }) {
             problem = failed
             return path
         }
@@ -246,11 +248,24 @@ public final class BoardModel {
         return path
     }
 
-    /// Grouped by `tag` instead: the ranks stay.
-    public func group(by tag: String) async {
+    /// What grouping by `def` asks first: the notes with no value for it,
+    /// which get its first. Nil when there are none, and for the tag the
+    /// board is grouped by already.
+    public func fill(by def: TagDef) -> BoardFill? {
+        guard let read, let board, !Tags.same(def.name, board.tag) else { return nil }
+        let names = Boards.unvalued(def: def, notes: read.notes(by: def))
+        return names.isEmpty ? nil : BoardFill(tag: def, dir: dir, names: names)
+    }
+
+    /// Grouped by `tag` instead: the ranks stay, and the notes of `fill`
+    /// get the tag's first value before.
+    public func group(by tag: String, filling fill: BoardFill? = nil) async {
         guard mayChange, !busy else { return }
         busy = true
-        if let refused = await write({ Boards.regroup($0, by: tag) }) { problem = refused }
+        // The notes first: grouped by a tag they have no value for, they
+        // would wait in "No …" until each had one.
+        let left = await workspace.fillFirst(fill)
+        if let refused = await write({ Boards.regroup($0, by: tag) }) { problem = refused } else if let left { problem = left }
         busy = false
         await reload()
     }
@@ -272,7 +287,66 @@ public final class BoardModel {
     }
 }
 
+/// What a person is asked before a folder is grouped by `tag`: its notes
+/// `names`, directly in `dir`, have no value for the tag, and get its first.
+public struct BoardFill: Equatable, Identifiable, Sendable {
+    public let tag: TagDef
+    public let dir: String
+    public let names: [String]
+
+    public var id: String { tag.name }
+    /// The question, in the Mac's words (`fillQuestion`).
+    public var question: String { Boards.fillQuestion(names.count, in: DocLinks.name(of: dir), def: tag) }
+}
+
 extension Workspace {
+    /// Why a note can't be given another value for now, in a sentence:
+    /// another device holds it. Nil when it can.
+    func held(_ path: String) -> String? {
+        guard let lease = lease(of: path) else { return nil }
+        return lease.own
+            ? "It’s open on your other device, \(lease.device), so it can’t change columns for now."
+            : "\(lease.name) is editing it, so it can’t change columns for now."
+    }
+
+    /// What making `dir` a board grouped by `def` asks first: its notes
+    /// with no value for the tag, read off this iPhone's copy. Nil when
+    /// there are none.
+    public func fill(_ dir: String, by def: TagDef) async -> BoardFill? {
+        let files = self.files
+        let names = await Task.detached(priority: .userInitiated) {
+            Boards.unvalued(def: def, notes: BoardRead.of(dir, in: files, becoming: true).notes(by: def))
+        }.value
+        return names.isEmpty ? nil : BoardFill(tag: def, dir: dir, names: names)
+    }
+
+    /// Gives each note of `fill` the tag's first value, as a tag chip
+    /// writes it. A note another device holds is left as it is. Nil when
+    /// every one has it, else a sentence about the notes still without, in
+    /// the Mac's words (`fillFirst`, src/boardCards.ts): change both.
+    public func fillFirst(_ fill: BoardFill?) async -> String? {
+        guard let fill, let first = fill.tag.values.first else { return nil }
+        let tag = fill.tag.name
+        var left: [String] = []
+        var why = ""
+        for name in fill.names {
+            let path = fill.dir.isEmpty ? name : "\(fill.dir)/\(name)"
+            let failed: String?
+            if let held = held(path) {
+                failed = held
+            } else {
+                failed = await rewrite(path) { Tags.writeTag($0, at: tag, tag: (name: tag, value: first)) }
+            }
+            guard let failed else { continue }
+            if left.isEmpty { why = failed }
+            left.append(DocLinks.stem(of: name))
+        }
+        guard let one = left.first else { return nil }
+        return left.count == 1
+            ? "“\(one)” still has no \(tag). \(why)"
+            : "\(left.count) notes still have no \(tag). “\(one)”: \(why)"
+    }
+
     /// `change` made on the folder's `boards.json` as the disk has it, and
     /// written over exactly that: read once more when sync wrote it in
     /// between. With `create`, a folder with no file gets a new board,

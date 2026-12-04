@@ -6,6 +6,12 @@
 // Moving a card to another column sets the note's tag (src/tags.ts); moving
 // it up or down changes only `boards.json`.
 //
+// Every card is meant to have a column of the tag's: a folder made a board,
+// or grouped by another tag, gives its notes with no value the tag's first
+// (`unvalued`), once the person has agreed. A note that turns up later with
+// none waits in a column of its own after the tag's, which cards leave and
+// none enters (`takesCards`), and which is there only while it has cards.
+//
 // Only the apps read the file. Agents and `doklin` never see it: to them the
 // folder is notes with tags, as it is to everyone without the file.
 //
@@ -191,12 +197,41 @@ export type BoardNote = { name: string; value: string | null };
  *  value is one of the tag's, and its cards in order. */
 export type Column = { value: string | null; known: boolean; cards: string[] };
 
+/** Whether a card can be put in the column, by a drag or by "+ New": only a
+ *  value of the tag's takes one. */
+export const takesCards = (column: Column): boolean => column.value !== null && column.known;
+
+/** Whether the document holds tags: a markdown note does, an html-only
+ *  document has none. */
+export const holdsTags = (name: string): boolean => /\.(md|markdown|mdown|mkd)$/i.test(name);
+
 /**
- * The board's columns: the notes with no value for the tag, then one per
- * value of `def` in the list's order, then one per value a note has that
- * the list lacks (marked, never dropped), in code-point order whatever
- * their case. Values match whatever their case; a listed one shows as the
- * list spells it, an unlisted one as the first card in name order spells it.
+ * The notes a board grouped by `def` gives the tag's first value as it is
+ * made: the markdown notes of `notes` with none, in name order. None when
+ * the tag has no values.
+ */
+export function unvalued(def: TagDef, notes: BoardNote[]): string[] {
+  if (def.values.length === 0) return [];
+  return notes
+    .filter((n) => holdsTags(n.name) && (n.value === null || n.value === ""))
+    .map((n) => n.name)
+    .sort(compareNames);
+}
+
+/** What a person is asked before `count` notes of `folder` get the first
+ *  value of `def`. */
+export const fillQuestion = (count: number, folder: string, def: TagDef): string =>
+  count === 1
+    ? `1 note in ${folder} has no ${def.name}. It will be set to “${def.values[0]}”, its first value, so every card has a column. You can move it from there.`
+    : `${count} notes in ${folder} have no ${def.name}. They will be set to “${def.values[0]}”, its first value, so every card has a column. You can move them from there.`;
+
+/**
+ * The board's columns: one per value of `def` in the list's order, always,
+ * so the tag's own columns never move; then the notes with no value for the
+ * tag, when there are some; then one per value a note has that the list
+ * lacks (marked, never dropped), in code-point order whatever their case.
+ * Values match whatever their case; a listed one shows as the list spells
+ * it, an unlisted one as the first card in name order spells it.
  */
 export function boardColumns(board: Board, def: TagDef, notes: BoardNote[]): Column[] {
   const none: string[] = [];
@@ -218,8 +253,8 @@ export function boardColumns(board: Board, def: TagDef, notes: BoardNote[]): Col
     others.set(lower, other);
   }
   return [
-    { value: null, known: true, cards: orderCards(board, none) },
     ...listed.map((c) => ({ value: c.value, known: true, cards: orderCards(board, c.names) })),
+    ...(none.length > 0 ? [{ value: null, known: true, cards: orderCards(board, none) }] : []),
     ...[...others.entries()]
       .sort(([a], [b]) => compareText(a, b))
       .map(([, c]) => ({ value: c.value, known: false, cards: orderCards(board, c.names) })),

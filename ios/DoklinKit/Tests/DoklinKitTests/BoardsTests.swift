@@ -109,6 +109,24 @@ final class BoardsTests: XCTestCase {
         }
     }
 
+    func testTheNotesGivenTheFirstValue() {
+        for c in cases("unvalued") {
+            let def = c["def"]!
+            let tag = TagDef(name: text(def, "name")!, values: texts(def, "values"))
+            let notes = (c["notes"]?.array ?? []).map { BoardNote(name: text($0, "name")!, value: text($0, "value")) }
+            XCTAssertEqual(Boards.unvalued(def: tag, notes: notes), texts(c, "out"), "the notes with no \(tag.name)")
+        }
+    }
+
+    func testWhatAPersonIsAskedBeforeNotesGetAValue() {
+        for c in cases("question") {
+            let def = c["def"]!
+            let tag = TagDef(name: text(def, "name")!, values: texts(def, "values"))
+            guard case .number(let count)? = c["count"], let folder = text(c, "folder") else { return XCTFail("a question's case") }
+            XCTAssertEqual(Boards.fillQuestion(Int(count), in: folder, def: tag), text(c, "out"))
+        }
+    }
+
     func testDrops() {
         for c in cases("drop") {
             let column = texts(c, "column")
@@ -146,9 +164,10 @@ final class BoardsTests: XCTestCase {
 }
 
 /// A board on this iPhone's files (Models/Board.swift): its folder read as
-/// cards, a card moved (its note, then the file), "+ New", a rename that
-/// keeps a card's place, a tag's rename, and a write made on what sync
-/// wrote meanwhile.
+/// cards, its notes given the tag's first value as it is made or grouped
+/// by another tag, a card moved (its note, then the file), "+ New", a
+/// rename that keeps a card's place, a tag's rename, and a write made on
+/// what sync wrote meanwhile.
 @MainActor
 final class BoardModelTests: XCTestCase {
     private var root: URL!
@@ -201,6 +220,11 @@ final class BoardModelTests: XCTestCase {
         model.columns.map { "\($0.value ?? "-"): \($0.cards.joined(separator: ", "))" }
     }
 
+    /// The column of the notes with no value, which is there while it has cards.
+    private func none(_ model: BoardModel, file: StaticString = #filePath, line: UInt = #line) throws -> BoardColumn {
+        try XCTUnwrap(model.columns.first { $0.value == nil }, "the notes with no value", file: file, line: line)
+    }
+
     func testShowAsBoardMakesTheFileAndTheFolderReadsAsCards() async throws {
         let made = await workspace.showAsBoard("Library/Sprint", by: "Status")
         XCTAssertNil(made)
@@ -211,12 +235,14 @@ final class BoardModelTests: XCTestCase {
         let model = BoardModel(workspace: workspace, dir: "Library/Sprint")
         await model.reload()
         XCTAssertEqual(model.state, .shown)
-        XCTAssertEqual(shown(model), ["-: b.md, Page.html", "Todo: ", "Doing: a.md", "Done: "], "a subfolder's notes are not cards")
-        XCTAssertEqual(model.noValue, "No Status")
+        XCTAssertEqual(shown(model), ["Todo: ", "Doing: a.md", "Done: ", "-: b.md, Page.html"], "the tag's columns first; a subfolder's notes are not cards")
+        XCTAssertEqual(model.title(of: try none(model)), "No Status")
         XCTAssertEqual(model.chips("a.md"), [NoteTag(name: "Size", value: "M", known: true)])
         XCTAssertNotNil(model.fixed("Page.html"), "an html document can't change columns")
-        XCTAssertFalse(model.takes("Page.html", in: model.columns[1]))
-        XCTAssertTrue(model.takes("Page.html", in: model.columns[0]), "but it can be reordered in its own")
+        XCTAssertFalse(model.takes("Page.html", in: model.columns[0]))
+        XCTAssertTrue(model.takes("Page.html", in: try none(model)), "but it can be reordered in its own")
+        XCTAssertTrue(model.takes("b.md", in: model.columns[0]), "a note with no value leaves for one of the tag's")
+        XCTAssertFalse(model.takes("a.md", in: try none(model)), "and none is moved to the notes with no value")
 
         let tree = TreeModel(workspace: workspace, defaults: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
         tree.load()
@@ -225,6 +251,42 @@ final class BoardModelTests: XCTestCase {
         await model.showAsFolder()
         XCTAssertEqual(model.state, .noFile)
         XCTAssertFalse(workspace.files.isBoard("Library/Sprint"))
+    }
+
+    /// A folder made a board gives its notes with no value the tag's first,
+    /// once the person has agreed: every card starts in a column of the
+    /// tag's, and an html document, which has no tags, waits after them.
+    func testAFolderMadeABoardGivesItsNotesTheFirstValue() async throws {
+        let status = try XCTUnwrap(workspace.tag(named: "status"))
+        let sized = try XCTUnwrap(workspace.tag(named: "Size"))
+        let asked = await workspace.fill("Library/Sprint", by: status)
+        let fill = try XCTUnwrap(asked)
+        XCTAssertEqual(fill.names, ["b.md"], "the notes with none: no html document, none in a subfolder")
+        XCTAssertEqual(fill.question, "1 note in Sprint has no Status. It will be set to “Todo”, its first value, so every card has a column. You can move it from there.")
+        XCTAssertEqual(try text("Library/Sprint/b.md"), "B\n", "nothing is written before the person agrees")
+
+        let left = await workspace.fillFirst(fill)
+        XCTAssertNil(left)
+        XCTAssertEqual(try text("Library/Sprint/b.md"), "---\nStatus: Todo\n---\nB\n")
+        XCTAssertEqual(try text("Library/Sprint/a.md"), "---\nstatus: doing\nsize: m\n---\nA\n", "a note with a value keeps it")
+        let made = await workspace.showAsBoard("Library/Sprint", by: "Status")
+        XCTAssertNil(made)
+        let again = await workspace.fill("Library/Sprint", by: status)
+        XCTAssertNil(again, "nothing left to ask about")
+
+        let model = BoardModel(workspace: workspace, dir: "Library/Sprint")
+        await model.reload()
+        XCTAssertEqual(shown(model), ["Todo: b.md", "Doing: a.md", "Done: ", "-: Page.html"])
+
+        // Grouped by another tag: asked about its notes with none, then
+        // they get its first and the board is that tag's.
+        XCTAssertNil(model.fill(by: status), "the tag it is grouped by asks nothing")
+        let size = try XCTUnwrap(model.fill(by: sized))
+        XCTAssertEqual(size.names, ["b.md"])
+        await model.group(by: "Size", filling: size)
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(try text("Library/Sprint/b.md"), "---\nStatus: Todo\nSize: S\n---\nB\n")
+        XCTAssertEqual(shown(model), ["S: b.md", "M: a.md", "-: Page.html"])
     }
 
     /// The tree never opens a board's folder: one open shuts once it is a
@@ -270,22 +332,23 @@ final class BoardModelTests: XCTestCase {
         await model.reload()
 
         // To another column: the note's tag, as the list spells it, then a rank.
-        await model.move("b.md", to: model.columns[2], at: 0)
+        await model.move("b.md", to: model.columns[1], at: 0)
         XCTAssertNil(model.problem)
         XCTAssertEqual(try text("Library/Sprint/b.md"), "---\nStatus: Doing\n---\nB\n")
         XCTAssertEqual(try text("Library/Sprint/boards.json"), file([("a.md", "a0"), ("b.md", "Zz")]))
-        XCTAssertEqual(shown(model), ["-: Page.html", "Todo: ", "Doing: b.md, a.md", "Done: "])
+        XCTAssertEqual(shown(model), ["Todo: ", "Doing: b.md, a.md", "Done: ", "-: Page.html"])
 
         // Within its column: the file alone.
-        await model.move("b.md", to: model.columns[2], at: 1)
+        await model.move("b.md", to: model.columns[1], at: 1)
         XCTAssertEqual(try text("Library/Sprint/boards.json"), file([("a.md", "a0"), ("b.md", "a1")]))
         XCTAssertEqual(try text("Library/Sprint/b.md"), "---\nStatus: Doing\n---\nB\n")
-        XCTAssertEqual(shown(model)[2], "Doing: a.md, b.md")
+        XCTAssertEqual(shown(model)[1], "Doing: a.md, b.md")
 
-        // To "No Status": the tag goes.
-        await model.move("a.md", to: model.columns[0], at: 1)
-        XCTAssertEqual(try text("Library/Sprint/a.md"), "---\nsize: m\n---\nA\n")
-        XCTAssertEqual(shown(model)[0], "-: Page.html, a.md")
+        // To "No Status": nothing moves there, and the note keeps its tag.
+        await model.move("a.md", to: try none(model), at: 1)
+        XCTAssertEqual(try text("Library/Sprint/a.md"), "---\nstatus: doing\nsize: m\n---\nA\n")
+        XCTAssertEqual(try text("Library/Sprint/boards.json"), file([("a.md", "a0"), ("b.md", "a1")]))
+        XCTAssertEqual(shown(model), ["Todo: ", "Doing: a.md, b.md", "Done: ", "-: Page.html"])
     }
 
     func testAWriteIsMadeOnWhatSyncWroteMeanwhileAndDropsCardsThatWent() async throws {
@@ -294,7 +357,7 @@ final class BoardModelTests: XCTestCase {
         await model.reload()
         // Another device ranked b.md, and the file came here before the drop.
         try put("Library/Sprint/boards.json", file([("a.md", "a0"), ("b.md", "a5"), ("gone.md", "a1")]))
-        await model.move("Page.html", to: model.columns[0], at: 0)
+        await model.move("Page.html", to: try none(model), at: 0)
         XCTAssertEqual(
             try text("Library/Sprint/boards.json"),
             file([("Page.html", "a4"), ("a.md", "a0"), ("b.md", "a5")]),
@@ -306,15 +369,15 @@ final class BoardModelTests: XCTestCase {
         try put("Library/Sprint/boards.json", file([("a.md", "a0")]))
         let model = BoardModel(workspace: workspace, dir: "Library/Sprint")
         await model.reload()
-        let made = await model.newCard(in: model.columns[2])
+        let made = await model.newCard(in: model.columns[1])
         XCTAssertEqual(made, "Library/Sprint/Untitled.md")
         XCTAssertEqual(try text("Library/Sprint/Untitled.md"), "---\nStatus: Doing\n---\n")
         XCTAssertEqual(try text("Library/Sprint/boards.json"), file([("Untitled.md", "a1"), ("a.md", "a0")]))
-        XCTAssertEqual(shown(model)[2], "Doing: a.md, Untitled.md")
+        XCTAssertEqual(shown(model)[1], "Doing: a.md, Untitled.md")
 
-        let none = await model.newCard(in: model.columns[0])
-        XCTAssertEqual(none, "Library/Sprint/Untitled 2.md")
-        XCTAssertEqual(try text("Library/Sprint/Untitled 2.md"), "", "a note with no tag")
+        let unmade = await model.newCard(in: try none(model))
+        XCTAssertNil(unmade, "no note is made with no value")
+        XCTAssertFalse(workspace.files.exists("Library/Sprint/Untitled 2.md"))
     }
 
     func testARenameHereKeepsTheCardsPlace() async throws {

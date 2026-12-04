@@ -322,6 +322,16 @@ export class Saving {
     return this.ws.exists(path) || this.held.get(path)?.out != null;
   }
 
+  /** The text waiting to be sent for each note directly in a folder, by
+   *  file name: what the worker has not been told of them yet. */
+  waitingNotes(dir: string): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const [file, h] of this.held) {
+      if (h.out !== null && MD_EXT_RE.test(file) && dirname(file) === dir) out.set(basename(file), h.out);
+    }
+    return out;
+  }
+
   /* ---------- Saving ---------- */
 
   private put(h: Held, file: string, text: string): void {

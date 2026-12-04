@@ -1,9 +1,10 @@
 // A folder shown as a board, driven through the real screens against the
 // harness worker (`node verify-harness/drive-ios.mjs --app`): a folder made
-// in Library with two notes, shown as a board by a tag made from its menu;
-// a card moved from its menu, which sets its note's tag, and another
-// dragged to the next column; "+ New" in a column; and the board shown as a
-// folder again, open in the tree with its notes.
+// in Library with two notes, shown as a board by a tag made from its menu,
+// which asks before the notes get the tag's first value; a card dragged to
+// the next column, and another moved from its menu, each setting its note's
+// tag; "+ New" in a column; and the board shown as a folder again, open in
+// the tree with its notes.
 
 import XCTest
 
@@ -27,18 +28,22 @@ final class BoardUITests: UITestCase {
             back()
         }
 
-        // Shown as a board, by a tag made for it: every note is a card in
-        // "No Stage", and each value is a column.
+        // Shown as a board, by a tag made for it. Neither note has a Stage,
+        // so it asks first; then every note is a card in the tag's first
+        // column, each value is a column, and there is no "No Stage".
         choose("Show as Board…", on: reveal(marked("entry-Sprint"), "the Sprint folder"), "Show as Board… on Sprint")
         expect(text(containing: "Make a tag, and Sprint shows its notes by it"), "what a board is, with no tags yet")
         marked("board-new-tag").tap()
         type("Stage", into: expect(marked("tag-name"), "the new tag's name field"))
         type("Todo\nDoing\nDone", into: expect(marked("tag-values"), "the new tag's values"))
         marked("tag-create").tap()
+        expect(text(containing: "2 notes in Sprint have no Stage. They will be set to “Todo”"), "what the notes get, asked first")
+        answerAlert("Show as Board", with: "Show as Board")
         expect(app.navigationBars["Sprint"], "the board, opened")
-        expect(card("Fix the login", in: "none"), "Fix the login, in No Stage")
-        expect(card("Write the docs", in: "none"), "Write the docs, in No Stage")
+        expect(card("Fix the login", in: "Todo"), "Fix the login, in Todo")
+        expect(card("Write the docs", in: "Todo"), "Write the docs, in Todo")
         XCTAssertTrue(marked("column-Todo").exists && marked("column-Doing").exists && marked("column-Done").exists, "a column for each value")
+        XCTAssertFalse(marked("column-none").exists, "No Stage, when every note has one")
         record("a board, made")
 
         // In the tree the board's folder is shut, its notes on the board
@@ -56,27 +61,28 @@ final class BoardUITests: UITestCase {
         // it later: held a little longer each time, until it moves. Let go
         // just inside the column, short of the edge: held at the edge, the
         // board turns a column, and on a slow simulator the hold outlasted
-        // the turn and the card was let go past Todo.
+        // the turn and the card was let go past the column.
         for hold in [0.5, 0.8, 1.1, 1.5] {
             // Moved before it lifts, the drag can be a swipe back (iOS 26.2
             // on CI), and the board closes; a try let go off every column
             // leaves the board turned away from the card. Opened again, the
             // board starts at its first column.
-            let docs = card("Write the docs", in: "none")
+            let docs = card("Write the docs", in: "Todo")
             if app.navigationBars["Sprint"].exists && !(docs.exists && docs.isHittable) { back() }
             if !app.navigationBars["Sprint"].exists {
                 reveal(marked("entry-Sprint"), "the Sprint folder, to open its board again").tap()
                 expect(app.navigationBars["Sprint"], "the board, opened again")
             }
             expect(docs, "Write the docs, to drag")
-            let todo = expect(marked("column-Todo"), "Todo, to drag to").frame
+            let doing = expect(marked("column-Doing"), "Doing, to drag to").frame
+            XCTAssertFalse(marked("column-none").exists, "No Stage, as a card is about to be dragged")
             docs.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
                 forDuration: hold,
-                thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: todo.minX + 6, dy: todo.minY + todo.height * 0.3)),
+                thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: doing.minX + 6, dy: doing.minY + doing.height * 0.3)),
                 withVelocity: .fast,
                 thenHoldForDuration: 0.2
             )
-            if card("Write the docs", in: "Todo").waitForExistence(timeout: 8) { break }
+            if card("Write the docs", in: "Doing").waitForExistence(timeout: 8) { break }
             // Its menu, when it was held too still: shut with a tap on the
             // title, made again while the menu stays (`tapInCardMenu`).
             for _ in 0..<3 where app.buttons["Move to"].exists {
@@ -84,7 +90,8 @@ final class BoardUITests: UITestCase {
                 _ = app.buttons["Move to"].waitForNonExistence(timeout: 5)
             }
         }
-        expect(card("Write the docs", in: "Todo"), "Write the docs, dragged to Todo", timeout: 15)
+        expect(card("Write the docs", in: "Doing"), "Write the docs, dragged to Doing", timeout: 15)
+        XCTAssertFalse(marked("column-none").exists, "No Stage, after a drag")
         record("a card, dragged")
 
         // "+ New" at the foot of a column: a note with its value, to be named.
@@ -99,13 +106,12 @@ final class BoardUITests: UITestCase {
         expect(card("Ship it", in: "Todo"), "the new card, in Todo")
         record("a card, made in its column")
 
-        // Held still, a card's menu moves it: its note gets the value. The
-        // last card leaves "No Stage", which then shows only while a card is
-        // dragged.
-        let moveTo = offered("Move to", on: card("Fix the login", in: "none"), "Move to on a card")
-        tapInCardMenu(moveTo, until: app.buttons["Doing"], "Doing, to move it to")
-        tapInCardMenu(app.buttons["Doing"], until: card("Fix the login", in: "Doing"), "Fix the login, moved to Doing")
-        XCTAssertFalse(marked("column-none").exists, "No Stage, with no cards left")
+        // Held still, a card's menu moves it, to one of the tag's other
+        // values: its note gets the value.
+        let moveTo = offered("Move to", on: card("Fix the login", in: "Todo"), "Move to on a card")
+        tapInCardMenu(moveTo, until: app.buttons["Done"], "Done, to move it to")
+        XCTAssertFalse(app.buttons["No Stage"].exists, "No Stage, as somewhere to move a card")
+        tapInCardMenu(app.buttons["Done"], until: card("Fix the login", in: "Done"), "Fix the login, moved to Done")
         record("a card, moved from its menu")
 
         // Shown as a folder again: back in the tree, where the folder is
@@ -119,7 +125,7 @@ final class BoardUITests: UITestCase {
         record("the folder, a folder again")
     }
 
-    /// A card in a column — `none` for the notes with no value.
+    /// A card in a column.
     private func card(_ name: String, in column: String) -> XCUIElement {
         marked("column-\(column)").descendants(matching: .any).matching(identifier: "card-\(name)").firstMatch
     }
