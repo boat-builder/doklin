@@ -100,6 +100,8 @@ import {
   type LinkContext,
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
+import { cellTableView, enableTableCells, tableCells } from "../tableCells";
+import { configureTablePaste } from "../tableClipboard";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { noteTags, type TagDef } from "../tags";
@@ -333,11 +335,17 @@ async function load(input: Load): Promise<void> {
     editor.editor.use(linkPlugins);
     editor.editor.use(mentionPlugin);
     editor.editor.use(criticCopyPlugin);
+    editor.editor.use(tableCells);
+    editor.editor.use(cellTableView);
     // Last, so the menus and the editor's own keys have them first.
     editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
     editor.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureLinkClipboard(ctx);
+      configureTablePaste(ctx);
+      // As on the Mac: typing in a table and selecting its cells
+      // (src/tableCells.ts).
+      enableTableCells(ctx);
       ctx.set(linkContextCtx.key, links);
       setNoteRecords(ctx, { links: meta?.links ?? [], people: meta?.people ?? [] });
     });

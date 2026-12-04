@@ -683,6 +683,36 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   pill.
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
+- Tables (`src/tableCells.ts`, `src/tableClipboard.ts`,
+  `src/tableCellBreaks.ts`; the iPhone's page uses them too): nothing typed,
+  clicked or pasted in a cell changes the table's shape or the note around
+  it. A selection in a table is a caret or text inside one cell, or a
+  `CellSelection`. One that would be neither (text across cells, or from the
+  note into part of a table) is made one of them in `appendTransaction`, and
+  every key is written for one of the two.
+  - The table's node view answers `stopEvent` for a press on a handle's
+    button only. A press it answers for never reaches ProseMirror or any
+    plugin, which is how Crepe's own view kept one click from giving a caret
+    and a drag from selecting cells. Its `update` answers true for an
+    unchanged node: a false remounts the table block on every decoration.
+  - Keys while typing (Return, Tab, ⇧Tab, ⌘A, ⇧Return) are entries in
+    Milkdown's keymap, the last plugin, above its own for the same keys, so
+    an open `@` list has them first. Keys while cells are selected are a
+    plugin put first (`editorStateOptionsCtx`), ahead of prosemirror-tables.
+  - A line break in a cell is the tag `<br>` in the markdown, and an empty
+    cell is empty. Left to Milkdown, every `<br>` is dropped on the way in
+    (outside a table it still is), a break in a cell is written as a space
+    and an empty cell as `<br />`.
+  - `configureTablePaste` is used after `configureLinkClipboard`: a paste
+    while the selection is in a table reaches neither that one nor
+    Milkdown's, which cut the table at the caret. Copied cells are a markdown
+    table in `text/plain` and a `<table>` in `text/html`; every other copy
+    leaves `text/html` empty.
+  - The slash menu stays shut in a table: every entry is a block. Crepe has
+    no setting for it, so `keepSlashMenuOutOfTables` wraps the plugin spec
+    Crepe registers, found by its name (`CREPE_MENU_SLASH_SPEC`).
+  - `verify-harness/drive-table-cells.mjs` holds all of it, in Chromium and
+    with `ENGINE=webkit`, and in the iPhone's page.
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*
   source, never both, driven by `:focus-within` plus the `.dk-figure-editing`

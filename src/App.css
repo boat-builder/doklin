@@ -1889,10 +1889,53 @@ body,
   background: var(--selection);
 }
 
+/* Selected cells (tableCells.ts): a wash over all of them and ONE outline
+   around them. The cell the selection started in stays clear: it is the one
+   typing goes to. prosemirror-tables' stock css lays an ::after over every
+   selected cell; the edge classes say which of its sides are the
+   selection's own. The layer runs a pixel past the cell, over the rules
+   between cells, so the outline sits on them (the stock css clips a table
+   to its box, which would cut that pixel off at the table's own edge). */
+.editor-wrap .milkdown .milkdown-table-block table {
+  overflow: visible;
+}
+
+.editor-wrap .milkdown .milkdown-table-block .selectedCell::after {
+  inset: -1px;
+  border: 0 solid var(--accent);
+  background: var(--accent-wash);
+  opacity: 1;
+}
+
+.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-first::after {
+  background: transparent;
+}
+
+/* The browser's own highlight sits on the last cell selected; the wash says
+   all there is to say. */
+.editor-wrap .milkdown .milkdown-table-block .selectedCell ::selection {
+  background: transparent;
+}
+
+.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-top::after {
+  border-top-width: 2px;
+}
+
+.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-right::after {
+  border-right-width: 2px;
+}
+
+.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-bottom::after {
+  border-bottom-width: 2px;
+}
+
+.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-left::after {
+  border-left-width: 2px;
+}
+
 /* Table column drag-resize (tableResize.ts). prosemirror-tables' stock css
    (imported by the Crepe theme) provides the handle box and col-resize
-   cursor; this restyles its hardcoded #adf to the app accent. Widths are
-   session-only — markdown can't store them. */
+   cursor; this restyles its hardcoded #adf to the app accent. */
 .editor-wrap .milkdown .ProseMirror .column-resize-handle {
   background: var(--accent);
   width: 3px;
