@@ -590,9 +590,9 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   column, as Search does (`sidebarMode`, `src/App.tsx`), newest first, with
   *Mark all as read*.
 - **`openNotification` (`src/App.tsx`) is the one way a notification
-  opens**, from a row or a toast: a document in its tab, a shared folder
-  shown in the tree, and a sentence for what is not here yet. It marks the
-  row read. The list stays in the sidebar beside a document its row opened.
+  opens**, from a row, a toast or a banner: a document in its tab, a shared
+  folder shown in the tree, and a sentence for what is not here yet. It
+  marks the row read. The list stays in the sidebar beside a document its row opened.
 - **A row, a toast and a banner say one sentence**, the engine's (`text`):
   nothing here words a notification.
 - The list reads its newest page when it opens and again only when the
@@ -607,15 +607,18 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   **change both**).
 - **A Mac's banner** (macOS-only, `banners.rs`, handed the event by
   `MacHost::emit`) posts through `UNUserNotificationCenter`, which asks the
-  person the first time. It is titled with the workspace's name and makes
-  no sound; its id is its row's, its thread the workspace's folder. Choosing
-  one marks the row read and goes the way every open from outside does
-  (`show_chosen`, `external_open.rs`): a `Show` of a file, a folder, or the
-  kind `notifications` (the list) when there is nothing here to open.
+  person the first time. It is titled with the workspace's name and plays
+  the default sound (the person turns it off in System Settings); its id is
+  its row's, its thread the workspace's folder, and its `userInfo` the
+  notification as the engine wrote it. Choosing one brings the workspace's
+  window forward, or opens it (`show_chosen`, `external_open.rs`), with a
+  `Show` of the kind `notification` carrying that notification, which the
+  window hands to `openNotification`. The one line for many is the kind
+  `notifications`: the list.
 - **A browser's banner** (`src/web/banners.ts`) posts through the
   Notification API once the person has allowed it; the list offers *Show
   notifications on this computer* until they are asked (`Backend.bannerAsk`:
-  the permission needs that click). Choosing one arrives as a `Show` too.
+  the permission needs that click). Choosing one asks the app for the same `Show`.
   The tab's title carries the count before whatever the app titled it
   ("(2) Plan.md", `retitle`, `src/web/backend.ts`).
 - ***Show banners*** (Settings) is the device's, for every workspace on it,
@@ -628,7 +631,15 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   identifier (its Info.plist is embedded) and still no bundle. A page nobody
   is looking at answers `document.hasFocus()` differently in each browser
   engine. A hidden tab stalls `requestAnimationFrame`: nothing about a toast
-  waits on one.
+  waits on one. Of what a Mac's banner is posted with, macOS hands a banner
+  chosen back its id, its thread and its `userInfo`, and nothing else it needs.
+  `targetContentIdentifier` is iOS-only (`API_AVAILABLE(ios(13.0))` in the
+  SDK header) and comes back empty, though a Mac has the property and keeps
+  it through an in-process round trip: check a `UNNotificationContent`
+  property's availability in the header, and a click on a bundled build. A
+  Focus mode that doesn't allow Doklin sends its banners quietly to
+  Notification Center (`usernoted` logs `interruptionSuppression: delay`;
+  read it with `/usr/bin/log`, since zsh has a `log` of its own).
 
 ## Editor traps
 

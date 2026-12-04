@@ -413,21 +413,12 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     },
   };
   // What is new while this tab is not in front is the browser's own banner
-  // to say, where the person has allowed them. Choosing one opens what it
-  // is about and marks it read, as its row in the list does; the one line
-  // that stands for many opens the list.
+  // to say, where the person has allowed them. Choosing one opens it as its
+  // row in the list does; the one line that stands for many opens the list.
   ws.onNotified((e) => {
     if (e.front) return;
     showBanners(ws.name, e.items, (item) => {
-      if (item === null) chosen.push({ path: ws.root, kind: "notifications" });
-      else {
-        void ws.notificationsRead([item.id]).catch(() => {});
-        chosen.push(
-          item.path === null
-            ? { path: ws.root, kind: "notifications" }
-            : { path: `${ws.root}/${item.path}`, kind: item.dir ? "folder" : "file" },
-        );
-      }
+      chosen.push(item === null ? { path: ws.root, kind: "notifications" } : { path: ws.root, kind: "notification", item });
       for (const cb of arrived) cb();
     });
   });

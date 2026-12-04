@@ -33,6 +33,7 @@ import type {
   CloudInvited,
   CloudMarker,
   CloudMember,
+  CloudNotification,
   CloudNotifications,
   CloudNotifiedEvent,
   DirectoryPerson,
@@ -559,8 +560,12 @@ export type WindowInit = {
 
 /** Something an open from outside the app asked this window to show
  *  (`Show` in src-tauri/src/external_open.rs — change both): a file, a
- *  folder, or — `path` being the workspace's — its Notifications list. */
-export type Show = { path: string; kind: "file" | "folder" | "notifications" };
+ *  folder, or — `path` being the workspace's — its Notifications list, or
+ *  one notification, opened as its row in the list opens it (a banner
+ *  chosen). */
+export type Show =
+  | { path: string; kind: "file" | "folder" | "notifications" }
+  | { path: string; kind: "notification"; item: CloudNotification };
 
 /** Opens from outside the app that land in this window: a link followed, a
  *  document handed over by whatever opens those here, a banner chosen. */
