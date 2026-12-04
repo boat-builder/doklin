@@ -1,21 +1,45 @@
 // The app's right-click menu: a fixed-position list
 // that closes on an outside click, Esc, or after running an item. The
 // sidebar tree and a tab raise the same one, so "Version history…" reads
-// identically wherever it is reached from.
+// identically wherever it is reached from. A table's menus are this one
+// too (TableMenu.tsx), which is what the keys beside a label, the second
+// menu an item opens and the row of choices are for.
 
-import { Fragment, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useDismiss } from "./dismiss";
+
+/** One of the choices an item offers in a row, the current one marked. */
+export type ContextMenuChoice = { label: string; icon: ReactNode; chosen: boolean; onClick: () => void };
 
 export type ContextMenuItem = {
   label: string;
   danger?: boolean;
   // Visible but inert (greyed out) — e.g. Paste with an empty clipboard.
   disabled?: boolean;
-  onClick: () => void;
+  // The keys that do the same, written beside the label.
+  keys?: string;
+  // What the item does. One with `more` or `choices` does nothing itself.
+  onClick?: () => void;
+  // A second menu the item opens beside itself.
+  more?: ContextMenuItem[];
+  // A row of choices beside the label (a column's alignment).
+  choices?: ContextMenuChoice[];
 };
 
-const ITEM_PX = 30;
-const SEPARATOR_PX = 9;
+// How near a window's edge a menu may come.
+const EDGE = 8;
+
+// A menu never takes the focus from where the person was: what an item does
+// is done there (a table's menu acts on the editor's selection).
+const keepFocus = (e: MouseEvent) => e.preventDefault();
+
+const CHEVRON = (
+  <svg className="sidebar-menu-chevron" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path d="M5.5 3.5L9 7l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+type Run = (act: () => void) => () => void;
 
 export default function ContextMenu({
   x,
@@ -34,33 +58,122 @@ export default function ContextMenu({
 
   useDismiss(onClose, menuRef);
 
-  const shown = groups.filter((g) => g.length > 0);
-  // Keep the menu on-screen when invoked near the bottom/right edges.
-  const estHeight = shown.flat().length * ITEM_PX + (shown.length - 1) * SEPARATOR_PX + 12;
-  const left = Math.min(x, window.innerWidth - 190);
-  const top = Math.min(y, window.innerHeight - estHeight - 8);
+  // Placed before the first paint, from the size it turned out to have: on
+  // screen when asked for near the window's bottom or right edge.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    menu.style.left = `${Math.max(EDGE, Math.min(x, window.innerWidth - menu.offsetWidth - EDGE))}px`;
+    menu.style.top = `${Math.max(EDGE, Math.min(y, window.innerHeight - menu.offsetHeight - EDGE))}px`;
+  }, [x, y]);
+
+  const run: Run = (act) => () => {
+    onClose();
+    act();
+  };
 
   return (
-    <div ref={menuRef} className="tree-context-menu" role="menu" style={{ left, top }}>
+    <div ref={menuRef} className="tree-context-menu" role="menu">
+      <Groups groups={groups} run={run} />
+    </div>
+  );
+}
+
+function Groups({ groups, run }: { groups: ContextMenuItem[][]; run: Run }) {
+  const shown = groups.filter((g) => g.length > 0);
+  return (
+    <>
       {shown.map((group, i) => (
         <Fragment key={i}>
           {i > 0 && <div className="sidebar-menu-sep" role="separator" />}
           {group.map((item) => (
-            <button
-              key={item.label}
-              role="menuitem"
-              className={`sidebar-menu-item ${item.danger ? "is-danger" : ""}`}
-              disabled={item.disabled}
-              onClick={() => {
-                onClose();
-                item.onClick();
-              }}
-            >
-              {item.label}
-            </button>
+            <Item key={item.label} item={item} run={run} />
           ))}
         </Fragment>
       ))}
+    </>
+  );
+}
+
+function Item({ item, run }: { item: ContextMenuItem; run: Run }) {
+  const [open, setOpen] = useState(false);
+
+  if (item.choices) {
+    return (
+      <div className="sidebar-menu-choices" role="group" aria-label={item.label}>
+        <span>{item.label}</span>
+        <span className="sidebar-menu-choice-row">
+          {item.choices.map((choice) => (
+            <button
+              key={choice.label}
+              type="button"
+              className="sidebar-menu-choice"
+              aria-label={choice.label}
+              aria-pressed={choice.chosen}
+              disabled={item.disabled}
+              onMouseDown={keepFocus}
+              onClick={run(choice.onClick)}
+            >
+              {choice.icon}
+            </button>
+          ))}
+        </span>
+      </div>
+    );
+  }
+
+  if (item.more) {
+    return (
+      <div className="sidebar-menu-more" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+        <button
+          type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className="sidebar-menu-item has-aside"
+          disabled={item.disabled}
+          onMouseDown={keepFocus}
+          onClick={() => setOpen(true)}
+        >
+          {item.label}
+          {CHEVRON}
+        </button>
+        {open && <Submenu items={item.more} run={run} />}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      role="menuitem"
+      className={`sidebar-menu-item ${item.danger ? "is-danger" : ""}${item.keys ? " has-aside" : ""}`}
+      disabled={item.disabled}
+      onMouseDown={keepFocus}
+      onClick={item.onClick && run(item.onClick)}
+    >
+      {item.label}
+      {item.keys && <kbd className="sidebar-menu-keys">{item.keys}</kbd>}
+    </button>
+  );
+}
+
+// Beside its item; on the item's other side, or further up, where the
+// window has no room.
+function Submenu({ items, run }: { items: ContextMenuItem[]; run: Run }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    const at = menu.getBoundingClientRect();
+    if (at.right > window.innerWidth - EDGE) menu.classList.add("opens-left");
+    const below = at.bottom - (window.innerHeight - EDGE);
+    if (below > 0) menu.style.marginTop = `${-below}px`;
+  }, []);
+
+  return (
+    <div ref={ref} className="tree-context-menu sidebar-submenu" role="menu">
+      <Groups groups={[items]} run={run} />
     </div>
   );
 }

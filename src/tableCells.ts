@@ -15,15 +15,16 @@
 //
 // Where each piece sits, and why there:
 //
-// - The table's node view. Crepe's answers a press in a cell by selecting
-//   the cell's whole paragraph (a NodeSelection) and hiding the press from
-//   ProseMirror, so one click never gave a caret and a drag across cells was
-//   the browser's own text selection. CellTableNodeView lets presses in
-//   cells through; prosemirror-tables' own handler then does drag and
-//   Shift+click.
-// - Keys while typing (Return, Tab, Cmd+A, Shift+Return) are entries in
-//   Milkdown's keymap, the LAST plugin, so the `@` list and the slash menu
-//   have the keys first when they are open.
+// - The table's node view (TableNodeView) holds the table and nothing
+//   else, so a press in a cell is ProseMirror's: one click is a caret, and
+//   prosemirror-tables' own handler does drag and Shift+click. (Crepe's
+//   table block answered a press by selecting the cell's whole paragraph
+//   and hiding the press, and kept its handles inside the table.) The grips,
+//   the bars and the menus lie over the editor: tableGrips.ts.
+// - Keys while typing (Return, Tab, Cmd+A, Shift+Return, Esc) and the keys
+//   for rows (insert, move, delete: tableCommands.ts does the work) are
+//   entries in Milkdown's keymap, the LAST plugin, so the `@` list and the
+//   slash menu have the keys first when they are open.
 // - Keys while cells are selected, and the selections that are put right,
 //   are a plugin put FIRST (as tableResize.ts does): ahead of
 //   prosemirror-tables, whose arrow keys would otherwise drop the selection
@@ -31,7 +32,6 @@
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import { editorStateOptionsCtx } from "@milkdown/kit/core";
-import { TableNodeView } from "@milkdown/kit/component/table-block";
 import { hardbreakSchema } from "@milkdown/kit/preset/commonmark";
 import { addRowWithAlignment, tableKeymap, tableSchema } from "@milkdown/kit/preset/gfm";
 import { closeHistory } from "@milkdown/kit/prose/history";
@@ -61,53 +61,61 @@ import {
   selectedRect,
   selectionCell,
 } from "@milkdown/kit/prose/tables";
-import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
+import {
+  Decoration,
+  DecorationSet,
+  type EditorView,
+  type NodeView,
+  type ViewMutationRecord,
+} from "@milkdown/kit/prose/view";
 import { $shortcut, $view } from "@milkdown/kit/utils";
 import { cellBreaksRemark, configureCellBreaks } from "./tableCellBreaks";
+import {
+  cellPosition,
+  deleteRows,
+  insertRow,
+  isTableCommand,
+  move,
+  selectedLines,
+  typingCell,
+} from "./tableCommands";
 
 /* ---------- The node view ---------- */
 
-export class CellTableNodeView extends TableNodeView {
-  override update(node: Node): boolean {
-    if (node.type !== this.node.type) return false;
-    // Crepe answers false for "nothing changed", which ProseMirror reads as
-    // "destroy and recreate me". Decorations alone (selected cells, a hot
-    // column border) update the view with an UNCHANGED node, so that false
-    // would remount the whole table block, its Vue app included, each time
-    // a selection moved. An unchanged node is trivially updatable: say so.
-    return super.update(node) || (node.sameMarkup(this.node) && node.content.eq(this.node.content));
+export class TableNodeView implements NodeView {
+  dom: HTMLElement;
+  contentDOM: HTMLElement;
+  /** The table itself: `dom` is the block around its scroller. */
+  table: HTMLTableElement;
+
+  constructor(public node: Node) {
+    this.dom = document.createElement("div");
+    this.dom.className = "milkdown-table-block";
+    const scroller = this.dom.appendChild(document.createElement("div"));
+    scroller.className = "table-wrapper";
+    this.table = scroller.appendChild(document.createElement("table"));
+    this.table.className = "children";
+    this.contentDOM = this.table.appendChild(document.createElement("tbody"));
   }
 
-  override stopEvent(e: Event): boolean {
-    if (e.type === "drop" || e.type.startsWith("drag")) return true;
-    // The handles' buttons are Crepe's; a press anywhere else in the table
-    // is ProseMirror's, which is what puts the caret where it landed.
-    return (
-      (e.type === "mousedown" || e.type === "pointerdown") &&
-      e.target instanceof Element &&
-      e.target.closest("button") !== null
-    );
+  update(node: Node): boolean {
+    if (node.type !== this.node.type) return false;
+    this.node = node;
+    return true;
+  }
+
+  // What is not the rows is the view's own (the widths tableResize.ts sets
+  // on the table and its columns): ProseMirror has nothing to read there.
+  ignoreMutation(mutation: ViewMutationRecord): boolean {
+    return mutation.type !== "selection" && !this.contentDOM.contains(mutation.target);
   }
 }
 
 /** The table's node view where columns are not resized (the iPhone).
  *  Used after Crepe's features, so it is the one that counts. */
-export const cellTableView = $view(
-  tableSchema.node,
-  (ctx: Ctx) => (node: Node, view: EditorView, getPos: () => number | undefined) =>
-    new CellTableNodeView(ctx, node, view, getPos),
-);
+export const tableView = $view(tableSchema.node, () => (node: Node) => new TableNodeView(node));
 
 /* ---------- Where a selection is ---------- */
-
-/** The cell a selection is wholly inside (typing), as the position before
- *  it; null for cells selected, and for anything that leaves one cell. */
-export function typingCell(selection: Selection): ResolvedPos | null {
-  if (selection instanceof CellSelection) return null;
-  const $from = cellAround(selection.$from);
-  const $to = cellAround(selection.$to);
-  return $from && $to && $from.pos === $to.pos ? $from : null;
-}
 
 type Around = { pos: number; node: Node };
 
@@ -140,12 +148,6 @@ export function growTable(ctx: Ctx, tr: Transaction, start: number, rows: number
     addRowWithAlignment(ctx, tr, t, t.map.height);
   }
 }
-
-/** Where the cell in this row and column is. */
-export const cellPosition = (doc: Node, start: number, row: number, col: number): number => {
-  const { map } = tableAt(doc, start);
-  return start + map.map[row * map.width + col];
-};
 
 /* ---------- Keys while typing in a cell ---------- */
 
@@ -226,6 +228,26 @@ const selectWider: Command = (state, dispatch) => {
   return true;
 };
 
+// Esc: the cell the caret is in, selected, as a spreadsheet leaves a cell
+// it was typing in. Arrows then go from cell to cell.
+const selectCell: Command = (state, dispatch) => {
+  const $cell = typingCell(state.selection);
+  if (!$cell) return false;
+  dispatch?.(state.tr.setSelection(new CellSelection($cell)));
+  return true;
+};
+
+// A key that rearranges rows is the table's whenever the selection is in
+// one, also where it can do nothing (the header row does not move): left to
+// the browser, Cmd+Shift+Backspace would delete the cell's text.
+const inTable =
+  (command: Command): Command =>
+  (state, dispatch) => {
+    if (!selectedLines(state)) return false;
+    command(state, dispatch);
+    return true;
+  };
+
 // Above Milkdown's own entries for the same keys (its table keymap is 100).
 const FIRST = 200;
 
@@ -236,6 +258,18 @@ const typingKeys = $shortcut((ctx) => ({
   Tab: { key: "Tab", onRun: () => cellAfter(ctx), priority: FIRST },
   "Shift-Tab": { key: "Shift-Tab", onRun: () => cellBefore, priority: FIRST },
   "Mod-a": { key: "Mod-a", onRun: () => selectWider, priority: FIRST },
+  Escape: { key: "Escape", onRun: () => selectCell, priority: FIRST },
+}));
+
+// Rows from the keyboard, while typing and while cells are selected: a row
+// above or below (Cmd+Option+arrow), the rows moved (Option+Shift+arrow),
+// the rows removed (Cmd+Shift+Backspace).
+const rowKeys = $shortcut(() => ({
+  "Mod-Alt-ArrowUp": { key: "Mod-Alt-ArrowUp", onRun: () => inTable(insertRow("above")), priority: FIRST },
+  "Mod-Alt-ArrowDown": { key: "Mod-Alt-ArrowDown", onRun: () => inTable(insertRow("below")), priority: FIRST },
+  "Alt-Shift-ArrowUp": { key: "Alt-Shift-ArrowUp", onRun: () => inTable(move("row", -1)), priority: FIRST },
+  "Alt-Shift-ArrowDown": { key: "Alt-Shift-ArrowDown", onRun: () => inTable(move("row", 1)), priority: FIRST },
+  "Mod-Shift-Backspace": { key: "Mod-Shift-Backspace", onRun: () => inTable(deleteRows), priority: FIRST },
 }));
 
 /* ---------- Keys while cells are selected ---------- */
@@ -285,6 +319,8 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
   if (selection instanceof CellSelection) {
     if (event.metaKey || event.ctrlKey) return false;
     if (arrow) {
+      // With Option it is a key of the keymap's (the rows moved).
+      if (event.altKey) return false;
       const [axis, dir] = arrow;
       // Shift: one cell further, and nothing at the table's edge.
       if (event.shiftKey) {
@@ -292,7 +328,6 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
         if ($head) view.dispatch(state.tr.setSelection(new CellSelection(selection.$anchorCell, $head)).scrollIntoView());
         return true;
       }
-      if (event.altKey) return false;
       // Alone: the one cell next to where the selection started. Past the
       // top or the bottom is out of the table, as it is while typing.
       const $cell = selection.$anchorCell;
@@ -419,10 +454,11 @@ const cellsPlugin = () =>
     appendTransaction(trs, oldState, state) {
       const fixed = contained(state);
       const tr = fixed ? state.tr.setSelection(fixed) : null;
-      // One undo step for each cell's edits: the history's group ends when
-      // the caret is in another cell, whatever took it there.
+      // One undo step for each cell's edits, and one for each command
+      // (tableCommands.ts): the history's group ends when the caret is in
+      // another cell, whatever took it there, and after a command.
       const was = trs.reduce((pos, t) => (pos < 0 ? pos : t.mapping.map(pos)), anchorCell(oldState.selection));
-      if (anchorCell((tr ?? state).selection) === was) return tr;
+      if (anchorCell((tr ?? state).selection) === was && !trs.some(isTableCommand)) return tr;
       return closeHistory(tr ?? state.tr);
     },
   });
@@ -455,8 +491,8 @@ export function keepSlashMenuOutOfTables(ctx: Ctx) {
 /* ---------- Set-up ---------- */
 
 /** What an editor uses for all of the above, beside the node view
- *  (`cellTableView`, or tableResize.ts's where columns are resized). */
-export const tableCells = [cellBreaksRemark, typingKeys].flat();
+ *  (`tableView`, or tableResize.ts's where columns are resized). */
+export const tableCells = [cellBreaksRemark, typingKeys, rowKeys].flat();
 
 /** .config() entry. A paste into a table is tableClipboard.ts's, set up by
  *  the editor beside its other clipboard rules. */

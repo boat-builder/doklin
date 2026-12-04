@@ -29,11 +29,9 @@
 //    after Crepe's, so instead we prepend via editorStateOptionsCtx — the
 //    hook applied to the final EditorState options.
 //
-// 2. The node view. Crepe's table block owns the "table" node view, and
-//    renders no <colgroup> (columnResizing applies live widths through
-//    table.firstChild). ResizableTableNodeView maintains one, synced from
-//    cell attrs, on top of the view that lets presses in cells through to
-//    ProseMirror (tableCells.ts), the one that starts a resize among them.
+// 2. The node view. columnResizing applies live widths through
+//    table.firstChild, a <colgroup>. ResizableTableNodeView keeps one,
+//    synced from cell attrs, on the table's own view (tableCells.ts).
 //    Registering this $view after Crepe's wins: node views are merged with
 //    Object.fromEntries, so the last entry for "table" is the one used.
 
@@ -51,7 +49,7 @@ import {
   columnResizingPluginKey,
   updateColumnsOnResize,
 } from "@milkdown/kit/prose/tables";
-import { CellTableNodeView } from "./tableCells";
+import { TableNodeView } from "./tableCells";
 import {
   applyTableWidths,
   readTableWidths,
@@ -63,46 +61,32 @@ import {
 // view renders agree with the plugin's live-drag feedback.
 const DEFAULT_CELL_MIN_WIDTH = 100;
 
-class ResizableTableNodeView extends CellTableNodeView {
+class ResizableTableNodeView extends TableNodeView {
   private colgroup: HTMLTableColElement;
-  private table: HTMLTableElement;
 
-  constructor(
-    ctx: Ctx,
-    node: Node,
-    view: EditorView,
-    getPos: () => number | undefined
-  ) {
-    super(ctx, node, view, getPos);
-    // Crepe renders <table class="children"> and mounts the tbody contentDOM
-    // into it (the drag-preview table has no .children class).
-    const table = this.dom.querySelector<HTMLTableElement>("table.children");
-    if (!table) throw new Error("table-block did not render its content table");
-    this.table = table;
+  constructor(node: Node) {
+    super(node);
     this.colgroup = document.createElement("colgroup");
-    table.insertBefore(this.colgroup, this.contentDOM);
-    table.style.setProperty(
+    this.table.insertBefore(this.colgroup, this.contentDOM);
+    this.table.style.setProperty(
       "--default-cell-min-width",
       `${DEFAULT_CELL_MIN_WIDTH}px`
     );
-    updateColumnsOnResize(node, this.colgroup, table, DEFAULT_CELL_MIN_WIDTH);
+    updateColumnsOnResize(node, this.colgroup, this.table, DEFAULT_CELL_MIN_WIDTH);
   }
 
   override update(node: Node): boolean {
     const shown = this.node;
-    const updated = super.update(node);
-    // The node the view holds only moves on when it changed.
-    if (updated && this.node !== shown)
+    if (!super.update(node)) return false;
+    if (node !== shown)
       updateColumnsOnResize(node, this.colgroup, this.table, DEFAULT_CELL_MIN_WIDTH);
-    return updated;
+    return true;
   }
 }
 
 export const resizableTableView = $view(
   tableSchema.node,
-  (ctx: Ctx) =>
-    (node: Node, view: EditorView, getPos: () => number | undefined) =>
-      new ResizableTableNodeView(ctx, node, view, getPos)
+  () => (node: Node) => new ResizableTableNodeView(node)
 );
 
 // ---------- Read-only views ----------

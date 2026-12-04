@@ -3,7 +3,8 @@
 // src/tableClipboard.ts, src/tableCellBreaks.ts) can be driven by a browser.
 // The document is the URL's hash when it has one, so each check starts from
 // the table it needs; ?ro=1 mounts it read-only; window.__md is the live
-// serialized markdown. Not part of the app.
+// serialized markdown and window.__notice the last thing the editor had to
+// say. Not part of the app.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import Editor from "../src/Editor";
@@ -13,6 +14,7 @@ import "./harness.css";
 declare global {
   interface Window {
     __md: string;
+    __notice: string;
   }
 }
 
@@ -40,6 +42,9 @@ createRoot(document.getElementById("root")!).render(
         readOnly={readOnly}
         onChange={(md) => {
           window.__md = md;
+        }}
+        onNotice={(text) => {
+          window.__notice = text;
         }}
       />
     </div>

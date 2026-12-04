@@ -6837,6 +6837,7 @@ export default function App() {
                     )
                   : followLink(href, side, link.newTab)
               }
+              onNotice={(text) => pushToast("info", text)}
               links={focused || isMirror ? activeLinks : companionLinks}
               linkRecords={focused || isMirror ? linkRecords : doc!.metaLinks}
               personRecords={focused || isMirror ? personRecords : doc!.metaPeople}

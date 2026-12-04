@@ -1948,11 +1948,146 @@ body,
 }
 
 /* A table dragged wider than the editor scrolls within itself (the canvas
-   never scrolls sideways — see .editor-wrap). The wrapper stays position:
-   static, so crepe's absolutely-positioned drag handles/preview (anchored to
-   a positioned ancestor further up) are not clipped by this. */
+   never scrolls sideways — see .editor-wrap). Nothing of a table lies
+   outside its scroller to be cut off: the grips and the bars are a layer
+   over the editor (below). */
 .editor-wrap .milkdown .milkdown-table-block .table-wrapper {
   overflow-x: auto;
+}
+
+/* A table selected whole, as a block (from its handle in the margin): a
+   line around the table. Crepe's wash for a selected block, and the
+   browser's own highlight, show through the cells in stripes. */
+.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode {
+  background: none;
+}
+
+.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode::selection,
+.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode ::selection {
+  background: transparent;
+}
+
+.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode table {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* A table's grips, bars and drop line (tableGrips.ts): one layer at the
+   editor's corner, each piece placed from where its cells are. A grip is
+   centred on the point it is given: a column's on the table's top edge, a
+   row's on its left edge. */
+.editor-wrap .milkdown .table-tools {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 3;
+}
+
+.editor-wrap .milkdown .table-tools > * {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.editor-wrap .milkdown .table-tools > [hidden] {
+  display: none;
+}
+
+.editor-wrap .milkdown .table-tools svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.editor-wrap .milkdown .table-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text-2);
+  box-shadow: var(--shadow-card);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+}
+
+.editor-wrap .milkdown .table-grip.is-column {
+  width: 28px;
+  height: 16px;
+}
+
+.editor-wrap .milkdown .table-grip.is-row {
+  width: 16px;
+  height: 28px;
+}
+
+.editor-wrap .milkdown .table-grip svg {
+  stroke-width: 2.2;
+}
+
+.editor-wrap .milkdown .table-grip:hover {
+  background: color-mix(in srgb, var(--text-1) 6%, var(--raised));
+  color: var(--text-1);
+}
+
+.editor-wrap .milkdown .table-grip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-fill);
+}
+
+.editor-wrap .milkdown .table-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.editor-wrap .milkdown .table-add.is-column {
+  width: 16px;
+}
+
+.editor-wrap .milkdown .table-add.is-row {
+  height: 16px;
+}
+
+.editor-wrap .milkdown .table-add svg {
+  stroke-width: 1.4;
+}
+
+.editor-wrap .milkdown .table-add:hover {
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+/* Where a dragged row or column would land. */
+.editor-wrap .milkdown .table-drop {
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.editor-wrap .milkdown .table-drop.is-column {
+  width: 2px;
+  transform: translateX(-1px);
+}
+
+.editor-wrap .milkdown .table-drop.is-row {
+  height: 2px;
+  transform: translateY(-1px);
+}
+
+.editor-wrap .milkdown.is-moving-line,
+.editor-wrap .milkdown.is-moving-line * {
+  cursor: grabbing !important;
 }
 
 /* ---------- Code block placeholder parity ----------
@@ -3416,6 +3551,84 @@ body.sidebar-resizing {
 
 .sidebar-menu-item.is-danger {
   color: var(--error-ink);
+}
+
+/* What a table's menus add to the list (ContextMenu.tsx): the keys beside
+   a label, a second menu beside an item, a row of choices. */
+.sidebar-menu-item.has-aside {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sidebar-menu-keys {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.sidebar-menu-chevron {
+  flex: none;
+  color: var(--text-2);
+}
+
+.sidebar-menu-more {
+  position: relative;
+}
+
+.sidebar-menu-item[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.tree-context-menu.sidebar-submenu {
+  position: absolute;
+  top: -7px;
+  left: calc(100% - 4px);
+  min-width: 150px;
+}
+
+.tree-context-menu.sidebar-submenu.opens-left {
+  left: auto;
+  right: calc(100% - 4px);
+}
+
+.sidebar-menu-choices {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 3px 4px 3px 10px;
+  color: var(--text-1);
+  font-size: var(--fs-md);
+}
+
+.sidebar-menu-choice-row {
+  display: flex;
+  gap: 2px;
+}
+
+.sidebar-menu-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.sidebar-menu-choice:hover {
+  background: var(--hover);
+}
+
+.sidebar-menu-choice[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--link);
 }
 
 /* ---------- Sidebar: drag-to-move ---------- */

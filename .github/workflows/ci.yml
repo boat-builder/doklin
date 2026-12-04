@@ -104,6 +104,11 @@ jobs:
       - name: The codes a browser makes, against the worker's reading of them
         run: node verify-harness/webcodes.test.mjs
 
+      # The order a column's text puts a table's rows in: numbers, dates and
+      # words, each read one way for the whole column.
+      - name: A table's sort order
+        run: node verify-harness/table-sort.test.mjs
+
       - name: Bundle the cloud worker (size check)
         run: node scripts/bundle-worker.mjs
 

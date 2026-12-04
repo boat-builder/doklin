@@ -17,6 +17,7 @@ import {
 import { codeBlockConfig, CodeMirrorBlock } from "@milkdown/kit/component/code-block";
 import { blockConfig } from "@milkdown/kit/plugin/block";
 import { Selection, TextSelection } from "@milkdown/kit/prose/state";
+import type { Ctx } from "@milkdown/kit/ctx";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FLOWCHART_PREVIEW_WAITING, flowchartPreview, isMermaidLanguage, mermaidLanguage } from "./flowchartBlock";
 import { FRAME } from "./flowchart/index";
@@ -37,6 +38,9 @@ import {
 import { resizableTableView, enableColumnResizing } from "./tableResize";
 import { enableTableCells, keepSlashMenuOutOfTables, tableCells } from "./tableCells";
 import { configureTablePaste } from "./tableClipboard";
+import { TABLE_MENU_EVENT, tableGrips, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
+import TableMenu from "./TableMenu";
+import { keys } from "./keys";
 import { linkOpenPlugin, openInBrowserTab, type LinkOpener } from "./linkOpen";
 import {
   configureLinkClipboard,
@@ -213,6 +217,8 @@ type Props = {
   // the caret leaves the note for the title above it. Omit where there is
   // no title to go to.
   onLeaveTop?: () => void;
+  // Something the editor could not do, as a sentence for the person.
+  onNotice?: (text: string) => void;
 };
 
 /** The address a note's picture is asked for at. A picture on the web is
@@ -293,6 +299,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     railPeople,
     onRelinked,
     onLeaveTop,
+    onNotice,
   },
   ref,
 ) {
@@ -331,6 +338,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   // remembers the title a press just closed it from, so that press's own
   // click (on the title) doesn't open it again: a click on the title toggles.
   const [pick, setPick] = useState<CalloutPickDetail | null>(null);
+  // A table's menu while one is open, and the editor it acts on.
+  const [tableMenu, setTableMenu] = useState<{ ask: TableMenuAsk; view: EditorView; ctx: Ctx } | null>(null);
   const pickClosed = useRef<{ anchor: HTMLElement; at: number } | null>(null);
   // The pending recompute tick: rAF while the window paints, a timeout when
   // it's hidden (rAF never fires in hidden windows, and the rail must not
@@ -563,6 +572,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       enableTableCells(ctx);
       keepSlashMenuOutOfTables(ctx);
     });
+    // A table's grips and bars, and what asks for its menus (tableGrips.ts).
+    crepe.editor.use(tableGrips);
     // Last, so the menus and the editor's own keys have them first.
     crepe.editor.use(leaveTopPlugin(() => onLeaveTopRef.current));
     crepeRef.current = crepe;
@@ -616,6 +627,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
             setActiveThread(v, null);
             setActiveId(null);
           }
+        });
+        // A table's grip, or a right-click in a cell, asks for a menu; a
+        // null says the one open has been overtaken.
+        view.dom.addEventListener(TABLE_MENU_EVENT, (e) => {
+          const ask = (e as CustomEvent<TableMenuAsk | null>).detail;
+          setTableMenu(ask && { ask, view, ctx });
         });
         // A callout's title asks for the type picker.
         view.dom.addEventListener(CALLOUT_PICK_EVENT, (e) => {
@@ -919,6 +936,16 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     <>
       <Milkdown />
       <DocOutline getView={getView} tick={outlineTick} />
+      {tableMenu && (
+        <TableMenu
+          {...tableMenu}
+          onPasteRefused={() => onNotice?.(`The clipboard can't be read from a menu here. Press ${keys("⌘V")} to paste.`)}
+          onClose={() => {
+            setTableMenu(null);
+            tableMenuClosed(tableMenu.view);
+          }}
+        />
+      )}
       {pick && (
         <CalloutPicker
           anchor={pick.anchor}
