@@ -17,15 +17,17 @@
 // its links keep their files). criticPlugin.ts's copy asks `copiedCells`.
 
 import type { Ctx } from "@milkdown/kit/ctx";
-import { editorViewOptionsCtx, parserCtx } from "@milkdown/kit/core";
+import { editorViewOptionsCtx, parserCtx, serializerCtx } from "@milkdown/kit/core";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import { DOMSerializer, Fragment, type Node, type Schema, type Slice } from "@milkdown/kit/prose/model";
 import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { CRITIC_MARK } from "./criticMark";
-import { pastedNote } from "./linkMark";
-import { cellPosition, growTable, typingCell } from "./tableCells";
+import { stripComments } from "./criticMarkup";
+import { clipboardOf, linkContextCtx, pastedNote } from "./linkMark";
+import { growTable } from "./tableCells";
+import { cellPosition, typingCell } from "./tableCommands";
 
 /* ---------- Tab-separated text ---------- */
 
@@ -277,3 +279,24 @@ const uncommented = (content: Fragment): Fragment => {
   content.forEach((node) => nodes.push(node.mark(node.marks.filter((mark) => mark.type.name !== CRITIC_MARK))));
   return Fragment.from(nodes);
 };
+
+/* ---------- A whole table, for another app ---------- */
+
+const quoted = (text: string): string => (/[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+
+/** A table as the text the menu's "Copy table as" puts on the clipboard:
+ *  the note's own markdown, or CSV (a line break in a cell is one in its
+ *  field; marks are left out). */
+export function tableAs(ctx: Ctx, table: Node, format: "markdown" | "csv"): string {
+  if (format === "csv") {
+    const rows: string[] = [];
+    table.forEach((row) => {
+      const fields: string[] = [];
+      row.forEach((cell) => fields.push(quoted(cell.textBetween(0, cell.content.size, "\n", "\n"))));
+      rows.push(fields.join(","));
+    });
+    return rows.join("\n");
+  }
+  const markdown = ctx.get(serializerCtx)(table.type.schema.topNodeType.create(null, table));
+  return stripComments(clipboardOf(markdown, ctx.get(linkContextCtx.key)).text).trim();
+}

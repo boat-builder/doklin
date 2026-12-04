@@ -684,21 +684,54 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
 - Tables (`src/tableCells.ts`, `src/tableClipboard.ts`,
-  `src/tableCellBreaks.ts`; the iPhone's page uses them too): nothing typed,
-  clicked or pasted in a cell changes the table's shape or the note around
-  it. A selection in a table is a caret or text inside one cell, or a
-  `CellSelection`. One that would be neither (text across cells, or from the
-  note into part of a table) is made one of them in `appendTransaction`, and
-  every key is written for one of the two.
-  - The table's node view answers `stopEvent` for a press on a handle's
-    button only. A press it answers for never reaches ProseMirror or any
-    plugin, which is how Crepe's own view kept one click from giving a caret
-    and a drag from selecting cells. Its `update` answers true for an
-    unchanged node: a false remounts the table block on every decoration.
-  - Keys while typing (Return, Tab, ⇧Tab, ⌘A, ⇧Return) are entries in
+  `src/tableCellBreaks.ts`, `src/tableCommands.ts`; the iPhone's page uses
+  them too): nothing typed, clicked or pasted in a cell changes the table's
+  shape or the note around it. A selection in a table is a caret or text
+  inside one cell, or a `CellSelection`. One that would be neither (text
+  across cells, or from the note into part of a table) is made one of them in
+  `appendTransaction`, and every key is written for one of the two.
+  - The table's node view is Doklin's own (`TableNodeView`; `tableResize.ts`
+    extends it with the column widths), registered after Crepe's so it is the
+    one used. It holds the rows and nothing else. Crepe's Table feature stays
+    on: the slash menu's Table entry is part of it. The class names Crepe's
+    view had (`milkdown-table-block`, `table-wrapper`, `table.children`) are
+    kept.
+  - A table's grips, bars and drop line (`src/tableGrips.ts`, the Mac and a
+    browser only) are a layer beside ProseMirror's element, placed from where
+    the cells are on screen. Never inside the table: ProseMirror would read
+    them as content, a press on one would move the caret, and the table's
+    sideways scroller would cut them off. So the layer is placed again
+    whenever a cell may have moved: the state changed, the pointer reached
+    another cell, a table scrolled or changed size, the editor took or lost
+    the focus.
+  - The plugin asks for a menu with `TABLE_MENU_EVENT` on the editor's
+    element, and with a null detail says an open one is overtaken. The host
+    draws it (`src/TableMenu.tsx`) and calls `tableMenuClosed` when it closes
+    one itself: without that the plugin takes the next Esc for a menu that is
+    gone. A menu never takes the focus (`ContextMenu` prevents it on every
+    press): its entries act on the editor's selection.
+  - A right-click is answered in `handleDOMEvents`, before ProseMirror has
+    read what the click did to the browser's selection (WebKit selects the
+    word under it): whether the cell is part of the selection is judged by
+    the state from before the click.
+  - What rearranges a table (`tableCommands.ts`) takes its rows as a list and
+    puts them back in one step. Each command keeps the header row first, a
+    row under it and a column, answers false where it cannot (which greys the
+    menu entry), and is one undo step: it closes the history before itself
+    and `isTableCommand` has `appendTransaction` close it after.
+  - The menu's Cut and Copy are `document.execCommand`, so the same handlers
+    answer as for the keys. Its Paste reads `navigator.clipboard` and hands
+    the editor a paste event of its own; a browser may refuse the read, and
+    the editor then says so (`onNotice`).
+  - Keys while typing (Return, Tab, ⇧Tab, ⌘A, ⇧Return, Esc) and the keys for
+    rows (⌘⌥↑ ⌘⌥↓ insert, ⌥⇧↑ ⌥⇧↓ move, ⌘⇧⌫ delete) are entries in
     Milkdown's keymap, the last plugin, above its own for the same keys, so
-    an open `@` list has them first. Keys while cells are selected are a
-    plugin put first (`editorStateOptionsCtx`), ahead of prosemirror-tables.
+    an open `@` list has them first. A key for rows is taken anywhere in a
+    table, also where it can do nothing: left to the browser, ⌘⇧⌫ deletes the
+    cell's text. Keys while cells are selected are a plugin put first
+    (`editorStateOptionsCtx`), ahead of prosemirror-tables.
+  - Sorting reads a column one way for all of its cells: numbers, dates or
+    words (`src/tableSort.ts`, tested by `verify-harness/table-sort.test.mjs`).
   - A line break in a cell is the tag `<br>` in the markdown, and an empty
     cell is empty. Left to Milkdown, every `<br>` is dropped on the way in
     (outside a table it still is), a break in a cell is written as a space
@@ -711,8 +744,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   - The slash menu stays shut in a table: every entry is a block. Crepe has
     no setting for it, so `keepSlashMenuOutOfTables` wraps the plugin spec
     Crepe registers, found by its name (`CREPE_MENU_SLASH_SPEC`).
-  - `verify-harness/drive-table-cells.mjs` holds all of it, in Chromium and
-    with `ENGINE=webkit`, and in the iPhone's page.
+  - `verify-harness/drive-table-cells.mjs` (typing, selecting, the
+    clipboard; also in the iPhone's page) and
+    `verify-harness/drive-table-tools.mjs` (grips, menus, sorting, the keys
+    for rows) hold all of it, in Chromium and with `ENGINE=webkit`.
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*
   source, never both, driven by `:focus-within` plus the `.dk-figure-editing`

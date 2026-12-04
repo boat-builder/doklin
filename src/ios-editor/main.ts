@@ -100,7 +100,7 @@ import {
   type LinkContext,
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
-import { cellTableView, enableTableCells, tableCells } from "../tableCells";
+import { tableView, enableTableCells, tableCells } from "../tableCells";
 import { configureTablePaste } from "../tableClipboard";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
@@ -336,7 +336,7 @@ async function load(input: Load): Promise<void> {
     editor.editor.use(mentionPlugin);
     editor.editor.use(criticCopyPlugin);
     editor.editor.use(tableCells);
-    editor.editor.use(cellTableView);
+    editor.editor.use(tableView);
     // Last, so the menus and the editor's own keys have them first.
     editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
     editor.editor.config((ctx) => {
