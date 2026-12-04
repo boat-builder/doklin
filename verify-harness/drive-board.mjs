@@ -1,22 +1,27 @@
 // Drives the REAL App over board.html (a pretend workspace held in memory)
 // through a folder shown as a board (src/Board.tsx, src/boards.ts).
 //
-// The walk: *Show as Board…* on a folder's menu picks a tag and writes the
+// The walk: *Show as Board…* on a folder's menu picks a tag, asks before
+// the folder's note with no value gets the tag's first, and writes the
 // folder's boards.json, and its board opens in a tab: a column per value in
-// the list's order, the notes with none first, an unlisted value's notes in
-// a column of their own, a subfolder's notes left out, other tags as chips.
-// A card dragged to another column sets its note's tag (that line alone)
-// and ranks the column; one dragged within its column changes only
-// boards.json; an html document can't change column. "+ New" makes a note
+// the list's order, always; after them what has no column of the tag's (an
+// html document, which has no tags, and an unlisted value's notes); a
+// subfolder's notes left out, other tags as chips. A card dragged to
+// another column sets its note's tag (that line alone) and ranks the
+// column; one dragged within its column changes only boards.json; an html
+// document can't change column, and no card is dragged to the notes with no
+// value. A card lifted adds no column and moves none. "+ New" makes a note
 // with the column's value, ranked at its end, open with the caret in its
 // title. The tree never opens a board's folder: its row opens the board,
 // and nothing opened from the board opens the folder. A card clicked opens
 // after the board and closing it comes back; ⌘ opens it behind. Group by
-// regroups; a right-click on a card is the sidebar's menu for its file, and
-// its Rename… opens the note with the title selected, the new name keeping
-// its card's place; another device's write shows; a tag renamed rewrites
-// the board; the folder renamed takes its board along; *Show as Folder*
-// takes it away and opens the folder in the tree.
+// asks before notes get the other tag's first value, and regroups; a
+// right-click on a card is the sidebar's menu for its file, and its Rename…
+// opens the note with the title selected, the new name keeping its card's
+// place; another device's write shows; a tag renamed rewrites the board;
+// the folder renamed takes its board along; *Show as Folder* takes it away
+// and opens the folder in the tree; and a tag made from *Show as Board…*
+// asks the same before the board is made.
 //
 // `PORT` picks the vite server (default 1420).
 import { chromium } from "playwright";
@@ -84,6 +89,11 @@ const columns = () =>
     .evaluateAll((els) => els.map((el) => [el.getAttribute("aria-label"), [...el.querySelectorAll("[data-card]")].map((c) => c.dataset.card)]));
 const columnOf = (label) => page.locator(`[data-testid="board-col"][aria-label="${label}"]`);
 const card = (name) => page.locator(`[data-card="${name}"]`);
+// Where each column sits: its label and its left edge.
+const layout = () =>
+  page
+    .locator('[data-testid="board-col"]')
+    .evaluateAll((els) => els.map((el) => [el.getAttribute("aria-label"), Math.round(el.getBoundingClientRect().left)]));
 const menuItems = () => page.locator(".tree-context-menu button").allInnerTexts();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Rows drawn inside a folder in the tree.
@@ -125,9 +135,10 @@ async function drag(name, to, before = null) {
 await page.goto(`http://localhost:${PORT}/verify-harness/board.html`);
 await poll(async () => (await activeLabel()) === "Ideas", 15000);
 
-/* 1 — *Show as Board…* on a folder: the tags to pick from, then the file and
-       the board in a tab of its own. The folder, open in the tree, shuts:
-       its row is the board's. */
+/* 1 — *Show as Board…* on a folder: the tags to pick from, the question
+       about its note with no value, then that note's tag, the file and the
+       board in a tab of its own. The folder, open in the tree, shuts: its
+       row is the board's. */
 {
   await row(DIR).click();
   await poll(async () => (await rowsIn(DIR)) > 0);
@@ -140,11 +151,23 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   await settle(250);
   await page.screenshot({ path: SHOTS + "board-01-pick.png" });
   await dialog.locator('[data-testid="board-tag-pick"]', { hasText: "Status" }).click();
+  const question = await dialog.locator('[data-testid="board-fill"]').innerText();
+  await settle(250);
+  await page.screenshot({ path: SHOTS + "board-01-fill.png" });
+  step(
+    "a tag picked for a folder with a note that has no value asks first, and writes nothing until it is answered",
+    question === "1 note in Launch has no Status. It will be set to “Todo”, its first value, so every card has a column. You can move it from there." &&
+      (await text(`${DIR}/boards.json`)) === null &&
+      (await text(`${DIR}/Loose idea.md`)) === "A weekly digest of what changed.\n",
+    question,
+  );
+  await dialog.locator('[data-testid="board-fill-confirm"]').click();
   await poll(async () => (await page.locator('[data-testid="board-col"]').count()) > 0);
   step(
-    "a folder's menu offers Show as Board…, its dialog the list's tags; picking one writes boards.json and opens the board in its own tab",
+    "a folder's menu offers Show as Board…, its dialog the list's tags; agreed to, the note with no value gets the tag's first, boards.json is written and the board opens in its own tab",
     items.includes("Show as Board…") &&
       same(picks, ["Status", "Priority"]) &&
+      (await text(`${DIR}/Loose idea.md`)) === "---\nStatus: Todo\n---\nA weekly digest of what changed.\n" &&
       (await text(`${DIR}/boards.json`)) === '{\n  "doklin": "boards",\n  "v": 1,\n  "tag": "Status",\n  "cards": {}\n}\n' &&
       (await activeLabel()) === "Launch" &&
       (await page.locator(".tab.is-active .tab-icon svg rect").count()) === 1 &&
@@ -158,24 +181,27 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   );
 }
 
-/* 2 — the columns: no value first, the list's values in order, an unlisted
-       value after them; a subfolder's notes are not cards; other tags show
-       as chips. */
+/* 2 — the columns: the list's values in order, then what has no column of
+       the tag's (an html document, an unlisted value); a subfolder's notes
+       are not cards; other tags show as chips. */
 {
   const cols = await columns();
   const chips = await card("Fix the login.md").locator(".board-chip").allInnerTexts();
   await settle(200);
   await page.screenshot({ path: SHOTS + "board-02-columns.png" });
   step(
-    "a column per value in the list's order (values matched whatever their case), the notes with none first, an unlisted value's after; no subfolder note; other tags as chips",
+    "a column per value in the list's order (values matched whatever their case), every note in one; after them an html document with no value and an unlisted value's notes, neither offering + New; no subfolder note; other tags as chips",
     same(cols, [
-      ["No Status", ["Loose idea.md", "Pricing.html"]],
-      ["Todo", ["Write the docs.md"]],
+      ["Todo", ["Loose idea.md", "Write the docs.md"]],
       ["Doing", ["Fix the login.md"]],
       ["Done", ["Ship it.md"]],
+      ["No Status", ["Pricing.html"]],
       ["Blocked", ["Old.md"]],
     ]) &&
       (await columnOf("Blocked").evaluate((el) => el.classList.contains("is-unlisted"))) &&
+      (await columnOf("Todo").locator('[data-testid="board-new"]').count()) === 1 &&
+      (await columnOf("No Status").locator('[data-testid="board-new"]').count()) === 0 &&
+      (await columnOf("Blocked").locator('[data-testid="board-new"]').count()) === 0 &&
       same(chips, ["p1"]),
     JSON.stringify({ cols, chips }),
   );
@@ -194,7 +220,7 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
     (await text(`${DIR}/Write the docs.md`)) === "---\nStatus: Doing\n---\nWhat to write first.\n" &&
       same(await ranks(), { "Fix the login.md": "a0", "Write the docs.md": "a1" }) &&
       same(cols.find((c) => c[0] === "Doing")[1], ["Fix the login.md", "Write the docs.md"]) &&
-      same(cols.find((c) => c[0] === "Todo")[1], []),
+      same(cols.find((c) => c[0] === "Todo")[1], ["Loose idea.md"]),
     JSON.stringify({ text: await text(`${DIR}/Write the docs.md`), ranks: await ranks(), cols }),
   );
 }
@@ -214,7 +240,8 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   );
 }
 
-/* 5 — an html document can't change column: it has no tags. */
+/* 5 — an html document can't change column: it has no tags. And no card
+       is dragged to the notes with no value, or to an unlisted value. */
 {
   const before = await text(`${DIR}/boards.json`);
   const writes = await page.evaluate(() => window.__board.boardWrites());
@@ -224,11 +251,46 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   const cols = await columns();
   step(
     "an html document stays in No Status, and says why",
-    same(cols.find((c) => c[0] === "No Status")[1], ["Loose idea.md", "Pricing.html"]) &&
+    same(cols.find((c) => c[0] === "No Status")[1], ["Pricing.html"]) &&
       (await text(`${DIR}/boards.json`)) === before &&
       (await page.evaluate(() => window.__board.boardWrites())) === writes &&
       /html document has no tags/.test(why ?? ""),
     JSON.stringify({ cols, why }),
+  );
+  const note = await text(`${DIR}/Ship it.md`);
+  await drag("Ship it.md", "No Status");
+  await settle(400);
+  await drag("Ship it.md", "Blocked");
+  await settle(400);
+  step(
+    "a card dragged to the notes with no value, or to an unlisted value, stays where it was: its note and boards.json unchanged",
+    same(await columns(), cols) &&
+      (await text(`${DIR}/Ship it.md`)) === note &&
+      (await text(`${DIR}/boards.json`)) === before &&
+      (await page.evaluate(() => window.__board.boardWrites())) === writes,
+    JSON.stringify(await columns()),
+  );
+}
+
+/* 5b — a card lifted adds no column and moves none: the board it is lifted
+        from is the board it is put down on. */
+{
+  const was = await layout();
+  const at = await card("Fix the login.md").boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 40, at.y + at.height / 2 + 30, { steps: 5 });
+  await settle(150);
+  const lifted = (await page.locator(".board.is-dragging").count()) === 1;
+  const during = await layout();
+  await page.screenshot({ path: SHOTS + "board-05-lifted.png" });
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await settle(400);
+  step(
+    "a card lifted adds no column and moves none",
+    lifted && same(during, was) && same(await layout(), was),
+    JSON.stringify({ was, during, after: await layout() }),
   );
 }
 
@@ -242,7 +304,8 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   step(
     "+ New makes a note with the column's value, ranks it at the column's end, and opens it after the board, title first",
     (await text(`${DIR}/Untitled.md`)).startsWith("---\nStatus: Todo\n---\n") &&
-      (await ranks())["Untitled.md"] === "a0" &&
+      (await ranks())["Loose idea.md"] === "a0" &&
+      (await ranks())["Untitled.md"] === "a1" &&
       same(order, ["Ideas", "Launch", "Untitled"]),
     JSON.stringify({ text: await text(`${DIR}/Untitled.md`), ranks: await ranks(), order }),
   );
@@ -284,11 +347,28 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   await poll(async () => same(await tabs(), ["Ideas", "Launch"]));
 }
 
-/* 8 — Group by: another tag's values are the columns, the ranks stay. */
+/* 8 — Group by: asked first about the notes with no value for the other
+       tag; cancelled, nothing changes; agreed to, they get its first value,
+       its values are the columns, and the ranks stay. Back to a tag every
+       note has a value for, nothing is asked. */
 {
   const kept = await ranks();
+  const fill = page.locator('[data-testid="board-fill-dialog"]');
   await page.locator('[data-testid="board-group"]').click();
   await page.locator(".tree-context-menu button", { hasText: "Priority" }).click();
+  const question = await fill.locator('[data-testid="board-fill"]').innerText();
+  await fill.locator("button", { hasText: "Cancel" }).click();
+  await poll(async () => (await fill.count()) === 0);
+  step(
+    "Group by a tag some notes have no value for asks first, and cancelled changes nothing",
+    question === "4 notes in Launch have no Priority. They will be set to “p1”, its first value, so every card has a column. You can move them from there." &&
+      (await boardFile()).tag === "Status" &&
+      (await text(`${DIR}/Old.md`)) === "---\nStatus: Blocked\n---\nWaiting on the vendor.\n",
+    question,
+  );
+  await page.locator('[data-testid="board-group"]').click();
+  await page.locator(".tree-context-menu button", { hasText: "Priority" }).click();
+  await fill.locator('[data-testid="board-fill-confirm"]').click();
   await poll(async () => (await boardFile())?.tag === "Priority");
   await poll(async () => (await columns()).some((c) => c[0] === "p1"));
   const cols = await columns();
@@ -296,11 +376,16 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   await page.locator(".tree-context-menu button", { hasText: "Status" }).click();
   await poll(async () => (await boardFile())?.tag === "Status");
   step(
-    "Group by makes another tag's values the columns, and keeps the ranks",
-    same(
-      cols.map((c) => c[0]),
-      ["No Priority", "p1", "p2", "p3"],
-    ) && same(await ranks(), kept),
+    "agreed to, the notes with none get the other tag's first value, its values are the columns, and the ranks stay; a tag every note has asks nothing",
+    same(cols, [
+      ["p1", ["Write the docs.md", "Fix the login.md", "Loose idea.md", "Untitled.md", "Old.md"]],
+      ["p2", ["Ship it.md"]],
+      ["p3", []],
+      ["No Priority", ["Pricing.html"]],
+    ]) &&
+      (await text(`${DIR}/Old.md`)) === "---\nStatus: Blocked\nPriority: p1\n---\nWaiting on the vendor.\n" &&
+      (await fill.count()) === 0 &&
+      same(await ranks(), kept),
     JSON.stringify(cols),
   );
 }
@@ -445,6 +530,41 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
     "a folder shut when it became a board opens when the sidebar's Show as Folder makes it a folder again",
     open && !(await tabs()).includes("Launch 2"),
     JSON.stringify({ open, rows: await rowsIn(DIR), tabs: await tabs() }),
+  );
+}
+
+/* 15 — a tag made from *Show as Board…*: no note has a value for it, so the
+        same question comes before the board, and every note gets its first. */
+{
+  await row(DIR).click({ button: "right" });
+  await page.locator(".tree-context-menu button", { hasText: "Show as Board…" }).click();
+  const dialog = page.locator('[data-testid="board-show-dialog"]');
+  await poll(async () => (await dialog.count()) === 1);
+  await dialog.locator('[data-testid="board-new-tag"]').click();
+  const made = page.locator('[data-testid="tag-new-dialog"]');
+  await made.locator('[data-testid="tag-new-name"]').fill("Size");
+  await made.locator('[data-testid="tag-new-values"]').fill("S\nM");
+  await made.locator('[data-testid="tag-new-create"]').click();
+  const question = await dialog.locator('[data-testid="board-fill"]').innerText();
+  const unwritten = (await text(`${DIR}/boards.json`)) === null && !(await text(`${DIR}/Ship it.md`)).includes("Size");
+  await dialog.locator('[data-testid="board-fill-confirm"]').click();
+  await poll(async () => (await boardFile())?.tag === "Size");
+  await poll(async () => (await columns()).some((c) => c[0] === "S"));
+  const cols = await columns();
+  step(
+    "a tag made from Show as Board… asks before the board is made, and every note gets its first value",
+    question === "6 notes in Launch 2 have no Size. They will be set to “S”, its first value, so every card has a column. You can move them from there." &&
+      unwritten &&
+      same(
+        cols.map((c) => [c[0], c[1].length]),
+        [
+          ["S", 6],
+          ["M", 0],
+          ["No Size", 1],
+        ],
+      ) &&
+      (await text(`${DIR}/Ship it.md`)).includes("Size: S"),
+    JSON.stringify({ question, cols }),
   );
 }
 

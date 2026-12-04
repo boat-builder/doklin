@@ -4,12 +4,16 @@
 // the two are merged by record (`mergeBoards`) and written again, as the
 // engine merges them on a Mac, so a board's write never conflicts. A
 // folder's notes' tags come in one request (`/api/web/tags`), answered from
-// the worker's index of them, never one read per note.
+// the worker's index of them, never one read per note; a note whose text
+// waits here to be sent (saving.ts) has that text's instead, so a card whose
+// tag was written a moment ago is in its column at once.
 
 import type { ManifestFile } from "../../cloud-worker/src/manifest";
 import type { Boards, BoardsText, CardPair, Rev } from "../backend";
+import { keyedLines } from "../tags";
 import { Refused, ask, askJson } from "./http";
 import { mergeBoards } from "./merge";
+import type { Saving } from "./saving";
 import type { Workspace } from "./workspace";
 
 /** What a board's `Rev` is here: the stored copy it was read from. */
@@ -27,10 +31,22 @@ const TAGS_AGAIN_MS = 1200;
 /** `/api/web/board`'s answer (cloud-worker/src/web.ts). */
 type Written = { file: ManifestFile & { fid: string }; etag: string; over: string };
 
-export function boardsOf(ws: Workspace): Boards {
+export function boardsOf(ws: Workspace, saving: Saving): Boards {
   // The last answer for each folder, kept while its notes stay as they were:
   // a board read again after an edit elsewhere asks nothing.
   const answered = new Map<string, { key: string; cards: Record<string, CardPair[]> }>();
+  // The worker's answer with the notes waiting to be sent as they are here:
+  // each with the pairs of its block, as the Mac reads them from the disk
+  // (`board_cards`, src-tauri/src/boards.rs).
+  const asHere = (dir: string, cards: Record<string, CardPair[]>): Record<string, CardPair[]> => {
+    const waiting = saving.waitingNotes(dir);
+    if (waiting.size === 0) return cards;
+    const out = { ...cards };
+    for (const [name, text] of waiting) {
+      out[name] = keyedLines(text).flatMap((l) => (l.value === null ? [] : [{ name: l.key, value: l.value }]));
+    }
+    return out;
+  };
   const placed = (dir: string) => {
     const place = ws.place(dir);
     if (!place) throw new Error("That folder isn’t one you can open.");
@@ -85,7 +101,7 @@ export function boardsOf(ws: Workspace): Boards {
       const place = placed(dir);
       const key = ws.notesKey(dir);
       const kept = answered.get(dir);
-      if (key !== null && kept?.key === key) return kept.cards;
+      if (key !== null && kept?.key === key) return asHere(dir, kept.cards);
       for (let tries = 1; ; tries += 1) {
         const res = await ask("GET", at("tags", place.space, place.path, "dir"));
         if (res.status !== 202) {
@@ -96,7 +112,7 @@ export function boardsOf(ws: Workspace): Boards {
             if (path) out[path.slice(path.lastIndexOf("/") + 1)] = pairs;
           }
           if (key !== null) answered.set(dir, { key, cards: out });
-          return out;
+          return asHere(dir, out);
         }
         const { pending } = (await res.json()) as { pending: number };
         if (tries === TAGS_TRIES) {

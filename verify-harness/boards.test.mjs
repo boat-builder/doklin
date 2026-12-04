@@ -60,7 +60,19 @@ for (const c of fx.canonical) {
   n += 1;
 }
 for (const c of fx.columns) {
-  assert.deepStrictEqual(boards.boardColumns(read(c.board), c.def, c.notes), c.columns, `columns of ${show(c.board)}`);
+  const got = boards.boardColumns(read(c.board), c.def, c.notes);
+  assert.deepStrictEqual(got, c.columns, `columns of ${show(c.board)}`);
+  // The tag's own columns come first, in the list's order, whatever the notes are.
+  assert.deepStrictEqual(got.slice(0, c.def.values.length).map((col) => col.value), c.def.values, "the tag's columns lead");
+  assert.ok(got.every((col) => boards.takesCards(col) === c.def.values.includes(col.value)), "only the tag's columns take cards");
+  n += 1;
+}
+for (const c of fx.unvalued) {
+  assert.deepStrictEqual(boards.unvalued(c.def, c.notes), c.out, `the notes of ${show(c.notes)} with no ${c.def.name}`);
+  n += 1;
+}
+for (const c of fx.question) {
+  assert.equal(boards.fillQuestion(c.count, c.folder, c.def), c.out, `what ${c.count} notes of ${c.folder} are asked about`);
   n += 1;
 }
 for (const c of fx.drop) {

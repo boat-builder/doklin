@@ -153,9 +153,10 @@ struct EntryActionsHost: ViewModifier {
             }
             .sheet(isPresented: shown(\.boarding)) {
                 if let dir = acting.boarding {
-                    ShowAsBoardSheet(workspace: workspace, dir: dir) {
+                    ShowAsBoardSheet(workspace: workspace, dir: dir) { left in
                         acting.boarding = nil
                         open(.board(dir))
+                        acting.failure = left
                     }
                 }
             }

@@ -9,28 +9,36 @@
 // listing, and the notes' tags come in one call (`Boards.cards`). All of it
 // is read again whenever the host's tree is (`refreshToken`).
 //
+// The tag's own columns are always there, in the list's order, and nothing
+// a person does on the board adds or takes one among them: a drag changes
+// no column. Grouped by another tag, the notes with no value for it get its
+// first, once the person agrees (`BoardFillDialog`).
+//
 // Drag is built on pointer events, as the sidebar's and the tab strip's
 // are: Tauri takes native drag events for its own file drops.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { backend, type BoardsText, type CardPair, type TreeNode } from "./backend";
+import { backend, type BoardsText, type TreeNode } from "./backend";
+import { cardNames, cardPairs, fillFirst, notesBy, type Pairs } from "./boardCards";
 import {
   boardColumns,
   dropCard,
-  isBoardsFile,
+  holdsTags,
   parseBoards,
   pruneBoard,
   regroup,
   serializeBoards,
+  takesCards,
+  unvalued,
   type Board as BoardFile,
   type BoardsRead,
   type Column,
 } from "./boards";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
+import { BoardFillDialog } from "./TagDialogs";
 import type { TagDef } from "./tags";
 
 const DOC_RE = /\.(md|markdown|mdown|mkd|html)$/i;
-const MD_RE = /\.(md|markdown|mdown|mkd)$/i;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** A press becomes a drag past this many pixels; a shorter one is a click. */
@@ -51,9 +59,9 @@ type Props = {
   onOpen: (path: string, behind: boolean) => void;
   /** A card right-clicked: the sidebar's menu for its file. */
   onCardMenu: (path: string, x: number, y: number) => void;
-  /** Set the note's tag (null: none), making the note when `create`.
-   *  Resolves to a sentence when it couldn't. */
-  onSetTag: (path: string, tag: string, value: string | null, create?: boolean) => Promise<string | null>;
+  /** Set the note's tag, making the note when `create`. Resolves to a
+   *  sentence when it couldn't. */
+  onSetTag: (path: string, tag: string, value: string, create?: boolean) => Promise<string | null>;
   /** "+ New" made a note here: opened to be named. */
   onMade: (path: string) => void;
   /** *Show as Folder*. */
@@ -70,8 +78,7 @@ type Read = {
   names: string[];
   file: BoardsText | null;
   read: BoardsRead;
-  /** Each markdown note's tag pairs, by its lowercased file name. */
-  pairs: Map<string, CardPair[]>;
+  pairs: Pairs;
 };
 
 /** A column's key: its value whatever its case, or the notes with none. */
@@ -93,6 +100,8 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   const [shown, setShown] = useState<{ board: BoardFile; values: Map<string, string | null> } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  // *Group by* picked a tag some notes have no value for: asked about first.
+  const [filling, setFilling] = useState<{ def: TagDef; names: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const ticket = useRef(0);
   const colsRef = useRef<HTMLDivElement>(null);
@@ -111,17 +120,12 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
     } catch {
       node = null;
     }
-    const names =
-      node?.kind === "dir"
-        ? node.children
-            .filter((c) => c.kind === "file" && c.supported !== false && DOC_RE.test(c.name) && !isBoardsFile(c.name))
-            .map((c) => c.name)
-        : [];
+    const names = cardNames(node);
     const file = node ? await backend.boards.read(dir).catch(() => null) : null;
-    let pairs = new Map<string, CardPair[]>();
+    let pairs: Pairs = new Map();
     if (file) {
       try {
-        pairs = new Map(Object.entries(await backend.boards.cards(dir)).map(([name, p]) => [name.toLowerCase(), p]));
+        pairs = await cardPairs(dir);
       } catch (e) {
         tell.current.onError(errText(e));
       }
@@ -139,24 +143,20 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   const board = shown?.board ?? (read && read.read !== null && read.read !== "newer" ? read.read : null);
   const def = board ? (list.find((d) => same(d.name, board.tag)) ?? null) : null;
 
-  const valueOf = useCallback(
-    (name: string): string | null => {
-      if (shown?.values.has(name)) return shown.values.get(name) ?? null;
-      if (!def || !read || !MD_RE.test(name)) return null;
-      return read.pairs.get(name.toLowerCase())?.find((p) => same(p.name, def.name))?.value ?? null;
-    },
-    [shown, def, read],
-  );
-
-  const columns = useMemo(
-    () => (board && def && read ? boardColumns(board, def, read.names.map((name) => ({ name, value: valueOf(name) }))) : []),
-    [board, def, read, valueOf],
-  );
+  const columns = useMemo(() => {
+    if (!board || !def || !read) return [];
+    const notes = notesBy(read.names, read.pairs, def);
+    return boardColumns(
+      board,
+      def,
+      notes.map((n) => (shown?.values.has(n.name) ? { name: n.name, value: shown.values.get(n.name) ?? null } : n)),
+    );
+  }, [board, def, read, shown]);
 
   /** Why a card can't change columns, or null. */
   const fixedWhy = useCallback(
     (name: string): string | null => {
-      if (!MD_RE.test(name)) return "An html document has no tags, so it stays here.";
+      if (!holdsTags(name)) return "An html document has no tags, so it stays here.";
       return heldBy(`${dir}/${name}`);
     },
     [dir, heldBy],
@@ -185,14 +185,15 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
     async (card: string, from: string, to: Column, index: number) => {
       if (!board || !def) return;
       const others = to.cards.filter((n) => n !== card);
-      const moved = keyOf(to) !== from;
-      if (!moved && to.cards.indexOf(card) === index) return;
+      // To another column, it takes that column's value: one of the tag's.
+      const value = keyOf(to) === from ? null : to.value;
+      if (keyOf(to) !== from ? !takesCards(to) : to.cards.indexOf(card) === index) return;
       const next = dropCard(board, others, index, card);
-      setShown({ board: next, values: new Map(moved ? [[card, to.value]] : []) });
+      setShown({ board: next, values: new Map(value !== null ? [[card, value]] : []) });
       setBusy(true);
       // The note first: a board that says a card moved when its note didn't
       // would be wrong; a rank for a card that didn't move is only a rank.
-      const failed = moved ? await onSetTag(`${dir}/${card}`, def.name, to.value) : null;
+      const failed = value !== null ? await onSetTag(`${dir}/${card}`, def.name, value) : null;
       if (failed) onError(failed);
       else await write(next);
       setBusy(false);
@@ -203,21 +204,14 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
 
   const newCard = useCallback(
     async (col: Column) => {
-      if (!board || !def || !read || busy) return;
+      if (!board || !def || !read || busy || col.value === null) return;
       const taken = new Set(read.names.map((n) => n.replace(DOC_RE, "").toLowerCase()));
       let stem = "Untitled";
       for (let n = 2; taken.has(stem.toLowerCase()); n += 1) stem = `Untitled ${n}`;
       const name = `${stem}.md`;
       const path = `${dir}/${name}`;
       setBusy(true);
-      let failed: string | null = null;
-      if (col.value === null) {
-        await backend.documents.create(path, "file").catch((e: unknown) => {
-          failed = `Couldn’t make a note here: ${errText(e)}`;
-        });
-      } else {
-        failed = await onSetTag(path, def.name, col.value, true);
-      }
+      const failed = await onSetTag(path, def.name, col.value, true);
       if (failed) {
         onError(failed);
         setBusy(false);
@@ -231,23 +225,38 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
     [board, def, read, busy, dir, onSetTag, onError, write, onMade, load],
   );
 
-  const groupBy = useCallback(
-    async (tag: string) => {
+  /** Grouped by `to` instead, the notes of `fill` given its first value. */
+  const regroupBy = useCallback(
+    async (to: TagDef, fill: string[]) => {
       if (!board) return;
       setBusy(true);
-      await write(regroup(board, tag));
+      // The notes first: grouped by a tag they have no value for, they would
+      // wait in "No …" until each had one.
+      const left = fill.length > 0 ? await fillFirst(dir, fill, to, heldBy, onSetTag) : null;
+      await write(regroup(board, to.name));
       setBusy(false);
+      setFilling(null);
+      if (left) onError(left);
       await load();
     },
-    [board, write, load],
+    [board, dir, heldBy, onSetTag, write, onError, load],
   );
+
+  /** *Group by* picked `to`: asked about first when notes have no value
+   *  for it. */
+  const groupBy = (to: TagDef) => {
+    if (!board || !read || busy || same(to.name, board.tag)) return;
+    const names = unvalued(to, notesBy(read.names, read.pairs, to));
+    if (names.length > 0) setFilling({ def: to, names });
+    else void regroupBy(to, []);
+  };
 
   const groupMenu = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setMenu({
       x: r.left,
       y: r.bottom + 4,
-      items: list.map((d) => ({ label: board && same(d.name, board.tag) ? `✓ ${d.name}` : d.name, onClick: () => void groupBy(d.name) })),
+      items: list.map((d) => ({ label: board && same(d.name, board.tag) ? `✓ ${d.name}` : d.name, onClick: () => groupBy(d) })),
     });
   };
 
@@ -264,8 +273,9 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
         const key = el.dataset.boardCol ?? "";
         const col = columns.find((c) => keyOf(c) === key);
         if (!col) return null;
-        // A card moves only to a listed value, and only when it may move at all.
-        if (key !== from && ((!col.known && col.value !== null) || fixedWhy(card) !== null)) return null;
+        // A card moves only to one of the tag's values, and only when it may
+        // move at all.
+        if (key !== from && (!takesCards(col) || fixedWhy(card) !== null)) return null;
         let index = 0;
         for (const c of el.querySelectorAll<HTMLElement>("[data-card]")) {
           if (c.dataset.card === card) continue;
@@ -329,6 +339,20 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   if (!read) return <div className="board" data-testid="board" aria-busy />;
 
   const name = dir.slice(dir.lastIndexOf("/") + 1);
+  const layers = (
+    <>
+      {menu && <ContextMenu x={menu.x} y={menu.y} groups={[menu.items]} onClose={() => setMenu(null)} />}
+      {filling && (
+        <BoardFillDialog
+          folder={name}
+          def={filling.def}
+          count={filling.names.length}
+          onConfirm={() => regroupBy(filling.def, filling.names)}
+          onClose={() => setFilling(null)}
+        />
+      )}
+    </>
+  );
   const said = (sentence: string, more?: React.ReactNode) => (
     <div className="board" data-testid="board">
       <div className="board-head">
@@ -338,7 +362,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
         <p>{sentence}</p>
         {more}
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} groups={[menu.items]} onClose={() => setMenu(null)} />}
+      {layers}
     </div>
   );
   if (read.missing) return said("This folder isn’t here any more.");
@@ -360,7 +384,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
 
   const others = list.filter((d) => !same(d.name, def.name));
   const chipsOf = (card: string) => {
-    if (!MD_RE.test(card)) return [];
+    if (!holdsTags(card)) return [];
     const pairs = read.pairs.get(card.toLowerCase()) ?? [];
     return others.flatMap((d) => {
       const pair = pairs.find((p) => same(p.name, d.name));
@@ -387,9 +411,6 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
       <div className="board-cols" ref={colsRef}>
         {columns.map((col) => {
           const key = keyOf(col);
-          // The notes with no value show only when there are some, and while
-          // a card is dragged, as somewhere to put it.
-          if (col.value === null && col.cards.length === 0 && !drag) return null;
           const target = drag?.over?.col === key ? drag.over : null;
           // The drop line sits among the column's other cards.
           let others = 0;
@@ -446,7 +467,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
                 })}
                 {target && target.index >= col.cards.filter((c) => c !== drag?.card).length && <div className="board-drop-line" />}
               </div>
-              {(col.known || col.value === null) && (
+              {takesCards(col) && (
                 <button className="board-col-add" data-testid="board-new" onClick={() => void newCard(col)} disabled={busy}>
                   + New
                 </button>
@@ -460,7 +481,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
           {drag.card.replace(DOC_RE, "")}
         </div>
       )}
-      {menu && <ContextMenu x={menu.x} y={menu.y} groups={[menu.items]} onClose={() => setMenu(null)} />}
+      {layers}
     </div>
   );
 }

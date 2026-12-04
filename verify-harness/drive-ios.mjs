@@ -311,13 +311,13 @@ const ON_THE_DOMAIN = {
     console.log("the comments the app wrote are on the domain");
     return true;
   },
-  // The board's notes with the tags its moves and its "+ New" gave them, in
-  // the bytes a Mac writes, the tag it made in the list, and its
-  // boards.json gone again with Show as Folder.
+  // The board's notes with the tags they got as it was made, and its moves
+  // and its "+ New" gave them, in the bytes a Mac writes, the tag it made in
+  // the list, and its boards.json gone again with Show as Folder.
   BoardUITests: async () => {
     const want = {
-      "Sprint/Fix the login.md": "---\nStage: Doing\n---\n",
-      "Sprint/Write the docs.md": "---\nStage: Todo\n---\n",
+      "Sprint/Fix the login.md": "---\nStage: Done\n---\n",
+      "Sprint/Write the docs.md": "---\nStage: Doing\n---\n",
       "Sprint/Ship it.md": "---\nStage: Todo\n---\n",
     };
     const stage = { name: "Stage", values: ["Todo", "Doing", "Done"] };

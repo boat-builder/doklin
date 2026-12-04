@@ -11,6 +11,7 @@
 // with a sentence when it couldn't.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fillQuestion } from "./boards";
 import { useDismiss } from "./dismiss";
 import { TAGS_MAX, tagProblem, type TagDef } from "./tags";
 
@@ -99,59 +100,179 @@ export function TagShell({
   );
 }
 
+/** What a board asks before it is grouped by `def`: `count` notes of the
+ *  folder have no value for the tag, and get its first. Every card then
+ *  starts in a column of the tag's. */
+function BoardFill({
+  folder,
+  def,
+  count,
+  confirm,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  folder: string;
+  def: TagDef;
+  count: number;
+  /** What agreeing does, as its button says it. */
+  confirm: string;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <>
+      <p className="cloud-hint" data-testid="board-fill">
+        {fillQuestion(count, folder, def)}
+      </p>
+      {error && <div className="modal-error">{error}</div>}
+      <div className="modal-buttons">
+        <button className="modal-btn" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button className="modal-btn is-primary" data-testid="board-fill-confirm" onClick={onConfirm} disabled={busy}>
+          {confirm}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** A board's *Group by*, picked a tag some of its notes have no value for:
+ *  asked before anything is written. */
+export function BoardFillDialog({
+  folder,
+  def,
+  count,
+  onConfirm,
+  onClose,
+}: {
+  folder: string;
+  def: TagDef;
+  count: number;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const confirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    await onConfirm();
+    setBusy(false);
+  };
+  return (
+    <TagShell title={`Group by ${def.name}`} busy={busy} onClose={onClose} testId="board-fill-dialog">
+      <BoardFill
+        folder={folder}
+        def={def}
+        count={count}
+        confirm={`Group by ${def.name}`}
+        busy={busy}
+        error={null}
+        onConfirm={() => void confirm()}
+        onCancel={onClose}
+      />
+    </TagShell>
+  );
+}
+
 /** *Show as Board…*: which tag the folder's columns are. With no tags yet,
- *  *New tag…* makes one, and the board is grouped by it. */
+ *  *New tag…* makes one, and the board is grouped by it. When notes in the
+ *  folder have no value for the tag picked, it asks before they get its
+ *  first (`asked`: a tag already picked, and its notes with none). */
 export function ShowAsBoardDialog({
   folder,
   list,
+  asked,
+  unvalued,
   onPick,
   onNewTag,
   onClose,
 }: {
   folder: string;
   list: TagDef[];
-  onPick: (tag: string) => Promise<string | null>;
+  asked: { def: TagDef; names: string[] } | null;
+  /** The folder's notes with no value for the tag. */
+  unvalued: (def: TagDef) => Promise<string[]>;
+  /** The board, grouped by the tag, the notes of `fill` given its first
+   *  value. */
+  onPick: (def: TagDef, fill: string[]) => Promise<string | null>;
   onNewTag: () => void;
   onClose: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pick = async (tag: string) => {
+  const [asking, setAsking] = useState(asked);
+  const made = async (def: TagDef, fill: string[]) => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const failed = await onPick(tag);
+    const failed = await onPick(def, fill);
     setBusy(false);
     if (failed) setError(failed);
   };
+  const pick = async (def: TagDef) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    let names: string[];
+    try {
+      names = await unvalued(def);
+    } catch (e) {
+      setBusy(false);
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setBusy(false);
+    if (names.length > 0) setAsking({ def, names });
+    else await made(def, []);
+  };
   return (
     <TagShell title="Show as Board" busy={busy} onClose={onClose} testId="board-show-dialog">
-      <p className="cloud-hint">
-        {list.length === 0
-          ? `A board's columns are a tag's values. Make a tag, and ${folder} shows its notes by it.`
-          : `Its columns are the values of the tag you pick, and each note in ${folder} sits in the column of its value. Everyone who can open the folder sees the board.`}
-      </p>
-      {list.length > 0 && (
-        <ul className="board-tag-picks">
-          {list.map((def) => (
-            <li key={def.name}>
-              <button className="board-tag-pick" data-testid="board-tag-pick" onClick={() => void pick(def.name)} disabled={busy}>
-                <span className="board-tag-pick-name">{def.name}</span>
-                <span className="board-tag-pick-values">{def.values.join(", ")}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {asking ? (
+        <BoardFill
+          folder={folder}
+          def={asking.def}
+          count={asking.names.length}
+          confirm="Show as Board"
+          busy={busy}
+          error={error}
+          onConfirm={() => void made(asking.def, asking.names)}
+          onCancel={onClose}
+        />
+      ) : (
+        <>
+          <p className="cloud-hint">
+            {list.length === 0
+              ? `A board's columns are a tag's values. Make a tag, and ${folder} shows its notes by it.`
+              : `Its columns are the values of the tag you pick, and each note in ${folder} sits in the column of its value. Everyone who can open the folder sees the board.`}
+          </p>
+          {list.length > 0 && (
+            <ul className="board-tag-picks">
+              {list.map((def) => (
+                <li key={def.name}>
+                  <button className="board-tag-pick" data-testid="board-tag-pick" onClick={() => void pick(def)} disabled={busy}>
+                    <span className="board-tag-pick-name">{def.name}</span>
+                    <span className="board-tag-pick-values">{def.values.join(", ")}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && <div className="modal-error">{error}</div>}
+          <div className="modal-buttons">
+            <button className="modal-btn" onClick={onNewTag} disabled={busy} data-testid="board-new-tag">
+              New tag…
+            </button>
+            <button className="modal-btn" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </>
       )}
-      {error && <div className="modal-error">{error}</div>}
-      <div className="modal-buttons">
-        <button className="modal-btn" onClick={onNewTag} disabled={busy} data-testid="board-new-tag">
-          New tag…
-        </button>
-        <button className="modal-btn" onClick={onClose} disabled={busy}>
-          Cancel
-        </button>
-      </div>
     </TagShell>
   );
 }

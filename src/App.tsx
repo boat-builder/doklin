@@ -154,6 +154,7 @@ import { TagsRow } from "./TagsRow";
 import { EditTagDialog, NewTagDialog, ShowAsBoardDialog, type TagEdit } from "./TagDialogs";
 import TagsSettings from "./TagsSettings";
 import Board from "./Board";
+import { fillFirst, unvaluedIn } from "./boardCards";
 import { newBoard, parseBoards, regroup, renameCard, serializeBoards } from "./boards";
 import {
   backend,
@@ -4532,29 +4533,6 @@ export default function App() {
     [openBeside, tabPathOf, switchTab, appendAndActivate],
   );
 
-  // *Show as Board…* on a folder: the dialog, then the file, then its tab.
-  const [boardDialog, setBoardDialog] = useState<string | null>(null);
-  // *New tag…* from that dialog: the board is grouped by the tag made.
-  const boardAfterTagRef = useRef<string | null>(null);
-  const makeBoard = useCallback(
-    async (dir: string, tag: string): Promise<string | null> => {
-      const found = await backend.boards.read(dir).catch(() => null);
-      const read = found ? parseBoards(found.text) : null;
-      if (found && read === "newer") return "This folder's board was made by a newer version of Doklin. Update Doklin to change it.";
-      const board = read && read !== "newer" ? regroup(read, tag) : newBoard(tag);
-      try {
-        await backend.boards.write(dir, serializeBoards(board), found && read ? found : null);
-      } catch (e) {
-        return errText(e);
-      }
-      setBoardDialog(null);
-      setTreeRefreshToken((t) => t + 1);
-      await openBoard(dir);
-      return null;
-    },
-    [openBoard],
-  );
-
   // *Show as Folder*: the file goes (the folder's history keeps it), and so
   // do the folder's board tabs.
   const showAsFolder = useCallback(
@@ -6436,11 +6414,12 @@ export default function App() {
     [rewriteNote, pushToast],
   );
 
-  // A board's card moved to another column (or made by its "+ New"): the
-  // note's tag, written as a tag chip writes it.
+  // A board's card moved to another column (or made by its "+ New", or
+  // given the tag's first value as the board was made): the note's tag,
+  // written as a tag chip writes it.
   const setBoardTag = useCallback(
-    (path: string, tag: string, value: string | null, create = false) =>
-      rewriteNote(path, (text) => writeTag(text, tag, value === null ? null : { name: tag, value }), create),
+    (path: string, tag: string, value: string, create = false) =>
+      rewriteNote(path, (text) => writeTag(text, tag, { name: tag, value }), create),
     [rewriteNote],
   );
 
@@ -6454,6 +6433,35 @@ export default function App() {
         : `${held.lease.name} is editing it, so it can’t change columns for now.`;
     },
     [cloudStatuses],
+  );
+
+  // *Show as Board…* on a folder: the dialog, then the file, then its tab.
+  // `asked`: a tag made for it a moment ago, and the folder's notes with no
+  // value for it, which the dialog asks about at once.
+  const [boardDialog, setBoardDialog] = useState<{ dir: string; asked: { def: TagDef; names: string[] } | null } | null>(null);
+  // *New tag…* from that dialog: the board is grouped by the tag made.
+  const boardAfterTagRef = useRef<string | null>(null);
+  // The folder grouped by `def`, its notes of `fill` given the tag's first
+  // value before: every card then starts in a column of the tag's.
+  const makeBoard = useCallback(
+    async (dir: string, def: TagDef, fill: string[]): Promise<string | null> => {
+      const found = await backend.boards.read(dir).catch(() => null);
+      const read = found ? parseBoards(found.text) : null;
+      if (found && read === "newer") return "This folder's board was made by a newer version of Doklin. Update Doklin to change it.";
+      const left = fill.length > 0 ? await fillFirst(dir, fill, def, boardHeldBy, setBoardTag) : null;
+      const board = read && read !== "newer" ? regroup(read, def.name) : newBoard(def.name);
+      try {
+        await backend.boards.write(dir, serializeBoards(board), found && read ? found : null);
+      } catch (e) {
+        return errText(e);
+      }
+      setBoardDialog(null);
+      setTreeRefreshToken((t) => t + 1);
+      await openBoard(dir);
+      if (left) pushToast("error", left);
+      return null;
+    },
+    [openBoard, boardHeldBy, setBoardTag, pushToast],
   );
 
   // A card right-clicked: the sidebar's menu for its file, shown in the
@@ -6494,12 +6502,21 @@ export default function App() {
         const unset = await rewriteNote(note, (text) => writeTag(text, def.name, { name: def.name, value }));
         if (unset) return unset;
       }
-      // Made from *Show as Board…*: the folder is grouped by it.
+      // Made from *Show as Board…*: the folder is grouped by it, once the
+      // person has agreed to what its notes get.
       const dir = boardAfterTagRef.current;
       boardAfterTagRef.current = null;
       if (dir) {
-        const unmade = await makeBoard(dir, def.name);
-        if (unmade) pushToast("error", unmade);
+        try {
+          const names = await unvaluedIn(dir, def);
+          if (names.length > 0) setBoardDialog({ dir, asked: { def, names } });
+          else {
+            const unmade = await makeBoard(dir, def, []);
+            if (unmade) pushToast("error", unmade);
+          }
+        } catch (e) {
+          pushToast("error", errText(e));
+        }
       }
       return null;
     },
@@ -7185,7 +7202,7 @@ export default function App() {
           onSelect={selectSidebarEntries}
           onOpenFile={(p) => void openTab(p)}
           onOpenBoard={(dir) => void openBoard(dir)}
-          onShowAsBoard={(dir) => setBoardDialog(dir)}
+          onShowAsBoard={(dir) => setBoardDialog({ dir, asked: null })}
           onShowAsFolder={(dir) => void showAsFolder(dir)}
           menuAt={cardMenu}
           onMenuTaken={() => setCardMenu(null)}
@@ -7288,11 +7305,13 @@ export default function App() {
       )}
       {boardDialog !== null && (
         <ShowAsBoardDialog
-          folder={basename(boardDialog)}
+          folder={basename(boardDialog.dir)}
           list={tagList}
-          onPick={(tag) => makeBoard(boardDialog, tag)}
+          asked={boardDialog.asked}
+          unvalued={(def) => unvaluedIn(boardDialog.dir, def)}
+          onPick={(def, fill) => makeBoard(boardDialog.dir, def, fill)}
           onNewTag={() => {
-            boardAfterTagRef.current = boardDialog;
+            boardAfterTagRef.current = boardDialog.dir;
             setBoardDialog(null);
             setTagDialog({ kind: "new", note: null });
           }}
