@@ -29,15 +29,13 @@
 //    after Crepe's, so instead we prepend via editorStateOptionsCtx — the
 //    hook applied to the final EditorState options.
 //
-// 2. The node view. Crepe's table block owns the "table" node view. It
+// 2. The node view. Crepe's table block owns the "table" node view, and
 //    renders no <colgroup> (columnResizing applies live widths through
-//    table.firstChild) and its stopEvent() swallows any mousedown inside a
-//    cell to drive its own cell selection — including the one that should
-//    start a resize. ResizableTableNodeView subclasses it to maintain a
-//    <colgroup> synced from cell attrs and to let pointer events through
-//    while a column border is hot. Registering this $view after Crepe's
-//    wins: node views are merged with Object.fromEntries, so the last entry
-//    for "table" is the one used.
+//    table.firstChild). ResizableTableNodeView maintains one, synced from
+//    cell attrs, on top of the view that lets presses in cells through to
+//    ProseMirror (tableCells.ts), the one that starts a resize among them.
+//    Registering this $view after Crepe's wins: node views are merged with
+//    Object.fromEntries, so the last entry for "table" is the one used.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { Node } from "@milkdown/kit/prose/model";
@@ -53,7 +51,7 @@ import {
   columnResizingPluginKey,
   updateColumnsOnResize,
 } from "@milkdown/kit/prose/tables";
-import { TableNodeView } from "@milkdown/kit/component/table-block";
+import { CellTableNodeView } from "./tableCells";
 import {
   applyTableWidths,
   readTableWidths,
@@ -65,7 +63,7 @@ import {
 // view renders agree with the plugin's live-drag feedback.
 const DEFAULT_CELL_MIN_WIDTH = 100;
 
-class ResizableTableNodeView extends TableNodeView {
+class ResizableTableNodeView extends CellTableNodeView {
   private colgroup: HTMLTableColElement;
   private table: HTMLTableElement;
 
@@ -91,29 +89,12 @@ class ResizableTableNodeView extends TableNodeView {
   }
 
   override update(node: Node): boolean {
-    if (node.type !== this.node.type) return false;
+    const shown = this.node;
     const updated = super.update(node);
-    if (updated)
+    // The node the view holds only moves on when it changed.
+    if (updated && this.node !== shown)
       updateColumnsOnResize(node, this.colgroup, this.table, DEFAULT_CELL_MIN_WIDTH);
-    // Crepe returns false for "nothing changed", which ProseMirror reads as
-    // "destroy and recreate me". The resize plugin's hover decorations update
-    // the view with an UNCHANGED node, so that false would tear down and
-    // remount the whole table block (Vue app included) every time the handle
-    // highlight flips. An unchanged node is trivially updatable: say so.
-    return (
-      updated ||
-      (node.sameMarkup(this.node) && node.content.eq(this.node.content))
-    );
-  }
-
-  override stopEvent(e: Event): boolean {
-    // While the pointer is over a column border (activeHandle set by the
-    // plugin's mousemove) columnResizing owns pointer events; Crepe's handler
-    // would otherwise turn the mousedown into a cell selection and the resize
-    // drag would never start.
-    const resize = columnResizingPluginKey.getState(this.view.state);
-    if (resize && resize.activeHandle > -1) return false;
-    return super.stopEvent(e);
+    return updated;
   }
 }
 

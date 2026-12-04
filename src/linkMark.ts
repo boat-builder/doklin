@@ -526,25 +526,31 @@ export function configureLinkClipboard(ctx: Ctx) {
     },
     handlePaste: (view: EditorView, event: ClipboardEvent, slice: Slice) => {
       if (prev.handlePaste?.(view, event, slice)) return true;
-      const data = event.clipboardData;
-      const raw = data?.getData(LINKS_TYPE);
-      const text = data?.getData("text/plain");
-      if (!raw || !text || !view.editable) return false;
-      if (view.state.selection.$from.parent.type.spec.code) return false;
-      const source = readPasteSource(raw);
-      if (!source) return false;
-      ctx.set(pasteSourceCtx.key, source);
-      let doc: ProseNode | string;
-      try {
-        doc = ctx.get(parserCtx)(text);
-      } finally {
-        ctx.set(pasteSourceCtx.key, null);
-      }
-      if (!doc || typeof doc === "string") return false;
+      if (!view.editable || view.state.selection.$from.parent.type.spec.code) return false;
+      const doc = event.clipboardData && pastedNote(ctx, event.clipboardData);
+      if (!doc) return false;
       view.dispatch(view.state.tr.replaceSelection(Slice.maxOpen(doc.content)).scrollIntoView());
       return true;
     },
   }));
+}
+
+/** A clipboard that holds markdown copied from a note of this app, read as
+ *  this note would hold it (its links lead where they led); null for any
+ *  other clipboard. */
+export function pastedNote(ctx: Ctx, data: DataTransfer): ProseNode | null {
+  const raw = data.getData(LINKS_TYPE);
+  const text = data.getData("text/plain");
+  if (!raw || !text) return null;
+  const source = readPasteSource(raw);
+  if (!source) return null;
+  ctx.set(pasteSourceCtx.key, source);
+  try {
+    const doc = ctx.get(parserCtx)(text);
+    return doc && typeof doc !== "string" ? doc : null;
+  } finally {
+    ctx.set(pasteSourceCtx.key, null);
+  }
 }
 
 /** Every piece the editor's links and mentions need, in the order they are

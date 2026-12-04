@@ -20,12 +20,14 @@
 import { $prose } from "@milkdown/kit/utils";
 import { serializerCtx, schemaCtx } from "@milkdown/kit/core";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
+import { deleteCellSelection } from "@milkdown/kit/prose/tables";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { Node as ProseNode, Schema } from "@milkdown/kit/prose/model";
 import { stripComments } from "./criticMarkup";
 import { collectThreads } from "./criticMark";
 import { clipboardOf, linkContextCtx, LINKS_TYPE } from "./linkMark";
+import { copiedCells } from "./tableClipboard";
 
 /* ---------- Active thread highlight ---------- */
 
@@ -105,13 +107,22 @@ export const criticCopyPlugin = $prose((ctx) => {
     if (!data) return false;
     const serializer = ctx.get(serializerCtx);
     const schema = ctx.get(schemaCtx);
-    const { text, links } = clipboardOf(selectionMarkdown(view, serializer, schema), ctx.get(linkContextCtx.key));
+    // Selected cells are a table of their own (tableClipboard.ts).
+    const cells = copiedCells(view.state);
+    const markdown = cells ? serializer(cells.doc) : selectionMarkdown(view, serializer, schema);
+    const { text, links } = clipboardOf(markdown, ctx.get(linkContextCtx.key));
     // Markdown's canonical clipboard form is text/plain; leaving text/html empty
     // makes paste targets (including Milkdown's own handlePaste) fall back to it.
+    // Cells alone carry html too: it is what a spreadsheet reads them from.
     data.setData("text/plain", stripComments(text));
+    if (cells?.html) data.setData("text/html", cells.html);
     if (links) data.setData(LINKS_TYPE, links);
     event.preventDefault();
-    if (isCut) view.dispatch(view.state.tr.deleteSelection());
+    // A cut where nothing can be edited is a copy: the event comes all the
+    // same. A cut empties cells and leaves them in place.
+    if (!isCut || !view.editable) return true;
+    if (cells) deleteCellSelection(view.state, view.dispatch);
+    else view.dispatch(view.state.tr.deleteSelection());
     return true;
   };
 

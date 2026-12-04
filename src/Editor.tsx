@@ -35,6 +35,8 @@ import {
   setActiveThread,
 } from "./criticPlugin";
 import { resizableTableView, enableColumnResizing } from "./tableResize";
+import { enableTableCells, keepSlashMenuOutOfTables, tableCells } from "./tableCells";
+import { configureTablePaste } from "./tableClipboard";
 import { linkOpenPlugin, openInBrowserTab, type LinkOpener } from "./linkOpen";
 import {
   configureLinkClipboard,
@@ -531,6 +533,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureLinkClipboard(ctx);
+      // After the links' own: a paste into a table is asked about first.
+      configureTablePaste(ctx);
       ctx.set(linkContextCtx.key, linksRef.current);
       setNoteRecords(ctx, { links: linkRecords ?? [], people: personRecords ?? [] });
     });
@@ -552,6 +556,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       }),
     );
     crepe.editor.use(resizableTableView);
+    // Typing in a table and selecting its cells (tableCells.ts). Its plugin
+    // goes in front of the resize one's, which is why it is set up after.
+    crepe.editor.use(tableCells);
+    crepe.editor.config((ctx) => {
+      enableTableCells(ctx);
+      keepSlashMenuOutOfTables(ctx);
+    });
     // Last, so the menus and the editor's own keys have them first.
     crepe.editor.use(leaveTopPlugin(() => onLeaveTopRef.current));
     crepeRef.current = crepe;
