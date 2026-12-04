@@ -33,6 +33,9 @@ pub(crate) enum ShowKind {
     Folder,
     /// The workspace's Notifications list; `path` is the workspace's folder.
     Notifications,
+    /// One notification, opened as its row in the list opens it
+    /// (`openNotification`, src/App.tsx); `path` is the workspace's folder.
+    Notification,
 }
 
 /// One thing a window is asked to show. Mirrored by `Show` in
@@ -41,6 +44,28 @@ pub(crate) enum ShowKind {
 pub(crate) struct Show {
     path: String,
     kind: ShowKind,
+    /// A `notification`'s notification, as the engine wrote it
+    /// (`CloudNotification`, src/cloud.ts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<serde_json::Value>,
+}
+
+impl Show {
+    fn of(path: String, kind: ShowKind) -> Self {
+        Show { path, kind, item: None }
+    }
+
+    /// The Notifications list of the workspace at `root`.
+    #[cfg(target_os = "macos")] // macOS-only: banners.rs is
+    pub(crate) fn notifications(root: String) -> Self {
+        Show::of(root, ShowKind::Notifications)
+    }
+
+    /// `item`, a notification of the workspace at `root`.
+    #[cfg(target_os = "macos")] // macOS-only: banners.rs is
+    pub(crate) fn notification(root: String, item: serde_json::Value) -> Self {
+        Show { path: root, kind: ShowKind::Notification, item: Some(item) }
+    }
 }
 
 #[derive(Default)]
@@ -108,17 +133,12 @@ enum Placement {
     InWorkspace { root: String, show: Show },
 }
 
-/// A banner was chosen (banners.rs): what it is about goes the way every
-/// open from outside does, when it is on this Mac. Otherwise — a banner
-/// that stood for many, one whose document is not here, or is gone — the
-/// workspace's window comes forward showing its Notifications list. Must
-/// run on the main thread.
+/// A banner was chosen (banners.rs): its workspace's window comes forward,
+/// or opens, asked to show what the banner said (`path` is the workspace's
+/// folder). Must run on the main thread.
 #[cfg(target_os = "macos")] // macOS-only: banners.rs is
-pub(crate) fn show_chosen(app: &AppHandle, root: String, target: Option<String>) {
-    match target.map(PathBuf::from).filter(|path| path.exists()) {
-        Some(path) => handle_external_open(app, vec![path]),
-        None => deliver(app, root.clone(), Some(Show { path: root, kind: ShowKind::Notifications })),
-    }
+pub(crate) fn show_chosen(app: &AppHandle, show: Show) {
+    deliver(app, show.path.clone(), Some(show));
 }
 
 /// Where `path` (resolved) goes, given each connected workspace's root as
@@ -135,7 +155,7 @@ fn place(path: &Path, kind: ShowKind, roots: &[(String, PathBuf)]) -> Placement 
         Some((root, resolved)) => {
             let inside = path.strip_prefix(resolved).unwrap_or(path);
             let spelled = Path::new(root).join(inside).to_string_lossy().to_string();
-            Placement::InWorkspace { root: root.clone(), show: Show { path: spelled, kind } }
+            Placement::InWorkspace { root: root.clone(), show: Show::of(spelled, kind) }
         }
         None if kind == ShowKind::File => Placement::LoneFile(path.to_string_lossy().to_string()),
         None => Placement::Folder(path.to_string_lossy().to_string()),
@@ -169,7 +189,7 @@ fn deliver(app: &AppHandle, folder: String, show: Option<Show>) {
 fn deliver_lone(app: &AppHandle, file: String) {
     let ready = app.state::<AppReady>().0.load(Ordering::SeqCst);
     if let Some(label) = find_window_for(app, &None, &Some(file.clone())) {
-        queue(app, &label, Show { path: file, kind: ShowKind::File });
+        queue(app, &label, Show::of(file, ShowKind::File));
         if ready {
             focus(app, &label);
         }
@@ -233,7 +253,7 @@ mod tests {
     }
 
     fn show(path: &str, kind: ShowKind) -> Show {
-        Show { path: path.to_string(), kind }
+        Show::of(path.to_string(), kind)
     }
 
     #[test]

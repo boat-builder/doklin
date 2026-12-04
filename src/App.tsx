@@ -2441,8 +2441,9 @@ export default function App() {
   }, []);
 
   // Opens from outside the app (`doklin open`, Finder, a link in a browser's
-  // address) that the backend placed in this window: a file as its tab, a
-  // folder of this workspace shown in the sidebar. Taken once the window is
+  // address, a banner chosen) that the backend placed in this window: a file
+  // as its tab, a folder of this workspace shown in the sidebar, the
+  // Notifications list, or one notification. Taken once the window is
   // ready and again each time something arrives. One that cannot be shown is
   // said in the backend's own sentence.
   const [revealRequest, setRevealRequest] = useState<{ path: string; kind: "file" | "dir" | "board" } | null>(null);
@@ -2451,45 +2452,12 @@ export default function App() {
   useEffect(() => {
     openTabRef.current = openTab;
   }, [openTab]);
-  useEffect(() => {
-    if (!ready) return;
-    let live = true;
-    const outside = backend.shows;
-    if (!outside) return;
-    const take = async () => {
-      const shows = await outside.take().catch((e) => {
-        pushToast("warn", errText(e));
-        return [];
-      });
-      for (const show of shows) {
-        if (!live) return;
-        if (show.kind === "folder") {
-          setSidebarOpen(true);
-          setSidebarMode("files");
-          selectSidebarEntries([{ path: show.path, kind: "dir" }]);
-          setRevealRequest({ path: show.path, kind: "dir" });
-        } else if (show.kind === "notifications") {
-          setSidebarOpen(true);
-          setSidebarMode("notifications");
-        } else {
-          await openTabRef.current(show.path);
-        }
-      }
-    };
-    void take();
-    const un = outside.onArrive(() => void take());
-    return () => {
-      live = false;
-      un();
-    };
-  }, [ready, selectSidebarEntries, pushToast]);
-
-  // A notification chosen — its row in the list, or the toast that said it:
-  // what it is about opens as a link to it would, a document in its tab and
-  // a shared folder shown in the tree, and it is read from then on. (A
-  // banner of the device's own arrives as a `Show`, already read.) The
-  // iPhone opens one the same way (`Shell.open(_:in:on:toaster:)`,
-  // ios/Doklin/NotificationsView.swift: change both).
+  // A notification chosen — its row in the list, the toast that said it, or
+  // the device's own banner (a `notification` show): what it is about opens
+  // as a link to it would, a document in its tab and a shared folder shown
+  // in the tree, and it is read from then on. The iPhone opens one the same
+  // way (`Shell.open(_:in:on:toaster:)`, ios/Doklin/NotificationsView.swift:
+  // change both).
   const openNotification = useCallback(
     (item: CloudNotification) => {
       const root = sessionWorkspaceRoot;
@@ -2514,6 +2482,41 @@ export default function App() {
     },
     [pushToast, selectSidebarEntries],
   );
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    const outside = backend.shows;
+    if (!outside) return;
+    const take = async () => {
+      const shows = await outside.take().catch((e) => {
+        pushToast("warn", errText(e));
+        return [];
+      });
+      for (const show of shows) {
+        if (!live) return;
+        if (show.kind === "folder") {
+          setSidebarOpen(true);
+          setSidebarMode("files");
+          selectSidebarEntries([{ path: show.path, kind: "dir" }]);
+          setRevealRequest({ path: show.path, kind: "dir" });
+        } else if (show.kind === "notifications") {
+          setSidebarOpen(true);
+          setSidebarMode("notifications");
+        } else if (show.kind === "notification") {
+          openNotification(show.item);
+        } else {
+          await openTabRef.current(show.path);
+        }
+      }
+    };
+    void take();
+    const un = outside.onArrive(() => void take());
+    return () => {
+      live = false;
+      un();
+    };
+  }, [ready, selectSidebarEntries, pushToast, openNotification]);
+
   // Something new while this workspace's window is in front: a toast for
   // each, or one line for many, that leaves on its own. The list keeps it.
   // (With no window in front the device's own banner says it instead.)

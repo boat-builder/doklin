@@ -12,7 +12,8 @@
 // saying why, and trying again; a toast for what is new while the window is
 // in front — one each, or one line for many — that opens what it is about
 // and leaves on its own, and none when the window is not in front or the
-// news is another workspace's; a banner chosen opening the list; and *Show
+// news is another workspace's; a banner chosen opening what it said and
+// reading it, or the list for the one that stood for many; and *Show
 // banners* in Settings.
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
@@ -320,14 +321,24 @@ step(
   (await toasts()).join(" | "),
 );
 
-/* 11 — a banner chosen on the Mac: the window is asked for the list, or for
-       what the banner was about. */
+/* 11 — a banner chosen on the Mac: the window is asked for the
+       notification it said, which opens as its row would and is read, or
+       for the list (the one line for many). */
+const bannered = told({ text: "Carol mentioned you in “plan”", name: "plan", path: "Library/Projects/plan.md", section: "Library" });
+await tell([bannered], false);
+const bannerCounted = await unread();
+await page.evaluate((item) => window.__show({ path: "/docs", kind: "notification", item }), bannered);
+await poll(async () => (await openTabs()).includes("/docs/Library/Projects/plan.md"));
+await poll(async () => (await unread()) === bannerCounted - 1);
+const bannerRead = (await lastCall("cloud_notifications_read")).args.ids[0] === bannered.id;
 await page.evaluate(() => window.__show({ path: "/docs", kind: "notifications" }));
 await poll(async () => (await tid("notifications").count()) === 1);
 const listShown = (await rows()).length > 0;
-await page.evaluate(() => window.__show({ path: "/docs/Library/Projects/plan.md", kind: "file" }));
-await poll(async () => (await openTabs()).includes("/docs/Library/Projects/plan.md"));
-step("a banner chosen shows the list, or opens what it was about", listShown);
+step(
+  "a banner chosen opens what it said and reads it; the one for many shows the list",
+  bannerRead && listShown,
+  `read ${JSON.stringify((await lastCall("cloud_notifications_read")).args.ids)}`,
+);
 await backToFiles();
 
 /* 12 — Show banners, in Settings: the Mac's, on until it is turned off. */
