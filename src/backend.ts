@@ -181,7 +181,7 @@ export interface Documents {
    *  workspace at `root`, by their workspace-relative paths as `documents`
    *  lists them. A link to its html rendition is a link to it; a link of its
    *  own is not one. Read where this backend keeps the notes: on a Mac its
-   *  disk (`cloud_linkers`, engine/src/links.rs), in a browser the worker's
+   *  disk (`cloud_linkers`, engine/src/links/), in a browser the worker's
    *  index (`getLinks`, cloud-worker/src/webDocs.ts), which holds nothing
    *  this page has yet to send. */
   linkers(root: string, path: string): Promise<string[]>;
@@ -194,6 +194,16 @@ export interface Documents {
   create(path: string, kind: EntryKind): Promise<void>;
   /** Move or rename; a document's parts go with it. Rejects when nothing moved. */
   move(from: string, to: string, kind: EntryKind): Promise<LeftBehind[]>;
+  /** `move` took `from` to `to` within the folder open at `root`: the links
+   *  that left stale are written, in the notes that link to what moved and
+   *  in the notes that moved, each as a save writes it (`linksToSave`,
+   *  src/docLinks.ts). A Mac writes the notes on its disk
+   *  (`cloud_links_moved`, engine/src/links/moved.rs) and says each one on
+   *  screen through `onChange`; in a browser the worker wrote them with the
+   *  move itself. A note somebody is editing on another device is left for
+   *  that device's next save. Resolves to the notes that could not be
+   *  written. */
+  relink(root: string, from: string, to: string, kind: EntryKind): Promise<string[]>;
   /** Duplicate; a document's parts go with it. Rejects when nothing was copied. */
   copy(from: string, to: string, kind: EntryKind): Promise<LeftBehind[]>;
   /** Delete; a document's parts go with it. Rejects when nothing was deleted. */

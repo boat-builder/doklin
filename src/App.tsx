@@ -4424,6 +4424,28 @@ export default function App() {
     [pushToast],
   );
 
+  // The notes that link to what moved, and the notes that moved, say where
+  // things are now (`Documents.relink`). Not waited for: the move is done,
+  // and every link opens its document by its record meanwhile.
+  const relinkAfter = useCallback(
+    (from: string, to: string, kind: "file" | "dir") => {
+      const root = sessionWorkspaceRoot;
+      if (!root || !from.startsWith(`${root}/`) || !to.startsWith(`${root}/`)) return;
+      void backend.documents.relink(root, from, to, kind).then(
+        (failed) => {
+          if (failed.length === 0) return;
+          const where = failed.length === 1 ? basename(failed[0]) : `${failed.length} notes`;
+          pushToast(
+            "warn",
+            `Couldn't write the links in ${where} to where “${basename(to)}” is now. They still open it, and are written the next time each note is saved.`,
+          );
+        },
+        (e) => console.error("writing the links after a move failed", e),
+      );
+    },
+    [pushToast],
+  );
+
   // Move or rename a file/folder on disk (the sidebar's drag-and-drop and
   // inline Rename both end here), then repoint the state that keyed off the
   // old path (`repointMoved`). Returns an error message for the caller to
@@ -4431,15 +4453,11 @@ export default function App() {
   // success.
   const movePath = useCallback(
     async (from: string, to: string, kind: "file" | "dir"): Promise<string | null> => {
-      // If the active document is about to move, land any pending autosave at
-      // the OLD path first — a debounced write firing mid-rename would
-      // otherwise recreate the file at the path it just left.
-      if (
-        pathRef.current &&
-        (pathRef.current === from || (kind === "dir" && pathRef.current.startsWith(from + "/")))
-      ) {
-        await flushPendingAutosave();
-      }
+      // What is typed lands first. If the active document is what moves, a
+      // debounced write firing mid-rename would recreate the file at the
+      // path it just left; if it links to what moves, its links are written
+      // on disk (`relinkAfter`), over what the editor last saved.
+      await flushPendingAutosave();
       // Same for a pending comment write: land it before its sidecar (or the
       // rendition it belongs to) moves out from under it.
       await flushSidecarWrite();
@@ -4456,9 +4474,10 @@ export default function App() {
       }
       await repointMoved(from, to, kind);
       if (kind === "file") await followCard(from, to);
+      relinkAfter(from, to, kind);
       return null;
     },
-    [flushPendingAutosave, flushSidecarWrite, repointMoved, followCard],
+    [flushPendingAutosave, flushSidecarWrite, repointMoved, followCard, relinkAfter],
   );
 
   /* ---------- The title above the note ---------- */
