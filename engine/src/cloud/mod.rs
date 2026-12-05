@@ -1407,6 +1407,25 @@ pub async fn cloud_set_plan(core: &Arc<Core>, root: String, plan: String) -> Res
     })
 }
 
+/// Whether the domain tells phones whose app is closed: on until the
+/// superadmin says otherwise (`workspace.manage`). What a device signed up
+/// with stays as it is either way, so turning it on again tells them at once.
+pub async fn cloud_set_workspace_push(core: &Arc<Core>, root: String, on: bool) -> Result<(), String> {
+    let call = workspace_call(core, &root)?;
+    call.remote.set_workspace_push(on).await.map_err(|e| match e {
+        remote::RemoteError::Forbidden => "Only the superadmin can change whether phones are notified.".to_string(),
+        remote::RemoteError::NotFound => "This workspace's worker needs an update before it can notify phones.".to_string(),
+        other => flows::describe(&call.domain, other.into()),
+    })?;
+    // The status says what the domain says: read it again.
+    with_inner(core, |inner| {
+        if let Some(h) = inner.engines.get(&root) {
+            let _ = h.tx.send(EngineCmd::Probe);
+        }
+        Ok(())
+    })
+}
+
 /// A window gained focus or lost it; `folder` is the folder it shows, if
 /// any. Every engine then hears whether a focused window shows its
 /// workspace — what its poll's cadence follows.
@@ -1684,6 +1703,18 @@ pub fn cloud_set_push(
     with_inner(core, |inner| {
         *unit::lock(&inner.push) = said;
         tell_engines(inner, || EngineCmd::Push);
+        Ok(())
+    })
+}
+
+/// Apple brought this device a notification about the workspace with the id
+/// `ws` — or, when what came would not open, about one the app cannot tell —
+/// and no banner said it, or its banner was just chosen. Those engines ask
+/// their domain now what is new, and say it as they say anything new
+/// (`cloud-notified`). Only an iPhone or an iPad says it.
+pub fn cloud_pushed(core: &Arc<Core>, ws: Option<String>) -> Result<(), String> {
+    with_inner(core, |inner| {
+        tell_engines(inner, || EngineCmd::Pushed(ws.clone()));
         Ok(())
     })
 }

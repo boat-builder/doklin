@@ -235,7 +235,7 @@ mod tests {
                 .lines()
                 .filter_map(|line| line.trim().strip_prefix(&format!("{} = ", key)))
                 .map(|value| value.trim_end_matches(';').to_string())
-                .find(|value| !value.ends_with(".uitests"))
+                .find(|value| !value.ends_with(".uitests") && !value.ends_with(".notify"))
                 .unwrap_or_else(|| panic!("no {} in the Xcode project", key))
         };
         let app = format!("{}.{}", setting("DEVELOPMENT_TEAM"), setting("PRODUCT_BUNDLE_IDENTIFIER"));

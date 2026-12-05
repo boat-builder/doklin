@@ -10,13 +10,15 @@
 // works once: join as a device through the models the screens use, hold the
 // whole workspace locally — what everyone has in `Library/` — sync a change
 // up, make and rename the workspace's tags, share from My files, take what is
-// shared with this person, be told of it, mention somebody, and leave.
+// shared with this person, be told of it — in the app, and through the relay
+// as a phone whose app is closed is — mention somebody, and leave.
 
 import XCTest
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 @testable import DoklinKit
+import DoklinPush
 
 @MainActor
 final class EngineLiveTests: XCTestCase {
@@ -54,11 +56,21 @@ final class EngineLiveTests: XCTestCase {
 
     /// Ask the drive for something only the domain's side can do
     /// (`serveAsks`, verify-harness/drive-ios.mjs).
-    private func ask(_ what: String) async throws {
+    @discardableResult
+    private func ask(_ what: String) async throws -> Data {
         let said = ProcessInfo.processInfo.environment["DOKLIN_TEST_DRIVE"].flatMap { URL(string: $0) }
         let url = try XCTUnwrap(URL(string: what, relativeTo: try XCTUnwrap(said, "the drive did not say where it answers")))
         let (data, response) = try await URLSession.shared.data(from: url)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "\(what): \(String(decoding: data, as: UTF8.self))")
+        return data
+    }
+
+    /// What the relay was handed for a phone, as the drive opened it
+    /// (`pushedTo`, verify-harness/drive-ios.mjs).
+    private struct Handed: Decodable {
+        let env: String
+        let kind: String
+        let opened: Pushed
     }
 
     /// Wait until `met` says so, asking the engine for its model again
@@ -352,6 +364,20 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(workspace.space(id: shared.id)?.members, [kit.id], "with its people")
         XCTAssertEqual(workspace.space(id: shared.id)?.path, shelf, "where it was")
 
+        // This iPhone signs up to be told while its app is closed: where
+        // Apple reaches it, and a secret of its own that never leaves it.
+        // The engine signs up with the workspace's domain, under a key made
+        // from the secret for that domain alone.
+        let address = String(repeating: "5a", count: 32)
+        let secret = Data((0..<32).map { UInt8(($0 * 7 + 3) % 256) })
+        XCTAssertEqual(workspace.status?.push, CloudPush(on: true, signedUp: false), "on unless the superadmin says otherwise")
+        XCTAssertEqual(PushState.of(try XCTUnwrap(workspace.status), banners: true, permission: .allowed, problem: nil), .pending)
+        try await device.setPush(address: address, env: .sandbox, secret: secret)
+        try await eventually(device, root, "this iPhone, signed up to be told while its app is closed") {
+            workspace.status?.push.signedUp == true
+        }
+        XCTAssertEqual(PushState.of(try XCTUnwrap(workspace.status), banners: true, permission: .allowed, problem: nil), .told)
+
         // What somebody else shares with this person shows under Shared with
         // me: theirs to read, edit and share on, not theirs to move. They
         // copy it into their own files, or leave it.
@@ -391,6 +417,35 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(sharedRow.read)
         XCTAssertEqual(NotificationWords.sub(sharedRow, now: sharedRow.at), "Shared with me · just now")
         XCTAssertEqual(NotificationWords.banner([sharedRow]), sharedRow.text)
+
+        // The same was handed to the relay for this iPhone, sealed: it names
+        // the service the address is from, and opens under this device's
+        // secret to the row's own sentence, under the workspace's name.
+        let hex = secret.map { String(format: "%02x", $0) }.joined()
+        let handed = try JSONDecoder().decode(Handed.self, from: try await ask("pushed?to=\(address)&id=\(sharedRow.id)&secret=\(hex)"))
+        XCTAssertEqual(handed.env, "sandbox")
+        XCTAssertEqual(handed.kind, "shared")
+        XCTAssertEqual(handed.opened.v, Pushed.format)
+        XCTAssertEqual(handed.opened.id, sharedRow.id)
+        XCTAssertEqual(handed.opened.text, sharedRow.text)
+        XCTAssertEqual(handed.opened.title, workspace.name)
+        XCTAssertEqual(handed.opened.ws, workspace.status?.wsId)
+        XCTAssertEqual(handed.opened.unread, unread, "the count its icon shows")
+        // A tap on its banner opens what the row with that id is about.
+        let tapped = await workspace.notification(sharedRow.id)
+        XCTAssertEqual(tapped?.path, sharedRow.path)
+        let unknown = await workspace.notification("n-0000000000000000")
+        XCTAssertNil(unknown)
+
+        // The superadmin turns it off for everybody, and on again: every
+        // app can then say why a phone is not told.
+        try await workspace.setWorkspacePush(false)
+        try await eventually(device, root, "the workspace, telling no phone") { workspace.status?.push.on == false }
+        XCTAssertEqual(PushState.of(try XCTUnwrap(workspace.status), banners: true, permission: .allowed, problem: nil), .workspaceOff)
+        XCTAssertTrue(workspace.status?.push.signedUp == true, "who signed up is kept")
+        try await workspace.setWorkspacePush(true)
+        try await eventually(device, root, "the workspace, telling phones again") { workspace.status?.push.on == true }
+
         told.chose(sharedRow)
         XCTAssertEqual(told.items?.first { $0.id == sharedRow.id }?.read, true, "read here at once")
         try await eventually(device, root, "the row she opened, read for her everywhere") {

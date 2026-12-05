@@ -194,7 +194,34 @@ export type CloudStatus = {
   /** What is unread of this person's notifications, as the domain last
    *  said. The list itself is `Cloud.notifications`. */
   notifications: CloudUnread;
+  /** Being told while the app is closed (`push` in status.rs; a browser's
+   *  own, src/web/workspace.ts). */
+  push: CloudPush;
 };
+
+/** Whether this domain tells phones whose app is closed: the superadmin's
+ *  switch (`CloudDomain.setWorkspacePush`), null until the domain has said
+ *  and from a worker that predates it. And whether this device signed up to
+ *  be one of them, which only a phone does. Mirrors `PushStatus`
+ *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
+export type CloudPush = { on: boolean | null; signedUp: boolean };
+
+/** What the switch is called. The iPhone's Settings says the same
+ *  (`PushWords.label`, Models/Push.swift): change both. */
+export const PUSH_LABEL = "Notify iPhones when Doklin is closed";
+
+/** What is said under the switch: what it does and what passes through
+ *  whom, or, to somebody who cannot change it, that it is off and whose it
+ *  is to turn on. The iPhone's Settings says the same (`PushWords.hint`):
+ *  change both. */
+export function pushHint(on: boolean, manages: boolean, superadmin: string | null): string {
+  if (on || manages) {
+    return "A mention or a share reaches an iPhone or iPad whose app is closed. Each notification is sealed for the device it goes to and passes through push.doklin.cc to Apple. Neither can read it.";
+  }
+  return `Off for this workspace: an iPhone or iPad hears of a mention or a share only when Doklin is opened. Turning it on is the superadmin’s — ${
+    superadmin ? `ask ${superadmin}` : "whoever set the domain up"
+  }.`;
+}
 
 /** How many notifications are unread (100 at most: a bell shows "99+" from
  *  there), and when the newest of those was written, 0 when none is: it

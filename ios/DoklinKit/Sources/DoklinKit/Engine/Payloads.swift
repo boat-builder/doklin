@@ -81,6 +81,8 @@ public struct CloudStatus: Decodable, Equatable, Sendable, Identifiable {
     /// What is unread of this person's notifications, as the domain last
     /// said. The list itself is `cloud_notifications`.
     public let notifications: CloudUnread
+    /// Being told while the app is closed.
+    public let push: CloudPush
 
     public var id: String { root }
 
@@ -90,6 +92,16 @@ public struct CloudStatus: Decodable, Equatable, Sendable, Identifiable {
     public func may(_ action: String) -> Bool {
         can.isEmpty || can.contains(action)
     }
+}
+
+/// Whether this domain tells phones whose app is closed: the superadmin's
+/// switch (`cloud_set_workspace_push`), null until the domain has said and
+/// from a worker that predates it. And whether this device signed up here
+/// to be one of them. Mirrors `PushStatus` (engine/src/cloud/status.rs ⇄
+/// `CloudPush`, src/cloud.ts): change all three.
+public struct CloudPush: Decodable, Equatable, Sendable {
+    public let on: Bool?
+    public let signedUp: Bool
 }
 
 /// How many notifications are unread (100 at most: a badge says "99+" from
