@@ -207,7 +207,7 @@ export type CloudStatus = {
 export type CloudPush = { on: boolean | null; signedUp: boolean };
 
 /** What the switch is called. The iPhone's Settings says the same
- *  (`PushWords`, Models/Notifications.swift): change both. */
+ *  (`PushWords.label`, Models/Push.swift): change both. */
 export const PUSH_LABEL = "Notify iPhones when Doklin is closed";
 
 /** What is said under the switch: what it does and what passes through

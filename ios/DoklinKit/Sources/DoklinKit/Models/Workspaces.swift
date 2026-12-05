@@ -4,6 +4,7 @@
 // workspace it joined as files of its own (`Workspace`), and the engine keeps
 // them in step in the background.
 
+import DoklinPush
 import Foundation
 import Observation
 
@@ -35,6 +36,15 @@ public struct News: Identifiable, Equatable, Sendable {
     public let items: [CloudNotification]
 
     public static func == (a: News, b: News) -> Bool { a.id == b.id }
+}
+
+/// A banner of this device's that was chosen: its workspace's screens open
+/// what the notification is about.
+public struct Chosen: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let root: String
+    /// The notification's id.
+    public let notification: String
 }
 
 /// Something sync said that a person should read once.
@@ -93,6 +103,9 @@ public final class Workspaces {
     /// The workspace whose Notifications list was asked for from outside
     /// its own screens, until they show it.
     public private(set) var listing: String?
+    /// A banner that was chosen, until its workspace's screens have opened
+    /// what it is about.
+    public private(set) var chosen: Chosen?
 
     @ObservationIgnored private var open: [String: Workspace] = [:]
     /// The numbers of the newest status lists heard.
@@ -113,14 +126,32 @@ public final class Workspaces {
     @ObservationIgnored private var onScreen = true
     /// What the engine was last told about that, so it is told once.
     @ObservationIgnored private var told: (folder: String?, focused: Bool)?
+    /// What this app and its notification extension tell each other; none
+    /// in a test.
+    @ObservationIgnored private let shared: PushShared?
+    /// The unread counts last written there, so they are written when they
+    /// change. Forgotten when the app comes back in front: a notification may
+    /// have written its own meanwhile.
+    @ObservationIgnored private var keptUnread: [String: Int]?
+    /// What came from Apple while the app was in front, by id: no banner
+    /// said those, whatever the extension wrote down.
+    @ObservationIgnored private var cameInFront: Set<String> = []
+    /// What the engine named that a banner had already said, by id, kept in
+    /// case that banner was never shown after all (`arrived`).
+    @ObservationIgnored private var heldBack: [String: (root: String, item: CloudNotification)] = [:]
 
-    public init(remembered: UserDefaults = .standard, seen: SeenStore? = nil) {
+    public init(remembered: UserDefaults = .standard, seen: SeenStore? = nil, shared: PushShared? = nil) {
         self.remembered = remembered
         self.seen = seen
+        self.shared = shared
     }
 
     /// How long a followed link waits for its page to arrive.
     public nonisolated static let arrivalWait: TimeInterval = 30
+
+    /// How long a banner counts as having said its notification: the engine
+    /// names what is new at its next poll, and never again after that.
+    nonisolated static let saidFor: TimeInterval = 7 * 24 * 3600
 
     /* ---------- Starting ---------- */
 
@@ -130,6 +161,7 @@ public final class Workspaces {
         starting = true
         kind = setup.deviceKind
         if seen == nil { seen = SeenStore(file: setup.dataDirectory.appendingPathComponent("seen.json")) }
+        shared?.forget(before: Date().addingTimeInterval(-Self.saidFor))
         let events = Engine.shared.events()
         Task { [weak self] in
             for await event in events {
@@ -176,6 +208,7 @@ public final class Workspaces {
     /// The engine's whole model, as it last said it.
     func take(_ all: [CloudStatus]) {
         statuses = all
+        keepUnread()
         defer { Task { await focus() } }
         if let selected, let status = all.first(where: { $0.root == selected }) {
             // By id, not by path: iOS moves the app's folder between launches.
@@ -434,6 +467,7 @@ public final class Workspaces {
     /// The app is in front again: whatever changed meanwhile comes now.
     public func woke() async {
         onScreen = true
+        keptUnread = nil
         await focus()
         for status in statuses { await syncNow(status.root) }
     }
@@ -498,7 +532,7 @@ public final class Workspaces {
         case "cloud-pending-adds":
             if let asked = event.decode(CloudPendingAdds.self) { adds[asked.root] = asked }
         case "cloud-notified":
-            if let told = event.decode(CloudNotified.self), !told.items.isEmpty { news = News(root: told.root, items: told.items) }
+            if let told = event.decode(CloudNotified.self) { notified(told.root, told.items) }
         case "cloud-removed":
             if let gone = event.decode(Removed.self) {
                 removed = gone
@@ -546,6 +580,96 @@ public final class Workspaces {
     /// The workspace's screens are showing the list that was asked for.
     public func listed(_ root: String) {
         if listing == root { listing = nil }
+    }
+
+    /* ---------- Told while the app is closed ---------- */
+
+    /// What the engine says is new in `root`, less what a banner of this
+    /// device's already said while the app was closed: each is said once.
+    func notified(_ root: String, _ items: [CloudNotification]) {
+        let unsaid = items.filter { item in
+            guard let shared, shared.said(item.id), !cameInFront.contains(item.id) else { return true }
+            if heldBack.count >= 100 { heldBack.removeAll() }
+            heldBack[item.id] = (root, item)
+            return false
+        }
+        if !unsaid.isEmpty { news = News(root: root, items: unsaid) }
+    }
+
+    /// The unread counts, where the notification extension reads them: the
+    /// count on the app's icon is every workspace's, and a notification
+    /// knows only its own.
+    private func keepUnread() {
+        guard let shared else { return }
+        let counts = Dictionary(statuses.map { ($0.wsId, $0.notifications.unread) }, uniquingKeysWith: { first, _ in first })
+        if counts == keptUnread { return }
+        keptUnread = counts
+        shared.keep(unread: counts)
+    }
+
+    /// Where Apple reaches this device and which of its services gave the
+    /// address, with the secret that opens what comes; or, with no address,
+    /// that this device is not to be told. The engine keeps every
+    /// workspace's domain in step (`cloud_set_push`).
+    public func setPush(address: String?, env: PushEnvironment, secret: Data?) async throws {
+        try await Engine.shared.run(
+            "cloud_set_push",
+            ["address": .optional(address), "env": .string(env.rawValue), "secret": .optional(secret?.base64EncodedString())]
+        )
+    }
+
+    /// Apple brought a notification while the app was in front: the phone
+    /// shows no banner then, and the app says it as it says anything new.
+    /// Its engine asks the domain at once (`cloud_pushed`); `id` and `ws`
+    /// are nil when what came would not open. False when the app cannot say
+    /// it, and the banner should.
+    public func arrived(id: String?, ws: String?) async -> Bool {
+        guard ready, failure == nil else { return false }
+        if let ws, !statuses.contains(where: { $0.wsId == ws }) { return false }
+        if let id, unsaid(id) { return true }
+        do {
+            try await Engine.shared.run("cloud_pushed", ["ws": .optional(ws)])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// No banner said the notification with this id after all, whatever the
+    /// extension wrote down: it came while the app was in front. True when
+    /// the engine had already named it, between the extension writing it
+    /// down and iOS asking the app: it is said now, and there is nothing to
+    /// ask the domain.
+    func unsaid(_ id: String) -> Bool {
+        cameInFront.insert(id)
+        shared?.unsay(id)
+        guard let held = heldBack.removeValue(forKey: id) else { return false }
+        news = News(root: held.root, items: [held.item])
+        return true
+    }
+
+    /// A banner was chosen, which may be what opened the app: its workspace
+    /// is the one looked at, and its screens open what the notification is
+    /// about (`chosen`), or the list when what came would not open. The
+    /// domain is asked now for what the banner is about, rather than at the
+    /// next poll.
+    public func chose(notification id: String?, ws: String?) async {
+        for _ in 0..<100 where !ready {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let ws, let status = statuses.first(where: { $0.wsId == ws }) else { return }
+        try? await Engine.shared.run("cloud_pushed", ["ws": .string(ws)])
+        guard let id else {
+            showNotifications(in: status.root)
+            return
+        }
+        select(status.root)
+        chosen = Chosen(root: status.root, notification: id)
+    }
+
+    /// The workspace's screens took the banner that was chosen.
+    public func took(_ done: Chosen) {
+        if chosen == done { chosen = nil }
     }
 
     /// *Show banners*: whether this device says what is new as it comes.
@@ -722,6 +846,29 @@ public final class Workspace: Identifiable {
     /// UTC day: for today, and only when `usage.liftable`.
     public func liftWait() async throws {
         try await Engine.shared.run("cloud_lift_wait", ["root": .string(root)])
+        await device?.refresh()
+    }
+
+    /// The notification with this id, named as this device has it now: looked
+    /// for in the newest pages of the list, nil when it is further back than
+    /// that or gone.
+    public func notification(_ id: String) async -> CloudNotification? {
+        var before: String?
+        for _ in 0..<3 {
+            guard let page: CloudNotifications = try? await Engine.shared.call(
+                "cloud_notifications", ["root": .string(root), "before": .optional(before)]
+            ) else { return nil }
+            if let found = page.items.first(where: { $0.id == id }) { return found }
+            guard let next = page.next else { return nil }
+            before = next
+        }
+        return nil
+    }
+
+    /// Whether this workspace tells phones whose app is closed: the
+    /// superadmin's to change (`workspace.manage`), for everybody in it.
+    public func setWorkspacePush(_ on: Bool) async throws {
+        try await Engine.shared.run("cloud_set_workspace_push", ["root": .string(root), "on": .bool(on)])
         await device?.refresh()
     }
 

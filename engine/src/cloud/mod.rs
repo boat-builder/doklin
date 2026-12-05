@@ -1707,12 +1707,11 @@ pub fn cloud_set_push(
     })
 }
 
-/// The same command to every workspace's engine.
-/// Apple brought this device a notification while its app was in front, so
-/// no banner said it: about the workspace with the id `ws`, or, when what
-/// came would not open, about one the app cannot tell. Those engines ask
+/// Apple brought this device a notification about the workspace with the id
+/// `ws` — or, when what came would not open, about one the app cannot tell —
+/// and no banner said it, or its banner was just chosen. Those engines ask
 /// their domain now what is new, and say it as they say anything new
-/// (`cloud-notified`).
+/// (`cloud-notified`). Only an iPhone or an iPad says it.
 pub fn cloud_pushed(core: &Arc<Core>, ws: Option<String>) -> Result<(), String> {
     with_inner(core, |inner| {
         tell_engines(inner, || EngineCmd::Pushed(ws.clone()));
@@ -1720,6 +1719,7 @@ pub fn cloud_pushed(core: &Arc<Core>, ws: Option<String>) -> Result<(), String> 
     })
 }
 
+/// The same command to every workspace's engine.
 fn tell_engines(inner: &ManagerInner, cmd: impl Fn() -> EngineCmd) {
     for handle in inner.engines.values() {
         let _ = handle.tx.send(cmd());
