@@ -1827,53 +1827,54 @@ body,
   margin: 1.4em 0;
 }
 
-/* Tables: as wide as their content (not stretched to the column), a step
-   smaller than the text, warm hairlines and a tinted header row in the body
-   weight. A cell wraps past 42ch unless a drag gave its column a width. The
+/* Tables (tables.ts; what every editor's table shares is styles/table.css):
+   as wide as their content (not stretched to the column), a step smaller
+   than the text, warm hairlines and a tinted header row in the body weight.
+   A cell wraps past 42ch unless a drag gave its column a width. The
    scroller adds room above and below, and may run 64px into the right
    margin before it scrolls, as the viewer lets a wide table bleed. */
-.editor-wrap .milkdown .milkdown-table-block {
+.editor-wrap .milkdown .dk-table {
   margin: 0.6em 0;
 }
 
-.editor-wrap .milkdown .milkdown-table-block .table-wrapper {
+.editor-wrap .milkdown .dk-table-scroller {
   margin: 2px -64px -8px 0;
   padding: 16px 0 18px;
 }
 
 @media (max-width: 720px) {
-  .editor-wrap .milkdown .milkdown-table-block .table-wrapper {
+  .editor-wrap .milkdown .dk-table-scroller {
     margin-right: -28px;
   }
 }
 
-.editor-wrap .milkdown .milkdown-table-block table {
+.editor-wrap .milkdown .dk-table table {
   width: max-content;
   max-width: none;
   font-size: 0.94em;
   line-height: 1.45;
 }
 
-.editor-wrap .milkdown .milkdown-table-block th,
-.editor-wrap .milkdown .milkdown-table-block td {
-  border-color: var(--table-rule);
+.editor-wrap .milkdown .dk-table th,
+.editor-wrap .milkdown .dk-table td {
+  border: 1px solid var(--table-rule);
   padding: 6px 10px;
   vertical-align: top;
 }
 
-.editor-wrap .milkdown .milkdown-table-block td:not([data-colwidth]):not(.column-resize-dragging),
-.editor-wrap .milkdown .milkdown-table-block th:not([data-colwidth]):not(.column-resize-dragging) {
+.editor-wrap .milkdown .dk-table td:not([data-colwidth]):not(.column-resize-dragging),
+.editor-wrap .milkdown .dk-table th:not([data-colwidth]):not(.column-resize-dragging) {
   max-width: 42ch;
 }
 
-.editor-wrap .milkdown .milkdown-table-block th {
+.editor-wrap .milkdown .dk-table th {
   background: var(--table-head);
   font-weight: inherit;
   text-align: left;
 }
 
-.editor-wrap .milkdown .milkdown-table-block th p,
-.editor-wrap .milkdown .milkdown-table-block td p {
+.editor-wrap .milkdown .dk-table th p,
+.editor-wrap .milkdown .dk-table td p {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -1896,45 +1897,39 @@ body,
    selection's own. The layer runs a pixel past the cell, over the rules
    between cells, so the outline sits on them (the stock css clips a table
    to its box, which would cut that pixel off at the table's own edge). */
-.editor-wrap .milkdown .milkdown-table-block table {
+.editor-wrap .milkdown .dk-table table {
   overflow: visible;
 }
 
-.editor-wrap .milkdown .milkdown-table-block .selectedCell::after {
+.editor-wrap .milkdown .dk-table .selectedCell::after {
   inset: -1px;
   border: 0 solid var(--accent);
   background: var(--accent-wash);
   opacity: 1;
 }
 
-.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-first::after {
+.editor-wrap .milkdown .dk-table .selectedCell.selected-first::after {
   background: transparent;
 }
 
-/* The browser's own highlight sits on the last cell selected; the wash says
-   all there is to say. */
-.editor-wrap .milkdown .milkdown-table-block .selectedCell ::selection {
-  background: transparent;
-}
-
-.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-top::after {
+.editor-wrap .milkdown .dk-table .selectedCell.selected-top::after {
   border-top-width: 2px;
 }
 
-.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-right::after {
+.editor-wrap .milkdown .dk-table .selectedCell.selected-right::after {
   border-right-width: 2px;
 }
 
-.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-bottom::after {
+.editor-wrap .milkdown .dk-table .selectedCell.selected-bottom::after {
   border-bottom-width: 2px;
 }
 
-.editor-wrap .milkdown .milkdown-table-block .selectedCell.selected-left::after {
+.editor-wrap .milkdown .dk-table .selectedCell.selected-left::after {
   border-left-width: 2px;
 }
 
 /* Table column drag-resize (tableResize.ts). prosemirror-tables' stock css
-   (imported by the Crepe theme) provides the handle box and col-resize
+   (styles/table.css brings it in) provides the handle box and col-resize
    cursor; this restyles its hardcoded #adf to the app accent. */
 .editor-wrap .milkdown .ProseMirror .column-resize-handle {
   background: var(--accent);
@@ -1951,23 +1946,23 @@ body,
    never scrolls sideways — see .editor-wrap). Nothing of a table lies
    outside its scroller to be cut off: the grips and the bars are a layer
    over the editor (below). */
-.editor-wrap .milkdown .milkdown-table-block .table-wrapper {
+.editor-wrap .milkdown .dk-table-scroller {
   overflow-x: auto;
 }
 
 /* A table selected whole, as a block (from its handle in the margin): a
    line around the table. Crepe's wash for a selected block, and the
    browser's own highlight, show through the cells in stripes. */
-.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode {
+.editor-wrap .milkdown .ProseMirror .dk-table.ProseMirror-selectednode {
   background: none;
 }
 
-.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode::selection,
-.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode ::selection {
+.editor-wrap .milkdown .ProseMirror .dk-table.ProseMirror-selectednode::selection,
+.editor-wrap .milkdown .ProseMirror .dk-table.ProseMirror-selectednode ::selection {
   background: transparent;
 }
 
-.editor-wrap .milkdown .ProseMirror .milkdown-table-block.ProseMirror-selectednode table {
+.editor-wrap .milkdown .ProseMirror .dk-table.ProseMirror-selectednode table {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }

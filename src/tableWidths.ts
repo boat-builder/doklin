@@ -29,7 +29,7 @@
 // Widths are absolute px, as prosemirror-tables produces them. Fractions
 // would travel better between window sizes, but the plugin is px-native and
 // converting in both directions accumulates drift on every drag; a table
-// that ends up wider than its pane scrolls inside `.table-wrapper` rather
+// that ends up wider than its pane scrolls inside its own scroller rather
 // than breaking the layout.
 
 import type { Node } from "@milkdown/kit/prose/model";

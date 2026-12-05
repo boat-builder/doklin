@@ -1,0 +1,18 @@
+/* A table in the editor (src/tables.ts), on the Mac, in a browser and on
+   the iPhone alike: what its frame needs wherever it is drawn. How a table
+   looks on the Mac and in a browser is in App.css; on the iPhone, in
+   ios-editor/editor.css. */
+
+/* prosemirror-tables' own: a cell is the box its selection wash and its
+   resize handle are placed in. */
+@import "@milkdown/kit/prose/tables/style/tables.css";
+
+.milkdown .dk-table {
+  display: block;
+}
+
+/* The browser's own highlight sits on the last cell selected; the wash over
+   the cells says all there is to say. */
+.milkdown .ProseMirror .dk-table .selectedCell ::selection {
+  background: transparent;
+}

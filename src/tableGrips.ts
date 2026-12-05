@@ -28,6 +28,7 @@ import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
+import { TABLE_SCROLLER } from "./tableCells";
 import { appendColumn, appendRow, cellPosition, moveLine, selectedLines, typingCell } from "./tableCommands";
 
 export const TABLE_MENU_EVENT = "dk-table-menu";
@@ -363,8 +364,8 @@ class TableTools {
    *  shows, and where the layer's own corner is. */
   private frameOf(pos: number) {
     const block = this.view.nodeDOM(pos);
-    const body = block instanceof HTMLElement ? block.querySelector<HTMLTableSectionElement>("table.children > tbody") : null;
-    const scroller = body?.closest(".table-wrapper");
+    const body = block instanceof HTMLElement ? block.querySelector<HTMLTableSectionElement>("table > tbody") : null;
+    const scroller = body?.closest(`.${TABLE_SCROLLER}`);
     if (!body || !scroller || body.rows.length === 0) return null;
     return {
       body,

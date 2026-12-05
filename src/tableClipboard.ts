@@ -12,6 +12,10 @@
 //   - anything else: text for the one cell, its blocks made lines. A
 //     clipboard with no text at all (a picture's file) is not pasted.
 //
+// A table pasted into the note itself (the selection outside any table) is
+// the stock pastes' to place. On its way in each of its columns is aligned
+// one way, its header's: `pastedTables`.
+//
 // OUT. Selected cells are copied as a table other apps read (text/html) and
 // as a markdown table (text/plain, what a note of this app pastes from, so
 // its links keep their files). criticPlugin.ts's copy asks `copiedCells`.
@@ -19,15 +23,16 @@
 import type { Ctx } from "@milkdown/kit/ctx";
 import { editorViewOptionsCtx, parserCtx, serializerCtx } from "@milkdown/kit/core";
 import { closeHistory } from "@milkdown/kit/prose/history";
-import { DOMSerializer, Fragment, type Node, type Schema, type Slice } from "@milkdown/kit/prose/model";
+import { DOMSerializer, Fragment, Slice, type Node, type Schema } from "@milkdown/kit/prose/model";
 import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import { $pasteRule } from "@milkdown/kit/utils";
 import { CRITIC_MARK } from "./criticMark";
 import { stripComments } from "./criticMarkup";
 import { clipboardOf, linkContextCtx, pastedNote } from "./linkMark";
 import { growTable } from "./tableCells";
-import { cellPosition, typingCell } from "./tableCommands";
+import { cellPosition, typingCell, type Alignment } from "./tableCommands";
 
 /* ---------- Tab-separated text ---------- */
 
@@ -225,6 +230,69 @@ export function configureTablePaste(ctx: Ctx) {
       pasteInTable(ctx, view, event, slice) || prev.handlePaste?.(view, event, slice) === true,
   }));
 }
+
+/* ---------- A table pasted into the note ---------- */
+
+// A column of a markdown table is aligned one way, said once, under its
+// header. Another app's table says it cell by cell, and in any way CSS has.
+// Nothing looks at a table's cells again once it is in the note (what makes
+// and changes cells here keeps a column whole: tableCommands.ts), so a
+// pasted table is made a note's table as it comes in.
+
+/** An alignment as one of the three a column can have; a column the
+ *  markdown says nothing about stays that. */
+const aligned = (value: unknown): Alignment | null =>
+  value == null ? null : value === "center" || value === "right" ? value : value === "end" ? "right" : "left";
+
+/** A table with every cell aligned as its column's header is. */
+function alignedTable(table: Node): Node {
+  const columns: (Alignment | null)[] = [];
+  table.firstChild?.forEach((cell) => columns.push(aligned(cell.attrs.alignment)));
+  let changed = false;
+  const rows: Node[] = [];
+  table.forEach((row) => {
+    let rowChanged = false;
+    const cells: Node[] = [];
+    row.forEach((cell, _offset, col) => {
+      const alignment = col < columns.length ? columns[col] : "left";
+      if (cell.attrs.alignment === alignment) return void cells.push(cell);
+      rowChanged = true;
+      cells.push(cell.type.create({ ...cell.attrs, alignment }, cell.content, cell.marks));
+    });
+    rows.push(rowChanged ? row.type.create(row.attrs, cells, row.marks) : row);
+    changed ||= rowChanged;
+  });
+  return changed ? table.type.create(table.attrs, rows, table.marks) : table;
+}
+
+/** Every table in `content`, also one inside a quote or a list, put through
+ *  `change`; `content` itself when none changed. */
+function withTables(content: Fragment, change: (table: Node) => Node): Fragment {
+  let changed = false;
+  const nodes: Node[] = [];
+  content.forEach((node) => {
+    let next = node;
+    if (node.type.spec.tableRole === "table") next = change(node);
+    else if (node.isBlock && !node.isTextblock && node.childCount > 0) {
+      const inner = withTables(node.content, change);
+      if (inner !== node.content) next = node.copy(inner);
+    }
+    changed ||= next !== node;
+    nodes.push(next);
+  });
+  return changed ? Fragment.fromArray(nodes) : content;
+}
+
+/** Tables pasted or dropped into the note: each column aligned one way.
+ *  After the preset's own rule, which gives a table that came without one
+ *  its header row. */
+export const pastedTables = $pasteRule(() => ({
+  priority: 40,
+  run: (slice) => {
+    const content = withTables(slice.content, alignedTable);
+    return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
+  },
+}));
 
 /* ---------- Copy ---------- */
 
