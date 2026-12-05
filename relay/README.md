@@ -1,0 +1,89 @@
+# Doklin's push relay
+
+One Cloudflare Worker at `push.doklin.cc`, on the developer's own Cloudflare
+account. Apple takes a notification for an app only from whoever holds that
+app's push key, so a workspace's own worker cannot reach a phone whose app is
+closed: it seals each notification for the device it is going to
+(`cloud-worker/src/push.ts`) and hands it here, and the relay passes it to
+Apple as it came.
+
+## Routes
+
+```
+POST /v1/push   {pushes: [{to, env, kind, id, sealed, key}]} → {results: [...]}
+GET  /          a line of text: what this is, and which of Apple's services it has a key for
+```
+
+One request carries 40 notifications at most. Each is:
+
+| Field | What it is |
+|---|---|
+| `to` | The device's address: the token Apple gave the app there, lower-case hex. |
+| `env` | `production` (a build from TestFlight or the App Store) or `sandbox` (one run from Xcode). An address is good on its own service only. |
+| `kind` | `mention` or `shared`: which fixed line goes beside it. |
+| `id` | The notification's own id. One told again takes the place of itself on the phone. |
+| `sealed` | The notification, sealed for that device, in base64. |
+| `key` | Which of the device's keys it was sealed with: 16 hex digits. |
+
+`results` has one answer for each, in order:
+
+| Answer | Meaning | What the sender does |
+|---|---|---|
+| `sent` | Apple took it. | Nothing. |
+| `gone` | The address is no longer the app's on that device. | Forgets the address. |
+| `later` | Not sent now: Apple or the relay was busy, the relay has no key for that service, or that device has been sent too much this minute. | Tries once more, then lets it go. |
+| `refused` | Apple refuses the notification itself. | Lets it go. |
+
+A request that is not this is refused whole, with a sentence: `400`, or `413`
+past the size of 40 notifications.
+
+## Rules
+
+- **The relay keeps nothing.** No list of devices, of workspaces or of what
+  was sent, and nothing about a request is logged. All it stores is the token
+  made from its key (`src/signer.ts`).
+- **The relay reads nothing.** What it sees of a notification is the device's
+  address, its kind, and bytes it has no key to. The only words it sends Apple
+  are the two lines in `src/apns.ts`, which name nobody, and which a phone
+  shows only when it could not unseal what came with them.
+- **Anybody may ask.** A workspace is its admin's own worker on a domain the
+  relay has never heard of, so there is nobody to tell apart. An address is
+  known only to the workspaces its device signed up with, and all one of them
+  can have shown there is one of the two lines. `DEVICE_RATE`
+  (`wrangler.jsonc`) is how often: 30 a minute for one device, whoever asks.
+- **One token.** Apple counts it against the relay when a new token turns up
+  more often than every twenty minutes, and a Worker runs in many places at
+  once. One Durable Object makes the token and every request asks it.
+- **What a workspace's worker sends, the relay has to take, whichever is
+  older.** A workspace updates its worker when its admin chooses to. A field
+  is added, never renamed or removed, and a change that cannot be made that
+  way is a new route beside `/v1/push`.
+- The app and the team in `src/apns.ts` are the Xcode project's. A test holds
+  them to it.
+- **A custom domain, never a route** (`wrangler.jsonc`): a workspace whose own
+  worker is on doklin.cc's zone can fetch another Worker's custom domain
+  there, and cannot reach one behind a route.
+
+## Secrets
+
+The relay's key is put on the deployed Worker by hand, once, and is never in
+the repository. A deploy leaves it as it is. From `relay/`:
+
+```sh
+npx wrangler@4 secret put APNS_KEY      # paste the whole text of the .p8 file
+npx wrangler@4 secret put APNS_KEY_ID   # the key's 10-character id
+```
+
+A key of Apple's is for one of its two services. `APNS_KEY` is the production
+one: what TestFlight and App Store builds use. `APNS_SANDBOX_KEY` and
+`APNS_SANDBOX_KEY_ID` are the same for builds run from Xcode, and a relay
+without them sends nothing to such a build.
+
+## Commands
+
+```sh
+pnpm typecheck:relay && pnpm test:relay
+```
+
+`.github/workflows/relay.yml` runs both and deploys on a push to `main` that
+touches `relay/`.

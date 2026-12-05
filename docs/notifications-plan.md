@@ -8,7 +8,7 @@ Built on the Notifications list: its `notifications` table and routes, the poll'
 
 - **Request access:** a third kind in the list, "Dave asks to open “Marketing”", with **Share** and **Dismiss**.
 - **An email digest** of what is still unread after a while, through whichever email provider the workspace's admin connects. Only to addresses that are proven: an invitation that arrived by email, or a confirm link.
-- **Push to a closed app**, later.
+- **Push to a closed app**: an iPhone's is half built (*Later: push to a closed app*); a browser's is later.
 
 ## Decided
 
@@ -118,15 +118,22 @@ The user's, for the near future, after the two releases. These are outlines; eac
 - Turned on from the list (*Notify me when this tab is closed*): the permission needs that click.
 - Reaches Chrome, Edge and Firefox, and Safari on a Mac in a normal tab. A phone isn't offered the browser version.
 
-**iPhone push, through a relay** (a release of its own):
+**iPhone push, through a relay.** Built: the relay ([`relay/README.md`](../relay/README.md)), the worker's sign-up, sealing and send ([`cloud-worker/README.md`](../cloud-worker/README.md) *Push*), and the engine's sign-up (`cloud_set_push`, [`cloud.md`](cloud.md) *Notifications*). Until the app says `cloud_set_push`, nothing is sent anywhere. Left, decided by the user on 2026-12-05 (iPhone and iPad only; a closed Mac is told nothing; no command for agents):
 
-- APNs takes pushes only from the key of the Apple account that publishes Doklin, so no team's worker can hold it. Every self-hosted app with official phone apps runs a relay for this: Mattermost, Rocket.Chat, Bitwarden, ntfy.
-- **The relay is a worker on doklin.cc's own Cloudflare account** holding the key as a secret. It sees only a device token and a ping, as ntfy's does: no workspace, person or sentence. A team's worker sends it `{token}`; it posts a generic alert with `mutable-content` to APNs.
-- **The phone writes the words:** a Notification Service Extension wakes for the alert, reads the newest rows from the phone's own domain with its Keychain sign-in (shared with the extension through an app group), and replaces the text. With no answer in time, the alert stays generic ("New in Doklin").
-- The phone registers its APNs token with its domain (a column on its `tokens` row), so signing the device out ends its pushes.
-- What it reverses: `live-sync-plan.md`'s "waking a suspended phone is out of scope", and "doklin.cc stores nothing" becomes "doklin.cc's relay stores nothing".
-- Traps known now: APNs needs HTTP/2, which a deployed Worker's `fetch` reaches through Cloudflare but `wrangler dev` cannot. The relay must rate-limit per device token, since anyone holding one could ping it.
-- A Mac app that is closed: not in either.
+The app (a release of its own; a TestFlight build, since nothing ships the iOS app):
+
+- **Asked by a tap, never cold:** a card at the top of Notifications, *Notify me when Doklin is closed*; iOS is asked only after that tap.
+- **Sign-up:** the app registers with Apple at every launch and says `cloud_set_push {address, env, secret}`: the token in lower-case hex, `production` or `sandbox` as the build's `aps-environment` says, and a 32-byte secret it made once and keeps in the Keychain, in an access group the extension shares, readable after the first unlock. `address: null` when its person has said no to notifications.
+- **A Notification Service Extension** opens what arrives and needs no network: the key is HKDF-SHA256 of the secret, no salt, info `doklin-push-1:<key>`, with the notification's own `key`; `sealed` is CryptoKit's `AES.GCM.SealedBox(combined:)`. Held to `verify-harness/push-fixture.json`, as the worker and the engine are (**change all three**; `ios.yml`'s paths gain the fixture). The banner: the workspace's name as its title, the sentence, a thread per workspace. What cannot be opened keeps the relay's fixed line. It imports nothing of the engine: iOS gives an extension 24 MB.
+- **The badge** is the unread count of every workspace on the device added up: each push carries its workspace's count, kept per workspace in the app group, and the app corrects it from its polls.
+- **A tap** opens the workspace at what the notification is about, as its row in the list does, and marks it read.
+- **Once per device:** what a push announced is not announced again by the app's next poll (`show_new`), nor the other way round. A push that arrives while the app is in front shows no banner: the engine polls at once and the toast says it.
+- **The superadmin's switch** (`PUT /api/settings/push` is built, and `/api/meta` says `push`): in Settings on the Mac and the iPhone, with a `push` field in `CloudStatus` (`status.rs` ⇄ `src/cloud.ts` ⇄ `Payloads.swift` ⇄ the browser's `status()`), so every app can say why a phone is not told.
+- A real push cannot be tried before that build is on a phone: everything up to Apple's door is tested without one.
+
+Then, a step of its own: **read on one device clears the others.** The badge drops at once; a banner already shown clears only when iOS lets the app wake, which it does not promise.
+
+- A Mac app that is closed: not in either. Push to a Developer ID app is unproven (Apple developer forum threads 860050, 837941, 806789 have no answer): test a signed build with a real push before building anything for it; the fallback is an app that keeps running after its last window closes.
 
 ## Not in this plan
 

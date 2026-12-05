@@ -46,9 +46,9 @@ import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { MAX_PRESENCE_TTL_MS, PRESENCE_TTL_MS } from "./layout";
 import { limitsFrom, limitsReads } from "./limits";
-import { unreadFrom, unreadStatement } from "./notifications";
 import { withDb } from "./schema";
 import { OPEN_CTE, spacesStatement, toSpace, type SpaceRow } from "./spaces";
+import { unreadFrom, unreadStatement } from "./unread";
 import type { LeaseEntry, Limits, PresenceMap, Space, Unread } from "./wire";
 
 /** What the poll answers beside the etag. When the database cannot say, the
@@ -139,7 +139,7 @@ const reads = (db: D1Database, auth: Auth, now: number): D1PreparedStatement[] =
   db.prepare(PRESENCE_SQL).bind(auth.memberId, now),
   db.prepare(LEASES_SQL).bind(auth.memberId, now),
   spacesStatement(db, auth),
-  unreadStatement(db, auth),
+  unreadStatement(db, auth.memberId),
   ...limitsReads(db, now),
 ];
 const answer = (results: D1Result[]): Here => {
