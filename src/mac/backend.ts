@@ -540,6 +540,10 @@ const windows: Windows = {
     on<string>("menu-add-tag", (label) => {
       if (label === getCurrentWindow().label) cb();
     }),
+  onCopyAsMarkdown: (cb) =>
+    on<string>("menu-copy-markdown", (label) => {
+      if (label === getCurrentWindow().label) cb();
+    }),
   startDragging: () => void getCurrentWindow().startDragging(),
   toggleMaximize: () => void getCurrentWindow().toggleMaximize(),
 };
