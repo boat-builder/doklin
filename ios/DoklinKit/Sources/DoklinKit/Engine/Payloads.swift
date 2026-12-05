@@ -11,6 +11,15 @@ import Foundation
 
 /* ---------- The cloud: the status that is the whole model ---------- */
 
+/// A whole status list — `cloud-status`'s workspaces, `versions-status`'s
+/// stores — as the engine numbered it when it took it. The event and the
+/// command's answer arrive in no promised order, so a list older than the
+/// newest heard is dropped (`Workspaces.heard`).
+struct StatusList<Row: Decodable>: Decodable {
+    let seq: UInt64
+    let all: [Row]
+}
+
 public enum CloudPhase: String, Decodable, Sendable {
     case idle
     case syncing

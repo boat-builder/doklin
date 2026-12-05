@@ -333,11 +333,12 @@ await poll(async () => (await unread()) === bannerCounted - 1);
 const bannerRead = (await lastCall("cloud_notifications_read")).args.ids[0] === bannered.id;
 await page.evaluate(() => window.__show({ path: "/docs", kind: "notifications" }));
 await poll(async () => (await tid("notifications").count()) === 1);
-const listShown = (await rows()).length > 0;
+// The list reads its page as it opens: wait for the rows.
+const listShown = await holds(async () => (await rows()).length > 0);
 step(
   "a banner chosen opens what it said and reads it; the one for many shows the list",
   bannerRead && listShown,
-  `read ${JSON.stringify((await lastCall("cloud_notifications_read")).args.ids)}`,
+  `read ${JSON.stringify((await lastCall("cloud_notifications_read")).args.ids)} for ${bannered.id}; ${(await rows()).length} rows listed`,
 );
 await backToFiles();
 

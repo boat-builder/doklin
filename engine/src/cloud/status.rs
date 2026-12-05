@@ -5,6 +5,7 @@
 //! Payloads.swift — change all three.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -14,7 +15,7 @@ use super::pace::{Cause, Mode, Plan};
 use super::remote::{AgentRecord, DeviceRecord, InviteRecord, MemberRecord, NotificationKind, WorkspaceRecord};
 use super::tags::TagDef;
 
-/// `CloudStatus[]` — the whole model, on every change.
+/// `StatusList<CloudStatus>` — the whole model, on every change.
 pub const EV_STATUS: &str = "cloud-status";
 /// `{root, paths}` — sync wrote these files; refresh the tree, reload tabs.
 pub const EV_APPLIED: &str = "cloud-applied";
@@ -595,12 +596,31 @@ pub trait Events: Send + Sync + 'static {
 /// engines (who write their own row) and the `cloud_status` command.
 pub type StatusTable = Arc<Mutex<BTreeMap<String, CloudStatus>>>;
 
-pub fn snapshot(table: &StatusTable) -> Vec<CloudStatus> {
-    table.lock().map(|t| t.values().cloned().collect()).unwrap_or_default()
+/// A whole status list — the workspaces', or the version stores' — numbered
+/// as it was taken. An app hears these from the event and from the command
+/// in no promised order, so it keeps the list with the highest number and
+/// drops an older one heard after it (src/mac/backend.ts `statusLists`,
+/// Payloads.swift `StatusList`).
+#[derive(Clone, Debug, Serialize)]
+pub struct StatusList<T> {
+    pub seq: u64,
+    pub all: Vec<T>,
+}
+
+/// The last number a status list was given, of either kind.
+static LISTED: AtomicU64 = AtomicU64::new(0);
+
+/// Every row of `table`, numbered while it is held, so a list taken later
+/// has a higher number. A poisoned table lists nothing, as number 0, which
+/// no app takes over a list it has.
+pub fn list_of<T: Clone>(table: &Mutex<BTreeMap<String, T>>) -> StatusList<T> {
+    match table.lock() {
+        Ok(rows) => StatusList { seq: LISTED.fetch_add(1, Ordering::Relaxed) + 1, all: rows.values().cloned().collect() },
+        Err(_) => StatusList { seq: 0, all: Vec::new() },
+    }
 }
 
 /// Emit the whole model.
 pub fn emit_statuses(events: &dyn Events, table: &StatusTable) {
-    let all = snapshot(table);
-    events.emit_json(EV_STATUS, serde_json::to_value(all).unwrap_or(serde_json::Value::Array(vec![])));
+    events.emit_json(EV_STATUS, serde_json::to_value(list_of(table)).unwrap_or_default());
 }
