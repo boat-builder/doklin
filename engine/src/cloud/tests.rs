@@ -9629,6 +9629,49 @@ async fn the_documents_a_link_can_lead_to_are_every_sections_with_their_ids() {
     assert_eq!(alice.engine.follow(None, &launch).as_deref(), Some("Library/GTM/launch-plan.md"), "the id the engine follows");
 }
 
+/// `cloud_linkers`: the notes on this device that link to a document, from
+/// every section — by the record a note's sidecar files, and with none by
+/// the path, within a section or into Library — whether or not they have
+/// synced yet.
+#[tokio::test]
+async fn the_notes_that_link_to_a_document_are_read_off_every_section() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    alice.sync().await;
+    shared_folder(&mut alice, "Finance").await;
+    alice.write("GTM/launch-plan.md", "# Launch\n");
+    alice.write("GTM/launch-plan.html", "<h1>Launch</h1>");
+    alice.write("My files/mine.md", "mine\n");
+    alice.sync().await;
+    let docs = alice.engine.documents();
+    let launch = docs.iter().find(|d| d.path == "Library/GTM/launch-plan.md").and_then(|d| d.file_id.clone()).unwrap();
+
+    // By its path, beside it in Library; by its record, under a path it no
+    // longer has; and from something shared, by the path of its html.
+    alice.write("Roadmap/q1.md", "See [the plan](../GTM/launch-plan.md#friday).\n");
+    alice.write("My files/old.md", "[launch](../Library/Old/launch.md)\n");
+    alice.write(
+        "My files/old.meta.jsonl",
+        &format!("{{\"doklin\":\"meta\",\"v\":1}}\n{{\"t\":\"link\",\"id\":\"../Library/Old/launch.md\",\"file\":\"{launch}\"}}\n"),
+    );
+    alice.write("My files/Finance/budget.md", "[the page](../../Library/GTM/launch-plan.html) and [mine](../mine.md)\n");
+
+    let cache = crate::links::Cache::default();
+    let root = alice.root.path().to_string_lossy().to_string();
+    let asked = alice.engine.linkers_ask("Library/GTM/launch-plan.md").expect("a document of Library");
+    assert!(asked.files.len() == 2 && asked.files.contains(&launch), "its markdown's id and its html's: {:?}", asked.files);
+    assert_eq!(
+        crate::links::linkers(&cache, &root, &asked),
+        ["Library/Roadmap/q1.md", "My files/Finance/budget.md", "My files/old.md"]
+    );
+
+    // A path out of something shared into a My files is not followed: whose
+    // My files that is depends on who reads the note.
+    let mine = alice.engine.linkers_ask("My files/mine.md").expect("a document of My files");
+    assert_eq!(crate::links::linkers(&cache, &root, &mine), Vec::<String>::new());
+    assert!(alice.engine.linkers_ask("stray.md").is_none(), "the workspace's top is in no section");
+}
+
 /* ---------- One copy of a workspace a device ---------- */
 
 /// The app, as far as a command run on a whole `Core` needs one: nothing is
@@ -9782,6 +9825,39 @@ async fn a_device_never_trades_a_code_or_a_key_for_a_domain_it_already_holds() {
     assert!(super::cloud_held(&core, endpoint.clone()).unwrap().is_none());
     let traded = super::cloud_redeem(&core, endpoint, "dkln-K7QM2-9XVR4-8TBHN-3WGYD".into()).await.unwrap_err();
     assert!(traded.starts_with("that code doesn't work"), "{}", traded);
+}
+
+/// `cloud_linkers` asks the domain nothing, and answers for a folder that
+/// doesn't sync too: there every link goes by its path.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_links_to_a_document_is_answered_offline_and_in_a_folder_that_doesnt_sync() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    let core = mac_holding(data.path(), &root_str, &silent_endpoint());
+    let put = |dir: &Path, rel: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(rel), text).unwrap();
+    };
+    let at = |dir: &Path, rel: &str| dir.join(rel).to_string_lossy().to_string();
+
+    put(root.path(), "Library/plan.md", "# Plan\n");
+    put(root.path(), "Library/notes/a.md", "[plan](../plan.md)\n");
+    put(root.path(), "stray.md", "in no section\n");
+    put(root.path(), "Library/b.md", "[stray](../stray.md)\n");
+    let found = super::cloud_linkers(&core, root_str.clone(), at(root.path(), "Library/plan.md")).await.unwrap();
+    assert_eq!(found, ["Library/notes/a.md"]);
+    let stray = super::cloud_linkers(&core, root_str.clone(), at(root.path(), "stray.md")).await.unwrap();
+    assert_eq!(stray, Vec::<String>::new(), "a document in no section");
+
+    let plain = tempfile::tempdir().unwrap();
+    let plain_str = plain.path().to_string_lossy().to_string();
+    put(plain.path(), "plan.md", "# Plan\n");
+    put(plain.path(), "notes/a.md", "[plan](../plan.md)\n");
+    put(plain.path(), "notes/b.md", "[plan](plan.md)\n");
+    let found = super::cloud_linkers(&core, plain_str.clone(), at(plain.path(), "plan.md")).await.unwrap();
+    assert_eq!(found, ["notes/a.md"]);
+    assert!(super::cloud_linkers(&core, plain_str, at(root.path(), "stray.md")).await.is_err(), "not in that folder");
 }
 
 #[tokio::test(flavor = "multi_thread")]

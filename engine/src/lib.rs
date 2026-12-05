@@ -13,6 +13,7 @@
 //! https.rs      every HTTPS client the apps build: the OS checks certificates
 //! versions/     the version store, its manager and its commands
 //! sidecar.rs    a document's `.meta.jsonl`, merged by its records
+//! links.rs      links between notes, read off a device's files: who links to what
 //! boards.rs     a folder's `boards.json`, merged by its records
 //! command.rs    every command by name, JSON in and JSON out
 //! ```
@@ -22,6 +23,7 @@ pub mod cloud;
 pub mod command;
 mod host;
 pub mod https;
+pub mod links;
 pub mod paths;
 pub mod sidecar;
 pub mod versions;
