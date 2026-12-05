@@ -17,9 +17,7 @@
 //
 // - The table's node view (TableNodeView) holds the table and nothing
 //   else, so a press in a cell is ProseMirror's: one click is a caret, and
-//   prosemirror-tables' own handler does drag and Shift+click. (Crepe's
-//   table block answered a press by selecting the cell's whole paragraph
-//   and hiding the press, and kept its handles inside the table.) The grips,
+//   prosemirror-tables' own handler does drag and Shift+click. The grips,
 //   the bars and the menus lie over the editor: tableGrips.ts.
 // - Keys while typing (Return, Tab, Cmd+A, Shift+Return, Esc) and the keys
 //   for rows (insert, move, delete: tableCommands.ts does the work) are
@@ -82,6 +80,12 @@ import {
 
 /* ---------- The node view ---------- */
 
+/** What the frame is called on the page (styles/table.css): the block a
+ *  table is, and the part of it that scrolls sideways. The table is the one
+ *  `table` in it, since a cell holds no table. */
+export const TABLE_BLOCK = "dk-table";
+export const TABLE_SCROLLER = "dk-table-scroller";
+
 export class TableNodeView implements NodeView {
   dom: HTMLElement;
   contentDOM: HTMLElement;
@@ -90,11 +94,10 @@ export class TableNodeView implements NodeView {
 
   constructor(public node: Node) {
     this.dom = document.createElement("div");
-    this.dom.className = "milkdown-table-block";
+    this.dom.className = TABLE_BLOCK;
     const scroller = this.dom.appendChild(document.createElement("div"));
-    scroller.className = "table-wrapper";
+    scroller.className = TABLE_SCROLLER;
     this.table = scroller.appendChild(document.createElement("table"));
-    this.table.className = "children";
     this.contentDOM = this.table.appendChild(document.createElement("tbody"));
   }
 
@@ -111,8 +114,7 @@ export class TableNodeView implements NodeView {
   }
 }
 
-/** The table's node view where columns are not resized (the iPhone).
- *  Used after Crepe's features, so it is the one that counts. */
+/** The table's node view where columns are not resized (the iPhone). */
 export const tableView = $view(tableSchema.node, () => (node: Node) => new TableNodeView(node));
 
 /* ---------- Where a selection is ---------- */
@@ -451,15 +453,24 @@ const cellsPlugin = () =>
   new Plugin({
     key: new PluginKey("doklin-table-cells"),
     props: { handleKeyDown: cellKeys, decorations: outline },
-    appendTransaction(trs, oldState, state) {
+    appendTransaction(_trs, _oldState, state) {
       const fixed = contained(state);
-      const tr = fixed ? state.tr.setSelection(fixed) : null;
-      // One undo step for each cell's edits, and one for each command
-      // (tableCommands.ts): the history's group ends when the caret is in
-      // another cell, whatever took it there, and after a command.
+      return fixed ? state.tr.setSelection(fixed) : null;
+    },
+  });
+
+// One undo step for each cell's edits, and one for each command
+// (tableCommands.ts): the history's group ends when the caret is in another
+// cell, whatever took it there, and after a command. It ends after what the
+// other plugins add to that change (the paragraph a table made at the note's
+// end gets under it), which is why this plugin is the last of them all:
+// anything added after the end is a step of its own to undo.
+const stepsPlugin = () =>
+  new Plugin({
+    key: new PluginKey("doklin-table-steps"),
+    appendTransaction(trs, oldState, state) {
       const was = trs.reduce((pos, t) => (pos < 0 ? pos : t.mapping.map(pos)), anchorCell(oldState.selection));
-      if (anchorCell((tr ?? state).selection) === was && !trs.some(isTableCommand)) return tr;
-      return closeHistory(tr ?? state.tr);
+      return anchorCell(state.selection) === was && !trs.some(isTableCommand) ? null : closeHistory(state.tr);
     },
   });
 
@@ -490,18 +501,19 @@ export function keepSlashMenuOutOfTables(ctx: Ctx) {
 
 /* ---------- Set-up ---------- */
 
-/** What an editor uses for all of the above, beside the node view
- *  (`tableView`, or tableResize.ts's where columns are resized). */
+// tables.ts puts these in an editor, beside the rest of what a table is.
+
+/** The plugins of all of the above, beside the node view (`tableView`, or
+ *  tableResize.ts's where columns are resized). */
 export const tableCells = [cellBreaksRemark, typingKeys, rowKeys].flat();
 
-/** .config() entry. A paste into a table is tableClipboard.ts's, set up by
- *  the editor beside its other clipboard rules. */
+/** .config() entry. */
 export function enableTableCells(ctx: Ctx) {
   configureCellBreaks(ctx);
   // Return moves down a table (above); Cmd+Return is what leaves it.
   ctx.update(tableKeymap.key, (prev) => ({ ...prev, ExitTable: { ...prev.ExitTable, shortcuts: "Mod-Enter" } }));
   ctx.update(editorStateOptionsCtx, (prev) => (options) => {
     const opts = prev(options);
-    return { ...opts, plugins: [cellsPlugin(), ...(opts.plugins ?? [])] };
+    return { ...opts, plugins: [cellsPlugin(), ...(opts.plugins ?? []), stepsPlugin()] };
   });
 }

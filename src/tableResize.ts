@@ -19,21 +19,20 @@
 // Both are optional; a host that passes neither gets the session-only
 // behavior this file started with.
 //
-// Two pieces make prosemirror-tables' columnResizing plugin work under Crepe:
+// Two pieces make prosemirror-tables' columnResizing plugin work here:
 //
-// 1. Plugin order. Crepe registers tableEditing(), whose mousedown handler
-//    binds cell-drag-selection listeners without claiming the event, so
-//    columnResizing must run FIRST: when a drag starts it preventDefault()s
-//    the mousedown, which stops the plugin chain before tableEditing turns
-//    the same drag into a cell selection. Plugins added with .use() land
-//    after Crepe's, so instead we prepend via editorStateOptionsCtx — the
-//    hook applied to the final EditorState options.
+// 1. Plugin order. The GFM preset registers tableEditing(), whose mousedown
+//    handler binds cell-drag-selection listeners without claiming the event,
+//    so columnResizing must run FIRST: when a drag starts it
+//    preventDefault()s the mousedown, which stops the plugin chain before
+//    tableEditing turns the same drag into a cell selection. Plugins added
+//    with .use() land after the preset's, so instead we prepend via
+//    editorStateOptionsCtx — the hook applied to the final EditorState
+//    options.
 //
 // 2. The node view. columnResizing applies live widths through
 //    table.firstChild, a <colgroup>. ResizableTableNodeView keeps one,
 //    synced from cell attrs, on the table's own view (tableCells.ts).
-//    Registering this $view after Crepe's wins: node views are merged with
-//    Object.fromEntries, so the last entry for "table" is the one used.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { Node } from "@milkdown/kit/prose/model";
