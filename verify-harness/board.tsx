@@ -238,6 +238,7 @@ const statusNow = (): CloudStatus[] => [
     presence: [],
     leases: [],
     notifications: { unread: 0, latest: 0 },
+    push: { on: true, signedUp: false },
     spaces: [],
     tags,
   },

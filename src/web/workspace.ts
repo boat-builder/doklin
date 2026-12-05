@@ -935,6 +935,8 @@ export class Workspace {
       spaces: this.spaces(),
       tags: this.sections.get("")?.manifest.tags ?? [],
       notifications: this.unread,
+      // A browser is never told while it is closed, and signs up for nothing.
+      push: { on: this.meta.push, signedUp: false },
     };
   }
 
