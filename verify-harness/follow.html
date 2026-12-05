@@ -39,6 +39,14 @@
         ["/docs/e.md", `# E\n\nThe end of the line.\n`],
         ["/docs/f.md", `# F\n\nWhere d leads.\n`],
         ["/docs/g.md", `# G\n\nWhere a leads last.\n`],
+        // For *Linked from* (drive-linked-from.mjs): a note that links to
+        // the html document, and a folder of more notes that link to one
+        // than its list shows at once.
+        ["/docs/h.md", `# H\n\nSee [the web page](./web.html), and [c](./sub/c.md).\n`],
+        ...Array.from({ length: 12 }, (_, i) => {
+          const n = String(i + 1).padStart(2, "0");
+          return [`/docs/many/m${n}.md`, `# M${n}\n\nAbout [f](../f.md).\n`];
+        }),
         [
           "/docs/web.html",
           `<!doctype html><html><head><meta charset="utf-8"><title>Web</title></head><body>` +
@@ -47,6 +55,9 @@
       ]);
       window.__opened = [];
       window.__writes = [];
+      window.__linkersAsked = [];
+      window.__heard = new Map();
+      window.__say = (event, payload) => window.__heard.get(event)?.({ event, id: 1, payload });
       window.__mtime = 1000;
       const snap = (c) => ({ mtime_ms: ++window.__mtime, size: c.length });
       const file = (path) => ({ kind: "file", name: path.split("/").pop(), path });
@@ -76,7 +87,9 @@
               window.__writes.push(args.path);
               return Promise.resolve(snap(args.contents));
             case "path_exists":
-              return Promise.resolve(args.path === "/docs" || args.path === "/docs/sub" || window.__fs.has(args.path));
+              return Promise.resolve(
+                ["/docs", "/docs/sub", "/docs/many"].includes(args.path) || window.__fs.has(args.path),
+              );
             case "list_md_tree":
               return Promise.resolve({
                 kind: "dir",
@@ -89,7 +102,14 @@
                   file("/docs/e.md"),
                   file("/docs/f.md"),
                   file("/docs/g.md"),
+                  file("/docs/h.md"),
                   file("/docs/web.html"),
+                  {
+                    kind: "dir",
+                    name: "many",
+                    path: "/docs/many",
+                    children: [...window.__fs.keys()].filter((p) => p.startsWith("/docs/many/")).map(file),
+                  },
                   { kind: "dir", name: "sub", path: "/docs/sub", children: [file("/docs/sub/c.md")] },
                 ],
               });
@@ -109,6 +129,23 @@
               if (!args.url.startsWith("https://doklin.cc/open#")) return Promise.resolve(null);
               if (args.url.endsWith("f=f-e")) return Promise.resolve("/docs/e.md");
               return Promise.reject("That page isn't one you can open in Notes: it may have been deleted, or moved where you can't see it.");
+            // The engine's answer for who links to a document: the notes
+            // whose links lead to it or to its html rendition, read off the
+            // texts as they stand, by their paths under the folder.
+            case "cloud_linkers": {
+              const stem = (p) => p.replace(/\.(md|html)$/, "");
+              const found = [];
+              for (const [path, text] of window.__fs) {
+                if (!path.endsWith(".md") || stem(path) === stem(args.path)) continue;
+                const dir = path.slice(0, path.lastIndexOf("/") + 1);
+                const leads = [...text.matchAll(/\]\((\.{1,2}\/[^)\s]+)\)/g)].some(
+                  (m) => stem(decodeURIComponent(new URL(m[1], `file://${dir}`).pathname)) === stem(args.path),
+                );
+                if (leads) found.push(path.slice(args.root.length + 1));
+              }
+              window.__linkersAsked.push(args.path);
+              return Promise.resolve(found.sort());
+            }
             case "device_name":
               return Promise.resolve("Test Mac");
             case "untitled_dir":
@@ -120,7 +157,10 @@
               return Promise.resolve(null);
             case "plugin:updater|check":
               return Promise.reject("updater unavailable in harness");
+            // What the app listens for, kept so a drive can say it
+            // (`__say`): the engine's events.
             case "plugin:event|listen":
+              window.__heard.set(args.event, args.handler);
               return Promise.resolve(1);
             default:
               return Promise.resolve(null);

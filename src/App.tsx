@@ -39,6 +39,7 @@ import PeopleDialog from "./PeopleDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
 import { LeaseBanner } from "./LeaseBanner";
+import { LinkedFrom } from "./LinkedFrom";
 import type {
   DeletedFile,
   FileVersion,
@@ -2885,14 +2886,44 @@ export default function App() {
     writeStoredSession(next, activeIdRef.current);
   }, []);
 
+  // The tab the pane on `side` shows, which a link in it is followed from:
+  // read as the click lands, before anything is awaited.
+  const followFrom = useCallback((side: PaneSide) => {
+    const s = splitRef.current;
+    const id = s && side === s.side ? s.tabId : activeIdRef.current;
+    return { s, id, tab: tabsRef.current.find((t) => t.id === id) ?? null };
+  }, []);
+  // The document at `target`, opened as following a link to it from `from`
+  // does: in that tab, or with ⌘ (`newTab`) in a new one beside it.
+  const followTo = useCallback(
+    async (target: string, from: ReturnType<typeof followFrom>, side: PaneSide, newTab: boolean) => {
+      const path = await tabPathOf(target);
+      if (newTab) {
+        openBeside(path, from.id);
+        return;
+      }
+      // An untitled note stays where it is: following in its tab would
+      // close it.
+      if (from.tab?.kind !== "file") {
+        await openTab(path);
+        return;
+      }
+      // The other pane of a two-document split takes the focus first (a
+      // press there already began it).
+      if (from.s?.doc && side === from.s.side && splitRef.current?.side === side) await swapFocusRef.current();
+      if (activeIdRef.current !== from.id) return;
+      if (await goTo({ path, scroll: 0 }, "follow", side)) backend.browserHistory?.took();
+    },
+    [tabPathOf, openBeside, openTab, goTo],
+  );
+
   // A link clicked in the pane on `side`, with ⌘ (`newTab`) or without.
   const followLink = useCallback(
     (href: string, side: PaneSide, newTab: boolean) =>
       inTurn(async () => {
         const url = href.trim();
-        const s = splitRef.current;
-        const fromId = s && side === s.side ? s.tabId : activeIdRef.current;
-        const from = tabsRef.current.find((t) => t.id === fromId) ?? null;
+        const origin = followFrom(side);
+        const from = origin.tab;
         let target: string | null;
         if (/^(https?:|mailto:)/i.test(url)) {
           // A link to a page (*Copy link*) of this window's workspace is
@@ -2915,24 +2946,25 @@ export default function App() {
           if (!target || !(MD_EXT_RE.test(target) || HTML_EXT_RE.test(target))) return;
           if (!(await backend.documents.exists(target).catch(() => false))) return;
         }
-        const path = await tabPathOf(target);
-        if (newTab) {
-          openBeside(path, fromId);
-          return;
-        }
-        // An untitled note stays where it is: following in its tab would
-        // close it.
-        if (from?.kind !== "file") {
-          await openTab(path);
-          return;
-        }
-        // The other pane of a two-document split takes the focus first (a
-        // press there already began it).
-        if (s?.doc && side === s.side && splitRef.current?.side === side) await swapFocusRef.current();
-        if (activeIdRef.current !== fromId) return;
-        if (await goTo({ path, scroll: 0 }, "follow", side)) backend.browserHistory?.took();
+        await followTo(target, origin, side, newTab);
       }),
-    [inTurn, pushToast, workspaceRoot, openExternal, tabPathOf, openBeside, openTab, goTo],
+    [inTurn, pushToast, workspaceRoot, openExternal, followFrom, followTo],
+  );
+
+  // A note picked in *Linked from* under the pane on `side` (LinkedFrom.tsx):
+  // opened as a link to it is. One that is gone since the list was read is
+  // not there to open: the list is read again, and no longer names it.
+  const followLinker = useCallback(
+    (path: string, side: PaneSide, newTab: boolean) =>
+      inTurn(async () => {
+        const origin = followFrom(side);
+        if (!(await backend.documents.exists(path).catch(() => false))) {
+          setTreeRefreshToken((t) => t + 1);
+          return;
+        }
+        await followTo(path, origin, side, newTab);
+      }),
+    [inTurn, followFrom, followTo],
   );
 
   // One step Back (-1) or Forward (1) for the active tab.
@@ -6684,6 +6716,14 @@ export default function App() {
     const showHtmlHere =
       paneTab != null && !paneMissing && paneView === "html" && paneHtmlContent != null;
 
+    // *Linked from* is said of a document of the workspace, where it is
+    // shown: nothing outside the workspace's folder is linked to by path.
+    const linkedFromHere =
+      paneTab?.kind === "file" &&
+      workspaceRoot != null &&
+      paneTab.path.startsWith(`${workspaceRoot}/`) &&
+      (showEditorHere || showHtmlHere);
+
     // Header facts (split mode only): which toggle sides exist.
     const paneIsHtmlOnlyDoc = focused
       ? activeIsHtmlDoc
@@ -6867,6 +6907,18 @@ export default function App() {
                     : onCompanionRelinked
               }
               onLeaveTop={focused && !leasedHere ? () => docTitleRef.current?.focus() : undefined}
+            />
+          )}
+          {linkedFromHere && (
+            // The notes that link to this document, at its end: after a
+            // note's text, and along the foot of an html page.
+            <LinkedFrom
+              root={workspaceRoot!}
+              path={paneTab!.path}
+              sections={syncsHere}
+              refreshToken={treeRefreshToken}
+              bar={showHtmlHere}
+              onOpen={(path, newTab) => followLinker(path, side, newTab)}
             />
           )}
           {previewHere && versionPreview && versionStore && (
