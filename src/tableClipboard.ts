@@ -17,8 +17,9 @@
 // one way, its header's: `pastedTables`.
 //
 // OUT. Selected cells are copied as a table other apps read (text/html) and
-// as a markdown table (text/plain, what a note of this app pastes from, so
-// its links keep their files). criticPlugin.ts's copy asks `copiedCells`.
+// as a markdown table (text/plain, and what a note of this app pastes from,
+// so its links keep their files). The editor's copy asks `copiedCells`
+// (clipboard.ts).
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import { editorViewOptionsCtx, parserCtx, serializerCtx } from "@milkdown/kit/core";
@@ -28,8 +29,7 @@ import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit
 import { CellSelection, TableMap } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $pasteRule } from "@milkdown/kit/utils";
-import { CRITIC_MARK } from "./criticMark";
-import { stripComments } from "./criticMarkup";
+import { uncommented } from "./criticMark";
 import { clipboardOf, linkContextCtx, pastedNote } from "./linkMark";
 import { growTable } from "./tableCells";
 import { cellPosition, typingCell, type Alignment } from "./tableCommands";
@@ -220,7 +220,7 @@ function pasteInTable(ctx: Ctx, view: EditorView, event: ClipboardEvent, slice: 
   return true;
 }
 
-/** .config() entry, used AFTER configureLinkClipboard: the view's own paste,
+/** .config() entry, used AFTER configureNotePaste: the view's own paste,
  *  so asked before any plugin's, and wrapped around that one's, so asked
  *  before it too. */
 export function configureTablePaste(ctx: Ctx) {
@@ -341,13 +341,6 @@ export function copiedCells(state: EditorState): CopiedCells | null {
   };
 }
 
-/** A cell's text without its comment marks: threads never leave a note. */
-const uncommented = (content: Fragment): Fragment => {
-  const nodes: Node[] = [];
-  content.forEach((node) => nodes.push(node.mark(node.marks.filter((mark) => mark.type.name !== CRITIC_MARK))));
-  return Fragment.from(nodes);
-};
-
 /* ---------- A whole table, for another app ---------- */
 
 const quoted = (text: string): string => (/[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
@@ -366,5 +359,5 @@ export function tableAs(ctx: Ctx, table: Node, format: "markdown" | "csv"): stri
     return rows.join("\n");
   }
   const markdown = ctx.get(serializerCtx)(table.type.schema.topNodeType.create(null, table));
-  return stripComments(clipboardOf(markdown, ctx.get(linkContextCtx.key)).text).trim();
+  return clipboardOf(markdown, ctx.get(linkContextCtx.key)).text.trim();
 }

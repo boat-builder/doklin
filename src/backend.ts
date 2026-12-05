@@ -643,6 +643,9 @@ export interface Windows {
   onQuit(flush: () => Promise<unknown>): Unsubscribe;
   /** The Edit menu's *Add Tag…* was chosen with this window in front. */
   onAddTag(cb: () => void): Unsubscribe;
+  /** The Edit menu's *Copy as Markdown* was, by the menu or its ⇧⌘C. `cb`
+   *  is run as the choice is heard, which is what lets it copy. */
+  onCopyAsMarkdown(cb: () => void): Unsubscribe;
   /** Move the window with the pointer that is down on it. */
   startDragging(): void;
   toggleMaximize(): void;

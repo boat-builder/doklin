@@ -683,11 +683,40 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   edit: the editor reports the text as it stood through `onChange`, then the
   relinked text through `onRelinked`, which the host takes as its baseline
   only when nothing was unsaved. The mark's `toDOM` writes no id into the
-  page, and every clipboard text is the markdown without the records line:
-  copy and cut (`criticCopyPlugin`, which puts the records beside it in
-  `application/x-doklin-links` for a paste into another note) and any drag
-  (`clipboardTextSerializer`, a view prop, so it is asked before Milkdown's
-  clipboard plugin).
+  page, and nothing on a clipboard holds the records line (*the clipboard*,
+  next).
+- The clipboard (`src/clipboard.ts`): a copy, a cut and a drag out of the
+  editor hold one selection in three versions, for the app pasted into to
+  pick from. Nothing else decides what a copy holds.
+  - `text/plain`: a selection inside one block (part or all of a paragraph,
+    a heading, a list item, a cell) is its words; one that spans blocks is
+    the markdown. No text ends with a line break.
+  - `text/html`: the editor's own document in plain tags, with nothing of
+    the app in them (`tidy`; the iPhone's reader writes the same tags,
+    `Copying.swift`: **change both**). Left out where a selection inside one
+    block has no formatting, so words alone land in the style of where they
+    land. A link to a document and a mention are their words.
+  - `application/x-doklin-note` (`NOTE_TYPE`, `linkMark.ts`): the markdown
+    exactly, where the note is, and its link and person records. A paste
+    into a note reads this one first (`configureNotePaste`), so a paste
+    between notes depends on neither of the others. Every copy writes it:
+    without it Milkdown's paste takes the html.
+  - Comments are in none of the three.
+  - *Copy as Markdown* (`copyAsMarkdown`) writes the markdown as the text
+    and no html. It is a command its host runs, not a key of the editor's (a
+    code block takes its own keys): ⇧⌘C in the window's key handler
+    (`App.tsx`), the Edit menu's item on the Mac (`menu-copy-markdown`; the
+    menu takes the key, so the web view never sees it there), the selection
+    menu on the iPhone (`window.doklin.copyAsMarkdown`). It runs the
+    browser's own copy, which WebKit allows only in a key, a click or a
+    script the app evaluates itself (a menu event, the iPhone's bridge):
+    nothing is awaited before it.
+  - A drag's text is the copy's (`clipboardTextSerializer`, a view prop, so
+    it is asked before Milkdown's clipboard plugin); its html stays
+    ProseMirror's, which a drop into another window of the app reads whole.
+  - A copy inside a code block is CodeMirror's own: the code, with no fence.
+  - `verify-harness/drive-copy.mjs` holds it (also in the iPhone's page), in
+    Chromium and with `ENGINE=webkit`.
 - The `@` list (`src/mentionMenu.ts`) opens on an `@` typed through
   `handleTextInput`, never on the caret landing after one. Only a person's
   mention keeps its `@` in the text (*Mentions*, above).
@@ -766,11 +795,11 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     cell is empty. Left to Milkdown, every `<br>` is dropped on the way in
     (outside a table it still is), a break in a cell is written as a space
     and an empty cell as `<br />`.
-  - `configureTablePaste` is used after `configureLinkClipboard`: a paste
+  - `configureTablePaste` is used after `configureNotePaste`: a paste
     while the selection is in a table reaches neither that one nor
     Milkdown's, which cut the table at the caret. Copied cells are a markdown
-    table in `text/plain` and a `<table>` in `text/html`; every other copy
-    leaves `text/html` empty.
+    table in `text/plain` and a `<table>` in `text/html` (`copiedCells`,
+    which the clipboard asks before anything else); one cell is its text.
   - The slash menu stays shut in a table: every entry is a block. Crepe has
     no setting for it, so `keepSlashMenuOutOfTables` wraps the plugin spec
     Crepe registers, found by its name (`CREPE_MENU_SLASH_SPEC`).
