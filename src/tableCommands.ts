@@ -1,7 +1,9 @@
-// What rearranges a table: rows and columns added, copied, moved, sorted,
-// emptied and removed, and a column's alignment. The grips and the bars
-// (tableGrips.ts), the menus (TableMenu.tsx) and the keys (tableCells.ts)
-// all run these, so each does one thing however it was asked for.
+// What makes and rearranges a table: a new table, rows and columns added,
+// copied, moved, sorted, emptied and removed, and a column's alignment. The
+// grips and the bars (tableGrips.ts), the menus (TableMenu.tsx, the slash
+// menu's Table) and the keys (tableCells.ts) all run these, so each does
+// one thing however it was asked for, and none of them depends on what is
+// on screen.
 //
 // A Doklin table is a markdown table: a header row and at least one row
 // under it, every row the same number of cells, no cell joined to another.
@@ -9,8 +11,11 @@
 // it back; nothing here knows about spans, and a table that has them (none
 // is ever made here) is left alone. What the format asks for, each command
 // keeps: the header row stays first and is never removed, a row stays under
-// it, a column stays. A command that cannot keep that answers false, which
-// is also how a menu knows to grey its entry out.
+// it, a column stays, and every cell of a column is aligned as its header
+// is (nothing else keeps that: a new cell takes its column's alignment
+// here, and a pasted table is put right as it comes in, tableClipboard.ts).
+// A command that cannot keep that answers false, which is also how a menu
+// knows to grey its entry out.
 //
 // Every command is one undo step: `isTableCommand` is how tableCells.ts
 // knows to end the step after it too.
@@ -166,6 +171,42 @@ function put(state: EditorState, dispatch: Dispatch, lines: Lines, rows: Node[],
   }
   return true;
 }
+
+/* ---------- A new table ---------- */
+
+/** A table of empty cells: a header row and `rows - 1` rows under it. */
+function emptyTable(schema: Schema, rows: number, columns: number): Node {
+  const { table, table_header_row, table_row, table_header, table_cell } = schema.nodes;
+  const line = (row: typeof table_row, cell: typeof table_cell) =>
+    row.create(null, Array.from({ length: columns }, () => cell.createAndFill() as Node));
+  return table.create(null, [
+    line(table_header_row, table_header),
+    ...Array.from({ length: Math.max(rows, 2) - 1 }, () => line(table_row, table_cell)),
+  ]);
+}
+
+/** A new table where the caret is, and the caret in its first cell. An
+ *  empty paragraph becomes the table; after any other text the table goes
+ *  below it. False where no table can stand: in a cell, in a code block. */
+export const insertTable =
+  (rows = 3, columns = 3): Command =>
+  (state, dispatch) => {
+    const { $from, $to } = state.selection;
+    const block = $from.parent;
+    if ($from.depth < 1 || !$from.sameParent($to) || !block.isTextblock || block.type.spec.code) return false;
+    const empty = block.content.size === 0;
+    const index = $from.index(-1);
+    if (!$from.node(-1).canReplaceWith(empty ? index : index + 1, index + 1, state.schema.nodes.table)) return false;
+    if (dispatch) {
+      const table = emptyTable(state.schema, rows, columns);
+      const at = empty ? $from.before() : $from.after();
+      const tr = empty ? state.tr.replaceWith(at, $from.after(), table) : state.tr.insert(at, table);
+      // Into the table, its header row, the first cell and that cell's text.
+      tr.setSelection(TextSelection.create(tr.doc, at + 4));
+      dispatch(oneStep(tr).scrollIntoView());
+    }
+    return true;
+  };
 
 /* ---------- Adding ---------- */
 

@@ -61,8 +61,8 @@
 - What a platform may not have is an optional group on `Backend` (`setup`,
   `sync`, `domain`, `access`, `shares`, `session`, `versions`, `shows`,
   `bannerAsk`, `leaving`, `browserHistory`, `windows`, `untitled`,
-  `localFiles`, `pdf`, `updater`), never a flag and
-  never a check of which platform this is. The group is asked for where the
+  `localFiles`, `pdf`, `updater`, and the one call `paste`), never a flag
+  and never a check of which platform this is. The group is asked for where the
   feature comes into view; what is behind that takes the group, or a handler,
   as a prop, and a missing one is a button, a menu row or a shortcut that is
   not there.
@@ -734,19 +734,28 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   that parses the editor's markdown must go through the same parser.
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
-- Tables (`src/tableCells.ts`, `src/tableClipboard.ts`,
-  `src/tableCellBreaks.ts`, `src/tableCommands.ts`; the iPhone's page uses
-  them too): nothing typed, clicked or pasted in a cell changes the table's
-  shape or the note around it. A selection in a table is a caret or text
+- Tables (`src/tables.ts`, which sets up `src/tableCells.ts`,
+  `src/tableClipboard.ts`, `src/tableCellBreaks.ts` and
+  `src/tableCommands.ts` in every editor, the iPhone's page too): nothing
+  typed, clicked or pasted in a cell changes the table's shape or the note
+  around it. A selection in a table is a caret or text
   inside one cell, or a `CellSelection`. One that would be neither (text
   across cells, or from the note into part of a table) is made one of them in
   `appendTransaction`, and every key is written for one of the two.
-  - The table's node view is Doklin's own (`TableNodeView`; `tableResize.ts`
-    extends it with the column widths), registered after Crepe's so it is the
-    one used. It holds the rows and nothing else. Crepe's Table feature stays
-    on: the slash menu's Table entry is part of it. The class names Crepe's
-    view had (`milkdown-table-block`, `table-wrapper`, `table.children`) are
-    kept.
+  - Nothing of a table is Crepe's. An editor makes its Crepe with the Table
+    feature off and calls `setUpTables`, the one place that says what a
+    table uses; the slash menu's Table entry is `Editor.tsx`'s own
+    (`insertTable`). The node view (`TableNodeView`; `tableResize.ts` extends
+    it with the column widths) holds the rows and nothing else, as
+    `.dk-table` around `.dk-table-scroller`. What a table needs in every
+    editor to work at all is `src/styles/table.css`, which each editor's
+    entry imports; how it looks is each editor's own sheet.
+  - `setUpTables` removes the GFM preset's `keepTableAlignPlugin`, which
+    walks every cell of every table after every change. So nothing puts a
+    column's alignment right afterwards: whatever makes or moves a cell
+    gives it its column's (the header cell's), as `tableCommands.ts` does,
+    and a table from another app is put right as it is pasted
+    (`pastedTables`).
   - A table's grips, bars and drop line (`src/tableGrips.ts`, the Mac and a
     browser only) are a layer beside ProseMirror's element, placed from where
     the cells are on screen. Never inside the table: ProseMirror would read
@@ -768,12 +777,19 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   - What rearranges a table (`tableCommands.ts`) takes its rows as a list and
     puts them back in one step. Each command keeps the header row first, a
     row under it and a column, answers false where it cannot (which greys the
-    menu entry), and is one undo step: it closes the history before itself
-    and `isTableCommand` has `appendTransaction` close it after.
+    menu entry), and is one undo step: it closes the history before itself,
+    and a plugin put after every other (`stepsPlugin`,
+    `editorStateOptionsCtx`) closes it after. After every other, because
+    what a plugin appends once the history is closed (the paragraph a table
+    at the note's end gets under it) is a step of its own to undo.
   - The menu's Cut and Copy are `document.execCommand`, so the same handlers
-    answer as for the keys. Its Paste reads `navigator.clipboard` and hands
-    the editor a paste event of its own; a browser may refuse the read, and
-    the editor then says so (`onNotice`).
+    answer as for the keys. Its Paste asks the platform for its own
+    (`Backend.paste`): on the Mac the web view's `paste:`, which is the paste
+    ⌘V makes and asks nothing. Where there is none (a browser) it reads
+    `navigator.clipboard` and hands the editor a paste event of its own.
+    WebKit asks the person about such a read of anything another app
+    copied, which is why the Mac never makes one, and a browser may refuse
+    it; the editor then says so (`onNotice`).
   - Keys while typing (Return, Tab, ⇧Tab, ⌘A, ⇧Return, Esc) and the keys for
     rows (⌘⌥↑ ⌘⌥↓ insert, ⌥⇧↑ ⌥⇧↓ move, ⌘⇧⌫ delete) are entries in
     Milkdown's keymap, the last plugin, above its own for the same keys, so

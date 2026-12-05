@@ -37,7 +37,7 @@ let page = await watched({ width: 1180, height: 940 });
 const ORIGIN = `http://localhost:${process.env.PORT ?? 1420}`;
 const URL_BASE = `${ORIGIN}/verify-harness/table-cells.html`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ROWS = ".milkdown table.children tbody tr";
+const ROWS = ".milkdown .dk-table table tbody tr";
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
 async function open(doc, query = "") {
@@ -110,10 +110,10 @@ const where = () =>
       text: s.toString(),
       cell: inCell ? inCell.textContent : null,
       block: at ? at.textContent : null,
-      cells: document.querySelectorAll(".milkdown table.children .selectedCell").length,
+      cells: document.querySelectorAll(".milkdown .dk-table table .selectedCell").length,
       node: !!document.querySelector(".ProseMirror-selectednode"),
       focused: !!document.activeElement?.closest?.(".ProseMirror"),
-      tables: document.querySelectorAll(".milkdown table.children").length,
+      tables: document.querySelectorAll(".milkdown .dk-table table").length,
     };
   });
 const key = async (k, n = 1) => {
@@ -502,6 +502,54 @@ await key(`${MOD}+z`);
 same("…then the row", await grid(), [START[0], START[1], ["Grace", "Admiral", "Washington9"]]);
 await key(`${MOD}+z`);
 same("…then the typing before it", await grid(), START);
+
+/* ---------- A table made here, and one from somewhere else ---------- */
+
+// The slash menu's Table entry is this app's (Editor.tsx): the table it
+// makes is the one every check above is of, with nothing of Crepe's in it.
+await page.goto("about:blank");
+await page.goto(URL_BASE + "#" + encodeURIComponent("First.\n\nSecond.\n"));
+await page.waitForSelector(".milkdown .ProseMirror > p", { timeout: 20000 });
+await sleep(300);
+await caretIn("Second");
+await key("Enter");
+await type("/tab");
+await sleep(300);
+same("the slash menu offers a table", await page.evaluate(() => [...document.querySelectorAll(".milkdown-slash-menu li.hover")].map((li) => li.textContent.trim())), ["Table"]);
+await key("Enter");
+await sleep(200);
+const made = () =>
+  page.evaluate((rows) => ({
+    rows: [...document.querySelectorAll(rows)].map((tr) => [...tr.children].map((c) => c.tagName).join("")),
+    crepe: document.querySelectorAll(".milkdown-table-block, .table-wrapper, .cell-handle, .line-handle, table.children").length,
+  }), ROWS);
+same("Table makes one of three columns and three rows, the first its header, and none of it is Crepe's", await made(), { rows: ["THTHTH", "TDTDTD", "TDTDTD"], crepe: 0 });
+await type("Name");
+same("…with the caret in its first cell", await grid(), [["Name", "", ""], ["", "", ""], ["", "", ""]]);
+step("…where the line that asked for it was", /^First\.\n\nSecond\.\n\n\| Name \|/.test(await md()), await md());
+await key(`${MOD}+z`, 2);
+same("two undos: the typing, then the table", [(await where()).tables, await md()], [0, "First.\n\nSecond.\n\n"]);
+
+// A table pasted from another app says each cell's alignment for itself,
+// and its header's is its column's.
+await open();
+await caretIn("Below the table");
+await clipboard("paste", {
+  "text/html":
+    '<table><tr><th style="text-align:right">A</th><th>B</th><th style="text-align:center">C</th><th style="text-align:end">D</th></tr>' +
+    '<tr><td>1</td><td style="text-align:center">2</td><td style="text-align:justify">3</td><td>4</td></tr>' +
+    '<tr><td style="text-align:left">5</td><td>6</td><td>7</td><td style="text-align:right">8</td></tr></table>',
+  "text/plain": "A\tB\tC\tD\n1\t2\t3\t4\n5\t6\t7\t8",
+});
+const pasted = await page.evaluate(() => {
+  const table = document.querySelectorAll(".milkdown .dk-table table")[1];
+  return table ? [...table.querySelectorAll("tr")].map((tr) => [...tr.children].map((c) => getComputedStyle(c).textAlign[0]).join("")) : null;
+});
+same("a table pasted into the note is aligned by its header, column by column", pasted, ["rlcr", "rlcr", "rlcr"]);
+text = await md();
+step("…and the note says each column's once", /\| +A +\| +B +\| +C +\| +D +\|\n\| -+: \| :-+ \| :-+: \| -+: \|\n/.test(text), text);
+await key(`${MOD}+z`);
+same("…one undo takes it out", (await where()).tables, 1);
 
 /* ---------- A note that cannot be edited ---------- */
 

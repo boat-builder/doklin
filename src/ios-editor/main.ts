@@ -100,8 +100,7 @@ import {
   type LinkContext,
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
-import { tableView, enableTableCells, tableCells } from "../tableCells";
-import { configureTablePaste } from "../tableClipboard";
+import { setUpTables } from "../tables";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { noteTags, type TagDef } from "../tags";
@@ -110,6 +109,7 @@ import "@milkdown/crepe/theme/common/style.css";
 import "@milkdown/crepe/theme/frame.css";
 import "../styles/tokens.css";
 import "../styles/docLinks.css";
+import "../styles/table.css";
 import "./editor.css";
 
 // As on the Mac (src/Editor.tsx): a code block's editor, once mounted, stays.
@@ -301,6 +301,8 @@ async function load(input: Load): Promise<void> {
         [Crepe.Feature.BlockEdit]: false,
         [Crepe.Feature.TopBar]: false,
         [Crepe.Feature.AI]: false,
+        // A table is the app's own, as on the Mac (src/tables.ts).
+        [Crepe.Feature.Table]: false,
       },
       featureConfigs: {
         [Crepe.Feature.CodeMirror]: { theme: codeTheme },
@@ -335,20 +337,17 @@ async function load(input: Load): Promise<void> {
     editor.editor.use(linkPlugins);
     editor.editor.use(mentionPlugin);
     editor.editor.use(criticCopyPlugin);
-    editor.editor.use(tableCells);
-    editor.editor.use(tableView);
-    // Last, so the menus and the editor's own keys have them first.
-    editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
     editor.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureLinkClipboard(ctx);
-      configureTablePaste(ctx);
-      // As on the Mac: typing in a table and selecting its cells
-      // (src/tableCells.ts).
-      enableTableCells(ctx);
       ctx.set(linkContextCtx.key, links);
       setNoteRecords(ctx, { links: meta?.links ?? [], people: meta?.people ?? [] });
     });
+    // As on the Mac: typing in a table and selecting its cells, after the
+    // links' clipboard rules (src/tables.ts).
+    setUpTables(editor.editor);
+    // Last, so the menus and the editor's own keys have them first.
+    editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
     editor.on((api) => {
       api.markdownUpdated((_ctx, markdown) => post({ kind: "changed", ...toDisk(markdown) }));
       api.selectionUpdated(() => report());

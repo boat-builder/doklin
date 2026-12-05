@@ -6949,6 +6949,7 @@ export default function App() {
               // path, which may be another's file.
               onOpenLink={(href, link) => openLink(href, side, link)}
               onNotice={(text) => pushToast("info", text)}
+              paste={backend.paste}
               links={focused || isMirror ? activeLinks : companionLinks}
               linkRecords={focused || isMirror ? linkRecords : doc!.metaLinks}
               personRecords={focused || isMirror ? personRecords : doc!.metaPeople}

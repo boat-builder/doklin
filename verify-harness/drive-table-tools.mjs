@@ -8,6 +8,7 @@
 //
 // The clipboard a menu reads and writes (`navigator.clipboard`) is stood in
 // for here: whether a browser grants the real one is the browser's to say.
+// So is the platform's own Paste (`Backend.paste`, the harness page's ?own=1).
 import { chromium, webkit } from "playwright";
 import { existsSync } from "node:fs";
 
@@ -30,7 +31,7 @@ page.on("pageerror", (e) => {
   step("no page error", false, e.message);
 });
 await page.addInitScript(() => {
-  const board = { text: "", refuse: false };
+  const board = { text: "", refuse: false, reads: 0 };
   window.__board = board;
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -39,6 +40,7 @@ await page.addInitScript(() => {
         board.text = text;
       },
       read: async () => {
+        board.reads++;
         if (board.refuse) throw new DOMException("refused", "NotAllowedError");
         return [{ types: ["text/plain"], getType: async (type) => new Blob([board.text], { type }) }];
       },
@@ -55,7 +57,7 @@ await page.addInitScript(() => {
 const ORIGIN = `http://localhost:${process.env.PORT ?? 1420}`;
 const URL_BASE = `${ORIGIN}/verify-harness/table-cells.html`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ROWS = ".milkdown table.children tbody tr";
+const ROWS = ".milkdown .dk-table table tbody tr";
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 
@@ -113,8 +115,8 @@ const where = () =>
     return {
       collapsed: s.isCollapsed,
       cell: inCell ? inCell.textContent : null,
-      cells: document.querySelectorAll(".milkdown table.children .selectedCell").length,
-      tables: document.querySelectorAll(".milkdown table.children").length,
+      cells: document.querySelectorAll(".milkdown .dk-table table .selectedCell").length,
+      tables: document.querySelectorAll(".milkdown .dk-table table").length,
     };
   });
 // The selected cells, each as row.column.
@@ -227,7 +229,7 @@ let t = await tools();
 same("nothing shows before the table is touched", shown(t), [0, 0, false, false]);
 await cell(2, 2).click();
 t = await tools();
-let table = await page.locator(".milkdown table.children").boundingBox();
+let table = await page.locator(".milkdown .dk-table table").boundingBox();
 let box = await cell(2, 2).boundingBox();
 step(
   "the caret's column has a grip on the table's top edge",
@@ -413,6 +415,50 @@ same("…and leaves the caret in the column that took its place", (await grid())
 await undo(2);
 same("undo brings the column back", await grid(), START);
 
+/* ---------- A column's alignment, kept whole ---------- */
+
+// Nothing looks a table's cells over after a change (src/tables.ts): what
+// makes a cell or moves one keeps its column's alignment itself.
+const ALIGNED = `| Name | Amount | Note |
+| :--- | ---: | :---: |
+| Ada | 10 | a |
+| Grace | 200 | b |
+`;
+// Each column's alignment down its cells, a letter a cell.
+const down = () =>
+  page.evaluate((rows) => {
+    const cells = [...document.querySelectorAll(rows)].map((tr) => [...tr.children].map((c) => getComputedStyle(c).textAlign[0]));
+    return cells[0].map((_, c) => cells.map((row) => row[c]).join(""));
+  }, ROWS);
+await open(ALIGNED);
+same("every cell of a column is aligned as the note says", await down(), ["lll", "rrr", "ccc"]);
+await rowMenu(2);
+await pick("Insert below");
+same("a row put in takes each column's alignment", await down(), ["llll", "rrrr", "cccc"]);
+await rowMenu(3);
+await pick("Duplicate");
+await caret(5, 3);
+await key("Enter");
+same("…as do a row copied and one made by Return in the last", await down(), ["llllll", "rrrrrr", "cccccc"]);
+await undo(3);
+await columnMenu(2);
+await pick("Insert right");
+same("a column put in is aligned left, the rest as they were", await down(), ["lll", "rrr", "lll", "ccc"]);
+await columnMenu(2);
+await pick("Duplicate");
+same("a column copied is aligned as the one it copies", await down(), ["lll", "rrr", "rrr", "lll", "ccc"]);
+await columnMenu(5);
+await pick("Move left");
+same("a column moved takes its alignment with it", await down(), ["lll", "rrr", "rrr", "ccc", "lll"]);
+await press((await tools()).addColumn);
+await press((await tools()).addRow);
+same("the bars add a column aligned left and a row aligned as each column", await down(), ["llll", "rrrr", "rrrr", "cccc", "llll", "llll"]);
+await columnMenu(2);
+await pick("Sort Z to A");
+same("sorting leaves every column's alignment", await down(), ["llll", "rrrr", "rrrr", "cccc", "llll", "llll"]);
+const ruled = (await md()).split("\n").find((line) => /^\|[\s:|-]+\|$/.test(line)) ?? "";
+step("…and the note says each column's once", /^\| :-+ \| -+: \| -+: \| :-+: \| :-+ \| :-+ \|$/.test(ruled), ruled);
+
 /* ---------- Sorting ---------- */
 
 const SORT = `Above.
@@ -594,7 +640,40 @@ await sleep(200);
 await pick("Paste");
 await sleep(200);
 const notice = await page.evaluate(() => window.__notice ?? "");
-step("a clipboard that will not be read is said in a sentence", /^The clipboard can't be read from a menu here\. Press \S+ to paste\.$/.test(notice) && JSON.stringify(await grid()) === JSON.stringify(START), notice);
+const REFUSED = /^Paste isn't available from a menu here\. Press \S+ to paste\.$/;
+step("a clipboard that will not be read is said in a sentence", REFUSED.test(notice) && JSON.stringify(await grid()) === JSON.stringify(START), notice);
+
+// Where the platform has a Paste of its own (the Mac app), the menu asks for
+// that and never reads the clipboard through the page.
+await open(undefined, "?own=1");
+await page.evaluate(() => {
+  window.__own.text = "a\tb\nc\td";
+  window.__board.text = "not this";
+});
+await cell(2, 2).click({ button: "right" });
+await sleep(200);
+await pick("Paste");
+await sleep(200);
+same("Paste asks the platform for its own paste, where it has one", await page.evaluate(() => [window.__own.asked, window.__board.reads]), [1, 0]);
+same("…which lands where the selection is", await grid(), [START[0], ["Ada", "a", "b"], ["Grace", "c", "d"]]);
+await undo();
+await drag(cell(2, 1), cell(3, 1));
+await cell(2, 1).click({ button: "right" });
+await sleep(200);
+await pick("Paste");
+await sleep(200);
+same("…in the cells selected", await grid(), [START[0], ["a", "b", "London"], ["c", "d", "Washington"]]);
+await undo();
+await page.evaluate(() => {
+  window.__own.fail = true;
+  window.__notice = "";
+});
+await cell(2, 2).click({ button: "right" });
+await sleep(200);
+await pick("Paste");
+await sleep(200);
+const unpasted = await page.evaluate(() => window.__notice ?? "");
+step("a platform's paste that fails is said in the same sentence", REFUSED.test(unpasted) && JSON.stringify(await grid()) === JSON.stringify(START), unpasted);
 
 const CSV = `| Name | Note |
 | --- | --- |
@@ -662,8 +741,8 @@ Between.
 | 3 | 4 |
 `;
 await open(TWO);
-const second = page.locator(".milkdown table.children").nth(1);
-await page.locator(".milkdown table.children").nth(0).locator("tbody tr:nth-child(2) > :nth-child(1)").click();
+const second = page.locator(".milkdown .dk-table table").nth(1);
+await page.locator(".milkdown .dk-table table").nth(0).locator("tbody tr:nth-child(2) > :nth-child(1)").click();
 await second.locator("tbody tr:nth-child(2) > :nth-child(2)").hover();
 t = await tools();
 box = await second.boundingBox();
@@ -678,7 +757,7 @@ const WIDE = `| ${Array.from({ length: 12 }, (_, i) => `Supercalifragilistic${i 
 `;
 await open(WIDE);
 await caret(2, 1);
-const scroller = page.locator(".milkdown .table-wrapper");
+const scroller = page.locator(".milkdown .dk-table-scroller");
 const widths = await scroller.evaluate((el) => [el.scrollWidth, el.clientWidth]);
 t = await tools();
 step("a table wider than the page has no column bar while its end is out of sight", widths[0] > widths[1] && shown(t).join() === "1,1,false,true", JSON.stringify([widths, shown(t)]));
@@ -694,7 +773,7 @@ step("…the row's grip and the bottom bar inside what shows", !!t.rows[0] && ne
 
 await open();
 await cell(2, 1).click();
-table = await page.locator(".milkdown table.children").boundingBox();
+table = await page.locator(".milkdown .dk-table table").boundingBox();
 g = await gripOf("column", 1);
 box = await cell(1, 3).boundingBox();
 await page.mouse.move(g.x, g.y);
@@ -722,7 +801,7 @@ same("Esc during a drag calls it off", [await grid(), !!t.drop], [START, false])
 
 await open();
 await cell(2, 1).click();
-table = await page.locator(".milkdown table.children").boundingBox();
+table = await page.locator(".milkdown .dk-table table").boundingBox();
 g = await gripOf("row", 2);
 box = await cell(3, 1).boundingBox();
 await page.mouse.move(g.x, g.y);
@@ -834,7 +913,7 @@ await page.mouse.down();
 await sleep(80);
 await page.mouse.up();
 await sleep(150);
-same("the handle in the margin selects the table whole, with no grips", [await page.locator(".milkdown-table-block.ProseMirror-selectednode").count(), (await tools()).columns.length], [1, 0]);
+same("the handle in the margin selects the table whole, with no grips", [await page.locator(".dk-table.ProseMirror-selectednode").count(), (await tools()).columns.length], [1, 0]);
 await key("Backspace");
 text = await md();
 step("…and Delete removes it, and nothing else", (await where()).tables === 0 && /Above the table\.\n\nBelow the table\./.test(text), text);
