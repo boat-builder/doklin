@@ -69,7 +69,12 @@ struct DocumentView: View {
                 Text(session?.failure ?? "")
             }
             .sheet(item: $commentStart) { start in
-                CommentsView(model: comments, start: start, mayComment: mayComment)
+                // A link in a comment opens its document on this note's
+                // stack, the comments put away.
+                CommentsView(model: comments, start: start, mayComment: mayComment, openDocument: { path in
+                    commentStart = nil
+                    route.append(.document(path))
+                })
             }
             .sheet(isPresented: $publishing) {
                 PublishView(workspace: workspace, path: model.path, kind: .file) { route.append(.publishedPages) }
@@ -277,11 +282,8 @@ struct DocumentView: View {
             switch tap {
             case .thread(let id): commentStart = CommentStart(version: .md, thread: id)
             case .href(let href): follow(href)
-            // The engine's sentence for a link that finds nothing (`Follow`):
-            // a deleted page and one in a folder this person is not in are
-            // never told apart.
             case .closed:
-                model.problem = "That page isn't one you can open in \(workspace.name): it may have been deleted, or moved where you can't see it."
+                model.problem = LinkProblem.closed(in: workspace.name)
             }
             return .handled
         })
@@ -549,7 +551,7 @@ struct DocumentView: View {
             if workspace.files.exists(path) {
                 route.append(.document(path))
             } else {
-                model.problem = "\(DocLinks.name(of: path)) is not in this workspace."
+                model.problem = LinkProblem.notHere(path)
             }
         case .heading(let fragment):
             let wanted = DocLinks.slug(fragment)
@@ -573,7 +575,7 @@ struct DocumentView: View {
                 openInSystem(url)
             }
         case .nowhere:
-            model.problem = "That link leads outside this workspace."
+            model.problem = LinkProblem.outside
         }
     }
 

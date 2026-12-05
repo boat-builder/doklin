@@ -32,10 +32,9 @@ on:
       - "src/flowchart/**"
       - "vite.ios-flowchart.config.ts"
       - "verify-harness/drive-ios.mjs"
-      # The comment, flowchart and tag cases the core's tests read, beside the Mac's.
-      - "verify-harness/comments-fixture.json"
-      - "verify-harness/flowchart-fixture.json"
-      - "verify-harness/tags-fixture.json"
+      # The cases the core's tests read, beside the Mac's: every shared
+      # fixture, so a new one is built here without being named here.
+      - "verify-harness/*-fixture.json"
       # The engine reads the tag list's limits from here (engine/build.rs).
       - "src/tags.ts"
       - ".github/workflows/ios.yml"

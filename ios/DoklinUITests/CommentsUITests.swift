@@ -1,7 +1,10 @@
 // Comments and publishing, driven through the real screens against the
 // harness worker (`node verify-harness/drive-ios.mjs --app`): a note's
 // thread from the seed, read with its words and its author; a thread
-// started on words of the note, answered, its reply deleted, and removed; a
+// started on words of the note, answered, its reply deleted, and removed;
+// the list an `@` opens in a comment's field, as the note's own (a date
+// picked and written as words, a document picked and written as a link,
+// shown as one once sent, and followed); a
 // note published once its address can be one, its address seen, and
 // stopped; a folder offered an address made of its name; every published
 // page listed, and the home page moved.
@@ -50,19 +53,36 @@ final class CommentsUITests: UITestCase {
         expect(text(containing: "From the phone."), "the new thread's comment")
         record("a thread, started")
 
-        // Answered.
+        // Answered. An `@` in the field opens the note's own list, above
+        // the keyboard: there as soon as it is typed, narrower with what
+        // is typed after it. A date picked from it is written as words.
         let reply = expect(marked(startingWith: "reply-to-", but: "reply-to-plain1"), "Reply on the new thread")
         let id = String(reply.identifier.dropFirst("reply-to-".count))
         reply.tap()
-        type("And a reply.", into: expect(marked("reply-field"), "the reply field"))
+        let answer = expect(marked("reply-field"), "the reply field")
+        type("And a reply @", into: answer)
+        expect(marked("date-Today"), "Today, offered as soon as an @ is typed")
+        record("the list an @ opens")
+        answer.typeText("tom")
+        let tomorrow = expect(marked("date-Tomorrow"), "Tomorrow, once what is typed says so")
+        XCTAssertFalse(marked("date-Today").exists, "Today is still offered for “tom”")
+        record("the list, narrowed")
+        tomorrow.tap()
+        let words = DateFormatter()
+        words.locale = Locale(identifier: "en_US_POSIX")
+        words.dateFormat = "MMMM d, yyyy"
+        let next = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        let said = "And a reply \(words.string(from: next))"
+        XCTAssertEqual((answer.value as? String)?.trimmingCharacters(in: .whitespaces), said, "the date, written as words where the @ was")
+        XCTAssertFalse(marked("date-Tomorrow").exists, "the list is still up after a pick")
         marked("send-reply").tap()
-        expect(text(containing: "And a reply."), "the reply in the thread")
+        expect(text(containing: said), "the reply in the thread")
         record("a thread, answered")
 
         // The reply deleted: the thread stays.
         expect(marked("reply-\(id)-1"), "the reply").swipeLeft()
         expect(app.buttons["Delete reply"], "Delete reply on the reply").tap()
-        XCTAssertTrue(text(containing: "And a reply.").waitForNonExistence(timeout: 15), "the deleted reply is still listed")
+        XCTAssertTrue(text(containing: "And a reply").waitForNonExistence(timeout: 15), "the deleted reply is still listed")
         expect(text(containing: "From the phone."), "the thread, still there")
 
         // Removed: the conversation goes, the words stay.
@@ -76,11 +96,28 @@ final class CommentsUITests: UITestCase {
         record("a thread, removed")
 
         // A reply that stays: the drive finds it on the domain afterwards.
+        // It links a document, picked from the same list: plain link text
+        // while it is typed, a link once it is sent.
         marked("reply-to-plain1").tap()
-        type("Plainer, then.", into: expect(marked("reply-field"), "the reply field"))
+        let staying = expect(marked("reply-field"), "the reply field")
+        type("Plainer, then. See @scr", into: staying)
+        expect(marked("document-Scratch"), "Scratch, offered for what was typed after the @").tap()
+        XCTAssertEqual(
+            (staying.value as? String)?.trimmingCharacters(in: .whitespaces), "Plainer, then. See [Scratch](Scratch.md)",
+            "the link, written as a note writes it where the @ was"
+        )
         marked("send-reply").tap()
-        expect(text(containing: "Plainer, then."), "the reply on the seed's thread")
-        app.buttons["Done"].tap()
+        expect(text(containing: "Plainer, then. See Scratch"), "the reply on the seed's thread, its link shown as its words")
+        record("a comment that links a document")
+        // The link opens its document. Before iOS 26 a comment's words are
+        // one element to the tests, the link inside them out of their reach.
+        if #available(iOS 26, *) {
+            expect(app.links["Scratch"], "the link in the comment").tap()
+            expect(app.staticTexts["Not public."], "Scratch, opened from the comment")
+            back()
+        } else {
+            app.buttons["Done"].tap()
+        }
         expect(text(containing: "and more after it"), "the words the thread was on, still in the note")
         back()
 
