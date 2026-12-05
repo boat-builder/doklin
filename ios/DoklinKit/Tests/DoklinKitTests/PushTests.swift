@@ -111,7 +111,7 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(PushEnvironment.production.rawValue, "production")
     }
 
-    private func status(on: Bool?, signedUp: Bool = false, worker: Int? = 43, can: [String] = []) throws -> CloudStatus {
+    private func status(on: Bool?, signedUp: Bool = false, worker: Int? = 37, can: [String] = []) throws -> CloudStatus {
         let said = on.map { $0 ? "true" : "false" } ?? "null"
         let listed = can.map { "\"\($0)\"" }.joined(separator: ",")
         return try JSONDecoder().decode(CloudStatus.self, from: Data("""
@@ -212,6 +212,18 @@ final class PushTests: XCTestCase {
         shared.setUnread(-4, for: "w-3")
         XCTAssertEqual(shared.unread, 0)
         XCTAssertTrue(shared.said("n-3"), "one does not touch the other")
+    }
+
+    /// The app and the extension are in the group this names, or neither
+    /// can read what the other kept.
+    func testBothEntitlementsNameTheGroup() throws {
+        for file in ["ios/Doklin.entitlements", "ios/DoklinNotify.entitlements"] {
+            let text = try String(contentsOf: repository.appendingPathComponent(file), encoding: .utf8)
+            XCTAssertTrue(
+                text.contains("<key>com.apple.security.application-groups</key>\n\t<array>\n\t\t<string>\(PushShared.group)</string>"),
+                file
+            )
+        }
     }
 }
 

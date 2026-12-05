@@ -1,23 +1,26 @@
 import DoklinKit
+import DoklinPush
 import SwiftUI
 import UIKit
 
 @main
 struct DoklinApp: App {
-    @State private var device = Workspaces()
-    @State private var icon = IconBadge()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var device = Workspaces(shared: PushShared())
+    @State private var alerts = Alerts.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(device)
-                .environment(icon)
+                .environment(alerts)
                 .tint(Theme.accent)
                 // The icon's badge: every workspace's unread notifications.
-                .task(id: device.unread) { await icon.show(device.unread) }
+                .task(id: device.unread) { await alerts.show(device.unread) }
                 .task {
                     device.start(.onThisPhone)
+                    await alerts.attach(device)
                     // The note editor is ready before the first Edit, made
                     // once the first screen is up.
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -27,7 +30,12 @@ struct DoklinApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background: settle()
-            case .active: Task { await device.woke() }
+            case .active:
+                Task {
+                    await device.woke()
+                    // They may be back from iOS's Settings.
+                    await alerts.read()
+                }
             default: break
             }
         }
