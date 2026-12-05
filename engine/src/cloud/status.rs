@@ -136,6 +136,21 @@ pub struct CloudStatus {
     /// poll that could say said, and as a page read or a mark made here
     /// since left it. The list itself is `cloud_notifications`.
     pub notifications: Unread,
+    /// Being told while the app is closed (`super::push`).
+    pub push: PushStatus,
+}
+
+/// `CloudStatus.push`: whether this domain tells phones whose app is closed,
+/// and whether this device is one it tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushStatus {
+    /// The superadmin's switch (`cloud_set_workspace_push`). None until the
+    /// domain has said, and for a worker that predates it.
+    pub on: Option<bool>,
+    /// This device signed up here, and has not signed off. Only a phone
+    /// ever does: a Mac's is always false.
+    pub signed_up: bool,
 }
 
 /// `CloudStatus.usage`: this device's requests today on this domain, and

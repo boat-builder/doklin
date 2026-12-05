@@ -62,6 +62,10 @@ pub struct Meta {
     /// somebody's sign-in. A worker that answers none predates them.
     #[serde(default)]
     pub limits: Option<Limits>,
+    /// Whether the domain tells phones whose app is closed: the superadmin's
+    /// switch (`PUT /api/settings/push`). None from a worker that predates it.
+    #[serde(default)]
+    pub push: Option<bool>,
 }
 
 /// Who the bearer is. `member_id` is the id this Mac's work is signed with.
@@ -899,6 +903,20 @@ impl HttpRemote {
         let body = serde_json::to_vec(&json!({ "plan": plan })).unwrap_or_default();
         let res = self
             .auth(self.client.put(self.url("settings/plan")))
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(transport_err)?;
+        expect_status(res).await.map(|_| ())
+    }
+
+    /// `PUT /api/settings/push`: whether the domain tells phones whose app is
+    /// closed. The superadmin's.
+    pub async fn set_workspace_push(&self, on: bool) -> RemoteResult<()> {
+        let body = serde_json::to_vec(&json!({ "on": on })).unwrap_or_default();
+        let res = self
+            .auth(self.client.put(self.url("settings/push")))
             .header("content-type", "application/json")
             .body(body)
             .send()
