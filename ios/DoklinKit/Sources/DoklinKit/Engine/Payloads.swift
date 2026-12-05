@@ -547,6 +547,13 @@ public struct EveryPage: Decodable, Equatable, Sendable, Identifiable {
     public var id: String { slug }
 }
 
+/// `cloud_links_moved`: the notes whose links a move left stale and the
+/// engine wrote (workspace-relative), and the ones it could not write.
+public struct LinksRewritten: Decodable, Sendable {
+    public let written: [String]
+    public let failed: [String]
+}
+
 /* ---------- Cloud events beside the status ---------- */
 
 /// `cloud-applied`: sync wrote these files (workspace-relative).

@@ -176,6 +176,19 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(linkedTo.linkedFrom.map(\.path), ["Library/Home.md", "Library/Projects/status.md"])
         XCTAssertEqual(linkedTo.linkedFrom.map(\.place), ["Library", "Library › Projects"])
 
+        // A rename writes the links to the note from where it is now, in
+        // the notes this copy holds (`cloud_links_moved`): a note made a
+        // moment ago has no file id yet and is followed by its path, and
+        // the plan, which has one, gets its record as in any save.
+        let pointers = try await FolderModel(workspace: workspace, dir: TreeModel.libraryFolder).createFolder(named: "Pointers")
+        _ = try workspace.files.write("\(pointers)/target.md", Data("# Target\n".utf8))
+        _ = try workspace.files.write("\(pointers)/pointer.md", Data("See [target](target.md) and [the plan](../Projects/plan.md).\n".utf8))
+        await workspace.wrote(["\(pointers)/target.md", "\(pointers)/pointer.md"])
+        let target = try XCTUnwrap(try workspace.files.list(pointers).first { $0.name == "target" })
+        try await FolderModel(workspace: workspace, dir: pointers).rename(target, to: "Aim")
+        XCTAssertEqual(try workspace.files.text("\(pointers)/pointer.md"), "See [Aim](Aim.md) and [the plan](../Projects/plan.md).\n")
+        XCTAssertTrue(workspace.files.exists("\(pointers)/pointer.meta.jsonl"), "the plan's record")
+
         // A note made here reaches the domain: write it, say so, sync. New
         // things land in Library, where everyone sees them.
         let before = try XCTUnwrap(device.status(root)?.lastSyncMs)
