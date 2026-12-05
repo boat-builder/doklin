@@ -2,6 +2,7 @@
 // layout (src/metaFile.ts): expansion of a bare marker and its meta record
 // feeding the editor full CriticMarkup, opening writing nothing, a reply
 // saving as a meta-only write (markdown byte-identical), reload persistence,
+// a comment whose words would be markdown staying a comment,
 // orphan surfacing, deletions updating both files, and a save that stops
 // between its two writes.
 import { chromium } from "playwright";
@@ -88,6 +89,15 @@ step(
 );
 await page.screenshot({ path: `${SHOTS}/meta-02-reply.png` });
 
+// 4b. A comment may say anything: a web address, an email address, stars,
+//     backticks, a link. None of it is markdown to the note's parser.
+const HARD = "see https://example.com/a_b or www.example.com, mail bo@example.com, *really* `now` [plan](other.md) <b>!</b>";
+await page.locator(".comment-reply-composer textarea").click();
+await page.keyboard.type(HARD);
+await page.keyboard.press("Enter");
+await poll(async () => (await fsGet("/docs/notes.meta.jsonl"))?.includes("mail bo@example.com"));
+step("a reply that says a web address, an email, stars and a link is a meta-only save too", (await fsGet("/docs/notes.md")) === mdBeforeReply);
+
 // 5. Relaunch over the same disk: the hybrid layout expands back — thread
 //    and reply render from marker + meta records.
 await persistFs();
@@ -102,6 +112,22 @@ await poll(async () =>
   (await page.locator(".comments-rail").textContent()).includes("reply from harness"),
 );
 step("reload expands marker + meta back into the full thread", true);
+const hardBodies = await page.locator(".comment-entry-body").allTextContents();
+const noteText = await page.locator(".ProseMirror").first().innerText();
+await page.waitForTimeout(600);
+// The one thing a comment's words are read for besides a mention: a link
+// to a document, shown as its words (src/commentWords.ts).
+const linkShown = await page.locator(".comment-entry-body a.comment-link").allTextContents();
+step(
+  "what a comment says is never read as markdown: the thread is whole after a reload, its words as typed, and none of them in the note",
+  hardBodies.includes(HARD.replace("[plan](other.md)", "plan")) &&
+    JSON.stringify(linkShown) === JSON.stringify(["plan"]) &&
+    (await fsGet("/docs/notes.meta.jsonl")).includes(JSON.stringify(HARD).slice(1, -1)) &&
+    !noteText.includes("{>>") &&
+    !noteText.includes("example.com") &&
+    (await fsGet("/docs/notes.md")) === mdBeforeReply,
+  JSON.stringify(hardBodies),
+);
 
 // 6. A meta record whose marker is gone (external edit elsewhere) surfaces
 //    as an orphan card — kept, labeled, never silently dropped. The sidecar

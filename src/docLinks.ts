@@ -11,9 +11,13 @@
 //
 // Pure string work, so it can be tested without a filesystem
 // (verify-harness/doclinks.test.mjs). The worker imports it too. The
-// iPhone's reader resolves links with a port of `linkKey`, `resolveLink`
-// and `shownWords` (ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift),
-// held to the same cases (verify-harness/links-fixture.json): change both.
+// iPhone has a port of it (ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift),
+// held to the same cases (verify-harness/links-fixture.json): its reader
+// resolves links with `linkKey`, `resolveLink` and `shownWords`; its
+// comments write and file theirs with `linksInWords`, `markdownDestination`,
+// `wordsLink`, `wordsRecord`, `opensForReaders` and `linksForSidecar`; and
+// the `@` list of a comment's field offers documents with `documentsFor`,
+// `sectionName`, `whoCanOpen` and `pickNotice`. Change both.
 
 import type { LinkRecord, PersonRecord } from "./metaFile";
 
@@ -225,8 +229,9 @@ export type ShareNamed = { name: string; alone: boolean };
 
 /** Who can open a document, as a sentence: `share` is the share it is in,
  *  when the app knows. The engine says it in the same words (`linked`,
- *  engine/src/cloud/engine.rs) and so does the browser (`linkTo`,
- *  src/web/address.ts): change all three. */
+ *  engine/src/cloud/engine.rs), and so do the browser (`linkTo`,
+ *  src/web/address.ts) and the iPhone's comment fields, which name no
+ *  share (`DocLinks.whoCanOpen`, Links.swift): change all four. */
 export function whoCanOpen(doc: WorkspaceDocument, workspace: string, share: ShareNamed | null): string {
   if (doc.section === null) return `Everyone in ${workspace} can open it.`;
   if (doc.section.startsWith("p-") || share?.alone) return "Only you can open it, on any device of yours.";
@@ -324,6 +329,161 @@ export function shownLink(from: string, link: { href: string; words: string }, d
     href: now === key ? link.href : now + splitDestination(link.href.trim()).rest,
     words: isNamedLink(link.words, key) ? documentName(doc.path) : link.words,
   };
+}
+
+/* ---------- Links in a comment's words ---------- */
+
+// A comment links a document the way a note does: `[words](destination)`,
+// the destination from the comment's document to the other, so that people
+// and agents learn one kind of link. A comment's words are otherwise plain,
+// and nothing else in them is markdown. The record that finds the file again
+// is one of its document's (`linksForSidecar`), as a mention's is.
+//
+// The iPhone ports `linksInWords`, `wordsLink`, `wordsRecord` and `linksForSidecar`
+// (ios/DoklinKit/…/Markdown/Links.swift), held to the same cases
+// (verify-harness/links-fixture.json): change both. The worker runs this
+// module itself (`agentLinks.ts`).
+
+/** A link found in a comment's words: where its `[` is and where it ends,
+ *  in UTF-16 units, and its words and destination with markdown's
+ *  backslashes read. */
+export type FoundLink = { at: number; end: number; words: string; href: string };
+
+/** What a backslash escapes in markdown: ASCII punctuation. */
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+const isBlank = (ch: string) => ch === " " || ch === "\t";
+
+/**
+ * The links `text` writes, in order: `[words](destination)` on one line.
+ * The words may hold brackets in pairs; the destination is one run with no
+ * space in it (brackets in pairs), or anything inside `<…>`; spaces may
+ * stand either side of it. A backslash before punctuation is read past, in
+ * both. No title, and words that are blank are no link.
+ */
+export function linksInWords(text: string): FoundLink[] {
+  const found: FoundLink[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    const link = text[i] === "[" ? linkAt(text, i) : null;
+    if (link) {
+      found.push(link);
+      i = link.end;
+    } else i += 1;
+  }
+  return found;
+}
+
+/** The link whose `[` is at `at`, when `text` writes one there. */
+function linkAt(text: string, at: number): FoundLink | null {
+  // The words: to the `]` that closes the first `[`.
+  let words = "";
+  let depth = 1;
+  let i = at + 1;
+  for (; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\n") return null;
+    if (ch === "\\" && i + 1 < text.length && ESCAPABLE.test(text[i + 1])) {
+      words += text[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === "[") depth += 1;
+    else if (ch === "]" && (depth -= 1) === 0) break;
+    words += ch;
+  }
+  if (i >= text.length || text[i + 1] !== "(" || words.trim() === "") return null;
+  i += 2;
+  while (i < text.length && isBlank(text[i])) i += 1;
+  // The destination.
+  let href = "";
+  if (text[i] === "<") {
+    for (i += 1; ; i += 1) {
+      const ch = text[i];
+      if (ch === undefined || ch === "\n" || ch === "<") return null;
+      if (ch === ">") break;
+      if (ch === "\\" && i + 1 < text.length && ESCAPABLE.test(text[i + 1])) {
+        href += text[i + 1];
+        i += 1;
+      } else href += ch;
+    }
+    i += 1;
+  } else {
+    let open = 0;
+    for (; i < text.length; i += 1) {
+      const ch = text[i];
+      // A space or a control character ends it, as in markdown.
+      if (ch.charCodeAt(0) <= 0x20 || (ch === ")" && open === 0)) break;
+      if (ch === "\\" && i + 1 < text.length && ESCAPABLE.test(text[i + 1])) {
+        href += text[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === "(") open += 1;
+      else if (ch === ")") open -= 1;
+      href += ch;
+    }
+    if (open !== 0) return null;
+  }
+  while (i < text.length && isBlank(text[i])) i += 1;
+  if (href === "" || text[i] !== ")") return null;
+  return { at, end: i + 1, words, href };
+}
+
+/** A link to `doc` as a comment on the document at `from` writes it: its
+ *  name as the words, the path between the two as the destination. */
+export function wordsLink(from: string, doc: WorkspaceDocument): string {
+  const words = documentName(doc.path).replace(/[\\[\]]/g, (c) => `\\${c}`);
+  return `[${words}](${markdownDestination(relativePath(from, doc.path))})`;
+}
+
+/** The record a document picked in a comment's box files, so that the link
+ *  `wordsLink` writes is to that file whatever is at its path later; null
+ *  for a document with no file id yet (never synced), which a path finds. */
+export function wordsRecord(from: string, doc: WorkspaceDocument): LinkRecord | null {
+  const id = linkKey(relativePath(from, doc.path));
+  return id !== null && doc.fileId ? { id, file: doc.fileId } : null;
+}
+
+/**
+ * The link records a document's sidecar is to hold: the ones its text uses
+ * (`note`, as its editor said them) and one for each document a comment on
+ * it links (`bodies`), found by the record there is (`records`), else by its
+ * path where that is the same file for everyone who reads it (rule 3 of
+ * `linksToSave`: in the document's own section or in Library). A comment
+ * keeps the words it was written with, so its record stays under the
+ * destination it says, through a rename or a move.
+ *
+ * `note` null is a write that is not of the text (a comment alone changed):
+ * every record there is stays, since nothing here says which the text uses.
+ */
+export function linksForSidecar(
+  note: LinkRecord[] | null,
+  bodies: string[],
+  records: LinkRecord[],
+  from: { path: string; section: string | null },
+  docs: DocumentIndex | null,
+): LinkRecord[] {
+  const kept = new Map<string, string>();
+  for (const r of note ?? records) if (!kept.has(r.id)) kept.set(r.id, r.file);
+  const filed = new Map(records.map((r) => [r.id, r.file]));
+  for (const body of bodies) {
+    for (const link of linksInWords(body)) {
+      const key = linkKey(link.href);
+      if (key === null || kept.has(key)) continue;
+      let file = filed.get(key);
+      if (file === undefined) {
+        const path = keyTarget(key, from.path);
+        const doc = path === null ? undefined : docs?.byPath.get(path.toLowerCase());
+        if (doc?.fileId && opensForReaders(doc, from.section)) file = doc.fileId;
+      }
+      if (file !== undefined) kept.set(key, file);
+    }
+  }
+  return [...kept].map(([id, file]) => ({ id, file })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /* ---------- The editor's form ---------- */

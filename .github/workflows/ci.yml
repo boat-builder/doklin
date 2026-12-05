@@ -88,6 +88,12 @@ jobs:
       - name: Board rules against the shared cases
         run: node verify-harness/boards.test.mjs
 
+      # A link's rules (its key, where it leads, what a save writes, which of
+      # a note's text is a link), against the cases the iPhone's port and the
+      # engine read too.
+      - name: Link rules against the shared cases
+        run: node verify-harness/doclinks.test.mjs
+
       # A mention's rules (the folded name, finding one in text, what a save
       # and the sidecar hold), against the cases the iPhone's port and the
       # engine read too.

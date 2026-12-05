@@ -1,0 +1,1012 @@
+{
+  "about": "Dates the @ list offers: what src/docDates.ts (datesFor, dateBegun) and its port, ios/DoklinKit/Sources/DoklinKit/Markdown/Dates.swift, both answer. verify-harness/people.test.mjs and DatesTests.swift hold them to it.",
+  "offers": [
+    {
+      "q": "",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Today",
+          "hint": "December 2, 2026",
+          "words": "December 2, 2026"
+        }
+      ]
+    },
+    {
+      "q": " ",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Today",
+          "hint": "December 2, 2026",
+          "words": "December 2, 2026"
+        }
+      ]
+    },
+    {
+      "q": "tod",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Today",
+          "hint": "December 2, 2026",
+          "words": "December 2, 2026"
+        }
+      ]
+    },
+    {
+      "q": "TOMORROW",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Tomorrow",
+          "hint": "December 3, 2026",
+          "words": "December 3, 2026"
+        }
+      ]
+    },
+    {
+      "q": "yesterday",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Yesterday",
+          "hint": "December 1, 2026",
+          "words": "December 1, 2026"
+        }
+      ]
+    },
+    {
+      "q": "friday",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Friday",
+          "hint": "December 4, 2026",
+          "words": "December 4, 2026"
+        }
+      ]
+    },
+    {
+      "q": "wed",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Wednesday",
+          "hint": "December 9, 2026",
+          "words": "December 9, 2026"
+        }
+      ]
+    },
+    {
+      "q": "t",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Today",
+          "hint": "December 2, 2026",
+          "words": "December 2, 2026"
+        },
+        {
+          "label": "Tomorrow",
+          "hint": "December 3, 2026",
+          "words": "December 3, 2026"
+        },
+        {
+          "label": "Thursday",
+          "hint": "December 3, 2026",
+          "words": "December 3, 2026"
+        }
+      ]
+    },
+    {
+      "q": "s",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Saturday",
+          "hint": "December 5, 2026",
+          "words": "December 5, 2026"
+        },
+        {
+          "label": "Sunday",
+          "hint": "December 6, 2026",
+          "words": "December 6, 2026"
+        }
+      ]
+    },
+    {
+      "q": "sat",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Saturday",
+          "hint": "December 5, 2026",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "mon",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "Monday",
+          "hint": "December 7, 2026",
+          "words": "December 7, 2026"
+        }
+      ]
+    },
+    {
+      "q": "xyz",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "today x",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "tödäy",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "dec 5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "DEC 5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "december 5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "December 5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5 dec",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5 december",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5 DECEMBER",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "  5   dec ",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "05/12",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5/12",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5-12",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "05/12/26",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5/12/2026",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "05-12-26",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "5-12-2026",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 5, 2026",
+          "hint": "Saturday",
+          "words": "December 5, 2026"
+        }
+      ]
+    },
+    {
+      "q": "28/11/27",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "November 28, 2027",
+          "hint": "Sunday",
+          "words": "November 28, 2027"
+        }
+      ]
+    },
+    {
+      "q": "1 jan",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "January 1, 2026",
+          "hint": "Thursday",
+          "words": "January 1, 2026"
+        }
+      ]
+    },
+    {
+      "q": "may 9",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "May 9, 2026",
+          "hint": "Saturday",
+          "words": "May 9, 2026"
+        }
+      ]
+    },
+    {
+      "q": "29/02/2028",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "February 29, 2028",
+          "hint": "Tuesday",
+          "words": "February 29, 2028"
+        }
+      ]
+    },
+    {
+      "q": "29/02/1900",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "31/12/1999",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "December 31, 1999",
+          "hint": "Friday",
+          "words": "December 31, 1999"
+        }
+      ]
+    },
+    {
+      "q": "1/1/0001",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": [
+        {
+          "label": "January 1, 1",
+          "hint": "Tuesday",
+          "words": "January 1, 1"
+        }
+      ]
+    },
+    {
+      "q": "31/02",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "29/02",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "0/12",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5/13",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "32 dec",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "dec 0",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "2026-12-05",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "12/5/2",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5/12/202",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "dec 5 2027",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "decem 5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5 d",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "sept 5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5.12",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5/12-26",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5-12/26",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5/12/",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "dec",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "٥ dec",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "5/12/20265",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 2
+      },
+      "offers": []
+    },
+    {
+      "q": "tomorrow",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 31
+      },
+      "offers": [
+        {
+          "label": "Tomorrow",
+          "hint": "January 1, 2027",
+          "words": "January 1, 2027"
+        }
+      ]
+    },
+    {
+      "q": "mon",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 31
+      },
+      "offers": [
+        {
+          "label": "Monday",
+          "hint": "January 4, 2027",
+          "words": "January 4, 2027"
+        }
+      ]
+    },
+    {
+      "q": "yesterday",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 31
+      },
+      "offers": [
+        {
+          "label": "Yesterday",
+          "hint": "December 30, 2026",
+          "words": "December 30, 2026"
+        }
+      ]
+    },
+    {
+      "q": "t",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 31
+      },
+      "offers": [
+        {
+          "label": "Today",
+          "hint": "December 31, 2026",
+          "words": "December 31, 2026"
+        },
+        {
+          "label": "Tomorrow",
+          "hint": "January 1, 2027",
+          "words": "January 1, 2027"
+        },
+        {
+          "label": "Tuesday",
+          "hint": "January 5, 2027",
+          "words": "January 5, 2027"
+        }
+      ]
+    },
+    {
+      "q": "1/1",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 31
+      },
+      "offers": [
+        {
+          "label": "January 1, 2026",
+          "hint": "Thursday",
+          "words": "January 1, 2026"
+        }
+      ]
+    },
+    {
+      "q": "tomorrow",
+      "today": {
+        "year": 2028,
+        "month": 2,
+        "day": 28
+      },
+      "offers": [
+        {
+          "label": "Tomorrow",
+          "hint": "February 29, 2028",
+          "words": "February 29, 2028"
+        }
+      ]
+    },
+    {
+      "q": "wed",
+      "today": {
+        "year": 2028,
+        "month": 2,
+        "day": 28
+      },
+      "offers": [
+        {
+          "label": "Wednesday",
+          "hint": "March 1, 2028",
+          "words": "March 1, 2028"
+        }
+      ]
+    },
+    {
+      "q": "29/02",
+      "today": {
+        "year": 2028,
+        "month": 2,
+        "day": 28
+      },
+      "offers": [
+        {
+          "label": "February 29, 2028",
+          "hint": "Tuesday",
+          "words": "February 29, 2028"
+        }
+      ]
+    },
+    {
+      "q": "29 feb",
+      "today": {
+        "year": 2028,
+        "month": 2,
+        "day": 28
+      },
+      "offers": [
+        {
+          "label": "February 29, 2028",
+          "hint": "Tuesday",
+          "words": "February 29, 2028"
+        }
+      ]
+    }
+  ],
+  "begun": [
+    {
+      "q": "5",
+      "begun": true
+    },
+    {
+      "q": "5 ",
+      "begun": true
+    },
+    {
+      "q": "5 d",
+      "begun": true
+    },
+    {
+      "q": "5 dece",
+      "begun": true
+    },
+    {
+      "q": "05 december",
+      "begun": true
+    },
+    {
+      "q": "dec ",
+      "begun": true
+    },
+    {
+      "q": "DEC 5",
+      "begun": true
+    },
+    {
+      "q": "december ",
+      "begun": true
+    },
+    {
+      "q": "5/",
+      "begun": true
+    },
+    {
+      "q": "5/1",
+      "begun": true
+    },
+    {
+      "q": "05-12-",
+      "begun": true
+    },
+    {
+      "q": "5/12/20",
+      "begun": true
+    },
+    {
+      "q": "may ",
+      "begun": true
+    },
+    {
+      "q": " 5 de",
+      "begun": true
+    },
+    {
+      "q": "5  dec",
+      "begun": true
+    },
+    {
+      "q": "5/12-2",
+      "begun": true
+    },
+    {
+      "q": "12",
+      "begun": true
+    },
+    {
+      "q": "5 x",
+      "begun": false
+    },
+    {
+      "q": "5 pm",
+      "begun": false
+    },
+    {
+      "q": "dec",
+      "begun": false
+    },
+    {
+      "q": "decem ",
+      "begun": false
+    },
+    {
+      "q": "sept ",
+      "begun": false
+    },
+    {
+      "q": "5 dec 2027",
+      "begun": false
+    },
+    {
+      "q": "5/12/20265",
+      "begun": false
+    },
+    {
+      "q": "x5",
+      "begun": false
+    },
+    {
+      "q": "5.1",
+      "begun": false
+    },
+    {
+      "q": "today ",
+      "begun": false
+    },
+    {
+      "q": "",
+      "begun": false
+    },
+    {
+      "q": " ",
+      "begun": false
+    },
+    {
+      "q": "5//",
+      "begun": false
+    },
+    {
+      "q": "123",
+      "begun": false
+    },
+    {
+      "q": "5/123",
+      "begun": false
+    },
+    {
+      "q": "dec 123",
+      "begun": false
+    },
+    {
+      "q": "5 dec ",
+      "begun": false
+    },
+    {
+      "q": "/5",
+      "begun": false
+    }
+  ]
+}

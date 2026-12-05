@@ -16,8 +16,8 @@ import type { Workspace } from "./workspace";
 
 /** The link to the stored file at `path`, and who can open it, as the engine
  *  says it (`linked`, engine/src/cloud/engine.rs) and the `@` list does
- *  (`whoCanOpen`, src/docLinks.ts) — change all three. Null when the
- *  workspace holds no file there. */
+ *  (`whoCanOpen`, src/docLinks.ts, which the iPhone ports) — change all
+ *  four. Null when the workspace holds no file there. */
 export function linkTo(ws: Workspace, path: string): CloudPageLink | null {
   const file = ws.stored(path);
   if (!file) return null;

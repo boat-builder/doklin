@@ -638,6 +638,24 @@ fn mention_words(v: &Value, dry: bool) -> String {
     out
 }
 
+/// What a comment's answer says of the documents it links, each on a line
+/// of its own after the first: what each link opens, or that it opens
+/// nothing.
+fn link_words(v: &Value) -> String {
+    let mut out = String::new();
+    for l in v["links"].as_array().into_iter().flatten() {
+        if l.get("closed").is_some() {
+            out.push_str(&format!(
+                "\n\"{}\" is a link that opens nothing: no document you can open is at its path, which starts from this document's folder.",
+                text(l, "words")
+            ));
+        } else {
+            out.push_str(&format!("\n\"{}\" links to {}.", text(l, "words"), text(l, "path")));
+        }
+    }
+    out
+}
+
 fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -937,6 +955,11 @@ pub fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             for c in t["comments"].as_array().into_iter().flatten() {
                 let author = if text(c, "author").is_empty() { "someone" } else { text(c, "author") };
                 lines.push(format!("    {} · {}: {}", author, stamp(c["at"].as_u64().unwrap_or(0)), text(c, "body")));
+                // What its links to documents open now, as `links` shows them.
+                for l in c["links"].as_array().into_iter().flatten() {
+                    let to = if l.get("closed").is_some() { "can't be opened" } else { text(l, "path") };
+                    lines.push(format!("        \"{}\" → {}", text(l, "words"), to));
+                }
             }
         }
         lines.join("\n")
@@ -993,12 +1016,13 @@ pub fn comment(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             format!("\"{}\", line {}", text(&v, "on"), v["line"])
         };
         format!(
-            "{} thread #{} on {} in {}.{}",
+            "{} thread #{} on {} in {}.{}{}",
             if ctx.dry_run { "Would start" } else { "Started" },
             text(&v, "thread"),
             place,
             text(&v, "path"),
-            mention_words(&v, ctx.dry_run)
+            mention_words(&v, ctx.dry_run),
+            link_words(&v)
         )
     });
     Ok(())
@@ -1015,12 +1039,13 @@ pub fn reply(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let v = s.client.send("POST", "comments", &[], &[], Some(Body::Json(&body)))?.json()?;
     ctx.answer(&v, || {
         format!(
-            "{} thread #{} in {} — it has {} now.{}",
+            "{} thread #{} in {} — it has {} now.{}{}",
             if ctx.dry_run { "Would answer" } else { "Answered" },
             text(&v, "thread"),
             text(&v, "path"),
             plural(v["comments"].as_u64().unwrap_or(0) as usize, "comment", "comments"),
-            mention_words(&v, ctx.dry_run)
+            mention_words(&v, ctx.dry_run),
+            link_words(&v)
         )
     });
     Ok(())
