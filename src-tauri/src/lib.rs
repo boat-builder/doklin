@@ -1971,6 +1971,7 @@ pub fn run() {
             cloud::cloud_directory,
             cloud::cloud_documents,
             cloud::cloud_linkers,
+            cloud::cloud_links_moved,
             cloud::cloud_notifications,
             cloud::cloud_notifications_read,
             cloud::cloud_banners,

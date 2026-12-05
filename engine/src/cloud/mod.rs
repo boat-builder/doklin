@@ -1629,6 +1629,48 @@ pub async fn cloud_linkers(core: &Arc<Core>, root: String, path: String) -> Resu
         .map_err(|_| "reading the links of this folder's notes was stopped".to_string())
 }
 
+/// One thing the app moved: a file or a folder, from where to where
+/// (absolute).
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct Moved {
+    pub from: String,
+    pub to: String,
+}
+
+/// The app moved documents or folders within the folder open at `root`
+/// (`moves`, in the order it moved them: a document's html version is a
+/// move of its own): write the links that the moves left stale, in the notes
+/// that link to what moved and in the notes that moved, each as a save
+/// writes it (`links/moved.rs`). Off the notes and sidecars on this device,
+/// in every section, so it works offline and in a folder that doesn't
+/// sync; the notes it writes sync and keep history as any edit does. It
+/// answers the notes it wrote and the ones it could not write, by their
+/// paths in the folder. A note somebody is editing on another device is
+/// left as it is, and nothing is written while something shared is on the
+/// move: links work by their records, and a save writes them.
+pub async fn cloud_links_moved(core: &Arc<Core>, root: String, moves: Vec<Moved>) -> Result<crate::links::moved::Rewritten, String> {
+    let within = |path: &str| rel_path(Path::new(&root), Path::new(path)).filter(|rel| !rel.is_empty());
+    // What left the folder, or came into it, is no move within it.
+    let moves: Vec<(String, String)> = moves.iter().filter_map(|m| Some((within(&m.from)?, within(&m.to)?))).collect();
+    if moves.is_empty() {
+        return Ok(Default::default());
+    }
+    let engine = with_inner(core, |inner| Ok(inner.engines.get(&root).map(|h| h.tx.clone())))?;
+    let asked = match engine {
+        Some(tx) => match ask(tx, |reply| EngineCmd::LinksMoved { moves, reply }).await? {
+            Some(asked) => asked,
+            None => return Ok(Default::default()),
+        },
+        None => crate::links::moved::MovedAsk::folder(Path::new(&root), moves),
+    };
+    let core = core.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::links::moved::rewrite(&core.links, &root, &asked, &|path| core.touched(&path.to_string_lossy()))
+    })
+    .await
+    .map_err(|_| "writing the links of this folder's notes was stopped".to_string())
+}
+
 /// The people and agents of the workspace at `root`, as its engine holds
 /// them: whom a mention can mean. `fresh`: ask the domain again first when
 /// that is old (`Engine::directory`).

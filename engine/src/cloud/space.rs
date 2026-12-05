@@ -123,6 +123,26 @@ impl Reach {
         !self.skips_dir(rel)
     }
 
+    /// A workspace-relative path as the section whose folder is `prefix`
+    /// spells it, when it is that section's: `Some("")` is the folder
+    /// itself. What is another section's inside that folder is not, and of
+    /// a shared document's folder only the document's own files are. A
+    /// `prefix` of "" is the workspace's own folder.
+    pub fn within(&self, prefix: &str, ws_rel: &str) -> Option<String> {
+        // The folder's own name compares the way the disk does.
+        let head = ws_rel.get(..prefix.len()).filter(|head| head.eq_ignore_ascii_case(prefix))?;
+        let rest = match &ws_rel[head.len()..] {
+            "" => "",
+            rest if prefix.is_empty() => rest,
+            rest => rest.strip_prefix('/')?,
+        };
+        if let Some(name) = &self.only {
+            let mine = !rest.is_empty() && !rest.contains('/') && of_document(rest, &name.local);
+            return mine.then(|| self.stored(rest));
+        }
+        self.holds(rest).then(|| rest.to_string())
+    }
+
     /// A file's name on this device as its section's manifest names it: for
     /// a shared document, its stored name; anything else as it stands.
     pub fn stored(&self, rel: &str) -> String {

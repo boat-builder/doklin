@@ -458,17 +458,7 @@ impl<R: Remote> Unit<R> {
     /// section's inside that folder is not, and of a shared document's
     /// folder only the document's own files are.
     pub(crate) fn in_unit(&self, ws_rel: &str) -> Option<String> {
-        // The folder's own name compares the way the disk does.
-        let head = ws_rel.get(..self.prefix.len()).filter(|head| head.eq_ignore_ascii_case(&self.prefix))?;
-        let rest = match &ws_rel[head.len()..] {
-            "" => "",
-            rest => rest.strip_prefix('/')?,
-        };
-        if let Some(name) = &self.reach.only {
-            let mine = !rest.is_empty() && !rest.contains('/') && of_document(rest, &name.local);
-            return mine.then(|| self.reach.stored(rest));
-        }
-        self.reach.holds(rest).then(|| rest.to_string())
+        self.reach.within(&self.prefix, ws_rel)
     }
 
     /// A file on disk as this unit names it, when it is this unit's.

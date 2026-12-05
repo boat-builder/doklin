@@ -1,8 +1,10 @@
 //! A document's sidecar, `<stem>.meta.jsonl`: what the document owns that
 //! isn't its prose (comment-thread bodies, table widths, the file each link
 //! to another document means, the person each mention means, and records a
-//! newer app writes). The app writes it (src/metaFile.ts); the engine only merges
-//! it, and does so by its records rather than its lines.
+//! newer app writes). The app writes it (src/metaFile.ts); the engine merges
+//! it, by its records rather than its lines, and writes two things into one
+//! itself: the records an old version's text uses, on a restore
+//! (`with_records_of`), and a note's link records after a move (`with_links`).
 //!
 //! A line merge of a sorted list of records calls two records added next to
 //! each other an overlap, and the conflict copy it would make,
@@ -535,6 +537,20 @@ pub fn with_records_of(current: Option<&str>, other: &str) -> String {
     add(&mut now.people, &then.people, |p| p.id.clone());
     add(&mut now.foreign, &then.foreign, |f| format!("{} {}", f.t, f.id));
     serialize(&now)
+}
+
+/// The sidecar there now (`current`; None: there is none) with `links` as
+/// its link records, each (the destination it is filed under, the file), in
+/// place of the ones it holds; everything else in it stays. None where there
+/// is no sidecar and nothing to put in one. What a move writes beside a note
+/// whose links it wrote again (links/moved.rs).
+pub(crate) fn with_links(current: Option<&str>, links: &[(String, String)]) -> Option<String> {
+    if current.is_none() && links.is_empty() {
+        return None;
+    }
+    let mut now = parse(current.unwrap_or(""));
+    now.links = links.iter().map(|(id, file)| Link { id: id.clone(), file: file.clone() }).collect();
+    Some(serialize(&now))
 }
 
 #[cfg(test)]

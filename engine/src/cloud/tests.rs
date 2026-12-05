@@ -10138,6 +10138,59 @@ async fn who_links_to_a_document_is_answered_offline_and_in_a_folder_that_doesnt
     assert!(super::cloud_linkers(&core, plain_str, at(root.path(), "stray.md")).await.is_err(), "not in that folder");
 }
 
+/// The app moved a document, and the engine says what writing the links
+/// around it reads: the file each path names as this device last synced it,
+/// so what moved is found before a pass and after one, and the notes other
+/// devices are editing, which are left. The walk asks the domain nothing.
+/// While something shared is on the move there is nothing to read: a pass
+/// says where it sits.
+#[tokio::test]
+async fn a_move_in_the_app_writes_the_links_around_it() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    alice.sync().await;
+    alice.write("GTM/launch-plan.md", "# Launch\n");
+    alice.write("Roadmap/q1.md", "[launch-plan](../GTM/launch-plan.md)\n");
+    alice.write("Roadmap/q2.md", "[launch-plan](../GTM/launch-plan.md)\n");
+    alice.sync().await;
+    bob.sync().await;
+    let fid = fid_at(&be, "GTM/launch-plan.md");
+    // Bob is editing q2.
+    open(&mut bob, "Roadmap/q2.md");
+    bob.engine.poll_for_test().await;
+    alice.engine.poll_for_test().await;
+
+    alice.move_in_app("GTM/launch-plan.md", "GTM/launch.md");
+    let moves = [("Library/GTM/launch-plan.md".to_string(), "Library/GTM/launch.md".to_string())];
+    let ask = alice.engine.links_moved_ask(&moves).expect("nothing shared moved");
+    assert_eq!(ask.ids.get("library/gtm/launch-plan.md"), Some(&fid), "where it was, until a pass goes through");
+    assert!(ask.held.contains("library/roadmap/q2.md"));
+    let cache = crate::links::Cache::default();
+    let did = crate::links::moved::rewrite(&cache, "/ws", &ask, &|_| {});
+    assert_eq!((did.written.as_slice(), did.failed.len()), (["Library/Roadmap/q1.md".to_string()].as_slice(), 0));
+    assert_eq!(alice.read("Roadmap/q1.md").as_deref(), Some("[launch](../GTM/launch.md)\n"));
+    assert_eq!(crate::sidecar::links_of(&alice.read("Roadmap/q1.meta.jsonl").unwrap()), [("../GTM/launch.md".to_string(), fid.clone())]);
+    assert_eq!(alice.read("Roadmap/q2.md").as_deref(), Some("[launch-plan](../GTM/launch-plan.md)\n"), "Bob's to save");
+
+    // The pass that takes the move also takes what was written, as any edit.
+    alice.sync().await;
+    assert_eq!(fid_at(&be, "GTM/launch.md"), fid, "renamed, the same file");
+    let ask = alice.engine.links_moved_ask(&moves).expect("nothing shared moved");
+    assert_eq!(ask.ids.get("library/gtm/launch.md"), Some(&fid), "and where it is, after one");
+    assert_eq!(crate::links::moved::rewrite(&cache, "/ws", &ask, &|_| {}), Default::default(), "nothing is left to write");
+    bob.sync().await;
+    assert_eq!(bob.read("Roadmap/q1.md").as_deref(), Some("[launch](../GTM/launch.md)\n"));
+
+    // A share on the move: where it sits is the next pass's to say.
+    shared_folder(&mut alice, "Finance").await;
+    alice.move_in_app("My files/Finance", "My files/Money");
+    let moves = [("My files/Finance".to_string(), "My files/Money".to_string())];
+    assert!(alice.engine.links_moved_ask(&moves).is_none());
+    alice.sync().await;
+    assert!(alice.engine.links_moved_ask(&moves).is_some(), "settled");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_held_copy_whose_folder_is_gone_has_stopped() {
     let endpoint = silent_endpoint();
