@@ -98,6 +98,9 @@ pub struct Core {
     /// Where every connected workspace's sections are on this device, as
     /// each engine last said: what the versioners version by.
     pub(crate) sections: crate::cloud::status::SectionTable,
+    /// The links read off each folder's notes, kept between two asks of who
+    /// links to a document (links.rs).
+    pub(crate) links: crate::links::Cache,
 }
 
 impl Core {
@@ -120,6 +123,7 @@ impl Core {
             edit_bus: EditBus::default(),
             version_bus: VersionBus::default(),
             sections: Default::default(),
+            links: Default::default(),
         })
     }
 

@@ -3,7 +3,8 @@
 // may not reach; and in a workspace, the record a link to a document is
 // filed under, the path between two notes, resolving by id or by path, the
 // words a named link shows, and what a save writes; and a *Copy link* as
-// src/pageLink.ts makes and reads one. Run:
+// src/pageLink.ts makes and reads one; and the inline links of a note's
+// markdown, as the worker finds them (cloud-worker/src/noteLinks.ts). Run:
 //
 //   node verify-harness/doclinks.test.mjs
 //
@@ -55,6 +56,19 @@ const pageOut = await build({
 });
 const pageChunk = (Array.isArray(pageOut) ? pageOut[0] : pageOut).output.find((o) => o.type === "chunk");
 const { pageLinkOf, pageLinkUrl } = await import(`data:text/javascript,${encodeURIComponent(pageChunk.code)}`);
+// The links of a note's markdown as the worker finds them, which the engine
+// finds too (engine/src/links.rs).
+const noteOut = await build({
+  configFile: false,
+  logLevel: "warn",
+  build: {
+    write: false,
+    target: "es2022",
+    lib: { entry: path.join(repoRoot, "cloud-worker", "src", "noteLinks.ts"), formats: ["es"], fileName: "nl" },
+  },
+});
+const noteChunk = (Array.isArray(noteOut) ? noteOut[0] : noteOut).output.find((o) => o.type === "chunk");
+const { linksIn } = await import(`data:text/javascript,${encodeURIComponent(noteChunk.code)}`);
 
 const NOTE = "/Users/me/notes/projects/plan.md";
 
@@ -124,10 +138,18 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   assert.equal(normalizePath("a/../../b"), "../b");
 }
 
-/* ---------- The cases the iPhone's port answers too (links-fixture.json) ---------- */
+/* ---------- The cases the iPhone's port and the engine's answer too (links-fixture.json) ---------- */
 {
   const fx = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/links-fixture.json"), "utf8"));
   for (const c of fx.key) assert.equal(linkKey(c.href), c.key, `linkKey ${JSON.stringify(c.href)}`);
+  for (const c of fx.target) assert.equal(keyTarget(c.key, c.from), c.path, `keyTarget ${c.key} from ${c.from}`);
+  for (const c of fx.written) {
+    assert.deepEqual(
+      linksIn(c.md).map((l) => l.href),
+      c.hrefs,
+      `linksIn: ${c.about}`,
+    );
+  }
   for (const c of fx.relativePath) {
     assert.equal(relativePath(c.from, c.to), c.path, `relativePath ${c.from} → ${c.to}`);
     assert.equal(keyTarget(c.path, c.from), c.to, `and back: ${c.path} from ${c.from}`);

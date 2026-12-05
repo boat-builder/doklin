@@ -11,7 +11,7 @@
 // what it changes, is saving.ts's.
 
 import { SEARCH_LIMIT_MAX } from "../../cloud-worker/src/layout";
-import type { SearchAnswer, SearchIndexing } from "../../cloud-worker/src/wire";
+import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "../../cloud-worker/src/wire";
 import type {
   Backend,
   Cloud,
@@ -57,16 +57,17 @@ const SEARCH_AGAIN_MS = 1200;
  *  section each. Past it, the answer says there is more. */
 const SEARCH_PAGES = 6;
 
-/** One request's worth of a search: the sections from `after` on. Asked
- *  again while the worker's mirror catches up. */
-async function searched(at: string): Promise<SearchAnswer> {
+/** One request's worth of what the worker answers from its mirror of the
+ *  workspace — a search, who links to a document: the sections from `after`
+ *  on. Asked again while the mirror catches up. */
+async function mirrored<T>(at: string, still: string): Promise<T> {
   for (let tries = 1; ; tries += 1) {
     const res = await ask("GET", at);
-    if (res.status !== 202) return (await res.json()) as SearchAnswer;
+    if (res.status !== 202) return (await res.json()) as T;
     const { pending } = (await res.json()) as SearchIndexing;
     if (tries === SEARCH_TRIES) {
       throw new Error(
-        `Search is still reading this workspace: ${pending.toLocaleString()} ${pending === 1 ? "document" : "documents"} to go. Try again in a moment.`,
+        `${still}: ${pending.toLocaleString()} ${pending === 1 ? "document" : "documents"} to go. Try again in a moment.`,
       );
     }
     await new Promise((done) => setTimeout(done, SEARCH_AGAIN_MS));
@@ -88,7 +89,7 @@ async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<
   let more = 0;
   let after: number | undefined = 0;
   for (let page = 0; after !== undefined && page < SEARCH_PAGES && files.length < SEARCH_LIMIT_MAX; page += 1) {
-    const found: SearchAnswer = await searched(after === 0 ? at : `${at}&after=${after}`);
+    const found: SearchAnswer = await mirrored<SearchAnswer>(after === 0 ? at : `${at}&after=${after}`, "Search is still reading this workspace");
     for (const hit of found.results) {
       const path = ws.pathOfFile(hit.space, hit.fid);
       if (!path) continue;
@@ -107,6 +108,56 @@ async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<
     after = found.next;
   }
   return { files, more };
+}
+
+type Linker = LinkersAnswer["to"][number];
+
+/** The notes that link to the document at `path` of `space`, as the
+ *  worker's index has them (`getLinks`, cloud-worker/src/webDocs.ts), in
+ *  every section. None for a document the worker holds none of yet. */
+async function linkersAsked(space: string, path: string): Promise<Linker[]> {
+  const at = `/api/web/links?space=${encodeURIComponent(space)}&path=${encodeURIComponent(path)}`;
+  const to: Linker[] = [];
+  let after: number | undefined = 0;
+  try {
+    for (let page = 0; after !== undefined && page < SEARCH_PAGES; page += 1) {
+      const found: LinkersAnswer = await mirrored<LinkersAnswer>(after === 0 ? at : `${at}&after=${after}`, "The notes that link here are still being read");
+      to.push(...found.to);
+      after = found.next;
+    }
+  } catch (e) {
+    if (e instanceof Refused && e.status === 404) return [];
+    throw e;
+  }
+  return to;
+}
+
+/** `Documents.linkers`. Each answer is a request, so one is kept for as long
+ *  as this page knows of no change to the workspace's files
+ *  (`Workspace.turn`): going back to a note asks nothing. The notes are
+ *  named where they are now, so one that moved since is still listed, and
+ *  one that is gone is not. */
+function linkersOf(ws: Workspace): Documents["linkers"] {
+  let kept = { turn: ws.turn, answers: new Map<string, Promise<Linker[]>>() };
+  return async (_root, path) => {
+    const place = ws.place(path);
+    if (!place || place.path === "") return [];
+    if (kept.turn !== ws.turn) kept = { turn: ws.turn, answers: new Map() };
+    const { answers } = kept;
+    const key = `${place.space}\n${place.path}`;
+    let answer = answers.get(key);
+    if (!answer) {
+      answer = linkersAsked(place.space, place.path);
+      answers.set(key, answer);
+      // One that failed is asked for again.
+      answer.catch(() => answers.delete(key));
+    }
+    const paths = (await answer).flatMap((l) => {
+      const abs = ws.pathOfFile(l.space, l.fid);
+      return (abs === null ? null : ws.rel(abs)) ?? [];
+    });
+    return [...new Set(paths)].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0));
+  };
 }
 
 /** A change to the tree that fails is said under the row it was asked on,
@@ -131,6 +182,8 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     // A manifest names documents and nothing else, so every file is the same list.
     tree: async (root) => ws.tree(root),
     documents: async () => ws.documents(),
+    linkers: linkersOf(ws),
+    onLinksSaved: (cb) => saving.onLinksSaved(cb),
     create: said((path, kind) => saving.create(path, kind)),
     move: said((from, to, kind) => saving.move(from, to, kind)),
     copy: said((from, to, kind) => saving.copy(from, to, kind)),
