@@ -280,6 +280,22 @@ public struct DocumentComments: Equatable, Sendable {
         meta.people = Mentions.forSidecar(note: nil, bodies: bodies, records: records, people: directory)
     }
 
+    /// File the documents the comments link, as a Mac's write of a comment
+    /// does (`linksForSidecar` with no text, src/docLinks.ts): each record
+    /// there is stays; a document picked from the list (`picked`) gets its
+    /// record, in place of one its destination had, while a comment still
+    /// writes its link; and a link a comment writes to a document that
+    /// everyone who reads this one can open gets one by its path. `path` is
+    /// the document's, `section` the section it is in (nil: Library).
+    public mutating func fileLinks(picked: [LinkRecord], from path: String, section: String?, documents: DocumentIndex?) {
+        let said = Set(bodies.flatMap { DocLinks.links(inWords: $0) }.compactMap { DocLinks.key(of: $0.href) }.map { JSString($0) })
+        var made: [LinkRecord] = []
+        for record in picked where said.contains(record.id) && !made.contains(where: { $0.id == record.id }) { made.append(record) }
+        let taken = Set(made.map(\.id))
+        let records = made + meta.links.filter { !taken.contains($0.id) }
+        meta.links = DocLinks.forSidecar(note: nil, bodies: bodies, records: records, from: path, section: section, documents: documents)
+    }
+
     /// What the meta file should now say, or nil when there should be none:
     /// a file is never made for nothing, and once made it is emptied, not
     /// deleted, as the Mac keeps it.

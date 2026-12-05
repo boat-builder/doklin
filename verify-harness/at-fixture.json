@@ -1,0 +1,1029 @@
+{
+  "about": "What the @ list offers wherever an @ is typed: what src/atList.ts (atOpens, atHolds, atRows, atNone, atEnded) and its port, ios/DoklinKit/Sources/DoklinKit/Markdown/AtList.swift, both answer. opens: whether an @ at `at` (UTF-16 units) of `text` opens the list. holds: whether what is typed after the @ can still be a pick. rows: what the list offers for `query` on the day `today`, from a named source (people: whether anybody can be mentioned; readers: who can open the document, null for everyone; docs: null where a link has no place, `known` false while the documents are being found); a row is a date by its words, a person by their id and whether they can open the document, or a document by its path; `none` is what the list says when it offers nothing (null: it does not show), `ended` whether it has ended. Read by verify-harness/people.test.mjs and ios/DoklinKit/Tests/DoklinKitTests/AtListTests.swift.",
+  "today": {
+    "year": 2026,
+    "month": 12,
+    "day": 2
+  },
+  "people": [
+    {
+      "id": "m-1",
+      "name": "Maya Chen",
+      "gone": false
+    },
+    {
+      "id": "m-2",
+      "name": "Bo Li",
+      "gone": false
+    },
+    {
+      "id": "m-3",
+      "name": "Sam Lee",
+      "gone": false
+    },
+    {
+      "id": "m-4",
+      "name": "Sam Lee",
+      "gone": false
+    },
+    {
+      "id": "m-5",
+      "name": "Dana Old",
+      "gone": true
+    },
+    {
+      "id": "m-6",
+      "name": "Zed Quill",
+      "gone": false
+    },
+    {
+      "id": "m-7",
+      "name": "Mia Wong",
+      "gone": false
+    },
+    {
+      "id": "m-8",
+      "name": "Max Bo",
+      "gone": false
+    }
+  ],
+  "documents": [
+    {
+      "path": "Shared with me/Board/talk.md",
+      "fileId": "f-talk",
+      "section": "s-board"
+    },
+    {
+      "path": "Shared with me/Board/board-plan.md",
+      "fileId": "f-board",
+      "section": "s-board"
+    },
+    {
+      "path": "Library/GTM/launch-plan.md",
+      "fileId": "f-launch",
+      "section": null
+    },
+    {
+      "path": "Library/GTM/plan-b.md",
+      "fileId": "f-planb",
+      "section": null
+    },
+    {
+      "path": "Library/Money/budget.md",
+      "fileId": "f-budget",
+      "section": null
+    },
+    {
+      "path": "Library/Money/may forecast.md",
+      "fileId": "f-may",
+      "section": null
+    },
+    {
+      "path": "Library/Roadmap/q1.md",
+      "fileId": "f-q1",
+      "section": null
+    },
+    {
+      "path": "Library/Roadmap/q2.md",
+      "fileId": null,
+      "section": null
+    },
+    {
+      "path": "Library/Ops/the plan for ops.md",
+      "fileId": "f-ops",
+      "section": null
+    },
+    {
+      "path": "My files/todo.md",
+      "fileId": "f-todo",
+      "section": "p-me"
+    }
+  ],
+  "sources": {
+    "all": {
+      "people": true,
+      "readers": [
+        "m-1",
+        "m-3"
+      ],
+      "docs": {
+        "known": true,
+        "from": "Shared with me/Board/talk.md",
+        "recent": [
+          "Library/Money/budget.md",
+          "Library/Roadmap/q1.md"
+        ]
+      }
+    },
+    "everyone": {
+      "people": true,
+      "readers": null,
+      "docs": {
+        "known": true,
+        "from": "Shared with me/Board/talk.md",
+        "recent": []
+      }
+    },
+    "finding": {
+      "people": true,
+      "readers": null,
+      "docs": {
+        "known": false,
+        "from": "Shared with me/Board/talk.md",
+        "recent": []
+      }
+    },
+    "people": {
+      "people": true,
+      "readers": [
+        "m-1",
+        "m-3"
+      ],
+      "docs": null
+    },
+    "documents": {
+      "people": false,
+      "readers": null,
+      "docs": {
+        "known": true,
+        "from": "Shared with me/Board/talk.md",
+        "recent": [
+          "Library/Money/budget.md",
+          "Library/Roadmap/q1.md"
+        ]
+      }
+    },
+    "nothing": {
+      "people": false,
+      "readers": null,
+      "docs": null
+    }
+  },
+  "opens": [
+    {
+      "text": "@",
+      "at": 0,
+      "opens": true
+    },
+    {
+      "text": "a @",
+      "at": 2,
+      "opens": true
+    },
+    {
+      "text": "a@",
+      "at": 1,
+      "opens": false
+    },
+    {
+      "text": "bo@example.com",
+      "at": 2,
+      "opens": false
+    },
+    {
+      "text": "(@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "“@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "a\n@",
+      "at": 2,
+      "opens": true
+    },
+    {
+      "text": "a\t@",
+      "at": 2,
+      "opens": true
+    },
+    {
+      "text": "a @",
+      "at": 2,
+      "opens": true
+    },
+    {
+      "text": "1@",
+      "at": 1,
+      "opens": false
+    },
+    {
+      "text": "é@",
+      "at": 1,
+      "opens": false
+    },
+    {
+      "text": "_@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "-@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "/@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "\\@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "@@",
+      "at": 1,
+      "opens": true
+    },
+    {
+      "text": "😀@",
+      "at": 2,
+      "opens": true
+    },
+    {
+      "text": "𝒜@",
+      "at": 2,
+      "opens": false
+    },
+    {
+      "text": "漢@",
+      "at": 1,
+      "opens": false
+    },
+    {
+      "text": "x 👍🏽@",
+      "at": 6,
+      "opens": true
+    }
+  ],
+  "holds": [
+    {
+      "query": "",
+      "holds": true
+    },
+    {
+      "query": "a",
+      "holds": true
+    },
+    {
+      "query": "maya chen",
+      "holds": true
+    },
+    {
+      "query": " a",
+      "holds": false
+    },
+    {
+      "query": "a ",
+      "holds": true
+    },
+    {
+      "query": "a\nb",
+      "holds": false
+    },
+    {
+      "query": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "holds": true
+    },
+    {
+      "query": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "holds": false
+    },
+    {
+      "query": "5 dec",
+      "holds": true
+    }
+  ],
+  "rows": [
+    {
+      "source": "all",
+      "query": "",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        },
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "person": "m-2",
+          "opens": false
+        },
+        {
+          "person": "m-8",
+          "opens": false
+        },
+        {
+          "person": "m-7",
+          "opens": false
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/Money/budget.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Library/GTM/plan-b.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "m",
+      "rows": [
+        {
+          "date": "December 7, 2026"
+        },
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "person": "m-8",
+          "opens": false
+        },
+        {
+          "person": "m-7",
+          "opens": false
+        },
+        {
+          "person": "m-4",
+          "opens": false
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Library/Money/budget.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/GTM/plan-b.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "ma",
+      "rows": [
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-8",
+          "opens": false
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        },
+        {
+          "doc": "Library/Roadmap/q2.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "may",
+      "rows": [
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "sam",
+      "rows": [
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "person": "m-4",
+          "opens": false
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "bo",
+      "rows": [
+        {
+          "person": "m-2",
+          "opens": false
+        },
+        {
+          "person": "m-8",
+          "opens": false
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "plan",
+      "rows": [
+        {
+          "doc": "Library/GTM/plan-b.md"
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/Ops/the plan for ops.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "budg",
+      "rows": [
+        {
+          "doc": "Library/Money/budget.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "q",
+      "rows": [
+        {
+          "person": "m-6",
+          "opens": false
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        },
+        {
+          "doc": "Library/Roadmap/q2.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "tom",
+      "rows": [
+        {
+          "date": "December 3, 2026"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "5",
+      "rows": [],
+      "none": "A date is a day and a month: “5 dec”, “dec 5” or “5/12”.",
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "5 ",
+      "rows": [],
+      "none": "A date is a day and a month: “5 dec”, “dec 5” or “5/12”.",
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "5 d",
+      "rows": [],
+      "none": "A date is a day and a month: “5 dec”, “dec 5” or “5/12”.",
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "5 dec",
+      "rows": [
+        {
+          "date": "December 5, 2026"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "dec",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "zz",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "zz ",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": true
+    },
+    {
+      "source": "all",
+      "query": "maya ",
+      "rows": [
+        {
+          "person": "m-1",
+          "opens": true
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "Maya Chen",
+      "rows": [
+        {
+          "person": "m-1",
+          "opens": true
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "the plan ",
+      "rows": [
+        {
+          "doc": "Library/Ops/the plan for ops.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "dana",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "TODO",
+      "rows": [
+        {
+          "doc": "My files/todo.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "all",
+      "query": "é",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": false
+    },
+    {
+      "source": "everyone",
+      "query": "",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        },
+        {
+          "person": "m-2",
+          "opens": true
+        },
+        {
+          "person": "m-8",
+          "opens": true
+        },
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-7",
+          "opens": true
+        },
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/Money/budget.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Library/GTM/plan-b.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "everyone",
+      "query": "m",
+      "rows": [
+        {
+          "date": "December 7, 2026"
+        },
+        {
+          "person": "m-8",
+          "opens": true
+        },
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-7",
+          "opens": true
+        },
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "person": "m-4",
+          "opens": true
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/Money/budget.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/GTM/plan-b.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "everyone",
+      "query": "b",
+      "rows": [
+        {
+          "person": "m-2",
+          "opens": true
+        },
+        {
+          "person": "m-8",
+          "opens": true
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/Money/budget.md"
+        },
+        {
+          "doc": "Library/GTM/plan-b.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "everyone",
+      "query": "zz",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": false
+    },
+    {
+      "source": "everyone",
+      "query": "zz ",
+      "rows": [],
+      "none": "No person or document is called that.",
+      "ended": true
+    },
+    {
+      "source": "finding",
+      "query": "",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        },
+        {
+          "person": "m-2",
+          "opens": true
+        },
+        {
+          "person": "m-8",
+          "opens": true
+        },
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-7",
+          "opens": true
+        },
+        {
+          "person": "m-3",
+          "opens": true
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "finding",
+      "query": "zz",
+      "rows": [],
+      "none": "Finding documents…",
+      "ended": false
+    },
+    {
+      "source": "finding",
+      "query": "plan",
+      "rows": [],
+      "none": "Finding documents…",
+      "ended": false
+    },
+    {
+      "source": "finding",
+      "query": "plan ",
+      "rows": [],
+      "none": "Finding documents…",
+      "ended": true
+    },
+    {
+      "source": "people",
+      "query": "",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        },
+        {
+          "person": "m-1",
+          "opens": true
+        },
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "person": "m-2",
+          "opens": false
+        },
+        {
+          "person": "m-8",
+          "opens": false
+        },
+        {
+          "person": "m-7",
+          "opens": false
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "people",
+      "query": "plan",
+      "rows": [],
+      "none": "No person is called that.",
+      "ended": false
+    },
+    {
+      "source": "people",
+      "query": "plan ",
+      "rows": [],
+      "none": "No person is called that.",
+      "ended": true
+    },
+    {
+      "source": "people",
+      "query": "sam l",
+      "rows": [
+        {
+          "person": "m-3",
+          "opens": true
+        },
+        {
+          "person": "m-4",
+          "opens": false
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "people",
+      "query": "5 ",
+      "rows": [],
+      "none": "A date is a day and a month: “5 dec”, “dec 5” or “5/12”.",
+      "ended": false
+    },
+    {
+      "source": "documents",
+      "query": "",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        },
+        {
+          "doc": "Shared with me/Board/board-plan.md"
+        },
+        {
+          "doc": "Library/Money/budget.md"
+        },
+        {
+          "doc": "Library/Roadmap/q1.md"
+        },
+        {
+          "doc": "Library/GTM/launch-plan.md"
+        },
+        {
+          "doc": "Library/Money/may forecast.md"
+        },
+        {
+          "doc": "Library/GTM/plan-b.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "documents",
+      "query": "maya",
+      "rows": [],
+      "none": "No document is called that.",
+      "ended": false
+    },
+    {
+      "source": "documents",
+      "query": "maya ",
+      "rows": [],
+      "none": "No document is called that.",
+      "ended": true
+    },
+    {
+      "source": "documents",
+      "query": "q",
+      "rows": [
+        {
+          "doc": "Library/Roadmap/q1.md"
+        },
+        {
+          "doc": "Library/Roadmap/q2.md"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "nothing",
+      "query": "",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "nothing",
+      "query": "t",
+      "rows": [
+        {
+          "date": "December 2, 2026"
+        },
+        {
+          "date": "December 3, 2026"
+        },
+        {
+          "date": "December 3, 2026"
+        }
+      ],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "nothing",
+      "query": "maya",
+      "rows": [],
+      "none": null,
+      "ended": false
+    },
+    {
+      "source": "nothing",
+      "query": "maya ",
+      "rows": [],
+      "none": null,
+      "ended": true
+    },
+    {
+      "source": "nothing",
+      "query": "12/",
+      "rows": [],
+      "none": "A date is a day and a month: “5 dec”, “dec 5” or “5/12”.",
+      "ended": false
+    },
+    {
+      "source": "nothing",
+      "query": "12/ ",
+      "rows": [],
+      "none": null,
+      "ended": true
+    }
+  ]
+}

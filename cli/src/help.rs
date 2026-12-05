@@ -164,7 +164,19 @@ figures, charts and tables an id that says what they are (id="revenue-chart", no
 id="s3"), and keep the ids a page already has.
 
 `read --clean` gives the text without markers, to read or to make an html version
-from. Written back over the markdown, it is refused."##;
+from. Written back over the markdown, it is refused.
+
+A comment is one line of plain words. Two things in it are read:
+
+  @Maya Chen                   mentions her, as in a document's text (doklin help
+                               documents). The answer says who is newly mentioned.
+  [plan](../Projects/plan.md)  links another document, as in a document's text: the
+                               path starts from the commented document's folder.
+                               The answer says what each link opens. A link keeps
+                               opening its document when that is renamed or moved.
+
+Nothing else in a comment is formatting. A comment is kept as it was written:
+`doklin comments` shows it so, and under it what each of its links opens now."##;
 
 const TAGS: &str = r#"TAGS
 
@@ -524,7 +536,8 @@ What matters here
   · Inside a document, link to another one with an ordinary markdown link and
     the path from this document's folder: [plan](../Projects/plan.md). It keeps
     working when that document is renamed or moved. doklin links <doc> lists
-    what a document links to, and what links to it.
+    what a document links to, and what links to it. A comment links a
+    document the same way (doklin help comments).
   · Set a document's tags with doklin tag <doc> status=Done, to a value that
     doklin tags lists. Never invent one: ask your person, and add it with
     doklin tags add only when they agree (doklin help tags).

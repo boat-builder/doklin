@@ -97,7 +97,8 @@ public struct EntityMeta: Equatable, Sendable {
     public init() {}
 
     /// What every comment on the document says, a markdown thread's first:
-    /// where its mentions are read (`Mentions.forSidecar`).
+    /// where its mentions and its links are read (`Mentions.forSidecar`,
+    /// `DocLinks.forSidecar`).
     public var bodies: [String] {
         (mthreads.flatMap(\.comments) + hthreads.flatMap(\.comments)).map(\.body.string)
     }
@@ -364,21 +365,24 @@ public enum MetaFile {
     /// to be written. The Mac's save does the same (`sidecarWhileWriting`,
     /// src/metaFile.ts).
     ///
-    /// `people` are the person records the text uses; the sidecar keeps
-    /// those and the ones its comments use, found by the records it has,
-    /// else by a name exactly one person of `directory` has
-    /// (`Mentions.forSidecar`). A record nothing uses goes with the second
-    /// write, as a link's does.
+    /// `links` and `people` are the records the text uses; the sidecar
+    /// keeps those and the ones its comments use: a link's found by the
+    /// record it has, else by its path from the note at `path`, in
+    /// `section`, among `documents` (`DocLinks.forSidecar`); a person's by
+    /// the record it has, else by a name exactly one person of `directory`
+    /// has (`Mentions.forSidecar`). A record nothing uses goes with the
+    /// second write.
     public static func withRecords(
-        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], directory: [MentionPerson]
+        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], directory: [MentionPerson],
+        from path: String, section: String?, documents: DocumentIndex?
     ) -> (whileWriting: String?, then: String?) {
         let meta = onDisk.map(parse) ?? EntityMeta()
         if onDisk == nil, links.isEmpty, people.isEmpty { return (nil, nil) }
         var next = meta
-        next.links = links
+        next.links = DocLinks.forSidecar(note: links, bodies: meta.bodies, records: meta.links, from: path, section: section, documents: documents)
         next.people = Mentions.forSidecar(note: people, bodies: meta.bodies, records: meta.people, people: directory)
         var both = next
-        let kept = Set(links.map(\.id))
+        let kept = Set(next.links.map(\.id))
         both.links += meta.links.filter { !kept.contains($0.id) }
         let named = Set(next.people.map(\.id))
         both.people += meta.people.filter { !named.contains($0.id) }

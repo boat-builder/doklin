@@ -12,7 +12,9 @@ import { createPortal } from "react-dom";
 import { pressedOutside } from "./dismiss";
 import { backend } from "./backend";
 import { isAppShortcut, type AppShortcut } from "./keys";
-import CommentsRail, { type EditTarget, type RailPeople, type RailThread } from "./CommentsRail";
+import CommentsRail, { type EditTarget, type RailLinks, type RailPeople, type RailThread } from "./CommentsRail";
+import { linkToFollow } from "./commentWords";
+import type { LinkOpener } from "./linkOpen";
 import {
   addHtmlReply,
   anchorFromFrame,
@@ -76,6 +78,12 @@ type Props = {
   commentAuthor: string;
   // Whom a comment can mention (CommentsRail). Omit where nobody can be.
   railPeople?: RailPeople;
+  // The documents a comment can link (CommentsRail). Omit where the page
+  // is in no workspace.
+  railLinks?: RailLinks;
+  // A link clicked in a comment, as the app follows one in a note. Absent,
+  // a comment's links are words.
+  onOpenCommentLink?: LinkOpener;
   // A link clicked in the rendition, as the app follows one in a note: a web
   // address as the frame resolved it, anything else (a path to a document)
   // as the markup writes it, and whether ⌘ or Ctrl asked for a new tab.
@@ -204,6 +212,8 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
     onThreadsChange,
     commentAuthor,
     railPeople,
+    railLinks,
+    onOpenCommentLink,
     onFollowLink,
     commentsEnabled = true,
     commentsVisible = true,
@@ -285,6 +295,16 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   onThreadsChangeRef.current = onThreadsChange;
   const onFollowLinkRef = useRef(onFollowLink);
   onFollowLinkRef.current = onFollowLink;
+  const onOpenCommentLinkRef = useRef(onOpenCommentLink);
+  onOpenCommentLinkRef.current = onOpenCommentLink;
+  const railLinksOpen = useMemo(
+    (): RailLinks | undefined =>
+      railLinks && {
+        ...railLinks,
+        onOpen: (link, newTab) => onOpenCommentLinkRef.current?.(linkToFollow(railLinks.from, link), { closed: link.closed, newTab }),
+      },
+    [railLinks],
+  );
   const onRequestShowRef = useRef(onRequestShowComments);
   onRequestShowRef.current = onRequestShowComments;
   const onToggleRef = useRef(onToggleComments);
@@ -877,6 +897,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
               editing={editing}
               selfAuthor={commentAuthor}
               people={railPeople}
+              links={railLinksOpen}
               hoverId={hover}
               onHover={setCardHover}
               floor={pageHeight ?? undefined}

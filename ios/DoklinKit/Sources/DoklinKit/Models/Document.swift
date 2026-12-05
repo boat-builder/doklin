@@ -215,7 +215,8 @@ public final class DocumentModel {
     ///
     /// `links` and `people`, from the editor, are the records its sidecar
     /// is to hold for the text's links and its mentions (nil: the records
-    /// are not this save's). The sidecar is written first,
+    /// are not this save's); the ones its comments use stay with them
+    /// (`MetaFile.withRecords`). The sidecar is written first,
     /// with the records of the text there now as well, then the text, then
     /// the sidecar with only the new records: whatever stops a save halfway
     /// leaves every link of the text on disk its record. If the sidecar
@@ -233,7 +234,7 @@ public final class DocumentModel {
             // A sidecar that is there but can't be read is never written over.
             plan = MetaFile.withRecords(
                 workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links: links, people: people,
-                directory: workspace.mentionable
+                directory: workspace.mentionable, from: path, section: workspace.section(of: path), documents: workspace.knownDocuments
             )
         }
         var wrote: [String] = []
