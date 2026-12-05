@@ -41,6 +41,7 @@ use super::manifest::{
 use super::mentions::MENTION_DOCS;
 use super::merge::conflict_copy_path;
 use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
+use super::push::{self, SharedPush};
 use super::remote::{Mentioned, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult};
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
 use super::layout;
@@ -133,6 +134,9 @@ const ENDING_FILE: &str = "ending";
 const PENDING_SHARE_FILE: &str = "pending-share.json";
 /// The newest notification this device has shown (`Shown`).
 const NOTIFIED_FILE: &str = "notified.json";
+/// How long a sign-up for notifications the domain would not take waits
+/// before it is said again (`Engine::keep_push`).
+pub(crate) const PUSH_RETRY: Duration = Duration::from_secs(10 * 60);
 
 /// The spaces this device holds sync state for, by id.
 fn space_states(cfg: &EngineConfig) -> Vec<String> {
@@ -170,6 +174,9 @@ pub enum EngineCmd {
     TakeOver(String),
     /// A window of this workspace gained focus, or none has it any more.
     Focus(bool),
+    /// What the app says of this device being told while it is closed has
+    /// changed (`cloud_set_push`, `cloud_set_banners`): the domain hears.
+    Push,
     Pause(bool),
     ConfirmDeletes,
     /// The many-new-documents valve: true is *Sync them*, false *Not now*.
@@ -406,6 +413,9 @@ pub struct EngineConfig {
     /// This device shows no banners (`cloud_set_banners`): nothing new is
     /// announced (`show_new`). The device's, so one for every engine.
     pub quiet: Arc<AtomicBool>,
+    /// What the app last said of this device being told while it is closed
+    /// (`cloud_set_push`). The device's too.
+    pub push: SharedPush,
 }
 
 /// Which units a pass cycles besides the ones whose folder changed.
@@ -596,6 +606,15 @@ pub struct Engine<R: Remote> {
     adds: Adds,
     /// When the last pass ran, for slow mode's one a minute.
     last_pass_at: Option<Instant>,
+    /// What this device signed up with on this domain to be told while its
+    /// app is closed (`keep_push`), as `push.json` holds it. None while it
+    /// is not signed up.
+    push_held: Option<push::Held>,
+    /// The worker version that had no route to sign up at: not asked again
+    /// until the domain says it runs another.
+    push_unknown: Option<u32>,
+    /// A sign-up the domain would not take is not said again before this.
+    push_retry: Option<Instant>,
 }
 
 impl<R: Remote> Engine<R> {
@@ -623,6 +642,7 @@ impl<R: Remote> Engine<R> {
         }
         let pacer = Mutex::new(Pacer::new(remote.usage().clone()));
         let shown = read_json::<Shown>(&cfg.state_dir.join(NOTIFIED_FILE)).map(|shown| shown.at);
+        let push_held = push::Held::read(&cfg.state_dir);
         let mut engine = Engine {
             cfg,
             remote,
@@ -672,6 +692,9 @@ impl<R: Remote> Engine<R> {
             limited: None,
             adds: Adds::default(),
             last_pass_at: None,
+            push_held,
+            push_unknown: None,
+            push_retry: None,
         };
         engine.set_reaches();
         engine
@@ -1215,6 +1238,66 @@ impl<R: Remote> Engine<R> {
                 json!({ "root": self.root_key(), "items": items, "front": self.focused }),
             );
         }
+    }
+
+    /// Keep this domain in step with what the app says of the device being
+    /// told while it is closed (push.rs): sign up when it is to be told and
+    /// the domain does not hold what it would now say, sign off when it is
+    /// not. Asked after first contact, after every poll and whenever the app
+    /// says something new; it costs a request only when one is owed.
+    ///
+    /// A worker from before this has no such route: it is not asked again
+    /// until it says it is another version. A domain that could not be
+    /// reached is asked by the next poll; one that refused, after a while
+    /// (`PUSH_RETRY`) — and what it said of this device is the status, as on
+    /// any request.
+    pub(crate) async fn keep_push(&mut self) {
+        if !self.answered() || self.limited.is_some() || self.removed {
+            return;
+        }
+        let said = lock(&self.cfg.push).clone();
+        let quiet = self.cfg.quiet.load(Ordering::Relaxed);
+        let owed = push::owed(&said, quiet, self.push_held.as_ref(), now_ms());
+        if owed == push::Owed::Nothing
+            || (self.push_unknown.is_some() && self.push_unknown == self.worker_version)
+            || self.push_retry.is_some_and(|at| Instant::now() < at)
+        {
+            return;
+        }
+        let (result, held) = match owed {
+            push::Owed::Up(sign_up, held) => (self.remote.push_sign_up(&sign_up).await, Some(held)),
+            _ => (self.remote.push_sign_off().await, None),
+        };
+        match result {
+            Ok(()) => self.set_push_held(held),
+            Err(RemoteError::NotFound) => {
+                self.push_unknown = self.worker_version;
+                // Nothing to sign off from, then.
+                if held.is_none() {
+                    self.set_push_held(None);
+                }
+            }
+            Err(RemoteError::Offline(_)) => {}
+            Err(e) => {
+                if e.about_this_device() {
+                    self.heard_failure(&e);
+                }
+                self.push_retry = Some(Instant::now() + PUSH_RETRY);
+            }
+        }
+    }
+
+    fn set_push_held(&mut self, held: Option<push::Held>) {
+        self.push_retry = None;
+        push::Held::keep(&self.cfg.state_dir, held.as_ref());
+        self.push_held = held;
+    }
+
+    /// Whether this device is signed up on this domain to be told while its
+    /// app is closed.
+    #[cfg(test)]
+    pub(crate) fn push_signed_up(&self) -> bool {
+        self.push_held.is_some()
     }
 
     /* ----- status ----- */
@@ -3551,6 +3634,7 @@ impl<R: Remote> Engine<R> {
         if let Some(heard) = poll.notifications.filter(|_| self.answered() && self.limited.is_none()) {
             self.show_new(heard).await;
         }
+        self.keep_push().await;
         Ok(())
     }
 
@@ -3672,6 +3756,7 @@ impl<R: Remote> Engine<R> {
             }
             self.refresh_status();
         }
+        self.keep_push().await;
         self.remote.usage().save();
         if self.removed {
             return Exit::Removed;
@@ -3753,6 +3838,7 @@ impl<R: Remote> Engine<R> {
                             next_poll = next_poll.min(soonest);
                         }
                     }
+                    Some(EngineCmd::Push) => self.keep_push().await,
                     Some(EngineCmd::Pause(p)) => self.set_paused(p),
                     Some(EngineCmd::ConfirmDeletes) => {
                         self.confirm_deletes();

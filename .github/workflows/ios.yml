@@ -38,6 +38,8 @@ on:
       - "verify-harness/tags-fixture.json"
       # The engine reads the tag list's limits from here (engine/build.rs).
       - "src/tags.ts"
+      # And what a device's push address and key id look like from here.
+      - "relay/src/apns.ts"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
 

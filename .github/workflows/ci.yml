@@ -9,6 +9,7 @@ name: ci
 #     types, no DOM), its tests against an in-memory R2 — once compiled from
 #     source, once against the bundle — and the bundle itself, which prints
 #     the size and fails past Cloudflare's 3 MB free-plan ceiling
+#   - the push relay (relay/): its typecheck and its tests
 #   - the `doklin` command (cli/), built, its own tests run (the request
 #     path's allowance and retries against a loopback worker), then driven
 #     against the worker this branch carries (verify-harness/drive-cli.mjs):
@@ -63,6 +64,14 @@ jobs:
 
       - name: Cloud worker tests
         run: node cloud-worker/test/run.mjs
+
+      # The push relay (relay/): its own typecheck and its tests, with Apple
+      # stood in for. relay.yml runs them again before it deploys.
+      - name: Typecheck the push relay
+        run: pnpm typecheck:relay
+
+      - name: Push relay tests
+        run: pnpm test:relay
 
       # The widths a flowchart's words are measured with are read from the
       # bundled fonts, never retyped.

@@ -1,0 +1,19 @@
+{
+  "about": "One notification as a phone whose app is closed is sent it, for every place that makes or opens one to be held to. secret: what a device keeps, 32 bytes in base64. keyId: the id of the key it made from that for one workspace. key: that key — HKDF-SHA256 of the secret, with no salt and the info `doklin-push-1:<keyId>`, 32 bytes in base64 — as the engine derives it to sign the device up (engine/src/cloud/push.rs) and the iPhone derives it to open what comes. sealed: the payload as the worker seals it with that key (cloud-worker/src/push.ts) — AES-256-GCM, as base64 of the nonce (12 bytes), the sealed bytes and the tag (16). payload: what it opens to. Read by cloud-worker/test/run.mjs, the engine's own tests and the iPhone's.",
+  "secret": "0KGyw9Tl9gcYKTpLXG1+j5CRkpOUlZaXmJmam5ydnp8=",
+  "keyId": "5a17c0de5eed0001",
+  "key": "JzHhnMFjhNSmv10qNrTNesNJ5hIH2iaTQsfwCycv6zs=",
+  "sealed": "AAECAwQFBgcICQoLG+7GWR+wHCtu3HaH8Wz/pOd7JUfsVVjOAZSqvYg6791kNrzYkxDfWbW2cdQS+gY53cKJBjXHZPJgbyngtQwnhWm9UMV5OW3OqPEHlsgUBgmZk3GcwEvMzuuwp+vjYwfgVmO4ip9R7946SEZoMlUukO0F311USdJMZca3Zasd0K4hv9WKso4N/H/CQs3eeAIlrN4zV8GeZleaUf4X/+EPH8nZN14wq5+ighXaTFHvauecVZuAMu+reEc5nglHK6uoHxl7HBqo66jXUa+EqnHPUhxqo/YElqqNqfeOHFNoFXl4B+A=",
+  "payload": {
+    "v": 1,
+    "id": "n-0123456789abcdef",
+    "ws": "w-5eed0001",
+    "title": "Harbour Notes",
+    "kind": "mention",
+    "space": "",
+    "file": "f-doc00001",
+    "text": "Maya Chen mentioned you in “Plan – Q1 ✈”",
+    "at": 1782900000000,
+    "unread": 3
+  }
+}

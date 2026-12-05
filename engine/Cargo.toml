@@ -31,6 +31,10 @@ rustls-platform-verifier = "0.7"
 sha2 = "0.10"
 diffy = "0.4"
 getrandom = "0.2"
+# The key a phone's notifications are sealed with, made from the device's
+# secret (src/cloud/push.rs): HKDF from the crypto rustls already brings.
+ring = "0.17"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The version store gzips its blobs and its snapshot files; the export writes
 # one tar.gz of the workspace and its store. Both are pure Rust.

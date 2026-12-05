@@ -465,6 +465,7 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
       db.prepare(`DELETE FROM presence WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM leases WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM notifications WHERE member_id = ? AND member_id ${here}`).bind(id),
+      db.prepare(`DELETE FROM push_devices WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM tokens WHERE member_id = ? AND member_id ${here}`).bind(id),
       db
         .prepare(`DELETE FROM invites WHERE EXISTS (SELECT 1 FROM members WHERE id = ? AND role = 'owner' AND id ${here})`)
@@ -532,7 +533,8 @@ export async function listDevices(env: Env, of: string | null): Promise<Device[]
  *  through this table, so there is no session to expire. Its presence row and
  *  its lease go in the same batch — a device that has just been shown the
  *  door should not stay "here now", or keep a document view-only for everyone
- *  else, for the TTL's minute and a half. The token is written down in
+ *  else, for the TTL's minute and a half — and so does its having signed up
+ *  to be told while its app is closed (push.ts). The token is written down in
  *  `removed_tokens` first, so that device is told its access was taken away
  *  and deletes its copy (`isRemovedToken`). */
 export async function signOutDevice(
@@ -550,6 +552,7 @@ export async function signOutDevice(
         .bind(id, caller, flag, Date.now()),
       db.prepare(`DELETE FROM presence WHERE device_id = (SELECT device_id FROM tokens WHERE ${mine})`).bind(id, caller, flag),
       db.prepare(`DELETE FROM leases WHERE device_id = (SELECT device_id FROM tokens WHERE ${mine})`).bind(id, caller, flag),
+      db.prepare(`DELETE FROM push_devices WHERE token_id = (SELECT id FROM tokens WHERE ${mine})`).bind(id, caller, flag),
       db.prepare(`DELETE FROM tokens WHERE ${mine}`).bind(id, caller, flag),
     ]);
     if ((results.at(-1)?.meta.changes ?? 0) > 0) return true;
@@ -565,12 +568,14 @@ export async function signOutDevice(
 /** A device ending its own sign-in: it is leaving, not being shown the door.
  *  So nothing goes to `removed_tokens` — that list is what has a device
  *  delete its copy, and what a person does with the copy on a device they
- *  are holding is theirs to say. Its presence and its lease go with it. */
+ *  are holding is theirs to say. Its presence and its lease go with it, and
+ *  nothing more is sent to it while its app is closed. */
 export async function endSession(env: Env, tokenId: string): Promise<boolean | null> {
   return withDb(env, async (db) => {
     const results = await db.batch([
       db.prepare("DELETE FROM presence WHERE device_id = (SELECT device_id FROM tokens WHERE id = ?)").bind(tokenId),
       db.prepare("DELETE FROM leases WHERE device_id = (SELECT device_id FROM tokens WHERE id = ?)").bind(tokenId),
+      db.prepare("DELETE FROM push_devices WHERE token_id = ?").bind(tokenId),
       db.prepare("DELETE FROM tokens WHERE id = ?").bind(tokenId),
     ]);
     return (results.at(-1)?.meta.changes ?? 0) > 0;

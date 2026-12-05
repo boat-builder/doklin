@@ -368,9 +368,16 @@ export type ShareAsk = {
  * the id is anybody else's, or was this person's for something else.
  *
  * Each person it is now shared with is told so, but the ones who could open
- * it already because they can open the section it sits in.
+ * it already because they can open the section it sits in: in a row that
+ * carries `now`, which is how whoever sends it on to a phone finds it
+ * (`pushAfter`, push.ts).
  */
-export async function createSpace(env: Env, auth: Auth, ask: ShareAsk): Promise<Space | { unknown: string[] } | "taken" | null> {
+export async function createSpace(
+  env: Env,
+  auth: Auth,
+  ask: ShareAsk,
+  now = Date.now(),
+): Promise<Space | { unknown: string[] } | "taken" | null> {
   return withDb(env, async (db) => {
     const me = auth.memberId;
     const wanted = [...new Set(ask.people)].filter((id) => id !== me);
@@ -378,7 +385,6 @@ export async function createSpace(env: Env, auth: Auth, ask: ShareAsk): Promise<
     const unknown = wanted.filter((id) => !here.has(id));
     if (unknown.length > 0) return { unknown };
 
-    const now = Date.now();
     const opens = new Set([...ask.parent.members, ...ask.parent.above]);
     const people = [
       ...tellShared(db, me, ask.id, wanted.filter((id) => !opens.has(id)), now),
@@ -457,17 +463,17 @@ export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): 
 
 /**
  * Share something with one more person, who is told so unless they could
- * open it already. "missing" when that id is not a person here; adding
- * someone already on it changes nothing.
+ * open it already, in a row that carries `at`. "missing" when that id is not
+ * a person here; adding someone already on it changes nothing.
  */
 export async function addToSpace(
   env: Env,
   auth: Auth,
   space: Space,
   person: string,
+  at = Date.now(),
 ): Promise<Space | "missing" | null> {
   return withDb(env, async (db) => {
-    const at = Date.now();
     await db.batch([
       ...tellShared(db, auth.memberId, space.id, space.above.includes(person) ? [] : [person], at),
       // `SELECT … FROM members` is the check: no row for a person who is not here.

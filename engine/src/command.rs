@@ -131,6 +131,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         }
         "cloud_banners" => json(cloud::cloud_banners(core)?),
         "cloud_set_banners" => json(cloud::cloud_set_banners(core, a.get("on")?)?),
+        "cloud_set_push" => json(cloud::cloud_set_push(core, a.get("address")?, a.get("env")?, a.get("secret")?)?),
         "cloud_pages" => json(cloud::cloud_pages(core, a.get("root")?).await?),
         "cloud_page_take_down" => json(cloud::cloud_page_take_down(core, a.get("root")?, a.get("slug")?).await?),
         "cloud_wipe" => json(cloud::cloud_wipe(core, a.get("root")?).await?),
