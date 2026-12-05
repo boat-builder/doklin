@@ -99,8 +99,6 @@ public final class Workspaces {
     @ObservationIgnored private var heardStatuses: UInt64 = 0
     @ObservationIgnored private var heardVersions: UInt64 = 0
     @ObservationIgnored private let remembered: UserDefaults
-    /// A workspace just joined, whose status the engine has not sent yet.
-    @ObservationIgnored private var arriving: String?
     /// A sign-in a line bought whose download has not finished: the line's
     /// code works once, so trying again downloads with this rather than
     /// asking for a new line. Held in memory only.
@@ -182,10 +180,8 @@ public final class Workspaces {
         if let selected, let status = all.first(where: { $0.root == selected }) {
             // By id, not by path: iOS moves the app's folder between launches.
             remembered.set(status.wsId, forKey: Self.selectedKey)
-            if arriving == selected { arriving = nil }
             return
         }
-        if let selected, selected == arriving { return }
         let wanted = remembered.string(forKey: Self.selectedKey)
         selected = (all.first { $0.wsId == wanted } ?? all.first)?.root
     }
@@ -364,7 +360,10 @@ public final class Workspaces {
             throw DoklinError("\(error.message) The line is still good on this iPhone: choose Join again to retry.")
         }
         bought = nil
-        arriving = root
+        // The engine lists a workspace from the moment it holds it, so the
+        // list asked for now has this one, and any list taken before it is
+        // older and dropped: chosen once it is in.
+        await refresh()
         select(root)
         try? await Engine.shared.run("versions_reconcile")
         await refresh()
