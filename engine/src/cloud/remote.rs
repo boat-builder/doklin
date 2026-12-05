@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::manifest::{Beat, Manifest, PollResponse, PublicKind, SpaceEntry, SpaceKind};
 use super::pace::{Limits, Usage};
+use super::push::SignUp;
 use super::versions::VersionsIndex;
 
 /* ---------- What the worker knows ---------- */
@@ -515,6 +516,15 @@ pub trait Remote: Send + Sync + 'static {
     /// them at most. The domain tells each of those people who can open the
     /// document, and never this device's own person.
     fn tell_mentioned(&self, items: &[Mentioned]) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
+
+    /// `PUT /api/push`: this device signs up to be told while its app is
+    /// closed — where Apple reaches it, and the key what it is sent is
+    /// sealed with. Said again, it takes the place of what was said.
+    /// `NotFound` from a worker from before this.
+    fn push_sign_up(&self, sign_up: &SignUp) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
+
+    /// `DELETE /api/push`: no longer.
+    fn push_sign_off(&self) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
 
     /* ----- spaces ----- */
 
@@ -1132,6 +1142,27 @@ impl Remote for HttpRemote {
     fn tell_mentioned(&self, items: &[Mentioned]) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
         let body = json!({ "items": items });
         async move { self.post_json("notifications/mentions", &body).await.map(|_| ()) }
+    }
+
+    fn push_sign_up(&self, sign_up: &SignUp) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        let body = serde_json::to_vec(sign_up).unwrap_or_default();
+        async move {
+            let res = self
+                .auth(self.client.put(self.url("push")))
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .map_err(transport_err)?;
+            expect_status(res).await.map(|_| ())
+        }
+    }
+
+    fn push_sign_off(&self) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        async move {
+            let res = self.auth(self.client.delete(self.url("push"))).send().await.map_err(transport_err)?;
+            expect_status(res).await.map(|_| ())
+        }
     }
 
     fn space(&self, id: &str) -> Self {
