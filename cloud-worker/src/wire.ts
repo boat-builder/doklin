@@ -125,7 +125,7 @@ export type Notification = {
 };
 
 /** What the poll says of the caller's notifications: how many are unread
- *  (100 at most: `UNREAD_MOST`, notifications.ts), and when the newest of
+ *  (100 at most: `UNREAD_MOST`, unread.ts), and when the newest of
  *  those was written (0 when none is). */
 export type Unread = { unread: number; latest: number };
 
@@ -203,6 +203,9 @@ export type MetaAnswer = {
   superadmin: { id: string; name: string } | null;
   people: DirectoryEntry[];
   limits: Limits;
+  /** Whether this domain tells phones whose app is closed (push.ts): the
+   *  superadmin's to say, and true until they say otherwise. */
+  push: boolean;
 };
 
 /** `GET|POST /api/poll`. When the database cannot say, `presence` is empty
