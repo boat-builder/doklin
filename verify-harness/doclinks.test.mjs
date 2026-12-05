@@ -3,8 +3,9 @@
 // may not reach; and in a workspace, the record a link to a document is
 // filed under, the path between two notes, resolving by id or by path, the
 // words a named link shows, and what a save writes; and a *Copy link* as
-// src/pageLink.ts makes and reads one; and the inline links of a note's
-// markdown, as the worker finds them (cloud-worker/src/noteLinks.ts). Run:
+// src/pageLink.ts makes and reads one; the inline links of a note's
+// markdown, as the worker finds them (cloud-worker/src/noteLinks.ts); and
+// what a move does to a note's links (cloud-worker/src/movedLinks.ts). Run:
 //
 //   node verify-harness/doclinks.test.mjs
 //
@@ -68,7 +69,20 @@ const noteOut = await build({
   },
 });
 const noteChunk = (Array.isArray(noteOut) ? noteOut[0] : noteOut).output.find((o) => o.type === "chunk");
-const { linksIn } = await import(`data:text/javascript,${encodeURIComponent(noteChunk.code)}`);
+const { linksIn, replaced } = await import(`data:text/javascript,${encodeURIComponent(noteChunk.code)}`);
+// What a move does to a note's links, which the engine says too
+// (engine/src/links/moved.rs).
+const movedOut = await build({
+  configFile: false,
+  logLevel: "warn",
+  build: {
+    write: false,
+    target: "es2022",
+    lib: { entry: path.join(repoRoot, "cloud-worker", "src", "movedLinks.ts"), formats: ["es"], fileName: "ml" },
+  },
+});
+const movedChunk = (Array.isArray(movedOut) ? movedOut[0] : movedOut).output.find((o) => o.type === "chunk");
+const { afterMove } = await import(`data:text/javascript,${encodeURIComponent(movedChunk.code)}`);
 
 const NOTE = "/Users/me/notes/projects/plan.md";
 
@@ -144,11 +158,33 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   for (const c of fx.key) assert.equal(linkKey(c.href), c.key, `linkKey ${JSON.stringify(c.href)}`);
   for (const c of fx.target) assert.equal(keyTarget(c.key, c.from), c.path, `keyTarget ${c.key} from ${c.from}`);
   for (const c of fx.written) {
+    const links = linksIn(c.md);
     assert.deepEqual(
-      linksIn(c.md).map((l) => l.href),
+      links.map((l) => l.href),
       c.hrefs,
       `linksIn: ${c.about}`,
     );
+    assert.deepEqual(
+      links.map((l) => l.words),
+      c.words,
+      `linksIn, the words: ${c.about}`,
+    );
+    const marked = links.flatMap((l, i) => (l.at ? [{ at: l.at.label, text: `L${i}` }, { at: l.at.dest, text: `D${i}` }] : []));
+    assert.equal(replaced(c.md, marked), c.placed, `linksIn, where each is: ${c.about}`);
+  }
+  assert.ok(fx.moved.length >= 24, "the cases of a move were not read");
+  for (const c of fx.moved) {
+    const places = (when) =>
+      indexDocuments(
+        c.docs.map((d) => (when === "after" && d.to ? { ...d.to, fileId: d.fileId } : { path: d.path, section: d.section, fileId: d.fileId })),
+      );
+    const here = { path: c.note.path, section: c.note.section };
+    const got = afterMove(
+      { before: here, after: c.note.to ?? here },
+      { text: c.md, records: c.records },
+      { before: places("before"), after: places("after") },
+    );
+    assert.deepEqual(got, c.to === null ? null : { text: c.to.text, records: c.to.records }, `afterMove: ${c.about}`);
   }
   for (const c of fx.relativePath) {
     assert.equal(relativePath(c.from, c.to), c.path, `relativePath ${c.from} → ${c.to}`);
