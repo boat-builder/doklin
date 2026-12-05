@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "doklin"
-version = "0.1.173"
+version = "0.1.174"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -1075,6 +1075,7 @@ dependencies = [
 name = "doklin-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "diffy",
  "flate2",
@@ -1083,6 +1084,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "reqwest 0.12.28",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "serde",

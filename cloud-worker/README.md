@@ -26,9 +26,10 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 ```
 GET  /api/meta  {version, workspace: {id,name,createdAt,createdBy}|null, d1: schema|null,
      you: {role, can: [actions], tokenId, memberId, email, name}, superadmin: {id, name}|null,
-     people: [{id, name, person?, gone?}], limits}; people = members then agents, an agent
-     with `person`, whose it is, a removed person with `gone: true`. With the key: {version,
-     workspace, d1}. Runs the D1 migration (once per isolate).
+     people: [{id, name, person?, gone?}], limits, push}; people = members then agents, an agent
+     with `person`, whose it is, a removed person with `gone: true`; push = whether this domain
+     tells phones whose app is closed (Push). With the key: {version, workspace, d1}. Runs the
+     D1 migration (once per isolate).
 POST /api/workspace  superadmin; {name, deviceName?} → 201 {id, name, createdAt, createdBy,
      manifestEtag}; 409 {workspace} when bound
 GET  /api/workspace  {id, name, createdAt, createdBy, files, bytes}
@@ -44,6 +45,8 @@ POST /api/poll  same answer; body {name, path?, space?, take?, ttl?} | {leave: t
      notifications null, the Free limits with fleetToday null, etag still answered
 PUT  /api/settings/plan  superadmin (`workspace.manage`); {plan: "free"|"paid"} → {limits};
      400 another plan; 503 D1 down
+PUT  /api/settings/push  superadmin (`workspace.manage`); {on: boolean} → {push}; 400 anything
+     else; 503 D1 down (Push)
 GET  /api/manifest[?since=e]  body + x-manifest-etag; 304 unchanged
 PUT  /api/manifest  x-base-etag (428 without) → {etag, seq} + x-manifest-etag; 412 {etag} lost
      race; 400 invalid; 426 other manifest version; 413 > 4 MB; 409 {error, taken: [slug]} when
@@ -187,6 +190,45 @@ POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} �
   caused stay), with a share when it is erased, and a `shared` row when its reader is taken off
   that share.
 
+## Push (`src/push.ts`; a person's device only, never a browser or an agent)
+
+```
+PUT    /api/push  {address, env: production|sandbox, key, keyId} → 204: the calling device is
+       told while its app is closed. address = the token Apple gave the app, lower-case hex
+       (64 to 200); key = 32 bytes in base64; keyId = 16 hex digits. Said again, it takes the
+       place of what was said; 400 anything else; 503 D1 down
+DELETE /api/push  → 204: no longer, however often it is said
+```
+
+- A row a sign-in (`push_devices`, by `token_id`). An address is one sign-in's: a sign-up
+  takes it from any other. The row goes with its sign-in, however that ends, and when the
+  relay answers `gone` for its address.
+- **Every notification row written is sent to its reader's signed-up devices**
+  (`pushAfter`, after the response): by `mentions`, a browser's save, an agent's write, and
+  each route that puts somebody on a share. Found again by `(member_id, at, actor)`, so a
+  route that writes rows passes `pushAfter` the `at` it wrote them with. 200 device rows a
+  telling at most; a row read before it is sent is not sent.
+- **Best effort, never queued, never the request's failure.** What is not sent is in the
+  list. `settings.push = off` (absent = on) sends nothing and keeps who signed up.
+- **What leaves the domain** is one `POST https://push.doklin.cc/v1/push` (`RELAY`;
+  [relay/README.md](../relay/README.md), 40 a request, `later` tried once more):
+  `{pushes: [{to: address, env, kind, id, sealed, key: keyId}]}`. No name, no workspace id,
+  no credential. Nothing else in this worker fetches another host.
+- `sealed` = base64 of nonce (12) ‖ AES-256-GCM ciphertext ‖ tag (16), no associated data,
+  under the row's `key`, of the JSON
+  `{v: 1, id, ws, title, kind, space, file?, text, at, unread}`: `ws` and `title` the
+  workspace's id and name, `text` the sentence the apps show for the row
+  (`notificationWords.ts` ⇄ `Engine::named`, **change both**; 300 characters at most),
+  `unread` the reader's count as the poll says it, this row counted. A field is added,
+  never changed.
+- The device's `key` is HKDF-SHA256 of a secret it keeps, no salt, info
+  `doklin-push-1:<keyId>`, 32 bytes (`engine/src/cloud/push.rs`): a key for each workspace,
+  which no workspace can turn into another's. `verify-harness/push-fixture.json` is one
+  secret, key, sealed notification and payload; the worker's tests and the engine's read it.
+- A mention's document is named from its section's manifest as it is when the row is sent,
+  `MAX_SECTIONS_READ` sections a telling; past that, and for a file no manifest has, the
+  sentence names the section.
+
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
 
 ```
@@ -224,17 +266,19 @@ GET    /api/auth/members  any person; everyone not removed, with role (`superadm
 PATCH  /api/auth/members/<id>  {role: owner|member} → {member}; owner → member withdraws every
        pending invite
 DELETE /api/auth/members/<id>  the row stays with disabled = 1, role member; their invite, tokens,
-       presence, leases, notifications, what was shared with them and agents go (their My files
-       stays); token hashes go to removed_tokens; removing an owner withdraws every pending invite
+       presence, leases, notifications, push sign-ups, what was shared with them and agents go
+       (their My files stays); token hashes go to removed_tokens; removing an owner withdraws
+       every pending invite
 POST   /api/auth/devices/code  anyone; {codeHash, expiresAt ≤ 24 h} → 201 {code: {id, createdAt, expiresAt}}:
        a code for a device of the caller's own, stored as their pending invite (replacing it) and
        redeemed by join
 GET    /api/auth/devices  anyone; the caller's devices, an owner everyone's: {devices: [{id, memberId,
        email, deviceId, deviceName, createdAt}]} — never a hash
 DELETE /api/auth/devices/<id>  its person, or an owner but not one of the superadmin's (409); its
-       hash goes to removed_tokens. Somebody else's is `404` to a member
-DELETE /api/auth/session  a device ending its own sign-in: its row, presence and lease go, nothing
-       goes to removed_tokens. A browser's answer also ends it there (Browser version)
+       hash goes to removed_tokens, its push sign-up with it. Somebody else's is `404` to a member
+DELETE /api/auth/session  a device ending its own sign-in: its row, presence, lease and push
+       sign-up go, nothing goes to removed_tokens. A browser's answer also ends it there
+       (Browser version)
 POST   /api/auth/agents  anyone; {name, scopes, codeHash, expiresAt ≤ 24 h} → 201 {agent}: the caller's
 GET    /api/auth/agents  anyone; the caller's agents, an owner everyone's: {agents: [{id, name, scopes,
        createdAt, lastUsedAt, memberId, mine, machines: [{id, host, createdAt}],
@@ -396,9 +440,9 @@ authenticates (400 days from the app's last start).
   spaces/<id>/restore`, `PUT|DELETE spaces/<id>/members/<id>`), each for the
   people who can open the share as for a Mac. Everything else → `403`: a
   manifest or blob `PUT`, `versions/…`, `workspace`, `settings/plan`,
-  `admin/wipe`, `GET spaces`, `POST notifications/mentions` (a browser's
-  save says whom it mentions). **A route added to `ALSO` must change nothing
-  on `GET`.**
+  `settings/push`, `push`, `admin/wipe`, `GET spaces`, `POST
+  notifications/mentions` (a browser's save says whom it mentions). **A route
+  added to `ALSO` must change nothing on `GET`.**
 - Ended: `DELETE /api/auth/session` and `401 {removed: true}` answer a browser
   with `Set-Cookie` (`Max-Age=0`) and `Clear-Site-Data: "cache", "storage"`. A
   cookie that is nobody's → `401` + the `Set-Cookie` alone.
@@ -608,7 +652,7 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   for its own change, over the list as it is then: the later change wins.
 - Other `version` → `426`, sentence names which side is behind.
 
-## D1 (`src/schema.ts`, schema 14)
+## D1 (`src/schema.ts`, schema 15)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -641,7 +685,11 @@ notifications (id n-… minted by the table, member_id, kind shared|mention, act
                agent; space_id = the share, or a mention's section ('' = shared); file_id = a
                mention's file, '' for a share; by (member_id, at, id), and the unread rows by
                (member_id, at, space_id)
-settings      (key PK, value)           key plan: free | paid; a wipe keeps it
+push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
+               a sign-in told while its app is closed (Push); by member_id; no foreign key:
+               every route that ends a sign-in deletes its row, and a send joins `tokens`
+settings      (key PK, value)           key plan: free | paid; key push: on | off, absent = on;
+                                        a wipe keeps it
 usage         (who PK, day, requests, at)  who = tokenId, day = floor(ms / 86400000); one report a
                                         credential, yesterday's swept by the next; a wipe keeps it
 ```

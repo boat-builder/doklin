@@ -18,7 +18,7 @@
 // flowchart module then answer instead of 404ing.
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -93,7 +93,7 @@ const MANIFEST_VERSION = Number(
 );
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 14;
+const D1_SCHEMA = 15;
 const D1_TABLES = [
   "addresses",
   "agent_codes",
@@ -106,6 +106,7 @@ const D1_TABLES = [
   "meta",
   "notifications",
   "presence",
+  "push_devices",
   "removed_tokens",
   "search_state",
   "search_text",
@@ -279,7 +280,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(
     db.tables(),
     D1_TABLES,
-    "people and the superadmin, who is here, what they hold, what they are told, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, and the runner's own anchor",
+    "people and the superadmin, who is here, what they hold, what they are told and which of their phones are, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, and the runner's own anchor",
   );
   assert.equal(db.value("SELECT schema_version FROM meta WHERE key = 'schema'"), D1_SCHEMA);
   assert.equal(db.rows("SELECT * FROM meta").length, 1, "one row, and re-running never adds another");
@@ -291,7 +292,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(db.queries, [], "a migrated isolate's probe asks the database nothing");
 });
 
-await test("d1: a database at schema 9 takes steps 10 to 14 — settings, usage, links, tags and notifications made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
+await test("d1: a database at schema 9 takes steps 10 to 15 — settings, usage, links, tags, notifications and push_devices made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
   const at9 = new FakeD1();
   const probe = (isolate) =>
     isolate.fetch(new Request("https://nine.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
@@ -306,6 +307,7 @@ await test("d1: a database at schema 9 takes steps 10 to 14 — settings, usage,
   at9.run("DROP TABLE links");
   at9.run("DROP TABLE tags");
   at9.run("DROP TABLE notifications");
+  at9.run("DROP TABLE push_devices");
   at9.run("DROP TABLE presence");
   at9.run(
     "CREATE TABLE presence (device_id TEXT PRIMARY KEY, member_id TEXT, device_name TEXT NOT NULL, space_id TEXT NOT NULL DEFAULT '', path TEXT, ts INTEGER NOT NULL)",
@@ -8249,6 +8251,365 @@ await test("mentions: an agent's write gives a name exactly one person has its r
   assert.deepEqual(mentionRows(), [[maya, PAT_BOT.id, "", html]]);
 });
 
+/* ---------- Being told while the app is closed ---------- */
+
+/** The relay, for the length of `fn`: every request the worker made of it,
+ *  each answered by `answer` — the results for its pushes (all `sent` when
+ *  it says nothing), a status in place of an answer, or an error for a
+ *  relay that could not be reached. Nothing else the worker does asks the
+ *  network anything. */
+async function withRelay(answer, fn) {
+  const real = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    const { pushes } = JSON.parse(init.body);
+    asked.push({ url: String(url), method: init.method, headers: init.headers, text: init.body, pushes });
+    const said = await answer(pushes, asked.length);
+    if (said instanceof Error) throw said;
+    if (typeof said === "number") return new Response("{}", { status: said });
+    return Response.json({ results: said ?? pushes.map(() => "sent") });
+  };
+  try {
+    return await fn(asked);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+/** A device's key for this workspace, as it makes one: 32 bytes, in base64. */
+const pushKey = () => randomBytes(32).toString("base64");
+/** What a phone does with what it is sent: open it with its key (verify-harness/push-fixture.json). */
+const unseal = (key, sealed) => {
+  const bytes = Buffer.from(sealed, "base64");
+  const opened = createDecipheriv("aes-256-gcm", Buffer.from(key, "base64"), bytes.subarray(0, 12));
+  opened.setAuthTag(bytes.subarray(bytes.length - 16));
+  return JSON.parse(Buffer.concat([opened.update(bytes.subarray(12, bytes.length - 16)), opened.final()]).toString("utf8"));
+};
+const signUp = (token, device, body) => call("/api/push", { method: "PUT", token, device, body });
+const signedUp = () => db.rows("SELECT token_id, member_id, address, env, key, key_id FROM push_devices ORDER BY at, token_id");
+/** Another device of `token`'s person, signed in with a code of theirs. */
+async function phoneOf(token, body, deviceId, deviceName) {
+  const joined = await call("/api/auth/join", { method: "POST", device: deviceId, body: { code: await codeFor(body, token), deviceId, deviceName } });
+  assert.equal(joined.status, 201, joined.text);
+  return joined.json;
+}
+/** A phone: its sign-in, where Apple reaches it, and the key it made. */
+let MAYA_PHONE;
+let BO_PHONE;
+
+await test("push: a person's device signs up to be told while its app is closed — one row for its sign-in, replaced when it says so again, and an address is one sign-in's; never a browser, never an agent", async () => {
+  assert.deepEqual(signedUp(), []);
+  const phone = await phoneOf(MAYA.token, "MAYAPHNE000000000001", "d-mayaphone", "Maya's iPhone");
+  MAYA_PHONE = { ...phone, device: "d-mayaphone", address: "a1".repeat(32), key: pushKey(), keyId: "00000000000000a1" };
+  const body = { address: MAYA_PHONE.address, env: "production", key: MAYA_PHONE.key, keyId: MAYA_PHONE.keyId };
+
+  for (const bad of [
+    {},
+    { ...body, address: "A1".repeat(32) },
+    { ...body, address: "a1".repeat(31) },
+    { ...body, address: 7 },
+    { ...body, env: "staging" },
+    { ...body, key: "short" },
+    { ...body, key: randomBytes(31).toString("base64") },
+    { ...body, key: randomBytes(33).toString("base64") },
+    { ...body, keyId: "a1" },
+    { ...body, keyId: "0000000000000A1" },
+  ]) {
+    const res = await signUp(phone.token, "d-mayaphone", bad);
+    assert.equal(res.status, 400, JSON.stringify(bad).slice(0, 80));
+    assert.equal(typeof res.json.error, "string");
+  }
+  assert.deepEqual(signedUp(), [], "a refused sign-up wrote nothing");
+
+  const up = await signUp(phone.token, "d-mayaphone", body);
+  assert.equal(up.status, 204, up.text);
+  const row = { token_id: phone.tokenId, member_id: MAYA.member.id, address: MAYA_PHONE.address, env: "production", key: MAYA_PHONE.key, key_id: MAYA_PHONE.keyId };
+  assert.deepEqual(signedUp(), [row], "by its sign-in, for its person");
+
+  // Said again — Apple gave it another address, it made another key: the row is replaced.
+  MAYA_PHONE = { ...MAYA_PHONE, address: "a2".repeat(32), key: pushKey(), keyId: "00000000000000a2" };
+  assert.equal((await signUp(phone.token, "d-mayaphone", { address: MAYA_PHONE.address, env: "sandbox", key: MAYA_PHONE.key, keyId: MAYA_PHONE.keyId })).status, 204);
+  assert.deepEqual(signedUp(), [{ ...row, address: MAYA_PHONE.address, env: "sandbox", key: MAYA_PHONE.key, key_id: MAYA_PHONE.keyId }]);
+
+  // The app deleted and put back: a new sign-in, at the address the old one had. The old one is not told as well.
+  const again = await phoneOf(MAYA.token, "MAYAPHNE000000000002", "d-mayaphone2", "Maya's iPhone");
+  const key = pushKey();
+  assert.equal((await signUp(again.token, "d-mayaphone2", { address: MAYA_PHONE.address, env: "production", key, keyId: "00000000000000a3" })).status, 204);
+  assert.deepEqual(signedUp(), [{ ...row, token_id: again.tokenId, address: MAYA_PHONE.address, key, key_id: "00000000000000a3" }]);
+  MAYA_PHONE = { ...MAYA_PHONE, ...again, device: "d-mayaphone2", key, keyId: "00000000000000a3" };
+
+  // Signing off, which is done as often as it is said.
+  const off = () => call("/api/push", { method: "DELETE", token: MAYA_PHONE.token, device: MAYA_PHONE.device });
+  assert.equal((await off()).status, 204);
+  assert.deepEqual(signedUp(), []);
+  assert.equal((await off()).status, 204);
+
+  // A person's device only.
+  assert.equal((await browser("/api/push", { method: "PUT", cookie: WEB, body })).status, 403, "a browser has no app to close");
+  assert.equal((await as(PAT_BOT)("/api/push", { method: "PUT", body })).status, 403, "and an agent is told nothing");
+  assert.equal((await call("/api/push", { method: "PUT", body })).status, 401);
+  for (const method of ["GET", "POST"]) assert.equal((await call("/api/push", { method, token: MAYA_PHONE.token, device: MAYA_PHONE.device })).status, 405);
+  assert.equal((await call("/api/push/devices", { token: MAYA_PHONE.token, device: MAYA_PHONE.device })).status, 404);
+  assert.deepEqual(signedUp(), []);
+
+  // The phones the tests below tell: Maya's, and Bo's, which runs a build from Xcode.
+  assert.equal((await signUp(MAYA_PHONE.token, MAYA_PHONE.device, { address: MAYA_PHONE.address, env: "production", key: MAYA_PHONE.key, keyId: MAYA_PHONE.keyId })).status, 204);
+  const bo = await phoneOf(BO.token, "BQPHNEBQPHNEBQPHNE01", "d-bophone", "Bo's iPhone");
+  BO_PHONE = { ...bo, device: "d-bophone", address: "b0".repeat(40), key: pushKey(), keyId: "00000000000000b0" };
+  assert.equal((await signUp(bo.token, "d-bophone", { address: BO_PHONE.address, env: "sandbox", key: BO_PHONE.key, keyId: BO_PHONE.keyId })).status, 204);
+  assert.equal(signedUp().length, 2);
+});
+
+await test("push: what the worker seals is what a phone opens — the fixture every side is held to", async () => {
+  const fixture = JSON.parse(readFileSync(path.join(workerDir, "..", "verify-harness", "push-fixture.json"), "utf8"));
+  assert.deepEqual(unseal(fixture.key, fixture.sealed), fixture.payload, "the fixture opens as a phone opens one");
+  assert.deepEqual(
+    Buffer.from(hkdfSync("sha256", Buffer.from(fixture.secret, "base64"), Buffer.alloc(0), `doklin-push-1:${fixture.keyId}`, 32)).toString("base64"),
+    fixture.key,
+    "and its key is the one a device makes from its secret",
+  );
+});
+
+await test("push: a mention is worded as the apps word it, sealed for each phone of whom it tells, and handed to the relay — which is told an address, a kind and an id, and nothing it can read", async () => {
+  db.run("DELETE FROM notifications");
+  const [maya, bo] = [MAYA.member.id, BO.member.id];
+  const workspace = (await call("/api/workspace", { token: OWNER })).json;
+  const [note] = entryAt(storedManifest(), "mentions/Plan.md");
+  const rowOf = (member, file = note) => db.rows("SELECT id, at FROM notifications WHERE member_id = ? AND file_id = ?", member, file)[0];
+
+  await withRelay(() => undefined, async (asked) => {
+    // Alice's Mac says whom the note it just synced mentions. Maya has a phone, a Mac and no more; Bo a phone.
+    assert.equal((await mention(MEMBER, [{ space: "", file: note, people: [maya, bo, JO.member.id] }])).status, 202);
+    assert.equal(asked.length, 1, "one request, whoever it tells");
+    const [request] = asked;
+    assert.deepEqual([request.url, request.method, request.headers], ["https://push.doklin.cc/v1/push", "POST", { "content-type": "application/json" }]);
+    assert.equal(request.headers.authorization, undefined, "no credential of this domain's goes with it");
+    assert.equal(request.pushes.length, 2, "a phone each: Jo has none, and Maya's Mac did not sign up");
+    const mine = request.pushes.find((p) => p.to === MAYA_PHONE.address);
+    const his = request.pushes.find((p) => p.to === BO_PHONE.address);
+    const { sealed, ...plain } = mine;
+    assert.deepEqual(plain, { to: MAYA_PHONE.address, env: "production", kind: "mention", id: rowOf(maya).id, key: MAYA_PHONE.keyId });
+    assert.deepEqual([his.env, his.id, his.key], ["sandbox", rowOf(bo).id, BO_PHONE.keyId]);
+    // Nothing the relay is handed says who, what or where.
+    for (const word of ["Alice", "Maya", "Plan", workspace.name, workspace.id, note, maya, ALICE.id, "notes.example.com"]) {
+      assert.ok(!request.text.includes(word), `the relay is not told ${word}`);
+    }
+
+    // Maya's phone opens hers, and only hers.
+    assert.deepEqual(unseal(MAYA_PHONE.key, sealed), {
+      v: 1,
+      id: rowOf(maya).id,
+      ws: workspace.id,
+      title: workspace.name,
+      kind: "mention",
+      space: "",
+      file: note,
+      text: "Alice mentioned you in “Plan”",
+      at: rowOf(maya).at,
+      unread: 1,
+    });
+    assert.throws(() => unseal(MAYA_PHONE.key, his.sealed), "a key opens what was sealed for its device, and nothing else");
+    assert.equal(unseal(BO_PHONE.key, his.sealed).text, "Alice mentioned you in “Plan”");
+    assert.notEqual(Buffer.from(sealed, "base64").subarray(0, 12).toString("hex"), Buffer.from(his.sealed, "base64").subarray(0, 12).toString("hex"), "each under a nonce of its own");
+
+    // Said again while it is unread: the row moves, and the phone is told of the same notification again.
+    db.run("UPDATE notifications SET at = at - 60000");
+    await mention(MEMBER, [{ space: "", file: note, people: [maya] }]);
+    assert.deepEqual(asked[1].pushes.map((p) => [p.to, p.id]), [[MAYA_PHONE.address, rowOf(maya).id]], "by the id it had, so it takes the place of itself");
+    assert.equal(unseal(MAYA_PHONE.key, asked[1].pushes[0].sealed).at, rowOf(maya).at);
+
+    // The count is the one the app's badge shows: every unread one of hers, this one counted.
+    await mention(OWNER, [{ space: "", file: note, people: [maya] }]);
+    const third = unseal(MAYA_PHONE.key, asked[2].pushes[0].sealed);
+    assert.deepEqual([third.text, third.unread], ["Sherin mentioned you in “Plan”", 2]);
+    assert.equal(third.unread, (await unreadOf(MAYA.token, "d-maya")).unread);
+
+    // A document this section's manifest does not hold is said by its section.
+    await mention(MEMBER, [{ space: "", file: "f-nowhere01", people: [maya] }]);
+    const lost = unseal(MAYA_PHONE.key, asked[3].pushes[0].sealed);
+    assert.deepEqual([lost.text, lost.file], ["Alice mentioned you in a document in Library", "f-nowhere01"]);
+
+    // A browser's save and an agent's write tell the phones as a Mac's sync does.
+    const saved = await browser(`/api/web/doc?path=${encodeURIComponent("mentions/Told.md")}`, {
+      method: "PUT",
+      cookie: WEB,
+      body: { md: { text: "For @Bo Li\n", ifRev: null }, meta: { text: PEOPLE([["bo li", bo]]), ifRev: null }, mentions: [bo] },
+    });
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal(unseal(BO_PHONE.key, asked[4].pushes[0].sealed).text, "Sherin mentioned you in “Told”");
+    const wrote = await put(as(PAT_BOT), "Library/Ping/told", "# Told\n\nAsk @Maya Chen.\n");
+    assert.equal(wrote.status, 201, wrote.text);
+    const byAgent = unseal(MAYA_PHONE.key, asked[5].pushes[0].sealed);
+    assert.equal(byAgent.text, `${db.value("SELECT name FROM agents WHERE id = ?", PAT_BOT.id)} mentioned you in “told”`, "an agent by its own name");
+    assert.equal(asked.length, 6);
+  });
+});
+
+await test("push: something shared, and a mention inside it, reach the phones by the share's name and the document's", async () => {
+  db.run("DELETE FROM notifications");
+  const [maya, bo] = [MAYA.member.id, BO.member.id];
+  await withRelay(() => undefined, async (asked) => {
+    const made = await share(MEMBER, { name: "Harbour plans", members: [maya] });
+    assert.equal(made.status, 201, made.text);
+    const space = made.json.space;
+    assert.equal(asked.length, 1);
+    const told = unseal(MAYA_PHONE.key, asked[0].pushes[0].sealed);
+    const row = db.rows("SELECT id, at FROM notifications WHERE member_id = ? AND space_id = ?", maya, space.id)[0];
+    assert.deepEqual([asked[0].pushes[0].kind, asked[0].pushes[0].id], ["shared", row.id]);
+    assert.deepEqual(
+      { ...told, ws: undefined, title: undefined },
+      { v: 1, id: row.id, ws: undefined, title: undefined, kind: "shared", space: space.id, text: "Alice shared “Harbour plans” with you", at: row.at, unread: 1 },
+      "the share, and no file",
+    );
+
+    // One more person on it is told; asked for again, nobody is told twice.
+    assert.equal((await call(`/api/spaces/${space.id}/members/${bo}`, { method: "PUT", token: MEMBER })).status, 200);
+    assert.deepEqual(asked[1].pushes.map((p) => p.to), [BO_PHONE.address]);
+    assert.equal(unseal(BO_PHONE.key, asked[1].pushes[0].sealed).text, "Alice shared “Harbour plans” with you");
+    assert.equal((await call(`/api/spaces/${space.id}/members/${bo}`, { method: "PUT", token: MEMBER })).status, 200);
+    assert.equal((await share(MEMBER, { id: space.id, name: "Harbour plans", members: [maya, bo] })).status, 201);
+    assert.equal(asked.length, 2, "nothing new was written, so nothing was sent");
+
+    // A mention in it: the document as that section's manifest names it, and by its section until it does.
+    const inIt = spaceCall(space.id);
+    const etag = (await inIt("/manifest", { token: MEMBER })).headers.get("x-manifest-etag");
+    const content = "For @Bo Li\n";
+    const long = "🛳".repeat(400);
+    for (const fid of ["f-quay0001", "f-quay0003"]) {
+      assert.equal((await inIt(`/blobs/${fid}/${blobHash(content)}`, { method: "PUT", token: MEMBER, body: content })).status, 200);
+    }
+    const put = await inIt("/manifest", {
+      method: "PUT",
+      token: MEMBER,
+      headers: { "x-base-etag": etag },
+      body: manifest(
+        1,
+        {
+          "f-quay0001": { ...fileEntry("Quay/Moorings.md", 1, content), by: ALICE.id },
+          "f-quay0003": { ...fileEntry(`Quay/${long}.md`, 1, content), by: ALICE.id },
+        },
+        { name: "Harbour plans" },
+      ),
+    });
+    assert.equal(put.status, 200, put.text);
+    await mention(MEMBER, [
+      { space: space.id, file: "f-quay0001", people: [bo] },
+      { space: space.id, file: "f-quay0002", people: [maya] },
+    ]);
+    const texts = Object.fromEntries(asked[2].pushes.map((p) => [p.to, unseal(p.to === BO_PHONE.address ? BO_PHONE.key : MAYA_PHONE.key, p.sealed)]));
+    assert.deepEqual(
+      [texts[BO_PHONE.address].text, texts[BO_PHONE.address].space, texts[BO_PHONE.address].file],
+      ["Alice mentioned you in “Moorings”", space.id, "f-quay0001"],
+    );
+    assert.equal(texts[MAYA_PHONE.address].text, "Alice mentioned you in a document in Harbour plans");
+
+    // A name longer than a banner: the sentence is cut to what Apple takes, and still sent.
+    await mention(MEMBER, [{ space: space.id, file: "f-quay0003", people: [maya] }]);
+    const cut = unseal(MAYA_PHONE.key, asked[3].pushes[0].sealed).text;
+    assert.deepEqual([[...cut].length, cut.startsWith("Alice mentioned you in “🛳"), cut.endsWith("🛳…")], [300, true, true]);
+
+    // Somebody not on it is told nothing, and so is their phone.
+    assert.equal((await call(`/api/spaces/${space.id}/members/${bo}`, { method: "DELETE", token: MEMBER })).status, 204);
+    await mention(MEMBER, [{ space: space.id, file: "f-quay0001", people: [bo] }]);
+    assert.equal(asked.length, 4);
+    assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: MEMBER })).status, 200);
+  });
+});
+
+await test("push: nothing is sent where nobody signed up, to a device that signed out, or once the superadmin says so — and a relay's bad day costs the request nothing", async () => {
+  db.run("DELETE FROM notifications");
+  const [maya, bo] = [MAYA.member.id, BO.member.id];
+  const [note] = entryAt(storedManifest(), "mentions/Plan.md");
+  const again = async (people) => {
+    db.run("DELETE FROM notifications");
+    return mention(MEMBER, [{ space: "", file: note, people }]);
+  };
+
+  await withRelay(() => undefined, async (asked) => {
+    // Jo and Kim have no phone signed up: the relay is not asked at all.
+    await again([JO.member.id, KIM.member.id]);
+    assert.equal(asked.length, 0);
+    assert.equal(db.value("SELECT COUNT(*) FROM notifications"), 2, "they are told in their lists, as ever");
+
+    // The superadmin's switch: theirs alone, on until they say otherwise, and said by the probe.
+    assert.equal((await call("/api/meta", { token: MEMBER })).json.push, true);
+    assert.equal((await call("/api/settings/push", { method: "PUT", token: MEMBER, body: { on: false } })).status, 403);
+    for (const body of [{}, { on: "no" }, { on: 0 }]) {
+      assert.equal((await call("/api/settings/push", { method: "PUT", token: OWNER, body })).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await call("/api/settings/push", { token: OWNER })).status, 405);
+    const off = await call("/api/settings/push", { method: "PUT", token: OWNER, body: { on: false } });
+    assert.deepEqual([off.status, off.json], [200, { push: false }]);
+    assert.equal((await call("/api/meta", { token: MEMBER })).json.push, false, "everyone's app can say so");
+    await again([maya, bo]);
+    assert.equal(asked.length, 0, "off, nothing leaves the domain");
+    assert.equal(db.value("SELECT COUNT(*) FROM notifications"), 2);
+    assert.equal(signedUp().length, 2, "and who signed up stays signed up");
+    assert.deepEqual((await call("/api/settings/push", { method: "PUT", token: OWNER, body: { on: true } })).json, { push: true });
+    await again([maya, bo]);
+    assert.equal(asked.pop().pushes.length, 2);
+  });
+
+  // The relay's answers. An address Apple no longer knows is forgotten; what was not sent now is tried once more.
+  await withRelay(
+    (pushes, n) => (n === 1 ? pushes.map((p) => (p.to === BO_PHONE.address ? "gone" : "later")) : pushes.map(() => "later")),
+    async (asked) => {
+      assert.equal((await again([maya, bo])).status, 202);
+      assert.deepEqual(asked.map((r) => r.pushes.map((p) => p.to).sort()), [[MAYA_PHONE.address, BO_PHONE.address].sort(), [MAYA_PHONE.address]], "only what was `later`, once more");
+      assert.deepEqual(signedUp().map((r) => r.member_id), [maya], "Bo's phone is gone from the list");
+    },
+  );
+  for (const bad of [new Error("no route"), 500, ["sent", "sent", "sent"]]) {
+    await withRelay(() => bad, async (asked) => {
+      assert.equal((await again([maya])).status, 202, "the request that told her is answered all the same");
+      assert.equal(asked.length, 2, "tried once more, then let go");
+      assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE member_id = ?", maya), 1, "and she is told in her list");
+      assert.equal(signedUp().length, 1, "an answer that is none forgets nobody");
+    });
+  }
+  // A key that is no key is passed over: nothing is sent in the clear instead.
+  db.run("UPDATE push_devices SET key = 'bm90IGEga2V5'");
+  await withRelay(() => undefined, async (asked) => {
+    await again([maya]);
+    assert.equal(asked.length, 0);
+  });
+  db.run("UPDATE push_devices SET key = ?", MAYA_PHONE.key);
+
+  // Forty a request: a person with many devices is told in as many requests as that takes.
+  const many = 45;
+  for (let i = 0; i < many; i += 1) {
+    const id = `t-${String(i).padStart(8, "0")}`;
+    db.run("INSERT INTO tokens (hash, id, member_id, device_id, device_name, created_at) VALUES (?, ?, ?, ?, 'A phone', 1)", sha256(`many-${i}`), id, bo, `d-many${i}`);
+    db.run("INSERT INTO push_devices (token_id, member_id, address, env, key, key_id, at) VALUES (?, ?, ?, 'production', ?, '00000000000000ff', 1)", id, bo, `${"c".repeat(60)}${String(i).padStart(4, "0")}`, MAYA_PHONE.key);
+  }
+  await withRelay(() => undefined, async (asked) => {
+    await again([bo]);
+    assert.deepEqual(asked.map((r) => r.pushes.length), [40, 5]);
+    assert.equal(new Set(asked.flatMap((r) => r.pushes.map((p) => p.to))).size, many);
+    // A sign-in that is gone is not sent to, whatever the list still says.
+    db.run("DELETE FROM tokens WHERE id >= 't-00000010' AND id LIKE 't-000000__'");
+    asked.length = 0;
+    await again([bo]);
+    assert.deepEqual(asked.map((r) => r.pushes.length), [10]);
+  });
+  db.run("DELETE FROM push_devices WHERE member_id = ?", bo);
+  db.run("DELETE FROM tokens WHERE id LIKE 't-000000__'");
+
+  // A device that is signed out, or ends its own sign-in, or whose person is removed: its row goes with it.
+  const second = await phoneOf(MAYA.token, "MAYAPHNE000000000003", "d-mayapad", "Maya's iPad");
+  assert.equal((await signUp(second.token, "d-mayapad", { address: "a9".repeat(32), env: "production", key: pushKey(), keyId: "00000000000000a9" })).status, 204);
+  const bos = await phoneOf(BO.token, "BQPHNEBQPHNEBQPHNE02", "d-bophone2", "Bo's iPhone");
+  assert.equal((await signUp(bos.token, "d-bophone2", { address: BO_PHONE.address, env: "sandbox", key: BO_PHONE.key, keyId: BO_PHONE.keyId })).status, 204);
+  assert.equal(signedUp().length, 3);
+  assert.equal((await call(`/api/auth/devices/${second.tokenId}`, { method: "DELETE", token: MAYA.token, device: "d-maya" })).status, 204);
+  assert.deepEqual(signedUp().map((r) => r.token_id).sort(), [MAYA_PHONE.tokenId, bos.tokenId].sort(), "signed out by its person");
+  assert.equal((await call("/api/auth/session", { method: "DELETE", token: bos.token, device: "d-bophone2" })).status, 204);
+  assert.deepEqual(signedUp().map((r) => r.token_id), [MAYA_PHONE.tokenId], "a sign-in ended by its own device");
+  const temp = await joinAs("tess@example.com", "Tess", "TESSTESSTESSTESSTESS", "d-tess");
+  assert.equal((await signUp(temp.token, "d-tess", { address: "7e".repeat(32), env: "production", key: pushKey(), keyId: "000000000000007e" })).status, 204);
+  assert.equal((await call(`/api/auth/members/${temp.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
+  assert.deepEqual(signedUp().map((r) => r.token_id), [MAYA_PHONE.tokenId], "a person removed");
+});
+
 await test("web: a document or a folder is moved to exactly where the browser said, removed whole or by one version, and a folder with everything under it", async () => {
   const save = (path, body, extra = "") => browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body });
   const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
@@ -9013,6 +9374,9 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   // So is what people were told.
   assert.equal((await call("/api/notifications/mentions", { method: "POST", token: OWNER, body: { items: [{ space: "", file: "f-doomed01", people: [ALICE.id] }] } })).status, 202);
   assert.ok(db.value("SELECT COUNT(*) FROM notifications") > 0);
+  // And which phones are told while their app is closed.
+  assert.equal((await signUp(OWNER, DEVICE, { address: "d0".repeat(32), env: "production", key: pushKey(), keyId: "00000000000000d0" })).status, 204);
+  assert.ok(db.value("SELECT COUNT(*) FROM push_devices") > 0);
   // The plan and today's spend are the Cloudflare account's, not the workspace's.
   assert.equal((await call("/api/settings/plan", { method: "PUT", token: OWNER, body: { plan: "paid" } })).status, 200);
   await call("/api/poll", { token: OWNER, headers: { "x-doklin-used": "4321" } });
@@ -9058,7 +9422,7 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
     assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, `${table} is empty`);
   }
   // And no space outlives the workspace it was in.
-  for (const table of ["spaces", "space_members", "addresses", "notifications"]) {
+  for (const table of ["spaces", "space_members", "addresses", "notifications", "push_devices"]) {
     assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, `${table} is empty`);
   }
   assert.equal((await call("/api/spaces", { token: OWNER })).status, 200);

@@ -304,6 +304,7 @@ dependencies = [
 name = "doklin-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "diffy",
  "flate2",
@@ -313,6 +314,7 @@ dependencies = [
  "notify-debouncer-full",
  "rcgen",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "serde",

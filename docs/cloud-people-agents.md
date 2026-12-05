@@ -93,6 +93,17 @@ Routes and the table: [cloud-worker/README.md](../cloud-worker/README.md) *Notif
 - **A mention in a My files tells nobody**: nobody else can open it. Sharing it is what its people are told, and the mentions already in it add nothing.
 - The list costs no request: the poll carries the count from one more statement in the batch it already sends. A page is one request, read only when `latest` moves or the list is opened. A row is a D1 write per recipient.
 
+## Push (`push.ts`, `relay/`)
+
+Routes, the table and what a phone is sent: [cloud-worker/README.md](../cloud-worker/README.md) *Push*. The relay: [relay/README.md](../relay/README.md). A device's sign-up: [cloud.md](cloud.md) *Notifications*.
+
+- **An iPhone or an iPad whose app is closed is told through Apple; nothing else is.** A Mac with Doklin closed hears on its next launch. A browser and an agent cannot sign up.
+- **Apple takes a notification for an app only from whoever holds the app's push key**, which is the publisher's and one for every workspace. It is at the relay (`push.doklin.cc`, `relay/`) and nowhere in a workspace's worker, the repository or a release.
+- **Neither the relay nor Apple can read a notification.** The worker seals the sentence for each device with a key that device made for this workspace alone; the relay is handed the device's address, the kind, the row's id and the sealed bytes, and adds one of two fixed lines that name nobody. The relay keeps nothing, and a workspace sends it no credential and no id of its own. Trap: Cloudflare adds `CF-Worker: <zone>` to a request one worker makes of another, so the relay's host is told the sending domain's zone, as any server a worker calls is.
+- **On for every workspace whose worker has it.** The superadmin can turn it off for the whole workspace (`PUT /api/settings/push`); a person turns it off for a device with that device's *Show banners*, or in iOS Settings.
+- **The list is the record.** A push is sent once, after the row is written, and never queued: one that Apple or the relay did not take is still in the list and the count.
+- Cost: nothing on a poll. A telling that reaches a signed-up device is two D1 batches, one manifest read a section named, and one request to the relay per 40 devices. A sign-up is one request when a device's address or key changes.
+
 ## Presence and leases (`presence.ts`, `engine.rs`)
 
 - The beat rides `POST /api/poll`; `GET` writes nothing. Owed every 45 s (`PRESENCE_BEAT`) at the most — every poll, once polls are a minute or more apart (*Engine behaviour*, docs/cloud.md) — and on a new edited path; a failed poll keeps it owed, no early retry. Only a new path, a cycle, the edited document's lease freeing, a focus after a quiet spell, or a take-over bring a poll forward.

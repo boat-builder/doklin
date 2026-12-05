@@ -3,8 +3,10 @@
 // from cloud-worker/src/version.ts (the engine writes manifests of
 // MANIFEST_VERSION and the app compares a domain's worker against
 // WORKER_VERSION), the tag list's limits, from src/tags.ts (the engine
-// never puts up a list the worker would refuse), and how many documents one
-// request says new mentions of, from src/docPeople.ts.
+// never puts up a list the worker would refuse), how many documents one
+// request says new mentions of, from src/docPeople.ts, and what a device's
+// address and the id of its key look like to the relay and the worker, from
+// relay/src/apns.ts (the engine never signs up with what they would refuse).
 
 use std::path::{Path, PathBuf};
 
@@ -35,4 +37,9 @@ fn main() {
     let people_ts = repo.join("src").join("docPeople.ts");
     let src = read(&people_ts);
     println!("cargo:rustc-env=DOKLIN_MENTION_DOCS={}", constant(&people_ts, &src, "MENTION_DOCS"));
+    let apns_ts = repo.join("relay").join("src").join("apns.ts");
+    let src = read(&apns_ts);
+    for name in ["ADDRESS_MIN", "ADDRESS_MAX", "KEY_ID_LENGTH"] {
+        println!("cargo:rustc-env=DOKLIN_PUSH_{}={}", name, constant(&apns_ts, &src, name));
+    }
 }

@@ -371,6 +371,31 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(member_id, at, space_id) WHERE read_at IS NULL`,
     ],
   },
+  {
+    // The devices that are told when their app is closed (push.ts): a row
+    // per sign-in whose device signed up, keyed by that sign-in's id, so a
+    // device has one and a sign-in that ends takes it along. `address` is
+    // where Apple reaches the app on that device. `key` is what a
+    // notification for it is sealed with: the device made it for this
+    // workspace alone, and it opens nothing but what this worker seals.
+    //
+    // `settings` gains a key and no column: `push` is `off` once the
+    // superadmin says nothing is sent, and absent until then.
+    to: 15,
+    tables: ["push_devices"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS push_devices (
+         token_id  TEXT PRIMARY KEY,            -- t-xxxxxxxx: the device's sign-in
+         member_id TEXT NOT NULL,               -- whose device it is
+         address   TEXT NOT NULL,               -- the token Apple gave the app there, hex
+         env       TEXT NOT NULL,               -- 'production' | 'sandbox': which of Apple's services it is on
+         key       TEXT NOT NULL,               -- 32 bytes, base64
+         key_id    TEXT NOT NULL,               -- which of the device's keys that is: 16 hex digits
+         at        INTEGER NOT NULL             -- when it last signed up
+       )`,
+      `CREATE INDEX IF NOT EXISTS push_devices_by_member ON push_devices(member_id)`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

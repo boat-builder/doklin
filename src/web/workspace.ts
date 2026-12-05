@@ -28,6 +28,7 @@
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { Manifest, ManifestFile } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
+import { notificationText } from "../../cloud-worker/src/notificationWords";
 import type {
   Limits,
   MetaAnswer,
@@ -1089,7 +1090,9 @@ export class Workspace {
    *  shared is its share, where it sits in the tree; a mention is its
    *  document, in whichever section it is now. What is not held has no path,
    *  and a document no name: the row says its section. The engine names one
-   *  the same way (`named`, engine/src/cloud/engine.rs): change both. */
+   *  the same way (`named`, engine/src/cloud/engine.rs): change both. So does
+   *  the worker, for a phone whose app is closed (`pushTold`,
+   *  cloud-worker/src/push.ts). */
   private named(row: NotificationRow): CloudNotification {
     let name: string | null = null;
     let path: string | null = null;
@@ -1113,16 +1116,7 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text =
-      row.kind === "shared"
-        ? name === null
-          ? `${by} shared something with you`
-          : `${by} shared “${name}” with you`
-        : name !== null
-          ? `${by} mentioned you in “${name}”`
-          : section === null
-            ? `${by} mentioned you in a document`
-            : `${by} mentioned you in a document in ${section}`;
+    const text = notificationText(row.kind, by, name, section);
     return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, at: row.at, read: row.read };
   }
 
