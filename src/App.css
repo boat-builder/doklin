@@ -491,6 +491,12 @@ body,
   white-space: nowrap;
 }
 
+/* A table open as a sheet, listed under its note. */
+.tab-overflow-item.is-sheet {
+  padding-left: 24px;
+  color: var(--text-2);
+}
+
 .tab-overflow-item.is-missing .tab-overflow-label {
   text-decoration: line-through;
   color: var(--text-3);
@@ -2083,6 +2089,648 @@ body,
 .editor-wrap .milkdown.is-moving-line,
 .editor-wrap .milkdown.is-moving-line * {
   cursor: grabbing !important;
+}
+
+/* The button at a table's top right corner that opens it as a sheet
+   (tableGrips.ts): there while the pointer is on the table or the caret is
+   in it. */
+.editor-wrap .milkdown .table-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+
+.editor-wrap .milkdown .table-open svg {
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.editor-wrap .milkdown .table-open:hover {
+  background: color-mix(in srgb, var(--text-1) 6%, var(--raised));
+}
+
+/* ---------- A table as a sheet (tableSheet.ts, tableSheetFrame.ts) ----------
+   The note's own editor showing one of its tables and nothing else. The
+   editor says so with classes: `dk-sheet-on` on ProseMirror's element,
+   `dk-sheet` on the table's block, `dk-sheet-open` on the one cell that
+   shows all it holds. The frame (the strip, the row numbers) is made by
+   tableSheetFrame.ts beside ProseMirror's element, and gives the editor's
+   host the columns' widths as custom properties.
+
+   What makes a sheet fast is here: every row is a box of its own (a grid
+   with the columns' set widths), so nothing in one row moves another, and a
+   row out of view is not laid out or painted until it comes near
+   (content-visibility). A sheet's text is 13px in rows 25px high, and is
+   not part of document zoom. */
+.editor-wrap .milkdown {
+  --dk-sheet-gutter: 40px;
+  --dk-sheet-strip: 14px;
+  --dk-sheet-row: 25px;
+  --dk-sheet-on: color-mix(in srgb, var(--accent) 18%, var(--canvas));
+}
+
+/* The pane scrolls both ways, and the editor is as wide as its table. The
+   pane's host says the pane shows a sheet (`is-sheet` on the wrap) and the
+   frame says the editor does (on Crepe's element). Neither is asked of the
+   page with :has(): a rule that is would have every cell styled again each
+   time a row's number is made or put away, which is on every scroll. */
+.editor-wrap.is-sheet {
+  overflow: auto;
+}
+
+.editor-wrap.is-sheet > [data-milkdown-root],
+.editor-wrap .milkdown.is-sheet {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* The note's own measure, margins and room for comments are not a sheet's,
+   whichever of the note's rules set them. */
+.editor-wrap .milkdown .ProseMirror.dk-sheet-on {
+  width: max-content;
+  max-width: none !important;
+  min-height: 0 !important;
+  margin: 0 0 0 var(--dk-sheet-gutter) !important;
+  padding: 0 56px 96px 0 !important;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* Everything of the note but the table: out of the page. */
+.editor-wrap .milkdown .dk-sheet-on > :not(.dk-sheet):not(.dk-sheet-around) {
+  display: none !important;
+}
+
+/* A table inside something (a quote, a list item, a callout): what it is
+   inside is marked (`dk-sheet-around`) and keeps no box of its own, nor
+   does anything between that and the table; the rest of it is out of the
+   page. Only such a table has these rules looked at at all. */
+.editor-wrap .milkdown .dk-sheet-around,
+.editor-wrap .milkdown .dk-sheet-around :has(.dk-sheet) {
+  display: contents !important;
+}
+
+.editor-wrap .milkdown .dk-sheet-around :not(.dk-sheet, .dk-sheet *, .dk-sheet-around, :has(.dk-sheet)) {
+  display: none !important;
+}
+
+/* The handle Crepe puts beside a block. */
+.editor-wrap .milkdown.is-sheet > .milkdown-block-handle {
+  display: none !important;
+}
+
+.editor-wrap .milkdown .dk-sheet {
+  margin: 0;
+}
+
+.editor-wrap .milkdown .dk-sheet .dk-table-scroller {
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+/* The widths are the frame's: the ones the note's view sets on the table
+   and its columns (tableResize.ts) stand aside. */
+.editor-wrap .milkdown .dk-sheet table {
+  display: block;
+  width: var(--dk-sheet-width) !important;
+  min-width: 0 !important;
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.editor-wrap .milkdown .dk-sheet colgroup {
+  display: none;
+}
+
+.editor-wrap .milkdown .dk-sheet tbody {
+  display: block;
+}
+
+.editor-wrap .milkdown .dk-sheet tr {
+  display: grid;
+  grid-template-columns: var(--dk-sheet-cols);
+  height: var(--dk-sheet-row);
+  contain: layout paint style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--dk-sheet-row);
+}
+
+.editor-wrap .milkdown .dk-sheet th,
+.editor-wrap .milkdown .dk-sheet td {
+  display: block;
+  min-width: 0;
+  height: var(--dk-sheet-row);
+  padding: 3px 8px;
+  border: 0 solid var(--table-rule);
+  border-width: 0 1px 1px 0;
+  background: var(--sheet);
+}
+
+.editor-wrap .milkdown .dk-sheet td:not([data-colwidth]):not(.column-resize-dragging),
+.editor-wrap .milkdown .dk-sheet th:not([data-colwidth]):not(.column-resize-dragging) {
+  max-width: none;
+}
+
+.editor-wrap .milkdown .dk-sheet th {
+  background: var(--table-head);
+}
+
+/* One line a cell, cut at the column's edge. The line is the sheet's own
+   height, not the note's: a row that wraps to one line is as tall as a row
+   that does not wrap. */
+.editor-wrap .milkdown .dk-sheet th p,
+.editor-wrap .milkdown .dk-sheet td p {
+  height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* The header row and the first column stay in view. Cells that stay lie
+   over the wash of selected ones passing under them. */
+.editor-wrap .milkdown .dk-sheet tr > :first-child {
+  position: sticky;
+  left: var(--dk-sheet-gutter);
+  z-index: 3;
+}
+
+.editor-wrap .milkdown .dk-sheet tr:first-child {
+  position: sticky;
+  top: var(--dk-sheet-strip);
+  z-index: 3;
+  contain: none;
+  content-visibility: visible;
+}
+
+.editor-wrap .milkdown.is-scrolled-right .dk-sheet tr > :first-child {
+  box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.22);
+}
+
+.editor-wrap .milkdown.is-scrolled-down .dk-sheet tr:first-child {
+  box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.22);
+}
+
+/* Selected cells. A row is cut off at its own box, so the wash and the
+   outline run over the rules at a cell's left, right and bottom, and stay
+   inside its top. */
+.editor-wrap .milkdown .dk-sheet .selectedCell::after {
+  inset: 0 -1px -1px -1px;
+}
+
+.editor-wrap .milkdown .dk-sheet tr > .selectedCell:first-child::after {
+  left: 0;
+}
+
+/* The cell that shows all it holds: the one selected alone, or typed in.
+   It keeps its column's width and lies over the rows under it; its row is
+   the one row that is not cut off at its box. Where it is scrolled under
+   the first column it is cut off at that column's edge (the frame says how
+   far that is). */
+.editor-wrap .milkdown .dk-sheet tr.dk-sheet-open-row {
+  position: relative;
+  z-index: 2;
+  contain: none;
+  content-visibility: visible;
+}
+
+.editor-wrap .milkdown .dk-sheet tr:first-child.dk-sheet-open-row {
+  position: sticky;
+  z-index: 3;
+}
+
+.editor-wrap .milkdown .dk-sheet .dk-sheet-open {
+  z-index: 2;
+  align-self: start;
+  height: auto;
+  min-height: var(--dk-sheet-row);
+  clip-path: inset(-24px -24px -24px var(--dk-sheet-under, -24px));
+}
+
+.editor-wrap .milkdown.has-tall-cell .dk-sheet .dk-sheet-open {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.editor-wrap .milkdown .dk-sheet tr > .dk-sheet-open:first-child {
+  z-index: 3;
+  clip-path: none;
+}
+
+.editor-wrap .milkdown .dk-sheet .dk-sheet-open p {
+  height: auto;
+  min-height: 18px;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Typed in: the outline a selected cell has, around the caret's. */
+.editor-wrap .milkdown .dk-sheet .dk-sheet-typing::after {
+  content: "";
+  position: absolute;
+  inset: 0 -1px -1px -1px;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.editor-wrap .milkdown .dk-sheet tr > .dk-sheet-typing:first-child::after {
+  left: 0;
+}
+
+/* Wrap: every cell shows all it holds, and a row is as tall as its tallest. */
+.editor-wrap .milkdown .dk-sheet-wrap tr {
+  height: auto;
+  min-height: var(--dk-sheet-row);
+}
+
+.editor-wrap .milkdown .dk-sheet-wrap th,
+.editor-wrap .milkdown .dk-sheet-wrap td {
+  height: auto;
+  min-height: var(--dk-sheet-row);
+}
+
+.editor-wrap .milkdown .dk-sheet-wrap th p,
+.editor-wrap .milkdown .dk-sheet-wrap td p {
+  height: auto;
+  min-height: 18px;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.editor-wrap .milkdown .dk-sheet-wrap .dk-sheet-open {
+  clip-path: none;
+}
+
+/* The frame. The strip is stuck to the top of the pane and the row numbers
+   to its left; the corner where they meet is stuck both ways and covers the
+   numbers passing under the header row. */
+.editor-wrap .milkdown > .sheet-strip {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  height: var(--dk-sheet-strip);
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--table-rule);
+  background: var(--canvas);
+}
+
+.editor-wrap .milkdown .sheet-strip button,
+.editor-wrap .milkdown .sheet-gutter button {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid var(--table-rule);
+  border-radius: 0;
+  background: var(--canvas);
+  color: var(--text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.editor-wrap .milkdown .sheet-corner {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  width: var(--dk-sheet-gutter);
+  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
+  border-width: 0 1px 1px 0 !important;
+}
+
+.editor-wrap .milkdown .sheet-column {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  height: var(--dk-sheet-strip);
+}
+
+/* The first column's piece stays with its column. */
+.editor-wrap .milkdown .sheet-column:first-of-type {
+  position: sticky;
+  left: var(--dk-sheet-gutter);
+  z-index: 2;
+  flex: none;
+}
+
+.editor-wrap .milkdown .sheet-piece {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-width: 0 1px 1px 0 !important;
+  cursor: grab !important;
+}
+
+.editor-wrap .milkdown .sheet-piece svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.editor-wrap .milkdown .sheet-piece:hover svg,
+.editor-wrap .milkdown .sheet-piece.is-selected svg {
+  opacity: 1;
+}
+
+.editor-wrap .milkdown .sheet-piece:hover,
+.editor-wrap .milkdown .sheet-number:hover,
+.editor-wrap .milkdown .sheet-corner:hover {
+  background: color-mix(in srgb, var(--text-1) 7%, var(--canvas));
+  color: var(--text-1);
+}
+
+.editor-wrap .milkdown .sheet-piece.is-on,
+.editor-wrap .milkdown .sheet-number.is-on {
+  background: var(--dk-sheet-on);
+  color: var(--text-1);
+}
+
+.editor-wrap .milkdown .sheet-piece.is-selected,
+.editor-wrap .milkdown .sheet-number.is-selected,
+.editor-wrap .milkdown .sheet-corner.is-selected {
+  background: var(--accent);
+  color: var(--on-fill);
+}
+
+/* A column's right edge, in the strip and down the header row: dragged to
+   resize the column, double-clicked to fit it. */
+.editor-wrap .milkdown .sheet-edge {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 1;
+  width: 9px;
+  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
+  cursor: col-resize;
+}
+
+.editor-wrap .milkdown .sheet-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+}
+
+.editor-wrap .milkdown .sheet-edge:hover::after,
+.editor-wrap .milkdown .sheet-edge.is-dragged::after {
+  opacity: 1;
+}
+
+.editor-wrap .milkdown.is-resizing-column,
+.editor-wrap .milkdown.is-resizing-column * {
+  cursor: col-resize !important;
+}
+
+.editor-wrap .milkdown > .sheet-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  width: var(--dk-sheet-gutter);
+  height: 0;
+}
+
+.editor-wrap .milkdown .sheet-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border-right: 1px solid var(--table-rule);
+  background: var(--canvas);
+}
+
+.editor-wrap .milkdown .sheet-number {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-width: 0 1px 1px 0 !important;
+  font-size: 11px !important;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The pane's right edge says more columns lie that way. */
+.editor-wrap .milkdown > .sheet-more {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: var(--dk-sheet-port-width, 100%);
+  height: 0;
+  pointer-events: none;
+}
+
+.editor-wrap .milkdown > .sheet-more::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: var(--dk-sheet-port-height, 0);
+  background: linear-gradient(to left, color-mix(in srgb, var(--text-1) 12%, transparent), transparent);
+  opacity: 0;
+}
+
+.editor-wrap .milkdown.has-more-right > .sheet-more::after {
+  opacity: 1;
+}
+
+/* A sheet's bar, above its pane (SheetBar.tsx): where the table is, how
+   big it is, what the selected cells come to, Wrap and Fit columns. It
+   does not scroll with the sheet. */
+.sheet-bar {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sheet);
+  color: var(--text-1);
+  font-size: var(--fs-md);
+  line-height: 18px;
+  /* Asked how wide it is, below. */
+  container-type: inline-size;
+}
+
+/* The note's name: back to the table in the note. */
+.sheet-bar-note {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 -4px;
+  padding: 3px 4px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sheet-bar-note:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.sheet-bar-note svg,
+.sheet-bar-chevron {
+  flex: none;
+}
+
+.sheet-bar-chevron {
+  color: var(--text-3);
+}
+
+.sheet-bar-name,
+.sheet-bar-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-bar-heading {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.sheet-bar-size,
+.sheet-bar-summary {
+  flex: none;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.sheet-bar-size {
+  margin-left: 4px;
+  color: var(--text-3);
+}
+
+.sheet-bar-summary {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-bar-pill {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.sheet-bar-gap {
+  flex: 1 1 0;
+}
+
+.sheet-bar-button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--text-1) 16%, transparent);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+
+.sheet-bar-button:hover {
+  background: var(--hover);
+}
+
+.sheet-bar-button.is-on {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--raised));
+  color: color-mix(in srgb, var(--accent) 78%, var(--text-1));
+}
+
+/* A pane too narrow for all of it gives up the size first, then the
+   summary. */
+@container (max-width: 560px) {
+  .sheet-bar-size {
+    display: none;
+  }
+}
+
+@container (max-width: 420px) {
+  .sheet-bar-summary {
+    display: none;
+  }
+}
+
+/* In a sheet's place when the note no longer holds its table. The editor
+   stays under it, with nothing of the note on the page: an undo there
+   brings the table, and the sheet, back. */
+.editor-wrap.is-sheet > .sheet-gone {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  background: var(--sheet);
+  color: var(--text-3);
+  text-align: center;
+}
+
+.sheet-gone-title {
+  margin-top: 8px;
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.sheet-gone-text {
+  max-width: 420px;
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  line-height: 19px;
+}
+
+.sheet-gone-button {
+  height: 30px;
+  margin-top: 12px;
+  padding: 0 12px;
+  font-size: var(--fs-md);
 }
 
 /* ---------- Code block placeholder parity ----------

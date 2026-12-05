@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   NOTIFIED_EACH,
   addsQuestion,
@@ -74,7 +74,23 @@ import Sidebar, {
   pruneNestedSelection,
   type SidebarSelection,
 } from "./Sidebar";
-import TabBar from "./TabBar";
+import TabBar, { type SheetTab } from "./TabBar";
+import SheetBar, { SheetGone } from "./SheetBar";
+import {
+  mirrorKey,
+  readStoredSheetWrap,
+  setSheetSummary,
+  sheetLabel,
+  sheetScrollKey,
+  sheetShownAt,
+  tabOfKey,
+  withFacts,
+  withShown,
+  writeStoredSheetWrap,
+  type Sheet,
+  type SheetsShown,
+} from "./sheets";
+import type { SheetReport, SheetTable } from "./tableSheet";
 import type { ContextMenuItem } from "./ContextMenu";
 import {
   docName,
@@ -487,12 +503,14 @@ function stepDocZoom(current: number, dir: 1 | -1): number {
 // long note out over several frames after it mounts, and a scroll set before
 // then is cut short to what has height yet. Set again each frame for a
 // moment; a scroll the reader makes meanwhile wins.
-function settleScroll(wrap: HTMLElement, top: number) {
+function settleScroll(wrap: HTMLElement, top: number, left = 0) {
   const until = performance.now() + 800;
   let set = -1;
   const apply = () => {
     if (set >= 0 && Math.abs(wrap.scrollTop - set) > 1) return;
     wrap.scrollTop = top;
+    // Sideways is a sheet's alone: a note's pane is never scrolled that way.
+    wrap.scrollLeft = left;
     set = wrap.scrollTop;
     if (set < top - 1 && performance.now() < until) requestAnimationFrame(apply);
   };
@@ -859,6 +877,29 @@ export default function App() {
   // restored once the incoming editor is ready. DOM-level (.editor-wrap), so it
   // needs no editor internals. In-memory only — a fresh launch starts at top.
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+
+  /* ---------- Sheets state ----------
+     A note's tables open as sheets (sheets.ts), each a tab of its own in
+     the strip, and which of them every editor on screen shows in its
+     note's place. The document machinery knows nothing of them: the active
+     tab stays the note's. None of it is stored. */
+  const [sheets, setSheets] = useState<Sheet[]>([]);
+  const sheetsRef = useRef<Sheet[]>([]);
+  const [sheetShown, setSheetShown] = useState<SheetsShown>({});
+  const sheetShownRef = useRef<SheetsShown>({});
+  const [sheetWrap, setSheetWrap] = useState<boolean>(() => readStoredSheetWrap());
+  // Where each sheet is scrolled to, both ways, by sheetScrollKey: beside
+  // the notes' own offsets above.
+  const sheetScrollsRef = useRef<Map<string, { top: number; left: number }>>(new Map());
+  const adoptSheets = useCallback((next: Sheet[]) => {
+    sheetsRef.current = next;
+    setSheets(next);
+  }, []);
+  const adoptSheetShown = useCallback((next: SheetsShown) => {
+    if (next === sheetShownRef.current) return;
+    sheetShownRef.current = next;
+    setSheetShown(next);
+  }, []);
   const [theme, setTheme] = useState<Theme>(() => readStoredTheme());
   const [fullWidth, setFullWidth] = useState<boolean>(() => readStoredFullWidth());
   const [docZoom, setDocZoom] = useState<number>(() => readStoredDocZoom());
@@ -985,6 +1026,8 @@ export default function App() {
   // (its comment rail works read-only) promotes the pane — see
   // onCompanionMarkdownChange.
   const companionEditorRef = useRef<EditorHandle>(null);
+  // The same-document mirror's editor: asked only about the sheet it shows.
+  const mirrorEditorRef = useRef<EditorHandle>(null);
   const companionMdRef = useRef<{ md: string; baseline: string; baselined: boolean }>({
     md: "",
     baseline: "",
@@ -1045,12 +1088,42 @@ export default function App() {
     null,
   );
 
+  // The pane on screen whose editor is known by `noteKey` (sheets.ts): the
+  // focused one for the active tab, the other one for what a split shows.
+  const wrapOfKey = useCallback((noteKey: string): HTMLElement | null => {
+    const s = splitRef.current;
+    if (noteKey === activeIdRef.current) return wrapElsRef.current[s ? otherSide(s.side) : "left"];
+    return s && companionScrollKey(s) === noteKey ? wrapElsRef.current[s.side] : null;
+  }, []);
+  // Where an editor's pane is scrolled to, kept for what the editor shows:
+  // its note, or one of the note's sheets, which scrolls both ways.
+  const keepScroll = useCallback((noteKey: string, wrap: HTMLElement) => {
+    const sheet = sheetShownAt(sheetsRef.current, sheetShownRef.current, noteKey);
+    if (sheet) {
+      sheetScrollsRef.current.set(sheetScrollKey(noteKey, sheet.id), { top: wrap.scrollTop, left: wrap.scrollLeft });
+    } else scrollPositionsRef.current.set(noteKey, wrap.scrollTop);
+  }, []);
+  // And put back, once the editor is ready (see settleScroll).
+  const putScroll = useCallback((noteKey: string | null, wrap: HTMLElement) => {
+    const sheet = noteKey ? sheetShownAt(sheetsRef.current, sheetShownRef.current, noteKey) : null;
+    if (noteKey && sheet) {
+      const at = sheetScrollsRef.current.get(sheetScrollKey(noteKey, sheet.id));
+      settleScroll(wrap, at?.top ?? 0, at?.left ?? 0);
+    } else settleScroll(wrap, (noteKey ? scrollPositionsRef.current.get(noteKey) : 0) ?? 0);
+  }, []);
+
   const setSplitState = useCallback((next: SplitPane | null) => {
+    // A note's second view is gone with the split that showed it, and with
+    // it which sheet that view was on.
+    const was = splitRef.current;
+    if (was && !was.doc && (!next || next.doc || next.tabId !== was.tabId)) {
+      adoptSheetShown(withShown(sheetShownRef.current, mirrorKey(was.tabId), null));
+    }
     splitRef.current = next;
     setSplit(next);
     sessionSplit = next ? { tabId: next.tabId, view: next.view, side: next.side } : null;
     writeStoredSession(tabsRef.current, activeIdRef.current);
-  }, []);
+  }, [adoptSheetShown]);
 
   // Re-seed the same-doc mirror pane from `content` (autosave commits,
   // reloads, view flips): capture where the reader was, remount at the new
@@ -1061,10 +1134,10 @@ export default function App() {
     const s = splitRef.current;
     if (s && !s.doc && s.view === "md") {
       const wrap = wrapElsRef.current[s.side];
-      if (wrap) scrollPositionsRef.current.set(companionScrollKey(s), wrap.scrollTop);
+      if (wrap) keepScroll(companionScrollKey(s), wrap);
     }
     setMirror((m) => ({ content, seq: m.seq + 1 }));
-  }, []);
+  }, [keepScroll]);
 
   // The split operations live below (they need the whole document
   // machinery); earlier callers (switchTab, openWorkspace) reach them
@@ -1925,8 +1998,8 @@ export default function App() {
     const id = activeIdRef.current;
     if (!id || docViewRef.current === "html") return;
     const wrap = wrapElsRef.current[focusedSideOf(splitRef.current)];
-    if (wrap) scrollPositionsRef.current.set(id, wrap.scrollTop);
-  }, []);
+    if (wrap) keepScroll(id, wrap);
+  }, [keepScroll]);
 
   // Restore the active tab's scroll offset. Runs from the editor's onReady
   // (`settleScroll` covers Crepe finishing layout after mount).
@@ -1934,8 +2007,8 @@ export default function App() {
     const id = activeIdRef.current;
     const wrap = wrapElsRef.current[focusedSideOf(splitRef.current)];
     if (!wrap) return;
-    settleScroll(wrap, (id ? scrollPositionsRef.current.get(id) : 0) ?? 0);
-  }, []);
+    putScroll(id, wrap);
+  }, [putScroll]);
 
   // Same pair for the companion pane (its editor remounts on external
   // reloads, view flips, and mirror refreshes); offsets live under
@@ -1944,16 +2017,16 @@ export default function App() {
     const s = splitRef.current;
     if (!s || s.view !== "md") return;
     const wrap = wrapElsRef.current[s.side];
-    if (wrap) scrollPositionsRef.current.set(companionScrollKey(s), wrap.scrollTop);
-  }, []);
+    if (wrap) keepScroll(companionScrollKey(s), wrap);
+  }, [keepScroll]);
 
   const restoreCompanionScroll = useCallback(() => {
     const s = splitRef.current;
     if (!s) return;
     const wrap = wrapElsRef.current[s.side];
     if (!wrap) return;
-    settleScroll(wrap, scrollPositionsRef.current.get(companionScrollKey(s)) ?? 0);
-  }, []);
+    putScroll(companionScrollKey(s), wrap);
+  }, [putScroll]);
 
   // Remount the FOCUSED pane's editor from the live machinery content.
   // Required with any layout change that moves the focused editor to the
@@ -2122,8 +2195,11 @@ export default function App() {
     const s = splitRef.current;
     if (!s || s.doc || s.tabId !== activeIdRef.current) return;
     if (s.view === "md") {
+      // What the pane showed, it goes on showing: the note, or the sheet of
+      // it that the second view was on.
+      adoptSheetShown(withShown(sheetShownRef.current, s.tabId, sheetShownRef.current[mirrorKey(s.tabId)] ?? null));
       const wrap = wrapElsRef.current[s.side];
-      if (wrap) scrollPositionsRef.current.set(s.tabId, wrap.scrollTop);
+      if (wrap) keepScroll(s.tabId, wrap);
     }
     setSplitState({ ...s, doc: stashActiveDoc() });
     companionMdRef.current = {
@@ -2131,7 +2207,7 @@ export default function App() {
       baseline: lastSavedRef.current,
       baselined: true,
     };
-  }, [setSplitState, stashActiveDoc]);
+  }, [setSplitState, stashActiveDoc, adoptSheetShown, keepScroll]);
 
   // Make `tab` the active document in the (single) editor: read its content from
   // disk, reset the per-doc refs, and remount the editor. Watch only real files.
@@ -2344,18 +2420,149 @@ export default function App() {
     [captureActiveScroll, flushPendingAutosave, loadActiveContent, materializeSameDocSplit],
   );
 
+  /* ---------- Sheets: opening, showing, closing ---------- */
+
+  // The sheet the focused pane shows in its note's place, as the last
+  // render had it: null on the note, and while the pane is on the note's
+  // page or an old version.
+  const frontSheetRef = useRef<string | null>(null);
+  // The editor to bring its selection into view once its pane is back on
+  // its note: one left for the table its sheet showed.
+  const revealKeyRef = useRef<string | null>(null);
+  // selectDocView is further down; reached through a ref (as swapFocus is).
+  const selectDocViewRef = useRef<(v: DocView) => Promise<void>>(() => Promise.resolve());
+
+  const editorOfKey = useCallback(
+    (noteKey: string): EditorHandle | null =>
+      noteKey === activeIdRef.current
+        ? editorRef.current
+        : noteKey === tabOfKey(noteKey)
+          ? companionEditorRef.current
+          : mirrorEditorRef.current,
+    [],
+  );
+
+  // The editor known by `noteKey` shows `sheetId`, or its note again. Where
+  // its pane is scrolled to is kept first, for what it shows now; where the
+  // view coming was left is put back once it is drawn (the layout effect on
+  // what the panes show, further down).
+  const showSheetAt = useCallback(
+    (noteKey: string, sheetId: string | null) => {
+      if ((sheetShownRef.current[noteKey] ?? null) === sheetId) return;
+      const s = splitRef.current;
+      // A pane on the note's page is not scrolled as its note or sheet is.
+      const onMarkdown = noteKey === activeIdRef.current ? docViewRef.current === "md" : s?.view === "md";
+      const wrap = onMarkdown ? wrapOfKey(noteKey) : null;
+      if (wrap) keepScroll(noteKey, wrap);
+      adoptSheetShown(withShown(sheetShownRef.current, noteKey, sheetId));
+    },
+    [wrapOfKey, keepScroll, adoptSheetShown],
+  );
+
+  // A table asked for as a sheet, from the editor known by `noteKey`: the
+  // sheet already open on it, or a new one, shown where it was asked for.
+  const openSheet = useCallback(
+    (noteKey: string, table: SheetTable, heading: string) => {
+      const tabId = tabOfKey(noteKey);
+      const have = sheetsRef.current.find(
+        (sheet) => sheet.tabId === tabId && sheet.table.signature === table.signature && sheet.table.nth === table.nth,
+      );
+      const sheet: Sheet = have ?? { id: uuid(), tabId, table, heading, found: true, rows: 0, columns: 0 };
+      if (!have) adoptSheets([...sheetsRef.current, sheet]);
+      showSheetAt(noteKey, sheet.id);
+    },
+    [adoptSheets, showSheetAt],
+  );
+
+  // From a sheet back to its note. `toTable`: to the table, on the cells
+  // selected in the sheet; otherwise to where the note was left.
+  const leaveSheet = useCallback(
+    (noteKey: string, toTable: boolean) => {
+      if (toTable) {
+        editorOfKey(noteKey)?.returnToTable();
+        revealKeyRef.current = noteKey;
+      }
+      showSheetAt(noteKey, null);
+    },
+    [editorOfKey, showSheetAt],
+  );
+
+  // A sheet's tab, clicked or reached by a key: its note comes to the
+  // front, showing it. A sheet is the note's markdown, so the pane leaves
+  // the note's page and any old version for it.
+  const switchToSheet = useCallback(
+    async (sheetId: string) => {
+      const sheet = sheetsRef.current.find((o) => o.id === sheetId);
+      if (!sheet) return;
+      showSheetAt(sheet.tabId, sheet.id);
+      if (sheet.tabId !== activeIdRef.current) await switchTab(sheet.tabId);
+      if (activeIdRef.current !== sheet.tabId) return;
+      setVersionPreview(null);
+      if (docViewRef.current === "html") await selectDocViewRef.current("md");
+    },
+    [showSheetAt, switchTab],
+  );
+
+  // A note's own tab: the note comes to the front, as itself.
+  const switchToNote = useCallback(
+    async (tabId: string) => {
+      showSheetAt(tabId, null);
+      await switchTab(tabId);
+    },
+    [showSheetAt, switchTab],
+  );
+
+  // A sheet's tab closes as any tab does. Editors that showed it show their
+  // note again, where it was left.
+  const closeSheet = useCallback(
+    (sheetId: string) => {
+      if (!sheetsRef.current.some((sheet) => sheet.id === sheetId)) return;
+      adoptSheets(sheetsRef.current.filter((sheet) => sheet.id !== sheetId));
+      for (const key of [...sheetScrollsRef.current.keys()]) {
+        if (key.endsWith(`sheet:${sheetId}`)) sheetScrollsRef.current.delete(key);
+      }
+    },
+    [adoptSheets],
+  );
+
+  // What an editor says became of its note's sheets (tableSheet.ts). The
+  // summary of its selected cells is its own bar's. A note's second view
+  // shows the note as last saved: what the note's own editor says of the
+  // tables is what stands.
+  const onSheetReport = useCallback(
+    (noteKey: string, report: SheetReport) => {
+      setSheetSummary(noteKey, report.summary);
+      if (noteKey !== tabOfKey(noteKey)) return;
+      const next = withFacts(sheetsRef.current, report.sheets);
+      if (next !== sheetsRef.current) adoptSheets(next);
+    },
+    [adoptSheets],
+  );
+
+  const toggleSheetWrap = useCallback(() => {
+    setSheetWrap((wrap) => {
+      writeStoredSheetWrap(!wrap);
+      return !wrap;
+    });
+  }, []);
+
   // Ctrl+Tab / Ctrl+Shift+Tab: cycle to the next/previous tab in this window,
-  // wrapping around (linear tab-bar order). No-op with fewer than two tabs.
+  // wrapping around (linear tab-bar order: each note, then its sheets).
+  // No-op with fewer than two tabs.
   const cycleTab = useCallback(
     (dir: 1 | -1) => {
-      const list = tabsRef.current;
+      const list = tabsRef.current.flatMap((t) => [
+        { tabId: t.id, sheetId: null as string | null },
+        ...sheetsRef.current.filter((sheet) => sheet.tabId === t.id).map((sheet) => ({ tabId: t.id, sheetId: sheet.id })),
+      ]);
       if (list.length < 2) return;
-      const idx = list.findIndex((t) => t.id === activeIdRef.current);
+      const idx = list.findIndex((o) => o.tabId === activeIdRef.current && o.sheetId === frontSheetRef.current);
       const start = idx < 0 ? 0 : idx;
-      const next = (start + dir + list.length) % list.length;
-      void switchTab(list[next].id);
+      const next = list[(start + dir + list.length) % list.length];
+      if (next.sheetId) void switchToSheet(next.sheetId);
+      else void switchToNote(next.tabId);
     },
-    [switchTab],
+    [switchToSheet, switchToNote],
   );
 
   // Drag-to-reorder from the tab bar: adopt the new order (same tabs, same
@@ -2407,6 +2614,8 @@ export default function App() {
       const p = await tabPathOf(path);
       const existing = tabsRef.current.find((t) => t.path === p);
       if (existing) {
+        // The note was asked for, not a table of it open as a sheet.
+        showSheetAt(existing.id, null);
         if (existing.id === activeIdRef.current) {
           // Re-opening the already-active tab is a no-op — unless it's a ghost,
           // where it doubles as "the file might be back, try reading again".
@@ -2418,7 +2627,7 @@ export default function App() {
       }
       await appendAndActivate({ id: uuid(), kind: "file", path: p });
     },
-    [tabPathOf, switchTab, appendAndActivate, loadActiveContent],
+    [tabPathOf, switchTab, appendAndActivate, loadActiveContent, showSheetAt],
   );
 
   // ⌘N: a new untitled note, in a new tab. Nothing is written for it until
@@ -2801,8 +3010,13 @@ export default function App() {
       const stays = otherSide(clicked);
       const view = stays === s.side ? s.view : docViewRef.current;
       const kept: DocTab = { id: uuid(), kind: "file", path: tab.path };
+      // The note's sheets go where the note goes, and the pane that keeps
+      // it goes on showing what it showed.
+      const staysOn = view === "md" ? (sheetShownRef.current[stays === s.side ? mirrorKey(tab.id) : tab.id] ?? null) : null;
+      adoptSheets(sheetsRef.current.map((sheet) => (sheet.tabId === tab.id ? { ...sheet, tabId: kept.id } : sheet)));
+      adoptSheetShown(withShown(sheetShownRef.current, kept.id, staysOn));
       const wrap = wrapElsRef.current[stays];
-      if (wrap && view === "md") scrollPositionsRef.current.set(kept.id, wrap.scrollTop);
+      if (wrap && view === "md") keepScroll(kept.id, wrap);
       const list = [...tabsRef.current.slice(0, at + 1), kept, ...tabsRef.current.slice(at + 1)];
       tabsRef.current = list;
       setTabs(list);
@@ -2813,7 +3027,7 @@ export default function App() {
         baselined: true,
       };
     },
-    [setSplitState, stashActiveDoc],
+    [setSplitState, stashActiveDoc, adoptSheets, adoptSheetShown, keepScroll],
   );
 
   // Take the active tab to `to`, in the pane on the `clicked` side: a link
@@ -2854,13 +3068,17 @@ export default function App() {
           : { back: stepOnto(left.back, here), forward: how === "follow" ? [] : left.forward };
       flushPendingAutosave(); // the note being left lands first
       splitOffSameDoc(clicked);
+      // The tab is another note's now: sheets still on it were the old one's.
+      if (sheetsRef.current.some((sheet) => sheet.tabId === tab.id)) {
+        adoptSheets(sheetsRef.current.filter((sheet) => sheet.tabId !== tab.id));
+      }
       const next: DocTab = { id: tab.id, kind: "file", path: to.path, steps };
       replaceTab(next);
       scrollPositionsRef.current.set(tab.id, to.scroll);
       await loadActiveContent(next);
       return true;
     },
-    [captureActiveScroll, replaceTab, switchTab, flushPendingAutosave, splitOffSameDoc, loadActiveContent],
+    [captureActiveScroll, replaceTab, switchTab, flushPendingAutosave, splitOffSameDoc, loadActiveContent, adoptSheets],
   );
 
   // ⌘-click: the document in a new tab beside the one the link is in, and
@@ -3049,9 +3267,11 @@ export default function App() {
       void flushPendingAutosave();
       const docPath = historyForRef.current;
       if (!docPath) return;
+      // A sheet comes back where it was once the version is put away.
+      if (frontSheetRef.current) captureActiveScroll();
       setVersionPreview({ version, newer, root, docPath });
     },
-    [flushPendingAutosave],
+    [flushPendingAutosave, captureActiveScroll],
   );
 
   // Undoing a restore is another restore — of the state the first one left.
@@ -3288,10 +3508,11 @@ export default function App() {
           setHtmlContent(contents);
           // The surviving markdown pane keeps ITS reading position: the live
           // editor remounts over there and restores from the tab key.
+          // What it showed too: the note, or the sheet it was on.
           const mirrorWrap = wrapElsRef.current[sp.side];
-          if (mirrorWrap) {
-            scrollPositionsRef.current.set(sp.tabId, mirrorWrap.scrollTop);
-          }
+          const mirrorOn = sheetShownRef.current[mirrorKey(sp.tabId)] ?? null;
+          adoptSheetShown(withShown(withShown(sheetShownRef.current, sp.tabId, mirrorOn), mirrorKey(sp.tabId), null));
+          if (mirrorWrap) keepScroll(sp.tabId, mirrorWrap);
           remountFocusedEditor();
           setSplitState({
             side: otherSide(sp.side),
@@ -3348,8 +3569,11 @@ export default function App() {
       loadEntityMeta,
       remountFocusedEditor,
       setSplitState,
+      adoptSheetShown,
+      keepScroll,
     ],
   );
+  selectDocViewRef.current = selectDocView;
 
   /* ---------- Split view operations ---------- */
 
@@ -3566,6 +3790,13 @@ export default function App() {
         await swapFocus();
         await closeSplit();
       } else {
+        if (s.view === "md") {
+          // The pane that stays showed the note or one of its sheets, at
+          // its own place: the note's one editor takes both over.
+          const wrap = wrapElsRef.current[s.side];
+          adoptSheetShown(withShown(sheetShownRef.current, s.tabId, sheetShownRef.current[mirrorKey(s.tabId)] ?? null));
+          if (wrap) keepScroll(s.tabId, wrap);
+        }
         setSplitState(null);
         if (s.view === "html" && docViewRef.current !== "html") {
           await selectDocView("html"); // keep showing what the user kept
@@ -3574,7 +3805,7 @@ export default function App() {
         // nothing to switch.
       }
     },
-    [closeSplit, swapFocus, setSplitState, selectDocView],
+    [closeSplit, swapFocus, setSplitState, selectDocView, adoptSheetShown, keepScroll],
   );
 
   // The split pane's MD/HTML toggle.
@@ -3805,14 +4036,43 @@ export default function App() {
     ],
   );
 
+  // Land a sheet's tab on a pane half. Its note in front, alone or in both
+  // panes: the sheet goes to the half it was dropped on, and a half that
+  // showed it until then has the note. Where the half it lands on is not
+  // the note's own editor (one pane until now, or the note's second view),
+  // the sheet is read-only there, as a second view of a note is, and the
+  // other half is the one to type in. Any other sheet goes where its
+  // note's tab would, and the note shows it there.
+  const commitSheetDrop = useCallback(
+    async (sheetId: string, side: PaneSide) => {
+      const sheet = sheetsRef.current.find((o) => o.id === sheetId);
+      if (!sheet) return;
+      const s = splitRef.current;
+      if (sheet.tabId !== activeIdRef.current || (s && s.doc)) {
+        showSheetAt(sheet.tabId, sheet.id);
+        await commitTabDrop(sheet.tabId, side);
+        return;
+      }
+      const beside = !s ? docViewRef.current === "md" : s.side === side && s.view === "md";
+      if (!beside) {
+        await switchToSheet(sheet.id);
+        return;
+      }
+      showSheetAt(mirrorKey(sheet.tabId), sheet.id);
+      if (sheetShownRef.current[sheet.tabId] === sheet.id) showSheetAt(sheet.tabId, null);
+      if (!s) await splitSameDoc(side, "md");
+    },
+    [showSheetAt, commitTabDrop, splitSameDoc, switchToSheet],
+  );
+
   const handleTabDragEnd = useCallback(
-    (tabId: string, x: number, y: number) => {
+    (tabId: string, x: number, y: number, sheetId?: string) => {
       setTabDrop(null);
       const side = dropSideForPointer(x, y);
       if (!side) return;
-      void commitTabDrop(tabId, side);
+      void (sheetId ? commitSheetDrop(sheetId, side) : commitTabDrop(tabId, side));
     },
-    [dropSideForPointer, commitTabDrop],
+    [dropSideForPointer, commitTabDrop, commitSheetDrop],
   );
 
   /* ---------- Sidebar file drag → panes ---------- */
@@ -5544,8 +5804,10 @@ export default function App() {
           return setDocZoom(DOC_ZOOM_DEFAULT);
         case "close-tab":
           // Asking first if it is an untitled note with text; with none left
-          // it closes the window (see onCloseRequested).
-          if (activeIdRef.current) void closeTab(activeIdRef.current);
+          // it closes the window (see onCloseRequested). A sheet in front
+          // is the tab that closes: its note stays.
+          if (frontSheetRef.current) closeSheet(frontSheetRef.current);
+          else if (activeIdRef.current) void closeTab(activeIdRef.current);
           else backend.windows?.close();
           return;
         case "new-tab":
@@ -5580,6 +5842,7 @@ export default function App() {
     [
       goStep,
       closeTab,
+      closeSheet,
       newUntitled,
       openWorkspaceSearch,
       openFilePicker,
@@ -6216,6 +6479,92 @@ export default function App() {
   const focusedSide: PaneSide = effectiveSplit ? otherSide(effectiveSplit.side) : "left";
   const canSplit = activeTab != null && !activeNoDoc;
 
+  /* ---------- What each pane shows: its note, or one of the note's sheets ---------- */
+
+  // The editor a pane holds, as sheets.ts knows it; null for a pane that
+  // is not there.
+  const paneKey = (side: PaneSide): string | null =>
+    side === focusedSide
+      ? activeId
+      : effectiveSplit && side === effectiveSplit.side
+        ? companionScrollKey(effectiveSplit)
+        : null;
+  // A sheet is the note's markdown: a pane on the note's page, or on an old
+  // version of the note, shows no sheet until it is back.
+  const paneCovered = (side: PaneSide): boolean =>
+    side === focusedSide
+      ? docView !== "md" ||
+        (versionPreview != null && (versionPreview.docPath === activeTab?.path || versionPreview.detached === true))
+      : effectiveSplit?.view !== "md";
+  const paneSheet = (side: PaneSide): Sheet | null => {
+    const key = paneKey(side);
+    return key && !paneCovered(side) ? sheetShownAt(sheets, sheetShown, key) : null;
+  };
+  const frontSheet = paneSheet(focusedSide);
+  frontSheetRef.current = frontSheet?.id ?? null;
+  const sheetTabs = useMemo<SheetTab[]>(
+    () => sheets.map((sheet) => ({ id: sheet.id, tabId: sheet.tabId, label: sheetLabel(sheet) })),
+    [sheets],
+  );
+
+  // Sheets whose note's tab is gone go with it, and so does what was kept
+  // for an editor that is no more.
+  useEffect(() => {
+    const open = new Set(tabs.map((t) => t.id));
+    const kept = sheetsRef.current.filter((sheet) => open.has(sheet.tabId));
+    if (kept.length !== sheetsRef.current.length) {
+      const ids = new Set(kept.map((sheet) => sheet.id));
+      for (const key of [...sheetScrollsRef.current.keys()]) {
+        if (!ids.has(key.slice(key.indexOf("sheet:") + 6))) sheetScrollsRef.current.delete(key);
+      }
+      adoptSheets(kept);
+    }
+    const shown = Object.entries(sheetShownRef.current).filter(
+      ([key, id]) => open.has(tabOfKey(key)) && kept.some((sheet) => sheet.id === id),
+    );
+    if (shown.length !== Object.keys(sheetShownRef.current).length) adoptSheetShown(Object.fromEntries(shown));
+  }, [tabs, sheets, adoptSheets, adoptSheetShown]);
+
+  // A pane whose editor went from its note to a sheet, from a sheet to its
+  // note, or from one sheet to another: the editor has laid the new view
+  // out by now (its own layout effect ran first), so the pane is put where
+  // that view was left, and the keys go to the editor. Each view of a pane
+  // is written as its editor's key and the sheet shown ("" for the note,
+  // "covered" under the note's page or an old version).
+  const viewOfPane = (side: PaneSide): string => {
+    const key = paneKey(side);
+    return key ? `${key}\n${paneCovered(side) ? "covered" : (paneSheet(side)?.id ?? "")}` : "";
+  };
+  const leftView = viewOfPane("left");
+  const rightView = viewOfPane("right");
+  const paneViewsRef = useRef<Record<PaneSide, string>>({ left: "", right: "" });
+  useLayoutEffect(() => {
+    const now = { left: leftView, right: rightView };
+    for (const side of ["left", "right"] as const) {
+      const was = paneViewsRef.current[side];
+      paneViewsRef.current[side] = now[side];
+      if (!was || !now[side] || was === now[side]) continue;
+      const [key, view] = now[side].split("\n");
+      const [wasKey, wasView] = was.split("\n");
+      // Another editor in the pane puts its own place back when it is
+      // ready. A pane that goes under the page or a version, or comes back
+      // from one to its note, is handled where that is done.
+      if (key !== wasKey || view === "covered" || (view === "" && wasView === "covered")) continue;
+      const wrap = wrapElsRef.current[side];
+      if (!wrap) continue;
+      if (view) {
+        const at = sheetScrollsRef.current.get(sheetScrollKey(key, view));
+        wrap.scrollTo(at?.left ?? 0, at?.top ?? 0);
+      } else wrap.scrollTo(0, scrollPositionsRef.current.get(key) ?? 0);
+      const editor = editorOfKey(key);
+      if (!view && revealKeyRef.current === key) editor?.revealSelection();
+      // What the pane shows was changed from the strip, a bar or a key:
+      // the next key is the editor's.
+      if (key === activeIdRef.current) editor?.focus();
+    }
+    revealKeyRef.current = null;
+  }, [leftView, rightView, editorOfKey]);
+
   // What each pane's editor knows of its note's links: where the note is in
   // the workspace, and the workspace's documents. One object per note and
   // list, so an editor relinks only when one of them changed.
@@ -6702,11 +7051,33 @@ export default function App() {
     // already, and promoting it makes it the document this Mac claims.
     const leasedHere = focused && leased && paneTab?.kind === "file";
 
-    const wrapClass = focused
-      ? `editor-wrap ${showHtmlView ? "is-html-view" : ""} ${
-          previewHere ? "is-version-preview" : ""
-        }`
-      : `editor-wrap ${paneView === "html" ? "is-html-view" : ""}`;
+    // One of the note's tables shown as a sheet, in the note's place.
+    const noteKey = paneKey(side);
+    const sheetHere = showEditorHere && noteKey ? paneSheet(side) : null;
+    const paneReadOnly = !focused || leasedHere;
+
+    const wrapClass = `${
+      focused
+        ? `editor-wrap ${showHtmlView ? "is-html-view" : ""} ${previewHere ? "is-version-preview" : ""}`
+        : `editor-wrap ${paneView === "html" ? "is-html-view" : ""}`
+    } ${sheetHere ? "is-sheet" : ""}`;
+
+    // What stands over the document: the question a change on disk asks,
+    // and who else holds the note. In the note they scroll with it at the
+    // top of the pane; a sheet keeps its own header rows there, so over a
+    // sheet they stand above the pane's scroller instead.
+    const banners = (
+      <>
+        {focused && conflict && (
+          // The open document changed on disk under unsaved edits: the
+          // question sits over the document it is about.
+          <ConflictBanner onReload={() => void reloadFromDisk()} onKeep={keepMyVersion} />
+        )}
+        {leasedHere && activeLease && showEditorHere && paneView === "md" && !previewHere && (
+          <LeaseBanner lease={activeLease.lease} onTakeOver={takeOverActive} />
+        )}
+      </>
+    );
 
     return (
       <section
@@ -6745,6 +7116,19 @@ export default function App() {
             onClose={() => void closePane(side)}
           />
         )}
+        {sheetHere && banners}
+        {sheetHere?.found && paneTab && noteKey && (
+          <SheetBar
+            sheet={sheetHere}
+            noteKey={noteKey}
+            note={tabLabel(paneTab)}
+            readOnly={paneReadOnly}
+            wrap={sheetWrap}
+            onWrap={toggleSheetWrap}
+            onFit={() => editorOfKey(noteKey)?.fitSheetColumns()}
+            onNote={() => leaveSheet(noteKey, true)}
+          />
+        )}
         <div
           className={wrapClass}
           ref={side === "left" ? setLeftWrapEl : setRightWrapEl}
@@ -6764,18 +7148,11 @@ export default function App() {
               focusToken={findFocusToken}
             />
           )}
-          {focused && conflict && (
-            // The open document changed on disk under unsaved edits: the
-            // question sits over the document it is about.
-            <ConflictBanner
-              onReload={() => void reloadFromDisk()}
-              onKeep={keepMyVersion}
-            />
+          {!sheetHere && banners}
+          {sheetHere && !sheetHere.found && paneTab && noteKey && (
+            <SheetGone note={tabLabel(paneTab)} onNote={() => leaveSheet(noteKey, false)} />
           )}
-          {leasedHere && activeLease && showEditorHere && paneView === "md" && !previewHere && (
-            <LeaseBanner lease={activeLease.lease} onTakeOver={takeOverActive} />
-          )}
-          {showEditorHere && paneTab && (
+          {showEditorHere && paneTab && !sheetHere && (
             // The note's title: its file's name, which typing here renames.
             // Only the focused pane's is written; the other pane's shows it.
             <DocTitle
@@ -6793,7 +7170,7 @@ export default function App() {
               onPutBack={(sentence) => pushToast("info", sentence)}
             />
           )}
-          {showEditorHere && paneTab?.kind === "file" && (
+          {showEditorHere && paneTab?.kind === "file" && !sheetHere && (
             // The note's tags, right below its title, from its frontmatter
             // block (src/tags.ts). Only the focused pane's can be changed,
             // not while another device holds the note, and only in a
@@ -6817,7 +7194,7 @@ export default function App() {
             // refresh silently discards).
             <Editor
               key={editorKey}
-              ref={focused ? editorRef : isMirror ? undefined : companionEditorRef}
+              ref={focused ? editorRef : isMirror ? mirrorEditorRef : companionEditorRef}
               initialMarkdown={
                 focused ? initialMarkdown : isMirror ? mirror.content : doc!.contents
               }
@@ -6834,8 +7211,25 @@ export default function App() {
               commentsVisible={commentsVisible && !isMirror}
               onCommentsCount={focused ? setCommentCount : undefined}
               onRequestShowComments={focused ? showComments : undefined}
-              readOnly={!focused || leasedHere}
+              readOnly={paneReadOnly}
               orphans={focused ? mdOrphanOps : undefined}
+              // The note's tables open as sheets, and the one this pane
+              // shows in the note's place. Every editor of the note knows
+              // them all, so each follows its tables through its own text.
+              sheets={
+                noteKey && paneTab
+                  ? {
+                      asked: {
+                        open: sheets.filter((sheet) => sheet.tabId === paneTab.id).map(({ id, table }) => ({ id, table })),
+                        shown: sheetHere?.id ?? null,
+                        wrap: sheetWrap,
+                      },
+                      onReport: (report) => onSheetReport(noteKey, report),
+                      onOpen: (table, heading) => openSheet(noteKey, table, heading),
+                      onLeave: () => leaveSheet(noteKey, true),
+                    }
+                  : undefined
+              }
               // A mirror shows the active document, so it renders the active
               // widths; a two-document companion carries its own. Only the
               // focused pane writes them back — see tableWidths.ts.
@@ -7047,8 +7441,12 @@ export default function App() {
       <TabBar
         tabs={tabs}
         activeId={activeId}
+        sheets={sheetTabs}
+        activeSheetId={frontSheet?.id ?? null}
+        onSwitchSheet={(id) => void switchToSheet(id)}
+        onCloseSheet={closeSheet}
         dirty={dirty}
-        onSwitch={(id) => void switchTab(id)}
+        onSwitch={(id) => void switchToNote(id)}
         onClose={(id) => void closeTab(id)}
         onCloseTabs={(ids, keep) => void closeTabs(ids, keep)}
         onNewNote={onNewNote}
@@ -7085,8 +7483,10 @@ export default function App() {
                 />
               )}
               {/* Publishing: a file inside the open workspace only — not an
-                  untitled note, not a file from outside (`chipHere`). */}
-              {chipHere && activeRel !== null && (
+                  untitled note, not a file from outside (`chipHere`). What
+                  follows is the note's, or its page's: a sheet in front
+                  has its own bar, and none of these. */}
+              {chipHere && activeRel !== null && !frontSheet && (
                 <LiveChip
                   cloud={cloudForRoot}
                   absPath={activeTab.path}
@@ -7099,7 +7499,7 @@ export default function App() {
               )}
               {/* One switch for a note's comments and a page's: shown only
                   when the document on screen has some to hide. */}
-              {(docView === "md" ? commentCount : htmlThreads.length) > 0 && (
+              {(docView === "md" ? commentCount : htmlThreads.length) > 0 && !frontSheet && (
                 <CommentsToggle
                   count={docView === "md" ? commentCount : htmlThreads.length}
                   visible={commentsVisible}
@@ -7111,7 +7511,7 @@ export default function App() {
               {!effectiveSplit && <div className="html-tool-slot" ref={setBarToolSlot} />}
               {/* Split mode moves the MD/HTML switcher into each pane's
                   header; the bar keeps the split-wide controls. */}
-              {!effectiveSplit && (
+              {!effectiveSplit && !frontSheet && (
                 <ViewToggle
                   view={docView}
                   hasMd={!activeIsHtmlDoc}

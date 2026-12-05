@@ -82,6 +82,25 @@ function signatureOfTable(table: Node, map: TableMap): string {
   return tableSignature(map.width, header);
 }
 
+/** A table as it is recognised: its signature, and which of the tables
+ *  with that signature it is, counted from the note's start. */
+export type TableIdentity = { signature: string; nth: number };
+
+/** Every table of the document in order, each with what it is recognised
+ *  by: the walk a width's record is matched on, for whatever else has to
+ *  find a table again (a sheet finds its own this way, tableSheet.ts). */
+export function tablesOf(doc: Node): { pos: number; table: Node; identity: TableIdentity }[] {
+  const out: { pos: number; table: Node; identity: TableIdentity }[] = [];
+  const seen = new Map<string, number>();
+  forEachTable(doc, (table, pos) => {
+    const signature = signatureOfTable(table, TableMap.get(table));
+    const nth = seen.get(signature) ?? 0;
+    seen.set(signature, nth + 1);
+    out.push({ pos, table, identity: { signature, nth } });
+  });
+  return out;
+}
+
 // Per-column widths as the document currently holds them. prosemirror-tables
 // stores `colwidth` per CELL (an array of length colspan), so a column's
 // width is read from the first cell that declares one — preferring the

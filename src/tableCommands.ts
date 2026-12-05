@@ -172,6 +172,42 @@ function put(state: EditorState, dispatch: Dispatch, lines: Lines, rows: Node[],
   return true;
 }
 
+/* ---------- Widths ---------- */
+
+/** Columns of the table at `pos` given widths, in the note's pixels: one
+ *  step whatever the number of cells, with the selection left where it is.
+ *  (prosemirror-tables keeps a column's width on every cell of it, and a
+ *  change made cell by cell is a step for each: for every column of a long
+ *  table, half a second.) False when nothing changes. */
+export const setColumnWidths =
+  (pos: number, widths: Map<number, number>): Command =>
+  (state, dispatch) => {
+    const lines = tableLines(state.doc, pos);
+    if (!lines) return false;
+    let changed = false;
+    const rows = children(lines.table).map((row) => {
+      let touched = false;
+      const cells = children(row).map((cell, col) => {
+        const width = widths.get(col);
+        const was = cell.attrs.colwidth as number[] | null | undefined;
+        if (width === undefined || (was && was[0] === width)) return cell;
+        touched = true;
+        return cell.type.create({ ...cell.attrs, colwidth: [width] }, cell.content, cell.marks);
+      });
+      if (!touched) return row;
+      changed = true;
+      return withCells(row, cells);
+    });
+    if (!changed) return false;
+    if (dispatch) {
+      // No cell changes size: the selection is where it was, position for
+      // position.
+      const tr = state.tr.replaceWith(lines.start, lines.start + lines.table.content.size, rows);
+      dispatch(oneStep(tr.setSelection(state.selection.getBookmark().resolve(tr.doc))));
+    }
+    return true;
+  };
+
 /* ---------- A new table ---------- */
 
 /** A table of empty cells: a header row and `rows - 1` rows under it. */

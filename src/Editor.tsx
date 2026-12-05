@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -35,7 +36,18 @@ import {
   criticCopyPlugin,
   setActiveThread,
 } from "./criticPlugin";
+import { revealCell } from "./tableCells";
 import { setUpTables } from "./tables";
+import {
+  askSheets,
+  focusSheet,
+  returnToTable,
+  sheetShown as showsSheet,
+  type SheetReport,
+  type SheetTable,
+  type SheetsAsked,
+} from "./tableSheet";
+import { fitSheetColumns } from "./tableSheetFrame";
 import { insertTable } from "./tableCommands";
 import { TABLE_MENU_EVENT, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
 import TableMenu from "./TableMenu";
@@ -138,7 +150,35 @@ export type EditorHandle = {
   flushMarkdown: () => void;
   // The caret to the start of the note, as from the title above it.
   focusStart: () => void;
+  // In the sheet shown: the note's selection put on the cells selected
+  // here, so that going back to the note goes to the table. Called before
+  // the host stops showing the sheet.
+  returnToTable: () => void;
+  // The selection brought into view, once the host has put the pane's
+  // scroll where it keeps it: a cell of a table in the middle of the pane.
+  revealSelection: () => void;
+  // The editor takes the keys, its selection as it is. A host that changes
+  // what the pane shows from outside the editor (a tab, a button of its
+  // bar) calls this, so the next key is the editor's.
+  focus: () => void;
+  // Every column of the sheet shown made as wide as what it holds.
+  fitSheetColumns: () => void;
 };
+
+// A table of the note shown as a sheet (tableSheet.ts): this editor laid
+// out as one table and nothing else. The host keeps which tables are open
+// as sheets and which one is in front, and hears what became of each. Read
+// live, so a pane that gains or loses its note needs no new editor.
+export type EditorSheets = {
+  asked: SheetsAsked;
+  onReport: (report: SheetReport) => void;
+  // A table was asked for as a sheet. Omit where this view opens none.
+  onOpen?: (table: SheetTable, heading: string) => void;
+  // A key asked to go back from the sheet shown to its table in the note.
+  onLeave: () => void;
+};
+
+const NO_SHEETS: SheetsAsked = { open: [], shown: null, wrap: false };
 
 // Markdown threads whose meta record lost its marker (deleted in another
 // editor, an old revision restored): shown as orphan cards at the top of the
@@ -188,6 +228,8 @@ type Props = {
   // their resizes stay session-only. Unlike `tableWidths` this IS read
   // live, so a pane promoted without a remount starts persisting at once.
   onTableWidths?: (records: TableCols[]) => void;
+  // The note's tables open as sheets, where the host keeps any.
+  sheets?: EditorSheets;
   // A link the reader followed (clicked), href verbatim from the markdown —
   // see linkOpen.ts for which clicks count. Hosts route it: the desktop app
   // sends external URLs to the system browser and in-workspace paths to a tab;
@@ -303,6 +345,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     orphans,
     tableWidths,
     onTableWidths,
+    sheets,
     onOpenLink,
     links,
     linkRecords,
@@ -372,6 +415,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   orphansRef.current = orphans;
   const onTableWidthsRef = useRef(onTableWidths);
   onTableWidthsRef.current = onTableWidths;
+  const sheetsRef = useRef(sheets);
+  sheetsRef.current = sheets;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
   const linksRef = useRef(links ?? NO_LINKS);
@@ -444,6 +489,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   // calls the latest copy.
   const createCommentRef = useRef<(view: EditorView) => void>(() => {});
   createCommentRef.current = (view: EditorView) => {
+    // A sheet has no rail to write the comment in: the note does, so the
+    // comment is made there, on the same words.
+    if (showsSheet(view.state)) {
+      returnToTable(view);
+      sheetsRef.current?.onLeave();
+    }
     onRequestShowCommentsRef.current?.();
     const id = createThread(view, authorRef.current);
     if (!id) return;
@@ -591,6 +642,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       widths: { initial: tableWidths ?? [], sink: () => onTableWidthsRef.current ?? null },
       grips: true,
       slashMenu: true,
+      sheets: {
+        asked: () => sheetsRef.current?.asked ?? NO_SHEETS,
+        report: (report) => sheetsRef.current?.onReport(report),
+        open: () => sheetsRef.current?.onOpen ?? null,
+        leave: () => sheetsRef.current?.onLeave(),
+      },
     });
     // Last, so the menus and the editor's own keys have them first.
     crepe.editor.use(leaveTopPlugin(() => onLeaveTopRef.current));
@@ -608,6 +665,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         const view = ctx.get(editorViewCtx);
         viewRef.current = view;
         view.setProps({ editable: () => !readOnlyRef.current });
+        // The host's sheets as they are now, were they changed while the
+        // editor was being made.
+        askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
         // Links moved while the editor was being made: shown where they
         // are now before the baseline below, so opening writes nothing.
         if (ctx.get(linkContextCtx.key) !== linksRef.current) {
@@ -714,6 +774,17 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onChangeRef.current(crepe.getMarkdown());
     if (relinkDocument(view, next)) onRelinkedRef.current?.(crepe.getMarkdown());
   }, [links]);
+
+  // The host opened, closed or showed a sheet, or changed Wrap: the editor
+  // takes that up before the change is painted, so the pane is never one
+  // frame of the note laid out as a sheet's pane.
+  const asked = sheets?.asked ?? NO_SHEETS;
+  const askedKey = `${asked.shown ?? ""}|${asked.wrap}|${asked.open.map((sheet) => sheet.id).join(",")}`;
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view) askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
+  }, [askedKey]);
+  const sheetShown = asked.shown !== null;
 
   // Apply readOnly flips after mount (the ref keeps the editable prop
   // current; setProps forces ProseMirror to re-consult it). A flip also
@@ -946,6 +1017,24 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         if (!crepe || !viewRef.current) return;
         onChangeRef.current(crepe.getMarkdown());
       },
+      returnToTable() {
+        const view = viewRef.current;
+        if (view) returnToTable(view);
+      },
+      revealSelection() {
+        const view = viewRef.current;
+        if (view && !revealCell(view)) view.dispatch(view.state.tr.scrollIntoView());
+      },
+      focus() {
+        const view = viewRef.current;
+        if (view) focusSheet(view);
+      },
+      fitSheetColumns() {
+        const view = viewRef.current;
+        if (!view) return;
+        fitSheetColumns(view);
+        view.focus();
+      },
     }),
     [],
   );
@@ -953,7 +1042,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   return (
     <>
       <Milkdown />
-      <DocOutline getView={getView} tick={outlineTick} />
+      {/* A sheet is one table: it has no outline, and no rail of comments. */}
+      {!sheetShown && <DocOutline getView={getView} tick={outlineTick} />}
       {tableMenu && (
         <TableMenu
           {...tableMenu}
@@ -988,7 +1078,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           }}
         />
       )}
-      {commentsVisible && (
+      {commentsVisible && !sheetShown && (
         <CommentsRail
           threads={threads}
           activeId={activeId}
