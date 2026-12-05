@@ -1734,6 +1734,21 @@ impl Collected {
     }
 }
 
+/// The event and the command each number the list they take, and a list
+/// taken later has a higher number: what lets an app drop an older one that
+/// reaches it after a newer one.
+#[test]
+fn a_status_list_taken_later_has_a_higher_number() {
+    let table: StatusTable = Arc::new(Mutex::new(BTreeMap::new()));
+    let heard = Collected(Mutex::new(Vec::new()));
+    let asked = list_of(&table);
+    emit_statuses(&heard, &table);
+    let said = heard.of(EV_STATUS).pop().unwrap();
+    assert!(asked.seq > 0, "0 is a poisoned table's");
+    assert!(said["seq"].as_u64().unwrap() > asked.seq, "{said}");
+    assert_eq!(said["all"], serde_json::json!([]));
+}
+
 /* ---------- A device ---------- */
 
 struct Device {
@@ -9761,7 +9776,7 @@ async fn a_held_workspace_is_listed_before_its_domain_answers() {
     let root = tempfile::tempdir().unwrap();
     let root_str = root.path().to_string_lossy().to_string();
     let core = mac_holding(data.path(), &root_str, &format!("http://{}", quiet.local_addr().unwrap()));
-    let listed = super::cloud_status(&core).unwrap();
+    let listed = super::cloud_status(&core).unwrap().all;
     assert_eq!(listed.len(), 1);
     assert_eq!(
         (listed[0].root.as_str(), listed[0].name.as_str(), listed[0].phase),
@@ -9774,7 +9789,7 @@ async fn a_held_workspace_is_listed_before_its_domain_answers() {
     let root = tempfile::tempdir().unwrap();
     let root_str = root.path().to_string_lossy().to_string();
     let core = mac_holding(data.path(), &root_str, &silent_endpoint());
-    let phase = || super::cloud_status(&core).unwrap().into_iter().find(|s| s.root == root_str).map(|s| s.phase);
+    let phase = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.phase);
     for _ in 0..200 {
         if phase() == Some(Phase::Offline) {
             break;
@@ -9793,7 +9808,7 @@ async fn a_device_never_trades_a_code_or_a_key_for_a_domain_it_already_holds() {
     let core = mac_holding(data.path(), &root_str, &endpoint);
 
     // The old copy's engine asks the domain, and hears its sign-in refused.
-    let phase = || super::cloud_status(&core).unwrap().into_iter().find(|s| s.root == root_str).map(|s| s.phase);
+    let phase = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.phase);
     for _ in 0..200 {
         if phase() == Some(Phase::Revoked) {
             break;

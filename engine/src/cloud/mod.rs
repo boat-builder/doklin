@@ -83,9 +83,9 @@ use remote::{HttpRemote, Remote as _};
 use scan::{rel_path, write_json};
 use tags::{TagDef, TagOp};
 use status::{
-    emit_statuses, snapshot, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
+    emit_statuses, list_of, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
     LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
-    StatusTable, WorkspaceDocument, EV_REMOVED,
+    StatusList, StatusTable, WorkspaceDocument, EV_REMOVED,
 };
 
 /// The worker version this app was built against, parsed out of
@@ -618,8 +618,8 @@ fn workspace_call(core: &Core, root: &str) -> Result<WorkspaceCall, String> {
 /* ---------- The commands ---------- */
 
 /// Every connected workspace's status — the frontend's whole model.
-pub fn cloud_status(core: &Arc<Core>) -> Result<Vec<CloudStatus>, String> {
-    with_inner(core, |inner| Ok(snapshot(&inner.statuses)))
+pub fn cloud_status(core: &Arc<Core>) -> Result<StatusList<CloudStatus>, String> {
+    with_inner(core, |inner| Ok(list_of(&inner.statuses)))
 }
 
 /// 32 random bytes, hex: a fresh key for the domain, which the setup and

@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use super::store::SnapshotRow;
+use crate::cloud::status::list_of;
 
-/// `VersionsStatus[]` — the whole model, on every change.
+/// `StatusList<VersionsStatus>` — the whole model, on every change.
 pub const EV_STATUS: &str = "versions-status";
 
 /// `{root, paths}` — a restore landed on disk. Deliberately the same shape
@@ -120,12 +121,7 @@ pub struct RestoreOutcome {
 /// writes its own row) and the `versions_status` command.
 pub type StatusTable = Arc<Mutex<BTreeMap<String, VersionsStatus>>>;
 
-pub fn snapshot(table: &StatusTable) -> Vec<VersionsStatus> {
-    table.lock().map(|t| t.values().cloned().collect()).unwrap_or_default()
-}
-
 /// Emit the whole model.
 pub fn emit_statuses(events: &dyn crate::cloud::status::Events, table: &StatusTable) {
-    let all = snapshot(table);
-    events.emit_json(EV_STATUS, serde_json::to_value(all).unwrap_or(serde_json::Value::Array(vec![])));
+    events.emit_json(EV_STATUS, serde_json::to_value(list_of(table)).unwrap_or_default());
 }

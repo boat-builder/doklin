@@ -122,7 +122,7 @@
             case "unwatch_file":
               return Promise.resolve(null);
             case "cloud_status":
-              return Promise.resolve([]);
+              return Promise.resolve({ seq: 0, all: [] });
             // The engine's answer for a link to a page: the file it names,
             // a refusal for one that opens nothing, none for the web.
             case "cloud_follow_link":

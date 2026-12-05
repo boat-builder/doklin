@@ -124,6 +124,7 @@ final class EngineLiveTests: XCTestCase {
         let root = try await device.join(pasted: "Here you go:\n\(line)\n")
         XCTAssertTrue(root.hasPrefix(container.appendingPathComponent("Documents").path), root)
         XCTAssertEqual(device.selected, root)
+        XCTAssertNotNil(device.status(root), "listed by the time the join answers")
         let workspace = device.workspace(root)
 
         // What everyone has is in Library; nothing shared is at the top.

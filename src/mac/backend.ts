@@ -76,6 +76,30 @@ function on<T>(event: string, cb: (payload: T) => void): Unsubscribe {
 /** A harness that answers nothing gives null where a list was asked for. */
 const listOf = <T>(r: unknown): T[] => (Array.isArray(r) ? (r as T[]) : []);
 
+/** A whole status list as the engine numbered it when it took it
+ *  (`StatusList`, engine/src/cloud/status.rs; Payloads.swift — change all
+ *  three). The event and the command's answer arrive in no promised order:
+ *  one older than the newest heard is dropped, and the command answers with
+ *  the newest instead. Something with no number is no list. */
+function statusLists<T>() {
+  let newest = { seq: 0, all: [] as T[] };
+  const hear = (r: unknown): boolean => {
+    const list = r as { seq?: unknown; all?: unknown } | null;
+    if (typeof list?.seq !== "number" || list.seq < newest.seq) return false;
+    newest = { seq: list.seq, all: listOf<T>(list.all) };
+    return true;
+  };
+  return {
+    answer: (r: unknown): T[] => {
+      hear(r);
+      return newest.all;
+    },
+    event: (r: unknown, cb: (all: T[]) => void) => {
+      if (hear(r)) cb(newest.all);
+    },
+  };
+}
+
 /* ---------- Documents ---------- */
 
 // `FileSnapshot`, `ReadFileResult` and `WriteError` in src-tauri/src/lib.rs.
@@ -357,9 +381,11 @@ const fileClipboard: FileClipboard = {
 
 /* ---------- The cloud (src-tauri/src/cloud.rs) ---------- */
 
+const cloudStatuses = statusLists<CloudStatus>();
+
 const cloud: Cloud = {
-  status: async () => listOf<CloudStatus>(await invoke<unknown>("cloud_status")),
-  onStatus: (cb) => on<unknown>("cloud-status", (statuses) => cb(listOf<CloudStatus>(statuses))),
+  status: async () => cloudStatuses.answer(await invoke<unknown>("cloud_status")),
+  onStatus: (cb) => on<unknown>("cloud-status", (list) => cloudStatuses.event(list, cb)),
   onApplied: (cb) => on("cloud-applied", cb),
   onConflict: (cb) => on("cloud-conflict", cb),
   onSpaceLeft: (cb) => on("cloud-space-left", cb),
@@ -456,9 +482,11 @@ const shares: CloudShares = {
 
 /* ---------- Version history (src-tauri/src/versions.rs) ---------- */
 
+const versionsStatuses = statusLists<VersionsStatus>();
+
 const versions: Versions = {
-  status: async () => listOf<VersionsStatus>(await invoke<unknown>("versions_status")),
-  onStatus: (cb) => on<unknown>("versions-status", (statuses) => cb(listOf<VersionsStatus>(statuses))),
+  status: async () => versionsStatuses.answer(await invoke<unknown>("versions_status")),
+  onStatus: (cb) => on<unknown>("versions-status", (list) => versionsStatuses.event(list, cb)),
   onApplied: (cb) => on("versions-applied", cb),
   onProgress: (cb) => on("versions-progress", cb),
   snapshots: async (root) => listOf<SnapshotMeta>(await invoke<unknown>("versions_snapshots", { root })),
