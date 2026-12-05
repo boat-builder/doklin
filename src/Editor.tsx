@@ -35,10 +35,9 @@ import {
   criticCopyPlugin,
   setActiveThread,
 } from "./criticPlugin";
-import { resizableTableView, enableColumnResizing } from "./tableResize";
-import { enableTableCells, keepSlashMenuOutOfTables, tableCells } from "./tableCells";
-import { configureTablePaste } from "./tableClipboard";
-import { TABLE_MENU_EVENT, tableGrips, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
+import { setUpTables } from "./tables";
+import { insertTable } from "./tableCommands";
+import { TABLE_MENU_EVENT, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
 import TableMenu from "./TableMenu";
 import { keys } from "./keys";
 import { linkOpenPlugin, openInBrowserTab, type LinkOpener } from "./linkOpen";
@@ -88,6 +87,7 @@ import {
 import "@milkdown/crepe/theme/common/style.css";
 import "@milkdown/crepe/theme/frame.css";
 import "./styles/docLinks.css";
+import "./styles/table.css";
 
 /* ---------- Code block lifetime ----------
    Crepe's code-block node view lazy-mounts CodeMirror when a block comes
@@ -219,6 +219,9 @@ type Props = {
   onLeaveTop?: () => void;
   // Something the editor could not do, as a sentence for the person.
   onNotice?: (text: string) => void;
+  // The platform's own Paste, at the selection (`Backend.paste`), for a
+  // Paste chosen from a menu. Omit where there is none.
+  paste?: () => Promise<void>;
 };
 
 /** The address a note's picture is asked for at. A picture on the web is
@@ -246,6 +249,14 @@ const commentIcon = `
 const diagramIcon = `
   <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="currentColor">
     <path d="M600-120v-120H440v-400h-80v120H80v-320h280v120h240v-120h280v320H600v-120h-80v320h80v-120h280v320H600Zm-440-520h120v-160H160v160Zm520 400h120v-160H680v160Zm0-400h120v-160H680v160ZM160-640Zm520 240Zm0-240Z"/>
+  </svg>
+`;
+
+// Material "table" — the slash menu's Table item, as Crepe's own icons are
+// drawn.
+const tableIcon = `
+  <svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 0 24 24" width="24px" fill="currentColor">
+    <path d="M20 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2Zm0 2v3H5V5h15Zm-5 14h-5v-9h5v9ZM5 10h3v9H5v-9Zm12 9v-9h3v9h-3Z"/>
   </svg>
 `;
 
@@ -300,6 +311,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onRelinked,
     onLeaveTop,
     onNotice,
+    paste,
   },
   ref,
 ) {
@@ -445,6 +457,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     const crepe = new Crepe({
       root,
       defaultValue: initialMarkdown,
+      // A table is this app's own (tables.ts), from its frame to its entry
+      // in the slash menu below.
+      features: { [Crepe.Feature.Table]: false },
       featureConfigs: {
         // Syntax colours from the theme's tokens instead of One Dark (codeTheme.ts).
         [Crepe.Feature.CodeMirror]: { theme: codeTheme },
@@ -465,8 +480,6 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           },
         },
         "block-edit": {
-          // "/diagram" → a ```mermaid code block; its preview panel draws the
-          // flowchart live (see the codeBlockConfig update below).
           buildMenu: (builder) => {
             // "/callout" → a Note (callout.ts); the title picks another kind.
             builder.getGroup("text").addItem("callout", {
@@ -474,6 +487,24 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
               icon: calloutMenuIcon,
               onRun: (ctx) => runInsertCallout(ctx),
             });
+            // "/table" → a table of three columns and three rows, the caret
+            // in its first cell (tableCommands.ts). It sits where Crepe's
+            // own entry did, after Code.
+            const advanced = builder.getGroup("advanced");
+            advanced.addItem("table", {
+              label: "Table",
+              icon: tableIcon,
+              onRun: (ctx) => {
+                ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key);
+                const view = ctx.get(editorViewCtx);
+                insertTable()(view.state, view.dispatch);
+              },
+            });
+            const entries = advanced.group.items;
+            const code = entries.findIndex((entry) => entry.key === "code");
+            if (code >= 0) entries.splice(code + 1, 0, ...entries.splice(-1));
+            // "/diagram" → a ```mermaid code block; its preview panel draws the
+            // flowchart live (see the codeBlockConfig update below).
             builder.getGroup("advanced").addItem("diagram", {
               label: "Diagram",
               icon: diagramIcon,
@@ -542,8 +573,6 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureLinkClipboard(ctx);
-      // After the links' own: a paste into a table is asked about first.
-      configureTablePaste(ctx);
       ctx.set(linkContextCtx.key, linksRef.current);
       setNoteRecords(ctx, { links: linkRecords ?? [], people: personRecords ?? [] });
     });
@@ -553,27 +582,16 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.use(linkOpenPlugin(() => onOpenLinkRef.current ?? openInBrowserTab));
     crepe.editor.use(criticActivePlugin);
     crepe.editor.use(criticCopyPlugin);
-    // Column drag-resize; must come after the Crepe features so its table
-    // node view overrides the table block's (see tableResize.ts). The store
-    // reads the widths prop from THIS render (mount-time by definition) and
-    // routes emissions through the ref, so the callback can come and go with
-    // the pane's ownership of the document.
-    crepe.editor.config((ctx) =>
-      enableColumnResizing(ctx, {
-        initial: tableWidths ?? [],
-        sink: () => onTableWidthsRef.current ?? null,
-      }),
-    );
-    crepe.editor.use(resizableTableView);
-    // Typing in a table and selecting its cells (tableCells.ts). Its plugin
-    // goes in front of the resize one's, which is why it is set up after.
-    crepe.editor.use(tableCells);
-    crepe.editor.config((ctx) => {
-      enableTableCells(ctx);
-      keepSlashMenuOutOfTables(ctx);
+    // Tables (tables.ts), after the links' clipboard rules above: a paste
+    // into a table is asked about before them. The widths are the prop's
+    // from THIS render (mount-time by definition), and what the editor
+    // reports goes through the ref, so the callback can come and go with the
+    // pane's ownership of the document.
+    setUpTables(crepe.editor, {
+      widths: { initial: tableWidths ?? [], sink: () => onTableWidthsRef.current ?? null },
+      grips: true,
+      slashMenu: true,
     });
-    // A table's grips and bars, and what asks for its menus (tableGrips.ts).
-    crepe.editor.use(tableGrips);
     // Last, so the menus and the editor's own keys have them first.
     crepe.editor.use(leaveTopPlugin(() => onLeaveTopRef.current));
     crepeRef.current = crepe;
@@ -939,7 +957,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       {tableMenu && (
         <TableMenu
           {...tableMenu}
-          onPasteRefused={() => onNotice?.(`The clipboard can't be read from a menu here. Press ${keys("⌘V")} to paste.`)}
+          paste={paste}
+          onPasteRefused={() => onNotice?.(`Paste isn't available from a menu here. Press ${keys("⌘V")} to paste.`)}
           onClose={() => {
             setTableMenu(null);
             tableMenuClosed(tableMenu.view);

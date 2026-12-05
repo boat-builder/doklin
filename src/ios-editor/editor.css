@@ -246,6 +246,24 @@ body {
   font-size: 13px;
 }
 
+/* A table (src/tables.ts; what every editor's table shares is
+   styles/table.css): as wide as the column, thin rules, a wash over
+   selected cells. */
+.milkdown .dk-table {
+  margin-bottom: 4px;
+}
+
+.milkdown .dk-table th,
+.milkdown .dk-table td {
+  border: 1px solid color-mix(in srgb, var(--border-strong), transparent 80%);
+  padding: 4px 16px;
+}
+
+.milkdown .dk-table .selectedCell::after {
+  background-color: var(--selection);
+  opacity: 0.4;
+}
+
 /* Words under a comment: marked, as the reader marks them. */
 .milkdown .ProseMirror .critic-comment,
 .milkdown .ProseMirror [data-critic] {

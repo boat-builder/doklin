@@ -1752,6 +1752,39 @@ fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     }
 }
 
+/// Paste where the selection of the calling window's page is: the paste ⌘V
+/// makes, for a Paste chosen from one of the app's own menus. A page cannot
+/// press ⌘V, and one that reads the clipboard itself (`navigator.clipboard`)
+/// has the web view ask the person about anything another app copied.
+///
+/// macOS-only: `paste:` is the action Edit > Paste sends, which a WKWebView
+/// takes as every AppKit view that edits text does. It asks nothing, and the
+/// page gets the paste it gets from ⌘V, with all the clipboard holds.
+#[tauri::command]
+fn paste_at_selection(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+
+        window
+            .with_webview(|webview| {
+                // SAFETY: `inner` is this window's WKWebView, alive while the
+                // closure runs, and `with_webview` runs it on the main
+                // thread. `paste:` takes its sender, which may be nil.
+                unsafe {
+                    let view: &AnyObject = &*webview.inner().cast();
+                    let _: () = objc2::msg_send![view, paste: None::<&AnyObject>];
+                }
+            })
+            .map_err(|e| format!("The window couldn't be asked to paste: {}.", e))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err("Pasting from a menu is only supported on macOS.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_paths = external_open::argv_paths(&std::env::args().collect::<Vec<_>>());
@@ -1860,6 +1893,7 @@ pub fn run() {
             restore_trashed,
             reveal_in_finder,
             open_external,
+            paste_at_selection,
             device_name,
             quit_flush_ack,
             cloud::cloud_status,

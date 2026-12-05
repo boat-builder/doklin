@@ -51,7 +51,7 @@ const url = `http://localhost:${process.env.PORT ?? 1420}/verify-harness/table-r
 const waitForTable = () =>
   poll(async () =>
     (await page.evaluate(
-      () => document.querySelectorAll(".milkdown table.children tbody tr").length,
+      () => document.querySelectorAll(".milkdown .dk-table table tbody tr").length,
     )) >= 3,
   );
 
@@ -59,7 +59,7 @@ const waitForTable = () =>
 // sees, independent of what the document says.
 const renderedWidths = () =>
   page.evaluate(() =>
-    [...document.querySelectorAll(".milkdown table.children colgroup col")].map((c) =>
+    [...document.querySelectorAll(".milkdown .dk-table table colgroup col")].map((c) =>
       Math.round(c.getBoundingClientRect().width),
     ),
   );
@@ -68,7 +68,7 @@ const renderedWidths = () =>
 async function dragColumnBorder(col, dx) {
   const box = await page.evaluate((i) => {
     const cells = document.querySelectorAll(
-      ".milkdown table.children tr:first-child > *",
+      ".milkdown .dk-table table tr:first-child > *",
     );
     const r = cells[i].getBoundingClientRect();
     return { x: r.right, y: r.top + r.height / 2 };
@@ -154,7 +154,7 @@ step("and keeps the same id", twoCols[0].id === emitted[0].id);
 // Rename a header WITH the document open: the table's derived identity
 // changes, and the record must follow it rather than being orphaned.
 await page.evaluate(() => {
-  const cell = document.querySelector(".milkdown table.children tr:first-child > *");
+  const cell = document.querySelector(".milkdown .dk-table table tr:first-child > *");
   const p = cell.querySelector("p") ?? cell;
   const range = document.createRange();
   range.selectNodeContents(p);

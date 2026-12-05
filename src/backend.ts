@@ -742,6 +742,13 @@ export interface Backend {
   /** What this device is in a sentence, after "this": "Mac", "browser". */
   readonly device: string;
 
+  /** Paste what the device's clipboard holds where the page's selection is:
+   *  the paste the device's own Paste makes (⌘V), for a Paste chosen from
+   *  one of the app's menus. Absent where a page cannot ask for one: there
+   *  the menu reads the clipboard through the page, which the browser may
+   *  ask the person about, or refuse. */
+  readonly paste?: () => Promise<void>;
+
   /** The one workspace this backend is for, by its root, where there is only
    *  one: the app opens it at start and offers no other. */
   readonly home?: string;

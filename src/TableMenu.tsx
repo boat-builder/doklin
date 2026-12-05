@@ -33,10 +33,17 @@ const ALIGNMENTS: { to: Alignment; label: string; lines: string }[] = [
   { to: "right", label: "Align right", lines: "M2 3.5h10M6 7h6M4 10.5h8" },
 ];
 
-/** What is on the clipboard, pasted where the selection is. A menu cannot
- *  press Cmd+V: it reads the clipboard, which the browser may ask the
- *  person about or refuse, and hands the editor a paste of its own. */
-async function paste(view: EditorView, refused: () => void) {
+/** What is on the clipboard, pasted where the selection is. Where the
+ *  platform has a Paste of its own (`Backend.paste`) the menu asks for that:
+ *  the paste Cmd+V makes. Elsewhere a menu cannot press Cmd+V: it reads the
+ *  clipboard, which the browser may ask the person about or refuse, and
+ *  hands the editor a paste of its own. */
+async function paste(view: EditorView, own: (() => Promise<void>) | undefined, refused: () => void) {
+  if (own) {
+    view.focus();
+    await own().catch(refused);
+    return;
+  }
   const data = new DataTransfer();
   try {
     for (const entry of await navigator.clipboard.read()) {
@@ -56,13 +63,16 @@ export default function TableMenu({
   ask,
   view,
   ctx,
+  paste: ownPaste,
   onPasteRefused,
   onClose,
 }: {
   ask: TableMenuAsk;
   view: EditorView;
   ctx: Ctx;
-  // The clipboard could not be read for the menu's Paste.
+  // The platform's own Paste (`Backend.paste`), where it has one.
+  paste?: () => Promise<void>;
+  // The menu's Paste could not be done.
   onPasteRefused: () => void;
   onClose: () => void;
 }) {
@@ -138,7 +148,7 @@ export default function TableMenu({
       [
         { label: "Cut", keys: keys("⌘X"), disabled: nothing, onClick: clip("cut") },
         { label: "Copy", keys: keys("⌘C"), disabled: nothing, onClick: clip("copy") },
-        { label: "Paste", keys: keys("⌘V"), onClick: () => void paste(view, onPasteRefused) },
+        { label: "Paste", keys: keys("⌘V"), onClick: () => void paste(view, ownPaste, onPasteRefused) },
       ],
       [
         entry("Insert row above", insertRow("above")),
