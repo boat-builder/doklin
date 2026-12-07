@@ -59,7 +59,8 @@ pub struct Scanned {
     /// Folders the walk did not enter because they say they are sections
     /// themselves and `reach` lists no section there (`Reach::fences`): one
     /// moved here by hand, or a copy of one. Whoever places sections looks
-    /// at the folders again (`Engine::reconcile_spaces`).
+    /// at the folders again (`Engine::reconcile_spaces`). In the order of
+    /// their paths, as `files` is, never in the order they were met.
     pub fenced: Vec<PathBuf>,
 }
 
@@ -77,6 +78,9 @@ pub fn scan_section(root: &Path, reach: &Reach) -> Result<Scanned, String> {
     }
     let mut walked = MAX_WALK_ENTRIES;
     scan_dir(root, root, 1, reach, &mut walked, &mut out)?;
+    // A folder's listing comes in the file system's order, which is not the
+    // same from one disk to the next: what a walk found does not show it.
+    out.fenced.sort();
     Ok(out)
 }
 
