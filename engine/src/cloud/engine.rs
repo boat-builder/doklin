@@ -50,8 +50,8 @@ use super::layout;
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
     documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
-    PresenceDevice, PublicPage, RecentFiles, SectionAt, SectionTable, SpaceStatus, StatusTable, UsageStatus,
-    VersionsMirror, WorkspaceDocument, EV_APPLIED, EV_CONFLICT, EV_NOTIFIED, EV_PENDING_ADDS, EV_SPACE_LEFT,
+    PresenceDevice, PublicPage, PushStatus, RecentFiles, SectionAt, SectionTable, SpaceStatus, StatusTable,
+    UsageStatus, VersionsMirror, WorkspaceDocument, EV_APPLIED, EV_CONFLICT, EV_NOTIFIED, EV_PENDING_ADDS, EV_SPACE_LEFT,
     EV_SPACE_MOVED,
 };
 use super::tags::TagOp;
@@ -179,6 +179,10 @@ pub enum EngineCmd {
     /// What the app says of this device being told while it is closed has
     /// changed (`cloud_set_push`, `cloud_set_banners`): the domain hears.
     Push,
+    /// Apple brought this device a notification while its app was in front
+    /// (`cloud_pushed`), about the workspace with this id, or about one the
+    /// app could not tell: the domain is asked now what is new.
+    Pushed(Option<String>),
     Pause(bool),
     ConfirmDeletes,
     /// The many-new-documents valve: true is *Sync them*, false *Not now*.
@@ -644,6 +648,9 @@ pub struct Engine<R: Remote> {
     push_unknown: Option<u32>,
     /// A sign-up the domain would not take is not said again before this.
     push_retry: Option<Instant>,
+    /// Whether the domain tells phones at all, as `/api/meta` last said: the
+    /// superadmin's switch. None until it has, and from a worker without one.
+    push_on: Option<bool>,
 }
 
 impl<R: Remote> Engine<R> {
@@ -726,6 +733,7 @@ impl<R: Remote> Engine<R> {
             push_held,
             push_unknown: None,
             push_retry: None,
+            push_on: None,
         };
         engine.set_reaches();
         engine
@@ -1387,14 +1395,12 @@ impl<R: Remote> Engine<R> {
     fn set_push_held(&mut self, held: Option<push::Held>) {
         self.push_retry = None;
         push::Held::keep(&self.cfg.state_dir, held.as_ref());
+        let changed = self.push_held.is_some() != held.is_some();
         self.push_held = held;
-    }
-
-    /// Whether this device is signed up on this domain to be told while its
-    /// app is closed.
-    #[cfg(test)]
-    pub(crate) fn push_signed_up(&self) -> bool {
-        self.push_held.is_some()
+        // The status says whether this device is signed up here.
+        if changed {
+            self.refresh_status();
+        }
     }
 
     /* ----- status ----- */
@@ -1493,6 +1499,7 @@ impl<R: Remote> Engine<R> {
             leases: self.lease_holders(),
             spaces: self.space_statuses(),
             notifications: self.unread,
+            push: PushStatus { on: self.push_on, signed_up: self.push_held.is_some() },
         };
         if let Ok(mut table) = self.statuses.lock() {
             if !self.stopped.load(Ordering::SeqCst) {
@@ -1580,6 +1587,7 @@ impl<R: Remote> Engine<R> {
                     self.can = you.can;
                 }
                 self.superadmin = meta.superadmin.map(|p| p.name);
+                self.push_on = meta.push;
                 self.owners = meta.people.iter().filter_map(|p| Some((p.id.clone(), p.person.clone()?))).collect();
                 self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
                 self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
@@ -4084,6 +4092,11 @@ impl<R: Remote> Engine<R> {
                         }
                     }
                     Some(EngineCmd::Push) => self.keep_push().await,
+                    Some(EngineCmd::Pushed(ws)) => {
+                        if ws.is_none_or(|ws| ws == self.cfg.ws_id) {
+                            next_poll = Instant::now();
+                        }
+                    }
                     Some(EngineCmd::Pause(p)) => self.set_paused(p),
                     Some(EngineCmd::ConfirmDeletes) => {
                         self.confirm_deletes();

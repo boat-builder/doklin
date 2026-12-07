@@ -78,6 +78,11 @@ jobs:
       - name: Inter's widths are what the fonts say
         run: node scripts/inter-widths.mjs --check
 
+      # The editor's stylesheet is taken from its packages part by part,
+      # never retyped: an update to them has to be run through the script.
+      - name: The editor's stylesheets are what its packages say
+        run: node scripts/editor-styles.mjs --check
+
       # Every scene the flowchart renderer draws, against the shared cases.
       - name: Flowcharts against the shared cases
         run: node verify-harness/flowchart.test.mjs

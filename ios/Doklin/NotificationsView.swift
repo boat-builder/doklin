@@ -1,6 +1,5 @@
 import DoklinKit
 import SwiftUI
-import UserNotifications
 
 /// Notifications: what was shared with this person and where they were
 /// mentioned, newest first, with a dot on what they have not read. A row
@@ -11,8 +10,10 @@ struct NotificationsView: View {
     @Environment(Workspaces.self) private var device
     @Environment(Shell.self) private var shell
     @Environment(Toaster.self) private var toaster
-    @Environment(IconBadge.self) private var icon
+    @Environment(Alerts.self) private var alerts
     @State private var model: NotificationsModel
+    /// *Show banners*, as the engine last said.
+    @State private var banners = true
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -23,14 +24,23 @@ struct NotificationsView: View {
 
     var body: some View {
         List {
-            if icon.asks {
+            if alerts.permission == .unasked {
                 Section {
                     Button {
-                        Task { await icon.ask(showing: device.unread) }
+                        Task { await alerts.ask() }
                     } label: {
-                        Label("Show the count on Doklin’s icon", systemImage: "app.badge")
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(PushWords.ask(tells: tells))
+                                Text(PushWords.askHint(tells: tells, device: device.kind))
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.text2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        } icon: {
+                            Image(systemName: tells ? "bell.badge" : "app.badge")
+                        }
                     }
-                    .accessibilityHint("This \(device.kind) asks you to allow it, once")
                     .accessibilityIdentifier("notifications-ask")
                 }
             }
@@ -90,7 +100,16 @@ struct NotificationsView: View {
         .task(id: unread) {
             if let unread { await model.follow(unread) }
         }
-        .task { await icon.read() }
+        .task { banners = await device.banners() }
+    }
+
+    /// Whether allowing notifications would have this workspace reach this
+    /// device while the app is closed: what the question at the top is
+    /// asked with. Where it would not, the answer still shows the count on
+    /// the app's icon.
+    private var tells: Bool {
+        guard let status = workspace.status else { return false }
+        return PushState.of(status, banners: banners, permission: alerts.permission, problem: alerts.problem) == .unasked
     }
 
     @ViewBuilder private var emptiness: some View {
@@ -158,39 +177,5 @@ extension Shell {
         } else {
             open(.document(path))
         }
-    }
-}
-
-/// The count on the app's icon: this person's unread notifications in every
-/// workspace on this device, as the app last heard while it was open.
-/// iOS shows a badge only once the person has allowed notifications, and
-/// asks them the first time an app wants to: that is asked from the
-/// Notifications list alone, by a tap, never by itself.
-@MainActor
-@Observable
-final class IconBadge {
-    /// The person has not been asked yet: the list offers to.
-    private(set) var asks = false
-    private var allowed = false
-
-    private var center: UNUserNotificationCenter { .current() }
-
-    /// What the person has said so far.
-    func read() async {
-        let settings = await center.notificationSettings()
-        asks = settings.authorizationStatus == .notDetermined
-        allowed = settings.badgeSetting == .enabled
-    }
-
-    /// Ask to show the count, once, and show it if they say yes.
-    func ask(showing count: Int) async {
-        _ = try? await center.requestAuthorization(options: [.badge])
-        await show(count)
-    }
-
-    func show(_ count: Int) async {
-        await read()
-        guard allowed else { return }
-        try? await center.setBadgeCount(count)
     }
 }

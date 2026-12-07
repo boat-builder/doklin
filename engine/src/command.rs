@@ -94,6 +94,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_confirm_adds" => json(cloud::cloud_confirm_adds(core, a.get("root")?, a.get("sync")?)?),
         "cloud_lift_wait" => json(cloud::cloud_lift_wait(core, a.get("root")?)?),
         "cloud_set_plan" => json(cloud::cloud_set_plan(core, a.get("root")?, a.get("plan")?).await?),
+        "cloud_set_workspace_push" => json(cloud::cloud_set_workspace_push(core, a.get("root")?, a.get("on")?).await?),
         "cloud_set_focus" => json(cloud::cloud_set_focus(
             core,
             &a.or("window", "main".to_string())?,
@@ -138,6 +139,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         }
         "cloud_banners" => json(cloud::cloud_banners(core)?),
         "cloud_set_banners" => json(cloud::cloud_set_banners(core, a.get("on")?)?),
+        "cloud_pushed" => json(cloud::cloud_pushed(core, a.get("ws")?)?),
         "cloud_set_push" => json(cloud::cloud_set_push(core, a.get("address")?, a.get("env")?, a.get("secret")?)?),
         "cloud_pages" => json(cloud::cloud_pages(core, a.get("root")?).await?),
         "cloud_page_take_down" => json(cloud::cloud_page_take_down(core, a.get("root")?, a.get("slug")?).await?),

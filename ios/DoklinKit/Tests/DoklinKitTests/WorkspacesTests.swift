@@ -28,7 +28,7 @@ final class WorkspacesTests: XCTestCase {
         {"root":"\(root)","domain":"d","endpoint":"https://d","wsId":"ws\(root)","name":"Team","phase":"idle",
          "lastSyncMs":1,"error":null,"pendingDeletes":0,"pendingAdds":0,
          "usage":{"mode":"normal","cause":null,"today":0,"fleetToday":null,"cap":null,"plan":null,"resumesAt":null,"waiting":0,"liftable":false,"lifted":false},
-         "me":"Ada","meId":"m-1","can":[],"superadmin":null,"workerVersion":37,"public":[],"tags":[],"presence":[],"leases":[],"notifications":{"unread":0,"latest":0},"spaces":[]}
+         "me":"Ada","meId":"m-1","can":[],"superadmin":null,"workerVersion":37,"public":[],"tags":[],"presence":[],"leases":[],"notifications":{"unread":0,"latest":0},"push":{"on":true,"signedUp":false},"spaces":[]}
         """.utf8))
     }
 }

@@ -51,6 +51,7 @@ import {
   type LinkContext,
 } from "./linkMark";
 import { mentionPlugin } from "./mentionMenu";
+import { firstBlockPlugin, markHeadings } from "./blockClasses";
 import { leaveTopPlugin } from "./leaveTop";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 import type { TableCols } from "./tableWidths";
@@ -83,7 +84,8 @@ import {
   type CalloutPickDetail,
 } from "./callout";
 
-import "@milkdown/crepe/theme/common/style.css";
+// Crepe's common stylesheet, as scripts/editor-styles.mjs takes it.
+import "./styles/crepe.css";
 import "@milkdown/crepe/theme/frame.css";
 import "./styles/docLinks.css";
 import "./styles/table.css";
@@ -644,6 +646,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       grips: true,
       slashMenu: true,
     });
+    crepe.editor.config(markHeadings).use(firstBlockPlugin);
     // Last, so the menus and the editor's own keys have them first.
     crepe.editor.use(leaveTopPlugin(() => onLeaveTopRef.current));
     crepeRef.current = crepe;

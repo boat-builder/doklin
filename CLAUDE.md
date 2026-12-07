@@ -5,10 +5,10 @@ Crepe frontend (`src/web/`: the same frontend in a browser, served by the
 worker at `/app`), `src-tauri/` Rust backend, `engine/` the sync engine and
 version store (Rust, no Tauri: the Mac and iPhone apps both build it in),
 `cloud-worker/` Cloudflare Worker, `cli/` the `doklin` command, `ios/` the
-iPhone and iPad app (Swift, built from Xcode by hand), `site/` the doklin.cc
-product page (static, deployed by `.github/workflows/site.yml`), `relay/` the
-push.doklin.cc Worker that passes sealed notifications to Apple (deployed by
-`.github/workflows/relay.yml`).
+iPhone and iPad app with its notification extension (Swift, built from Xcode
+by hand), `site/` the doklin.cc product page (static, deployed by
+`.github/workflows/site.yml`), `relay/` the push.doklin.cc Worker that passes
+sealed notifications to Apple (deployed by `.github/workflows/relay.yml`).
 
 ## Commands
 
@@ -64,7 +64,7 @@ Read a doc only when the change is in its area.
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
-| Building what is left of notifications (not built): Request access, the email digest, push to a closed app | `docs/notifications-plan.md` |
+| Building what is left of notifications (not built): Request access, the email digest, a browser's push, a read clearing other devices' banners | `docs/notifications-plan.md` |
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 | Building what is left of private libraries (not built): making and managing one in the apps, moving shares in | `docs/private-libraries-plan.md` |

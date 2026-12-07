@@ -10,7 +10,8 @@
 // pause, who else is here, the held mass-deletion and the held new documents
 // waiting for a word, what the day's Cloudflare limits are doing (and lifting
 // this Mac's own wait), the worker's version against this app's, today's
-// requests and the Cloudflare plan, adding a device, disconnect, and the
+// requests and the Cloudflare plan, whether the domain tells phones whose app
+// is closed, adding a device, disconnect, and the
 // danger zone: erase everything on the domain (which frees it), then the
 // teardown prompt for the agent. Who is in the workspace, their devices and
 // its agents are the workspace menu's (PeopleDialog.tsx).
@@ -19,17 +20,20 @@
 // workspace on the device there is no sync to press or pause and nothing to
 // disconnect, and the way out is the sign-out (`backend.session`).
 //
-// What only the superadmin may do — the worker, the plan, the danger zone —
+// What only the superadmin may do — the worker, the plan, the phones'
+// switch, the danger zone —
 // is hidden from everyone else by the same table the domain decides with
 // (`mayOn`).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BUNDLED_WORKER_VERSION,
+  PUSH_LABEL,
   addsQuestion,
   mayOn,
   phaseLine,
   planName,
+  pushHint,
   sendingWords,
   usageLine,
   usageState,
@@ -132,7 +136,7 @@ export default function CloudPanel({
   // The plan a press asked for, waiting for its confirmation.
   const [askPlan, setAskPlan] = useState<CloudPlan | null>(null);
   // A command in flight whose button should not be pressed twice.
-  const [busy, setBusy] = useState<"lift" | "adds" | "plan" | "leave" | null>(null);
+  const [busy, setBusy] = useState<"lift" | "adds" | "plan" | "push" | "leave" | null>(null);
   const [wipeInput, setWipeInput] = useState("");
   const [wiping, setWiping] = useState(false);
   // Captured before the wipe: the status is gone once the domain is empty.
@@ -628,6 +632,41 @@ export default function CloudPanel({
                 </button>
               </span>
             )}
+          </>
+        )}
+
+        {cloud.push.on !== null && (
+          <>
+            <div className="cloud-section-label">Notifications</div>
+            <div className="cloud-plan-row" data-testid="push-row">
+              <span className="cloud-plan-label">{PUSH_LABEL}:</span>
+              {manages ? (
+                <div className="view-toggle" role="radiogroup" aria-label={PUSH_LABEL}>
+                  {([true, false] as const).map((on) => (
+                    <button
+                      key={on ? "on" : "off"}
+                      role="radio"
+                      aria-checked={cloud.push.on === on}
+                      className={`view-toggle-seg ${cloud.push.on === on ? "is-active" : ""}`}
+                      data-testid={`push-${on ? "on" : "off"}`}
+                      disabled={busy === "push"}
+                      onClick={() => {
+                        if (cloud.push.on !== on) void act(async () => domain?.setWorkspacePush(cloud.root, on), "push");
+                      }}
+                    >
+                      {on ? "On" : "Off"}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="cloud-plan-value" data-testid="push-value">
+                  {cloud.push.on ? "On" : "Off"}
+                </span>
+              )}
+            </div>
+            <p className="cloud-hint" data-testid="push-hint">
+              {pushHint(cloud.push.on, manages, cloud.superadmin)}
+            </p>
           </>
         )}
 
