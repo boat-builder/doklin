@@ -36,6 +36,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ROWS = ".milkdown .dk-table table tbody tr";
 const SHEET = ".milkdown .dk-sheet table tbody tr";
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
+// A Mac's Home and End scroll the page; Cmd and an arrow go along the line.
+const LINE_START = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 
 // The harness's own note: a heading, a 40-row table of 12 columns under
 // "Tasks", a line, and a small table under "People".
@@ -379,7 +381,7 @@ await page.locator("#to-note").click();
 await sleep(300);
 await page.evaluate(() => document.querySelector(".editor-wrap").scrollTo(0, 0));
 await page.locator(".milkdown .ProseMirror > p", { hasText: "Everything that has" }).click();
-await page.keyboard.press("Home");
+await page.keyboard.press(LINE_START);
 for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
 await sleep(150);
 await page.locator("[data-sheet=s1]").click();

@@ -43,6 +43,8 @@ page.on("pageerror", (e) => {
   step("no page error", false, e.message);
 });
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
+// A Mac's Home and End scroll the page; Cmd and an arrow go along the line.
+const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 
 // The note: a heading, a 40-row table under "Tasks", and a small one under
 // "People", with enough around them that the note scrolls.
@@ -292,7 +294,7 @@ same(
 );
 await page.screenshot({ path: SHOTS + "sheet-app-split.png" });
 await page.locator('.editor-pane[data-side="left"] .ProseMirror h1').first().click();
-await page.keyboard.press("End");
+await page.keyboard.press(LINE_END);
 await page.keyboard.type(" EDITED");
 await poll(async () => (await file()).includes("# Launch plan EDITED"), 8000);
 await poll(() => shown("right"), 8000);
