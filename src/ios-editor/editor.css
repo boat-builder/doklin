@@ -23,13 +23,16 @@ body {
 }
 
 /* The margins beside the text are the note's own padding: a table grows
-   into them (tablePane.ts: the room a note has is the box around it). */
+   into them (tablePane.ts: the room a note has is the box around it).
+   Each is centred in a wide page; what room it leaves above and under
+   itself is its own to say. */
 #title,
 #tags,
 #editor {
   box-sizing: border-box;
   max-width: 700px;
-  margin: 0 auto;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 #title,
@@ -311,10 +314,12 @@ body {
 /* A table's grips and its bar (tableGrips.ts), for a finger: a column's
    grip stands on the table's top edge and a row's against its left edge,
    each with more around it to press than it shows; the bar under the table
-   adds a row. */
+   adds a row. A column's grip is no taller than the room between two
+   blocks, which is all there is over a table: it lies over nothing of the
+   block above, or of the title. */
 .milkdown .table-grip.is-column {
   width: 38px;
-  height: 20px;
+  height: 14px;
   border-radius: 7px;
   transform: translate(-50%, calc(-100% - 2px));
 }
@@ -334,6 +339,10 @@ body {
   content: "";
   position: absolute;
   inset: -6px -4px;
+}
+
+.milkdown .table-grip.is-column::before {
+  inset: -9px -4px;
 }
 
 .milkdown .table-grip svg {

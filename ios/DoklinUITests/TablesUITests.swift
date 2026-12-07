@@ -36,6 +36,11 @@ final class TablesUITests: UITestCase {
         record("a long table, pulled sideways under its held header row")
 
         let quarter = reveal(app.staticTexts["Quarter"], "the wide table's header row")
+        // Up from the screen's foot, where the bar with Edit lies over its
+        // rows: a finger pulls a table by rows it can see.
+        for _ in 0..<4 where quarter.frame.minY > app.frame.height * 0.45 {
+            drag(by: CGVector(dx: 0, dy: -250))
+        }
         let left = quarter.frame.minX
         let end = app.staticTexts["What happened"]
         sideways(at: quarter.frame.maxY + 70, until: end)

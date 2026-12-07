@@ -57,6 +57,9 @@ struct TablePanelView: View {
         // the note above does not move as the part changes.
         .frame(minHeight: 330, alignment: .top)
         .background(Theme.sheet)
+        // One thing that holds the others: without it the name below is
+        // given to each of them in place of its own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("table-panel")
     }
 
