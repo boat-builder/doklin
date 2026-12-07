@@ -435,6 +435,13 @@ function sharesOf(ws: Workspace, saving: Saving): CloudShares {
       await ws.deleteShare(id);
     },
     shareRestore: (_root, id) => ws.restoreShare(id),
+    async libraryNew(_root, name, members) {
+      const { id } = await ws.makeLibrary(name, members);
+      const space = ws.status().spaces.find((s) => s.id === id);
+      if (!space) throw new Error("The library is made, and will show in a moment.");
+      return space;
+    },
+    libraryRename: (_root, id, name) => ws.renameShare(id, name),
   };
 }
 

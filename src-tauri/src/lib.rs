@@ -1986,6 +1986,8 @@ pub fn run() {
             cloud::cloud_share_member,
             cloud::cloud_share_delete,
             cloud::cloud_share_restore,
+            cloud::cloud_library_new,
+            cloud::cloud_library_rename,
             cloud::cloud_pages,
             cloud::cloud_page_take_down,
             cloud::cloud_wipe,

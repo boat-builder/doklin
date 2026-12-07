@@ -163,6 +163,9 @@ public struct CloudUsage: Decodable, Equatable, Sendable {
 public enum SpaceKind: String, Decodable, Sendable {
     /// This person's My files.
     case `private`
+    /// A private library: a section of its own beside Library, which the
+    /// people in it have and nobody else.
+    case team
     /// A folder shared where it is.
     case folder
     /// One document shared where it is: its markdown, its html and its comments.
@@ -170,34 +173,44 @@ public enum SpaceKind: String, Decodable, Sendable {
 }
 
 /// One section of a workspace beside Library, as this device has it: this
-/// person's My files, or something shared — with them, or by them. Mirrors
-/// `SpaceStatus` (engine/src/cloud/status.rs) and `CloudSpace`
-/// (src/cloud.ts): change all three.
+/// person's My files, a private library they are in, or something shared —
+/// with them, or by them. Mirrors `SpaceStatus` (engine/src/cloud/status.rs)
+/// and `CloudSpace` (src/cloud.ts): change all three.
 public struct SpaceStatus: Decodable, Equatable, Sendable, Identifiable {
     public let id: String
     public let kind: SpaceKind
     public let name: String
     /// Where its item is on this device, workspace-relative: a folder, or a
     /// document without its extension — `My files`, `My files/Work/Plans`,
-    /// `Shared with me/Budget`. Empty for one that is not here: a share just
-    /// heard of, and a deleted one.
+    /// `Shared with me/Budget`, `Founders` (a private library). Empty for
+    /// one that is not here: a share just heard of, and a deleted one.
     public let path: String
     /// Who made it, in words.
     public let by: String
-    /// Whose My files it is in, in the end, by member id.
+    /// Whose My files it is in, in the end, by member id. Empty for a
+    /// private library and what sits in one, which are nobody's.
     public let owner: String
-    /// The section it sits in; null for My files, and for a share whose
-    /// folder this person cannot open.
+    /// The section it sits in; null for My files and a private library,
+    /// which sit in none, and for a share whose folder this person cannot
+    /// open.
     public let parent: String?
     /// Whether this person places it — moves it, deletes it, restores it:
-    /// they can open the folder it sits in.
+    /// they can open the folder it sits in. A private library's people
+    /// delete and restore it; nobody moves it.
     public let placed: Bool
-    /// The people it is shared with, by member id.
+    /// The people it is shared with, by member id — for a private library,
+    /// the people in it.
     public let members: [String]
     /// Everyone else who can open it, through the folder it sits in.
     public let above: [String]
     /// When it was deleted, for one that can still be restored.
     public let deletedAt: Int?
+
+    /// Whether it is something shared — a folder, or one document — as
+    /// against My files and a private library, which are sections in their
+    /// own right (`isShare`, src/cloud.ts; `SpaceEntry::is_share`,
+    /// engine/src/cloud/manifest.rs).
+    public var isShare: Bool { kind == .folder || kind == .document }
 }
 
 public enum PublicKind: String, Decodable, Sendable {
@@ -439,10 +452,14 @@ public struct DirectoryPerson: Decodable, Equatable, Sendable {
 }
 
 public enum NotificationKind: String, Decodable, Sendable {
-    /// Something was shared with this person.
+    /// Something was shared with this person, or they were added to a
+    /// private library.
     case shared
     /// They were mentioned in a document.
     case mention
+    /// A private library was left with nobody in it: said to the
+    /// superadmin, who can take it over.
+    case unowned
 }
 
 /// One notification. The domain's row holds ids alone; what it is about is
@@ -473,6 +490,9 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     /// null. For something shared, the share itself. Null for a section not
     /// heard of yet.
     public let section: String?
+    /// It is about a private library itself: this person was added to one,
+    /// or one was left with nobody in it.
+    public let library: Bool
     public let at: Int
     /// Read by this person, here or on another device of theirs. The list
     /// marks a row read as it is opened, before the domain has answered.
@@ -598,12 +618,14 @@ public struct AddedFolder: Decodable, Equatable, Sendable {
 }
 
 /// `cloud-space-left`: something shared left this device — it is no longer
-/// shared with this person, or it was deleted. `path` is where it was,
+/// shared with this person, or it was deleted — or a private library did
+/// (`library`), which this person is no longer in. `path` is where it was,
 /// workspace-relative: a folder, or a document without its extension.
 public struct CloudSpaceLeft: Decodable, Sendable {
     public let root: String
     public let name: String
     public let path: String
+    public let library: Bool
 }
 
 /// `cloud-space-moved`: something shared is somewhere else on this device

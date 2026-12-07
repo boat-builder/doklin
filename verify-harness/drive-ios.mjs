@@ -12,6 +12,7 @@
 //   DOKLIN_TEST_DEVICE_LINE   doklin-invite http://localhost:<port> dkln-… — works once
 //   DOKLIN_TEST_DRIVE         where this script answers what only the domain's side
 //                             can do: another person sharing a folder with this one,
+//                             or making a private library with this one in it,
 //                             something shared deleted on another device
 //
 // Run (a Mac with Xcode, or any machine with a Swift toolchain, and cargo):
@@ -192,33 +193,47 @@ async function asCy() {
   return cy;
 }
 
-/** A folder called `name`, holding one note, that Cy keeps in his My files
- *  and shares with Sherin: what she finds under Shared with me. Made as a Mac
- *  makes one — the share, its note's bytes, then its manifest. */
-async function sharedWithSherin(name) {
+/** Cy's requests to the domain — each must answer `wanted`, or `what` he
+ *  was doing is said to have failed — and Sherin, as the workspace's people
+ *  list has her. */
+async function cyAndSherin(what) {
   const who = await asCy();
   const call = async (path, init, wanted) => {
     const res = await fetch(`${WORKER}${path}`, { ...init, headers: { ...who.headers, ...(init?.headers ?? {}) } });
-    if (res.status !== wanted) throw new Error(`Cy could not share ${name} (${init?.method ?? "GET"} ${path}): ${res.status} ${await res.text()}`);
+    if (res.status !== wanted) throw new Error(`Cy could not ${what} (${init?.method ?? "GET"} ${path}): ${res.status} ${await res.text()}`);
     return res;
   };
   const members = await (await fetch(`${WORKER}/api/auth/members`, { headers: asOwner })).json();
   const sherin = members.members.find((m) => m.email === "sherin@example.com");
   if (!sherin) throw new Error("Sherin is not among the workspace's people");
-  const mine = (await (await call("/api/spaces/private", { method: "PUT" }, 200)).json()).space;
-  const id = `s-${randomBytes(4).toString("hex")}`;
-  const share = { id, kind: "folder", name, parent: mine.id, dir: "", was: name, members: [sherin.id] };
-  await call("/api/spaces", { method: "POST", body: JSON.stringify(share) }, 201);
-  const note = Buffer.from(`# Numbers\n\nShared by Cy, in ${name}.\n`, "utf8");
-  const fid = fidOf(`${name}/Numbers.md`);
+  return { who, call, sherin };
+}
+
+/** One note of Cy's in the section `id`, at `path` there, as a Mac puts
+ *  one: its bytes, then the section's manifest with it listed. */
+async function cyPuts({ who, call }, id, path, text) {
+  const note = Buffer.from(text, "utf8");
+  const fid = fidOf(`${id}/${path}`);
   const hash = blobHash(note);
   await call(`/api/spaces/${id}/blobs/${fid}/${hash}`, { method: "PUT", headers: { "content-type": "text/markdown" }, body: note }, 200);
-  // On top of the manifest the domain made it with, whose version is the domain's own.
-  const empty = await call(`/api/spaces/${id}/manifest`, {}, 200);
-  const manifest = await empty.json();
+  // On top of the manifest the domain holds, whose version is the domain's own.
+  const held = await call(`/api/spaces/${id}/manifest`, {}, 200);
+  const manifest = await held.json();
   manifest.seq += 1;
-  manifest.files = { [fid]: { path: "Numbers.md", rev: 1, hash, size: note.length, mtime: Date.now(), by: who.member.id } };
-  await call(`/api/spaces/${id}/manifest`, { method: "PUT", headers: { "x-base-etag": empty.headers.get("x-manifest-etag") }, body: JSON.stringify(manifest) }, 200);
+  manifest.files = { ...manifest.files, [fid]: { path, rev: 1, hash, size: note.length, mtime: Date.now(), by: who.member.id } };
+  await call(`/api/spaces/${id}/manifest`, { method: "PUT", headers: { "x-base-etag": held.headers.get("x-manifest-etag") }, body: JSON.stringify(manifest) }, 200);
+}
+
+/** A folder called `name`, holding one note, that Cy keeps in his My files
+ *  and shares with Sherin: what she finds under Shared with me. Made as a Mac
+ *  makes one — the share, its note's bytes, then its manifest. */
+async function sharedWithSherin(name) {
+  const cy = await cyAndSherin(`share ${name}`);
+  const mine = (await (await cy.call("/api/spaces/private", { method: "PUT" }, 200)).json()).space;
+  const id = `s-${randomBytes(4).toString("hex")}`;
+  const share = { id, kind: "folder", name, parent: mine.id, dir: "", was: name, members: [cy.sherin.id] };
+  await cy.call("/api/spaces", { method: "POST", body: JSON.stringify(share) }, 201);
+  await cyPuts(cy, id, "Numbers.md", `# Numbers\n\nShared by Cy, in ${name}.\n`);
   return `shared ${name}`;
 }
 
@@ -242,6 +257,47 @@ async function pushedTo(to, id, secret) {
   opening.setAuthTag(bytes.subarray(bytes.length - 16));
   const opened = JSON.parse(Buffer.concat([opening.update(bytes.subarray(12, bytes.length - 16)), opening.final()]).toString("utf8"));
   return JSON.stringify({ env: found.env, kind: found.kind, opened });
+}
+
+/** The private libraries Cy made, by name: their ids. */
+const libraries = new Map();
+
+/** A private library called `name` that Cy makes, with Sherin in it and one
+ *  note: what she finds under its own heading, beside Library. No app makes
+ *  one yet; the domain takes one from a device all the same. */
+async function libraryWithSherin(name) {
+  const cy = await cyAndSherin(`make the private library ${name}`);
+  const id = `s-${randomBytes(4).toString("hex")}`;
+  await cy.call("/api/spaces", { method: "POST", body: JSON.stringify({ id, kind: "team", name, members: [cy.sherin.id] }) }, 201);
+  await cyPuts(cy, id, "Cap table.md", `# Cap table\n\nKept by Cy, in ${name}.\n`);
+  libraries.set(name, id);
+  return `made the private library ${name}`;
+}
+
+/** Whether the private library called `name` holds a document at `path`, as
+ *  Cy reads it from the domain: what Sherin's device wrote in it has landed.
+ *  Waited for, since her sync may still be on its way. */
+async function inLibrary(name, path) {
+  const cy = await cyAndSherin(`read the private library ${name}`);
+  const id = libraries.get(name);
+  if (!id) throw new Error(`Cy made no private library called ${name}`);
+  const until = Date.now() + 30_000;
+  for (;;) {
+    const manifest = await (await cy.call(`/api/spaces/${id}/manifest`, {}, 200)).json();
+    const paths = Object.values(manifest.files ?? {}).filter((file) => !file.deleted).map((file) => file.path);
+    if (paths.includes(path)) return `${name} holds ${path}`;
+    if (Date.now() > until) throw new Error(`${name} never held ${path} on the domain; it holds ${JSON.stringify(paths)}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+/** Sherin taken out of the private library called `name`, by Cy. */
+async function outOfLibrary(name) {
+  const cy = await cyAndSherin(`take Sherin out of the private library ${name}`);
+  const id = libraries.get(name);
+  if (!id) throw new Error(`Cy made no private library called ${name}`);
+  await cy.call(`/api/spaces/${id}/members/${cy.sherin.id}`, { method: "DELETE" }, 204);
+  return `Sherin is no longer in ${name}`;
 }
 
 /** Cy, told of being mentioned by Sherin in the document at `path` of
@@ -385,6 +441,9 @@ async function eventually(check) {
  *                          only the last would still work.
  *    /editing?path=<rel>   another device editing a document of the workspace.
  *    /shared?name=<name>   another person sharing a folder, with a note in it, with Sherin.
+ *    /library?name=<name>  another person making a private library, with a note in it, with Sherin in it.
+ *    /inLibrary?name=<name>&path=<rel>  whether that library holds a document at `path` on the domain.
+ *    /outOfLibrary?name=<name>          Sherin taken out of that library by the person who made it.
  *    /deleted?name=<name>  a folder Sherin shares deleted for everyone on another device of hers.
  *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document.
  *    /pushed?to=<address>&id=<notification>&secret=<hex>
@@ -397,6 +456,9 @@ async function serveAsks() {
       "/line": () => deviceLine(),
       "/editing": () => editingElsewhere(url.searchParams.get("path") ?? ""),
       "/shared": () => sharedWithSherin(url.searchParams.get("name") ?? ""),
+      "/library": () => libraryWithSherin(url.searchParams.get("name") ?? ""),
+      "/inLibrary": () => inLibrary(url.searchParams.get("name") ?? "", url.searchParams.get("path") ?? ""),
+      "/outOfLibrary": () => outOfLibrary(url.searchParams.get("name") ?? ""),
       "/deleted": () => deletedElsewhere(url.searchParams.get("name") ?? ""),
       "/mentioned": () => cyWasMentioned(url.searchParams.get("path") ?? ""),
       "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),

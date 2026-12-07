@@ -479,6 +479,8 @@ const shares: CloudShares = {
   shareMember: (root, id, memberId, add) => invoke("cloud_share_member", { root, id, memberId, add }),
   shareDelete: (root, id) => invoke("cloud_share_delete", { root, id }),
   shareRestore: (root, id) => invoke("cloud_share_restore", { root, id }),
+  libraryNew: (root, name, members) => invoke("cloud_library_new", { root, name, members }),
+  libraryRename: (root, id, name) => invoke("cloud_library_rename", { root, id, name }),
 };
 
 /* ---------- Version history (src-tauri/src/versions.rs) ---------- */

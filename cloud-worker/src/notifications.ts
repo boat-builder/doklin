@@ -1,15 +1,22 @@
 // What somebody is told: a row per person told, in D1 (`notifications`).
 //
-// Two kinds. `shared`: something was shared with them, written by the people
-// routes in the batch that puts them on it (spaces.ts). `mention`: they were
-// mentioned in a document, said by whoever wrote the mention
-// (`tellMentioned`).
+// Three kinds. `shared`: something was shared with them, or they were added
+// to a private library, written by the people routes in the batch that puts
+// them on it (spaces.ts). `mention`: they were mentioned in a document, said
+// by whoever wrote the mention (`tellMentioned`). `unowned`: a private
+// library was left with nobody, written for the superadmin in the batch that
+// removed its last person from the workspace (`emptiedBy`, spaces.ts); its
+// actor is that person.
 //
 // The rule: a notification shows only while its reader can open what it is
 // about. A row holds ids and nothing else (the section, and for a mention
 // the document's file), so nothing here names a document: each app names the
 // thing as its person can open it now. Taken off a share, or the share
 // deleted, its rows are out of the list and the count, and back when it is.
+//
+// An `unowned` one is the exception that the superadmin is: they cannot open
+// the library, and are told of it by name. It shows while the library still
+// has nobody — until they take it over, or the sweep erases it.
 //
 // Read is the person's, not the device's: `read_at` is on the row.
 //
@@ -18,7 +25,8 @@
 // something is new.
 //
 // A phone whose app is closed is told as the row is written (push.ts):
-// whoever writes rows says which, and `pushAfter` sends them on.
+// whoever writes rows says which, and `pushAfter` sends them on. An
+// `unowned` one is in the superadmin's list and is never sent to a phone.
 //
 // A person's only. An agent's token is answered none of these, and neither
 // is a browser's `mentions`: its save says whom it mentions.
@@ -65,14 +73,17 @@ type Row = {
   file_id: string;
   at: number;
   read_at: number | null;
+  /** An `unowned` one's library, by name. */
+  name: string | null;
 };
 
 const toNotification = (r: Row): Notification => ({
   id: r.id,
-  kind: r.kind === "mention" ? "mention" : "shared",
+  kind: r.kind === "mention" || r.kind === "unowned" ? r.kind : "shared",
   actor: r.actor,
   space: r.space_id,
   ...(r.file_id ? { file: r.file_id } : {}),
+  ...(r.kind === "unowned" && r.name !== null ? { name: r.name } : {}),
   at: Number(r.at),
   read: r.read_at !== null,
 });
@@ -93,7 +104,9 @@ async function listNotifications(
       db
         .prepare(
           `${OPEN}
-           SELECT id, kind, actor, space_id, file_id, at, read_at FROM notifications
+           SELECT id, kind, actor, space_id, file_id, at, read_at,
+                  CASE kind WHEN 'unowned' THEN (SELECT s.name FROM spaces s WHERE s.id = space_id) END AS name
+             FROM notifications
             WHERE member_id = ?1 AND ${SHOWN}${before ? " AND (at, id) < (?2, ?3)" : ""}
             ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}`,
         )

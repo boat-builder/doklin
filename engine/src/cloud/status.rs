@@ -27,9 +27,9 @@ pub const EV_PENDING_DELETES: &str = "cloud-pending-deletes";
 /// appeared in one pass and wait for a yes (`cloud_confirm_adds`). Folders
 /// workspace-relative, most first, at most five.
 pub const EV_PENDING_ADDS: &str = "cloud-pending-adds";
-/// `{root, name, path}` — a restricted folder left this Mac: this person was
-/// taken out of it, or it was deleted. `path` is where it was,
-/// workspace-relative.
+/// `{root, name, path, library}` — something shared, or a private library
+/// (`library`), left this device: this person was taken off it, or it was
+/// deleted. `path` is where it was, workspace-relative.
 pub const EV_SPACE_LEFT: &str = "cloud-space-left";
 /// `{root, moves: [{from, to, dir}]}` — something shared is somewhere else
 /// on this device now, or called something else: sync moved it where it
@@ -188,20 +188,23 @@ pub struct SpaceStatus {
     pub name: String,
     /// Where its item is on this device, workspace-relative: a folder, or a
     /// document without its extension — `My files`, `My files/Work/Plans`,
-    /// `Shared with me/Budget`. Empty for one that is not here: a share just
-    /// heard of, and a deleted one.
+    /// `Shared with me/Budget`, `Founders` (a private library). Empty for
+    /// one that is not here: a share just heard of, and a deleted one.
     pub path: String,
     /// Who made it, in words — resolved like every other `by`.
     pub by: String,
     /// Whose My files it is in, in the end, by member id.
     pub owner: String,
-    /// The section it sits in; None for My files, and for a share this
-    /// person cannot open the folder of.
+    /// The section it sits in; None for My files and a private library,
+    /// which sit in none, and for a share this person cannot open the
+    /// folder of.
     pub parent: Option<String>,
     /// Whether this person places it — moves it, deletes it, restores it:
-    /// they can open the folder it sits in.
+    /// they can open the folder it sits in. A private library's people
+    /// delete and restore it; nobody moves it.
     pub placed: bool,
-    /// The people it is shared with, by member id.
+    /// The people it is shared with, by member id — for a private library,
+    /// the people in it.
     pub members: Vec<String>,
     /// Everyone else who can open it, through the folder it sits in.
     pub above: Vec<String>,
@@ -387,8 +390,9 @@ pub struct Notifications {
 }
 
 /// One notification, as `cloud_notifications` and `cloud-notified` tell it:
-/// the domain's row, which holds ids alone, with what it is about named as
-/// this device has it now. Mirrored in src/cloud.ts and ios/DoklinKit
+/// the domain's row, which holds ids alone — and, of a private library left
+/// with nobody, its name — with what it is about named as this device has
+/// it now. Mirrored in src/cloud.ts and ios/DoklinKit
 /// (`Payloads.swift`), both `CloudNotification`: change all three. A browser
 /// names its own the same way (`named`, src/web/workspace.ts): change both.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -417,6 +421,10 @@ pub struct Notification {
     /// document has no name here. For something shared, the share itself.
     /// Null for one this device has not heard of.
     pub section: Option<String>,
+    /// What it is about is a private library: one this person was added to,
+    /// or one left with nobody. A row says so where it would say `Shared
+    /// with me` of something shared.
+    pub library: bool,
     pub at: u64,
     pub read: bool,
 }

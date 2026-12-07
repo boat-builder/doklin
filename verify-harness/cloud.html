@@ -80,11 +80,12 @@
         path: `${root}/Projects`,
         children: [{ kind: "file", name: "plan.md", path: `${root}/Projects/plan.md` }],
       });
-      // A workspace in sections (`?sections`): what is under `My files` and
-      // `Shared with me` on disk. `lists` is every folder there by its path,
-      // each a list of file names — a folder is one once it is a key.
-      // `mine` is false while this person has no My files yet. What is
-      // shared is not here: it is the status's `spaces`, as the engine says it.
+      // A workspace in sections (`?sections`): what is under `My files`,
+      // `Shared with me` and each private library's folder (`teams`, by
+      // name) on disk. `lists` is every folder there by its path, each a
+      // list of file names — a folder is one once it is a key. `mine` is
+      // false while this person has no My files yet. What is shared is not
+      // here: it is the status's `spaces`, as the engine says it.
       window.__sections = null;
       const fileNode = (dir, name) => ({ kind: "file", name, path: `${dir}/${name}` });
       const dirnameOf = (p) => p.slice(0, p.lastIndexOf("/"));
@@ -103,7 +104,9 @@
             ...sec.lists[dir].map((f) => fileNode(dir, f)),
           ],
         });
-        return [...(sec.mine ? [`${root}/My files`] : []), `${root}/Shared with me`].filter((d) => sec.lists[d]).map(dirNode);
+        return [...(sec.mine ? [`${root}/My files`] : []), `${root}/Shared with me`, ...(sec.teams ?? []).map((name) => `${root}/${name}`)]
+          .filter((d) => sec.lists[d])
+          .map(dirNode);
       };
       // The list of file names a path under /docs is in, and its name there —
       // what creating or moving a note has to touch for the tree to show it.
@@ -1218,7 +1221,7 @@
               const around = sectionAt(args.root, dirnameOf(rel));
               if (!around || around.kind === "document") {
                 return Promise.reject(
-                  "Only a folder or a document in My files, or in a folder shared with you, can be shared. Nothing in Library is shared separately: it is everyone's.",
+                  "Only a folder or a document in My files, in a private library, or in a folder shared with you, can be shared. Nothing in Library is shared separately: it is everyone's.",
                 );
               }
               const me = window.__cloud.people.me;
@@ -1303,7 +1306,7 @@
                     : s.spaces.filter((sp) => sp.id !== space.id && !inside(sp));
                 if (cmd === "cloud_share_delete") kept[space.id] = { path: space.path, lists, files, file };
                 patchStatus(args.root, { spaces });
-                window.__emit("cloud-space-left", { root: args.root, name: space.name, path: space.path });
+                window.__emit("cloud-space-left", { root: args.root, name: space.name, path: space.path, library: space.kind === "team" });
                 return Promise.resolve(null);
               }
               const members = args.add
@@ -1341,7 +1344,9 @@
                 ? `Everyone in ${s.name} can open it.`
                 : space.kind === "private" || alone
                   ? "Only you can open it, on any device of yours."
-                  : `Only the people “${space.name}” is shared with can open it.`;
+                  : space.kind === "team"
+                    ? `Only the people in “${space.name}” can open it.`
+                    : `Only the people “${space.name}” is shared with can open it.`;
               const file = `f-${(rel.length * 7919).toString(16).padStart(12, "0").slice(-12)}`;
               const url = `https://doklin.cc/open#d=${s.domain}&w=${s.wsId}${space ? `&s=${space.id}` : ""}&f=${file}`;
               return Promise.resolve({ url, who });
@@ -1423,10 +1428,11 @@
       );
       // `?sections`: the app starts in a connected workspace that is in
       // sections — this person (the superadmin) has a My files with notes
-      // in it, a folder there shared with Bob, and a folder and a document
-      // Carol shared with them. A note sits straight under Shared with me
-      // that nobody shared, and somebody's My files has published a page
-      // this owner cannot open.
+      // in it, a folder there shared with Bob, a folder and a document
+      // Carol shared with them, and a private library, Founders, that they
+      // and Carol are in. A note sits straight under Shared with me that
+      // nobody shared, and somebody's My files has published a page this
+      // owner cannot open.
       if (new URLSearchParams(location.search).has("sections")) {
         const me = "m-sherin";
         const member = (id, name, extra = {}) => ({
@@ -1448,16 +1454,23 @@
         // My files: a journal and a plan, a folder shared with Bob (Finance)
         // and one shared with nobody (Work). Shared with me: a folder and a
         // document Carol shared, and a note nobody shared.
+        // Founders: a private library at the workspace's top, with a note
+        // and a folder in it.
         window.__sections = {
           mine: true,
+          teams: ["Founders"],
           lists: {
             "/docs/My files": ["journal.md", "plan.md"],
             "/docs/My files/Finance": ["budget.md"],
             "/docs/My files/Work": ["notes.md"],
             "/docs/Shared with me": ["Roadmap.md", "stray.md"],
             "/docs/Shared with me/Board": ["minutes.md"],
+            "/docs/Founders": ["cap-table.md"],
+            "/docs/Founders/Deals": ["terms.md"],
           },
         };
+        window.__fs.set("/docs/Founders/cap-table.md", "# Cap table\n\nThe founders' own.\n");
+        window.__fs.set("/docs/Founders/Deals/terms.md", "# Terms\n");
         window.__fs.set("/docs/My files/journal.md", "# Journal\n\nOnly mine.\n");
         window.__fs.set("/docs/My files/plan.md", "# Plan\n\nMine, for now.\n");
         window.__fs.set("/docs/My files/Finance/budget.md", "# Budget\n\nNumbers.\n");
@@ -1482,6 +1495,8 @@
             ...statusFor("/docs", "https://notes.example.com", "Notes", "w-1"),
             spaces: [
               { id: "p-sherin00", kind: "private", name: "My files", path: "My files", by: "Sherin", owner: me, parent: null, placed: true, members: [me], above: [], deletedAt: null },
+              // A private library: nobody's My files holds it, and its people are its own.
+              { id: "s-founders", kind: "team", name: "Founders", path: "Founders", by: "Sherin", owner: "", parent: null, placed: true, members: [me, "m-carol"], above: [], deletedAt: null },
               // Shared by this person, where they keep it.
               { id: "s-finance0", kind: "folder", name: "Finance", path: "My files/Finance", by: "Sherin", owner: me, parent: "p-sherin00", placed: true, members: ["m-bob"], above: [me], deletedAt: null },
               // Shared with this person: where they sit is their owner's to say.

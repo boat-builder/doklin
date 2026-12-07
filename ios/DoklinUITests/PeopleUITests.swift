@@ -250,11 +250,12 @@ final class PeopleUITests: UITestCase {
         expect(app.staticTexts["The plan"], "the plan, read")
         XCTAssertFalse(text(containing: "view only").exists, "the plan is still view-only")
 
-        // The three headings, as the Mac's sidebar has them: the two under
-        // Library are further down than a screen shows.
+        // The headings, as the Mac's sidebar has them: My files is further
+        // down than a screen shows, and Shared with me is not one while
+        // nothing is shared with her.
         browse()
         reveal(app.staticTexts["My files"], "the My files heading")
-        reveal(app.staticTexts["Shared with me"], "the Shared with me heading")
+        XCTAssertFalse(app.staticTexts["Shared with me"].exists, "Shared with me is a heading with nothing shared with her")
 
         // A folder made in My files, shared with Bea where it is: it stays
         // under My files, and its row says it is shared.
@@ -330,6 +331,7 @@ final class PeopleUITests: UITestCase {
             app.collectionViews.firstMatch.swipeDown()
         }
         says(reveal(budget, "the folder Cy shared, under Shared with me"), "Shared with you", "its row says it is shared with her")
+        expect(app.staticTexts["Shared with me"], "the Shared with me heading, now that something is shared with her")
         record("shared with me")
 
         // She was told of it: Notifications lists what Cy shared, in a
@@ -367,6 +369,7 @@ final class PeopleUITests: UITestCase {
         choose("Leave…", on: reveal(shared, "the folder shared with her, to leave"), "Leave on what is shared with her")
         confirm("Leave")
         until("the folder she left, gone from Shared with me") { !shared.exists }
+        until("the Shared with me heading, gone with the last thing under it") { !app.staticTexts["Shared with me"].exists }
         XCTAssertFalse(anything(saying: "Shared with you"), "what she left is still marked as shared with her")
         XCTAssertTrue(copy.exists, "her copy went with what she left")
         XCTAssertFalse(text(containing: "is no longer on this iPhone").exists, "something left here was told as news")

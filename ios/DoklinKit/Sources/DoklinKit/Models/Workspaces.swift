@@ -520,7 +520,7 @@ public final class Workspaces {
             if let left = event.decode(CloudSpaceLeft.self) {
                 open[left.root]?.lost(left.path)
                 if givenUp.remove("\(left.root)/\(left.path)".lowercased()) == nil {
-                    say(left.root, "“\(left.name)” is no longer on this iPhone — it is no longer shared with you, or it was deleted.", path: nil)
+                    say(left.root, ShareWords.left(left.name, library: left.library), path: nil)
                 }
             }
         case "cloud-space-moved":

@@ -44,6 +44,10 @@ export type Action =
   | "devices.own"
   /** See every public address on the domain, and take any page down. */
   | "pages.manage"
+  /** See the private libraries left with nobody, and take one over. A
+   *  private library is hidden from everyone outside it, so this is the
+   *  superadmin's, as `people.recover` is. */
+  | "libraries.recover"
   /** Bind the domain to a workspace, update its worker, and erase everything
    *  on it. The update is the app's card, not a route: it runs on the
    *  Cloudflare account, which is the superadmin's. */
@@ -60,6 +64,7 @@ const TABLE: Readonly<Record<Action, readonly PersonRole[]>> = {
   "agents.manage": ["superadmin", "owner"],
   "devices.own": ["superadmin", "owner", "member"],
   "pages.manage": ["superadmin", "owner"],
+  "libraries.recover": ["superadmin"],
   "workspace.manage": ["superadmin"],
 };
 

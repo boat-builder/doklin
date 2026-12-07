@@ -518,6 +518,80 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertTrue(workspace.left?.holds(draft) ?? false)
         XCTAssertTrue(DeletedShare.listed(in: workspace.status).contains { $0.id == shared.id }, "hers to restore still")
 
+        // A private library she is added to is a section under its own
+        // name, beside Library: hers to read and write in with the people
+        // in it, and nobody else's. No app makes one yet; Cy made this one
+        // on the domain.
+        try await ask("library?name=Founders")
+        let capTable = "Founders/Cap table.md"
+        try await eventually(device, root, "the private library Cy added her to, at the top of the workspace") {
+            workspace.files.exists(capTable)
+        }
+        let founders = try XCTUnwrap(workspace.status?.spaces.first { $0.kind == .team }, "\(String(describing: workspace.status?.spaces))")
+        XCTAssertEqual(founders.name, "Founders")
+        XCTAssertEqual(founders.path, "Founders", "its folder, under its own name")
+        XCTAssertEqual(founders.owner, "", "it is nobody's")
+        XCTAssertNil(founders.parent, "it sits in no section")
+        XCTAssertTrue(founders.placed, "its people delete and restore it")
+        XCTAssertEqual(founders.members.count, 2)
+        XCTAssertFalse(founders.isShare)
+        XCTAssertEqual(workspace.place(of: capTable), .team(founders))
+        XCTAssertEqual(workspace.audience(of: capTable), "You and 1 other")
+        XCTAssertEqual(Sections.agentPath(capTable, isFolder: false, in: workspace.status), "Founders/Cap table")
+        XCTAssertTrue(workspace.isSectionFolder("Founders"))
+        XCTAssertNil(workspace.share(at: "Founders", isFolder: true), "a library is nobody's share")
+        XCTAssertTrue(workspace.shareable(ShareTarget(path: capTable, isFolder: false)), "what is in it is shared where it is")
+
+        // The tree lists it under its own heading, after Library, with how
+        // many are in it; its folder is not in no section.
+        let browse = TreeModel(workspace: workspace)
+        browse.load()
+        let heading = try XCTUnwrap(browse.groups.first { $0.section == .team(founders.id) }, "\(browse.groups.map(\.section))")
+        XCTAssertEqual(browse.groups.map(\.section).firstIndex(of: .team(founders.id)), 1, "after Library: \(browse.groups.map(\.section))")
+        XCTAssertEqual(heading.name, "Founders")
+        XCTAssertEqual(heading.folder, "Founders")
+        XCTAssertEqual(heading.people, 2)
+        XCTAssertEqual(heading.rows.map(\.entry.path), [capTable])
+        XCTAssertFalse(browse.groups.contains { $0.section == .nowhere && $0.rows.contains { $0.entry.path == "Founders" } })
+        XCTAssertEqual(browse.row(showing: "Founders"), capTable.lowercased(), "its heading is shown by the first row under it")
+
+        // She is told she was added, in a library's words, and its row
+        // leads to its list.
+        let toldOfIt = NotificationsModel(workspace: workspace)
+        await toldOfIt.load()
+        XCTAssertNil(toldOfIt.error)
+        let addedRow = try XCTUnwrap(toldOfIt.items?.first { $0.library }, "\(String(describing: toldOfIt.items))")
+        XCTAssertEqual(addedRow.kind, .shared)
+        XCTAssertEqual(addedRow.text, "Cy added you to “Founders”")
+        XCTAssertEqual(addedRow.path, "Founders")
+        XCTAssertTrue(addedRow.dir)
+        XCTAssertEqual(NotificationWords.sub(addedRow, now: addedRow.at), "Private library · just now")
+
+        // Search looks in it, and what she writes in it reaches its people.
+        let inFounders = SearchModel(workspace: workspace)
+        await inFounders.run("kept by cy")
+        XCTAssertEqual(inFounders.results.map(\.path), [capTable])
+        let board = FolderModel(workspace: workspace, dir: "Founders")
+        XCTAssertEqual(board.whoSeesNew, "Everyone in “Founders” will see it.")
+        let minutes = DocumentModel(workspace: workspace, path: try await board.createNote())
+        minutes.load()
+        try await minutes.rename(to: "Minutes")
+        XCTAssertEqual(minutes.path, "Founders/Minutes.md")
+        try await minutes.save("Written in the library, on a phone.\n", over: "")
+        try await sent(device, root)
+        try await ask("inLibrary?name=Founders&path=Minutes.md")
+
+        // Taken out of it, its folder leaves this device, and she is told
+        // in a library's words.
+        let saidBefore = device.notices.count
+        try await ask("outOfLibrary?name=Founders")
+        try await eventually(device, root, "the library she was taken out of, gone from this device") { !workspace.files.exists(capTable) }
+        try await eventually(device, root, "why it went, said") { device.notices.count > saidBefore }
+        XCTAssertEqual(device.notices.last?.text, "“Founders” is no longer on this iPhone — you are no longer in it, or it was deleted.")
+        XCTAssertFalse(workspace.status?.spaces.contains { $0.kind == .team } ?? true)
+        browse.load()
+        XCTAssertFalse(browse.groups.contains { $0.section == .team(founders.id) })
+
         // Library has a history of its own; the workspace's root, which
         // holds the sections, has none.
         XCTAssertTrue(device.versions.contains { $0.root == workspace.libraryStore && $0.snapshots >= 1 }, "\(device.versions.map(\.root))")

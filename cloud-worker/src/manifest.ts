@@ -111,7 +111,7 @@ export type Manifest = {
 
 /** Which section a manifest is: Library's holds no share, and a shared
  *  document's holds that one document and nothing else. */
-export type ManifestOf = "library" | "private" | "folder" | "document";
+export type ManifestOf = "library" | "private" | "team" | "folder" | "document";
 
 /** What a PUT that fails validation answers with: 400 for garbage, 426 for a schema this worker predates. */
 export type ManifestProblem = { status: 400 | 426; error: string };

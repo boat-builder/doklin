@@ -146,6 +146,7 @@ export type CloudAction =
   | "agents.manage"
   | "devices.own"
   | "pages.manage"
+  | "libraries.recover"
   | "workspace.manage";
 
 export type CloudStatus = {
@@ -232,13 +233,15 @@ export type CloudUnread = { unread: number; latest: number };
 /** A count of unread notifications as a badge says it: two digits at most. */
 export const unreadLabel = (unread: number): string => (unread > 99 ? "99+" : String(unread));
 
-/** One notification: something was shared with this person, or they were
- *  mentioned in a document. The domain's row holds ids alone; what it is
- *  about is named here as this device has it now. Mirrors `Notification`
- *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
+/** One notification: something was shared with this person — or they were
+ *  added to a private library — they were mentioned in a document, or, for
+ *  the superadmin, a private library was left with nobody (`unowned`). The
+ *  domain's row holds ids alone; what it is about is named here as this
+ *  device has it now. Mirrors `Notification` (engine/src/cloud/status.rs ⇄
+ *  Payloads.swift): change all three. */
 export type CloudNotification = {
   id: string;
-  kind: "shared" | "mention";
+  kind: "shared" | "mention" | "unowned";
   /** Who did it: a member id, or an agent's. */
   actor: string;
   /** The same, as a name. */
@@ -260,9 +263,28 @@ export type CloudNotification = {
    *  null. For something shared, the share itself. Null for a section not
    *  heard of yet. */
   section: string | null;
+  /** What it is about is a private library: one this person was added to,
+   *  or one left with nobody. */
+  library: boolean;
   at: number;
   read: boolean;
 };
+
+/** Where a row of the Notifications list says what it is about is: a
+ *  private library, what others shared, or the section a mention's document
+ *  is in. The iPhone's rows say the same (`NotificationWords.sub`,
+ *  ios/DoklinKit) — change both. */
+export const notificationPlace = (item: CloudNotification): string | null =>
+  item.library ? "Private library" : item.kind === "shared" ? SHARED_DIR : item.section;
+
+/** What choosing a notification says when what it is about cannot be opened
+ *  here: it is not on this `device` ("Mac") yet — or it is a private library
+ *  left with nobody, which nobody opens. The iPhone says the same
+ *  (`NotificationWords.notHere`, ios/DoklinKit) — change both. */
+export const notificationNotHere = (item: CloudNotification, device: string): string =>
+  item.kind === "unowned"
+    ? `${item.name === null ? "That private library" : `“${item.name}”`} has nobody in it now. It is kept for 30 days, then erased.`
+    : `${item.name === null ? "That" : `“${item.name}”`} isn't on this ${device} yet. It opens once sync has brought it.`;
 
 /** How what is new is said, in a toast or a banner: each notification on
  *  its own up to this many at once, and past it one line for them all
@@ -282,30 +304,36 @@ export type CloudNotifications = {
   next: string | null;
 };
 
-/** One section of a workspace beside Library: this person's My files, or
- *  something shared — a folder, or one document. Mirrors `SpaceStatus` in
+/** One section of a workspace beside Library: this person's My files
+ *  (`private`), a private library they are in (`team`), or something shared
+ *  — a folder, or one document. The kind is the worker's (`SpaceKind`,
+ *  cloud-worker/src/wire.ts ⇄ engine/src/cloud/manifest.rs ⇄ this ⇄ the
+ *  iPhone's Payloads.swift — change all four). Mirrors `SpaceStatus` in
  *  status.rs and `SpaceStatus` in the iPhone's Payloads.swift — change all
  *  three. */
 export type CloudSpace = {
   id: string;
-  kind: "private" | "folder" | "document";
+  kind: "private" | "team" | "folder" | "document";
   name: string;
   /** Where its item is on this device, workspace-relative: a folder, or a
    *  document without its extension — `My files`, `My files/Work/Plans`,
-   *  `Shared with me/Budget`. Empty for one that is not here: a share just
-   *  heard of, and a deleted one. */
+   *  `Shared with me/Budget`, `Founders` (a private library). Empty for one
+   *  that is not here: a share just heard of, and a deleted one. */
   path: string;
   /** Who made it, as a name. */
   by: string;
-  /** Whose My files it is in, in the end, by member id. */
+  /** Whose My files it is in, in the end, by member id. None for a private
+   *  library, and for what sits in one. */
   owner: string;
-  /** The section it sits in; null for My files, and for a share whose
-   *  folder this person cannot open. */
+  /** The section it sits in; null for My files and a private library, which
+   *  sit in none, and for a share whose folder this person cannot open. */
   parent: string | null;
   /** Whether this person places it — moves it, deletes it, restores it:
-   *  they can open the folder it sits in. */
+   *  they can open the folder it sits in. A private library's people delete
+   *  and restore it; nobody moves it. */
   placed: boolean;
-  /** The people it is shared with, by member id. */
+  /** The people it is shared with, by member id — for a private library,
+   *  the people in it. */
   members: string[];
   /** Everyone else who can open it, through the folder it sits in. */
   above: string[];
@@ -521,9 +549,14 @@ export type CloudPendingAddsEvent = { root: string; count: number; folders: { pa
  *  not published. `path` is workspace-relative. */
 export type CloudAddressTakenEvent = { root: string; slug: string; path: string };
 /** Something shared left this device: it is no longer shared with you, or
- *  it was deleted. `path` is where it was, workspace-relative — a folder, or
- *  a document without its extension. */
-export type CloudSpaceLeftEvent = { root: string; name: string; path: string };
+ *  it was deleted — or a private library did (`library`), which this person
+ *  is no longer in. `path` is where it was, workspace-relative — a folder,
+ *  or a document without its extension. */
+export type CloudSpaceLeftEvent = { root: string; name: string; path: string; library: boolean };
+/** What is said of one that left, unless giving it up was done here. The
+ *  iPhone says the same (`ShareWords.left`, ios/DoklinKit) — change both. */
+export const spaceLeftText = (e: CloudSpaceLeftEvent, device: string): string =>
+  `“${e.name}” is no longer on this ${device} — ${e.library ? "you are no longer in it" : "it is no longer shared with you"}, or it was deleted.`;
 /** Something shared is somewhere else on this device now, or called
  *  something else: sync moved it where it sits, renamed it as somebody
  *  renamed it, or followed it where it was moved outside the app. Paths are
@@ -573,14 +606,23 @@ export type Place =
   | { kind: "library" }
   /** Only you, on every device of yours: your My files, and nothing shared. */
   | { kind: "mine"; space: CloudSpace }
+  /** A private library, and nothing in it that is shared further: the
+   *  people in it, and nobody else. */
+  | { kind: "team"; space: CloudSpace }
   /** Something shared — the folder or the document `space` is, or anything
    *  inside that folder: the people it is shared with, and whoever can open
    *  the folder it sits in. */
   | { kind: "share"; space: CloudSpace }
   /** In no section, so it stays on this device and syncs nowhere until it
-   *  is moved: the workspace's folder itself and anything else at its top,
-   *  and what is under `Shared with me` that nobody shared. */
+   *  is moved: the workspace's folder itself and anything else at its top
+   *  that is no private library's folder, and what is under `Shared with
+   *  me` that nobody shared. */
   | { kind: "nowhere" };
+
+/** Whether a section is something shared — a folder, or one document — as
+ *  against My files and a private library, which are sections in their own
+ *  right (`SpaceEntry::is_share`, engine/src/cloud/manifest.rs). */
+export const isShare = (space: Pick<CloudSpace, "kind">): boolean => space.kind === "folder" || space.kind === "document";
 
 /** Library's folder, at the top of a connected workspace beside `My files`
  *  and `Shared with me`. Said in four places: this, `LIBRARY_DIR` in
@@ -595,8 +637,10 @@ export const LIBRARY_DIR = "Library";
 export const MY_FILES_DIR = "My files";
 export const SHARED_DIR = "Shared with me";
 
-/** The three section folders at the top of a connected workspace, spelled as
- *  `doklin` spells them. Compared without case, as the disk compares them. */
+/** The three section folders every connected workspace has at its top,
+ *  spelled as `doklin` spells them. Compared without case, as the disk
+ *  compares them. A private library's folder is beside them, under its own
+ *  name. */
 const SECTION_DIRS = [LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR];
 const SECTION_TOP = new Set(SECTION_DIRS.map((s) => s.toLowerCase()));
 
@@ -649,7 +693,7 @@ export function placeOf(cloud: Pick<CloudStatus, "spaces"> | null, rel: string):
     const deeper = !found || (s.kind === "document" && found.kind !== "document") || (found.kind !== "document" && s.path.length > found.path.length);
     if (holds && deeper) found = s;
   }
-  if (found) return found.kind === "private" ? { kind: "mine", space: found } : { kind: "share", space: found };
+  if (found) return { kind: found.kind === "private" ? "mine" : found.kind === "team" ? "team" : "share", space: found };
   return lower.split("/", 1)[0] === LIBRARY_DIR.toLowerCase() ? { kind: "library" } : { kind: "nowhere" };
 }
 
@@ -657,7 +701,7 @@ export function placeOf(cloud: Pick<CloudStatus, "spaces"> | null, rel: string):
  *  (src/docLinks.ts): null for Library, and for a path in no section. */
 export function sectionIdOf(cloud: Pick<CloudStatus, "spaces"> | null, rel: string): string | null {
   const place = placeOf(cloud, rel);
-  return place.kind === "mine" || place.kind === "share" ? place.space.id : null;
+  return place.kind === "library" || place.kind === "nowhere" ? null : place.space.id;
 }
 
 /** Everyone who can open what is in `place`, by member id; null for
@@ -667,6 +711,8 @@ export function audienceOf(cloud: Pick<CloudStatus, "meId">, place: Place): stri
   if (place.kind === "library") return null;
   if (place.kind === "nowhere") return [];
   if (place.kind === "mine") return cloud.meId ? [cloud.meId] : [];
+  // A private library's people are its own; something shared also opens to
+  // whoever can open the folder it sits in.
   return [...new Set([...place.space.members, ...place.space.above])];
 }
 
@@ -687,13 +733,20 @@ export function audienceLine(cloud: CloudStatus, place: Place): string {
  *  spelled the CLI's way; a folder ends in `/`; a document loses its
  *  extension, as its md and html versions are one document (`nameOf`,
  *  cloud-worker/src/documents.ts): `Library/GTM/launch-plan`,
- *  `My files/Finance/Q3/`. Null for a path in no section, which no agent
- *  can reach. The iPhone's is `Sections.agentPath` (ios/DoklinKit) — change
- *  both. */
+ *  `My files/Finance/Q3/`. A private library goes by its name
+ *  (`Founders/Deals/terms`), whatever its folder is called on this device —
+ *  unless this person is in two of that name, which `doklin` tells apart by
+ *  a number as this device does. Null for a path in no section, which no
+ *  agent can reach. The iPhone's is `Sections.agentPath` (ios/DoklinKit) —
+ *  change both. */
 export function agentPath(cloud: CloudStatus, rel: string, isDir: boolean): string | null {
   if (placeOf(cloud, rel).kind === "nowhere") return null;
   const [top, ...rest] = rel.split("/");
-  const section = SECTION_DIRS.find((s) => s.toLowerCase() === top.toLowerCase()) ?? top;
+  const library = cloud.spaces.find((s) => s.kind === "team" && s.path !== "" && s.path.toLowerCase() === top.toLowerCase());
+  const alone =
+    library &&
+    !cloud.spaces.some((s) => s.kind === "team" && s.deletedAt === null && s.id !== library.id && s.name.toLowerCase() === library.name.toLowerCase());
+  const section = alone ? library.name : (SECTION_DIRS.find((s) => s.toLowerCase() === top.toLowerCase()) ?? top);
   const path = [section, ...rest].join("/");
   return isDir ? `${path}/` : path.replace(MD_EXT_RE, "").replace(/\.html$/i, "");
 }
@@ -727,18 +780,20 @@ export function fromLibraryLayout(rel: string): string {
 export const libraryDirOf = (root: string): string => `${root}/${LIBRARY_DIR}`;
 
 /** Who gains sight of something moved from one place to another —
- *  "Everyone in Acme", "All 3 people who can open “Finance”" — or null when
- *  nobody does, which is every move that keeps the audience or narrows it.
- *  The iPhone asks the same (`Sections.wider`, ios/DoklinKit) — change both. */
+ *  "Everyone in Acme", "All 3 people who can open “Finance”", "Both people
+ *  in “Founders”" (a private library) — or null when nobody does, which is
+ *  every move that keeps the audience or narrows it. The iPhone asks the
+ *  same (`Sections.wider`, ios/DoklinKit) — change both. */
 export function widerAudience(cloud: CloudStatus, from: Place, to: Place): string | null {
   const after = audienceOf(cloud, to);
   const before = audienceOf(cloud, from);
   if (before === null || to.kind === "nowhere" || to.kind === "mine") return null;
   if (after === null) return `Everyone in ${cloud.name}`;
-  if (from.kind === "share" && to.kind === "share" && from.space.id === to.space.id) return null;
+  if ((from.kind === "share" || from.kind === "team") && from.kind === to.kind && from.space.id === to.space.id) return null;
   if (!after.some((m) => !before.includes(m) && m !== cloud.meId)) return null;
-  const name = to.kind === "share" ? to.space.name : "";
-  return `${after.length === 2 ? "Both people" : `All ${after.length} people`} who can open “${name}”`;
+  const people = after.length === 2 ? "Both people" : `All ${after.length} people`;
+  if (to.kind === "team") return `${people} in “${to.space.name}”`;
+  return `${people} who can open “${to.kind === "share" ? to.space.name : ""}”`;
 }
 
 /** Whether a role may do `action`, from an answer that states what it may —

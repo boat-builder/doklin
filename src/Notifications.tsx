@@ -1,5 +1,5 @@
-// The Notifications list: what was shared with this person and where they
-// were mentioned, newest first, in the sidebar's own column, behind the bell
+// The Notifications list: what was shared with this person, the private
+// libraries they were added to and where they were mentioned, newest first, in the sidebar's own column, behind the bell
 // beside the workspace's name. A row opens what it is about and is read from
 // then on; *Mark all as read* reads the lot. Read is the person's: a row read
 // on a phone is read here at the next poll. The iPhone lists the same
@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { backend } from "./backend";
-import { SHARED_DIR, timeAgo, type CloudNotification, type CloudUnread } from "./cloud";
+import { notificationPlace, timeAgo, type CloudNotification, type CloudUnread } from "./cloud";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -174,7 +174,7 @@ export default function Notifications({
                   <span className="notif-main">
                     <span className="notif-text">{item.text}</span>
                     <span className="notif-sub">
-                      {[item.kind === "shared" ? SHARED_DIR : item.section, timeAgo(item.at)].filter(Boolean).join(" · ")}
+                      {[notificationPlace(item), timeAgo(item.at)].filter(Boolean).join(" · ")}
                     </span>
                   </span>
                   {!item.read && <span className="notif-dot" role="img" aria-label="Unread" />}
