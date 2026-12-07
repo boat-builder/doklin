@@ -41,8 +41,9 @@ struct BrowseTab: View {
 }
 
 /// The workspace as one tree: folders open in place, documents open over
-/// it, under the Mac sidebar's three headings — Library, My files, Shared
-/// with me. What is open is kept. The workspace's name, top left, switches
+/// it, under the Mac sidebar's headings — Library, each private library
+/// this person is in, My files, and Shared with me while it holds
+/// something. What is open is kept. The workspace's name, top left, switches
 /// workspaces and leads to its settings; how sync stands is the quiet line
 /// under it.
 struct BrowseView: View {
@@ -101,7 +102,7 @@ struct BrowseView: View {
                 guard let revealing else { return }
                 let shown = tree.reveal(revealing)
                 shell.revealing = nil
-                withAnimation { proxy.scrollTo(shown.lowercased(), anchor: .center) }
+                withAnimation { proxy.scrollTo(tree.row(showing: shown), anchor: .center) }
             }
         }
         .overlay { emptiness }
@@ -168,6 +169,39 @@ struct BrowseView: View {
             case .library:
                 Image(systemName: "books.vertical")
                 Text("Library")
+            case .team:
+                // A private library, under its own name: the lock says only
+                // its people have it, and the count how many they are.
+                Image(systemName: "lock")
+                Text(group.name ?? DocLinks.name(of: group.folder))
+                HStack(spacing: 2) {
+                    Image(systemName: "person.2")
+                    Text("\(group.people)")
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.text3)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ShareWords.libraryPeople(group.people))
+                .accessibilityIdentifier("library-people")
+                if workspace.may("work") {
+                    Spacer()
+                    Menu {
+                        Button {
+                            acting.newNote(in: group.folder)
+                        } label: {
+                            Label("New note", systemImage: "square.and.pencil")
+                        }
+                        Button {
+                            acting.newFolder(in: group.folder)
+                        } label: {
+                            Label("New folder", systemImage: "folder.badge.plus")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New in \(group.name ?? DocLinks.name(of: group.folder))")
+                    .accessibilityIdentifier("new-library")
+                }
             case .mine:
                 Image(systemName: "person")
                 Text("My files")
@@ -209,7 +243,7 @@ struct BrowseView: View {
             return "These are in no section, so they stay on this iPhone. Move them into Library or My files to sync them."
         }
         guard group.rows.isEmpty, !tree.isFiltering else { return nil }
-        return group.section.emptyHint
+        return group.emptyHint
     }
 
     @ViewBuilder private var emptiness: some View {

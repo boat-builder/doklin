@@ -4408,6 +4408,15 @@ button.tree-section-toggle:hover {
   color: var(--text-3);
 }
 
+/* How many people a private library is for, after its name. */
+.tree-section-people {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
 .tree-section-hint {
   padding: 2px 12px 6px;
   line-height: 1.45;

@@ -72,10 +72,10 @@ const DRAFTS_LOCK = "doklin:web:drafts";
 /** What is said of a place the browser version does not change: a section itself… */
 const IN_THE_APP = "That is done in the Doklin app, not in a browser.";
 /** …and of one that is in no section, which nothing syncs. */
-const IN_NO_SECTION = "That would be in no section: a browser keeps only what is in Library, in My files or shared.";
+const IN_NO_SECTION = "That would be in no section: a browser keeps only what is in Library, in a private library, in My files or shared.";
 /** What can be shared, said of anything else. */
 const NOT_SHAREABLE =
-  "Only a folder or a document in My files, or in a folder shared with you, can be shared. Nothing in Library is shared separately: it is everyone's.";
+  "Only a folder or a document in My files, in a private library, or in a folder shared with you, can be shared. Nothing in Library is shared separately: it is everyone's.";
 /** What somebody a share is shared with is told when they would move it. */
 const NOT_YOURS_TO_MOVE =
   "This is shared with you, and sits where its owner keeps it: only they move it. Copy it to My files to have one of your own.";

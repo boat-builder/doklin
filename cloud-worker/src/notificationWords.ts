@@ -7,12 +7,28 @@ import type { NotificationKind } from "./wire";
 
 /**
  * What one says. `by` is who did it, in words. `name` is what it is about —
- * the share, or the document somebody was mentioned in — or null where that
- * cannot be named: a document that is not held says its `section` instead,
- * when that can be.
+ * the share, the private library, or the document somebody was mentioned
+ * in — or null where that cannot be named: a document that is not held says
+ * its `section` instead, when that can be. `library` says what was shared is
+ * a private library, which a person is added to; one left with nobody
+ * (`unowned`) says who was removed last.
  */
-export function notificationText(kind: NotificationKind, by: string, name: string | null, section: string | null): string {
-  if (kind === "shared") return name === null ? `${by} shared something with you` : `${by} shared “${name}” with you`;
+export function notificationText(
+  kind: NotificationKind,
+  by: string,
+  name: string | null,
+  section: string | null,
+  library: boolean,
+): string {
+  if (kind === "unowned") {
+    return name === null
+      ? `A private library has nobody in it now: ${by} was removed`
+      : `“${name}” has nobody in it now: ${by} was removed`;
+  }
+  if (kind === "shared") {
+    if (name === null) return `${by} shared something with you`;
+    return library ? `${by} added you to “${name}”` : `${by} shared “${name}” with you`;
+  }
   if (name !== null) return `${by} mentioned you in “${name}”`;
   return section === null ? `${by} mentioned you in a document` : `${by} mentioned you in a document in ${section}`;
 }

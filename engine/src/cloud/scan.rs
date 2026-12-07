@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::config::MARKER_DIR;
 use super::manifest::{valid_rel_path, MAX_PATH_DEPTH};
 use super::space::Reach;
 
@@ -48,12 +49,28 @@ pub struct ScanEntry {
 /// and of a shared document's folder it sees that document's files alone,
 /// under the names its manifest has for them.
 pub fn scan_local(root: &Path, reach: &Reach) -> Result<BTreeMap<String, ScanEntry>, String> {
-    let mut out = BTreeMap::new();
+    scan_section(root, reach).map(|scanned| scanned.files)
+}
+
+/// What a walk of a section found.
+#[derive(Clone, Debug, Default)]
+pub struct Scanned {
+    pub files: BTreeMap<String, ScanEntry>,
+    /// Folders the walk did not enter because they say they are sections
+    /// themselves and `reach` lists no section there (`Reach::fences`): one
+    /// moved here by hand, or a copy of one. Whoever places sections looks
+    /// at the folders again (`Engine::reconcile_spaces`).
+    pub fenced: Vec<PathBuf>,
+}
+
+/// `scan_local`, and the folders it would not enter.
+pub fn scan_section(root: &Path, reach: &Reach) -> Result<Scanned, String> {
+    let mut out = Scanned::default();
     if let Some(name) = &reach.only {
         for abs in super::space::document_files(root, &name.local) {
             let Some(file) = abs.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
             if let Some(entry) = scan_file(&abs) {
-                out.insert(reach.stored(&file), entry);
+                out.files.insert(reach.stored(&file), entry);
             }
         }
         return Ok(out);
@@ -93,13 +110,20 @@ fn scan_dir(
     depth: usize,
     reach: &Reach,
     walked: &mut usize,
-    out: &mut BTreeMap<String, ScanEntry>,
+    out: &mut Scanned,
 ) -> Result<(), String> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
+    let entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
+        Ok(e) => e.flatten().collect(),
         Err(_) => return Ok(()), // unreadable directory: skip, don't fail the scan
     };
-    for entry in entries.flatten() {
+    // A folder under the section's own that says it is a section is not
+    // read as part of this one. Its marker is asked for only where the
+    // listing shows a marker folder, so a walk pays nothing for the rule.
+    if dir != root && entries.iter().any(|e| e.file_name() == MARKER_DIR) && reach.fences(dir) {
+        out.fenced.push(dir.to_path_buf());
+        return Ok(());
+    }
+    for entry in entries {
         if *walked == 0 {
             return Err(too_large_to_sync());
         }
@@ -129,10 +153,10 @@ fn scan_dir(
                 continue; // a name the worker's grammar refuses: invisible too
             }
             let Some(found) = scan_file(&path) else { continue }; // too big to sync
-            if out.len() == MAX_SYNC_ENTRIES {
+            if out.files.len() == MAX_SYNC_ENTRIES {
                 return Err(too_large_to_sync());
             }
-            out.insert(rel, found);
+            out.files.insert(rel, found);
         }
     }
     Ok(())

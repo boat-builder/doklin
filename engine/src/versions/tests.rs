@@ -1134,7 +1134,7 @@ fn what_was_shared_from_inside_a_section_is_not_deleted_from_it() {
     f.write("Work/other.md", "other\n");
     f.capture(Reason::Seed);
     // Finance and Plan are shared: this section's walk leaves them out.
-    f.versioner.store.reach = Reach { dirs: vec!["Work/Finance".into()], docs: vec!["Work/Plan".into()], only: None };
+    f.versioner.store.reach = Reach { dirs: vec!["Work/Finance".into()], docs: vec!["Work/Plan".into()], only: None, ws_id: String::new() };
     f.at(T0 + 60_000);
     f.remove("Work/other.md");
     f.capture(Reason::Interval);
@@ -1170,7 +1170,7 @@ fn a_folders_board_is_versioned_and_comes_back_with_its_folder() {
     assert_eq!(snap.files.keys().collect::<Vec<_>>(), ["Work/a.md", "Work/boards.json", "Work/boards.md"]);
 
     // boards.md is shared now; the folder is deleted, and that moment put back.
-    f.versioner.store.reach = Reach { dirs: Vec::new(), docs: vec!["Work/boards".into()], only: None };
+    f.versioner.store.reach = Reach { dirs: Vec::new(), docs: vec!["Work/boards".into()], only: None, ws_id: String::new() };
     std::fs::remove_dir_all(f.root.path().join("Work")).unwrap();
     f.at(T0 + 60_000);
     let report = f.restore_all(T0, None);
