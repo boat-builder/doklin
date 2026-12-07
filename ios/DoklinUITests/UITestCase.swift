@@ -153,7 +153,7 @@ class UITestCase: XCTestCase {
     /// The bottom edge of the navigation bar over the screen in front: the
     /// last one, since a sheet's comes after the screen's it covers. None,
     /// or one that is covered, is no edge at all.
-    private var roof: CGFloat {
+    var roof: CGFloat {
         let bars = app.navigationBars
         let count = bars.count
         guard count > 0 else { return 0 }

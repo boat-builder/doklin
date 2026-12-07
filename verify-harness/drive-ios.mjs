@@ -40,7 +40,9 @@
 // started, answered and removed, a note published and stopped, published
 // pages; TagsUITests: a tag made, set and renamed, a note found by it;
 // BoardUITests: a folder shown as a board, cards moved and made, shown as a
-// folder again),
+// folder again; TablesUITests: a table read, with its header row and first
+// column held, on a screen of its own, and a cell's copies, then a table
+// made, filled from the bar over the keyboard and changed from its panel),
 // each then checked against what it left on the domain. A journey asks this script, at an address it
 // serves, for what only the domain's side can do: its line, another device
 // editing a document, another person sharing a folder with this one, and
@@ -500,6 +502,18 @@ const ON_THE_DOMAIN = {
     const status = { name: "Status", values: ["Todo", "Underway", "Done"], desc: "Where a piece of work is." };
     if (!(await tagsAre([status], "Status: Underway", { among: true }))) return false;
     console.log("the tags the app made are on the domain");
+    return true;
+  },
+  // The table the app made, in the bytes a Mac writes: the column the panel
+  // moved left of the other, and what was typed once the keyboard was back
+  // in the cell the panel was about.
+  TablesUITests: async () => {
+    const table = "| Shade   | Fruit |    |\n| :------ | :---- | :- |\n| Reddish | Apple |    |\n|         |       |    |\n";
+    if (!(await eventually(async () => (await textOnTheDomain("Table try.md"))?.includes(table) ?? false))) {
+      console.error(`the table made in the app is not on the domain as a Mac would write it:\n${await textOnTheDomain("Table try.md")}`);
+      return false;
+    }
+    console.log("the table made in the app is on the domain");
     return true;
   },
 };
