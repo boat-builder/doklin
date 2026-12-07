@@ -65,7 +65,7 @@ Read a doc only when the change is in its area.
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
 | Building what is left of notifications (not built): Request access, the email digest, push to a closed app | `docs/notifications-plan.md` |
-| Building links phase 2 (not built): backlinks, rewriting links on a move, `[[` | `docs/links-phase2-plan.md` |
+| Building links phase 2 (not built): rewriting links on a move, `[[` | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 | Building what is left of private libraries (not built): making and managing one in the apps, moving shares in | `docs/private-libraries-plan.md` |
 

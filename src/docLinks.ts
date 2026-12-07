@@ -220,6 +220,15 @@ export function sectionName(path: string): string {
   return top === "Shared with me" && next ? documentName(next) : top;
 }
 
+/** A document's folder below the one at the top of the workspace: "GTM" for
+ *  `Library/GTM/launch-plan.md`, "Finance" for
+ *  `Shared with me/Finance/budget.md`. */
+export function folderWithin(path: string): string {
+  const parts = path.split("/").slice(0, -1);
+  const skip = ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
+  return parts.slice(skip).join("/");
+}
+
 /** A share or a private library as far as a sentence about it goes: what it
  *  is called, whether this person alone can open it, and whether it is a
  *  private library — which has people in it, where a share is shared with

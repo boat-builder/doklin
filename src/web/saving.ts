@@ -212,6 +212,9 @@ export class Saving {
   private handOver: () => unknown = () => {};
   /** A share's files are being carried into it: one carry at a time. */
   private carrying = false;
+  /** Who is told that a note was sent with other records than it had
+   *  (`Documents.onLinksSaved`, src/backend.ts). */
+  private readonly linksSaved = new Set<(path: string) => void>();
 
   constructor(private readonly ws: Workspace) {
     ws.setOutbox(() => {
@@ -475,9 +478,21 @@ export class Saving {
       this.ws.keep(place.space, [answer.md, answer.meta].flatMap((f) => f ?? []), answer.etag, answer.over);
       if (text && sent.text !== null && answer.md) this.landed(text, sent.text, place.space, answer.md);
       if (meta && sent.meta !== null && answer.meta) this.landed(meta, sent.meta, place.space, answer.meta);
+      // Every link this page saves to a document has a record, so a note
+      // links to other documents than it did only when its sidecar went too.
+      // Asking who links to one is a request: said of no other send.
+      if (sent.meta !== null && MD_EXT_RE.test(path)) for (const cb of this.linksSaved) cb(path);
       return;
     }
     throw new Error("It kept changing somewhere else.");
+  }
+
+  /** `Documents.onLinksSaved`: a note's links, as sent, are the worker's now. */
+  onLinksSaved(cb: (path: string) => void): () => void {
+    this.linksSaved.add(cb);
+    return () => {
+      this.linksSaved.delete(cb);
+    };
   }
 
   /** The text of the stored copy a file's send goes over; null when there

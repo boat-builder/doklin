@@ -113,6 +113,13 @@ struct DocumentView: View {
             .toolbar { editingToolbar }
             .toolbar(.hidden, for: .tabBar)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
+            // *Linked from*: asked of the engine when the document shows,
+            // and again whenever a file of the workspace changes, by sync
+            // or by a save here. Not while it is edited: the reader, whose
+            // end the list is at, is away then.
+            .task(id: LinkedFromAsk(path: model.path, changes: workspace.changes, reading: session == nil)) {
+                if session == nil { await model.loadLinkedFrom() }
+            }
     }
 
     /// What the note follows while it is shown: its files, its lease, the
@@ -257,6 +264,9 @@ struct DocumentView: View {
                         document: document, file: model.path, workspace: workspace, actions: actions,
                         underTitle: AnyView(underTitle), showsFrontmatter: false
                     )
+                    if !model.linkedFrom.isEmpty {
+                        LinkedFromSection(notes: model.linkedFrom, open: open)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
@@ -577,6 +587,17 @@ struct DocumentView: View {
         }
     }
 
+    /// Open a note picked in *Linked from* on this document's stack, as a
+    /// link to it does. One that is gone since the list was read is not
+    /// there to open: the list is read again, and no longer names it.
+    private func open(_ note: LinkedNote) {
+        if workspace.files.exists(note.path) {
+            route.append(.document(note.path))
+        } else {
+            Task { await model.loadLinkedFrom() }
+        }
+    }
+
     /* ---------- The bar ---------- */
 
     @ViewBuilder private var bottom: some View {
@@ -681,6 +702,22 @@ struct DocumentView: View {
                 Label("Find in note", systemImage: "text.magnifyingglass")
             }
         }
+        // A page scrolls by itself and has no end the app draws: the notes
+        // that link to it are listed here.
+        if model.kind == .html || showingPage, !model.linkedFrom.isEmpty {
+            Menu {
+                ForEach(model.linkedFrom) { note in
+                    Button {
+                        open(note)
+                    } label: {
+                        Text(note.name)
+                        if !note.place.isEmpty { Text(note.place) }
+                    }
+                }
+            } label: {
+                Label("Linked from \(LinkedFrom.count(model.linkedFrom.count))", systemImage: "arrow.turn.up.left")
+            }
+        }
         // A note with no tags has no row of chips: its first is added here.
         if mayTag, model.isNote, model.tags.isEmpty {
             Menu {
@@ -739,6 +776,14 @@ struct DocumentView: View {
 }
 
 extension DocumentView {
+    /// What *Linked from* was last asked for: the document, the workspace's
+    /// files as they then stood, and whether the reader was showing.
+    struct LinkedFromAsk: Equatable {
+        let path: String
+        let changes: Int
+        let reading: Bool
+    }
+
     /// The find question, asked over the reader.
     struct FindQuestion: ViewModifier {
         @Binding var asking: Bool

@@ -181,7 +181,9 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   `cloud-worker/src/changes.ts`): `Saving.carry` asks until none is left.
 - Search is the worker's (`GET /api/web/search`): it does not see what this
   page has yet to send, cannot match case, and answers `202` while its
-  mirror catches up, which is asked again a few times and then said.
+  mirror catches up, which is asked again a few times and then said. Who
+  links to a document is the worker's the same way (`GET /api/web/links`,
+  *Linked from*).
 - Publishing is the worker's too; after a page is published, stopped or made
   the home page, the section's manifest is read again.
 - `verify-harness/drive-web.mjs` drives the built page, not a dev server.
@@ -326,6 +328,40 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   tab in front. The app's own Back and Forward go through `history.go` while
   the browser has an entry of the app's that way, so the two never drift
   apart by a step.
+
+## Linked from (`src/LinkedFrom.tsx`)
+
+- The notes that link to a document are listed at its end, on the Mac, in a
+  browser and on the iPhone ([ios.md](ios.md)): by name, each with its
+  folder, and its section when that is another than the document's. No
+  notes, no list. Which notes link to a document is one rule on every
+  surface ([cloud.md](cloud.md) *Links*).
+- `Documents.linkers(root, path)` answers them, workspace-relative as
+  `documents` lists paths: the Mac off the notes on disk (`cloud_linkers`),
+  a browser from the worker's index (`GET /api/web/links`, with search's
+  `202` while it catches up). A browser's answer is a request, so one is
+  kept for as long as the page knows of no change to the workspace's files
+  (`Workspace.turn`, `linkersOf` in `src/web/backend.ts`): going back to a
+  note asks nothing.
+- The list is asked for when its document is shown, when the tree is read
+  again (`treeRefreshToken`: a sync applied, a move) and when
+  `Documents.onLinksSaved` says another note saved here may link somewhere
+  else. A Mac says so of every write of a note's text. A browser says so
+  only of a send that carried the note's sidecar: every link the editor
+  saves to a document has a record, so no other send changes who links to
+  what, and asking costs a request. A note's own save never asks.
+- A row opens its note as a link to it does (`followLinker`, which shares
+  `followTo` with `followLink`). One whose note is gone opens nothing, and
+  the list is read again.
+- **Under a note the list is in the scroller**, after the editor, and the
+  note is a viewport tall less its title, its tags and the list
+  (`--doc-title-h`, `--doc-tags-h`, `--doc-links-h`, each set by
+  `useHeightVar`, `src/heightVar.ts`): a short note shows it without a
+  scroll. **An html page scrolls inside its own frame**, so there the list
+  is a bar along the pane's foot, closed until pressed (`bar`), and
+  `.html-view` ends where the bar begins.
+- The title, the tags and the list are the note's column: beside comment
+  cards (`.has-comments`) all three move left with the text.
 
 ## Windows and session
 

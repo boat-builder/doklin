@@ -9120,6 +9120,65 @@ await test("web: search covers every section the person is in, and names what it
   assert.equal((await browser(`/api/web/doc?path=Secret.md&space=${space}`, { method: "DELETE", cookie: WEB })).status, 200);
 });
 
+await test("web: who links to a document — the notes of every section the person is in, each by its section and its file id; a note in somebody else's My files is not listed", async () => {
+  const space = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
+  const put = (path, body, extra = "") =>
+    browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body });
+  const note = (text) => ({ md: { text, ifRev: null } });
+  const linkers = async (path, extra = "", as = { cookie: WEB }) => {
+    for (let round = 0; round < 40; round += 1) {
+      const res = await browser(`/api/web/links?path=${encodeURIComponent(path)}${extra}`, as);
+      if (res.status !== 202) return res;
+      assert.equal(res.json.indexing, true, "the index is catching up: ask again");
+    }
+    throw new Error("the index never caught up");
+  };
+
+  const plan = await put("backlinks/Plan.md", note("# Plan\n"));
+  assert.equal(plan.status, 200);
+  assert.deepEqual((await linkers("backlinks/Plan.md")).json, { to: [] }, "nothing links to it yet");
+  assert.equal((await linkers("backlinks/Plan.md", `&space=${space}`)).status, 404, "named in the section it is in");
+
+  // By its path, beside it; by its record, under a path it does not have;
+  // from My files into Library; and to its html, which is the same document.
+  const beside = await put("backlinks/Roadmap.md", note("See [the plan](Plan.md#when), not `[this](Plan.md)`.\n"));
+  const filed = await put("backlinks/Filed.md", {
+    ...note("See [the plan](Old/Plan.md).\n"),
+    meta: { text: `{"doklin":"meta","v":1}\n{"t":"link","id":"Old/Plan.md","file":"${plan.json.md.fid}"}\n`, ifRev: null },
+  });
+  const mine = await put("Mine.md", note("[plan](../Library/backlinks/Plan.md)\n"), `&space=${space}`);
+  assert.equal((await put("backlinks/Other.md", note("Nothing here links anywhere.\n"))).status, 200);
+  assert.deepEqual([beside.status, filed.status, mine.status], [200, 200, 200]);
+  const found = await linkers("backlinks/Plan.md");
+  assert.equal(found.status, 200, found.text);
+  assert.deepEqual(
+    found.json,
+    {
+      to: [
+        { space: "", fid: filed.json.md.fid },
+        { space: "", fid: beside.json.md.fid },
+        { space, fid: mine.json.md.fid },
+      ],
+    },
+    "each note's section and file, in the order of their paths",
+  );
+  // The document's name without an extension is the same document.
+  assert.deepEqual((await linkers("backlinks/Plan")).json, found.json);
+
+  // Somebody else is not told of a note in his My files.
+  const alice = await codeFor("WEB00000000000000006", MEMBER);
+  const hers = cookieOf(await browser("/api/web/session", { method: "POST", body: { code: alice, deviceId: "d-alice-links", deviceName: "Firefox" } }));
+  const asAlice = await linkers("backlinks/Plan.md", "", { cookie: hers, device: "d-alice-links" });
+  assert.deepEqual(asAlice.json.to.map((l) => l.fid), [filed.json.md.fid, beside.json.md.fid]);
+  assert.equal((await linkers("Mine.md", `&space=${space}`, { cookie: hers, device: "d-alice-links" })).status, 404, "nor is his My files hers to ask about");
+  assert.equal((await browser("/api/auth/session", { method: "DELETE", cookie: hers })).status, 204);
+
+  assert.equal((await linkers("backlinks/Nothing.md")).status, 404);
+  assert.equal((await browser("/api/web/links?path=backlinks/Plan.md")).status, 401, "no cookie, nobody");
+  assert.equal((await browser("/api/web/folder?path=backlinks", { method: "DELETE", cookie: WEB })).status, 200);
+  assert.equal((await browser(`/api/web/doc?path=Mine.md&space=${space}`, { method: "DELETE", cookie: WEB })).status, 200);
+});
+
 await test("web: a search narrows by tags — tag=name:value or a name alone, with text or none, and then every such note is listed", async () => {
   const put = (path, text) =>
     browser(`/api/web/doc?path=${encodeURIComponent(path)}`, { method: "PUT", cookie: WEB, body: { md: { text, ifRev: null } } });

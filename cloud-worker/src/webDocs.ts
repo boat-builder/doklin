@@ -1,5 +1,5 @@
-// A person's changes to documents, from a browser, and their search
-// (web.ts lists the routes).
+// A person's changes to documents, from a browser, their search and who
+// links to a document (web.ts lists the routes).
 //
 // A save is the note and its comments together: the text is one file and
 // the comment threads another (src/metaFile.ts), and a browser that saved
@@ -26,11 +26,12 @@ import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
 import { setMount } from "./mounts";
 import { tellAfter } from "./notifications";
-import { askOf, mirrorAfter, searchIn } from "./search";
+import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
 import { filtersOf } from "./tagList";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
-import type { SearchAnswer, SearchIndexing } from "./wire";
+import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
+import { openWorkspace } from "./workspace";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /** `commit` in a section, signed with the person at the browser. */
@@ -274,10 +275,24 @@ export async function putMount(c: WebCall): Promise<Response> {
 
 /* ---------- Searching ---------- */
 
-/** Every section the person can open, the shared workspace first — as many
- *  as a request opens, `next` saying where the next one starts (`after`). A
- *  hit names its section and its file by their ids: the browser holds the
- *  manifests.
+/** Every section the person can open, the shared workspace first, from the
+ *  one a request's `after` names on: as many as a request opens are read,
+ *  and its answer's `next` says where the next request starts. Null when the
+ *  domain's database isn't answering. */
+async function sectionsFrom(c: WebCall): Promise<{ after: number; sections: Where[] } | null> {
+  const spaces = await listOpenSpaces(c.env, c.auth);
+  if (spaces === null) return null;
+  const raw = Number(c.url.searchParams.get("after") ?? "0");
+  const after = Number.isInteger(raw) && raw > 0 ? raw : 0;
+  const sections: Where[] = [
+    { space: "", mount: "", env: sharedEnv(c.env) },
+    ...spaces.map((s) => ({ space: s.id, mount: "", env: spaceEnv(c.env, s) })),
+  ].slice(after);
+  return { after, sections };
+}
+
+/** Every section the person can open (`sectionsFrom`). A hit names its
+ *  section and its file by their ids: the browser holds the manifests.
  *  `tag=name:value` (repeatable) narrows it to notes with that tag, and
  *  `tag=name` to notes with the tag at all; the browser sends only listed
  *  names, spelled as the list spells them. */
@@ -286,14 +301,9 @@ export async function getSearch(c: WebCall): Promise<Response> {
   if (tags instanceof Refusal) return refuse(tags);
   const ask = askOf(c.url.searchParams, "", tags);
   if (ask instanceof Refusal) return refuse(ask);
-  const spaces = await listOpenSpaces(c.env, c.auth);
-  if (spaces === null) return json({ error: "search needs this domain's database, which isn't answering — try again in a moment" }, 503);
-  const raw = Number(c.url.searchParams.get("after") ?? "0");
-  const after = Number.isInteger(raw) && raw > 0 ? raw : 0;
-  const sections: Where[] = [
-    { space: "", mount: "", env: sharedEnv(c.env) },
-    ...spaces.map((s) => ({ space: s.id, mount: "", env: spaceEnv(c.env, s) })),
-  ].slice(after);
+  const from = await sectionsFrom(c);
+  if (from === null) return json({ error: "search needs this domain's database, which isn't answering — try again in a moment" }, 503);
+  const { after, sections } = from;
 
   const found = await searchIn(c.env, sections, ask);
   if (found instanceof Refusal) return refuse(found);
@@ -316,4 +326,39 @@ export async function getSearch(c: WebCall): Promise<Response> {
     // More sections than one request opens: the rest are the next request's.
     ...(found.left.length > 0 ? { next: after + sections.length - found.left.length } : {}),
   } satisfies SearchAnswer);
+}
+
+/* ---------- Who links to a document ---------- */
+
+/**
+ * The notes that link to the document at `path` of `space`, in every section
+ * the person can open (`sectionsFrom`), each by its section and its file
+ * there: what the document's *Linked from* lists. From the `links` index
+ * (search.ts), caught up first as a search is: a `202` while it reads, and
+ * the browser asks again. A document the browser has yet to send is none
+ * here, and nothing links to it.
+ */
+export async function getLinks(c: WebCall): Promise<Response> {
+  const q = c.url.searchParams;
+  const where = await sectionOf(c, q.get("space"));
+  if (where instanceof Refusal) return refuse(where);
+  const path = q.get("path") ?? "";
+  const ws = await openWorkspace(where.env);
+  if (!ws) return json({ error: where.space === "" ? "this domain holds no workspace yet" : `there is no document at "${path}"` }, 404);
+  const at = locate(new Index(ws.manifest.files), path, null);
+  if (at instanceof Refusal) return refuse(at);
+  if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
+  const targets = [at.doc.md?.fid, at.doc.html?.fid].filter((fid): fid is string => fid !== undefined);
+
+  const from = await sectionsFrom(c);
+  if (from === null) return json({ error: "this needs the domain's database, which isn't answering — try again in a moment" }, 503);
+  const { after, sections } = from;
+  const found = await linkersOf(c.env, sections, targets);
+  if (found instanceof Refusal) return refuse(found);
+  if ("indexing" in found) return json({ indexing: true, pending: found.indexing } satisfies SearchIndexing, 202);
+  return json({
+    to: found.linkers.map(({ space, fid }) => ({ space, fid })),
+    // More sections than one request opens: the rest are the next request's.
+    ...(found.left.length > 0 ? { next: after + sections.length - found.left.length } : {}),
+  } satisfies LinkersAnswer);
 }

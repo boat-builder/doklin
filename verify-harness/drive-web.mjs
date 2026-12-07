@@ -96,6 +96,15 @@
 //   - a value renamed in *Edit status…* rewrites the list, the open note and
 //     every other note that has it, found by that same search.
 //
+// And *Linked from* (src/LinkedFrom.tsx), which the worker's index of links
+// answers in a browser:
+//
+//   - the notes that link to a document are listed at its end, asked of the
+//     worker once: going to another note and back asks nothing;
+//   - a note somebody else writes that links to it is on the list by itself;
+//   - a note this page saves without its link is off the list once the save
+//     is sent, and nothing is asked while the note itself is typed in.
+//
 // A real domain is https, and a Secure cookie needs it (WebKit keeps none
 // over http, localhost included), so the worker is driven through a TLS
 // front this file runs, with a certificate it makes for the run (`openssl`).
@@ -106,7 +115,7 @@
 //   (cd verify-harness && npm install && npx playwright install)   # once
 //   node verify-harness/drive-web.mjs                 # every engine installed
 //   ENGINES=chromium node verify-harness/drive-web.mjs
-//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, cache
+//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, cache
 import { chromium, firefox, webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -121,7 +130,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINES = { chromium, firefox, webkit };
 const wanted = (process.env.ENGINES ?? "chromium,firefox,webkit").split(",").map((s) => s.trim()).filter(Boolean);
-const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,cache").split(",").map((s) => s.trim()));
+const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,cache").split(",").map((s) => s.trim()));
 
 const results = [];
 const step = (name, ok, detail = "") => {
@@ -2721,6 +2730,103 @@ async function driveCache() {
   await browser.close();
 }
 
+/* ---------- Linked from ---------- */
+
+// The notes that link to a document, in a browser (`linkersOf`,
+// src/web/backend.ts): asked of the worker's index, kept while the page
+// knows of no change to the workspace's files, and asked again when
+// somebody else's change arrives or a note this page sent has other links.
+async function driveLinks(name) {
+  const say = (what, ok, detail) => step(`${name}, links: ${what}`, Boolean(ok), detail);
+  const browser = await ENGINES[name].launch();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+  await context.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
+  const page = await context.newPage();
+  const trouble = [];
+  let stage = "starting";
+  page.on("console", (m) => {
+    if (process.env.DEBUG_DRIVE) console.log(`  [${stage}] console.${m.type()}: ${m.text().slice(0, 200)}`);
+    if (/Content Security Policy|Content-Security-Policy|Refused to/i.test(m.text())) trouble.push(`${stage}: ${m.text().slice(0, 200)}`);
+  });
+  page.on("pageerror", (e) => trouble.push(`${stage}: ${String(e).slice(0, 200)}`));
+
+  // A folder of this engine's own.
+  const DIR = `Links in ${name}`;
+  const TARGET = `${DIR}/Target.md`;
+  const ONE = `${DIR}/One.md`;
+  const TWO = `${DIR}/Deep/Two.md`;
+  const THREE = `${DIR}/Three.md`;
+  const other = await elsewhere(browser);
+  const put = async (path, text) =>
+    other.ask(`/api/web/doc?path=${encodeURIComponent(path)}`, { method: "PUT", body: JSON.stringify({ md: { text, ifRev: (await storedAt(path))?.rev ?? null } }) });
+  await put(TARGET, "# Target\n\nWhat the others point at.\n");
+  await put(ONE, "# One\n\nSee [the target](./Target.md).\n");
+  await put(TWO, "# Two\n\nSee [the target](../Target.md) as well.\n");
+
+  const row = (path) => page.locator(`[data-tree-path="${LIBRARY}/${path}"]`);
+  const pane = () => page.locator(".editor-pane.is-focused");
+  const list = () => pane().locator('[data-testid="linked-from"]');
+  const names = () => list().locator(".doc-linked-from-row .name").evaluateAll((els) => els.map((el) => el.innerText).join(","));
+  const listed = (want, ms = 30_000) => until(async () => ((await names()) === want ? true : null), ms);
+  const linksAsked = (from) => answered.slice(from).filter((a) => a.method === "GET" && a.path.startsWith("/api/web/links"));
+
+  await page.goto(`${ORIGIN}/app`);
+  await page.locator('[data-testid="web-invite"]').fill(`doklin-invite ${ORIGIN} ${await deviceCode()}`);
+  await page.click('[data-testid="web-sign-in"]');
+  await row("Home.md").waitFor({ timeout: 60_000 });
+
+  /* 1 — listed, and asked once */
+  stage = "listed";
+  let from = answered.length;
+  await row(DIR).click();
+  await row(TARGET).click();
+  const first = await listed("One,Two");
+  const where = first ? await list().locator(".doc-linked-from-row .where").evaluateAll((els) => els.map((el) => el.innerText).join(",")) : "";
+  say(
+    "the notes that link to a document are listed at its end, each with its folder, as the worker's index has them",
+    first && where === `${DIR},${DIR}/Deep` && linksAsked(from).some((a) => a.status === 200 && a.path.includes(`path=${encodeURIComponent(TARGET)}`)),
+    `${await names()} (${where}) ${linksAsked(from).map((a) => `${a.status} ${a.path}`).join(" ")}`,
+  );
+  from = answered.length;
+  await row(ONE).click();
+  await pane().locator(".ProseMirror h1", { hasText: "One" }).waitFor({ timeout: 20_000 });
+  await row(TARGET).click();
+  const again = await listed("One,Two");
+  say(
+    "going to another note and back asks the worker nothing more about it",
+    again && !linksAsked(from).some((a) => a.path.includes(`path=${encodeURIComponent(TARGET)}`)),
+    linksAsked(from).map((a) => a.path).join(" "),
+  );
+
+  /* 2 — somebody else's note */
+  stage = "somebody else's note";
+  await put(THREE, "# Three\n\nAnd [the target](./Target.md) from here.\n");
+  say("a note somebody else writes that links to it is on the list by itself", await listed("One,Three,Two", 60_000), await names());
+
+  /* 3 — a note saved here without its link */
+  stage = "saved without its link";
+  await row(ONE).click();
+  await pane().locator(".ProseMirror h1", { hasText: "One" }).waitFor({ timeout: 20_000 });
+  from = answered.length;
+  await pane().locator(".ProseMirror p").first().click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("Nothing points anywhere now.");
+  const sent = await until(async () => ((await storedAt(ONE))?.text.includes("Nothing points anywhere now.") ? true : null), 30_000);
+  const quiet = linksAsked(from).filter((a) => a.path.includes(`path=${encodeURIComponent(TARGET)}`)).length === 0;
+  await row(TARGET).click();
+  say(
+    "a note this page saves without its link is off the list once the save is sent",
+    sent && (await listed("Three,Two")),
+    await names(),
+  );
+  say("…and nothing was asked about the document while it was not shown", quiet);
+  say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
+
+  await other.ask(`/api/web/folder?path=${encodeURIComponent(DIR)}`, { method: "DELETE" });
+  await other.close();
+  await browser.close();
+}
+
 let driven = 0;
 if (parts.has("files")) await driveFiles();
 for (const name of wanted) {
@@ -2735,6 +2841,7 @@ for (const name of wanted) {
   if (parts.has("sharing")) await driveSharing(name);
   if (parts.has("tags")) await driveTags(name);
   if (parts.has("boards")) await driveBoards(name);
+  if (parts.has("links")) await driveLinks(name);
 }
 if (wanted.includes("chromium") && parts.has("cache")) await driveCache();
 

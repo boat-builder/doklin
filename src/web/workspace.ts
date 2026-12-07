@@ -192,6 +192,10 @@ export class Workspace {
   private lastSyncMs: number | null = null;
   private said = "";
 
+  /** How often what is held of the sections' files has changed: what the
+   *  worker answered about them stands until it does (`turn`). */
+  private turns = 0;
+
   private watched: WatchedDocument[] = [];
   private readonly texts = new Map<string, Promise<string>>();
   /** Folders made on this page that hold nothing yet, workspace-relative. A
@@ -514,6 +518,14 @@ export class Workspace {
   itemAt(space: string): string | null {
     const section = this.sections.get(space);
     return section ? join(this.root, this.itemOf(section)) : null;
+  }
+
+  /** A number that changes whenever what is held of the sections' files
+   *  does: by an answer of the domain's, or by something this page wrote.
+   *  While it stands this page knows of no change to them, so what the
+   *  worker answered about them is kept and not asked for again. */
+  get turn(): number {
+    return this.turns;
   }
 
   /** The file stored at an absolute path, or null. */
@@ -1007,6 +1019,7 @@ export class Workspace {
       this.sections.set(r.id, section);
       if (r.fresh) fresh.push({ section, old: r.held?.files ?? new Map<string, Entry>(), was: r.held?.placed ? r.held.at : null });
     }
+    if (fresh.length > 0) this.turns += 1;
     for (const [id, section] of before) {
       if (kept.has(id) || (only && !read.some((r) => r.id === id))) continue;
       changed.push(...this.drop(section, true));
@@ -1035,6 +1048,7 @@ export class Workspace {
    *  not, of one made a moment ago and taken back). */
   private drop(section: Section, said: boolean): string[] {
     this.sections.delete(section.id);
+    this.turns += 1;
     this.worn.delete(section.id);
     this.entering.delete(section.id);
     if (said && section.space && section.space.kind !== "private") {
@@ -1436,6 +1450,7 @@ export class Workspace {
       if (syncs(file.path)) section.files.set(file.path, { fid, file });
     }
     if (section.etag === over) section.etag = etag;
+    this.turns += 1;
     for (const dir of [...this.made]) if (this.holdsFiles(join(this.root, dir))) this.made.delete(dir);
   }
 

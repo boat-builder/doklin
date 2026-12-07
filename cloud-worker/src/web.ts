@@ -64,6 +64,10 @@
 //                                      while the mirror catches up. `tag` (repeatable) is
 //                                      name:value, or a name for any value; q may then be empty,
 //                                      and every such note is listed
+//   GET    /api/web/links?space=&path=&after=      {to: [{space, fid}]}: the notes that link to
+//                                      the document, in every section the person can open, from
+//                                      the `links` index (search.ts); `next` and the 202 are a
+//                                      search's
 //   PUT    /api/web/pages              {space, path, kind, slug?, title?, desc?} → {slug, url, …}
 //   DELETE /api/web/pages?slug=        stop a page, in whichever section of theirs holds it
 //   PUT    /api/web/home               {slug: string | null}: the page at `/`, or none
@@ -117,7 +121,7 @@ import { ID_RE, normalizeCode } from "./layout";
 import { redeemInvite } from "./members";
 import type { WebCall } from "./webCall";
 import { deleteBoard, getTags, putBoard } from "./webBoards";
-import { deleteDoc, deleteFolder, getSearch, postCopy, postMove, putDoc, putMount } from "./webDocs";
+import { deleteDoc, deleteFolder, getLinks, getSearch, postCopy, postMove, putDoc, putMount } from "./webDocs";
 import { deletePage, putHome, putPage } from "./webPages";
 import { deleteTags, putTags } from "./webTags";
 
@@ -217,6 +221,7 @@ const ROUTES: Record<string, Partial<Record<string, Handler>>> = {
   mount: { PUT: putMount },
   board: { PUT: putBoard, DELETE: deleteBoard },
   search: { GET: getSearch },
+  links: { GET: getLinks },
   pages: { PUT: putPage, DELETE: deletePage },
   home: { PUT: putHome },
   tags: { GET: getTags, PUT: putTags, DELETE: deleteTags },

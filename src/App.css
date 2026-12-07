@@ -5283,6 +5283,204 @@ body.tree-dragging.tree-drag-invalid * {
   }
 }
 
+/* ---------- "Linked from", at a document's end (src/LinkedFrom.tsx) ----------
+   The notes that link to this one, in the note's own column (the measure,
+   page width and side padding of .doc-title) and in the app's face: the list
+   is the app's, not part of the note's text. */
+.doc-linked-from {
+  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
+  margin: 0 auto;
+  padding: 0 64px 88px;
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+
+:root[data-full-width] .doc-linked-from {
+  max-width: none;
+}
+
+/* Beside comment cards the note's text moves left, into what the cards
+   leave it (.has-comments, above): its title, its tags and this list are
+   the same column, and move with it. */
+.editor-wrap.has-comments > .doc-title,
+.editor-wrap.has-comments > .doc-tags,
+.editor-wrap.has-comments > .doc-linked-from {
+  margin-right: var(--comments-gutter);
+}
+
+.doc-linked-from-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.doc-linked-from-count {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+/* A row's hover runs a little past the column, so its text stays on the
+   note's left edge. */
+.doc-linked-from-list {
+  margin: 8px -8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doc-linked-from-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-linked-from-row:hover {
+  background: var(--hover);
+}
+
+.doc-linked-from-icon {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--text-3);
+}
+
+.doc-linked-from-row .name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where the note is: its folder, then — to the right — its section, when
+   that is another than this document's. */
+.doc-linked-from-row .where,
+.doc-linked-from-row .place {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.doc-linked-from-row .where {
+  flex: 0 10 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-linked-from-row .place {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.doc-linked-from-more {
+  margin: 2px 0 0 -8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.doc-linked-from-more:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+/* With the list after it a note ends closer, and is a viewport tall less
+   the list too: under a short note the list shows without a scroll. */
+.editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
+  padding-bottom: 56px;
+  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px) - var(--doc-links-h, 0px));
+}
+
+.editor-pane.is-split .editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
+  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px) - var(--doc-links-h, 0px));
+}
+
+/* An old version stands in the document area: the list is the live document's. */
+.editor-wrap.is-version-preview > .doc-linked-from {
+  display: none;
+}
+
+/* Under an html page, which scrolls inside its own frame: a line along the
+   pane's foot that opens when pressed. The frame ends where it begins. */
+.editor-wrap.is-html-view > .doc-linked-from {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  background: var(--sheet);
+}
+
+.editor-wrap.is-html-view:has(> .doc-linked-from) > .html-view {
+  bottom: var(--doc-links-h, 0px);
+}
+
+.doc-linked-from.is-bar .doc-linked-from-head {
+  align-items: center;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-linked-from.is-bar .doc-linked-from-head:hover {
+  color: var(--text-1);
+}
+
+.doc-linked-from-chevron {
+  flex: 0 0 auto;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.doc-linked-from.is-open .doc-linked-from-chevron {
+  transform: rotate(90deg);
+}
+
+.doc-linked-from.is-bar .doc-linked-from-list {
+  max-height: min(40vh, 320px);
+  margin: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+}
+
+@media (max-width: 720px) {
+  .doc-linked-from {
+    padding: 0 28px 72px;
+  }
+}
+
 /* ---------- Cloud ----------
    The panel, the setup wizard, the update card and the history panel share
    the .modal shell; these are the pieces inside it. The .modal-*

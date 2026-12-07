@@ -9,6 +9,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useDismiss } from "./dismiss";
+import { useHeightVar } from "./heightVar";
 import { splitFrontmatter } from "./frontmatter";
 import { hasOtherFrontmatter, noteTags, type NoteTag, type TagDef } from "./tags";
 
@@ -111,22 +112,6 @@ function Item({
   );
 }
 
-/** Its height, as `--doc-tags-h` on the document's scroller: a short note is
- *  a viewport tall less the title and this, so it doesn't scroll. */
-function useHeightVar(ref: React.RefObject<HTMLDivElement | null>) {
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const wrap = el?.parentElement;
-    if (!el || !wrap) return;
-    const observer = new ResizeObserver(() => wrap.style.setProperty("--doc-tags-h", `${el.offsetHeight}px`));
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      wrap.style.removeProperty("--doc-tags-h");
-    };
-  }, [ref]);
-}
-
 export function TagsRow({
   head,
   list,
@@ -156,7 +141,8 @@ export function TagsRow({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  useHeightVar(rowRef);
+  // A short note is a viewport tall less the title and this row.
+  useHeightVar(rowRef, "--doc-tags-h");
 
   // The Edit menu's *Add Tag…*: the menu opens under *+ Tag*.
   const seenToken = useRef(addToken);
