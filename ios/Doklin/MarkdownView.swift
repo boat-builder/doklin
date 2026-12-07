@@ -1,6 +1,7 @@
 import DoklinKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// What a tap or a long press inside a note can ask for. Nil means the
 /// person may not, and the control is not offered.
@@ -129,7 +130,7 @@ struct MarkdownView: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { actions.edit?(index) }, including: actions.edit == nil ? .subviews : .all)
         .contextMenu {
             Button {
-                UIPasteboard.general.string = node.plainText
+                UIPasteboard.general.hold(node.copied)
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
             }
@@ -148,6 +149,16 @@ struct MarkdownView: View {
                 }
             }
         }
+    }
+}
+
+extension UIPasteboard {
+    /// A copied block (`BlockNode.copied`): its text, and beside it the
+    /// formatted version where it has one, for the app pasted into to pick.
+    func hold(_ copy: BlockCopy) {
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: copy.text]
+        if let html = copy.html { item[UTType.html.identifier] = html }
+        setItems([item])
     }
 }
 

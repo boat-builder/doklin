@@ -133,7 +133,7 @@ const clipboard = (kind, data = {}) =>
       for (const [k, v] of Object.entries(data)) dt.setData(k, v);
       const event = new ClipboardEvent(kind, { clipboardData: dt, bubbles: true, cancelable: true });
       document.querySelector(".milkdown .ProseMirror").dispatchEvent(event);
-      return { html: dt.getData("text/html"), text: dt.getData("text/plain"), links: dt.getData("application/x-doklin-links") };
+      return { html: dt.getData("text/html"), text: dt.getData("text/plain"), note: dt.getData("application/x-doklin-note") };
     },
     { kind, data },
   ).then(async (r) => {
@@ -413,7 +413,7 @@ await open();
 await drag(cell(2, 1), cell(3, 2));
 const copied = await clipboard("copy");
 step("copied cells are a table for other apps", /^<meta charset="utf-8"><table><tbody><tr><td>Ada<\/td><td>Engineer<\/td><\/tr><tr><td>Grace<\/td><td>Admiral<\/td><\/tr><\/tbody><\/table>$/.test(copied.html), copied.html);
-step("…and a markdown table as text", /^\| Ada\s+\| Engineer \|\n\| -+ \| -+ \|\n\| Grace \| Admiral\s+\|\n$/.test(copied.text), JSON.stringify(copied.text));
+step("…and a markdown table as text", /^\| Ada\s+\| Engineer \|\n\| -+ \| -+ \|\n\| Grace \| Admiral\s+\|$/.test(copied.text), JSON.stringify(copied.text));
 await caret(2, 3);
 await clipboard("paste", { "text/plain": copied.text, "text/html": copied.html });
 same("…which pastes back as cells", await grid(), [

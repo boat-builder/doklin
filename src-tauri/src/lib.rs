@@ -170,6 +170,10 @@ const CLOSE_WINDOW_MENU_ID: &str = "doklin-close-window";
 /// The Edit menu's *Add Tag…*: the focused window opens its note's tag menu.
 #[cfg(target_os = "macos")]
 const ADD_TAG_MENU_ID: &str = "doklin-add-tag";
+/// The Edit menu's *Copy as Markdown* (macOS-only): the focused window copies
+/// what is selected in its note as markdown source (src/clipboard.ts).
+#[cfg(target_os = "macos")]
+const COPY_MARKDOWN_MENU_ID: &str = "doklin-copy-markdown";
 /// How long a quit waits for window acks before exiting anyway — the escape
 /// hatch if a webview is hung, mid-load, or otherwise never answers.
 #[cfg(target_os = "macos")]
@@ -1563,11 +1567,32 @@ fn build_app_menu<R: tauri::Runtime>(handle: &AppHandle<R>) -> tauri::Result<Men
         }
     }
 
-    // Edit → Add Tag…, after what the default menu has there.
+    // Edit → Copy as Markdown under Copy, and Add Tag… after what the default
+    // menu has there. ⇧⌘C is the menu's, so the web view never sees the key:
+    // the window hears the menu event instead (`onCopyAsMarkdown`).
     for kind in menu.items()? {
         let Some(submenu) = kind.as_submenu() else { continue };
         if submenu.text().ok().as_deref() != Some("Edit") {
             continue;
+        }
+        let copy_markdown = MenuItem::with_id(
+            handle,
+            COPY_MARKDOWN_MENU_ID,
+            "Copy as Markdown",
+            true,
+            Some("CmdOrCtrl+Shift+C"),
+        )?;
+        // A predefined item's text may carry its `&`.
+        let copy_at = submenu.items()?.iter().position(|item| {
+            item.as_predefined_menuitem()
+                .and_then(|predefined| predefined.text().ok())
+                .map(|text| text.replace('&', ""))
+                .as_deref()
+                == Some("Copy")
+        });
+        match copy_at {
+            Some(at) => submenu.insert(&copy_markdown, at + 1)?,
+            None => submenu.append(&copy_markdown)?,
         }
         submenu.append(&PredefinedMenuItem::separator(handle)?)?;
         submenu.append(&MenuItem::with_id(handle, ADD_TAG_MENU_ID, "Add Tag…", true, None::<&str>)?)?;
@@ -1840,6 +1865,15 @@ pub fn run() {
                     .find(|w| w.is_focused().unwrap_or(false))
                 {
                     let _ = app.emit("menu-add-tag", win.label().to_string());
+                }
+            } else if event.id() == COPY_MARKDOWN_MENU_ID {
+                // As Add Tag…: the window in front copies.
+                if let Some(win) = app
+                    .webview_windows()
+                    .into_values()
+                    .find(|w| w.is_focused().unwrap_or(false))
+                {
+                    let _ = app.emit("menu-copy-markdown", win.label().to_string());
                 }
             }
         });

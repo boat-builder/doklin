@@ -19,7 +19,7 @@
 // that survives edits elsewhere in the document (positions don't).
 
 import { $markSchema, $remark } from "@milkdown/kit/utils";
-import type { Node as ProseNode } from "@milkdown/kit/prose/model";
+import { Fragment, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import type { EditorState } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
@@ -35,6 +35,20 @@ import {
 export const CRITIC_MARK = "critic_comment";
 
 export type { CommentEntry };
+
+/** Content without its comment marks, all the way down: what leaves a note
+ *  through a clipboard. Threads never do. */
+export function uncommented(content: Fragment): Fragment {
+  const nodes: ProseNode[] = [];
+  content.forEach((node) => {
+    nodes.push(
+      node.isLeaf || node.isText
+        ? node.mark(node.marks.filter((mark) => mark.type.name !== CRITIC_MARK))
+        : node.copy(uncommented(node.content)),
+    );
+  });
+  return Fragment.fromArray(nodes);
+}
 
 function isEntryArray(value: unknown): value is CommentEntry[] {
   return (

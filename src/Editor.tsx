@@ -30,12 +30,8 @@ import {
   type SearchInfo,
   type SearchMeta,
 } from "./searchPlugin";
-import {
-  criticActivePlugin,
-  criticActiveKey,
-  criticCopyPlugin,
-  setActiveThread,
-} from "./criticPlugin";
+import { criticActivePlugin, criticActiveKey, setActiveThread } from "./criticPlugin";
+import { configureClipboard, copyAsMarkdown, copyAsMarkdownNotice, copyPlugin } from "./clipboard";
 import { setUpTables } from "./tables";
 import { insertTable } from "./tableCommands";
 import { TABLE_MENU_EVENT, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
@@ -44,8 +40,8 @@ import { keys } from "./keys";
 import { linkToFollow } from "./commentWords";
 import { linkOpenPlugin, openInBrowserTab, type LinkOpener } from "./linkOpen";
 import {
-  configureLinkClipboard,
   configureLinkMark,
+  configureNotePaste,
   linkContextCtx,
   linkPlugins,
   NO_LINKS,
@@ -132,6 +128,10 @@ export type EditorHandle = {
   // Swap thread bodies in place (external meta change — a teammate's reply
   // arriving through sync). Caret-safe, history-free; see criticMark.ts.
   refreshThreadBodies: (bodies: Map<string, CommentEntry[]>) => void;
+  // Copy the selection as its markdown source (*Copy as Markdown*,
+  // clipboard.ts). What there is to say when nothing was copied comes
+  // through onNotice.
+  copyAsMarkdown: () => void;
   // Report the document's markdown NOW, through onChange. Edits normally
   // reach the host on the listener's own short debounce, so for a moment
   // after a keystroke the host's copy is behind; a host about to save, close
@@ -286,6 +286,32 @@ function scrollPosIntoView(view: EditorView, pos: number) {
   }
 }
 
+/**
+ * Whether there is a selection in the editor's state, after taking in the
+ * page's own: a read-only editor may not have folded the DOM selection into
+ * its state (that tracking rides focus), so it is mapped in here.
+ */
+function selectionInState(view: EditorView): boolean {
+  if (!view.state.selection.empty) return true;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+  const range = sel.getRangeAt(0);
+  if (!view.dom.contains(range.commonAncestorContainer)) return false;
+  let from: number;
+  let to: number;
+  try {
+    const a = view.posAtDOM(range.startContainer, range.startOffset);
+    const b = view.posAtDOM(range.endContainer, range.endOffset);
+    from = Math.min(a, b);
+    to = Math.max(a, b);
+  } catch {
+    return false;
+  }
+  if (from === to) return false;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+  return true;
+}
+
 function scrollToCurrent(view: EditorView) {
   const s = getSearchState(view.state);
   if (!s || s.matches.length === 0) return;
@@ -341,6 +367,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onFocusChangeRef.current = onFocusChange;
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
 
   // Right-side comment rail state. `threads` is derived from the doc's marks
   // on every update; activeId/editing are transient UI state keyed by a
@@ -588,7 +616,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.use(mentionPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
-      configureLinkClipboard(ctx);
+      configureClipboard(ctx);
+      configureNotePaste(ctx);
       ctx.set(linkContextCtx.key, linksRef.current);
       setNoteRecords(ctx, { links: linkRecords ?? [], people: personRecords ?? [] });
     });
@@ -597,12 +626,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // where links go get a browser tab.
     crepe.editor.use(linkOpenPlugin(() => onOpenLinkRef.current ?? openInBrowserTab));
     crepe.editor.use(criticActivePlugin);
-    crepe.editor.use(criticCopyPlugin);
-    // Tables (tables.ts), after the links' clipboard rules above: a paste
-    // into a table is asked about before them. The widths are the prop's
-    // from THIS render (mount-time by definition), and what the editor
-    // reports goes through the ref, so the callback can come and go with the
-    // pane's ownership of the document.
+    // What a copy, a cut and a drag hold (clipboard.ts).
+    crepe.editor.use(copyPlugin);
+    // Tables (tables.ts), after the clipboard rules above: a paste into a
+    // table is asked about before them. The widths are the prop's from THIS
+    // render (mount-time by definition), and what the editor reports goes
+    // through the ref, so the callback can come and go with the pane's
+    // ownership of the document.
     setUpTables(crepe.editor, {
       widths: { initial: tableWidths ?? [], sink: () => onTableWidthsRef.current ?? null },
       grips: true,
@@ -927,30 +957,19 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       commentSelection() {
         const view = viewRef.current;
         if (!view) return false;
-        if (view.state.selection.empty) {
-          // A read-only editor may not have folded the DOM selection into its
-          // state (that tracking rides focus) — map it in explicitly.
-          const sel = window.getSelection();
-          if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
-          const range = sel.getRangeAt(0);
-          if (!view.dom.contains(range.commonAncestorContainer)) return false;
-          let from: number;
-          let to: number;
-          try {
-            const a = view.posAtDOM(range.startContainer, range.startOffset);
-            const b = view.posAtDOM(range.endContainer, range.endOffset);
-            from = Math.min(a, b);
-            to = Math.max(a, b);
-          } catch {
-            return false;
-          }
-          if (from === to) return false;
-          view.dispatch(
-            view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)),
-          );
-        }
+        if (!selectionInState(view)) return false;
         createCommentRef.current(view);
         return true;
+      },
+      copyAsMarkdown() {
+        const view = viewRef.current;
+        const crepe = crepeRef.current;
+        if (!view || !crepe) return;
+        selectionInState(view);
+        void copyAsMarkdown(crepe.editor.ctx, view).then((went) => {
+          const notice = copyAsMarkdownNotice(went);
+          if (notice) onNoticeRef.current?.(notice);
+        });
       },
       refreshThreadBodies(bodies: Map<string, CommentEntry[]>) {
         const view = viewRef.current;

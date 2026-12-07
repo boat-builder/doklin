@@ -36,6 +36,8 @@
 // And what it writes (src/web/saving.ts), with a second browser as somebody
 // else:
 //
+//   - a copy by the app's own keys: a heading is its words, and Copy as
+//     Markdown its source;
 //   - what is typed is saved once the typing settles, no more often than a
 //     document's pace allows, and at once when the page loses attention;
 //   - an `@` in a comment's box offers a date and people, as the note's;
@@ -800,6 +802,35 @@ async function driveWriting(name) {
   await row(DIR).click();
   await row(DRAFT).click();
   await editorHas("First paragraph.");
+
+  /* 0 — a copy, by the keys the app's own window hears (src/clipboard.ts;
+     verify-harness/drive-copy.mjs holds what a copy holds) */
+  stage = "a copy";
+  // A browser hands its clipboard to no script that did not ask, so what a
+  // copy writes is read as it is written.
+  await page.evaluate(() => {
+    const setData = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (type, value) {
+      (window.__wrote ??= {})[type] = value;
+      return setData.call(this, type, value);
+    };
+  });
+  const copyOfHeading = async (keys) => {
+    await page.evaluate(() => (window.__wrote = {}));
+    // From a caret elsewhere, a moment later: three clicks straight after
+    // three more are not a triple click.
+    await para("First paragraph.").click();
+    await sleep(700);
+    await page.locator(".ProseMirror h1").click({ clickCount: 3 });
+    await page.keyboard.press(keys);
+    await sleep(250);
+    const wrote = await page.evaluate(() => window.__wrote);
+    return [wrote["text/plain"] ?? null, "text/html" in wrote];
+  };
+  const words = await copyOfHeading("ControlOrMeta+c");
+  say("a heading copied alone is its words, with no # and nothing formatted beside it", words[0] === "Draft" && !words[1], JSON.stringify(words));
+  const source = await copyOfHeading("ControlOrMeta+Shift+c");
+  say("Copy as Markdown, by its keys, is the heading's source", source[0] === "# Draft" && !source[1], JSON.stringify(source));
 
   /* 1 — typing is saved, at a pace */
   stage = "typing is saved, at a pace";

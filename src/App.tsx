@@ -5682,6 +5682,18 @@ export default function App() {
         if (docViewRef.current === "md" && editorRef.current?.commentSelection()) e.preventDefault();
         return;
       }
+      // ⇧⌘C: copy the selected words as Markdown (clipboard.ts). A note's
+      // alone, and wherever focus is in it, a code block included; a text
+      // field keeps the key, and so does an html page.
+      if (e.shiftKey && !e.altKey && e.code === "KeyC") {
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+        if (docViewRef.current === "md" && editorRef.current) {
+          e.preventDefault();
+          editorRef.current.copyAsMarkdown();
+        }
+        return;
+      }
       // An html view's frame matches these as this does, branch for branch
       // and in this order (appShortcut, htmlBridge.ts) — change both.
       const k = e.key.toLowerCase();
@@ -6593,6 +6605,15 @@ export default function App() {
   // Bumped by the Edit menu's *Add Tag…*: the open note's tag menu opens.
   const [addTagToken, setAddTagToken] = useState(0);
   useEffect(() => backend.windows?.onAddTag(() => setAddTagToken((t) => t + 1)), []);
+  // The Edit menu's *Copy as Markdown*. Run as the menu says it, not after a
+  // render: the copy is allowed only while the menu's choice is being heard.
+  useEffect(
+    () =>
+      backend.windows?.onCopyAsMarkdown(() => {
+        if (docViewRef.current === "md") editorRef.current?.copyAsMarkdown();
+      }),
+    [],
+  );
 
   // A new tag, at the end of the list; from a note, the note gets `value`.
   const createTag = useCallback(

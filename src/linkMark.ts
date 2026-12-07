@@ -20,10 +20,10 @@
 //   records again.
 // - **A rename while the note is open** shows each link where its file is
 //   now (`relinkDocument`), without a step in the undo history.
-// - **Copy and paste.** What is copied is the note's markdown, with the
-//   records beside it in a type of the app's own: pasted into another note
-//   of the workspace, each link keeps its file and leads there from the
-//   note it lands in. Anywhere else gets the plain markdown.
+// - **Copy and paste.** A copy holds the note's markdown and its records in
+//   a type of the app's own (`NOTE_TYPE`): pasted into another note of the
+//   workspace, each link keeps its file and leads there from the note it
+//   lands in. What other apps are given is src/clipboard.ts's.
 //
 // The people a note mentions go the same way: a pill in the editor
 // (src/personNode.ts), read in by the person records of the sidecar, written
@@ -34,7 +34,7 @@
 // state between runs (src/criticMark.ts says why).
 
 import type { Ctx } from "@milkdown/kit/ctx";
-import { editorViewOptionsCtx, parserCtx, schemaCtx, serializerCtx } from "@milkdown/kit/core";
+import { editorViewOptionsCtx, parserCtx } from "@milkdown/kit/core";
 import { linkAttr, linkSchema } from "@milkdown/kit/preset/commonmark";
 import { Slice, type Mark, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
@@ -55,6 +55,7 @@ import {
   type WorkspaceDocument,
   type ShareNamed,
 } from "./docLinks";
+import { stripComments } from "./criticMarkup";
 import type { Person } from "./docPeople";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 import { MD_PERSON, goneDecorations, personMarkdown, personSchema, readPeople, renamePeople, writePeople } from "./personNode";
@@ -131,8 +132,10 @@ const loadRecordsCtx = $ctx<NoteRecords | null, "doklinLoadRecords">(null, "dokl
 type PasteSource = { from: string | null; records: LinkRecord[]; people: PersonRecord[] };
 const pasteSourceCtx = $ctx<PasteSource | null, "doklinPasteSource">(null, "doklinPasteSource");
 
-/** The clipboard type a copy puts its links' records in. */
-const LINKS_TYPE = "application/x-doklin-links";
+/** The clipboard type of the app's own: the markdown a copy took, exactly,
+ *  with where its links led and whom it mentioned, for a paste into another
+ *  note. What a copy holds beside it is for other apps (src/clipboard.ts). */
+export const NOTE_TYPE = "application/x-doklin-note";
 
 export function setNoteRecords(ctx: Ctx, records: NoteRecords) {
   ctx.set(loadRecordsCtx.key, records);
@@ -472,58 +475,41 @@ export function insertDocumentLink(view: EditorView, from: number, to: number, d
 
 /* ---------- Copy and paste ---------- */
 
-/** The clipboard's text for markdown the editor wrote, and the records its
- *  links and its mentions had, for a paste into another note. */
-export function clipboardOf(editorMarkdown: string, ctx: LinkContext): { text: string; links: string | null } {
+/** Markdown the editor wrote, as a clipboard holds it: the text, with no
+ *  records line and no comments (threads never leave a note), and the same
+ *  beside its records, as `NOTE_TYPE` holds it. */
+export function clipboardOf(editorMarkdown: string, ctx: LinkContext): { text: string; note: string } {
   const { md, records, people } = splitLinkRecords(editorMarkdown);
-  const links =
-    ctx.note || records.length > 0 || people.length > 0 ? JSON.stringify({ from: ctx.note?.path ?? null, records, people }) : null;
-  return { text: md, links };
+  const text = stripComments(md);
+  return { text, note: JSON.stringify({ md: text, from: ctx.note?.path ?? null, records, people }) };
 }
 
-export { LINKS_TYPE };
-
-const readPasteSource = (raw: string): PasteSource | null => {
+const readCopiedNote = (raw: string): (PasteSource & { md: string }) | null => {
   try {
-    const v = JSON.parse(raw) as { from?: unknown; records?: unknown; people?: unknown };
-    if (!Array.isArray(v.records) || !Array.isArray(v.people)) return null;
+    const v = JSON.parse(raw) as { md?: unknown; from?: unknown; records?: unknown; people?: unknown };
+    if (typeof v.md !== "string" || !Array.isArray(v.records) || !Array.isArray(v.people)) return null;
     const records = v.records.filter(
       (r): r is LinkRecord => !!r && typeof (r as LinkRecord).id === "string" && typeof (r as LinkRecord).file === "string",
     );
     const people = v.people.filter(
       (r): r is PersonRecord => !!r && typeof (r as PersonRecord).id === "string" && typeof (r as PersonRecord).member === "string",
     );
-    return { from: typeof v.from === "string" ? v.from : null, records, people };
+    return { md: v.md, from: typeof v.from === "string" ? v.from : null, records, people };
   } catch {
     return null;
   }
 };
 
-/** Plain text, no marks: what a selection inside one line is. */
-const isPlainText = (slice: Slice): boolean => {
-  let plain = true;
-  slice.content.descendants((node) => {
-    if (node.isText ? node.marks.length > 0 : node.type.name !== "paragraph") plain = false;
-    return plain;
-  });
-  return plain;
-};
-
 /**
- * The clipboard, both ways. A paste of markdown copied from a note of this
- * app: its links keep their files, and lead from this note to where they
- * led. Any text the view puts on a clipboard itself (a drag out of the
- * editor) is the markdown without the records line. Both are the view's own
- * props, asked before any plugin's (Milkdown's clipboard plugin).
+ * A paste of what was copied from a note of this app: read from the app's
+ * own type, so it is the markdown that was taken whatever the clipboard
+ * gives other apps; its links keep their files, and lead from this note to
+ * where they led. The view's own prop, asked before any plugin's (Milkdown's
+ * clipboard plugin, which would read the html).
  */
-export function configureLinkClipboard(ctx: Ctx) {
+export function configureNotePaste(ctx: Ctx) {
   ctx.update(editorViewOptionsCtx, (prev) => ({
     ...prev,
-    clipboardTextSerializer: (slice: Slice) => {
-      if (isPlainText(slice)) return slice.content.textBetween(0, slice.content.size, "\n\n");
-      const doc = ctx.get(schemaCtx).topNodeType.createAndFill(undefined, slice.content);
-      return doc ? splitLinkRecords(ctx.get(serializerCtx)(doc)).md : "";
-    },
     handlePaste: (view: EditorView, event: ClipboardEvent, slice: Slice) => {
       if (prev.handlePaste?.(view, event, slice)) return true;
       if (!view.editable || view.state.selection.$from.parent.type.spec.code) return false;
@@ -535,18 +521,16 @@ export function configureLinkClipboard(ctx: Ctx) {
   }));
 }
 
-/** A clipboard that holds markdown copied from a note of this app, read as
+/** A clipboard that holds what was copied from a note of this app, read as
  *  this note would hold it (its links lead where they led); null for any
  *  other clipboard. */
 export function pastedNote(ctx: Ctx, data: DataTransfer): ProseNode | null {
-  const raw = data.getData(LINKS_TYPE);
-  const text = data.getData("text/plain");
-  if (!raw || !text) return null;
-  const source = readPasteSource(raw);
-  if (!source) return null;
-  ctx.set(pasteSourceCtx.key, source);
+  const raw = data.getData(NOTE_TYPE);
+  const copied = raw ? readCopiedNote(raw) : null;
+  if (!copied) return null;
+  ctx.set(pasteSourceCtx.key, { from: copied.from, records: copied.records, people: copied.people });
   try {
-    const doc = ctx.get(parserCtx)(text);
+    const doc = ctx.get(parserCtx)(copied.md);
     return doc && typeof doc !== "string" ? doc : null;
   } finally {
     ctx.set(pasteSourceCtx.key, null);

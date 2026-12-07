@@ -326,3 +326,112 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(DocLinks.name(of: "a/b/c.md"), "c.md")
     }
 }
+
+// What copying a block of the reader puts on the clipboard (Copying.swift):
+// the Mac's rule (src/clipboard.ts, verify-harness/drive-copy.mjs).
+final class CopyTests: XCTestCase {
+    private let charset = "<meta charset=\"utf-8\">"
+    private func copy(_ s: String) -> BlockCopy { MarkdownDocument.parse(s).blocks[0].copied }
+    private func node(_ block: Block, id: Int = 0) -> BlockNode { BlockNode(id: id, line: 0, block: block) }
+
+    func testAHeadingOrAParagraphIsItsWords() {
+        XCTAssertEqual(copy("## Launch plan"), BlockCopy(text: "Launch plan", html: nil))
+        XCTAssertEqual(copy("Ship it by Friday."), BlockCopy(text: "Ship it by Friday.", html: nil))
+        XCTAssertEqual(
+            copy("Ship the **new** editor by [Friday](https://example.com/fri)."),
+            BlockCopy(
+                text: "Ship the new editor by Friday.",
+                html: charset + "Ship the <strong>new</strong> editor by <a href=\"https://example.com/fri\">Friday</a>."
+            )
+        )
+    }
+
+    func testCommentsAndLinksInsideTheWorkspaceAreTheirWords() {
+        XCTAssertEqual(
+            copy("See {==the plan==}{>>#abcd12<<} in [notes](notes/plan.md)."),
+            BlockCopy(text: "See the plan in notes.", html: nil)
+        )
+        XCTAssertEqual(
+            node(.paragraph([.text("Ask "), .person(name: "Maya Patel", gone: false), .text(" & co")])).copied,
+            BlockCopy(text: "Ask @Maya Patel & co", html: nil)
+        )
+    }
+
+    func testAListIsMarkdownBesideARealList() {
+        XCTAssertEqual(
+            copy("- Pricing for teams\n- Who owns *support*\n  1. Ada\n  2. Lin\n- [x] done\n"),
+            BlockCopy(
+                text: "- Pricing for teams\n- Who owns *support*\n  1. Ada\n  2. Lin\n- [x] done",
+                html: charset + "<ul><li>Pricing for teams</li><li>Who owns <em>support</em><ol><li>Ada</li><li>Lin</li></ol></li><li>☑ done</li></ul>"
+            )
+        )
+    }
+
+    func testALooseListKeepsItsBlankLinesAndItsStart() {
+        let loose = node(.list(ListBlock(ordered: true, start: 3, tight: false, items: [
+            ListItem(line: 0, task: nil, blocks: [node(.paragraph([.text("three")]), id: 1)]),
+            ListItem(line: 2, task: false, blocks: [node(.paragraph([.text("four")]), id: 2), node(.paragraph([.text("still four")]), id: 3)]),
+        ])))
+        XCTAssertEqual(
+            loose.copied,
+            BlockCopy(
+                text: "3. three\n\n4. [ ] four\n\n   still four",
+                html: charset + "<ol start=\"3\"><li>three</li><li>☐ <p>four</p><p>still four</p></li></ol>"
+            )
+        )
+    }
+
+    func testAQuoteAndACallout() {
+        XCTAssertEqual(
+            node(.blockquote([node(.paragraph([.text("quoted "), .strong([.text("words")])]), id: 1), node(.paragraph([.text("more")]), id: 2)])).copied,
+            BlockCopy(
+                text: "> quoted **words**\n>\n> more",
+                html: charset + "<blockquote><p>quoted <strong>words</strong></p><p>more</p></blockquote>"
+            )
+        )
+        XCTAssertEqual(
+            copy("> [!WARNING]\n> Both need *fuel*."),
+            BlockCopy(
+                text: "> [!WARNING]\n> Both need *fuel*.",
+                html: charset + "<blockquote><p><strong>Warning</strong></p><p>Both need <em>fuel</em>.</p></blockquote>"
+            )
+        )
+    }
+
+    func testCodeIsItsCodeWithNoFence() {
+        XCTAssertEqual(
+            copy("```swift\nlet a = 1 < 2\n```"),
+            BlockCopy(text: "let a = 1 < 2", html: charset + "<pre><code class=\"language-swift\">let a = 1 &lt; 2</code></pre>")
+        )
+        // Inside a list it is part of the list's markdown, fenced past its own backticks.
+        let list = node(.list(ListBlock(ordered: false, start: 1, tight: true, items: [
+            ListItem(line: 0, task: nil, blocks: [node(.paragraph([.text("Run")]), id: 1), node(.code(language: "sh", text: "echo ```"), id: 2)]),
+        ])))
+        XCTAssertEqual(
+            list.copied,
+            BlockCopy(
+                text: "- Run\n  ````sh\n  echo ```\n  ````",
+                html: charset + "<ul><li><p>Run</p><pre><code class=\"language-sh\">echo ```</code></pre></li></ul>"
+            )
+        )
+    }
+
+    func testATableIsAMarkdownTableBesideARealOne() {
+        XCTAssertEqual(
+            copy("| Name | Qty |\n| :-- | --: |\n| Milk | **2** |"),
+            BlockCopy(
+                text: "| Name | Qty |\n| --- | ---: |\n| Milk | **2** |",
+                html: charset
+                    + "<table><thead><tr><th>Name</th><th style=\"text-align: right\">Qty</th></tr></thead>"
+                    + "<tbody><tr><td>Milk</td><td style=\"text-align: right\"><strong>2</strong></td></tr></tbody></table>"
+            )
+        )
+        let piped = node(.table(TableBlock(alignments: [.center], header: [[.text("a|b")]], rows: [])))
+        XCTAssertEqual(piped.copied.text, "| a\\|b |\n| :---: |")
+    }
+
+    func testARuleAndAPicture() {
+        XCTAssertEqual(node(.thematicBreak).copied, BlockCopy(text: "---", html: charset + "<hr>"))
+        XCTAssertEqual(copy("![chart](img/c.png)"), BlockCopy(text: "chart", html: nil))
+    }
+}
