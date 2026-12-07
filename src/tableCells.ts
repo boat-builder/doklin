@@ -72,6 +72,7 @@ import {
   type ViewMutationRecord,
 } from "@milkdown/kit/prose/view";
 import { $shortcut, $view } from "@milkdown/kit/utils";
+import { holdSelection } from "./panePlace";
 import { cellBreaksRemark, configureCellBreaks } from "./tableCellBreaks";
 import {
   cellPosition,
@@ -149,6 +150,8 @@ export function revealCell(view: EditorView): boolean {
   const along = cell.closest<HTMLElement>(`.${TABLE_SCROLLER}`);
   const box = along?.getBoundingClientRect();
   pane.scrollBy(0, at.top + at.height / 2 - (port.top + pane.clientHeight / 2));
+  // Held there while the rows around it are drawn (panePlace.ts).
+  holdSelection(view, pane);
   if (along && box) {
     const right = box.left + along.clientWidth;
     if (at.left < box.left) along.scrollBy(at.left - box.left, 0);

@@ -36,8 +36,8 @@
 import type { Node, ResolvedPos } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
-import { hold } from "./panePlace";
-import { TABLE_CELL_COPY, TablePlace, cellCopy, scrollerOf, type Near, type TableParts } from "./tablePane";
+import { holdSelection, paneOf } from "./panePlace";
+import { TABLE_CELL_COPY, TablePlace, cellCopy, type Near, type TableParts } from "./tablePane";
 import { savedWidths } from "./tableSheet";
 
 /** The least a column with no width of its own is drawn. Also what
@@ -105,7 +105,7 @@ const waiting = new WeakMap<EditorView, Set<TableDrawing>>();
 const looks = new ResizeObserver((entries) => {
   for (const entry of entries) {
     const box = entry.borderBoxSize?.[0];
-    if (box) probes.get(entry.target)?.resized(box.inlineSize, box.blockSize);
+    if (box) probes.get(entry.target)?.resized(box.inlineSize);
   }
 });
 
@@ -185,11 +185,6 @@ export class TableDrawing {
     this.wait();
   }
 
-  /** Drawn in its note, row by row (not shown as a sheet). */
-  get inNote(): boolean {
-    return !this.aside && !this.gone;
-  }
-
   /** The table is another node now: fitted again before it is painted. */
   changed(node: Node): void {
     if (node.firstChild !== this.node.firstChild) this.headed = true;
@@ -215,9 +210,10 @@ export class TableDrawing {
     this.aside = aside;
     this.drawn = "";
     this.rows = -1;
-    // A sheet's rows are all one height, and it is a pane to itself.
-    if (aside) this.place.leave();
-    else this.fit();
+    // A sheet has the pane to itself and keeps its own header row in view:
+    // the pane looks after its rows alone.
+    this.place.bare(aside);
+    if (!aside) this.fit();
   }
 
   /** The rows the selection ends in (where each starts): the header row's
@@ -275,14 +271,16 @@ export class TableDrawing {
   }
 
   /** The page's word on the probe: a "0" in a cell's font, with a cell's
-   *  padding and rules. Its height is a row's of one line. Where its width
-   *  is not what the look read says it should be, the look is stale and so
-   *  is everything measured by it. */
-  resized(inline: number, block: number): void {
-    // A sheet's cells are set another way, and a pane not shown has no
-    // width to say.
-    if (this.aside || !(inline > 0)) return;
-    this.place.row(block);
+   *  padding and rules. Where its width is not what the look read says it
+   *  should be, the look is stale and so is everything measured by it. */
+  resized(inline: number): void {
+    // A pane not shown has no width to say.
+    if (!(inline > 0)) return;
+    // A sheet's cells are set another way: only its pane may be new.
+    if (this.aside) {
+      this.place.place(false);
+      return;
+    }
     const look = this.look;
     const stale = !look || Math.abs(inline - (textWidth(look.font, "0") + look.around)) > 0.5;
     if (!stale && !this.guessed) {
@@ -327,14 +325,17 @@ export class TableDrawing {
 
   /** The widths of the columns that have none of their own, and the list
    *  drawn. Reads the page only for cells that are more than plain text
-   *  and were not asked about before. */
+   *  and were not asked about before. Then the pane is told the table is
+   *  drawn. */
   fit(): void {
-    if (this.aside) return;
-    if (this.headed) {
-      this.headed = false;
-      this.place.header();
+    // A sheet writes the list itself.
+    if (!this.aside) {
+      if (this.headed) {
+        this.headed = false;
+        this.place.header();
+      }
+      if (this.widths()) this.draw();
     }
-    if (this.widths()) this.draw();
     // Last, so that a pane that looks at the table now sees its columns as
     // they will be painted: the page is laid out for it there and then. A
     // table with more rows or fewer, or laid out another way, is looked
@@ -542,20 +543,16 @@ function kept(state: EditorState, prev: Kept | null, tr: Transaction | null): Ke
   return { held, span, near, set: marks.length > 0 ? DecorationSet.create(state.doc, marks) : DecorationSet.empty };
 }
 
-/** The selection held where it is in its pane while the rows around it
- *  are drawn (panePlace.ts). */
-function holdSelection(view: EditorView): void {
-  const pane = view.isDestroyed ? null : scrollerOf(view.dom);
-  if (!pane) return;
-  const selection = view.state.selection;
-  hold(pane, () => {
-    if (view.isDestroyed || view.state.selection !== selection) return false;
-    try {
-      return view.coordsAtPos(selection.head).top;
-    } catch {
-      return false;
-    }
-  });
+/** Each editor's pane, as last found. */
+const panes = new WeakMap<EditorView, HTMLElement>();
+
+function paneFor(view: EditorView): HTMLElement | null {
+  let pane = panes.get(view) ?? null;
+  if (pane?.contains(view.dom)) return pane;
+  pane = paneOf(view.dom);
+  if (pane) panes.set(view, pane);
+  else panes.delete(view);
+  return pane;
 }
 
 /** Fits the tables that changed, once the page is in step with the
@@ -572,10 +569,16 @@ export function tableFitPlugin(): Plugin<Kept> {
       decorations: (state) => fitKey.getState(state)?.set,
       // The editor is about to scroll to its selection, by where that is
       // now. Rows near it that were never drawn are drawn in the frames
-      // that follow, and are not the height they were taken for: the
-      // selection is held where the scroll puts it until they are.
+      // that follow, and are not the height they were taken for: where
+      // the pane did scroll, the selection is held where that put it until
+      // they are (panePlace.ts).
       handleScrollToSelection: (view) => {
-        if ([...(drawn.get(view) ?? [])].some((drawing) => drawing.inNote)) queueMicrotask(() => holdSelection(view));
+        const pane = drawn.get(view)?.size ? paneFor(view) : null;
+        if (!pane) return false;
+        const top = pane.scrollTop;
+        queueMicrotask(() => {
+          if (!view.isDestroyed && pane.scrollTop !== top) holdSelection(view, pane);
+        });
         return false;
       },
     },

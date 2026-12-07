@@ -33,6 +33,7 @@ import {
 } from "./searchPlugin";
 import { criticActivePlugin, criticActiveKey, setActiveThread } from "./criticPlugin";
 import { configureClipboard, copyAsMarkdown, copyAsMarkdownNotice, copyPlugin } from "./clipboard";
+import { glideTo } from "./panePlace";
 import { revealCell } from "./tableCells";
 import { setUpTables } from "./tables";
 import {
@@ -343,7 +344,7 @@ function scrollPosIntoView(view: EditorView, pos: number) {
       dom.node.nodeType === Node.TEXT_NODE
         ? dom.node.parentElement
         : (dom.node as HTMLElement);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (el) glideTo(el, "center");
   } catch {
     // position may be momentarily invalid mid-edit; ignore
   }

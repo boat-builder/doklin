@@ -48,6 +48,7 @@ import {
 } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround, columnResizingPluginKey } from "@milkdown/kit/prose/tables";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
+import { holdSelection } from "./panePlace";
 import { cellPosition, selectedLines, setColumnWidths, typingCell } from "./tableCommands";
 import { tablesOf, type TableIdentity } from "./tableWidths";
 
@@ -581,6 +582,8 @@ function scrollToCell(view: EditorView): boolean {
     else if (at.right > right) dx = Math.min(at.right - right, at.left - left);
   }
   if (dx || dy) scroller.scrollBy(dx, dy);
+  // Rows that wrap are the height they were taken for only once drawn.
+  if (dy) holdSelection(view, scroller);
   return true;
 }
 

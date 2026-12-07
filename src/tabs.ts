@@ -15,14 +15,16 @@
 //             path. It holds no document: nothing is read into an editor,
 //             watched or autosaved for it.
 
+import type { PanePlace } from "./panePlace";
+
 export type TabKind = "file" | "untitled" | "board";
 
 /** What is persisted of a tab — in the window session, and in the backend's
  *  window registry. Everything else about one is found again when it loads. */
 export type StoredTab = { id: string; kind: TabKind; path: string };
 
-/** A document a tab showed, and how far down it was read. */
-export type Step = { path: string; scroll: number };
+/** A document a tab showed, and the place it was read to. */
+export type Step = { path: string; place: PanePlace };
 
 /** Where a tab can go Back and Forward to, nearest last in both. A link
  *  followed in the tab adds a step; they last as long as the window and are

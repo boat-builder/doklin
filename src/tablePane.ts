@@ -19,7 +19,9 @@
 // in, and it grows, if it grows, out of view, as a change like any other,
 // which every browser keeps the place over. The rows are asked for again
 // whenever the pane is scrolled, in the same frame, and whenever a table or
-// its pane changes size.
+// its pane changes size. A table shown as a sheet (tableSheetFrame.ts) is in
+// its pane for this alone (`bare`): its room and its header row are the
+// sheet's.
 //
 // Room. A table wider than the text's column grows evenly into the margins
 // on both sides, as far as `GUTTER` from the edges of the room the note has
@@ -43,6 +45,8 @@
 // it, as soon as the table's top is past the pane's, and moves it sideways
 // with the table. It is not shown while the selection is in the header row:
 // a row partly in view would have its caret under the copy.
+
+import { paneOf } from "./panePlace";
 
 /** The rows of a table near what its pane shows, first to last, or none. */
 export type Near = { first: number; last: number } | null;
@@ -84,7 +88,7 @@ export type TableParts = {
 export type TableTold = {
   /** The rows near what the pane shows are these now. */
   near(near: Near): void;
-  /** The pane holds this many rows at most, each a line high: how far
+  /** The pane shows this many rows at most (each a line high): how far
    *  from a row another can be and still be in view with it. */
   reach(rows: number): void;
   /** A cell of the header's copy was pressed: its column. */
@@ -95,15 +99,6 @@ export type TableTold = {
 type Free = { left: number; right: number; width: number };
 
 const px = (value: string) => parseFloat(value) || 0;
-
-/** The nearest box above an element that scrolls up and down. */
-export function scrollerOf(el: Element): HTMLElement | null {
-  for (let at = el.parentElement; at; at = at.parentElement) {
-    const flow = getComputedStyle(at).overflowY;
-    if (flow === "auto" || flow === "scroll") return at;
-  }
-  return null;
-}
 
 /** The first of `rows` that ends under `y`, and the last that starts above
  *  it: where a line across the pane falls among them. */
@@ -196,10 +191,12 @@ class Pane {
     // A table moved off with its editor is another pane's now, or none's.
     for (const table of [...this.tables]) table.place(false);
     const rooms = new Map<Element, { left: number; right: number }>();
-    const read = [...this.tables].map((table) => [table, table.measure(rooms)] as const);
+    const read = [...this.tables].map((table) => [table, table.measure(rooms), table.taken()] as const);
     const reach = this.el.clientHeight;
+    // The most rows the pane can show at once: every one as low as a row
+    // can be.
     let line = Infinity;
-    for (const table of this.tables) if (table.line > 0 && table.line < line) line = table.line;
+    for (const [, , taken] of read) if (taken > 0 && taken < line) line = taken;
     const rows = reach > 0 && line < Infinity ? Math.ceil(reach / line) : 0;
     for (const [table, free] of read) {
       table.fill(free);
@@ -263,8 +260,8 @@ export class TablePlace {
   private stale = true;
   private stuck = false;
   private held = false;
-  /** How high a row of one line is here, as the page last said. */
-  line = 0;
+  /** Drawn another way that leaves the pane only its rows (`bare`). */
+  private plain = false;
   /** The reach last told. */
   private reached = 0;
   /** How far the table is scrolled sideways, as its scroller last said:
@@ -277,8 +274,7 @@ export class TablePlace {
 
   /** A table's pieces, the editor's element (a table that is a block of
    *  the note is its child, and the note's room is the box around it), and
-   *  what the table is told. The pane is looked for from the block up:
-   *  inside it the table has a scroller of its own, sideways. */
+   *  what the table is told. */
   constructor(
     readonly parts: TableParts,
     private editor: HTMLElement,
@@ -292,7 +288,7 @@ export class TablePlace {
   private join(): Pane | null {
     if (this.at?.contains(this.parts.block)) return panes.get(this.at) ?? null;
     this.leave();
-    const el = this.parts.block.isConnected ? scrollerOf(this.parts.block) : null;
+    const el = this.parts.block.isConnected ? paneOf(this.parts.block) : null;
     if (!el) return null;
     let pane = panes.get(el);
     if (!pane) panes.set(el, (pane = new Pane(el)));
@@ -302,10 +298,10 @@ export class TablePlace {
     return pane;
   }
 
-  /** The table is no pane's any more (it is gone, or drawn another way):
-   *  none of its rows are near, it has the room its block has, and nothing
-   *  lies over it. */
-  leave(): void {
+  /** The table is no pane's any more (it is gone, or off the page): none
+   *  of its rows are near, it has the room its block has, and nothing lies
+   *  over it. */
+  private leave(): void {
     if (!this.at) return;
     const pane = panes.get(this.at);
     pane?.remove(this, this.room);
@@ -338,11 +334,28 @@ export class TablePlace {
     if (pane && (changed || this.at !== was)) pane.sized();
   }
 
-  /** A row of one line is this high now. */
-  row(line: number): void {
-    if (line === this.line) return;
-    this.line = line;
+  /** The table is drawn another way that leaves the pane only its rows to
+   *  look after (a sheet: its room is the pane, and its header row sticks
+   *  by itself), or as the note draws it again. Bare, it has the room its
+   *  block has and nothing lies over it. */
+  bare(bare: boolean): void {
+    if (bare === this.plain) return;
+    this.plain = bare;
+    if (!bare) return;
+    this.fill(null);
+    this.stick(false);
+    // Its rows are another height now, and elsewhere: looked at in the
+    // frame that first draws them so.
     if (this.at) panes.get(this.at)?.look();
+  }
+
+  /** How high a row never drawn is taken to be: a row of one line, as the
+   *  page's styles say it (App.css). */
+  taken(): number {
+    const row = this.parts.body.lastElementChild;
+    if (!row) return 0;
+    const said = /([\d.]+)px$/.exec(getComputedStyle(row).containIntrinsicBlockSize);
+    return said ? parseFloat(said[1]) : 0;
   }
 
   /** The pane holds this many rows at most. */
@@ -378,7 +391,7 @@ export class TablePlace {
    *  the rooms already read in this pass. */
   measure(rooms: Map<Element, { left: number; right: number }>): Free | null {
     const block = this.parts.block;
-    if (!block.isConnected) return null;
+    if (this.plain || !block.isConnected) return null;
     const at = block.getBoundingClientRect();
     const room = this.room;
     if (!room || block.parentElement !== this.editor) return { left: 0, right: 0, width: at.width };
@@ -456,7 +469,7 @@ export class TablePlace {
   /** The header row is past the top of the pane with rows still in view
    *  (or is not): its copy shows, but for a selection in the row itself. */
   stick(stuck: boolean): void {
-    stuck = stuck && !this.held;
+    stuck = stuck && !this.held && !this.plain;
     if (stuck === this.stuck) return;
     this.stuck = stuck;
     if (stuck && (this.stale || !this.head)) this.copy();

@@ -71,7 +71,7 @@ const LONG_ROWS = 600;
 // Every third row holds a note that takes several lines: a row's height is
 // not known until it is drawn.
 const WORDY = "Waiting on legal for the refund line, and then on the design review that Maya asked for last week before it can ship";
-const LONG = `# Long\n\nBefore the table.\n\n| Row | Name | Note |\n| --- | --- | --- |\n${Array.from({ length: LONG_ROWS }, (_, i) => `| ${i + 1} | Name ${i + 1} | ${i % 3 === 2 ? WORDY : `Note ${i + 1}`} |`).join("\n")}\n\nAfter the table.\n`;
+const LONG = `# Long\n\n## The start\n\nBefore the table, a way [to the end](#the-end).\n\n| Row | Name | Note |\n| --- | --- | --- |\n${Array.from({ length: LONG_ROWS }, (_, i) => `| ${i + 1} | Name ${i + 1} | ${i % 3 === 2 ? WORDY : `Note ${i + 1}`} |`).join("\n")}\n\n## The end\n\nAfter the table.\n\n${filler(30)}\n`;
 
 const PANE = '.editor-pane[data-side="left"] .editor-wrap';
 const openNote = async (note, tables, extra = {}) => {
@@ -357,7 +357,13 @@ step("after a jump the rows in view are the ones kept drawn", drawn.first <= dra
 // From the end, up in steps as a trackpad sends them: rows never drawn are
 // drawn above what is in view, and are not the height they were taken for,
 // yet the row in the middle of the pane moves by the step, every time.
-await scrollPane(await page.evaluate((PANE) => document.querySelector(PANE).scrollHeight, PANE));
+await scrollPane(
+  await page.evaluate((PANE) => {
+    const pane = document.querySelector(PANE);
+    const at = pane.getBoundingClientRect();
+    return Math.round(pane.scrollTop + pane.querySelector(".dk-table table").getBoundingClientRect().bottom - at.top - at.height / 2);
+  }, PANE),
+);
 const slips = await page.evaluate(async (PANE) => {
   const pane = document.querySelector(PANE);
   const at = pane.getBoundingClientRect();
@@ -404,6 +410,141 @@ await page.keyboard.type("?");
 await settle();
 const typed = await page.locator(`${PANE} .dk-table tbody > tr`).nth(target).locator(":scope > :nth-child(2)").textContent();
 step("…and what is typed next goes into that cell", typed.includes("?") && typed.replace("?", "") === `Name ${target}`, typed);
+
+// The place a note is left at is kept by what is at the top of its pane:
+// it comes back to the same rows, though this time the rows above them
+// have never been drawn and are not the height they will be.
+const topRow = () =>
+  page.evaluate((PANE) => {
+    const pane = document.querySelector(PANE);
+    const edge = pane.getBoundingClientRect().top;
+    const rows = [...pane.querySelectorAll(".dk-table tbody > tr")];
+    const row = rows.findIndex((tr) => tr.getBoundingClientRect().bottom > edge);
+    return row < 0 ? null : { row, above: Math.round(edge - rows[row].getBoundingClientRect().top) };
+  }, PANE);
+await scrollPane(await page.evaluate((PANE) => Math.round(document.querySelector(PANE).scrollHeight * 0.7), PANE));
+await settle(400);
+const left = await topRow();
+await page.locator('[data-tree-path="/docs/other.md"]').click();
+await poll(async () => (await page.locator(`${PANE} .milkdown .dk-table`).count()) === 0);
+await settle(300);
+await page.locator('[data-tree-path="/docs/third.md"]').click();
+await poll(async () => (await page.locator(`${PANE} .milkdown .dk-table`).count()) === 1);
+await settle(1200);
+const back = await topRow();
+step("left in the middle of the long table and come back to, the note is at the same rows", !!left && !!back && left.row > 100 && back.row === left.row && near(back.above, left.above), JSON.stringify([left, back]));
+
+// A scroll that travels to something past the long table arrives at it,
+// though the rows it passes are drawn on the way and are not the height
+// they were taken for when it set out (glideTo, src/panePlace.ts). The
+// note was just mounted again: none of the rows on the way was ever drawn.
+const arrived = async () => {
+  let last = -1;
+  await poll(async () => {
+    const top = await page.evaluate((PANE) => document.querySelector(PANE).scrollTop, PANE);
+    const still = top === last;
+    last = top;
+    return still;
+  }, 8000, 350);
+  await settle(300);
+};
+const under = (selector, text) =>
+  page.evaluate(
+    ([PANE, selector, text]) => {
+      const pane = document.querySelector(PANE);
+      const el = [...pane.querySelectorAll(selector)].find((el) => el.textContent === text);
+      const at = pane.getBoundingClientRect();
+      const box = el?.getBoundingClientRect();
+      return box ? { top: Math.round(box.top - at.top), middle: Math.round(box.top + box.height / 2 - at.top - pane.clientHeight / 2), scrolled: Math.round(pane.scrollTop) } : null;
+    },
+    [PANE, selector, text],
+  );
+await scrollPane(0);
+await page.locator(`${PANE} .milkdown a`, { hasText: "to the end" }).click();
+await arrived();
+let landed = await under("h2", "The end");
+step("a link to a heading past the long table lands with the heading at the top of the pane", !!landed && landed.scrolled > 10000 && near(landed.top, 0, 2), JSON.stringify(landed));
+await page.locator(".doc-outline").hover();
+await page.locator(".doc-outline-item", { hasText: "The start" }).click();
+await arrived();
+landed = await under("h2", "The start");
+// (LAND in src/DocOutline.tsx: a heading gone to from the outline lands
+// this far under the pane's top.)
+const LAND = 24;
+step("the outline goes back to the first heading", !!landed && landed.scrolled < 1000 && near(landed.top, LAND, 2), JSON.stringify(landed));
+await page.locator(".doc-outline").hover();
+await page.locator(".doc-outline-item", { hasText: "The end" }).click();
+await arrived();
+landed = await under("h2", "The end");
+step("the outline goes to a heading past the long table, and it lands where the outline puts a heading", !!landed && landed.scrolled > 10000 && near(landed.top, LAND, 2), JSON.stringify(landed));
+await scrollPane(0);
+await page.locator(`${PANE} .milkdown h1`).click();
+await page.keyboard.press(`${MOD}+f`);
+await page.locator(".find-input").waitFor();
+await page.keyboard.type("Name 452");
+await arrived();
+landed = await under(".dk-table td", "Name 452");
+step("a find's match far down the long table is brought to the middle of the pane", !!landed && Math.abs(landed.middle) <= 40, JSON.stringify(landed));
+await page.keyboard.press("Escape");
+await poll(async () => (await page.locator(".find-bar").count()) === 0);
+
+// The long table as a sheet with Wrap on, where its rows are as high as
+// what they hold: the rows near what shows are kept drawn there too, and
+// the place it is left at is kept by the row under its header row.
+const BAR = PANE.replace(" .editor-wrap", "");
+await scrollPane(0);
+await page.locator(`${PANE} .dk-table tbody > tr`).nth(3).locator(":scope > :nth-child(2)").click();
+await page.keyboard.press(`${MOD}+Alt+Enter`);
+await poll(() => page.evaluate((PANE) => !!document.querySelector(`${PANE} .ProseMirror.dk-sheet-on`), PANE));
+await page.locator(`${BAR} .sheet-bar-button`, { hasText: "Wrap" }).click();
+await settle(400);
+const sheetTop = () =>
+  page.evaluate((PANE) => {
+    const pane = document.querySelector(PANE);
+    const all = [...pane.querySelectorAll(".dk-sheet tbody > tr")];
+    const edge = all[0].getBoundingClientRect().bottom;
+    const row = all.findIndex((tr, i) => i > 0 && tr.getBoundingClientRect().bottom > edge);
+    return row < 0 ? null : { row, above: Math.round(edge - all[row].getBoundingClientRect().top) };
+  }, PANE);
+await scrollPane(await page.evaluate((PANE) => Math.round(document.querySelector(PANE).scrollHeight * 0.6), PANE));
+await settle(400);
+const sheetRows = await page.evaluate((PANE) => {
+  const pane = document.querySelector(PANE);
+  const at = pane.getBoundingClientRect();
+  const all = [...pane.querySelectorAll(".dk-sheet tbody > tr")];
+  const kept = (tr) => tr.classList.contains("dk-row-kept");
+  // Under the header row, which is stuck at the top wherever the sheet is.
+  const seen = all.map((tr, i) => [tr.getBoundingClientRect(), i]).filter(([r, i]) => i > 0 && r.bottom > at.top && r.top < at.bottom).map(([, i]) => i);
+  const [first, last] = [seen[0], seen[seen.length - 1]];
+  return { first, last, seen: seen.every((i) => kept(all[i])), before: kept(all[first - 5]), after: kept(all[last + 5]), kept: all.filter(kept).length };
+}, PANE);
+step(
+  "a sheet's rows are kept drawn near what its pane shows: the ones in view and some before and after, not all of them",
+  sheetRows.first > 100 && sheetRows.seen && sheetRows.before && sheetRows.after && sheetRows.kept < LONG_ROWS / 3,
+  JSON.stringify(sheetRows),
+);
+const sheetLeft = await sheetTop();
+await page.locator(".tab .tab-main", { hasText: "other" }).click();
+await poll(async () => (await page.locator(`${PANE} .milkdown .dk-table`).count()) === 0);
+await settle(300);
+await page.locator(".tab.is-sheet .tab-main").click();
+await poll(() => page.evaluate((PANE) => !!document.querySelector(`${PANE} .ProseMirror.dk-sheet-on`), PANE));
+await settle(1200);
+const sheetBack = await sheetTop();
+step(
+  "a sheet with rows that wrap, left in the middle and come back to, is at the same rows",
+  !!sheetLeft && !!sheetBack && sheetLeft.row > 100 && sheetBack.row === sheetLeft.row && near(sheetBack.above, sheetLeft.above),
+  JSON.stringify([sheetLeft, sheetBack]),
+);
+// Back to the note from a cell far down: the cell is in the middle of the
+// pane, though the note's rows above it were never drawn.
+const cellAt = sheetBack ? sheetBack.row + 6 : 6;
+await page.locator(`${PANE} .dk-sheet tbody > tr`).nth(cellAt).locator(":scope > :nth-child(2)").click();
+await page.locator(`${BAR} .sheet-bar-note`).click();
+await poll(() => page.evaluate((PANE) => !document.querySelector(`${PANE} .ProseMirror.dk-sheet-on`), PANE));
+await settle(1200);
+landed = await under(".dk-table td", `Name ${cellAt}`);
+step("back in the note from a cell far down its sheet, that cell is in the middle of the pane", !!landed && Math.abs(landed.middle) <= 20, JSON.stringify([cellAt, landed]));
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

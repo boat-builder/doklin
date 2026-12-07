@@ -170,10 +170,8 @@ const geometry = await page.evaluate((rows) => {
   const all = [...document.querySelectorAll(rows)];
   const heights = new Set(all.slice(0, 30).map((tr) => Math.round(tr.getBoundingClientRect().height)));
   const first = all[1].children[0].getBoundingClientRect();
-  const style = getComputedStyle(all[20]);
   return {
     heights: [...heights],
-    visibility: style.contentVisibility,
     font: getComputedStyle(all[1].children[0]).fontSize,
     gutter: Math.round(first.left - document.querySelector(".editor-wrap").getBoundingClientRect().left),
     numbers: document.querySelectorAll(".sheet-number").length,
@@ -181,7 +179,6 @@ const geometry = await page.evaluate((rows) => {
   };
 }, SHEET);
 same("every row is one line high, in the sheet's own text size", [geometry.heights, geometry.font], [[25], "13px"]);
-same("a row out of view is left to the browser to skip", geometry.visibility, "auto");
 same("the row numbers take the left edge and the strip has a piece a column", [geometry.gutter, geometry.pieces], [40, 12]);
 step("only the rows in view have their numbers made", geometry.numbers > 20 && geometry.numbers < 60, `${geometry.numbers} numbers`);
 
@@ -569,6 +566,18 @@ step("read-only: no bars to add a row or a column", (await page.locator(".table-
 
 await open("rows=1000&cols=12&open=1");
 await sleep(800);
+const near = await page.evaluate((rows) => {
+  const all = [...document.querySelectorAll(rows)];
+  const foot = document.querySelector(".editor-wrap").getBoundingClientRect().bottom;
+  const kept = all.map((tr) => getComputedStyle(tr).contentVisibility === "visible");
+  return { inView: all.findLastIndex((tr) => tr.getBoundingClientRect().top < foot), kept: kept.lastIndexOf(true), far: getComputedStyle(all[600]).contentVisibility };
+}, SHEET);
+step(
+  "12,000 cells: the rows a pane's height past the ones in view are drawn before they come in",
+  near.kept >= near.inView + 10 && near.kept <= near.inView * 2 + 10,
+  JSON.stringify(near),
+);
+same("12,000 cells: a row far from view is left to the browser to skip", near.far, "auto");
 // How long the page is busy after something is done to it: to the second
 // frame after.
 const busy = async (act) => {

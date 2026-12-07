@@ -18,6 +18,7 @@
 // The card is a hover surface, not a layer: nothing to put away, so it has
 // no useDismiss.
 
+import { glideTo } from "./panePlace";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EditorView } from "@milkdown/kit/prose/view";
 
@@ -141,8 +142,7 @@ export default function DocOutline({ getView, tick }: { getView: () => EditorVie
     const wrap = wrapRef.current;
     const el = entriesRef.current[i]?.el;
     if (!wrap || !el) return;
-    const delta = el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - LAND;
-    wrap.scrollTo({ top: wrap.scrollTop + delta, behavior: "smooth" });
+    glideTo(el, "start", LAND);
     setCurrent(i);
   };
 
