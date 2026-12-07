@@ -1,0 +1,25 @@
+// push.doklin.cc, the relay: the one place that holds Doklin's Apple push
+// key. A workspace's own worker hands it sealed notifications and it passes
+// them to Apple (src/index.ts). It has nothing to do with the worker on a
+// workspace's domain, which ships in a release and is updated from the app.
+//
+// Deployed by .github/workflows/relay.yml on a push to main that touches
+// relay/: the live relay is what main has.
+{
+  "name": "doklin-push",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-17",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "push.doklin.cc", "custom_domain": true }
+  ],
+  // The one holder of the token Apple is shown (src/signer.ts).
+  "durable_objects": {
+    "bindings": [{ "name": "SIGNER", "class_name": "Signer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Signer"] }],
+  // How much one device is sent in a minute, whoever asks (src/index.ts).
+  "ratelimits": [
+    { "name": "DEVICE_RATE", "namespace_id": "2001", "simple": { "limit": 30, "period": 60 } }
+  ]
+}

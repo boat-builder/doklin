@@ -17,7 +17,8 @@
 //                                    name}|null, people: [{id, name, person?, gone?}] — the
 //                                    directory a manifest's `by` is read with (`person`: an
 //                                    agent's, whose it is; `gone`: a person who was removed),
-//                                    limits}
+//                                    limits, push: whether this domain tells phones whose app
+//                                    is closed}
 //   POST   /api/workspace            superadmin; bind this domain: body {name, deviceName?} → 201
 //                                    409 {workspace} when it already holds one (never overwrites)
 //   GET    /api/workspace            {id, name, createdAt, createdBy, files, bytes}
@@ -36,6 +37,8 @@
 //                                    the Free limits with no fleetToday), never the etag
 //   PUT    /api/settings/plan        superadmin; {plan: "free" | "paid"} → {limits}: which
 //                                    Cloudflare plan the account is on
+//   PUT    /api/settings/push        superadmin; {on: boolean} → {push}: whether this domain
+//                                    tells phones whose app is closed (push.ts)
 //   GET    /api/manifest[?since=e]   the manifest + x-manifest-etag (304 when unchanged)
 //   PUT    /api/manifest             x-base-etag required; 412 + current etag on a lost race;
 //                                    400 on garbage, 426 on a schema this worker predates,
@@ -146,6 +149,11 @@
 //   POST   /api/notifications/read   mark some read, or all
 //   POST   /api/notifications/mentions   a device saying whom a document it synced newly mentions
 //
+//   Being told while the app is closed (push.ts): a person's device only.
+//
+//   PUT    /api/push                 this device signs up: where Apple reaches it, and its key
+//   DELETE /api/push                 no longer (204)
+//
 //   Every public address (everyPage.ts) — an owner's, whichever section published the page.
 //
 //   GET    /api/pages                {pages: [{slug, kind, title, by, at, shared}], truncated} —
@@ -197,6 +205,7 @@ import {
 } from "./layout";
 import { emptyManifest, validateManifest, type Manifest } from "./manifest";
 import { handleNotifications } from "./notifications";
+import { handlePush, pushAfter, readPush, setPush } from "./push";
 import {
   ENTITY_ID_RE,
   HASH_RE,
@@ -381,12 +390,13 @@ export async function handleApi(
     // `superadmin` is everyone's to know: it is whom the app says to ask for
     // what only they can do — an update of the worker, a person's way back in.
     // `limits` are what an engine paces itself by from its first request on.
-    const [workspace, d1, people, superadmin, limits] = await Promise.all([
+    const [workspace, d1, people, superadmin, limits, push] = await Promise.all([
       readWorkspace(env),
       ensureSchema(env),
       listDirectory(env),
       findSuperadmin(env),
       readLimits(env),
+      readPush(env),
     ]);
     // A browser is handed its cookie again: its lifetime starts over each
     // time the app starts, so one in use never runs out.
@@ -399,6 +409,7 @@ export async function handleApi(
       superadmin,
       people: people ?? [],
       limits,
+      push,
     };
     return json(answer, 200, again ? { "set-cookie": sessionCookie(again) } : {});
   }
@@ -415,6 +426,18 @@ export async function handleApi(
     return limits === null ? noDatabase() : json({ limits });
   }
 
+  // Whether this domain tells phones whose app is closed (push.ts): the
+  // superadmin's to say, as the plan is.
+  if (section === "settings" && parts.length === 3 && parts[2] === "push") {
+    if (method !== "PUT") return methodNotAllowed();
+    if (!can(auth.role, "workspace.manage")) return notAllowed("workspace.manage");
+    const body = await readJsonObject(request);
+    if (!body) return json({ error: "invalid json body" }, 400);
+    if (typeof body.on !== "boolean") return json({ error: "on must be true or false" }, 400);
+    const push = await setPush(env, body.on);
+    return push === null ? noDatabase() : json({ push });
+  }
+
   if (section === "workspace" && parts.length === 2) {
     if (method === "POST") {
       if (!can(auth.role, "workspace.manage")) return notAllowed("workspace.manage");
@@ -429,9 +452,10 @@ export async function handleApi(
   }
 
   // The work itself — the poll, the manifest, the blobs, the version store,
-  // the spaces, which are those three again, and what the caller is told of
-  // it. Both roles hold it today; a role that did not would stop here.
-  const working = ["poll", "manifest", "blobs", "versions", "spaces", "notifications", "web"].includes(section);
+  // the spaces, which are those three again, what the caller is told of it,
+  // and being told while the app is closed. Both roles hold it today; a role
+  // that did not would stop here.
+  const working = ["poll", "manifest", "blobs", "versions", "spaces", "notifications", "push", "web"].includes(section);
   if (working && !can(auth.role, "work")) return notAllowed("work");
 
   if (section === "web") return handleWeb(request, env, url, ctx, parts, auth);
@@ -441,9 +465,11 @@ export async function handleApi(
     return poll(request, env, auth);
   }
 
-  if (section === "spaces") return handleSpaces(request, env, url, parts, auth);
+  if (section === "spaces") return handleSpaces(request, env, url, ctx, parts, auth);
 
-  if (section === "notifications") return handleNotifications(request, env, url, parts, auth);
+  if (section === "notifications") return handleNotifications(request, env, url, ctx, parts, auth);
+
+  if (section === "push" && parts.length === 2) return handlePush(request, env, auth);
 
   const synced = await sync(request, env, url, parts.slice(1));
   if (synced) return synced;
@@ -848,7 +874,14 @@ const NAME_RULE = "a shared folder or document needs a name a file can carry: no
 const NOT_YOURS_TO_PLACE = "This is shared with you: only the people of the folder it sits in can move or delete it. You can leave it instead.";
 const MY_FILES_STAY = "My files is its person's for as long as they are here: it is not renamed, moved, shared or deleted. Share a folder or a document in it instead.";
 
-async function handleSpaces(request: Request, env: Env, url: URL, parts: string[], auth: Auth): Promise<Response> {
+async function handleSpaces(
+  request: Request,
+  env: Env,
+  url: URL,
+  ctx: ExecutionContext | undefined,
+  parts: string[],
+  auth: Auth,
+): Promise<Response> {
   const method = request.method;
 
   if (parts.length === 2) {
@@ -856,7 +889,7 @@ async function handleSpaces(request: Request, env: Env, url: URL, parts: string[
       const spaces = await listSpaces(env, auth);
       return spaces === null ? noDatabase() : json({ spaces });
     }
-    if (method === "POST") return makeSpace(request, env, auth);
+    if (method === "POST") return makeSpace(request, env, ctx, auth);
     return methodNotAllowed();
   }
 
@@ -916,9 +949,12 @@ async function handleSpaces(request: Request, env: Env, url: URL, parts: string[
     if (!MEMBER_ID_RE.test(person)) return json({ error: "invalid member id" }, 400);
     if (space.kind === "private") return json({ error: MY_FILES_STAY }, 409);
     if (method === "PUT") {
-      const now = await addToSpace(env, auth, space, person);
+      const at = Date.now();
+      const now = await addToSpace(env, auth, space, person, at);
       if (now === null) return noDatabase();
-      return now === "missing" ? json({ error: "only people in this workspace can be added" }, 404) : json({ space: now });
+      if (now === "missing") return json({ error: "only people in this workspace can be added" }, 404);
+      await pushAfter({ env, ctx }, { actor: auth.memberId, at, people: [person] });
+      return json({ space: now });
     }
     const out = await removeFromSpace(env, space, person);
     if (out === null) return noDatabase();
@@ -1010,7 +1046,7 @@ async function sharedAlready(
   return "none";
 }
 
-async function makeSpace(request: Request, env: Env, auth: Auth): Promise<Response> {
+async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | undefined, auth: Auth): Promise<Response> {
   const body = await readJsonObject(request);
   if (!body) return json({ error: "invalid json body" }, 400);
   const { id, kind } = body;
@@ -1034,15 +1070,23 @@ async function makeSpace(request: Request, env: Env, auth: Auth): Promise<Respon
   // share: the one already made, with these people as well.
   const twin = await sharedAlready(env, auth, parent, { id, kind, name }, at);
   if (twin === null) return noDatabase();
+  // Whoever is told of it is told in a row that carries this, which is how
+  // their phones are then told (`pushAfter`).
+  const told = Date.now();
   if (twin !== "none") {
     let now: Space = twin;
+    let refused: Response | null = null;
+    const added: string[] = [];
     for (const person of people.filter((p) => p !== auth.memberId && !twin.members.includes(p))) {
-      const added = await addToSpace(env, auth, now, person);
-      if (added === null) return noDatabase();
-      if (added === "missing") return json({ error: "only people in this workspace can be added", unknown: [person] }, 400);
-      now = added;
+      const next = await addToSpace(env, auth, now, person, told);
+      if (next === null) refused = noDatabase();
+      else if (next === "missing") refused = json({ error: "only people in this workspace can be added", unknown: [person] }, 400);
+      if (next === null || next === "missing") break;
+      now = next;
+      added.push(person);
     }
-    return json({ space: now }, 201);
+    await pushAfter({ env, ctx }, { actor: auth.memberId, at: told, people: added });
+    return refused ?? json({ space: now }, 201);
   }
   // Where it sits is in its section's manifest before its rows are there:
   // nobody hears of a share before its place can be read.
@@ -1050,10 +1094,11 @@ async function makeSpace(request: Request, env: Env, auth: Auth): Promise<Respon
     const placed = await setMount(spaceEnv(env, parent), auth.memberId, id, at);
     if (placed instanceof Refusal) throw new Error(placed.error);
   };
-  const made = await createSpace(env, auth, { id, kind, name, parent, people, first });
+  const made = await createSpace(env, auth, { id, kind, name, parent, people, first }, told);
   if (made === null) return noDatabase();
   if (made === "taken") return json({ error: "that id is taken — mint another", code: "id_taken" }, 409);
   if ("unknown" in made) return json({ error: "only people in this workspace can be added", unknown: made.unknown }, 400);
+  await pushAfter({ env, ctx }, { actor: auth.memberId, at: told, people });
   return json({ space: made }, 201);
 }
 

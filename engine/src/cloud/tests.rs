@@ -19,12 +19,13 @@ use super::config::{
 };
 use super::engine::{
     Engine, EngineCmd, EngineConfig, Exit, PublishRequest, ACTIVITY_FRESH, BACKOFF, BACKOFF_JITTER, DIRECTORY_MIN_GAP,
-    POLL_AWAY, POLL_BACKGROUND, POLL_INTERVAL, PRESENCE_BEAT,
+    POLL_AWAY, POLL_BACKGROUND, POLL_INTERVAL, PRESENCE_BEAT, PUSH_RETRY,
 };
 use super::flows::{bind_domain, seed_download, seed_upload, wipe_all, FlowError};
 use super::invite;
 use super::manifest::*;
 use super::pace::{Cause, Limits, Mode, Plan, Usage};
+use super::push::{Push, PushDevice, PushEnv, SharedPush, SignUp};
 use super::remote::*;
 use super::scan::{hash16, now_ms, random_id, scan_local, stat_pair, write_atomic};
 use super::space::{self, Reach, LIBRARY_DIR};
@@ -141,6 +142,14 @@ struct FakeWorker {
     mention_requests: Vec<Vec<Mentioned>>,
     /// This many `mentions` requests are cut short.
     fail_mentions: u32,
+    /// Who signed up to be told while their app is closed: the
+    /// `push_devices` table, a row per sign-in, holding what its device said
+    /// (cloud-worker/src/push.ts).
+    push: BTreeMap<String, SignUp>,
+    /// Every sign-up and sign-off a device sent.
+    push_requests: u64,
+    /// A worker from before any of that: it has no such route.
+    no_push: bool,
     next_id: u64,
 }
 
@@ -874,6 +883,44 @@ impl Remote for FakeRemote {
                     }
                 }
             }
+            Ok(())
+        }
+    }
+
+    /// A row per sign-in, replaced when its device says so again; an address
+    /// is one sign-in's (`handlePush`, cloud-worker/src/push.ts).
+    fn push_sign_up(&self, sign_up: &SignUp) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        let this = self.clone();
+        let sign_up = sign_up.clone();
+        async move {
+            this.ready()?;
+            let mut b = this.be.lock().unwrap();
+            b.push_requests += 1;
+            if b.no_push {
+                return Err(RemoteError::NotFound);
+            }
+            if b.d1_down {
+                return Err(RemoteError::Other("the domain's database isn't answering — try again in a moment".into()));
+            }
+            b.push.retain(|_, held| held.address != sign_up.address);
+            b.push.insert(this.token.clone(), sign_up);
+            Ok(())
+        }
+    }
+
+    fn push_sign_off(&self) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        let this = self.clone();
+        async move {
+            this.ready()?;
+            let mut b = this.be.lock().unwrap();
+            b.push_requests += 1;
+            if b.no_push {
+                return Err(RemoteError::NotFound);
+            }
+            if b.d1_down {
+                return Err(RemoteError::Other("the domain's database isn't answering — try again in a moment".into()));
+            }
+            b.push.remove(&this.token);
             Ok(())
         }
     }
@@ -1734,6 +1781,21 @@ impl Collected {
     }
 }
 
+/// The event and the command each number the list they take, and a list
+/// taken later has a higher number: what lets an app drop an older one that
+/// reaches it after a newer one.
+#[test]
+fn a_status_list_taken_later_has_a_higher_number() {
+    let table: StatusTable = Arc::new(Mutex::new(BTreeMap::new()));
+    let heard = Collected(Mutex::new(Vec::new()));
+    let asked = list_of(&table);
+    emit_statuses(&heard, &table);
+    let said = heard.of(EV_STATUS).pop().unwrap();
+    assert!(asked.seq > 0, "0 is a poisoned table's");
+    assert!(said["seq"].as_u64().unwrap() > asked.seq, "{said}");
+    assert_eq!(said["all"], serde_json::json!([]));
+}
+
 /* ---------- A device ---------- */
 
 struct Device {
@@ -1746,6 +1808,8 @@ struct Device {
     events: Arc<Collected>,
     /// The device shows no banners (`cloud_set_banners`).
     quiet: Arc<AtomicBool>,
+    /// What the app said of being told while it is closed (`cloud_set_push`).
+    push: SharedPush,
 }
 
 fn device(name: &str, be: &SharedWorker) -> Device {
@@ -1794,6 +1858,7 @@ fn device_in(
     let statuses: StatusTable = Arc::new(Mutex::new(BTreeMap::new()));
     let events = Arc::new(Collected::default());
     let quiet = Arc::new(AtomicBool::new(false));
+    let push = SharedPush::default();
     let engine = Engine::new(
         EngineConfig {
             ws_id: "w-test".into(),
@@ -1810,6 +1875,7 @@ fn device_in(
             on_spaces: None,
             sections: Default::default(),
             quiet: quiet.clone(),
+            push: push.clone(),
         },
         Arc::new(FakeRemote {
             usage: Usage::at(state.path()),
@@ -1818,7 +1884,7 @@ fn device_in(
         events.clone(),
         statuses.clone(),
     );
-    Device { engine, root, data, _state: state, statuses, events, quiet }
+    Device { engine, root, data, _state: state, statuses, events, quiet, push }
 }
 
 impl Device {
@@ -8772,6 +8838,218 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     assert_eq!(ada.events.of(EV_NOTIFIED).len(), 1, "and nothing read is ever shown as new");
 }
 
+/* ---------- Being told while the app is closed ---------- */
+
+/// An iPhone as Apple answered it: an address, and a secret of its own.
+fn phone(address: &str, secret: u8) -> Push {
+    use base64::Engine as _;
+    let secret = base64::engine::general_purpose::STANDARD.encode([secret; 32]);
+    Push::On(PushDevice::read(&address.repeat(32), "production", &secret).unwrap())
+}
+
+fn say(d: &Device, said: Push) {
+    *d.push.lock().unwrap() = said;
+}
+
+/// (rows the domain holds, requests about them it was sent).
+fn pushes(be: &SharedWorker) -> (usize, u64) {
+    let b = be.lock().unwrap();
+    (b.push.len(), b.push_requests)
+}
+
+/// A device signs up with each domain once, under a key made for that domain
+/// from its secret, and says so again only when what it would say changed. A
+/// device that is not to be told — the app said so, or it shows no banners —
+/// signs off, once. Until the app has said anything, nothing is asked: a Mac,
+/// and an iPhone before Apple answered.
+#[tokio::test]
+async fn a_device_signs_up_to_be_told_while_closed_and_says_so_again_only_when_that_changed() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.sync().await;
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 0), "nothing said, nothing asked");
+
+    // Apple answered the app, which said so: the next poll signs it up.
+    say(&a, phone("a1", 1));
+    a.engine.poll_for_test().await;
+    assert_eq!(pushes(&be), (1, 1));
+    assert!(a.engine.push_signed_up());
+    let first = be.lock().unwrap().push[OWNER_TOKEN].clone();
+    assert_eq!((first.address.as_str(), first.env), ("a1".repeat(32).as_str(), PushEnv::Production));
+    let Push::On(device) = phone("a1", 1) else { unreachable!() };
+    assert_eq!(first.key, device.key_for(&first.key_id), "the key its secret makes for this domain");
+    let kept = std::fs::read_to_string(a._state.path().join("push.json")).unwrap();
+    assert!(kept.contains(&first.key_id) && !kept.contains(&first.key), "written down: which key, never the key");
+
+    // In step: every poll after it costs what a poll costs.
+    let before = be.lock().unwrap().requests;
+    for _ in 0..3 {
+        a.engine.poll_for_test().await;
+    }
+    assert_eq!((pushes(&be), be.lock().unwrap().requests - before), ((1, 1), 3));
+
+    // The app started again: nothing until it says, and then nothing new to say.
+    let mut a = restart(a, &be);
+    a.sync().await;
+    assert_eq!(pushes(&be), (1, 1));
+    say(&a, phone("a1", 1));
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (1, 1), "what the domain holds is what it would say");
+
+    // Apple gave it another address: said again, under the key it has.
+    say(&a, phone("a2", 1));
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (1, 2));
+    let second = be.lock().unwrap().push[OWNER_TOKEN].clone();
+    assert_eq!((second.address.as_str(), &second.key_id, &second.key), ("a2".repeat(32).as_str(), &first.key_id, &first.key));
+
+    // A secret of another making — the app deleted and put back: another key, under the same id.
+    say(&a, phone("a2", 2));
+    a.engine.keep_push().await;
+    let third = be.lock().unwrap().push[OWNER_TOKEN].clone();
+    assert_eq!(pushes(&be), (1, 3));
+    assert!(third.key_id == first.key_id && third.key != first.key);
+
+    // No banners on this device: it is not told while closed either.
+    a.quiet.store(true, Ordering::Relaxed);
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 4));
+    assert!(!a.engine.push_signed_up() && !a._state.path().join("push.json").exists());
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 4), "signed off once");
+
+    // Banners again: a new sign-up, with a key of its own.
+    a.quiet.store(false, Ordering::Relaxed);
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (1, 5));
+    assert_ne!(be.lock().unwrap().push[OWNER_TOKEN].key_id, first.key_id);
+
+    // Its person said no to notifications.
+    say(&a, Push::Off);
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 6));
+    a.engine.poll_for_test().await;
+    assert_eq!(pushes(&be), (0, 6));
+}
+
+/// A worker from before any of this has no route to sign up at: it is asked
+/// once, the workspace's status says nothing of it, and it is asked again
+/// when it says it is another version. A domain that could not be reached is
+/// asked by the next poll, one that refused after a while, and what a domain
+/// says of the device is the status, as on any request.
+#[tokio::test(start_paused = true)]
+async fn a_sign_up_the_domain_cannot_take_waits_for_what_would_change_that() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.sync().await;
+    say(&a, phone("a1", 1));
+
+    be.lock().unwrap().no_push = true;
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 1));
+    assert_eq!((a.phase(), a.status().error), (Phase::Idle, None), "an older worker is no fault of the workspace's");
+    for _ in 0..3 {
+        a.engine.poll_for_test().await;
+    }
+    tokio::time::sleep(PUSH_RETRY * 2).await;
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 1), "not asked again while it is the worker it was");
+    {
+        let mut b = be.lock().unwrap();
+        b.no_push = false;
+        b.worker_version += 1;
+    }
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (0, 1), "nor until it has said so");
+    a.engine.probe_worker().await;
+    a.engine.keep_push().await;
+    assert_eq!(pushes(&be), (1, 2), "updated: signed up");
+
+    // Unreachable: nothing changes, and the next poll that gets through says it.
+    say(&a, phone("a2", 1));
+    be.lock().unwrap().offline = true;
+    a.engine.poll_for_test().await;
+    a.engine.keep_push().await;
+    assert_eq!(be.lock().unwrap().push[OWNER_TOKEN].address, "a1".repeat(32));
+    be.lock().unwrap().offline = false;
+    a.engine.poll_for_test().await;
+    assert_eq!(be.lock().unwrap().push[OWNER_TOKEN].address, "a2".repeat(32));
+
+    // Refused — the database is down: asked again after a while, not every poll.
+    say(&a, phone("a3", 1));
+    be.lock().unwrap().d1_down = true;
+    let before = pushes(&be).1;
+    for _ in 0..3 {
+        a.engine.poll_for_test().await;
+    }
+    assert_eq!(pushes(&be).1, before + 1);
+    be.lock().unwrap().d1_down = false;
+    a.engine.poll_for_test().await;
+    assert_eq!(pushes(&be).1, before + 1, "inside the wait");
+    tokio::time::sleep(PUSH_RETRY).await;
+    a.engine.poll_for_test().await;
+    assert_eq!(pushes(&be).1, before + 2);
+    assert_eq!(be.lock().unwrap().push[OWNER_TOKEN].address, "a3".repeat(32));
+
+    // Signing off from a worker that has no such route: there is nothing there to sign off from.
+    be.lock().unwrap().no_push = true;
+    be.lock().unwrap().worker_version += 1;
+    a.engine.probe_worker().await;
+    say(&a, Push::Off);
+    a.engine.keep_push().await;
+    assert!(!a.engine.push_signed_up());
+
+    // Asked to slow down: not said again until the wait is over.
+    be.lock().unwrap().no_push = false;
+    be.lock().unwrap().worker_version += 1;
+    a.engine.probe_worker().await;
+    say(&a, phone("a4", 1));
+    be.lock().unwrap().slowed = 1;
+    let before = be.lock().unwrap().requests;
+    a.engine.keep_push().await;
+    a.engine.keep_push().await;
+    assert_eq!(be.lock().unwrap().requests - before, 1);
+    assert!(a.status().error.is_some_and(|said| said.contains("slow down")), "and the status says what the domain said");
+    tokio::time::sleep(PUSH_RETRY).await;
+    a.engine.keep_push().await;
+    assert_eq!(be.lock().unwrap().push[OWNER_TOKEN].address, "a4".repeat(32));
+
+    // What the domain says of this device is the status, whichever request hears it.
+    say(&a, phone("a5", 1));
+    be.lock().unwrap().too_old = Some("Update Doklin to keep syncing with notes.example.com.".into());
+    a.engine.keep_push().await;
+    assert_eq!(a.phase(), Phase::AppOutdated);
+}
+
+/// The engine's own task signs up on first contact when the app has already
+/// said, and at once when the app says something new.
+#[tokio::test(start_paused = true)]
+async fn the_engine_task_signs_up_on_first_contact_and_when_the_app_says() {
+    let be = fake_worker();
+    let a = device("Alice", &be);
+    say(&a, phone("a1", 1));
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<EngineCmd>();
+    let (_fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
+    let Device { engine, root, _state, push, .. } = a;
+    let task = tokio::spawn(engine.run(cmd_rx, fs_rx));
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(pushes(&be), (1, 1), "said before the engine started: signed up as soon as the domain answered");
+
+    *push.lock().unwrap() = phone("a2", 1);
+    cmd_tx.send(EngineCmd::Push).unwrap();
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(be.lock().unwrap().push[OWNER_TOKEN].address, "a2".repeat(32), "without waiting for a poll");
+
+    cmd_tx.send(EngineCmd::Shutdown).unwrap();
+    assert_eq!(task.await.unwrap(), Exit::Shutdown);
+    drop((root, _state));
+}
+
 /// A device that shows no banners says nothing of what is new and reads no
 /// page for it; the count still moves. Nothing is kept for when banners are
 /// back: what came meanwhile is the list's. And what is announced says
@@ -9629,6 +9907,49 @@ async fn the_documents_a_link_can_lead_to_are_every_sections_with_their_ids() {
     assert_eq!(alice.engine.follow(None, &launch).as_deref(), Some("Library/GTM/launch-plan.md"), "the id the engine follows");
 }
 
+/// `cloud_linkers`: the notes on this device that link to a document, from
+/// every section — by the record a note's sidecar files, and with none by
+/// the path, within a section or into Library — whether or not they have
+/// synced yet.
+#[tokio::test]
+async fn the_notes_that_link_to_a_document_are_read_off_every_section() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    alice.sync().await;
+    shared_folder(&mut alice, "Finance").await;
+    alice.write("GTM/launch-plan.md", "# Launch\n");
+    alice.write("GTM/launch-plan.html", "<h1>Launch</h1>");
+    alice.write("My files/mine.md", "mine\n");
+    alice.sync().await;
+    let docs = alice.engine.documents();
+    let launch = docs.iter().find(|d| d.path == "Library/GTM/launch-plan.md").and_then(|d| d.file_id.clone()).unwrap();
+
+    // By its path, beside it in Library; by its record, under a path it no
+    // longer has; and from something shared, by the path of its html.
+    alice.write("Roadmap/q1.md", "See [the plan](../GTM/launch-plan.md#friday).\n");
+    alice.write("My files/old.md", "[launch](../Library/Old/launch.md)\n");
+    alice.write(
+        "My files/old.meta.jsonl",
+        &format!("{{\"doklin\":\"meta\",\"v\":1}}\n{{\"t\":\"link\",\"id\":\"../Library/Old/launch.md\",\"file\":\"{launch}\"}}\n"),
+    );
+    alice.write("My files/Finance/budget.md", "[the page](../../Library/GTM/launch-plan.html) and [mine](../mine.md)\n");
+
+    let cache = crate::links::Cache::default();
+    let root = alice.root.path().to_string_lossy().to_string();
+    let asked = alice.engine.linkers_ask("Library/GTM/launch-plan.md").expect("a document of Library");
+    assert!(asked.files.len() == 2 && asked.files.contains(&launch), "its markdown's id and its html's: {:?}", asked.files);
+    assert_eq!(
+        crate::links::linkers(&cache, &root, &asked),
+        ["Library/Roadmap/q1.md", "My files/Finance/budget.md", "My files/old.md"]
+    );
+
+    // A path out of something shared into a My files is not followed: whose
+    // My files that is depends on who reads the note.
+    let mine = alice.engine.linkers_ask("My files/mine.md").expect("a document of My files");
+    assert_eq!(crate::links::linkers(&cache, &root, &mine), Vec::<String>::new());
+    assert!(alice.engine.linkers_ask("stray.md").is_none(), "the workspace's top is in no section");
+}
+
 /* ---------- One copy of a workspace a device ---------- */
 
 /// The app, as far as a command run on a whole `Core` needs one: nothing is
@@ -9718,7 +10039,7 @@ async fn a_held_workspace_is_listed_before_its_domain_answers() {
     let root = tempfile::tempdir().unwrap();
     let root_str = root.path().to_string_lossy().to_string();
     let core = mac_holding(data.path(), &root_str, &format!("http://{}", quiet.local_addr().unwrap()));
-    let listed = super::cloud_status(&core).unwrap();
+    let listed = super::cloud_status(&core).unwrap().all;
     assert_eq!(listed.len(), 1);
     assert_eq!(
         (listed[0].root.as_str(), listed[0].name.as_str(), listed[0].phase),
@@ -9731,7 +10052,7 @@ async fn a_held_workspace_is_listed_before_its_domain_answers() {
     let root = tempfile::tempdir().unwrap();
     let root_str = root.path().to_string_lossy().to_string();
     let core = mac_holding(data.path(), &root_str, &silent_endpoint());
-    let phase = || super::cloud_status(&core).unwrap().into_iter().find(|s| s.root == root_str).map(|s| s.phase);
+    let phase = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.phase);
     for _ in 0..200 {
         if phase() == Some(Phase::Offline) {
             break;
@@ -9750,7 +10071,7 @@ async fn a_device_never_trades_a_code_or_a_key_for_a_domain_it_already_holds() {
     let core = mac_holding(data.path(), &root_str, &endpoint);
 
     // The old copy's engine asks the domain, and hears its sign-in refused.
-    let phase = || super::cloud_status(&core).unwrap().into_iter().find(|s| s.root == root_str).map(|s| s.phase);
+    let phase = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.phase);
     for _ in 0..200 {
         if phase() == Some(Phase::Revoked) {
             break;
@@ -9782,6 +10103,39 @@ async fn a_device_never_trades_a_code_or_a_key_for_a_domain_it_already_holds() {
     assert!(super::cloud_held(&core, endpoint.clone()).unwrap().is_none());
     let traded = super::cloud_redeem(&core, endpoint, "dkln-K7QM2-9XVR4-8TBHN-3WGYD".into()).await.unwrap_err();
     assert!(traded.starts_with("that code doesn't work"), "{}", traded);
+}
+
+/// `cloud_linkers` asks the domain nothing, and answers for a folder that
+/// doesn't sync too: there every link goes by its path.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_links_to_a_document_is_answered_offline_and_in_a_folder_that_doesnt_sync() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    let core = mac_holding(data.path(), &root_str, &silent_endpoint());
+    let put = |dir: &Path, rel: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(rel), text).unwrap();
+    };
+    let at = |dir: &Path, rel: &str| dir.join(rel).to_string_lossy().to_string();
+
+    put(root.path(), "Library/plan.md", "# Plan\n");
+    put(root.path(), "Library/notes/a.md", "[plan](../plan.md)\n");
+    put(root.path(), "stray.md", "in no section\n");
+    put(root.path(), "Library/b.md", "[stray](../stray.md)\n");
+    let found = super::cloud_linkers(&core, root_str.clone(), at(root.path(), "Library/plan.md")).await.unwrap();
+    assert_eq!(found, ["Library/notes/a.md"]);
+    let stray = super::cloud_linkers(&core, root_str.clone(), at(root.path(), "stray.md")).await.unwrap();
+    assert_eq!(stray, Vec::<String>::new(), "a document in no section");
+
+    let plain = tempfile::tempdir().unwrap();
+    let plain_str = plain.path().to_string_lossy().to_string();
+    put(plain.path(), "plan.md", "# Plan\n");
+    put(plain.path(), "notes/a.md", "[plan](../plan.md)\n");
+    put(plain.path(), "notes/b.md", "[plan](plan.md)\n");
+    let found = super::cloud_linkers(&core, plain_str.clone(), at(plain.path(), "plan.md")).await.unwrap();
+    assert_eq!(found, ["notes/a.md"]);
+    assert!(super::cloud_linkers(&core, plain_str, at(root.path(), "stray.md")).await.is_err(), "not in that folder");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -31,11 +31,18 @@ rustls-platform-verifier = "0.7"
 sha2 = "0.10"
 diffy = "0.4"
 getrandom = "0.2"
+# The key a phone's notifications are sealed with, made from the device's
+# secret (src/cloud/push.rs): HKDF from the crypto rustls already brings.
+ring = "0.17"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The version store gzips its blobs and its snapshot files; the export writes
 # one tar.gz of the workspace and its store. Both are pure Rust.
 flate2 = "1"
 tar = "0.4"
+# Which notes link to a document: a note's links are found by a CommonMark
+# parser, as the worker finds them with its own (src/links.rs).
+pulldown-cmark = { version = "0.13", default-features = false }
 # The tag list's names are letters and digits as JavaScript's \p{L} and \p{N}
 # say (src/tags.ts), which `char::is_alphanumeric` is not quite.
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }

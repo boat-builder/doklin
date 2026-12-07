@@ -9,6 +9,7 @@ name: ci
 #     types, no DOM), its tests against an in-memory R2 — once compiled from
 #     source, once against the bundle — and the bundle itself, which prints
 #     the size and fails past Cloudflare's 3 MB free-plan ceiling
+#   - the push relay (relay/): its typecheck and its tests
 #   - the `doklin` command (cli/), built, its own tests run (the request
 #     path's allowance and retries against a loopback worker), then driven
 #     against the worker this branch carries (verify-harness/drive-cli.mjs):
@@ -64,10 +65,23 @@ jobs:
       - name: Cloud worker tests
         run: node cloud-worker/test/run.mjs
 
+      # The push relay (relay/): its own typecheck and its tests, with Apple
+      # stood in for. relay.yml runs them again before it deploys.
+      - name: Typecheck the push relay
+        run: pnpm typecheck:relay
+
+      - name: Push relay tests
+        run: pnpm test:relay
+
       # The widths a flowchart's words are measured with are read from the
       # bundled fonts, never retyped.
       - name: Inter's widths are what the fonts say
         run: node scripts/inter-widths.mjs --check
+
+      # The editor's stylesheet is taken from its packages part by part,
+      # never retyped: an update to them has to be run through the script.
+      - name: The editor's stylesheets are what its packages say
+        run: node scripts/editor-styles.mjs --check
 
       # Every scene the flowchart renderer draws, against the shared cases.
       - name: Flowcharts against the shared cases
@@ -87,6 +101,12 @@ jobs:
       # engine's merge read too.
       - name: Board rules against the shared cases
         run: node verify-harness/boards.test.mjs
+
+      # A link's rules (its key, where it leads, what a save writes, which of
+      # a note's text is a link), against the cases the iPhone's port and the
+      # engine read too.
+      - name: Link rules against the shared cases
+        run: node verify-harness/doclinks.test.mjs
 
       # A mention's rules (the folded name, finding one in text, what a save
       # and the sidecar hold), against the cases the iPhone's port and the

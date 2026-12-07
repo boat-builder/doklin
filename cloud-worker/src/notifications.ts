@@ -13,9 +13,12 @@
 //
 // Read is the person's, not the device's: `read_at` is on the row.
 //
-// The poll carries the count (`unreadStatement`, presence.ts): one more read
+// The poll carries the count (`unreadStatement`, unread.ts): one more read
 // in the batch it already sends, so the list costs no request until
 // something is new.
+//
+// A phone whose app is closed is told as the row is written (push.ts):
+// whoever writes rows says which, and `pushAfter` sends them on.
 //
 // A person's only. An agent's token is answered none of these, and neither
 // is a browser's `mentions`: its save says whom it mentions.
@@ -37,44 +40,20 @@ import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
+import { pushAfter, pushTold, type Told } from "./push";
 import { withDb } from "./schema";
-import { OPEN_CTE, listOpenSpaces } from "./spaces";
-import type { Notification, NotificationsAnswer, Unread } from "./wire";
+import { listOpenSpaces } from "./spaces";
+import { OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
+import type { Notification, NotificationsAnswer } from "./wire";
 import { MENTION_DOCS } from "../../src/docPeople";
 
 /** How many one page lists. */
 const PAGE = 50;
-/** The most the unread count says: the poll asks it every few seconds, so
- *  it reads no more rows than this, however many somebody has left unread. */
-const UNREAD_MOST = 100;
 /** How many people one document of a `mentions` request tells: the first
  *  of them. How many documents one request names is `MENTION_DOCS`. */
 const MAX_MENTIONED = 50;
 /** How many ids one `read` request names. */
 const MAX_READ_IDS = 100;
-
-/** The rule, for a statement that begins with `OPEN` and binds the reader's
- *  member id as ?1. */
-const OPEN = `WITH RECURSIVE ${OPEN_CTE}`;
-const SHOWN = "(space_id = '' OR space_id IN (SELECT id FROM open))";
-
-const UNREAD_SQL = `${OPEN}
-SELECT COUNT(*) AS unread, COALESCE(MAX(at), 0) AS latest FROM (
-  SELECT at FROM notifications
-   WHERE member_id = ?1 AND read_at IS NULL AND ${SHOWN}
-   ORDER BY at DESC LIMIT ${UNREAD_MOST})`;
-
-/** How many of the caller's are unread (`UNREAD_MOST` at most) and when the
- *  newest of those was written, as one read for a batch of the caller's own
- *  (the poll's). */
-export const unreadStatement = (db: D1Database, auth: Auth): D1PreparedStatement =>
-  db.prepare(UNREAD_SQL).bind(auth.memberId);
-
-/** What `unreadStatement` answered. */
-export function unreadFrom(result: D1Result | undefined): Unread {
-  const row = result?.results?.[0] as { unread?: unknown; latest?: unknown } | undefined;
-  return { unread: Number(row?.unread ?? 0), latest: Number(row?.latest ?? 0) };
-}
 
 /* ---------- Reading ---------- */
 
@@ -119,7 +98,7 @@ async function listNotifications(
             ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}`,
         )
         .bind(auth.memberId, ...(before ? [before.at, before.id] : [])),
-      unreadStatement(db, auth),
+      unreadStatement(db, auth.memberId),
     ]);
     const rows = (page?.results ?? []) as Row[];
     const shown = rows.slice(0, PAGE);
@@ -147,7 +126,7 @@ async function markRead(env: Env, auth: Auth, ids: readonly string[] | "all", no
                 WHERE member_id = ?1 AND read_at IS NULL AND id IN (SELECT value FROM json_each(?3))`,
             )
             .bind(auth.memberId, now, JSON.stringify(ids));
-    const results = await db.batch([mark, unreadStatement(db, auth)]);
+    const results = await db.batch([mark, unreadStatement(db, auth.memberId)]);
     return unreadFrom(results[1]).unread;
   });
 }
@@ -168,11 +147,14 @@ export type Mentioned = { space: string; file: string; people: readonly string[]
  * One person mentioned by one writer in one document, again, while the row
  * that said so is unread: that row's `at` moves, and no second one is made.
  *
- * False when the database could not take it.
+ * Answers which rows that left written — whose, by whom and when — for
+ * whoever sends them on to a phone (`pushAfter`). Null when the database
+ * could not take it.
  */
-export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentioned[], now = Date.now()): Promise<boolean> {
+export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentioned[], now = Date.now()): Promise<Told | null> {
+  const actor = auth.agent?.id ?? auth.memberId;
   const spaces = await listOpenSpaces(env, auth);
-  if (spaces === null) return false;
+  if (spaces === null) return null;
   const opens = new Map(spaces.map((s) => [s.id, new Set([...s.members, ...s.above])]));
   const writer = auth.agent ? null : auth.memberId;
   const told = new Map<string, { p: string; s: string; f: string }>();
@@ -185,8 +167,7 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
       told.set(`${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file });
     }
   }
-  if (told.size === 0) return true;
-  const actor = auth.agent?.id ?? auth.memberId;
+  if (told.size === 0) return { actor, at: now, people: [] };
   const list = JSON.stringify([...told.values()]);
   // Both bind the list as ?1, the writer as ?2 and the clock as ?3.
   const SAME = `n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?2 AND n.member_id = json_extract(j.value, '$.p')
@@ -211,7 +192,7 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
         .bind(list, actor, now),
     ]),
   );
-  return done !== null;
+  return done === null ? null : { actor, at: now, people: [...new Set([...told.values()].map((t) => t.p))] };
 }
 
 /**
@@ -222,10 +203,9 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
 export async function tellAfter(c: { env: Env; ctx: ExecutionContext | undefined }, auth: Auth, items: readonly Mentioned[]): Promise<void> {
   const some = items.filter((item) => item.people.length > 0);
   if (some.length === 0) return;
-  const work = tellMentioned(c.env, auth, some).then(
-    () => undefined,
-    () => undefined,
-  );
+  const work = tellMentioned(c.env, auth, some)
+    .then((told) => (told ? pushTold(c.env, told) : undefined))
+    .catch(() => undefined);
   if (c.ctx) c.ctx.waitUntil(work);
   else await work;
 }
@@ -255,6 +235,7 @@ export async function handleNotifications(
   request: Request,
   env: Env,
   url: URL,
+  ctx: ExecutionContext | undefined,
   parts: readonly string[],
   auth: Auth,
 ): Promise<Response> {
@@ -299,7 +280,10 @@ export async function handleNotifications(
         400,
       );
     }
-    return (await tellMentioned(env, auth, items)) ? json({}, 202) : noDatabase();
+    const told = await tellMentioned(env, auth, items);
+    if (told === null) return noDatabase();
+    await pushAfter({ env, ctx }, told);
+    return json({}, 202);
   }
 
   return json({ error: "not found" }, 404);

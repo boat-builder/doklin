@@ -140,6 +140,9 @@ const documents: Documents = {
       .filter((p) => p.startsWith(`${root}/`))
       .sort()
       .map((p) => ({ path: p.slice(root.length + 1), fileId: null, section: null })),
+  // Nothing here reads who links to a document.
+  linkers: async () => [],
+  onLinksSaved: () => () => {},
   tree: async (root) => treeOf(root),
   async create(path, kind) {
     if (taken(path)) throw `A file or folder named "${baseName(path)}" already exists`;

@@ -1,7 +1,7 @@
 {
   "name": "doklin",
   "private": true,
-  "version": "0.1.171",
+  "version": "0.1.176",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,8 @@
     "typecheck:worker": "tsc -p cloud-worker/tsconfig.json --noEmit",
     "test:worker": "node cloud-worker/test/run.mjs",
     "bundle:worker": "node scripts/bundle-worker.mjs",
+    "typecheck:relay": "tsc -p relay/tsconfig.json --noEmit",
+    "test:relay": "node relay/test/run.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

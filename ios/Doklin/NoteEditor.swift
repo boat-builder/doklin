@@ -36,6 +36,9 @@ final class EditorPage: NSObject {
     private(set) var marks: Set<String> = []
     /// The kind of block the caret is in: `text`, `heading2`, `todo`, …
     private(set) var block = "text"
+    /// Words of the note are selected: what the selection menu's *Copy as
+    /// Markdown* is offered for.
+    @ObservationIgnored fileprivate var selected = false
 
     /// What the page says, to the editing that has it now.
     @ObservationIgnored var heard: ((Said) -> Void)?
@@ -71,7 +74,7 @@ final class EditorPage: NSObject {
         configuration.setURLSchemeHandler(server, forURLScheme: Self.scheme)
         relay.page = self
         configuration.userContentController.add(relay, name: "doklin")
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = EditorWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
@@ -118,6 +121,7 @@ final class EditorPage: NSObject {
         case "selection":
             marks = Set(message["marks"] as? [String] ?? [])
             block = message["block"] as? String ?? "text"
+            selected = message["selected"] as? Bool ?? false
         default:
             break
         }
@@ -220,6 +224,12 @@ final class EditorPage: NSObject {
 
     func editable(_ on: Bool) {
         Task { _ = await run("window.doklin.editable(on)", ["on": on]) }
+    }
+
+    /// The selection menu's *Copy as Markdown*: the page puts the selected
+    /// words on the clipboard as their source, and says so if it could not.
+    func copyAsMarkdown() {
+        Task { _ = await run("await window.doklin.copyAsMarkdown()") }
     }
 
     /// What the note would hold if it were written now.
@@ -335,6 +345,18 @@ private final class EditorFiles: NSObject, WKURLSchemeHandler {
         case "wasm": return "application/wasm"
         default: return "application/octet-stream"
         }
+    }
+}
+
+/// The editor's web view: WebKit's, with *Copy as Markdown* after Cut, Copy
+/// and Paste in the menu over selected words. The page does the copying
+/// (src/clipboard.ts), so the Mac's rule is the iPhone's.
+private final class EditorWebView: WKWebView {
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .context, EditorPage.shared.selected else { return }
+        let copy = UIAction(title: "Copy as Markdown") { _ in EditorPage.shared.copyAsMarkdown() }
+        builder.insertSibling(UIMenu(title: "", options: .displayInline, children: [copy]), afterMenu: .standardEdit)
     }
 }
 

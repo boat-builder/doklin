@@ -283,6 +283,14 @@ fn parse(raw: &str) -> Meta {
     meta
 }
 
+/// What a sidecar holds of its document's links to other documents: the
+/// link records, as (the destination they are filed under, the file it
+/// means). What says which notes link to a document reads them beside each
+/// note's markdown (links.rs).
+pub(crate) fn links_of(raw: &str) -> Vec<(String, String)> {
+    parse(raw).links.into_iter().map(|l| (l.id, l.file)).collect()
+}
+
 /// What a sidecar holds of its document's mentions: the person records, as
 /// (the name folded, the member), and every comment's body. What the count
 /// of a document's mentions reads beside its markdown (cloud/mentions.rs).

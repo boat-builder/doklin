@@ -124,6 +124,7 @@ final class EngineLiveTests: XCTestCase {
         let root = try await device.join(pasted: "Here you go:\n\(line)\n")
         XCTAssertTrue(root.hasPrefix(container.appendingPathComponent("Documents").path), root)
         XCTAssertEqual(device.selected, root)
+        XCTAssertNotNil(device.status(root), "listed by the time the join answers")
         let workspace = device.workspace(root)
 
         // What everyone has is in Library; nothing shared is at the top.
@@ -166,6 +167,14 @@ final class EngineLiveTests: XCTestCase {
         } else {
             XCTFail("Home has no id: \(listed)")
         }
+
+        // *Linked from*: the notes that link to a document, read off this
+        // copy of the workspace (`cloud_linkers`). The seed's Home and its
+        // status link to the plan; the plan's own page beside it is the plan.
+        let linkedTo = DocumentModel(workspace: workspace, path: "Library/Projects/plan.md")
+        await linkedTo.loadLinkedFrom()
+        XCTAssertEqual(linkedTo.linkedFrom.map(\.path), ["Library/Home.md", "Library/Projects/status.md"])
+        XCTAssertEqual(linkedTo.linkedFrom.map(\.place), ["Library", "Library › Projects"])
 
         // A note made here reaches the domain: write it, say so, sync. New
         // things land in Library, where everyone sees them.

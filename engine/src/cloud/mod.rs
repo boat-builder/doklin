@@ -23,6 +23,7 @@
 //! merge.rs      the three-way merge and conflict copies
 //! mentions.rs   whom a change newly mentions: the count of a document's mentions
 //! pace.rs       the request counter, the daily allowances, the bulk lane
+//! push.rs       being told while the app is closed: the device's sign-up
 //! scan.rs       the local walk, hashing, atomic writes
 //! bus.rs        the edit bus (every write command → the engine)
 //! config.rs     cloud.json, the marker, endpoints and names
@@ -43,6 +44,7 @@ pub mod manifest;
 mod mentions;
 mod merge;
 pub mod pace;
+pub mod push;
 pub mod remote;
 // The versioner reuses the local walk, the hashing and the atomic write
 // (scan) and the event sink (status) — see ../versions/.
@@ -79,13 +81,14 @@ use config::{
 };
 use engine::{Engine, EngineCmd, EngineConfig, Exit, PublishRequest, SpacesChanged, Trash};
 use manifest::{clean_name, PublicKind};
+use push::{Push, PushDevice, SharedPush};
 use remote::{HttpRemote, Remote as _};
 use scan::{rel_path, write_json};
 use tags::{TagDef, TagOp};
 use status::{
-    emit_statuses, snapshot, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
+    emit_statuses, list_of, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
     LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
-    StatusTable, WorkspaceDocument, EV_REMOVED,
+    StatusList, StatusTable, WorkspaceDocument, EV_REMOVED,
 };
 
 /// The worker version this app was built against, parsed out of
@@ -172,6 +175,9 @@ pub(crate) struct ManagerInner {
     /// This device shows no banners (cloud.json's `quiet`), as every engine
     /// reads it.
     quiet: Arc<AtomicBool>,
+    /// What the app last said of this device being told while it is closed
+    /// (`cloud_set_push`), as every engine reads it.
+    push: SharedPush,
     /// Every workspace taken off this Mac since the app started
     /// (`access_removed`). An event says so as it happens, but an engine can
     /// hear it on first contact — before any window is listening — so a
@@ -210,6 +216,7 @@ pub fn init(core: &Arc<Core>) {
         activity_seq: 0,
         focus: HashMap::new(),
         quiet: Arc::new(AtomicBool::new(file.quiet)),
+        push: SharedPush::default(),
         removed: Vec::new(),
         layout_moved: Vec::new(),
     };
@@ -309,6 +316,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
             }),
             sections: core.sections.clone(),
             quiet: inner.quiet.clone(),
+            push: inner.push.clone(),
         },
         Arc::new(
             HttpRemote::new(&ws.endpoint, &ws.token, &inner.device.id, &core.client)
@@ -618,8 +626,8 @@ fn workspace_call(core: &Core, root: &str) -> Result<WorkspaceCall, String> {
 /* ---------- The commands ---------- */
 
 /// Every connected workspace's status — the frontend's whole model.
-pub fn cloud_status(core: &Arc<Core>) -> Result<Vec<CloudStatus>, String> {
-    with_inner(core, |inner| Ok(snapshot(&inner.statuses)))
+pub fn cloud_status(core: &Arc<Core>) -> Result<StatusList<CloudStatus>, String> {
+    with_inner(core, |inner| Ok(list_of(&inner.statuses)))
 }
 
 /// 32 random bytes, hex: a fresh key for the domain, which the setup and
@@ -1597,6 +1605,30 @@ pub async fn cloud_documents(core: &Arc<Core>, root: String) -> Result<Option<Ve
     ask(tx, |reply| EngineCmd::Documents { reply }).await.map(Some)
 }
 
+/// The documents that link to the one at `path` (absolute) in the folder
+/// open at `root`, by their paths in it, in order: what a note's *Linked
+/// from* lists. Read off the notes and sidecars on this device, in every
+/// section, so it works offline and asks the domain nothing; what counts as
+/// linking is `links.rs`'s. In a folder that doesn't sync every link goes
+/// by its path. None links to a document in no section.
+pub async fn cloud_linkers(core: &Arc<Core>, root: String, path: String) -> Result<Vec<String>, String> {
+    let rel = rel_path(Path::new(&root), Path::new(&path))
+        .filter(|rel| !rel.is_empty())
+        .ok_or_else(|| "that document isn't in this folder".to_string())?;
+    let engine = with_inner(core, |inner| Ok(inner.engines.get(&root).map(|h| h.tx.clone())))?;
+    let asked = match engine {
+        Some(tx) => match ask(tx, |reply| EngineCmd::Linkers { rel, reply }).await? {
+            Some(asked) => asked,
+            None => return Ok(Vec::new()),
+        },
+        None => crate::links::Ask::folder(Path::new(&root), rel),
+    };
+    let core = core.clone();
+    tokio::task::spawn_blocking(move || crate::links::linkers(&core.links, &root, &asked))
+        .await
+        .map_err(|_| "reading the links of this folder's notes was stopped".to_string())
+}
+
 /// The people and agents of the workspace at `root`, as its engine holds
 /// them: whom a mention can mean. `fresh`: ask the domain again first when
 /// that is old (`Engine::directory`).
@@ -1640,8 +1672,51 @@ pub fn cloud_set_banners(core: &Arc<Core>, on: bool) -> Result<(), String> {
         file.quiet = !on;
         write_cloud_file(&inner.data_dir, &file, core.secrets())?;
         inner.quiet.store(!on, Ordering::Relaxed);
+        // A device that shows no banners is not told while it is closed
+        // either: each domain hears so now.
+        tell_engines(inner, || EngineCmd::Push);
         Ok(())
     })
+}
+
+/// Where Apple reaches this device while its app is closed — the `address`
+/// Apple gave the app, which of Apple's two services gave it (`env`:
+/// `production` or `sandbox`) and the device's `secret`, 32 bytes in base64 —
+/// or, with no address, that it is not to be told: its person said no to
+/// notifications. Every workspace's domain is then kept in step
+/// (`Engine::keep_push`): signed up with, under a key made from the secret
+/// for that domain alone, or signed off from.
+///
+/// The app says this each time it starts, once Apple has answered it; until
+/// it has, nothing is asked of any domain. Only an iPhone or an iPad says it:
+/// the one command with no Tauri wrapper. Nothing of it is written down — the
+/// secret is the app's to keep.
+pub fn cloud_set_push(
+    core: &Arc<Core>,
+    address: Option<String>,
+    env: Option<String>,
+    secret: Option<String>,
+) -> Result<(), String> {
+    let said = match address {
+        None => Push::Off,
+        Some(address) => Push::On(PushDevice::read(
+            &address,
+            env.as_deref().unwrap_or_default(),
+            secret.as_deref().unwrap_or_default(),
+        )?),
+    };
+    with_inner(core, |inner| {
+        *unit::lock(&inner.push) = said;
+        tell_engines(inner, || EngineCmd::Push);
+        Ok(())
+    })
+}
+
+/// The same command to every workspace's engine.
+fn tell_engines(inner: &ManagerInner, cmd: impl Fn() -> EngineCmd) {
+    for handle in inner.engines.values() {
+        let _ = handle.tx.send(cmd());
+    }
 }
 
 /* ---------- Sharing ---------- */

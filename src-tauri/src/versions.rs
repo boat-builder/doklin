@@ -6,6 +6,7 @@
 
 use doklin_engine::versions;
 use doklin_engine::versions::history::FileHistory;
+use doklin_engine::cloud::status::StatusList;
 use doklin_engine::versions::status::{RestoreOutcome, SnapshotMeta, VersionsStatus};
 use doklin_engine::versions::stores::{ExportReport, StoreInfo};
 use doklin_engine::versions::workspace::{DeletedFile, RestoreReport, SnapshotDiff};
@@ -14,7 +15,7 @@ use tauri::AppHandle;
 use crate::engine::core;
 
 #[tauri::command]
-pub(crate) fn versions_status(app: AppHandle) -> Result<Vec<VersionsStatus>, String> {
+pub(crate) fn versions_status(app: AppHandle) -> Result<StatusList<VersionsStatus>, String> {
     versions::versions_status(&core(&app)?)
 }
 

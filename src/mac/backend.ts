@@ -76,6 +76,30 @@ function on<T>(event: string, cb: (payload: T) => void): Unsubscribe {
 /** A harness that answers nothing gives null where a list was asked for. */
 const listOf = <T>(r: unknown): T[] => (Array.isArray(r) ? (r as T[]) : []);
 
+/** A whole status list as the engine numbered it when it took it
+ *  (`StatusList`, engine/src/cloud/status.rs; Payloads.swift — change all
+ *  three). The event and the command's answer arrive in no promised order:
+ *  one older than the newest heard is dropped, and the command answers with
+ *  the newest instead. Something with no number is no list. */
+function statusLists<T>() {
+  let newest = { seq: 0, all: [] as T[] };
+  const hear = (r: unknown): boolean => {
+    const list = r as { seq?: unknown; all?: unknown } | null;
+    if (typeof list?.seq !== "number" || list.seq < newest.seq) return false;
+    newest = { seq: list.seq, all: listOf<T>(list.all) };
+    return true;
+  };
+  return {
+    answer: (r: unknown): T[] => {
+      hear(r);
+      return newest.all;
+    },
+    event: (r: unknown, cb: (all: T[]) => void) => {
+      if (hear(r)) cb(newest.all);
+    },
+  };
+}
+
 /* ---------- Documents ---------- */
 
 // `FileSnapshot`, `ReadFileResult` and `WriteError` in src-tauri/src/lib.rs.
@@ -187,6 +211,14 @@ function changesAt(file: string): DocumentChange[] {
   return out;
 }
 
+/** Who is told that a note's text was written here (`Documents.onLinksSaved`). */
+const linksSaved = new Set<(path: string) => void>();
+/** A note's text is on disk, where `cloud_linkers` reads it. A check here
+ *  costs no request, so every write of a note says so, whatever it changed. */
+const wrote = (path: string) => {
+  if (MD_EXT_RE.test(path)) for (const cb of linksSaved) cb(path);
+};
+
 const documents: Documents = {
   async open(path) {
     const doc = await read(path);
@@ -205,7 +237,12 @@ const documents: Documents = {
   // once the text is down.
   async save(path, parts, over) {
     const { text, meta } = parts;
-    if (meta === undefined) return { rev: text === undefined ? null : await write(path, text, over) };
+    if (meta === undefined) {
+      if (text === undefined) return { rev: null };
+      const rev = await write(path, text, over);
+      wrote(path);
+      return { rev };
+    }
     const sidecar = metaFileOf(path);
     if (text === undefined) {
       await write(sidecar, meta, null);
@@ -218,6 +255,7 @@ const documents: Documents = {
       // Only drops are left: failing them leaves records nothing uses.
       await write(sidecar, meta, null).catch((e) => console.error("sidecar tidy failed", e));
     }
+    wrote(path);
     return { rev };
   },
 
@@ -234,6 +272,13 @@ const documents: Documents = {
     };
     walk(await invoke<TreeNode>("list_md_tree", { path: root, all: false }));
     return documentsOf(found);
+  },
+  linkers: async (root, path) => listOf<string>(await invoke("cloud_linkers", { root, path })),
+  onLinksSaved(cb) {
+    linksSaved.add(cb);
+    return () => {
+      linksSaved.delete(cb);
+    };
   },
   create: (path, kind) => invoke<void>(kind === "file" ? "create_file" : "create_dir", { path }),
 
@@ -336,9 +381,11 @@ const fileClipboard: FileClipboard = {
 
 /* ---------- The cloud (src-tauri/src/cloud.rs) ---------- */
 
+const cloudStatuses = statusLists<CloudStatus>();
+
 const cloud: Cloud = {
-  status: async () => listOf<CloudStatus>(await invoke<unknown>("cloud_status")),
-  onStatus: (cb) => on<unknown>("cloud-status", (statuses) => cb(listOf<CloudStatus>(statuses))),
+  status: async () => cloudStatuses.answer(await invoke<unknown>("cloud_status")),
+  onStatus: (cb) => on<unknown>("cloud-status", (list) => cloudStatuses.event(list, cb)),
   onApplied: (cb) => on("cloud-applied", cb),
   onConflict: (cb) => on("cloud-conflict", cb),
   onSpaceLeft: (cb) => on("cloud-space-left", cb),
@@ -435,9 +482,11 @@ const shares: CloudShares = {
 
 /* ---------- Version history (src-tauri/src/versions.rs) ---------- */
 
+const versionsStatuses = statusLists<VersionsStatus>();
+
 const versions: Versions = {
-  status: async () => listOf<VersionsStatus>(await invoke<unknown>("versions_status")),
-  onStatus: (cb) => on<unknown>("versions-status", (statuses) => cb(listOf<VersionsStatus>(statuses))),
+  status: async () => versionsStatuses.answer(await invoke<unknown>("versions_status")),
+  onStatus: (cb) => on<unknown>("versions-status", (list) => versionsStatuses.event(list, cb)),
   onApplied: (cb) => on("versions-applied", cb),
   onProgress: (cb) => on("versions-progress", cb),
   snapshots: async (root) => listOf<SnapshotMeta>(await invoke<unknown>("versions_snapshots", { root })),
@@ -510,6 +559,10 @@ const windows: Windows = {
     }),
   onAddTag: (cb) =>
     on<string>("menu-add-tag", (label) => {
+      if (label === getCurrentWindow().label) cb();
+    }),
+  onCopyAsMarkdown: (cb) =>
+    on<string>("menu-copy-markdown", (label) => {
       if (label === getCurrentWindow().label) cb();
     }),
   startDragging: () => void getCurrentWindow().startDragging(),

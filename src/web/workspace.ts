@@ -28,6 +28,7 @@
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { Manifest, ManifestFile } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
+import { notificationText } from "../../cloud-worker/src/notificationWords";
 import type {
   Limits,
   MetaAnswer,
@@ -188,6 +189,10 @@ export class Workspace {
   private error: string | null = null;
   private lastSyncMs: number | null = null;
   private said = "";
+
+  /** How often what is held of the sections' files has changed: what the
+   *  worker answered about them stands until it does (`turn`). */
+  private turns = 0;
 
   private watched: WatchedDocument[] = [];
   private readonly texts = new Map<string, Promise<string>>();
@@ -505,6 +510,14 @@ export class Workspace {
   itemAt(space: string): string | null {
     const section = this.sections.get(space);
     return section ? join(this.root, this.itemOf(section)) : null;
+  }
+
+  /** A number that changes whenever what is held of the sections' files
+   *  does: by an answer of the domain's, or by something this page wrote.
+   *  While it stands this page knows of no change to them, so what the
+   *  worker answered about them is kept and not asked for again. */
+  get turn(): number {
+    return this.turns;
   }
 
   /** The file stored at an absolute path, or null. */
@@ -998,6 +1011,7 @@ export class Workspace {
       this.sections.set(r.id, section);
       if (r.fresh) fresh.push({ section, old: r.held?.files ?? new Map<string, Entry>(), was: r.held?.placed ? r.held.at : null });
     }
+    if (fresh.length > 0) this.turns += 1;
     for (const [id, section] of before) {
       if (kept.has(id) || (only && !read.some((r) => r.id === id))) continue;
       changed.push(...this.drop(section, true));
@@ -1026,6 +1040,7 @@ export class Workspace {
    *  not, of one made a moment ago and taken back). */
   private drop(section: Section, said: boolean): string[] {
     this.sections.delete(section.id);
+    this.turns += 1;
     this.worn.delete(section.id);
     this.entering.delete(section.id);
     if (said && section.space && section.space.kind !== "private") {
@@ -1089,7 +1104,9 @@ export class Workspace {
    *  shared is its share, where it sits in the tree; a mention is its
    *  document, in whichever section it is now. What is not held has no path,
    *  and a document no name: the row says its section. The engine names one
-   *  the same way (`named`, engine/src/cloud/engine.rs): change both. */
+   *  the same way (`named`, engine/src/cloud/engine.rs): change both. So does
+   *  the worker, for a phone whose app is closed (`pushTold`,
+   *  cloud-worker/src/push.ts). */
   private named(row: NotificationRow): CloudNotification {
     let name: string | null = null;
     let path: string | null = null;
@@ -1113,16 +1130,7 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text =
-      row.kind === "shared"
-        ? name === null
-          ? `${by} shared something with you`
-          : `${by} shared “${name}” with you`
-        : name !== null
-          ? `${by} mentioned you in “${name}”`
-          : section === null
-            ? `${by} mentioned you in a document`
-            : `${by} mentioned you in a document in ${section}`;
+    const text = notificationText(row.kind, by, name, section);
     return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, at: row.at, read: row.read };
   }
 
@@ -1409,6 +1417,7 @@ export class Workspace {
       if (syncs(file.path)) section.files.set(file.path, { fid, file });
     }
     if (section.etag === over) section.etag = etag;
+    this.turns += 1;
     for (const dir of [...this.made]) if (this.holdsFiles(join(this.root, dir))) this.made.delete(dir);
   }
 

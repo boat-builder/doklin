@@ -516,9 +516,12 @@
           handler({ event, id, payload });
         }
       };
+      // A whole status list, numbered as the engine numbers what it takes.
+      let listed = 0;
+      const numbered = (all) => ({ seq: ++listed, all });
       window.__setStatuses = (statuses) => {
         window.__cloud.statuses = statuses;
-        window.__emit("cloud-status", statuses);
+        window.__emit("cloud-status", numbered(statuses));
       };
       const patchStatus = (root, patch) =>
         window.__setStatuses(
@@ -635,7 +638,7 @@
 
             /* ----- the fake engine ----- */
             case "cloud_status":
-              return Promise.resolve(window.__cloud.statuses);
+              return Promise.resolve(numbered(window.__cloud.statuses));
             // The Notifications list: a page of fifty, the page after by
             // what the one before ended on, and the count in the status at
             // once, as the engine has it.
@@ -972,7 +975,7 @@
 
             /* ----- the version store ----- */
             case "versions_status":
-              return Promise.resolve(window.__versions.statuses.map((s) => ({ ...s })));
+              return Promise.resolve(numbered(window.__versions.statuses.map((s) => ({ ...s }))));
             case "versions_stores":
               return Promise.resolve(window.__versions.stores.map((s) => ({ ...s })));
             case "versions_set_horizon": {
@@ -982,7 +985,7 @@
               window.__versions.statuses = window.__versions.statuses.map((s) =>
                 s.root === args.root ? { ...s, horizonDays: args.days } : s,
               );
-              window.__emit("versions-status", window.__versions.statuses.map((s) => ({ ...s })));
+              window.__emit("versions-status", numbered(window.__versions.statuses.map((s) => ({ ...s }))));
               return Promise.resolve(null);
             }
             // Asked of Library's store; the bucket's horizon is the workspace's.

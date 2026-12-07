@@ -39,12 +39,16 @@
 //                   window.doklin.markdown()       what a write now would hold
 //                   window.doklin.editable(on)     off while another device holds it
 //                   window.doklin.blur()
+//                   window.doklin.copyAsMarkdown() the selection menu's *Copy
+//                     as Markdown* (src/clipboard.ts): the selected words as
+//                     their source, on the clipboard
 //   page → native   {kind: "ready"} once, {kind: "loaded", markdown, links,
 //                   people} (the baseline: the note as the editor would
 //                   write it), {kind: "changed", markdown, links, people},
 //                   {kind: "relinked", markdown, links, people} (its links
 //                   shown anew: not an edit), {kind: "selection", marks,
-//                   block}, {kind: "notice", message, share} (`share`: the
+//                   block, selected} (`selected`: words of the note are
+//                   selected), {kind: "notice", message, share} (`share`: the
 //                   member id of somebody just mentioned who cannot open
 //                   the note, else null), {kind: "failed", message}, {kind: "title",
 //                   title, left} (make it the name; `left`: the title was
@@ -86,12 +90,12 @@ import { splitFrontmatter } from "../frontmatter";
 import { expandMarkdown, extractMarkdown, markerIds, parseEntityMeta } from "../metaFile";
 import { CALLOUT_PICK_EVENT, calloutPlugins, removeCallout, setCalloutKind, type CalloutPickDetail } from "../callout";
 import { CALLOUTS, CALLOUT_KINDS, calloutIconSvg } from "../calloutTypes";
-import { criticCopyPlugin } from "../criticPlugin";
+import { configureClipboard, copyAsMarkdown, copyAsMarkdownNotice, copyPlugin } from "../clipboard";
 import { indexDocuments, sectionOf, splitLinkRecords, type WorkspaceDocument } from "../docLinks";
 import type { Person } from "../docPeople";
 import {
-  configureLinkClipboard,
   configureLinkMark,
+  configureNotePaste,
   linkContextCtx,
   linkPlugins,
   NO_LINKS,
@@ -101,11 +105,13 @@ import {
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
 import { setUpTables } from "../tables";
+import { firstBlockPlugin } from "../blockClasses";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { noteTags, type TagDef } from "../tags";
 
-import "@milkdown/crepe/theme/common/style.css";
+// Crepe's common stylesheet, as scripts/editor-styles.mjs takes it.
+import "../styles/crepe.css";
 import "@milkdown/crepe/theme/frame.css";
 import "../styles/tokens.css";
 import "../styles/docLinks.css";
@@ -157,7 +163,7 @@ type Message =
   | ({ kind: "loaded" } & Written)
   | ({ kind: "changed" } & Written)
   | ({ kind: "relinked" } & Written)
-  | { kind: "selection"; marks: string[]; block: string }
+  | { kind: "selection"; marks: string[]; block: string; selected: boolean }
   | { kind: "notice"; message: string; share: string | null }
   | { kind: "failed"; message: string }
   | { kind: "title"; title: string; left: boolean };
@@ -332,20 +338,22 @@ async function load(input: Load): Promise<void> {
     // Callouts, as on the Mac (src/callout.ts); a tap on one's title opens
     // this page's own picker.
     editor.editor.use(calloutPlugins);
-    // As on the Mac: links to documents, the `@` list, and a copy that
-    // holds the plain markdown (src/Editor.tsx).
+    // As on the Mac: links to documents, the `@` list, and what a copy
+    // holds (src/clipboard.ts).
     editor.editor.use(linkPlugins);
     editor.editor.use(mentionPlugin);
-    editor.editor.use(criticCopyPlugin);
+    editor.editor.use(copyPlugin);
     editor.editor.config((ctx) => {
       configureLinkMark(ctx);
-      configureLinkClipboard(ctx);
+      configureClipboard(ctx);
+      configureNotePaste(ctx);
       ctx.set(linkContextCtx.key, links);
       setNoteRecords(ctx, { links: meta?.links ?? [], people: meta?.people ?? [] });
     });
     // As on the Mac: typing in a table and selecting its cells, after the
     // links' clipboard rules (src/tables.ts).
     setUpTables(editor.editor);
+    editor.editor.use(firstBlockPlugin);
     // Last, so the menus and the editor's own keys have them first.
     editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
     editor.on((api) => {
@@ -417,7 +425,8 @@ function place(v: EditorView, block: number | null, prefix: string | null) {
   }
 }
 
-/** Tell the bar which marks and which kind of block the caret is in. */
+/** Tell the bar which marks and which kind of block the caret is in, and
+ *  the selection menu whether words of the note are selected. */
 let reporting = false;
 function report() {
   if (reporting) return;
@@ -435,9 +444,15 @@ function report() {
         for (const mark of node.marks) marks.add(mark.type.name);
       });
     }
-    post({ kind: "selection", marks: [...marks], block: blockAt(v) });
+    // Words selected in the title above are not the note's.
+    const selected = !selection.empty && v.dom.contains(document.activeElement);
+    post({ kind: "selection", marks: [...marks], block: blockAt(v), selected });
   });
 }
+
+// The title taking focus changes what is selected in the note, with no
+// change to the editor's own selection.
+document.addEventListener("focusin", report);
 
 function blockAt(v: EditorView): string {
   const $from = v.state.selection.$from;
@@ -656,6 +671,7 @@ declare global {
       markdown: () => Written | null;
       editable: (on: boolean) => void;
       blur: () => void;
+      copyAsMarkdown: () => Promise<void>;
     };
   }
 }
@@ -677,6 +693,12 @@ window.doklin = {
     title.editable(on);
   },
   blur: () => (document.activeElement as HTMLElement | null)?.blur(),
+  copyAsMarkdown: async () => {
+    const v = view();
+    if (!crepe || !v) return;
+    const notice = copyAsMarkdownNotice(await copyAsMarkdown(crepe.editor.ctx, v));
+    if (notice) post({ kind: "notice", message: notice, share: null });
+  },
 };
 
 post({ kind: "ready" });

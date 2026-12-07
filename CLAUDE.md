@@ -6,7 +6,9 @@ worker at `/app`), `src-tauri/` Rust backend, `engine/` the sync engine and
 version store (Rust, no Tauri: the Mac and iPhone apps both build it in),
 `cloud-worker/` Cloudflare Worker, `cli/` the `doklin` command, `ios/` the
 iPhone and iPad app (Swift, built from Xcode by hand), `site/` the doklin.cc
-product page (static, deployed by `.github/workflows/site.yml`).
+product page (static, deployed by `.github/workflows/site.yml`), `relay/` the
+push.doklin.cc Worker that passes sealed notifications to Apple (deployed by
+`.github/workflows/relay.yml`).
 
 ## Commands
 
@@ -16,6 +18,7 @@ pnpm build && pnpm lint                        # typecheck + build the frontend,
 (cd engine && cargo test --workspace)          # Rust: the sync engine, versions, the C interface
 cd src-tauri && cargo test --lib               # Rust: the Mac app's own (tree, untitled, pdf)
 pnpm typecheck:worker && pnpm test:worker      # the cloud worker
+pnpm typecheck:relay && pnpm test:relay        # the push relay
 (cd cli && cargo build --release && cargo test) # the CLI
 node verify-harness/drive-ios.mjs             # the iOS app's core against a harness worker
 node verify-harness/drive-ios.mjs --app       # the iOS app in a simulator (a Mac with Xcode)
@@ -32,8 +35,9 @@ Tauri IPC stubbed: `(cd verify-harness && npm install)` once, a vite server on
 
 ## Rules
 
-- Every push to `main` cuts a release, unless it only touches `site/` or `ios/`.
-  One that touches `site/` puts it on doklin.cc.
+- Every push to `main` cuts a release, unless it only touches `site/`, `relay/`
+  or `ios/`. One that touches `site/` puts it on doklin.cc, and one that
+  touches `relay/` on push.doklin.cc.
 - The frontend never `fetch`es. The cloud engine in Rust is the only code that
   holds a token or talks to a domain. In a browser the one module that
   fetches is `src/web/http.ts`, and it holds no token.
@@ -61,7 +65,7 @@ Read a doc only when the change is in its area.
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
 | Building what is left of notifications (not built): Request access, the email digest, push to a closed app | `docs/notifications-plan.md` |
-| Building links phase 2 (not built): backlinks, rewriting links on a move, `[[` | `docs/links-phase2-plan.md` |
+| Building links phase 2 (not built): rewriting links on a move, `[[` | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a

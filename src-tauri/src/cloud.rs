@@ -9,7 +9,7 @@ use doklin_engine::cloud::invite::Pasted;
 use doklin_engine::cloud::remote::{AgentRecord, EveryPages, MemberRecord};
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
-    PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, WorkspaceDocument,
+    PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
 };
 use doklin_engine::cloud::tags::TagDef;
 use tauri::{AppHandle, Manager};
@@ -18,7 +18,7 @@ use crate::engine::{core, try_core};
 use crate::WindowRegistry;
 
 #[tauri::command]
-pub(crate) fn cloud_status(app: AppHandle) -> Result<Vec<CloudStatus>, String> {
+pub(crate) fn cloud_status(app: AppHandle) -> Result<StatusList<CloudStatus>, String> {
     cloud::cloud_status(&core(&app)?)
 }
 
@@ -352,6 +352,13 @@ pub(crate) async fn cloud_directory(app: AppHandle, root: String, fresh: bool) -
 #[tauri::command]
 pub(crate) async fn cloud_documents(app: AppHandle, root: String) -> Result<Option<Vec<WorkspaceDocument>>, String> {
     cloud::cloud_documents(&core(&app)?, root).await
+}
+
+/// The documents that link to the one at `path`, in the folder open at
+/// `root`, whether or not it syncs: a note's *Linked from*.
+#[tauri::command]
+pub(crate) async fn cloud_linkers(app: AppHandle, root: String, path: String) -> Result<Vec<String>, String> {
+    cloud::cloud_linkers(&core(&app)?, root, path).await
 }
 
 /// One page of what this person was told, newest first.

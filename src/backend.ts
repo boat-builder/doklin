@@ -177,6 +177,19 @@ export interface Documents {
    *  link to a document is resolved against. A folder that doesn't sync
    *  lists its tree, with no ids. */
   documents(root: string): Promise<WorkspaceDocument[]>;
+  /** The notes that link to the document at `path`, in every section of the
+   *  workspace at `root`, by their workspace-relative paths as `documents`
+   *  lists them. A link to its html rendition is a link to it; a link of its
+   *  own is not one. Read where this backend keeps the notes: on a Mac its
+   *  disk (`cloud_linkers`, engine/src/links.rs), in a browser the worker's
+   *  index (`getLinks`, cloud-worker/src/webDocs.ts), which holds nothing
+   *  this page has yet to send. */
+  linkers(root: string, path: string): Promise<string[]>;
+  /** A note saved here may link to other documents than it did, and
+   *  `linkers` says so from now on: on a Mac once it is written, in a
+   *  browser once it was sent. `path`: the note's. A change made anywhere
+   *  else is `Cloud.onApplied`'s to say. */
+  onLinksSaved(cb: (path: string) => void): Unsubscribe;
   /** An empty document, or a folder. */
   create(path: string, kind: EntryKind): Promise<void>;
   /** Move or rename; a document's parts go with it. Rejects when nothing moved. */
@@ -643,6 +656,9 @@ export interface Windows {
   onQuit(flush: () => Promise<unknown>): Unsubscribe;
   /** The Edit menu's *Add Tag…* was chosen with this window in front. */
   onAddTag(cb: () => void): Unsubscribe;
+  /** The Edit menu's *Copy as Markdown* was, by the menu or its ⇧⌘C. `cb`
+   *  is run as the choice is heard, which is what lets it copy. */
+  onCopyAsMarkdown(cb: () => void): Unsubscribe;
   /** Move the window with the pointer that is down on it. */
   startDragging(): void;
   toggleMaximize(): void;

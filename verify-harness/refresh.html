@@ -146,7 +146,7 @@ A closing paragraph long enough to wrap a few times, so the measure and the lead
               window.__watched = [];
               return Promise.resolve(null);
             case "cloud_status":
-              return Promise.resolve([]);
+              return Promise.resolve({ seq: 0, all: [] });
             case "cloud_set_activity":
               return Promise.resolve(null);
             case "device_name":
