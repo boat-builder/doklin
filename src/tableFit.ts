@@ -34,20 +34,19 @@
 // an error.
 
 import type { Node } from "@milkdown/kit/prose/model";
-import { Plugin, PluginKey, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
+import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
+import { TABLE_CELL_COPY, TablePlace, cellCopy, type Near, type TableParts } from "./tablePane";
 import { savedWidths } from "./tableSheet";
-import { TableSteady, type Near } from "./tableSteady";
 
 /** The least a column with no width of its own is drawn. Also what
  *  prosemirror-tables' resizing takes such a column to be (tableResize.ts
  *  hands it this). */
 export const COLUMN_MIN = 100;
 
-/** Where copies of cells are measured, and what a copy is called
- *  (App.css sets a copy as it sets a cell). */
+/** Where copies of cells are measured (a copy is set as a cell is:
+ *  `cellCopy`, tablePane.ts). */
 export const TABLE_MEASURE = "dk-table-measure";
-export const TABLE_CELL_COPY = "dk-table-cell";
 
 /** How a cell of one table is set: the font its text is in, what its
  *  padding and rules add to what it holds, and the most it is across, all
@@ -94,6 +93,8 @@ function plainLines(cell: Node): string[] | null {
 
 const drawings = new WeakMap<Element, TableDrawing>();
 const probes = new WeakMap<Element, TableDrawing>();
+/** Every drawing of an editor. */
+const drawn = new WeakMap<EditorView, Set<TableDrawing>>();
 /** The drawings of an editor whose tables changed since they were fitted. */
 const waiting = new WeakMap<EditorView, Set<TableDrawing>>();
 
@@ -128,22 +129,31 @@ export class TableDrawing {
   /** Another view of the table writes the list: a sheet. */
   private aside = false;
   private columns: MutationObserver;
-  private steady: TableSteady;
-
+  /** The table in its pane: the rows drawn, its room, what lies over it. */
+  private place: TablePlace;
+  private block: HTMLElement;
+  private body: HTMLElement;
   /** How many rows the table had when the pane was last asked which of
    *  them are near. */
   private rows = -1;
+  /** The table's own rule down its left, which its columns' widths leave
+   *  out: read once the table is on a page. */
+  private rule = -1;
+  /** The header row is another node since the table was last fitted. */
+  private headed = false;
   private gone = false;
 
   constructor(
     private view: EditorView,
     private getPos: () => number | undefined,
-    private block: HTMLElement,
+    parts: TableParts,
     table: HTMLTableElement,
     private colgroup: HTMLElement,
-    private body: HTMLElement,
     private node: Node,
   ) {
+    const { block, body } = parts;
+    this.block = block;
+    this.body = body;
     this.measure.className = TABLE_MEASURE;
     this.measure.contentEditable = "false";
     this.measure.setAttribute("aria-hidden", "true");
@@ -159,12 +169,19 @@ export class TableDrawing {
     // on the column's own element, and nowhere else until the drag ends.
     this.columns = new MutationObserver(() => this.draw());
     this.columns.observe(colgroup, { attributes: true, attributeFilter: ["style"], childList: true, subtree: true });
-    this.steady = new TableSteady(block, body, (near) => this.near(near));
+    this.place = new TablePlace(parts, view.dom, {
+      near: (near) => this.near(near),
+      head: (column) => this.toHead(column),
+    });
+    let all = drawn.get(view);
+    if (!all) drawn.set(view, (all = new Set()));
+    all.add(this);
     this.wait();
   }
 
   /** The table is another node now: fitted again before it is painted. */
   changed(node: Node): void {
+    if (node.firstChild !== this.node.firstChild) this.headed = true;
     this.node = node;
     this.wait();
   }
@@ -172,7 +189,8 @@ export class TableDrawing {
   destroy(): void {
     cancelAnimationFrame(this.frame);
     this.gone = true;
-    this.steady.leave();
+    this.place.close();
+    drawn.get(this.view)?.delete(this);
     this.columns.disconnect();
     looks.unobserve(this.probe);
     drawings.delete(this.block);
@@ -186,9 +204,40 @@ export class TableDrawing {
     this.aside = aside;
     this.drawn = "";
     this.rows = -1;
-    // A sheet's rows are all one height, and it has a pane of its own.
-    if (aside) this.steady.leave();
+    // A sheet's rows are all one height, and it is a pane to itself.
+    if (aside) this.place.leave();
     else this.fit();
+  }
+
+  /** The rows the selection ends in (where each starts): the header row's
+   *  copy is not over a header row the selection is in. */
+  selected(held: number[]): void {
+    let pos: number | undefined;
+    try {
+      pos = this.getPos();
+    } catch {
+      return;
+    }
+    this.place.hold(pos !== undefined && held.includes(pos + 1));
+  }
+
+  /** The caret to the end of the header row's cell in a column, and that
+   *  cell into view: a press on the header row's copy. */
+  private toHead(column: number): void {
+    let pos: number | undefined;
+    try {
+      pos = this.getPos();
+    } catch {
+      return;
+    }
+    const row = this.node.firstChild;
+    if (pos === undefined || !row || column < 0 || column >= row.childCount) return;
+    let cell = pos + 2;
+    for (let i = 0; i < column; i++) cell += row.child(i).nodeSize;
+    const state = this.view.state;
+    const end = state.doc.resolve(cell + row.child(column).nodeSize - 1);
+    this.view.dispatch(state.tr.setSelection(Selection.near(end, -1)).scrollIntoView());
+    this.view.focus();
   }
 
   /** The rows near what the pane shows, for the plugin to keep drawn. */
@@ -259,11 +308,15 @@ export class TableDrawing {
    *  and were not asked about before. */
   fit(): void {
     if (this.aside) return;
+    if (this.headed) {
+      this.headed = false;
+      this.place.header();
+    }
     // A table with more rows or fewer, or laid out another way: which of
     // them are near is asked again, now.
     if (this.rows !== this.node.childCount) {
       this.rows = this.node.childCount;
-      this.steady.place();
+      this.place.place();
     }
     const table = this.node;
     const saved = savedWidths(table);
@@ -305,10 +358,7 @@ export class TableDrawing {
         const copies = ask.map(({ row, at }) => {
           const el = this.body.children[row]?.children[at];
           if (!el || (el.nodeName !== "TD" && el.nodeName !== "TH")) return null;
-          const copy = document.createElement("div");
-          copy.className = TABLE_CELL_COPY;
-          for (const child of el.childNodes) copy.append(child.cloneNode(true));
-          return copy;
+          return cellCopy(el);
         });
         this.measure.append(...copies.filter((copy) => copy !== null));
         ask.forEach(({ cell, col }, i) => {
@@ -343,11 +393,15 @@ export class TableDrawing {
     if (list === this.drawn) return;
     this.drawn = list;
     this.block.style.gridTemplateColumns = list;
+    if (this.rule < 0 && this.body.isConnected) this.rule = parseFloat(getComputedStyle(this.body).borderLeftWidth) || 0;
+    let wide = Math.max(0, this.rule);
+    for (const width of widths) wide += parseFloat(width);
+    this.place.width(wide);
   }
 }
 
 /** The class of a row the browser never leaves undrawn (App.css): a row
- *  near what the pane shows (tableSteady.ts), and a row an end of the
+ *  near what the pane shows (tablePane.ts), and a row an end of the
  *  selection is in. WebKit puts a caret set in a row it has not drawn yet
  *  at the next place it has drawn, after the table: the row moved, the row
  *  an undo brought back, the row a search went to. That row is marked in
@@ -356,7 +410,7 @@ export const ROW_KEPT = "dk-row-kept";
 
 /** The rows kept drawn: the ones the selection ends in (where each
  *  starts), and each table's rows near what its pane shows (by where the
- *  table starts; tableSteady.ts says which). */
+ *  table starts; tablePane.ts says which). */
 type Kept = { held: number[]; near: Map<number, { first: number; last: number }>; set: DecorationSet };
 
 const fitKey = new PluginKey<Kept>("doklin-table-fit");
@@ -449,13 +503,30 @@ export function tableFitPlugin(): Plugin<Kept> {
         set.clear();
         for (const drawing of all) drawing.fit();
       };
+      // The rows the selection ends in, told to every table when they are
+      // others.
+      let held: number[] = [];
+      const hold = () => {
+        const now = fitKey.getState(view.state)?.held ?? [];
+        if (now.length === held.length && now.every((at, i) => at === held[i])) return;
+        held = now;
+        for (const drawing of drawn.get(view) ?? []) drawing.selected(now);
+      };
       // The tables the editor is made with. Not yet: while an editor is
       // being made its element is not where its styles find it (Milkdown
       // puts it in its own block from a plugin of its own, after this
       // one). Once whatever made it has returned it is, and nothing has
       // been painted.
-      queueMicrotask(fit);
-      return { update: fit };
+      queueMicrotask(() => {
+        fit();
+        hold();
+      });
+      return {
+        update: () => {
+          fit();
+          hold();
+        },
+      };
     },
   });
 }

@@ -69,7 +69,8 @@ class ResizableTableNodeView extends TableNodeView {
     this.colgroup = document.createElement("colgroup");
     this.table.insertBefore(this.colgroup, this.contentDOM);
     updateColumnsOnResize(node, this.colgroup, this.table, COLUMN_MIN);
-    this.drawing = new TableDrawing(view, getPos, this.dom, this.table, this.colgroup, this.contentDOM, node);
+    const parts = { block: this.dom, room: this.room, scroller: this.scroller, body: this.contentDOM };
+    this.drawing = new TableDrawing(view, getPos, parts, this.table, this.colgroup, node);
   }
 
   override update(node: Node): boolean {
