@@ -23,7 +23,7 @@ import { Index, VERSION_WORD, basename, docExists, locate, nameOf, pathProblem, 
 import { blobKey, contentTypeOf } from "./layout";
 import type { Manifest, PublicEntry } from "./manifest";
 import { mounted } from "./mount";
-import { mirrorAfter } from "./search";
+import { mirrorAfter, type Known } from "./search";
 import type { Where } from "./spaces";
 import { openWorkspace } from "./workspace";
 import { META_SUFFIX, metaIsEmpty, parseEntityMeta, serializeEntityMeta } from "../../src/metaFile";
@@ -161,6 +161,13 @@ export async function removeVersion(tx: Tx, doc: Doc, version: Version): Promise
  *  read from the bucket and written to it again, and a request has a budget. */
 const MAX_FILES_ACROSS = 16;
 
+/** The calls to the bucket a move of `files` files between sections makes
+ *  beyond one write's two: each file read and written again, and the writes
+ *  that take it out of where it was and carry its pages. What is left of the
+ *  request's budget is what the links around it are written with
+ *  (linkRewrite.ts). */
+export const acrossCalls = (files: unknown): number => 2 * (typeof files === "number" ? files : MAX_FILES_ACROSS) + 6;
+
 /** What a move was asked to do. Both paths are without their slashes. */
 export type MoveAsk = {
   from: string;
@@ -271,6 +278,10 @@ export function moveWithin(tx: Tx, ask: MoveAsk): Record<string, unknown> | Refu
   const routed = route(without, picked, ask.to, ask.into(index));
   if (routed instanceof Refusal) return routed;
   const { plan, label } = routed;
+  // Two folders are never made one: after a move, everything under where a
+  // folder went is what moved, which is how the links around it are written
+  // (`Moved`, linkRewrite.ts).
+  if (kind === "folder" && without.isFolder(label.to)) return new Refusal(409, `there is already a folder at "${label.to}"`);
 
   for (const step of plan) tx.move(step.fid, step.to);
   if (kind === "folder") {
@@ -340,6 +351,19 @@ async function lift(source: Where, ask: MoveAsk, limit: (files: number) => strin
  *  file has there, by the id it had where it was read. */
 type Landed = { label: Route["label"]; ids: [string, string][] };
 
+/** What landed, for the mirror of the section it landed in: its text is in
+ *  hand, and none of it is read back from the bucket (`Known`, search.ts). */
+function carried(lifted: Lifted, arrived: Committed<Landed>): Known {
+  const known = new Map<string, string>();
+  const decoder = new TextDecoder();
+  for (const [was, fid] of arrived.value.ids) {
+    const file = arrived.manifest.files[fid];
+    const bytes = lifted.contents.get(was);
+    if (file && bytes) known.set(blobKey(fid, file.hash), decoder.decode(bytes));
+  }
+  return known;
+}
+
 /** Write what was lifted where it goes. A copy is a new file there, with an
  *  id of its own. A move keeps each file's id, so every link to it still
  *  finds it — as a Mac's own move between sections does (`moved_in`,
@@ -388,7 +412,7 @@ export async function copyTo(who: Mover, source: Where, dest: Where, ask: MoveAs
   if (lifted instanceof Refusal) return lifted;
   const arrived = await land(who, dest, lifted, ask, false, false);
   if (arrived instanceof Refusal) return arrived;
-  await mirrorAfter({ env: dest.env, ctx: who.ctx }, arrived);
+  await mirrorAfter({ env: dest.env, ctx: who.ctx }, arrived, carried(lifted, arrived));
   return { ...arrived, value: { kind: lifted.picked.kind, ...arrived.value.label, files: lifted.picked.moving.length } };
 }
 
@@ -429,7 +453,7 @@ export async function moveAcross(
     ...(lifted.remaining > 0 ? { remaining: lifted.remaining } : {}),
   };
   if (dryRun) return { ...answer, moved: false };
-  await mirrorAfter({ env: dest.env, ctx: who.ctx }, arrived);
+  await mirrorAfter({ env: dest.env, ctx: who.ctx }, arrived, carried(lifted, arrived));
 
   // Then out of where it was — as it was read: a file that changed meanwhile
   // is not removed, because what arrived is not what it now says.

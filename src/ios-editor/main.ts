@@ -492,12 +492,13 @@ function people(now: Pick<Load, "people" | "readers">) {
 }
 
 /** The editor takes the note's context as it is now. The app hears what
- *  the note held first, then what it holds. */
+ *  the note held first, then what it holds: the first is said before the
+ *  editor knows the new context, which is what it writes a link by. */
 function follow() {
   const v = view();
   if (!crepe || !v) return;
-  crepe.editor.ctx.set(linkContextCtx.key, links);
   post({ kind: "changed", ...toDisk(crepe.getMarkdown()) });
+  crepe.editor.ctx.set(linkContextCtx.key, links);
   if (relinkDocument(v, links)) post({ kind: "relinked", ...toDisk(crepe.getMarkdown()) });
 }
 

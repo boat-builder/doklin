@@ -12,6 +12,9 @@
 //     src/docLinks.ts), so a link into a section the note's readers are not
 //     all in is stored as it was;
 //   · `GET links` says what a document links to and what links to it;
+//   · a move writes the links around it, in the notes its person's own
+//     devices would write (linkRewrite.ts), and `POST links` goes on with
+//     the ones its request did not reach;
 //   · a comment links a document the way a note does (`linksInWords`,
 //     src/docLinks.ts). Its words are stored as written and never rewritten,
 //     so a comment the agent writes gets each link's record at once, by its
@@ -21,17 +24,20 @@
 // The rules of a link — its key, its record, its words — are
 // src/docLinks.ts's; where a link is in a note's text is noteLinks.ts's.
 //
-//   GET /api/agent/links?path=&from=1&to=1[&after=]
+//   GET  /api/agent/links?path=&from=1&to=1[&after=]
+//   POST /api/agent/links   {from, to, kind, after?}
 
 import { cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
-import { Index, docExists, locate, nameOf, type Doc, type Entry } from "./documents";
+import { Index, docExists, locate, nameOf, pathProblem, type Doc, type Entry } from "./documents";
 import type { Env } from "./env";
-import { json } from "./http";
+import { json, readJsonObject } from "./http";
 import { LIBRARY_FOLDER, blobKey } from "./layout";
+import { rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import type { ManifestFile } from "./manifest";
+import { storedPath } from "./mount";
 import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
 import { linkersOf } from "./search";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
@@ -420,4 +426,50 @@ export async function getLinks(c: Call): Promise<Response> {
     answer.from = links;
   }
   return json(answer);
+}
+
+/* ---------- The links around a move ---------- */
+
+/** An agent, as who has links written: its person's My files is the one
+ *  written in beside Library, and it holds no note open itself. */
+export const relinker = (c: Pick<Call, "who" | "auth">): Relinker => ({ by: c.who.id, member: c.auth.memberId, device: null });
+
+/** A move as `move` answers it (`kind`, `from`, `to`: paths as the agent's
+ *  person names them, a document's without its extension), in the sections
+ *  those paths are in. */
+export function movedOf(kind: unknown, from: unknown, to: unknown, source: Section, dest: Section): Moved {
+  const end = (section: Section, path: unknown) => ({
+    space: section.space,
+    env: section.env,
+    path: storedPath(section, typeof path === "string" ? path : "", true) ?? "",
+  });
+  return { kind: kind === "folder" ? "folder" : "document", from: end(source, from), to: end(dest, to) };
+}
+
+/**
+ * Go on writing the links around a move that was made: `from`, `to` and
+ * `kind` as `move` answered them, `after` its `links.next` (or the last
+ * answer's here). Answers what `move` answers under `links`: `{rewritten,
+ * left, next?, skipped?}`, to be asked again while `left` is not 0. A `202`
+ * while the index of links catches up, as a search's.
+ */
+export async function postLinks(c: Call): Promise<Response> {
+  const body = await readJsonObject(c.request);
+  if (!body) return json({ error: "invalid json body" }, 400);
+  const { from, to, kind, after } = body;
+  if (typeof from !== "string" || typeof to !== "string" || (kind !== "document" && kind !== "folder") || (after !== undefined && typeof after !== "string")) {
+    return json({ error: 'say what moved, as `move` answered it: {from, to, kind: "document" | "folder", after?}' }, 400);
+  }
+  const problem = pathProblem(from.replace(/^\/+|\/+$/g, "")) ?? pathProblem(to.replace(/^\/+|\/+$/g, ""));
+  if (problem) return json({ error: problem }, 400);
+  const source = await c.places.of(from, kind === "folder");
+  if (source instanceof Refusal) return refuse(source);
+  const dest = await c.places.of(to, kind === "folder");
+  if (dest instanceof Refusal) return refuse(dest);
+  const stem = (path: string): string => (kind === "document" ? nameOf(path).stem : path).replace(/^\/+|\/+$/g, "");
+  const round = await rewriteLinks(relinker(c), movedOf(kind, stem(from), stem(to), source, dest), { after });
+  if (round === "nothing") return json({ error: `there is nothing at "${to}" — say where it is now, as \`move\` answered it` }, 404);
+  if (round instanceof Refusal) return refuse(round);
+  if ("indexing" in round) return json({ indexing: true, pending: round.indexing }, 202);
+  return json(round);
 }

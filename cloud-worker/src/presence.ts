@@ -20,8 +20,11 @@
 // request of their own either, and a lease lives exactly as long as the beats
 // that carry it: its `until` is the beat's own.
 //
-// Advisory, always. Nothing that writes the manifest reads a lease; it changes
-// what an editor does with a document, never whether a write lands.
+// Advisory, always. No write somebody asks for reads a lease; it changes
+// what an editor does with a document, never whether a write lands. The one
+// writer that reads them is the one nobody asked for: the links around a
+// move (linkRewrite.ts) are not written in a note another device holds, as
+// a device's own rewrite leaves it alone (engine/src/links/moved.rs).
 //
 // Best effort, always. Every function answers null when the database cannot
 // answer, and the poll answers the manifest etag regardless: sync never waits

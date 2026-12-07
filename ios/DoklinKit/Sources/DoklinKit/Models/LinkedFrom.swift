@@ -1,6 +1,6 @@
 // *Linked from*: the notes that link to a document, listed at its end.
 // Which notes those are is the engine's to say (`cloud_linkers`,
-// engine/src/links.rs), read off this iPhone's copy of every section. How
+// engine/src/links/mod.rs), read off this iPhone's copy of every section. How
 // they are listed is the Mac's (src/LinkedFrom.tsx): change both.
 
 import Foundation

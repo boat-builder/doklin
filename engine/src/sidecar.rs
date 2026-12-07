@@ -1,8 +1,10 @@
 //! A document's sidecar, `<stem>.meta.jsonl`: what the document owns that
 //! isn't its prose (comment-thread bodies, table widths, the file each link
 //! to another document means, the person each mention means, and records a
-//! newer app writes). The app writes it (src/metaFile.ts); the engine only merges
-//! it, and does so by its records rather than its lines.
+//! newer app writes). The app writes it (src/metaFile.ts); the engine merges
+//! it, by its records rather than its lines, and writes two things into one
+//! itself: the records an old version's text uses, on a restore
+//! (`with_records_of`), and a note's link records after a move (`with_links`).
 //!
 //! A line merge of a sorted list of records calls two records added next to
 //! each other an overlap, and the conflict copy it would make,
@@ -118,6 +120,13 @@ struct Meta {
     links: Vec<Link>,
     people: Vec<Person>,
     foreign: Vec<Foreign>,
+}
+
+impl Meta {
+    /// The words of every comment: a markdown thread's, then an html one's.
+    fn said(&self) -> Vec<String> {
+        self.mthreads.iter().chain(&self.hthreads).flat_map(|t| t.comments.iter().map(|e| e.body.clone())).collect()
+    }
 }
 
 /// A number as JavaScript writes one (`Number.prototype.toString`): the
@@ -296,14 +305,15 @@ pub(crate) fn links_of(raw: &str) -> Vec<(String, String)> {
 /// of a document's mentions reads beside its markdown (cloud/mentions.rs).
 pub(crate) fn mentions_of(raw: &str) -> (Vec<(String, String)>, Vec<String>) {
     let meta = parse(raw);
-    let records = meta.people.into_iter().map(|p| (p.id, p.member)).collect();
-    let bodies = meta
-        .mthreads
-        .into_iter()
-        .chain(meta.hthreads)
-        .flat_map(|t| t.comments.into_iter().map(|e| e.body))
-        .collect();
-    (records, bodies)
+    let bodies = meta.said();
+    (meta.people.into_iter().map(|p| (p.id, p.member)).collect(), bodies)
+}
+
+/// What a sidecar holds of its document's comments: the words of each. A
+/// comment links a document as a note does, and what a move writes beside a
+/// note keeps the record each such link goes by (links/moved.rs).
+pub(crate) fn said_of(raw: &str) -> Vec<String> {
+    parse(raw).said()
 }
 
 /// `text` with each `\\uXXXX` escape of a surrogate made U+FFFD's.
@@ -535,6 +545,20 @@ pub fn with_records_of(current: Option<&str>, other: &str) -> String {
     add(&mut now.people, &then.people, |p| p.id.clone());
     add(&mut now.foreign, &then.foreign, |f| format!("{} {}", f.t, f.id));
     serialize(&now)
+}
+
+/// The sidecar there now (`current`; None: there is none) with `links` as
+/// its link records, each (the destination it is filed under, the file), in
+/// place of the ones it holds; everything else in it stays. None where there
+/// is no sidecar and nothing to put in one. What a move writes beside a note
+/// whose links it wrote again (links/moved.rs).
+pub(crate) fn with_links(current: Option<&str>, links: &[(String, String)]) -> Option<String> {
+    if current.is_none() && links.is_empty() {
+        return None;
+    }
+    let mut now = parse(current.unwrap_or(""));
+    now.links = links.iter().map(|(id, file)| Link { id: id.clone(), file: file.clone() }).collect();
+    Some(serialize(&now))
 }
 
 #[cfg(test)]

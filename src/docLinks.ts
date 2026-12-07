@@ -18,6 +18,9 @@
 // `wordsLink`, `wordsRecord`, `opensForReaders` and `linksForSidecar`; and
 // the `@` list of a comment's field offers documents with `documentsFor`,
 // `sectionName`, `folderWithin`, `whoCanOpen` and `pickNotice`. Change both.
+// The engine has its own port of what it writes a note's links by after a
+// move (engine/src/links/), `linksInWords` and `linksForSidecar` among it,
+// held to the same cases: change both there too.
 
 import type { LinkRecord, PersonRecord } from "./metaFile";
 
@@ -362,9 +365,10 @@ export function shownLink(from: string, link: { href: string; words: string }, d
 // is one of its document's (`linksForSidecar`), as a mention's is.
 //
 // The iPhone ports `linksInWords`, `wordsLink`, `wordsRecord` and `linksForSidecar`
-// (ios/DoklinKit/…/Markdown/Links.swift), held to the same cases
-// (verify-harness/links-fixture.json): change both. The worker runs this
-// module itself (`agentLinks.ts`).
+// (ios/DoklinKit/…/Markdown/Links.swift), and the engine `linksInWords` and
+// `linksForSidecar` (engine/src/links/words.rs), held to the same cases
+// (verify-harness/links-fixture.json): change all three. The worker runs
+// this module itself (`agentLinks.ts`, `movedLinks.ts`).
 
 /** A link found in a comment's words: where its `[` is and where it ends,
  *  in UTF-16 units, and its words and destination with markdown's
@@ -627,9 +631,20 @@ export function linksToSave(
       continue;
     }
     out.links.push({ href: link.href, words: link.words });
-    const path = keyTarget(key, note.path);
-    const doc = path === null ? undefined : docs.byPath.get(path.toLowerCase());
-    if (doc?.fileId && opensForAll(doc)) record(key, doc.fileId);
+    const byPath = fileByPath(note, key, docs);
+    if (byPath !== null) record(key, byPath);
   }
   return out;
+}
+
+/**
+ * The file a link with no record gets one of (rule 3 of `linksToSave`): the
+ * document its path leads to from the note, when everyone who reads the
+ * note can open it. The editor reads such a link in as that document
+ * (src/linkMark.ts), so it follows a rename like any other from then on.
+ */
+export function fileByPath(note: { path: string; section: string | null }, key: string, docs: DocumentIndex): string | null {
+  const path = keyTarget(key, note.path);
+  const doc = path === null ? undefined : docs.byPath.get(path.toLowerCase());
+  return doc?.fileId && opensForReaders(doc, note.section) ? doc.fileId : null;
 }

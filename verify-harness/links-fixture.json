@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift) and of the engine (engine/src/links.rs) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, as the worker (cloud-worker/src/noteLinks.ts) and the engine find them; and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift and engine/src/links.rs. Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; `said` is the words of each comment on the note, where it has any; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/ (`key`, `target`, `relativePath`, `written`, `moved`, `inWords`, `sidecar`). Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -454,7 +454,11 @@
       "md": "See [the plan](../GTM/launch-plan.md#friday) for more.\n",
       "hrefs": [
         "../GTM/launch-plan.md#friday"
-      ]
+      ],
+      "words": [
+        "the plan"
+      ],
+      "placed": "See [L0](D0) for more.\n"
     },
     {
       "about": "each link once, in the order the text has them",
@@ -463,7 +467,13 @@
         "a.md",
         "b.md",
         "a.md"
-      ]
+      ],
+      "words": [
+        "a",
+        "b",
+        "a"
+      ],
+      "placed": "[L0](D0), [L1](D1) and [L2](D2) again.\n"
     },
     {
       "about": "a title after the address is not part of it",
@@ -471,14 +481,23 @@
       "hrefs": [
         "plan.md",
         "other.md"
-      ]
+      ],
+      "words": [
+        "plan",
+        "other"
+      ],
+      "placed": "[L0](D0 \"The plan\") and [L1](D1 'Other')\n"
     },
     {
       "about": "an address in angle brackets may hold spaces and brackets",
       "md": "[notes](<my notes/a (draft).md>)\n",
       "hrefs": [
         "my notes/a (draft).md"
-      ]
+      ],
+      "words": [
+        "notes"
+      ],
+      "placed": "[L0](D0)\n"
     },
     {
       "about": "an address with balanced brackets, and one with them escaped",
@@ -486,19 +505,30 @@
       "hrefs": [
         "a(1).md",
         "b(2).md"
-      ]
+      ],
+      "words": [
+        "a",
+        "b"
+      ],
+      "placed": "[L0](D0) [L1](D1)\n"
     },
     {
       "about": "an address keeps its percent escapes",
       "md": "[notes](my%20notes/a.md)\n",
       "hrefs": [
         "my%20notes/a.md"
-      ]
+      ],
+      "words": [
+        "notes"
+      ],
+      "placed": "[L0](D0)\n"
     },
     {
       "about": "an address with a space and no angle brackets is no link",
       "md": "[notes](my notes/a.md)\n",
-      "hrefs": []
+      "hrefs": [],
+      "words": [],
+      "placed": "[notes](my notes/a.md)\n"
     },
     {
       "about": "words with formatting, and a link inside formatting",
@@ -507,7 +537,13 @@
         "a.md",
         "b.md",
         "c.md"
-      ]
+      ],
+      "words": [
+        "bold and code",
+        "b",
+        "c"
+      ],
+      "placed": "[L0](D0) and *[L1](D1)* and ~~[L2](D2)~~\n"
     },
     {
       "about": "in a heading, a list, a task, a quote and a table",
@@ -520,45 +556,75 @@
         "e.md",
         "f.md",
         "g.md"
-      ]
+      ],
+      "words": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g"
+      ],
+      "placed": "# Title with [L0](D0)\n\n- item [L1](D1)\n  - nested [L2](D2)\n- [ ] task [L3](D3)\n\n> quoted [L4](D4)\n\n| one | two |\n| --- | --- |\n| [L5](D5) | [L6](D6) |\n"
     },
     {
       "about": "never in code: a span, a fence, an indented block",
       "md": "`[a](a.md)`\n\n```\n[b](b.md)\n```\n\n    [c](c.md)\n\n~~~md\n[d](d.md)\n~~~\n",
-      "hrefs": []
+      "hrefs": [],
+      "words": [],
+      "placed": "`[a](a.md)`\n\n```\n[b](b.md)\n```\n\n    [c](c.md)\n\n~~~md\n[d](d.md)\n~~~\n"
     },
     {
       "about": "a picture is not a link, and a link around a picture is",
       "md": "![chart](chart.png) [![chart](chart.png)](report.md)\n",
       "hrefs": [
         "report.md"
-      ]
+      ],
+      "words": [
+        "chart"
+      ],
+      "placed": "![chart](chart.png) [L0](D0)\n"
     },
     {
       "about": "a reference link, an autolink and a bare address are left as written",
       "md": "[plan][p] and [p] and <https://example.com/a.md> and https://example.com/b.md\n\n[p]: plan.md\n",
-      "hrefs": []
+      "hrefs": [],
+      "words": [],
+      "placed": "[plan][p] and [p] and <https://example.com/a.md> and https://example.com/b.md\n\n[p]: plan.md\n"
     },
     {
       "about": "an escaped bracket starts no link",
       "md": "\\[a](a.md) and [b\\]](b.md)\n",
       "hrefs": [
         "b.md"
-      ]
+      ],
+      "words": [
+        "b]"
+      ],
+      "placed": "\\[a](a.md) and [L0](D0)\n"
     },
     {
       "about": "nothing inside an html block; between inline tags it is a link",
       "md": "<div>\n[a](a.md)\n</div>\n\nText <span>[b](b.md)</span> here.\n",
       "hrefs": [
         "b.md"
-      ]
+      ],
+      "words": [
+        "b"
+      ],
+      "placed": "<div>\n[a](a.md)\n</div>\n\nText <span>[L0](D0)</span> here.\n"
     },
     {
       "about": "a note's frontmatter and its comment markers change nothing",
       "md": "---\nstatus: draft\n---\n\n{==Read [the plan](plan.md)==}{>>c1<<} first.\n",
       "hrefs": [
         "plan.md"
-      ]
+      ],
+      "words": [
+        "the plan"
+      ],
+      "placed": "---\nstatus: draft\n---\n\n{==Read [L0](D0)==}{>>c1<<} first.\n"
     },
     {
       "about": "links to the web, a heading and a Copy link are links too: their key says what they are",
@@ -567,7 +633,13 @@
         "https://example.com",
         "#top",
         "https://doklin.cc/open#d=notes.example.com&w=w-1&f=f-1"
-      ]
+      ],
+      "words": [
+        "web",
+        "top",
+        "page"
+      ],
+      "placed": "[L0](D0) [L1](D1) [L2](D2)\n"
     },
     {
       "about": "a link across two lines of a paragraph",
@@ -575,7 +647,12 @@
       "hrefs": [
         "plan.md",
         "more.md"
-      ]
+      ],
+      "words": [
+        "the\nplan",
+        "more"
+      ],
+      "placed": "See [L0](D0) and [L1](\n  D1\n).\n"
     },
     {
       "about": "other alphabets and emoji, before and inside a link",
@@ -583,7 +660,1075 @@
       "hrefs": [
         "Besprechung%20M%C3%A4rz.md",
         "日本語 ノート.md"
-      ]
+      ],
+      "words": [
+        "Besprechung — März",
+        "日本語"
+      ],
+      "placed": "Ünïcödé 😀 [L0](D0) and [L1](D1)\n"
+    }
+  ],
+  "moved": [
+    {
+      "about": "a document renamed where it is: each link to it is written with its new name, a named link's words follow, a fragment stays",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "See [launch-plan](../GTM/launch-plan.md#friday) and [the plan](../GTM/launch-plan.md).\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "See [launch](../GTM/launch.md#friday) and [the plan](../GTM/launch.md).\n",
+        "records": [
+          {
+            "id": "../GTM/launch.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "moved to a folder with a space in its name: the address gets its angle brackets",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[launch-plan](../GTM/launch-plan.md)\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/Go to market/launch-plan.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[launch-plan](<../Go to market/launch-plan.md>)\n",
+        "records": [
+          {
+            "id": "../Go to market/launch-plan.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a link with no record, by its path as it led before the move: it gets its record and follows",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[plan](plan.md) and [the web](https://example.com/plan.md)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md",
+          "to": {
+            "path": "Library/Roadmap/2027 plan.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[2027 plan](<2027 plan.md>) and [the web](https://example.com/plan.md)\n",
+        "records": [
+          {
+            "id": "2027 plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a document with no id has no record to follow it by: whoever moves one gives it an id for as long as the rewrite takes",
+      "note": {
+        "path": "notes/q1.md",
+        "section": null
+      },
+      "md": "[plan](plan.md)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": null,
+          "section": null,
+          "path": "notes/plan.md",
+          "to": {
+            "path": "notes/2027 plan.md",
+            "section": null
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "the note itself moved to another folder: its links are written from where it is now",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/2026/q1.md",
+          "section": null
+        }
+      },
+      "md": "[launch-plan](../GTM/launch-plan.md), [plan](plan.md), [top](#top) and [the web](https://example.com)\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md"
+        },
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        }
+      ],
+      "to": {
+        "text": "[launch-plan](../../GTM/launch-plan.md), [plan](../../Roadmap/plan.md), [top](#top) and [the web](https://example.com)\n",
+        "records": [
+          {
+            "id": "../../GTM/launch-plan.md",
+            "file": "f-launch"
+          },
+          {
+            "id": "../../Roadmap/plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a folder renamed: a note and a document that moved together keep the link between them as written",
+      "note": {
+        "path": "Library/GTM/notes.md",
+        "section": null,
+        "to": {
+          "path": "Library/Market/notes.md",
+          "section": null
+        }
+      },
+      "md": "[launch-plan](launch-plan.md) and [q1](../Roadmap/q1.md)\n",
+      "records": [
+        {
+          "id": "launch-plan.md",
+          "file": "f-launch"
+        },
+        {
+          "id": "../Roadmap/q1.md",
+          "file": "f-q1"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/Market/launch-plan.md",
+            "section": null
+          }
+        },
+        {
+          "fileId": "f-q1",
+          "section": null,
+          "path": "Library/Roadmap/q1.md"
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "writing back never reveals: a document moved into a My files keeps the link to it as written",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[launch-plan](../GTM/launch-plan.md)\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "My files/launch-plan.md",
+            "section": "p-me"
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "and a link to it that had no record gets one, under the address as written: it still opens for whoever can open the document",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[launch-plan](../GTM/launch-plan.md)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "My files/launch-plan.md",
+            "section": "p-me"
+          }
+        }
+      ],
+      "to": {
+        "text": "[launch-plan](../GTM/launch-plan.md)\n",
+        "records": [
+          {
+            "id": "../GTM/launch-plan.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "moved from a My files into Library: everyone who reads the note can open it now, so the link says where it is",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[draft](<../../My files/draft.md>)\n",
+      "records": [
+        {
+          "id": "../../My files/draft.md",
+          "file": "f-draft"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-draft",
+          "section": "p-me",
+          "path": "My files/draft.md",
+          "to": {
+            "path": "Library/GTM/draft.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[draft](../GTM/draft.md)\n",
+        "records": [
+          {
+            "id": "../GTM/draft.md",
+            "file": "f-draft"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a note in a My files that links into Library follows a rename there",
+      "note": {
+        "path": "My files/todo.md",
+        "section": "p-me"
+      },
+      "md": "- [ ] read [launch-plan](../Library/GTM/launch-plan.md)\n",
+      "records": [
+        {
+          "id": "../Library/GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "- [ ] read [launch](../Library/GTM/launch.md)\n",
+        "records": [
+          {
+            "id": "../Library/GTM/launch.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a note moved from a My files into Library: its link into Library is written from there, and its link back into the My files stays as written",
+      "note": {
+        "path": "My files/draft.md",
+        "section": "p-me",
+        "to": {
+          "path": "Library/GTM/draft.md",
+          "section": null
+        }
+      },
+      "md": "[launch-plan](../Library/GTM/launch-plan.md) and [ideas](ideas.md)\n",
+      "records": [
+        {
+          "id": "../Library/GTM/launch-plan.md",
+          "file": "f-launch"
+        },
+        {
+          "id": "ideas.md",
+          "file": "f-ideas"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md"
+        },
+        {
+          "fileId": "f-ideas",
+          "section": "p-me",
+          "path": "My files/ideas.md"
+        }
+      ],
+      "to": {
+        "text": "[launch-plan](launch-plan.md) and [ideas](ideas.md)\n",
+        "records": [
+          {
+            "id": "ideas.md",
+            "file": "f-ideas"
+          },
+          {
+            "id": "launch-plan.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a named link's words in bold are written plainly, and words that are not the name are the author's, formatting and all",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[**plan**](plan.md) and [the *big* plan](plan.md)\n",
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md",
+          "to": {
+            "path": "Library/Roadmap/plan_2027.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[plan\\_2027](plan_2027.md) and [the *big* plan](plan_2027.md)\n",
+        "records": [
+          {
+            "id": "plan_2027.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "the same document linked twice, in a list and in a table, with a title and with an address in angle brackets",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "- [my plan](<my plan.md> \"The plan\")\n\n| what | where |\n| --- | --- |\n| plan | [here](my%20plan.md 'again') |\n",
+      "records": [
+        {
+          "id": "my plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/my plan.md",
+          "to": {
+            "path": "Library/Roadmap/plan.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "- [plan](plan.md \"The plan\")\n\n| what | where |\n| --- | --- |\n| plan | [here](plan.md 'again') |\n",
+        "records": [
+          {
+            "id": "plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "other alphabets and emoji before a link and in a name",
+      "note": {
+        "path": "Library/Ünïcödé/q1.md",
+        "section": null
+      },
+      "md": "Ünïcödé 😀 [März](M%C3%A4rz.md) and [日本語](<日本語 ノート.md>)\n",
+      "records": [
+        {
+          "id": "März.md",
+          "file": "f-march"
+        },
+        {
+          "id": "日本語 ノート.md",
+          "file": "f-jp"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-march",
+          "section": null,
+          "path": "Library/Ünïcödé/März.md",
+          "to": {
+            "path": "Library/Ünïcödé/April 😀.md",
+            "section": null
+          }
+        },
+        {
+          "fileId": "f-jp",
+          "section": null,
+          "path": "Library/Ünïcödé/日本語 ノート.md",
+          "to": {
+            "path": "Library/日本語/ノート.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "Ünïcödé 😀 [April 😀](<April 😀.md>) and [日本語](../日本語/ノート.md)\n",
+        "records": [
+          {
+            "id": "../日本語/ノート.md",
+            "file": "f-jp"
+          },
+          {
+            "id": "April 😀.md",
+            "file": "f-march"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a link that already leads there, written another way, is kept as written",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Roadmap/q1-2027.md",
+          "section": null
+        }
+      },
+      "md": "[plan](./plan.md#when) and [Plan](../Roadmap/plan.md)\n",
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "../Roadmap/plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        }
+      ],
+      "to": {
+        "text": "[plan](./plan.md#when) and [Plan](plan.md)\n",
+        "records": [
+          {
+            "id": "plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a record the note no longer uses is no reason to write it",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[plan](plan.md)\n",
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "old.md",
+          "file": "f-old"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        },
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "but it goes with a write that has one",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[plan](plan.md) and [launch-plan](../GTM/launch-plan.md)\n",
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "old.md",
+          "file": "f-old"
+        },
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        },
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[plan](plan.md) and [launch](../GTM/launch.md)\n",
+        "records": [
+          {
+            "id": "../GTM/launch.md",
+            "file": "f-launch"
+          },
+          {
+            "id": "plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a note with Windows line ends is left as written: where its links are is not known",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[launch-plan](../GTM/launch-plan.md)\r\nand more\r\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "a document whose file is gone, and one in a section this reader is not in, keep their links and their records",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/q1.md",
+          "section": null
+        }
+      },
+      "md": "[gone](gone.md) and [theirs](<../../Shared with me/Board/board-plan.md>)\n",
+      "records": [
+        {
+          "id": "gone.md",
+          "file": "f-gone"
+        },
+        {
+          "id": "../../Shared with me/Board/board-plan.md",
+          "file": "f-board"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-board",
+          "section": "s-board",
+          "path": "Shared with me/Board/board-plan.md"
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "nothing in code, a picture or a reference link is touched",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "`[plan](plan.md)` ![plan](plan.md) [plan][p] and [plan](plan.md)\n\n```\n[plan](plan.md)\n```\n\n[p]: plan.md\n",
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md",
+          "to": {
+            "path": "Library/Roadmap/roadmap.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "`[plan](plan.md)` ![plan](plan.md) [plan][p] and [roadmap](roadmap.md)\n\n```\n[plan](plan.md)\n```\n\n[p]: plan.md\n",
+        "records": [
+          {
+            "id": "roadmap.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "where nothing has a file id (a folder that does not sync), a link by its path follows its document under a stand-in, and no record is written",
+      "note": {
+        "path": "notes/todo.md",
+        "section": null
+      },
+      "md": "[plan](plan.md), [the idea](ideas/idea.md) and [plan again](./plan.md#next)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": "\u0000notes/plan.md",
+          "section": null,
+          "path": "notes/plan.md",
+          "to": {
+            "path": "notes/archive/plan-2026.md",
+            "section": null
+          }
+        },
+        {
+          "fileId": "\u0000notes/ideas/idea.md",
+          "section": null,
+          "path": "notes/ideas/idea.md"
+        }
+      ],
+      "to": {
+        "text": "[plan-2026](archive/plan-2026.md), [the idea](ideas/idea.md) and [plan again](archive/plan-2026.md#next)\n",
+        "records": []
+      }
+    },
+    {
+      "about": "and a note that moves there has its links written from its new place",
+      "note": {
+        "path": "notes/todo.md",
+        "section": null,
+        "to": {
+          "path": "notes/done/2026/todo.md",
+          "section": null
+        }
+      },
+      "md": "[plan](plan.md) and [the idea](ideas/idea.md)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": "\u0000notes/plan.md",
+          "section": null,
+          "path": "notes/plan.md"
+        },
+        {
+          "fileId": "\u0000notes/ideas/idea.md",
+          "section": null,
+          "path": "notes/ideas/idea.md"
+        }
+      ],
+      "to": {
+        "text": "[plan](../../plan.md) and [the idea](../../ideas/idea.md)\n",
+        "records": []
+      }
+    },
+    {
+      "about": "a note's html version has no id of its own: a link to it follows the note, and only the note's record is written",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "[the page](../GTM/launch-plan.html) and [launch-plan](../GTM/launch-plan.md)\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        },
+        {
+          "fileId": "\u0000library/gtm/launch-plan.html",
+          "section": null,
+          "path": "Library/GTM/launch-plan.html",
+          "to": {
+            "path": "Library/GTM/launch.html",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[the page](../GTM/launch.html) and [launch](../GTM/launch.md)\n",
+        "records": [
+          {
+            "id": "../GTM/launch.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a stand-in alone is no reason to write a note",
+      "note": {
+        "path": "notes/todo.md",
+        "section": null
+      },
+      "md": "[plan](plan.md)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": "\u0000notes/plan.md",
+          "section": null,
+          "path": "notes/plan.md"
+        },
+        {
+          "fileId": "\u0000notes/other.md",
+          "section": null,
+          "path": "notes/other.md",
+          "to": {
+            "path": "notes/another.md",
+            "section": null
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "a comment's link keeps its record, under the destination the comment says, while the text's link to the same document is written with its new name",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "See [launch-plan](../GTM/launch-plan.md).\n",
+      "said": [
+        "as [launch-plan](../GTM/launch-plan.md) says",
+        "no link in this one"
+      ],
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "See [launch](../GTM/launch.md).\n",
+        "records": [
+          {
+            "id": "../GTM/launch-plan.md",
+            "file": "f-launch"
+          },
+          {
+            "id": "../GTM/launch.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "the note moved: the record of a comment's link stays as it is, though the text's are written from the note's new place",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/2026/q1.md",
+          "section": null
+        }
+      },
+      "md": "[plan](plan.md)\n",
+      "said": [
+        "[risks](risks.md) first"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "risks.md",
+          "file": "f-risks"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        },
+        {
+          "fileId": "f-risks",
+          "section": null,
+          "path": "Library/Roadmap/risks.md"
+        }
+      ],
+      "to": {
+        "text": "[plan](../../Roadmap/plan.md)\n",
+        "records": [
+          {
+            "id": "../../Roadmap/plan.md",
+            "file": "f-plan"
+          },
+          {
+            "id": "risks.md",
+            "file": "f-risks"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a comment's link with no record gets one by its path as it led before the move, as a link of the text does",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/q1.md",
+          "section": null
+        }
+      },
+      "md": "[plan](plan.md)\n",
+      "said": [
+        "[risks](risks.md)"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        },
+        {
+          "fileId": "f-risks",
+          "section": null,
+          "path": "Library/Roadmap/risks.md"
+        }
+      ],
+      "to": {
+        "text": "[plan](../Roadmap/plan.md)\n",
+        "records": [
+          {
+            "id": "../Roadmap/plan.md",
+            "file": "f-plan"
+          },
+          {
+            "id": "risks.md",
+            "file": "f-risks"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a note with no link in its text: its comment's link gets its record when what it leads to is renamed, and the text is as it was",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "Nothing here links.\n",
+      "said": [
+        "see [plan](plan.md)"
+      ],
+      "records": [],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md",
+          "to": {
+            "path": "Library/Roadmap/2027 plan.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "Nothing here links.\n",
+        "records": [
+          {
+            "id": "plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a comment's link that has its record is no reason to write a note: its words are never written again",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "Nothing here links.\n",
+      "said": [
+        "see [risks](risks.md)"
+      ],
+      "records": [
+        {
+          "id": "risks.md",
+          "file": "f-risks"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-risks",
+          "section": null,
+          "path": "Library/Roadmap/risks.md",
+          "to": {
+            "path": "Library/Roadmap/hazards.md",
+            "section": null
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "a comment's link to a document with no file id has nothing to follow it by: no record is written with a stand-in",
+      "note": {
+        "path": "notes/todo.md",
+        "section": null
+      },
+      "md": "[plan](plan.md)\n",
+      "said": [
+        "[plan](plan.md) and [the idea](ideas/idea.md)"
+      ],
+      "records": [],
+      "docs": [
+        {
+          "fileId": "\u0000notes/plan.md",
+          "section": null,
+          "path": "notes/plan.md",
+          "to": {
+            "path": "notes/archive/plan-2026.md",
+            "section": null
+          }
+        },
+        {
+          "fileId": "\u0000notes/ideas/idea.md",
+          "section": null,
+          "path": "notes/ideas/idea.md"
+        }
+      ],
+      "to": {
+        "text": "[plan-2026](archive/plan-2026.md)\n",
+        "records": []
+      }
     }
   ],
   "inWords": [

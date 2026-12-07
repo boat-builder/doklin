@@ -3,153 +3,50 @@
 //! A link between documents is a relative markdown link, and its note's
 //! sidecar files the id of the file each one means (docs/cloud.md *Links*).
 //! The editor resolves the links of the one note it shows (src/docLinks.ts).
-//! Which notes link to a document takes every note the device holds, so the
-//! engine says it (`cloud_linkers`): for the Mac and the iPhone alike, in a
-//! workspace that syncs and in a folder that doesn't, offline.
+//! What takes every note the device holds is the engine's, for the Mac and
+//! the iPhone alike, in a workspace that syncs and in a folder that
+//! doesn't, offline:
 //!
-//! What is here is ported, and held to verify-harness/links-fixture.json
-//! with what it mirrors — change both:
+//! - which notes link to a document (`cloud_linkers`, here);
+//! - writing the links to what the app moved from where it is now
+//!   (`cloud_links_moved`, `moved.rs`).
 //!
-//! - `links_in`: the inline links of a note's markdown, as the worker finds
-//!   them (`linksIn`, cloud-worker/src/noteLinks.ts; the fixture's `written`);
-//! - `link_key` and `key_target`: the key a link's record is filed under and
-//!   where a key leads (`linkKey`, `keyTarget`, src/docLinks.ts; the
-//!   fixture's `key` and `target`).
+//! The rules are ported, and held to verify-harness/links-fixture.json with
+//! what they mirror — change both:
+//!
+//! - `written.rs`: the inline links of a note's markdown and where each is
+//!   (`linksIn`, cloud-worker/src/noteLinks.ts; the fixture's `written`);
+//! - `rule.rs`: a link's key, where a key leads, the path between two
+//!   notes, and what a save writes (src/docLinks.ts; `key`, `target`,
+//!   `relativePath`);
+//! - `words.rs`: the links a comment's words write, and the link records a
+//!   sidecar is to hold with them (`linksInWords`, `linksForSidecar`,
+//!   src/docLinks.ts; `inWords`, `sidecar`);
+//! - `moved.rs`: what a move does to a note's links (`afterMove`,
+//!   cloud-worker/src/movedLinks.ts; `moved`).
 //!
 //! And when a note links to a document is the rule of the worker's `links`
 //! index (`targetsOf`, cloud-worker/src/search.ts), which a browser and
 //! `doklin links --to` answer from: change both.
 
+pub(crate) mod moved;
+pub(crate) mod rule;
+pub(crate) mod words;
+pub(crate) mod written;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 
 use crate::cloud::link::PageLink;
 use crate::cloud::scan::{scan_local, ScanEntry};
 use crate::cloud::space::{split_name, Reach};
 use crate::sidecar;
 
-/* ---------- A link, as a note writes it ---------- */
-
-/// The address of every inline link of `md`, in the order the text has
-/// them: `[words](address)`, with `<…>` around an address and its escapes
-/// undone. A reference link, an autolink and a bare web address are not
-/// links to documents, and neither is anything in code or in an html block.
-pub fn links_in(md: &str) -> Vec<String> {
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    Parser::new_ext(md, options)
-        .filter_map(|event| match event {
-            Event::Start(Tag::Link { link_type: LinkType::Inline, dest_url, .. }) => Some(dest_url.into_string()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Whether `raw` starts with a scheme: `^[a-z][a-z0-9+.-]*:`, in any case.
-fn has_scheme(raw: &str) -> bool {
-    let mut chars = raw.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
-        return false;
-    }
-    for c in chars {
-        if c == ':' {
-            return true;
-        }
-        if !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')) {
-            return false;
-        }
-    }
-    false
-}
-
-/// `decodeURIComponent`: every `%XX` as the byte it names, the whole read as
-/// UTF-8. None where JavaScript throws: a `%` without two hex digits after
-/// it, or bytes that are not UTF-8.
-fn decode_uri_component(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'%' {
-            out.push(bytes[i]);
-            i += 1;
-            continue;
-        }
-        let hex = bytes.get(i + 1..i + 3)?;
-        let high = (hex[0] as char).to_digit(16)?;
-        let low = (hex[1] as char).to_digit(16)?;
-        out.push((high * 16 + low) as u8);
-        i += 3;
-    }
-    String::from_utf8(out).ok()
-}
-
-/// `.` and `..` folded out of a slash path, the way the filesystem would
-/// (`normalizePath`). A `..` that climbs past the start of a relative path
-/// is kept.
-fn normalize_path(p: &str) -> String {
-    let absolute = p.starts_with('/');
-    let mut out: Vec<&str> = Vec::new();
-    for seg in p.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if out.last().is_some_and(|last| *last != "..") {
-                    out.pop();
-                } else if !absolute {
-                    out.push("..");
-                }
-            }
-            seg => out.push(seg),
-        }
-    }
-    format!("{}{}", if absolute { "/" } else { "" }, out.join("/"))
-}
-
-const MARKDOWN_SUFFIXES: [&str; 4] = [".md", ".markdown", ".mdown", ".mkd"];
-
-/// Whether a path names a markdown note.
-fn is_markdown(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    MARKDOWN_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
-}
-
-/// Whether a path names a document, as a link's key is read
-/// (`isDocumentPath`): by its ending alone.
-fn is_document_path(path: &str) -> bool {
-    is_markdown(path) || path.to_ascii_lowercase().ends_with(".html")
-}
-
-/// The key a link's record is filed under: its address's path, decoded, with
-/// `.` and `..` folded. None for a link that is not to a document of the
-/// workspace: an address with a scheme, a `#heading` of the note itself, a
-/// path from a disk's root, a file that is not a document.
-pub fn link_key(href: &str) -> Option<String> {
-    // What JavaScript's `trim` takes off.
-    let raw = href.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
-    if has_scheme(raw) || raw.starts_with("//") {
-        return None;
-    }
-    let path = raw.find(['#', '?']).map_or(raw, |at| &raw[..at]);
-    if path.is_empty() || path.starts_with('/') {
-        return None;
-    }
-    // A malformed escape sequence: the path as written.
-    let key = normalize_path(&decode_uri_component(path).unwrap_or_else(|| path.to_string()));
-    (!key.is_empty() && is_document_path(&key)).then_some(key)
-}
-
-/// Where a key leads from the note at `from`; None when it climbs out of
-/// what `from` is relative to.
-pub fn key_target(key: &str, from: &str) -> Option<String> {
-    let path = match from.rfind('/').map(|at| &from[..at]).filter(|folder| !folder.is_empty()) {
-        Some(folder) => normalize_path(&format!("{folder}/{key}")),
-        None => normalize_path(key),
-    };
-    (!(path.is_empty() || path == ".." || path.starts_with("../"))).then_some(path)
-}
+pub use moved::Rewritten;
+pub use rule::{key_target, link_key};
+use rule::is_markdown;
+use written::links_in;
 
 /* ---------- What a note links to ---------- */
 
@@ -173,7 +70,7 @@ fn note_links(text: &str, meta: Option<&str>) -> NoteLinks {
         return out;
     }
     let records: HashMap<String, String> = meta.map(sidecar::links_of).unwrap_or_default().into_iter().collect();
-    for href in links_in(text) {
+    for href in links_in(text).into_iter().map(|link| link.href) {
         if let Some(page) = PageLink::parse(&href) {
             out.pages.push((page.ws_id, page.file));
             continue;
@@ -243,6 +140,11 @@ pub struct Section {
 }
 
 impl Section {
+    /// A folder that doesn't sync, which is one section.
+    fn folder(root: &Path) -> Section {
+        Section { id: String::new(), library: false, root: root.to_path_buf(), reach: Reach::default(), prefix: String::new() }
+    }
+
     /// A path of this section as the workspace spells it.
     fn ws_rel(&self, rel: &str) -> String {
         let local = self.reach.local(rel);
@@ -271,19 +173,7 @@ impl Ask {
     /// The document at `rel` of a folder that doesn't sync: the folder is
     /// one section, no file has an id, and every link goes by its path.
     pub(crate) fn folder(root: &Path, rel: String) -> Ask {
-        Ask {
-            workspace: String::new(),
-            sections: vec![Section {
-                id: String::new(),
-                library: false,
-                root: root.to_path_buf(),
-                reach: Reach::default(),
-                prefix: String::new(),
-            }],
-            section: String::new(),
-            rel,
-            files: Vec::new(),
-        }
+        Ask { workspace: String::new(), sections: vec![Section::folder(root)], section: String::new(), rel, files: Vec::new() }
     }
 }
 
@@ -311,16 +201,53 @@ impl Cache {
     }
 }
 
+/// Each section with the files a walk of its folder found.
+type Walked<'a> = Vec<(&'a Section, BTreeMap<String, ScanEntry>)>;
+
+fn walk(sections: &[Section]) -> Walked<'_> {
+    sections.iter().map(|section| (section, scan_local(&section.root, &section.reach).unwrap_or_default())).collect()
+}
+
+/// One markdown note of a walk: its section, its path there, its file, and
+/// what its links name.
+struct Note<'a> {
+    section: &'a Section,
+    rel: &'a str,
+    file: &'a ScanEntry,
+    links: Arc<NoteLinks>,
+}
+
+/// Every markdown note of every section walked, with its links: each is
+/// read once, and again only after it or its sidecar changed (`cache`, by
+/// the folder open at `root`).
+fn notes<'a>(cache: &Cache, root: &str, walked: &'a Walked<'a>) -> Vec<Note<'a>> {
+    let was = cache.of(root);
+    let mut now = Read::new();
+    let mut out = Vec::new();
+    for (section, files) in walked {
+        for (rel, file) in files {
+            if !is_markdown(rel) {
+                continue;
+            }
+            let meta = files.get(&sidecar::sidecar_of(rel));
+            let seen: Seen = ((file.size, file.mtime_ms), meta.map(|m| (m.size, m.mtime_ms)));
+            let links = match was.get(&file.abs) {
+                Some((then, links)) if *then == seen => links.clone(),
+                _ => Arc::new(read_note(&file.abs, meta.map(|m| m.abs.as_path()))),
+            };
+            now.insert(file.abs.clone(), (seen, links.clone()));
+            out.push(Note { section, rel, file, links });
+        }
+    }
+    cache.keep(root, now);
+    out
+}
+
 /// The documents that link to the one `ask` names, by their paths in the
-/// workspace, in order. Every markdown note of every section is read — once,
-/// and again only after it or its sidecar changed (`cache`, by the folder
-/// open at `root`). The document itself is never one of them.
+/// workspace, in order. Every markdown note of every section is read
+/// (`notes`). The document itself is never one of them.
 pub(crate) fn linkers(cache: &Cache, root: &str, ask: &Ask) -> Vec<String> {
-    let walked: Vec<(&Section, BTreeMap<String, ScanEntry>)> = ask
-        .sections
-        .iter()
-        .map(|section| (section, scan_local(&section.root, &section.reach).unwrap_or_default()))
-        .collect();
+    let walked = walk(&ask.sections);
 
     let mut target = Target { files: ask.files.clone(), paths: Vec::new(), library: false };
     for (section, files) in &walked {
@@ -334,29 +261,15 @@ pub(crate) fn linkers(cache: &Cache, root: &str, ask: &Ask) -> Vec<String> {
         );
     }
 
-    let was = cache.of(root);
-    let mut now = Read::new();
-    let mut out = Vec::new();
-    for (section, files) in &walked {
-        let own = section.id == ask.section;
-        for (rel, note) in files {
-            if !is_markdown(rel) {
-                continue;
-            }
-            let meta = files.get(&sidecar::sidecar_of(rel));
-            let seen: Seen = ((note.size, note.mtime_ms), meta.map(|m| (m.size, m.mtime_ms)));
-            let links = match was.get(&note.abs) {
-                Some((then, links)) if *then == seen => links.clone(),
-                _ => Arc::new(read_note(&note.abs, meta.map(|m| m.abs.as_path()))),
-            };
-            let path = section.ws_rel(rel);
-            if !target.paths.contains(&path.to_lowercase()) && links.lead_to(&path, own, &target, &ask.workspace) {
-                out.push(path);
-            }
-            now.insert(note.abs.clone(), (seen, links));
-        }
-    }
-    cache.keep(root, now);
+    let mut out: Vec<String> = notes(cache, root, &walked)
+        .into_iter()
+        .filter_map(|note| {
+            let path = note.section.ws_rel(note.rel);
+            let own = note.section.id == ask.section;
+            let links = !target.paths.contains(&path.to_lowercase()) && note.links.lead_to(&path, own, &target, &ask.workspace);
+            links.then_some(path)
+        })
+        .collect();
     out.sort_by_cached_key(|path| path.to_lowercase());
     out
 }
@@ -372,51 +285,14 @@ fn read_note(note: &Path, meta: Option<&Path>) -> NoteLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
-    fn fixture() -> Value {
-        let at = concat!(env!("CARGO_MANIFEST_DIR"), "/../verify-harness/links-fixture.json");
-        serde_json::from_str(&std::fs::read_to_string(at).expect("the fixture")).expect("the fixture is JSON")
-    }
-
-    #[test]
-    fn a_notes_links_are_found_as_the_worker_finds_them() {
-        let cases = fixture()["written"].as_array().expect("written").clone();
-        assert!(cases.len() > 10, "the cases were not read");
-        for case in cases {
-            let md = case["md"].as_str().unwrap();
-            let hrefs: Vec<&str> = case["hrefs"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
-            assert_eq!(links_in(md), hrefs, "{}", case["about"]);
-        }
-    }
-
-    #[test]
-    fn a_links_key_is_the_apps() {
-        let cases = fixture()["key"].as_array().expect("key").clone();
-        assert!(cases.len() > 10, "the cases were not read");
-        for case in cases {
-            let href = case["href"].as_str().unwrap();
-            assert_eq!(link_key(href).as_deref(), case["key"].as_str(), "{href}");
-        }
-    }
-
-    #[test]
-    fn a_key_leads_where_the_app_says() {
-        let cases = fixture()["target"].as_array().expect("target").clone();
-        assert!(cases.len() > 5, "the cases were not read");
-        for case in cases {
-            let (key, from) = (case["key"].as_str().unwrap(), case["from"].as_str().unwrap());
-            assert_eq!(key_target(key, from).as_deref(), case["path"].as_str(), "{key} from {from}");
-        }
-    }
-
-    fn write(root: &Path, rel: &str, text: &str) {
+    pub(super) fn write(root: &Path, rel: &str, text: &str) {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
 
-    fn meta(records: &[(&str, &str)]) -> String {
+    pub(super) fn meta(records: &[(&str, &str)]) -> String {
         let mut out = String::from("{\"doklin\":\"meta\",\"v\":1}\n");
         for (id, file) in records {
             out.push_str(&format!("{{\"t\":\"link\",\"id\":\"{id}\",\"file\":\"{file}\"}}\n"));
@@ -424,7 +300,7 @@ mod tests {
         out
     }
 
-    fn section(root: &Path, id: &str, prefix: &str) -> Section {
+    pub(super) fn section(root: &Path, id: &str, prefix: &str) -> Section {
         Section {
             id: id.to_string(),
             library: id.is_empty(),
