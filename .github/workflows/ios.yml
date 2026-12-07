@@ -32,6 +32,8 @@ on:
       - "src/flowchart/**"
       - "vite.ios-flowchart.config.ts"
       - "verify-harness/drive-ios.mjs"
+      # The domain the driver starts, which the app is driven against.
+      - "verify-harness/serve-worker.mjs"
       # The cases the core's tests read, beside the Mac's: every shared
       # fixture, so a new one is built here without being named here.
       - "verify-harness/*-fixture.json"

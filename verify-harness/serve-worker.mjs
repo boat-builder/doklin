@@ -58,7 +58,7 @@ const ctx = {
   },
 };
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);
@@ -86,4 +86,13 @@ createServer(async (req, res) => {
   });
   res.writeHead(response.status, outHeaders);
   res.end(Buffer.from(await response.arrayBuffer()));
-}).listen(PORT, () => console.log(`cloud worker on http://localhost:${PORT}`));
+});
+// The client is the one to let an idle connection go, as it is in front of a
+// deployed worker, where Cloudflare holds one far longer than a client does.
+// Node closes one after six seconds by default; the engine's client keeps one
+// for ninety (reqwest's pool) and sends its next request down it, and a
+// request written in the instant the server closes it fails before it is
+// read ("error sending request"). A POST is not sent twice, so the app says
+// the domain couldn't be reached, in a journey whose step fell on that gap.
+server.keepAliveTimeout = 0;
+server.listen(PORT, () => console.log(`cloud worker on http://localhost:${PORT}`));
