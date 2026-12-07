@@ -7,8 +7,9 @@
 // checks the TypeScript against): the key a link's record is filed under,
 // the path between two notes, and what a link opens and shows; the links a
 // comment's words write, what a pick in a comment's field writes and
-// files, and the records a sidecar holds with its comments' links; and the
-// documents the `@` list offers, with what it says of them.
+// files, and the records a sidecar holds with its comments' links; the
+// documents the `@` list offers, with what it says of them; and how the
+// notes that link to a document are listed (`LinkedFrom`).
 
 import XCTest
 @testable import DoklinKit
@@ -273,6 +274,29 @@ final class LinksTests: XCTestCase {
         ] {
             XCTAssertFalse(Workspaces.isPageLink(try url(text)), text)
         }
+    }
+
+    /// *Linked from* lists the notes by name, as a person reads names, each
+    /// with where it is, and only its first few when there are many.
+    func testLinkedFromListsNotesByNameAndTheFirstFewOfMany() {
+        let notes = LinkedFrom.notes(at: [
+            "Library/zeta.md", "My files/Note 10.md", "Library/GTM/note 2.md", "My files/alpha.md", "Library/Alpha.md", "top.md",
+        ])
+        XCTAssertEqual(
+            notes.map(\.path),
+            ["Library/Alpha.md", "My files/alpha.md", "Library/GTM/note 2.md", "My files/Note 10.md", "top.md", "Library/zeta.md"]
+        )
+        XCTAssertEqual(notes[2].name, "note 2")
+        XCTAssertEqual(notes[2].place, "Library › GTM")
+        XCTAssertEqual(notes[4].place, "")
+        XCTAssertEqual(LinkedFrom.count(1), "1 note")
+        XCTAssertEqual(LinkedFrom.count(12), "12 notes")
+
+        let many = LinkedFrom.notes(at: (1...11).map { "Library/n\($0).md" })
+        XCTAssertEqual(LinkedFrom.listed(many, all: false).map(\.name), (1...8).map { "n\($0)" })
+        XCTAssertEqual(LinkedFrom.listed(many, all: true).count, 11)
+        // Show all would bring two more: they are listed as they are.
+        XCTAssertEqual(LinkedFrom.listed(Array(many.prefix(10)), all: false).count, 10)
     }
 
     /// A save's sidecar: while its text is written, the records of both

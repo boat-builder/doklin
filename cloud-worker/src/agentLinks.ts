@@ -410,7 +410,7 @@ export async function getLinks(c: Call): Promise<Response> {
     const found = await linkersOf(c.env, sections, targets);
     if (found instanceof Refusal) return refuse(found);
     if ("indexing" in found) return json({ indexing: true, pending: found.indexing }, 202);
-    answer.to = found.paths.map((p) => ({ path: nameOf(p).stem }));
+    answer.to = found.linkers.map((l) => ({ path: nameOf(l.path).stem }));
     // More sections than one request opens: the rest are the next request's.
     if (found.left.length > 0) answer.next = after + sections.length - found.left.length;
   }

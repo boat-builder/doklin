@@ -174,6 +174,18 @@ export type SearchAnswer = {
  *  still to read, and the caller asks again. */
 export type SearchIndexing = { indexing: true; pending: number };
 
+/* ---------- Who links to a document ---------- */
+
+/** `GET /api/web/links`, answered `200`: the notes that link to the
+ *  document, each by its section and its markdown file there. A `202` is a
+ *  search's (`SearchIndexing`). */
+export type LinkersAnswer = {
+  to: { space: string; fid: string }[];
+  /** There are sections beyond what one request opens: ask again with
+   *  `after` set to this. */
+  next?: number;
+};
+
 /* ---------- The answers ---------- */
 
 /** One row of the directory: a person, or an agent with whose it is. `gone`

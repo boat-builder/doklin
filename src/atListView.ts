@@ -7,12 +7,12 @@
 //
 // The iPhone's note draws its list with this code, in the editor's page.
 // Its comment fields are the app's own, and draw theirs in SwiftUI (`AtRows`,
-// ios/Doklin/CommentsView.swift) from a port of what a row says (`show`,
-// `folderWithin`: `AtList.words`,
-// ios/DoklinKit/Sources/DoklinKit/Markdown/AtList.swift): change both.
+// ios/Doklin/CommentsView.swift) from a port of what a row says (`show`:
+// `AtList.words`, ios/DoklinKit/Sources/DoklinKit/Markdown/AtList.swift):
+// change both.
 
 import { AT_GROUP, type AtRow } from "./atList";
-import { documentName, sectionName, whoCanOpen, type ShareNamed } from "./docLinks";
+import { documentName, folderWithin, sectionName, whoCanOpen, type ShareNamed } from "./docLinks";
 
 /** Where the list goes: beside a place on screen (below it, or above when
  *  there is no room below), or above an on-screen keyboard (the iPhone). */
@@ -33,15 +33,6 @@ export type AtHost = {
   /** A comment's box's list, which the note's own is told from. */
   forComment?: boolean;
 };
-
-/** A document's folder below the one at the top of the workspace: "GTM" for
- *  `Library/GTM/launch-plan.md`, "Finance" for
- *  `Shared with me/Finance/budget.md`. */
-function folderWithin(path: string): string {
-  const parts = path.split("/").slice(0, -1);
-  const skip = ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
-  return parts.slice(skip).join("/");
-}
 
 export class AtListView {
   private readonly el: HTMLDivElement;

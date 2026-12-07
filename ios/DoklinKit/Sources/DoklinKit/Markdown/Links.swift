@@ -440,7 +440,7 @@ public extension DocLinks {
     /// A document's folder below the one at the top of the workspace: "GTM"
     /// for `Library/GTM/launch-plan.md`, "Finance" for
     /// `Shared with me/Finance/budget.md` (`folderWithin`,
-    /// src/atListView.ts: change both).
+    /// src/docLinks.ts: change both).
     static func folderWithin(_ path: String) -> String {
         var folders = path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
         if let top = folders.first, [TreeModel.libraryFolder, TreeModel.myFilesFolder, TreeModel.sharedFolder].contains(String(top)) {
