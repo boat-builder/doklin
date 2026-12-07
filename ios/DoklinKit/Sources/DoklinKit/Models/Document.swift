@@ -27,6 +27,11 @@ public final class DocumentModel {
     /// its mentions mean.
     private var links: [LinkRecord] = []
     private var people: [PersonRecord] = []
+    /// The widths set for its tables' columns, from its sidecar too, and
+    /// which table of `document` each is of, by the table's block
+    /// (`TableWidths.saved`).
+    private var tables: [TableCols] = []
+    public private(set) var tableWidths: [Int: [Double]] = [:]
     /// The html: a page's own, or a note's rendition beside it.
     public private(set) var html: String?
     /// Any other file, as bytes.
@@ -129,7 +134,7 @@ public final class DocumentModel {
                 let source = try workspace.files.text(path)
                 text = source
                 readRecords()
-                document = reading(source)
+                show(reading(source))
                 html = try htmlPath.map { try workspace.files.text($0) }
             case .html:
                 html = try workspace.files.text(path)
@@ -144,11 +149,19 @@ public final class DocumentModel {
         }
     }
 
-    /// What the note's sidecar files for its links and its mentions.
+    /// What the note's sidecar files for its links, its mentions and its
+    /// tables.
     private func readRecords() {
         let meta = (try? workspace.files.text(DocLinks.metaFile(of: path))).map(MetaFile.parse)
         links = meta?.links ?? []
         people = meta?.people ?? []
+        tables = meta?.tcols ?? []
+    }
+
+    /// The note as it was read, and the widths of the tables it has now.
+    private func show(_ read: MarkdownDocument) {
+        document = read
+        tableWidths = TableWidths.saved(tables, in: read)
     }
 
     /// The note as the reader shows it: its links to documents lead where
@@ -164,7 +177,7 @@ public final class DocumentModel {
     public func relink() {
         guard isNote, let text else { return }
         let next = reading(text)
-        if next != document { document = next }
+        if next != document { show(next) }
     }
 
     /* ---------- Linked from ---------- */
@@ -268,7 +281,7 @@ public final class DocumentModel {
         if let after = plan?.then { wrote += try workspace.files.write(sidecar, Data(after.utf8)) }
         text = source
         if links != nil { readRecords() }
-        document = reading(source)
+        show(reading(source))
         if !wrote.isEmpty { await workspace.wrote(Array(Set(wrote))) }
     }
 
