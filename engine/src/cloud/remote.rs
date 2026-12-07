@@ -411,8 +411,9 @@ pub struct DeleteRound {
 /// A private library left with nobody, as the superadmin is told of it
 /// (`GET /api/spaces/unowned`): theirs to take over until the sweep erases
 /// it, thirty days after `deleted_at`. Mirrors `Unowned`
-/// (cloud-worker/src/wire.ts) and `CloudUnowned` (src/cloud.ts): change all
-/// three.
+/// (cloud-worker/src/wire.ts), `CloudUnowned` (src/cloud.ts) and the
+/// iPhone's `UnownedLibrary` (ios/DoklinKit, Payloads.swift): change all
+/// four.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnownedLibrary {

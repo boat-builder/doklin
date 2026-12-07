@@ -94,6 +94,11 @@ public final class Workspaces {
     /// What a person calls this device in a sentence: `iPhone`, `iPad`
     /// (`EngineSetup.deviceKind`).
     public private(set) var kind = "iPhone"
+    /// The first worker a new private library is offered on: the worker's
+    /// `LIBRARIES_FROM` (cloud-worker/src/version.ts), which the engine
+    /// carries (`libraries_from`). Nil until it has said, and none is
+    /// offered before.
+    public internal(set) var librariesFrom: Int?
     /// The last question about many new documents, by workspace root, until
     /// it is answered. Shown only while the workspace's phase asks it.
     public private(set) var adds: [String: CloudPendingAdds] = [:]
@@ -188,6 +193,7 @@ public final class Workspaces {
             return
         }
         Task {
+            librariesFrom = try? await Engine.shared.call("libraries_from", as: Int.self)
             await refresh()
             await followLayoutMoved()
             // Every connected workspace has a history of its own here.
@@ -805,6 +811,10 @@ public final class Workspace: Identifiable {
 
     /// Whether this device may do `action` here, in the worker's words.
     public func may(_ action: String) -> Bool { status?.may(action) ?? true }
+
+    /// The first worker a new private library is offered on, once the
+    /// engine has said (`Workspaces.librariesFrom`).
+    var librariesFrom: Int? { device?.librariesFrom }
 
     /* ---------- What changed, and what was read ---------- */
 

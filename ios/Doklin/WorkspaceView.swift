@@ -95,6 +95,13 @@ struct WorkspaceView: View {
                 SignInView(canCancel: true)
             }
         }
+        // A private library's sheet, asked for from any tab.
+        .sheet(item: $shell.library) { sheet in
+            switch sheet {
+            case .new: NewLibrarySheet(workspace: workspace)
+            case .people(let id): LibraryPeopleSheet(workspace: workspace, id: id)
+            }
+        }
         // Outermost, so everything above — the bar over the tabs, the
         // questions, the sheets — finds them.
         .environment(toaster)
@@ -135,11 +142,12 @@ struct WorkspaceView: View {
     /// from then on. A banner can be chosen before sync has brought what it
     /// is about: the list shows meanwhile, the domain has just been asked
     /// (`Workspaces.chose`), and it opens once it is here, unless the
-    /// person has gone somewhere else by then. What is further back than
-    /// the list's newest pages stays a row in the list.
+    /// person has gone somewhere else by then. A private library left with
+    /// nobody never comes, so nothing is waited for. What is further back
+    /// than the list's newest pages stays a row in the list.
     private func open(notification id: String) async {
         var item = await workspace.notification(id)
-        if let found = item, found.path == nil {
+        if let found = item, found.path == nil, found.kind != .unowned {
             _ = await device.synced(workspace.root, within: Workspaces.arrivalWait)
             item = await workspace.notification(id) ?? found
         }

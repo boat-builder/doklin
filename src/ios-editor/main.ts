@@ -22,14 +22,15 @@
 //
 // The bridge (change both sides with NoteEditor.swift):
 //   native → page   window.doklin.load({markdown, meta, note, name, documents,
-//                     recent, workspace, people, readers, block, prefix,
-//                     naming, tags})
+//                     recent, workspace, people, readers, shares, block,
+//                     prefix, naming, tags})
 //                   window.doklin.head({head, tags})  the block is this now
 //                     (a tag set on another device while nothing in the
 //                     body changed): put back on every write from now on
 //                   window.doklin.documents(list)  the workspace's documents changed
-//                   window.doklin.people({people, readers})  its people
-//                     changed, or who can open the note did
+//                   window.doklin.people({people, readers, shares})  its
+//                     people changed, who can open the note did, or what
+//                     is shared and which private libraries there are
 //                   window.doklin.named({name, note, title, problem})  the
 //                     name now, after the title asked for (problem: why it
 //                     could not be; null when it is)
@@ -91,7 +92,7 @@ import { expandMarkdown, extractMarkdown, markerIds, parseEntityMeta } from "../
 import { CALLOUT_PICK_EVENT, calloutPlugins, removeCallout, setCalloutKind, type CalloutPickDetail } from "../callout";
 import { CALLOUTS, CALLOUT_KINDS, calloutIconSvg } from "../calloutTypes";
 import { configureClipboard, copyAsMarkdown, copyAsMarkdownNotice, copyPlugin } from "../clipboard";
-import { indexDocuments, sectionOf, splitLinkRecords, type WorkspaceDocument } from "../docLinks";
+import { indexDocuments, sectionOf, splitLinkRecords, type ShareNamed, type WorkspaceDocument } from "../docLinks";
 import type { Person } from "../docPeople";
 import {
   configureLinkMark,
@@ -144,6 +145,10 @@ export type Load = {
    *  id: null when everyone in the workspace can. */
   people: Person[] | null;
   readers: string[] | null;
+  /** The shares and the private libraries this person can open, by their
+   *  section's id: the one a document is in is named in the sentence that
+   *  says who can open it (`Sections.named`, ios/DoklinKit). */
+  shares: Record<string, ShareNamed>;
   /** The top-level block to start at, counted from 0; null for the top. */
   block: number | null;
   /** What that block's text begins with: the check that it is the one meant. */
@@ -241,7 +246,7 @@ function toDisk(editorMarkdown: string): Written {
 function contextFor(
   note: string,
   documents: WorkspaceDocument[],
-  from: Pick<LinkContext, "recent" | "workspace" | "people" | "readers">,
+  from: Pick<LinkContext, "recent" | "workspace" | "people" | "readers" | "shares">,
 ): LinkContext {
   const docs = indexDocuments(documents);
   return {
@@ -252,6 +257,7 @@ function contextFor(
     placement: "keyboard",
     people: from.people,
     readers: from.readers,
+    shares: from.shares,
     notify: (message, share) => post({ kind: "notice", message, share: share?.id ?? null }),
   };
 }
@@ -295,6 +301,7 @@ async function load(input: Load): Promise<void> {
       workspace: input.workspace,
       people: input.people,
       readers: input.readers && new Set(input.readers),
+      shares: new Map(Object.entries(input.shares)),
     });
     title.load(input.name);
     const editor = new Crepe({
@@ -482,12 +489,13 @@ function documents(list: WorkspaceDocument[]) {
   follow();
 }
 
-/** The workspace's people changed, or who can open the note did (a share
- *  made from the notice, say): the list `@` opens offers them as they are
- *  now, and each mention shows its person's name now. */
-function people(now: Pick<Load, "people" | "readers">) {
+/** The workspace's people changed, who can open the note did (a share made
+ *  from the notice, say), or what is shared and which private libraries
+ *  there are: the list `@` opens offers them as they are now, and each
+ *  mention shows its person's name now. */
+function people(now: Pick<Load, "people" | "readers" | "shares">) {
   if (!links.note) return;
-  links = { ...links, people: now.people, readers: now.readers && new Set(now.readers) };
+  links = { ...links, people: now.people, readers: now.readers && new Set(now.readers), shares: new Map(Object.entries(now.shares)) };
   follow();
 }
 
@@ -666,7 +674,7 @@ declare global {
       load: (input: Load) => Promise<void>;
       head: (now: { head: string; tags: TagDef[] }) => void;
       documents: (list: WorkspaceDocument[]) => void;
-      people: (now: Pick<Load, "people" | "readers">) => void;
+      people: (now: Pick<Load, "people" | "readers" | "shares">) => void;
       named: (answer: { name: string; note: string; title: string; problem: string | null }) => void;
       command: (name: string) => void;
       markdown: () => Written | null;

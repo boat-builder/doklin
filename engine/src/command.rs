@@ -199,6 +199,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         }
         "device_name" => json(cloud::device_name(core)),
         "bundled_worker_version" => json(cloud::BUNDLED_WORKER_VERSION),
+        "libraries_from" => json(cloud::LIBRARIES_FROM),
         "versions_reconcile" => {
             versions::reconcile(core);
             json(())

@@ -88,9 +88,14 @@ struct BrowseView: View {
                             }
                         }
                         if let words = footnote(group) {
+                            // Marked with the section's own folder, which is
+                            // no row: where a private library just made, and
+                            // holding nothing yet, is brought into view
+                            // (`TreeModel.row(showing:)`).
                             Text(words)
                                 .font(.footnote)
                                 .foregroundStyle(Theme.text3)
+                                .id(group.folder.lowercased())
                         }
                     } header: {
                         header(group)
@@ -127,6 +132,16 @@ struct BrowseView: View {
                         } label: {
                             Label("New folder", systemImage: "folder.badge.plus")
                         }
+                        // Beside Library, and not in it: a section of its
+                        // own, for the people picked.
+                        if workspace.mayMakeLibrary {
+                            Divider()
+                            Button {
+                                shell.library = .new
+                            } label: {
+                                Label("New private library…", systemImage: "lock")
+                            }
+                        }
                     } label: {
                         Label("New", systemImage: "plus")
                     }
@@ -137,6 +152,9 @@ struct BrowseView: View {
         .refreshable { await workspace.syncNow() }
         .onAppear { tree.load() }
         .onChange(of: workspace.changes) { tree.load() }
+        // A private library made, renamed, or with one person more or
+        // fewer, here or anywhere: its heading says so at once.
+        .onChange(of: Sections.libraries(in: workspace.status)) { tree.load() }
         // Also what sync moved before the tree was on screen, as just after launch.
         .onChange(of: workspace.relocated, initial: true) { _, moved in
             if let moved { tree.follow(moved.moves) }
@@ -169,7 +187,7 @@ struct BrowseView: View {
             case .library:
                 Image(systemName: "books.vertical")
                 Text("Library")
-            case .team:
+            case .team(let id):
                 // A private library, under its own name: the lock says only
                 // its people have it, and the count how many they are.
                 Image(systemName: "lock")
@@ -185,6 +203,33 @@ struct BrowseView: View {
                 .accessibilityIdentifier("library-people")
                 if workspace.may("work") {
                     Spacer()
+                    // Its people, its name and deleting it: anyone in it may.
+                    if let library = workspace.library(id) {
+                        Menu {
+                            Button {
+                                shell.library = .people(id)
+                            } label: {
+                                Label("People…", systemImage: "person.2")
+                            }
+                            Button {
+                                acting.rename(library)
+                            } label: {
+                                Label("Rename…", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                acting.delete(library, in: workspace)
+                            } label: {
+                                Label("Delete library…", systemImage: "trash")
+                            }
+                        } label: {
+                            // Room around it: the plus is the next thing along.
+                            Image(systemName: "ellipsis")
+                                .padding(.horizontal, 12)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("\(library.name), its people, name and deleting it")
+                        .accessibilityIdentifier("library-menu")
+                    }
                     Menu {
                         Button {
                             acting.newNote(in: group.folder)

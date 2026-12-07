@@ -2,9 +2,10 @@ import DoklinKit
 import SwiftUI
 
 /// What can be done to a row of the tree — make, rename, move, remove,
-/// share, copy, publish — and the questions each asks. Every change is made
-/// here first and reaches every other device through sync. A screen hosts it
-/// once (`EntryActionsHost`); its rows offer it (`EntryMenu`, `EntrySwipes`).
+/// share, copy, publish — and to a private library from its heading: rename
+/// it, delete it. And the questions each asks. Every change is made here
+/// first and reaches every other device through sync. A screen hosts it once
+/// (`EntryActionsHost`); its rows offer it (`EntryMenu`, `EntrySwipes`).
 @MainActor
 @Observable
 final class EntryActing {
@@ -22,6 +23,11 @@ final class EntryActing {
     var copying: FolderEntry?
     /// Something shared about to be left, or deleted for everyone.
     var question: Question?
+    /// A private library being renamed: its new name is asked first.
+    var renamingLibrary: SpaceStatus?
+    /// A private library deleted here a moment ago: the way back is offered
+    /// at once.
+    var deletedLibrary: SpaceStatus?
     var publishing: PublishTarget?
     /// A folder whose notes are about to be shown as a board, by a tag
     /// asked for first.
@@ -48,6 +54,18 @@ final class EntryActing {
     func rename(_ entry: FolderEntry) {
         newName = entry.name
         renaming = entry
+    }
+
+    func rename(_ library: SpaceStatus) {
+        newName = library.name
+        renamingLibrary = library
+    }
+
+    /// Delete a private library for everyone in it — asked first, naming
+    /// who loses it. It is kept thirty days, and any of its people restores
+    /// it.
+    func delete(_ library: SpaceStatus, in workspace: Workspace) {
+        giveUp(library, in: workspace) { self.deletedLibrary = library }
     }
 
     /// Remove a row. Something shared is not removed like the rows beside
@@ -134,6 +152,16 @@ struct EntryActionsHost: ViewModifier {
                 if let renaming = acting.renaming, workspace.share(renaming) != nil {
                     Text("It is renamed for everyone who can open it.")
                 }
+            }
+            .alert("Rename library", isPresented: shown(\.renamingLibrary)) {
+                TextField("Name", text: $acting.newName)
+                Button("Cancel", role: .cancel) { acting.renamingLibrary = nil }
+                Button("Rename") { renameLibrary() }
+            } message: {
+                Text(LibraryWords.renaming)
+            }
+            .onChange(of: acting.deletedLibrary) { _, library in
+                if let library { offerRestore(of: library) }
             }
             .confirmationDialog(
                 "Remove \(acting.removing?.name ?? "")?",
@@ -237,6 +265,38 @@ struct EntryActionsHost: ViewModifier {
                 acting.failure = (error as? DoklinError)?.message ?? error.localizedDescription
             }
         }
+    }
+
+    /// What refuses a name — one it cannot carry, one this person already
+    /// has a library called — is the engine's sentence.
+    private func renameLibrary() {
+        guard let library = acting.renamingLibrary else { return }
+        let name = acting.newName
+        acting.renamingLibrary = nil
+        Task {
+            do {
+                try await workspace.renameLibrary(library, to: name)
+            } catch {
+                acting.failure = (error as? DoklinError)?.message ?? error.localizedDescription
+            }
+        }
+    }
+
+    /// Deleted for everyone is the one delete with no way back on this
+    /// screen, so the way back is offered at once. It stays in Recently
+    /// deleted.
+    private func offerRestore(of library: SpaceStatus) {
+        acting.deletedLibrary = nil
+        toaster.show(LibraryWords.deleted(library.name), action: Toaster.Action(label: "Restore") {
+            Task {
+                do {
+                    try await workspace.restore(deleted: library.id)
+                    toaster.show(LibraryWords.restored(library.name))
+                } catch {
+                    acting.failure = (error as? DoklinError)?.message ?? error.localizedDescription
+                }
+            }
+        })
     }
 
     private func remove() {
@@ -408,10 +468,13 @@ struct MoveSheet: View {
                     }
                 }
                 ForEach(folders.filter(offered), id: \.self) { folder in
+                    // A private library by its own name, whatever its folder
+                    // is called on this device, with its lock.
+                    let shown = Libraries.shown(folder, in: model.workspace.status)
                     Button {
                         choose(folder)
                     } label: {
-                        Label(folder, systemImage: "folder")
+                        Label(shown.name, systemImage: shown.library ? "lock" : "folder")
                     }
                     .accessibilityIdentifier("move-to-\(folder)")
                 }

@@ -317,7 +317,9 @@ extension WorkspaceFiles {
 extension TreeModel {
     /// The row to bring into view for `path`, by id: its own — or, for a
     /// private library's own folder, which is a heading and no row, the
-    /// first in its list.
+    /// first in its list. One that holds nothing yet has the line that says
+    /// so in place of rows, which the tree marks with the folder's own path
+    /// (ios/Doklin/BrowseView.swift).
     public func row(showing path: String) -> String {
         let lower = path.lowercased()
         return groups.first { $0.name != nil && $0.folder.lowercased() == lower }?.rows.first?.id ?? lower

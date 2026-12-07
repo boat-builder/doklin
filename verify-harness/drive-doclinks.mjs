@@ -892,6 +892,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
         workspace: "Acme",
         people: null,
         readers: null,
+        shares: {},
         block: null,
         prefix: null,
         tags: [],
@@ -943,6 +944,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
         workspace: "Acme",
         people,
         readers: ["m-1"],
+        shares: {},
         block: null,
         prefix: null,
         naming: false,
@@ -979,6 +981,67 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
     `${JSON.stringify(phoneRows)} ${JSON.stringify(notice)}`,
   );
 
+  // A document in a private library: the page is handed the libraries
+  // this person is in, so the list names the one a document is in, and a
+  // pick from a note everyone reads says who can open it. Renamed while the
+  // note is open, the list calls it what it is called now.
+  const inLibrary = {
+    markdown: "# Phone\n\nEnd\n",
+    base: "/doc/Library/",
+    meta: null,
+    note: "Library/phone.md",
+    name: "phone",
+    documents: [
+      { path: "Library/phone.md", fileId: "f-phone", section: null },
+      { path: "Founders/terms.md", fileId: "f-terms", section: "s-found" },
+    ],
+    recent: [],
+    workspace: "Acme",
+    people: null,
+    readers: null,
+    shares: { "s-found": { name: "Founders", alone: false, library: true } },
+    block: null,
+    prefix: null,
+    naming: false,
+    tags: [],
+  };
+  const loads = await phone.evaluate(() => window.doklinMessages.filter((m) => m.kind === "loaded").length);
+  await phone.evaluate((input) => window.doklin.load(input), inLibrary);
+  await poll(() => phone.evaluate((n) => window.doklinMessages.filter((m) => m.kind === "loaded").length > n, loads));
+  const offered = () =>
+    poll(() =>
+      phone.evaluate(() => {
+        const el = [...document.querySelectorAll(".doc-mention-menu")].find((m) => !m.hidden);
+        const rows = el ? [...el.querySelectorAll(".row")].map((r) => `${r.querySelector(".name")?.textContent}: ${r.querySelector(".who")?.textContent}`) : [];
+        return rows.length > 0 ? rows : null;
+      }),
+    );
+  await phone.click("#editor .ProseMirror p:last-of-type");
+  await phone.keyboard.press("End");
+  await phone.keyboard.type(" @ter");
+  const libraryRows = await offered();
+  const noticed = await phone.evaluate(() => window.doklinMessages.filter((m) => m.kind === "notice").length);
+  await phone.keyboard.press("Enter");
+  const libraryNotice = await poll(() => phone.evaluate((n) => window.doklinMessages.filter((m) => m.kind === "notice")[n], noticed));
+  step(
+    "a document in a private library is offered by the library's name, and a pick says who can open it",
+    JSON.stringify(libraryRows) === JSON.stringify(["terms: Only the people in “Founders” can open it."]) &&
+      libraryNotice?.message === "Everyone who can read this note can see “terms”, but only the people in “Founders” can open it." &&
+      libraryNotice.share === null,
+    `${JSON.stringify(libraryRows)} ${JSON.stringify(libraryNotice)}`,
+  );
+  await phone.evaluate(() =>
+    window.doklin.people({ people: null, readers: null, shares: { "s-found": { name: "Partners", alone: false, library: true } } }),
+  );
+  await phone.keyboard.type(" @ter");
+  const renamedRows = await offered();
+  await phone.keyboard.press("Escape");
+  step(
+    "and by its new name once it is renamed, while the note is open",
+    JSON.stringify(renamedRows) === JSON.stringify(["terms: Only the people in “Partners” can open it."]),
+    JSON.stringify(renamedRows),
+  );
+
   // A note's tags under its title, read from the block the page holds; a
   // block changed elsewhere is what a write puts back from then on.
   const list = [
@@ -998,6 +1061,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
         workspace: "Acme",
         people: null,
         readers: null,
+        shares: {},
         block: null,
         prefix: null,
         naming: false,

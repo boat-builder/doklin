@@ -595,8 +595,7 @@ final class EngineLiveTests: XCTestCase {
 
         // A private library she is added to is a section under its own
         // name, beside Library: hers to read and write in with the people
-        // in it, and nobody else's. No app makes one yet; Cy made this one
-        // on the domain.
+        // in it, and nobody else's. Cy made this one, on a device of his.
         try await ask("library?name=Founders")
         let capTable = "Founders/Cap table.md"
         try await eventually(device, root, "the private library Cy added her to, at the top of the workspace") {
@@ -666,6 +665,187 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(workspace.status?.spaces.contains { $0.kind == .team } ?? true)
         browse.load()
         XCTAssertFalse(browse.groups.contains { $0.section == .team(founders.id) })
+
+        // A private library she makes on this iPhone, with Cy in it: a
+        // section of its own at once, under its name, with nothing in it
+        // yet. The harness worker is one that shows a library to every
+        // iPhone it lets in, so one is offered.
+        XCTAssertTrue(
+            workspace.mayMakeLibrary,
+            "worker \(String(describing: workspace.status?.workerVersion)), libraries from \(String(describing: device.librariesFrom))"
+        )
+        let myId = try XCTUnwrap(workspace.status?.meId)
+        let making = NewLibraryModel(workspace: workspace)
+        XCTAssertFalse(making.ready, "it has no name yet")
+        await making.load()
+        XCTAssertNil(making.problem)
+        let cyToPick = try XCTUnwrap(making.others?.first { $0.name == "Cy" }, "\(String(describing: making.others))")
+        XCTAssertFalse(making.others?.contains { $0.id == myId } ?? true, "she is in it without being picked")
+        making.name = "  Deals "
+        making.picked = [cyToPick.id]
+        XCTAssertTrue(making.ready)
+        let madeOnThePhone = await making.make()
+        let deals = try XCTUnwrap(madeOnThePhone, making.problem ?? "it was not made")
+        XCTAssertEqual(deals.kind, .team)
+        XCTAssertEqual(deals.name, "Deals", "without the space around it")
+        XCTAssertEqual(deals.path, "Deals", "its folder is here at once, under its name")
+        XCTAssertEqual(Set(deals.members), [myId, cyToPick.id])
+        XCTAssertTrue(deals.placed, "its people delete and restore it")
+        XCTAssertEqual(workspace.library(deals.id)?.name, "Deals")
+        browse.load()
+        let dealsHeading = try XCTUnwrap(browse.groups.first { $0.section == .team(deals.id) }, "\(browse.groups.map(\.section))")
+        XCTAssertEqual(dealsHeading.people, 2)
+        XCTAssertTrue(dealsHeading.rows.isEmpty, "\(dealsHeading.rows.map(\.entry.path))")
+        XCTAssertEqual(dealsHeading.emptyHint, ShareWords.libraryHint("Deals", people: 2))
+        XCTAssertEqual(browse.row(showing: deals.path), "deals", "nothing in it yet: the line that says so is what is brought into view")
+
+        // Another of that name is the domain's to refuse, and a name a
+        // folder cannot carry the engine's: each in a sentence.
+        let twice = NewLibraryModel(workspace: workspace)
+        twice.name = "Deals"
+        let refused = await twice.make()
+        XCTAssertNil(refused)
+        XCTAssertEqual(twice.problem, "You already have a private library called “Deals”. Give this one another name.")
+        twice.name = "a/b"
+        let unnamed = await twice.make()
+        XCTAssertNil(unnamed)
+        XCTAssertEqual(twice.problem, "A private library needs a name a folder can carry: no slashes or colons, and not starting with a dot.")
+
+        // Its people: she first, then Cy. Kit is added, and taken out again.
+        let dealsPeople = LibraryModel(workspace: workspace, id: deals.id)
+        await dealsPeople.load()
+        XCTAssertNil(dealsPeople.problem)
+        XCTAssertEqual(dealsPeople.name, "Deals")
+        XCTAssertEqual(dealsPeople.people.map(\.id), [myId, cyToPick.id])
+        XCTAssertEqual(dealsPeople.people.map(\.tags), [["you"], []])
+        XCTAssertEqual(dealsPeople.people.last?.name, "Cy")
+        XCTAssertFalse(dealsPeople.alone)
+        let kitToAdd = try XCTUnwrap(dealsPeople.addable.first { $0.email == "kit@example.com" }, "\(dealsPeople.addable)")
+        await dealsPeople.add(kitToAdd.id)
+        XCTAssertNil(dealsPeople.problem)
+        XCTAssertEqual(dealsPeople.people.first?.id, myId, "she is first, however the domain lists them")
+        XCTAssertEqual(Set(dealsPeople.people.map(\.id)), [myId, cyToPick.id, kitToAdd.id])
+        XCTAssertFalse(dealsPeople.addable.contains { $0.id == kitToAdd.id })
+        await dealsPeople.takeOut(kitToAdd.id)
+        XCTAssertNil(dealsPeople.problem)
+        XCTAssertEqual(dealsPeople.people.map(\.id), [myId, cyToPick.id])
+        browse.load()
+        XCTAssertEqual(browse.groups.first { $0.section == .team(deals.id) }?.people, 2)
+
+        // A note in it, for its people — and what makes it worth keeping
+        // once deleted. A sentence about the note names the library.
+        let terms = DocumentModel(workspace: workspace, path: try await FolderModel(workspace: workspace, dir: deals.path).createNote())
+        terms.load()
+        try await terms.rename(to: "Terms")
+        try await terms.save("Kept by its people.\n", over: "")
+        XCTAssertEqual(terms.path, "Deals/Terms.md")
+        XCTAssertEqual(workspace.audience(of: terms.path), "You and 1 other")
+        XCTAssertEqual(Sections.named(in: workspace.status)[deals.id], DocLinks.ShareNamed(name: "Deals", alone: false, library: true))
+        try await sent(device, root)
+
+        // Renamed, for everyone in it: its folder here takes the name at
+        // once, with what is in it, and its people's sheet follows it.
+        try await workspace.renameLibrary(deals, to: " Partners ")
+        let partners = try XCTUnwrap(workspace.library(deals.id), "\(String(describing: workspace.status?.spaces))")
+        XCTAssertEqual(partners.name, "Partners")
+        XCTAssertEqual(partners.path, "Partners", "its folder takes the name")
+        XCTAssertTrue(workspace.files.exists("Partners/Terms.md"), "what is in it went with it")
+        XCTAssertFalse(workspace.files.exists("Deals/Terms.md"))
+        XCTAssertEqual(dealsPeople.name, "Partners")
+        XCTAssertEqual(Sections.named(in: workspace.status)[deals.id]?.name, "Partners")
+        browse.load()
+        XCTAssertEqual(browse.groups.first { $0.section == .team(deals.id) }?.name, "Partners")
+        // The name it has is no change, and one Doklin uses itself is refused.
+        try await workspace.renameLibrary(partners, to: "Partners ")
+        do {
+            try await workspace.renameLibrary(partners, to: "Library")
+            XCTFail("a library was renamed Library")
+        } catch {
+            XCTAssertEqual((error as? DoklinError)?.message, "“Library” is a name Doklin uses itself. Give the library another name.")
+        }
+        XCTAssertEqual(workspace.library(deals.id)?.name, "Partners")
+
+        // Alone in it she cannot leave: a library always has somebody in
+        // it. The domain says so, and nothing of it is given up here.
+        await dealsPeople.takeOut(cyToPick.id)
+        XCTAssertNil(dealsPeople.problem)
+        XCTAssertTrue(dealsPeople.alone)
+        await dealsPeople.leave()
+        XCTAssertEqual(
+            dealsPeople.problem,
+            "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library."
+        )
+        XCTAssertFalse(dealsPeople.gone)
+        XCTAssertTrue(workspace.files.exists("Partners/Terms.md"), "nothing of it was given up")
+        dealsPeople.problem = nil
+        await dealsPeople.add(cyToPick.id)
+        XCTAssertNil(dealsPeople.problem)
+
+        // Deleted for everyone in it: gone from here with no word of news,
+        // and kept to be restored, apart from what was shared.
+        let both = try XCTUnwrap(workspace.library(deals.id))
+        let deleting = Sections.deleteQuestion(both, in: try XCTUnwrap(workspace.status))
+        XCTAssertEqual(deleting.title, "Delete “Partners” for everyone?")
+        XCTAssertTrue(deleting.body.hasPrefix("It is removed from your devices and from those of the other person who can open it."), deleting.body)
+        let saidBeforeDelete = device.notices.count
+        try await workspace.deleteLibrary(both)
+        try await eventually(device, root, "the deleted library, gone from this device") { !workspace.files.exists("Partners/Terms.md") }
+        try await eventually(device, root, "the deleted library, listed to restore") {
+            DeletedShare.libraries(in: workspace.status).contains { $0.id == deals.id }
+        }
+        XCTAssertNil(workspace.library(deals.id))
+        XCTAssertTrue(dealsPeople.gone, "its sheet closes")
+        XCTAssertEqual(dealsPeople.name, "Partners", "under the name it had")
+        XCTAssertEqual(device.notices.count, saidBeforeDelete, "a library deleted here was told as news: \(device.notices.map(\.text))")
+        let deletedLibrary = try XCTUnwrap(DeletedShare.libraries(in: workspace.status).first { $0.id == deals.id })
+        XCTAssertTrue(deletedLibrary.isLibrary)
+        XCTAssertTrue(
+            deletedLibrary.words().hasPrefix("private library · deleted ") && deletedLibrary.words().hasSuffix(" · kept 30 more days"),
+            deletedLibrary.words()
+        )
+        XCTAssertEqual(deletedLibrary.restored, "“Partners” is back, for everyone in it.")
+        XCTAssertFalse(DeletedShare.listed(in: workspace.status).contains { $0.id == deals.id }, "it is listed apart from what was shared")
+        browse.load()
+        XCTAssertFalse(browse.groups.contains { $0.section == .team(deals.id) })
+        // Restored by its id, as the line that said it was deleted offers
+        // at once: back with its people and its note.
+        try await workspace.restore(deleted: deals.id)
+        try await eventually(device, root, "the restored library, back with its note") {
+            workspace.library(deals.id) != nil && workspace.files.exists("Partners/Terms.md")
+        }
+        XCTAssertEqual(Set(workspace.library(deals.id)?.members ?? []), [myId, cyToPick.id], "with its people")
+        XCTAssertFalse(DeletedShare.libraries(in: workspace.status).contains { $0.id == deals.id })
+
+        // A private library left with nobody — somebody made it, alone in
+        // it, and was removed from the workspace — is the superadmin's to
+        // take over. She is told; nobody opens it, so its row leads nowhere
+        // but to the list of what was deleted, which has it.
+        XCTAssertTrue(workspace.recoversLibraries, "\(String(describing: workspace.status?.can))")
+        try await ask("orphaned?name=Old%20deals")
+        let recently = RecentlyDeleted(workspace: workspace)
+        await recently.loadUnowned()
+        let orphan = try XCTUnwrap(recently.unowned.first { $0.name == "Old deals" }, "\(recently.unowned)")
+        XCTAssertEqual(orphan.words(now: orphan.deletedAt), "private library · nobody is in it · kept 30 more days")
+        XCTAssertNil(workspace.library(orphan.id), "nothing of it is on any device")
+        let toldOfOrphan = NotificationsModel(workspace: workspace)
+        await toldOfOrphan.load()
+        let orphanRow = try XCTUnwrap(toldOfOrphan.items?.first { $0.kind == .unowned }, "\(String(describing: toldOfOrphan.items))")
+        XCTAssertEqual(orphanRow.text, "“Old deals” has nobody in it now: Dee was removed")
+        XCTAssertNil(orphanRow.path)
+        XCTAssertEqual(NotificationWords.notHere(orphanRow, on: "iPhone"), "“Old deals” has nobody in it now. It is kept for 30 days, then erased.")
+        // Taken over, she is the one person in it, and it is back with
+        // what was in it; nothing is left to take over, or to be told of.
+        try await recently.takeOver(orphan)
+        XCTAssertFalse(recently.unowned.contains { $0.id == orphan.id }, "\(recently.unowned)")
+        let taken = try XCTUnwrap(workspace.library(orphan.id), "\(String(describing: workspace.status?.spaces))")
+        XCTAssertEqual(taken.name, "Old deals")
+        XCTAssertEqual(taken.members, [myId], "she is the one person in it")
+        try await eventually(device, root, "the library taken over, back with its note") { workspace.files.exists("Old deals/Terms.md") }
+        XCTAssertTrue(try workspace.files.text("Old deals/Terms.md").hasPrefix("# Terms"))
+        await toldOfOrphan.load()
+        XCTAssertFalse(toldOfOrphan.items?.contains { $0.kind == .unowned } ?? true, "\(String(describing: toldOfOrphan.items))")
+        browse.load()
+        XCTAssertEqual(browse.groups.first { $0.section == .team(orphan.id) }?.people, 1)
 
         // Library has a history of its own; the workspace's root, which
         // holds the sections, has none.

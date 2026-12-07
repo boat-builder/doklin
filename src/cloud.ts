@@ -344,8 +344,8 @@ export type CloudSpace = {
 /** A private library left with nobody, as the superadmin is told of it: its
  *  last person was removed from the workspace. Theirs to take over until the
  *  domain erases it, thirty days after `deletedAt`. Mirrors `Unowned`
- *  (cloud-worker/src/wire.ts) and `UnownedLibrary`
- *  (engine/src/cloud/remote.rs): change all three. */
+ *  (cloud-worker/src/wire.ts) and `UnownedLibrary` (engine/src/cloud/remote.rs;
+ *  ios/DoklinKit, Payloads.swift): change all four. */
 export type CloudUnowned = {
   id: string;
   name: string;
@@ -839,7 +839,8 @@ export function sharedMark(cloud: Pick<CloudStatus, "spaces"> | null, share: Clo
 /** Whether *New library…* is offered here: the domain's worker is one that
  *  turns away every iPhone build too old to show a library
  *  (`LIBRARIES_FROM`, cloud-worker/src/version.ts). Not before the domain
- *  has said which worker it runs. */
+ *  has said which worker it runs. The iPhone holds it back the same way
+ *  (`Libraries.mayMake`, ios/DoklinKit) — change both. */
 export function mayMakeLibrary(cloud: CloudStatus | null): boolean {
   return !!cloud && cloud.workerVersion != null && cloud.workerVersion >= LIBRARIES_FROM;
 }
@@ -851,13 +852,14 @@ export const libraryNeedsWorker = (cloud: CloudStatus): string =>
     : `A private library needs a newer worker on ${cloud.domain}. Update the worker from the sync panel, then make one.`;
 
 /** A private library this person is in, live: what its heading's menu and
- *  its People dialog are about. */
+ *  its People dialog are about (`Libraries.library`, ios/DoklinKit — change
+ *  both). */
 export const libraryOf = (cloud: Pick<CloudStatus, "spaces"> | null, id: string): CloudSpace | null =>
   cloud?.spaces.find((s) => s.id === id && s.kind === "team" && s.deletedAt === null) ?? null;
 
 /** The private libraries this person was in that were deleted and can still
  *  be restored, the most recently deleted first: any of a library's people
- *  restores it. */
+ *  restores it (`DeletedShare.libraries`, ios/DoklinKit — change both). */
 export const deletedLibraries = (cloud: Pick<CloudStatus, "spaces"> | null): CloudSpace[] =>
   (cloud?.spaces ?? [])
     .filter((s) => s.kind === "team" && s.deletedAt !== null)
