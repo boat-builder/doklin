@@ -307,6 +307,13 @@ pub enum EngineCmd {
         rel: String,
         reply: oneshot::Sender<Result<Option<crate::links::Ask>, String>>,
     },
+    /// `cloud_links_moved`: what the rewrite after the app's `moves` (each
+    /// workspace-relative, from and to) reads. None while where a share
+    /// sits is not settled.
+    LinksMoved {
+        moves: Vec<(String, String)>,
+        reply: oneshot::Sender<Result<Option<crate::links::moved::MovedAsk>, String>>,
+    },
     /// `cloud_directory`: the workspace's people and agents, asked for
     /// again first when `fresh` and what is held is old.
     Directory {
@@ -980,8 +987,8 @@ impl<R: Remote> Engine<R> {
     /// What a link to the file at `ws_rel` names, and who can open it. None
     /// for a path in no section, and for a file with no id yet. The browser
     /// version says who in the same words (`linkTo`, src/web/address.ts),
-    /// and so does the `@` list (`whoCanOpen`, src/docLinks.ts): change all
-    /// three.
+    /// and so does the `@` list (`whoCanOpen`, src/docLinks.ts, which the
+    /// iPhone ports): change all four.
     pub(crate) fn linked(&self, ws_rel: &str) -> Option<Linked> {
         let (id, rel) = self.place(ws_rel)?;
         let unit = self.units.get(&id)?;
@@ -1080,8 +1087,12 @@ impl<R: Remote> Engine<R> {
     pub(crate) fn linkers_ask(&self, ws_rel: &str) -> Option<crate::links::Ask> {
         let (section, rel) = self.place(ws_rel)?;
         let files = self.units.get(&section)?.document_ids(&rel);
-        let sections = self
-            .units
+        Some(crate::links::Ask { workspace: self.cfg.ws_id.clone(), sections: self.link_sections(), section, rel, files })
+    }
+
+    /// Where every section is on this device, as a walk of its notes needs it.
+    fn link_sections(&self) -> Vec<crate::links::Section> {
+        self.units
             .values()
             .map(|unit| crate::links::Section {
                 id: unit.id.clone(),
@@ -1090,8 +1101,37 @@ impl<R: Remote> Engine<R> {
                 reach: unit.reach.clone(),
                 prefix: unit.prefix.clone(),
             })
-            .collect();
-        Some(crate::links::Ask { workspace: self.cfg.ws_id.clone(), sections, section, rel, files })
+            .collect()
+    }
+
+    /// `cloud_links_moved`: what writing the links around the app's `moves`
+    /// reads (`links::moved::rewrite`), which is not done here for the
+    /// reason `linkers_ask` gives. The file each path names is as this
+    /// device last synced it — what moved is under where it was until a
+    /// pass has gone through — and the notes other devices hold are by the
+    /// last poll. None when what moved is, or holds, something shared whose
+    /// place is not settled yet: a pass settles it (`heed_moves`), and may
+    /// put it back, so nothing is written around it until then. The links
+    /// work by their records meanwhile, and a save writes them.
+    pub(crate) fn links_moved_ask(&self, moves: &[(String, String)]) -> Option<crate::links::moved::MovedAsk> {
+        if moves.iter().any(|(from, to)| !self.shares_at(from, to).is_empty()) {
+            return None;
+        }
+        let mut ids = HashMap::new();
+        for unit in self.units.values() {
+            let listed = unit.state.manifest.files.iter().map(|(fid, file)| (fid, &file.path));
+            let synced = unit.state.files.iter().map(|(fid, file)| (fid, &file.path));
+            // What this device synced last says it over what a manifest lists.
+            for (fid, path) in listed.chain(synced) {
+                ids.insert(unit.ws_rel(path).to_lowercase(), fid.clone());
+            }
+        }
+        Some(crate::links::moved::MovedAsk {
+            sections: self.link_sections(),
+            ids,
+            moves: moves.to_vec(),
+            held: self.lease_holders().into_iter().map(|held| held.path).collect(),
+        })
     }
 
     /* ----- notifications ----- */
@@ -2896,27 +2936,31 @@ impl<R: Remote> Engine<R> {
     async fn heed_moves(&mut self) {
         let said: Vec<(String, String)> = self.app_moves.clone();
         for (from, to) in said {
-            // Shares whose item is what moved, or inside the folder that did.
-            let inside: Vec<(String, String)> = self
-                .units
-                .values()
-                .filter(|u| !u.is_library() && u.kind() != SpaceKind::Private && !self.ending.contains(&u.id))
-                .filter_map(|u| match &u.reach.only {
-                    // A document: one of its own files was renamed, or the folder it is in.
-                    Some(name) => {
-                        let stem = format!("{}/{}", u.prefix, name.local);
-                        let (dir, file) = from.rsplit_once('/')?;
-                        let own = dir.eq_ignore_ascii_case(&u.prefix) && space::of_document(file, &name.local);
-                        let now = if own { to.clone() } else { rebased(&stem, &from, &to)? };
-                        Some((u.id.clone(), now))
-                    }
-                    None => rebased(&u.prefix, &from, &to).map(|now| (u.id.clone(), now)),
-                })
-                .collect();
-            for (id, now) in inside {
+            for (id, now) in self.shares_at(&from, &to) {
                 self.moved_share(&id, &now).await;
             }
         }
+    }
+
+    /// The shares whose item is what the app moved from `from` to `to`, or
+    /// inside the folder that did, as this engine places them now: each
+    /// with where its item went.
+    fn shares_at(&self, from: &str, to: &str) -> Vec<(String, String)> {
+        self.units
+            .values()
+            .filter(|u| !u.is_library() && u.kind() != SpaceKind::Private && !self.ending.contains(&u.id))
+            .filter_map(|u| match &u.reach.only {
+                // A document: one of its own files was renamed, or the folder it is in.
+                Some(name) => {
+                    let stem = format!("{}/{}", u.prefix, name.local);
+                    let (dir, file) = from.rsplit_once('/')?;
+                    let own = dir.eq_ignore_ascii_case(&u.prefix) && space::of_document(file, &name.local);
+                    let now = if own { to.to_string() } else { rebased(&stem, from, to)? };
+                    Some((u.id.clone(), now))
+                }
+                None => rebased(&u.prefix, from, to).map(|now| (u.id.clone(), now)),
+            })
+            .collect()
     }
 
     /// The item of the share `id` is at `now` (workspace-relative: a folder,
@@ -4215,6 +4259,9 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::Linkers { rel, reply }) => {
                         let _ = reply.send(Ok(self.linkers_ask(&rel)));
+                    }
+                    Some(EngineCmd::LinksMoved { moves, reply }) => {
+                        let _ = reply.send(Ok(self.links_moved_ask(&moves)));
                     }
                     Some(EngineCmd::Directory { fresh, reply }) => {
                         let _ = reply.send(Ok(self.directory(fresh).await));

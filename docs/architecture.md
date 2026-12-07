@@ -329,6 +329,36 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   the browser has an entry of the app's that way, so the two never drift
   apart by a step.
 
+## A rename and the links to it (`Documents.relink`)
+
+- `movePath` lands what is typed, moves, then asks `Documents.relink(root,
+  from, to, kind)` and does not wait for it: every link opens its document
+  by its record meanwhile. The Mac has the engine write the notes on disk
+  (`cloud_links_moved`, [cloud.md](cloud.md) *Links*) and says once which
+  could not be written. In a browser the worker writes them, with the move
+  and in the requests `Saving.relink` makes after it
+  (`cloud-worker/README.md`, *The links around a move*), and `relink`
+  resolves at once.
+- **A browser sends everything that waits before it asks for a move**
+  (`Saving.carry`), not only what waits for the thing that moves: the worker
+  writes each note over the text it has, and a save still waiting for a
+  note it wrote would be merged with that line by line, an overlap when the
+  typing is on a link's line.
+- **A browser's move waits for the worker's index of links**: asked for
+  with `wait: true` (`202 {indexing, pending}`, nothing moved), again while
+  `pending` goes down, and without `wait` once two rounds running it did
+  not, so a move never waits for ever (`onceIndexed`, `src/web/saving.ts`;
+  the CLI's `linked`: **change both**).
+- **The note on screen is written under its editor, and that is no change
+  to it.** When its file changes somewhere else the app asks the editor
+  whether what is there reads in as the text it last saved, each link
+  compared by its file and not by how it is written (`readsAs`,
+  `src/linkMark.ts`). Then the file is taken as the one typed over: nothing
+  is read in again, no conflict is raised, and what is typed since stays
+  unsaved text. That holds before the editor has heard of the move and
+  after. A link with no file (a folder that doesn't sync) is compared as
+  written, so there the note is read again, as for any other change.
+
 ## Linked from (`src/LinkedFrom.tsx`)
 
 - The notes that link to a document are listed at its end, on the Mac, in a
@@ -524,7 +554,7 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   before the old name leaves the list. An html-only document has no tags, so
   its card sits with the notes that have no value and never changes column.
 
-## Mentions (`src/docPeople.ts`, `src/personNode.ts`, `src/mentionMenu.ts`)
+## Mentions (`src/docPeople.ts`, `src/personNode.ts`, `src/mentionMenu.ts`, `src/atList.ts`)
 
 Who is told of one: [cloud.md](cloud.md) *Notifications*.
 
@@ -588,6 +618,24 @@ Who is told of one: [cloud.md](cloud.md) *Notifications*.
   Somebody picked in a comment's box is filed at once (`pickedInComment`,
   `src/App.tsx`), which is how a name two people share means the one
   picked.
+- **A comment links a document as a note does**: `[words](destination)` in
+  its body, on one line, with no title (`linksInWords`, `src/docLinks.ts`).
+  Mentions and such links are all a comment's words are read for: nothing
+  else in a comment is markdown, and a link that is not to a document stays
+  the words it is (`wordsParts`, `src/commentWords.ts`). Its file is a
+  `link` record like the text's, and the text and the comments share **one
+  record per destination**: where both write one destination they mean one
+  file (`linksForSidecar`). A comment keeps its words through a rename or a
+  move; what it shows, and what a click opens, follow the file. A document
+  picked in a comment's box is filed at once (`pickedDocInComment`), and so
+  is an agent's, by the worker ([cloud-people-agents.md](cloud-people-agents.md)
+  *Document API*): whoever writes a link knows the file it means. A link
+  typed by hand has no record, and a later write of the sidecar gives it
+  one by its path only where that path is the same file for everyone who
+  reads the document: in the document's own section, or in Library
+  (`opensForReaders`). Anywhere else it goes by its path, as a link without
+  a record always did. A save of the text keeps the records its comments
+  use; a write of a comment alone drops none.
 
 The `@` list:
 
@@ -615,9 +663,18 @@ The `@` list:
   person is told nothing.
 - **Two people of one name in one document**: the list warns
   (`sameNameNotice`), and the first keeps the words.
-- **A comment's box** (`CommentsRail.tsx`, `useMentionBox`) opens the same
-  list, people only, six at most.
-- **The pointer chooses a row only by moving** (`MentionList.pointer`): a
+- **One list wherever an `@` is typed.** A note's text (`mentionMenu.ts`)
+  and a comment's box (`CommentsRail.tsx`, `useAtBox`) ask one answer
+  (`atRows`, `atEnded`, `atNone`, `src/atList.ts`) and are drawn by one
+  list (`AtListView`, `src/atListView.ts`): a rule for one of them alone is
+  a bug. Only what a pick writes is its place's own. A note takes a pill or
+  a link. A comment's box takes plain words, since it is a plain field: a
+  date as words, `@Name`, a document as the link a note's markdown writes
+  (`wordsLink`); they show as a pill and a link once the comment is posted.
+  The iPhone's note is this code in its editor's page; its comment fields
+  are native and ask a port (`Markdown/AtList.swift`), held to
+  `verify-harness/at-fixture.json`: **change both**.
+- **The pointer chooses a row only by moving** (`AtListView.pointer`): a
   list that opens, or is drawn again, under a pointer at rest leaves the
   choice with the keyboard. A browser tells a row the pointer is on it when
   the row appears under it, and Enter would then pick that row: the wrong
@@ -723,13 +780,21 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   somebody else's file: the host says the engine's sentence.
 - Links to documents (`src/linkMark.ts`): Crepe's link mark carries one more
   attribute, `doklin` (the file id, and what the link was read and shown
-  as). The note's records and its place in the workspace must be in the
-  editor's ctx before Crepe parses (`linkRecords`, `personRecords`,
-  `links`), and a change of
+  as). **Every link the editor holds that opens a document holds its
+  file**: one with a record by the record, one without by the document its
+  path leads to (`fileByPath`, the save's rule 3), when it is read in,
+  typed, pasted, or a document comes to be there (`linkBindPlugin`). Held
+  by its path alone, a link loses its document at the next rename and the
+  note is saved without its record. The note's records and its place in the
+  workspace must be in the editor's ctx before Crepe parses (`linkRecords`,
+  `personRecords`, `links`), and a change of
   `links` relinks in place, outside the undo history. A relink is not an
   edit: the editor reports the text as it stood through `onChange`, then the
   relinked text through `onRelinked`, which the host takes as its baseline
-  only when nothing was unsaved. The mark's `toDOM` writes no id into the
+  only when nothing was unsaved. Trap: what the editor writes for a link
+  goes by `links`, so "as it stood" is said before the editor takes the new
+  one (the iPhone's `follow`, `src/ios-editor/main.ts`, the same). The
+  mark's `toDOM` writes no id into the
   page, and nothing on a clipboard holds the records line (*the clipboard*,
   next).
 - The clipboard (`src/clipboard.ts`): a copy, a cut and a drag out of the
@@ -771,6 +836,16 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   (`criticRemark` before `linkPlugins`, in every editor): a comment has to
   be whole in one run of text to be found, and its body is no place for a
   pill.
+- **What a comment says never reaches the markdown parser**
+  (`shieldComments`, `src/criticMark.ts`). In the editor's markdown a
+  thread's entries sit inline in their anchor's paragraph, and a body
+  holding a web or email address, `*emphasis*`, `` `code` `` or a link
+  would be cut into nodes before the comment was found, and the thread
+  lost. Every parse (a note read in, one replaced, a paste) first writes
+  each body as a private-use character, its words in hex, and the
+  character again; the tree pass reads them back, and puts back any shield
+  no comment took (in code, where a comment is only text). Anything new
+  that parses the editor's markdown must go through the same parser.
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
 - Nothing that comes and goes as somebody types may restyle the whole note:

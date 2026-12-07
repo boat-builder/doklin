@@ -12,6 +12,11 @@
 //   (`shownLink`, src/docLinks.ts). That happens before the editor reports
 //   its first markdown, which the app takes as the note's baseline, so
 //   opening a note never makes it unsaved.
+// - **A link with no record** is read as the document its path leads to,
+//   the one a save would record for it (`fileByPath`): when it is read in,
+//   when it is typed or pasted (`linkBindPlugin`), and when a document
+//   comes to be where it leads. So every link the editor holds that opens
+//   a document holds that document, and none is left behind by a rename.
 // - **What the editor hands back** is the note as a save writes it, every
 //   link as *What a save writes* says (`linksToSave`), then a line with the
 //   records the sidecar is to hold (`recordsLine`). The app splits that line
@@ -38,10 +43,12 @@ import { editorViewOptionsCtx, parserCtx } from "@milkdown/kit/core";
 import { linkAttr, linkSchema } from "@milkdown/kit/preset/commonmark";
 import { Slice, type Mark, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
+import { Transform } from "@milkdown/kit/prose/transform";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $ctx, $prose, $remark } from "@milkdown/kit/utils";
 import {
   documentName,
+  fileByPath,
   keyTarget,
   linkKey,
   linksToSave,
@@ -204,11 +211,12 @@ function readNote(tree: MdNode, ctx: Ctx) {
     return;
   }
   const records = (said ?? loading)?.links ?? [];
-  if (records.length === 0) return;
   for (const node of linkNodes(tree)) {
     const key = linkKey(node.url!)!;
-    const record = records.find((r) => r.id === key);
-    if (!record) continue;
+    // One with no record: the document its path leads to.
+    const file = records.find((r) => r.id === key)?.file ?? (note && docs ? fileByPath(note, key, docs) : null);
+    if (file === null) continue;
+    const record = { file };
     const written = { href: node.url!, words: plainText(node) };
     const doc = docs?.byId.get(record.file);
     const shown = doc && note ? shownLink(note.path, written, doc) : written;
@@ -408,53 +416,136 @@ export const linkClosedPlugin = $prose(
 );
 
 /**
+ * The steps that show each link where its file is now, added to `tr`
+ * (which starts at `doc`): a link with a file by that file, and one
+ * without (never given one, or its address changed by hand) by the
+ * document its path leads to, which it holds from then on. `shown`: a
+ * link reads differently for it; `held`: a link holds a file it did not.
+ */
+function showLinks(doc: ProseNode, tr: Transform, ctx: LinkContext): { shown: boolean; held: boolean } {
+  const { note, docs } = ctx;
+  const did = { shown: false, held: false };
+  if (!note || !docs) return did;
+  for (const run of linkRuns(doc)) {
+    const href = run.mark.attrs.href as string;
+    const words = doc.textBetween(run.from, run.to);
+    const has = run.mark.attrs.doklin as LinkFile | null;
+    let d = has && href === has.href ? has : null;
+    if (!d) {
+      const key = linkKey(href);
+      const file = key === null ? null : fileByPath(note, key, docs);
+      if (file === null) continue;
+      d = { file, made: false, href, words, wrote: null, said: null };
+    }
+    const target = docs.byId.get(d.file);
+    if (!target) continue;
+    const written = { href: d.wrote ?? d.href, words: d.said !== null && words === d.words ? d.said : words };
+    const shown = shownLink(note.path, written, target);
+    const shownWords = words === d.words ? shown.words : words;
+    if (d === has && shown.href === d.href && shownWords === words) continue;
+    const mark = run.mark.type.create({
+      ...run.mark.attrs,
+      href: shown.href,
+      doklin: {
+        ...d,
+        href: shown.href,
+        words: shownWords,
+        wrote: shown.href === written.href ? null : written.href,
+        said: shownWords === written.words ? null : written.words,
+      } satisfies LinkFile,
+    });
+    if (shownWords !== words) {
+      // The words as one run, with the marks the link's first run has.
+      const marks = run.mark.removeFromSet(doc.nodeAt(run.from)?.marks ?? []);
+      tr.replaceWith(run.from, run.to, doc.type.schema.text(shownWords, mark.addToSet(marks)));
+    } else {
+      tr.removeMark(run.from, run.to, run.mark).addMark(run.from, run.to, mark);
+    }
+    if (d !== has) did.held = true;
+    if (shown.href !== href || shownWords !== words) did.shown = true;
+  }
+  return did;
+}
+
+/**
  * Show each link with a file where that file is now, and each pill its
  * person's name now, after the documents, the people or the note's own
  * place changed. The step stays out of the undo history: undoing an edit
- * never puts an old name back. False when nothing changed.
+ * never puts an old name back. False when nothing reads differently.
  */
 export function relinkDocument(view: EditorView, ctx: LinkContext): boolean {
-  const { note, docs } = ctx;
-  let tr: Transaction = view.state.tr;
+  const tr: Transaction = view.state.tr;
   // First, while every position is still the document's: a pill is as wide
   // whatever it says.
-  let changed = renamePeople(view.state.doc, tr, ctx.people);
-  if (note && docs) {
-    for (const run of linkRuns(view.state.doc)) {
-      const d = run.mark.attrs.doklin as LinkFile | null;
-      if (!d || run.mark.attrs.href !== d.href) continue;
-      const doc = docs.byId.get(d.file);
-      if (!doc) continue;
-      const words = view.state.doc.textBetween(run.from, run.to);
-      const written = { href: d.wrote ?? d.href, words: d.said !== null && words === d.words ? d.said : words };
-      const shown = shownLink(note.path, written, doc);
-      const shownWords = words === d.words ? shown.words : words;
-      if (shown.href === d.href && shownWords === words) continue;
-      const mark = run.mark.type.create({
-        ...run.mark.attrs,
-        href: shown.href,
-        doklin: {
-          ...d,
-          href: shown.href,
-          words: shownWords,
-          wrote: shown.href === written.href ? null : written.href,
-          said: shownWords === written.words ? null : written.words,
-        } satisfies LinkFile,
-      });
-      if (shownWords !== words) {
-        // The words as one run, with the marks the link's first run has.
-        const marks = run.mark.removeFromSet(view.state.doc.nodeAt(run.from)?.marks ?? []);
-        tr = tr.replaceWith(run.from, run.to, view.state.schema.text(shownWords, mark.addToSet(marks)));
-      } else {
-        tr = tr.removeMark(run.from, run.to, run.mark).addMark(run.from, run.to, mark);
-      }
-      changed = true;
-    }
-  }
+  const renamed = renamePeople(view.state.doc, tr, ctx.people);
+  const links = showLinks(view.state.doc, tr, ctx);
   tr.setMeta(closedKey, true);
-  if (changed) tr.setMeta("addToHistory", false);
+  if (renamed || links.shown || links.held) tr.setMeta("addToHistory", false);
   view.dispatch(tr);
-  return changed;
+  return renamed || links.shown;
+}
+
+const bindKey = new PluginKey("doklin-link-bind");
+
+/**
+ * A link typed, pasted or changed by hand that leads to a document holds
+ * that document from then on, like one read in (`showLinks`). Out of the
+ * undo history, as a relink is.
+ */
+export const linkBindPlugin = $prose(
+  (ctx) =>
+    new Plugin({
+      key: bindKey,
+      appendTransaction(trs, _before, state) {
+        if (!trs.some((tr) => tr.docChanged)) return null;
+        const tr = state.tr;
+        const did = showLinks(state.doc, tr, ctx.get(linkContextCtx.key));
+        return did.shown || did.held ? tr.setMeta("addToHistory", false) : null;
+      },
+    }),
+);
+
+/** `doc` with each link that holds a file written by that file alone,
+ *  wherever it leads and whatever it was written as. */
+function byFile(doc: ProseNode): ProseNode {
+  const tr = new Transform(doc);
+  for (const run of linkRuns(doc)) {
+    const d = run.mark.attrs.doklin as LinkFile | null;
+    if (!d || run.mark.attrs.href !== d.href) continue;
+    const mark = run.mark.type.create({ ...run.mark.attrs, href: `\u0000${d.file}${destinationRest(d.href)}`, doklin: null });
+    tr.removeMark(run.from, run.to, run.mark).addMark(run.from, run.to, mark);
+  }
+  return tr.doc;
+}
+
+/**
+ * Whether a note as its file and its sidecar have it reads in as `mine`, a
+ * text this editor wrote: the same document, with every link to the same
+ * file, wherever the files are now and however a destination is spelled.
+ * Both are read in as the editor reads a note, each with its own records,
+ * and a link that holds a file is compared by that file. That is what makes
+ * links written somewhere else to where their documents moved (a rename:
+ * `Documents.relink`, src/backend.ts) no change to the note, whether or not
+ * this editor has heard of the move yet. False when either cannot be read.
+ */
+export function readsAs(ctx: Ctx, disk: { markdown: string } & NoteRecords, mine: string): boolean {
+  const read = ctx.get(parserCtx);
+  const shown = (markdown: string, records: NoteRecords): ProseNode => {
+    ctx.set(loadRecordsCtx.key, records);
+    try {
+      return byFile(read(markdown));
+    } finally {
+      ctx.set(loadRecordsCtx.key, null);
+    }
+  };
+  const own = splitLinkRecords(mine);
+  try {
+    return shown(disk.markdown, { links: disk.links, people: disk.people }).eq(
+      shown(own.md, { links: own.records, people: own.people }),
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -539,4 +630,4 @@ export function pastedNote(ctx: Ctx, data: DataTransfer): ProseNode | null {
 
 /** Every piece the editor's links and mentions need, in the order they are
  *  used. */
-export const linkPlugins = [linkContextCtx, loadRecordsCtx, pasteSourceCtx, personSchema, linkRemark, linkClosedPlugin].flat();
+export const linkPlugins = [linkContextCtx, loadRecordsCtx, pasteSourceCtx, personSchema, linkRemark, linkClosedPlugin, linkBindPlugin].flat();

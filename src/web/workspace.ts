@@ -1091,6 +1091,11 @@ export class Workspace {
     this.taken();
   }
 
+  /** The person's own My files, by its section's id: none before they have one. */
+  mine(): string[] {
+    return [...this.sections.values()].filter((s) => s.space?.kind === "private").map((s) => s.id);
+  }
+
   /** Read sections again now, by their ids: after a change this page made
    *  to them that it cannot work out for itself. */
   async reread(spaces: string[]): Promise<void> {

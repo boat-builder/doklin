@@ -40,6 +40,7 @@
 //     Markdown its source;
 //   - what is typed is saved once the typing settles, no more often than a
 //     document's pace allows, and at once when the page loses attention;
+//   - an `@` in a comment's box offers a date and people, as the note's;
 //   - a save over a document that moved on is merged, and one that overlaps
 //     leaves the other version beside it as a conflict copy;
 //   - the browser says which document it is editing: a Mac that takes the
@@ -1013,6 +1014,88 @@ async function driveWriting(name) {
   const both = await until(() => saves(from)[0], 15_000);
   const sidecar = await storedAt("Comments.meta.jsonl");
   say("a note with comments is saved with them, in one write", both && both.parts.includes("md") && both.parts.includes("meta") && sidecar.text.includes("Say it plainer."), both ? both.parts.join(" + ") : "not saved");
+
+  // A reply's box offers what the note's `@` does: a date, and the people here.
+  const boxRows = () =>
+    page.locator(".doc-mention-menu.for-comment").evaluate((el) => [...el.querySelectorAll(".group, .row")].map((c) => (c.classList.contains("group") ? `[${c.textContent}]` : c.querySelector(".name").textContent)), undefined, { timeout: 500 }).catch(() => null);
+  const tomorrowWords = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return `${d.toLocaleString("en-US", { month: "long" })} ${d.getDate()}, ${d.getFullYear()}`;
+  });
+  await page.locator(".comment-card").first().click();
+  const replyBox = page.locator(".comment-reply-composer textarea").first();
+  await replyBox.click();
+  from = answered.length;
+  await page.keyboard.type("Ask @");
+  const boxOpened = await until(async () => ((await boxRows()) ?? []).includes("Today"), 15_000);
+  const boxOffered = (await boxRows()) ?? [];
+  await page.keyboard.type("tom");
+  const boxTomorrow = await until(async () => JSON.stringify(await boxRows()) === JSON.stringify(["[Date]", "Tomorrow"]), 15_000);
+  await page.keyboard.press("Enter");
+  const boxSays = await replyBox.inputValue();
+  await page.keyboard.type("please.");
+  await page.keyboard.press("Enter");
+  const replySaved = await until(() => saves(from).some((a) => a.parts.includes("meta")), 15_000);
+  const replied = await storedAt("Comments.meta.jsonl");
+  say(
+    "an @ in a comment's box offers a date and the people here, as the note's does, and a date picked there is saved as words",
+    boxOpened &&
+      boxOffered[0] === "[Date]" &&
+      boxOffered.includes("[People]") &&
+      boxTomorrow &&
+      boxSays === `Ask ${tomorrowWords} ` &&
+      replySaved &&
+      replied.text.includes(`Ask ${tomorrowWords} please.`),
+    `offered ${JSON.stringify(boxOffered)}; the box “${boxSays}”; ${replySaved ? "saved" : "not saved"}`,
+  );
+
+  // And a document: the reply links it as a note would, its record goes in
+  // the sidecar beside the reply, and the link opens the document.
+  await replyBox.click();
+  from = answered.length;
+  await page.keyboard.type("See @hom");
+  const boxHome = await until(async () => JSON.stringify(await boxRows()) === JSON.stringify(["[Documents]", "Home"]), 15_000);
+  await page.keyboard.press("Enter");
+  const linkSays = await replyBox.inputValue();
+  await page.keyboard.type("first.");
+  await page.keyboard.press("Enter");
+  const linkSaved = await until(() => saves(from).some((a) => a.parts.includes("meta")), 15_000);
+  const linked = await storedAt("Comments.meta.jsonl");
+  const home = await storedAt("Home.md");
+  const linkRecords = linked.text.split("\n").filter((l) => l.includes('"t":"link"')).map((l) => JSON.parse(l));
+  const shownLink = page.locator(".comment-entry-body a.comment-link").last();
+  const linkShown = await shownLink.innerText({ timeout: 5_000 }).catch(() => "");
+  await shownLink.click();
+  const linkOpened = await editorHas("Welcome. Read the plan");
+  say(
+    "a document picked in a comment's box is a link in the reply: saved as the words a note links with, its record beside it, and a click opens it",
+    boxHome &&
+      linkSays === "See [Home](Home.md) " &&
+      linkSaved &&
+      linked.text.includes("See [Home](Home.md) first.") &&
+      JSON.stringify(linkRecords) === JSON.stringify([{ t: "link", id: "Home.md", file: home.fid }]) &&
+      linkShown === "Home" &&
+      linkOpened,
+    `the box “${linkSays}”; records ${JSON.stringify(linkRecords)}; shown “${linkShown}”; ${linkOpened ? "opened" : "not opened"}`,
+  );
+  // The note is saved again with its own text changed: the record a comment
+  // alone uses stays in the sidecar.
+  await row("Comments.md").click();
+  await page.getByText("Say it plainer.").first().waitFor({ timeout: 30_000 });
+  from = answered.length;
+  await page.locator(".ProseMirror p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Once more.");
+  const again = await until(() => saves(from)[0], 15_000);
+  const linkKept = await storedAt("Comments.meta.jsonl");
+  await page.locator(".comment-card").first().click();
+  const stillShown = await page.locator(".comment-entry-body a.comment-link").last().innerText({ timeout: 5_000 }).catch(() => "");
+  say(
+    "and the record stays through a save of the note's own text, and a reopening shows the link",
+    !!again && linkKept.text.includes(`{"t":"link","id":"Home.md","file":"${home.fid}"}`) && stillShown === "Home",
+    `${again ? again.parts.join(" + ") : "not saved"}; ${linkKept.text.includes('"t":"link"') ? "kept" : "no record"}; shown “${stillShown}”`,
+  );
 
   /* 8 — leaving with unsaved text */
   stage = "leaving with unsaved text";
@@ -3130,6 +3213,69 @@ async function driveLinks(name) {
     await names(),
   );
   say("…and nothing was asked about the document while it was not shown", quiet);
+
+  /* 4 — renamed here: the worker writes the links around it */
+  stage = "renamed here";
+  const GOAL = `${DIR}/Goal.md`;
+  const AIM = `${DIR}/Aim.md`;
+  const last = async (path) => (await storedAt(path))?.text.trim().split("\n").at(-1);
+  const renameTo = async (path, name) => {
+    await row(path).click({ button: "right" });
+    await page.locator(".sidebar-menu-item").filter({ hasText: /^Rename…$/ }).click();
+    await page.locator(".tree-create-input").fill(name);
+    await page.keyboard.press("Enter");
+  };
+  // What this page sends for Three itself.
+  const sentForThree = () => answered.slice(from).filter((a) => a.method === "PUT" && a.path.includes(encodeURIComponent("Three.md")));
+  await row(THREE).click();
+  await pane().locator(".ProseMirror h1", { hasText: "Three" }).waitFor({ timeout: 20_000 });
+  // Three was written by somebody's request, so its link has no record:
+  // the editor holds it by the document its path leads to all the same.
+  await pane().locator(".ProseMirror").evaluate((el) => el.setAttribute("data-drive-mounted", "1"));
+  const sameEditor = async () => (await pane().locator(".ProseMirror[data-drive-mounted]").count()) === 1;
+  from = answered.length;
+  await renameTo(TARGET, "Goal.md");
+  await row(GOAL).waitFor({ timeout: 30_000 });
+  const moves = answered.slice(from).filter((a) => a.method === "POST" && a.path.startsWith("/api/web/move"));
+  const written = await until(
+    async () => ((await storedAt(TWO))?.text.includes("](../Goal.md)") && (await storedAt(THREE))?.text.includes("](Goal.md)") ? true : null),
+    30_000,
+  );
+  say(
+    "a rename here has the notes that link to it written where it is now, a note in another folder and the one on screen",
+    written && moves.some((a) => a.status === 200),
+    `${await last(TWO)} | ${await last(THREE)} | ${moves.map((a) => a.status).join(",")}`,
+  );
+  const shown = await until(async () => ((await pane().locator('.ProseMirror a[href="Goal.md"]').count()) === 1 ? true : null), 15_000);
+  // Long enough for a save the page would make of its own to have gone.
+  await page.waitForTimeout(4_000);
+  say(
+    "the note on screen shows its link there, in the editor it was in, and the page writes nothing of its own",
+    shown && (await sameEditor()) && sentForThree().length === 0 && (await page.locator(".conflict-banner").count()) === 0,
+    `shown ${Boolean(shown)}, same editor ${await sameEditor()}, sent ${sentForThree().length}, banners ${await page.locator(".conflict-banner").count()}`,
+  );
+  // Renamed again and typed into at once, before the page has read what
+  // the worker wrote: what is on the worker reads in as the note the editor
+  // holds (`readsAs`, src/linkMark.ts), so the typing is saved over it.
+  from = answered.length;
+  await renameTo(GOAL, "Aim.md");
+  await row(AIM).waitFor({ timeout: 30_000 });
+  await pane().locator(".ProseMirror p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Typed after the rename.");
+  const kept = await until(async () => {
+    const text = (await storedAt(THREE))?.text ?? "";
+    return text.includes("Typed after the rename.") && text.includes("](Aim.md)") ? true : null;
+  }, 30_000);
+  say(
+    "what is typed into it right after another rename is saved with its link as written: no conflict, no copy, nothing read in again",
+    kept && (await sameEditor()) && (await page.locator(".conflict-banner").count()) === 0 && !(await storedAt(`${DIR}/Three (conflict).md`)),
+    `${await last(THREE)} | same editor ${await sameEditor()}, banners ${await page.locator(".conflict-banner").count()}`,
+  );
+  const records = (await storedAt(`${DIR}/Three.meta.jsonl`))?.text ?? "";
+  say("and its link's record is the renamed document's", records.includes('"id":"Aim.md"') && records.includes(`"file":"${(await storedAt(AIM))?.fid}"`), records.trim());
+  await row(AIM).click();
+  say("and the renamed document lists them still", await listed("Three,Two"), await names());
   say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
 
   await other.ask(`/api/web/folder?path=${encodeURIComponent(DIR)}`, { method: "DELETE" });

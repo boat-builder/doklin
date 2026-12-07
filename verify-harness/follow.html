@@ -47,6 +47,10 @@
           const n = String(i + 1).padStart(2, "0");
           return [`/docs/many/m${n}.md`, `# M${n}\n\nAbout [f](../f.md).\n`];
         }),
+        // For what a rename asks of the engine (drive-relink.mjs): a note
+        // with an html version beside it.
+        ["/docs/pair.md", `# Pair\n\nA note and its page.\n`],
+        ["/docs/pair.html", `<!doctype html><html><body><h1>Pair</h1></body></html>`],
         [
           "/docs/web.html",
           `<!doctype html><html><head><meta charset="utf-8"><title>Web</title></head><body>` +
@@ -56,6 +60,10 @@
       window.__opened = [];
       window.__writes = [];
       window.__linkersAsked = [];
+      // Each `cloud_links_moved` asked, and what a drive has the engine
+      // answer and write for the next one (`__relink`; nothing by default).
+      window.__relinked = [];
+      window.__relink = null;
       window.__heard = new Map();
       window.__say = (event, payload) => window.__heard.get(event)?.({ event, id: 1, payload });
       window.__mtime = 1000;
@@ -86,6 +94,19 @@
               window.__fs.set(args.path, args.contents);
               window.__writes.push(args.path);
               return Promise.resolve(snap(args.contents));
+            // A move, in memory: a file, or everything under a folder.
+            case "move_path":
+              for (const [path, text] of [...window.__fs]) {
+                if (path !== args.from && !path.startsWith(`${args.from}/`)) continue;
+                window.__fs.delete(path);
+                window.__fs.set(args.to + path.slice(args.from.length), text);
+              }
+              return Promise.resolve(null);
+            // The engine's answer to "these moved": the ask is kept, and a
+            // drive says what was written, having written it.
+            case "cloud_links_moved":
+              window.__relinked.push(args);
+              return Promise.resolve(window.__relink?.(args) ?? { written: [], failed: [] });
             case "path_exists":
               return Promise.resolve(
                 ["/docs", "/docs/sub", "/docs/many"].includes(args.path) || window.__fs.has(args.path),
@@ -103,6 +124,7 @@
                   file("/docs/f.md"),
                   file("/docs/g.md"),
                   file("/docs/h.md"),
+                  file("/docs/pair.md"),
                   file("/docs/web.html"),
                   {
                     kind: "dir",

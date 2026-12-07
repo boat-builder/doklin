@@ -223,7 +223,7 @@ const box = page.locator(".comment-reply-composer textarea");
 await poll(async () => (await box.count()) === 1);
 await box.click();
 await page.keyboard.type("@car");
-await poll(async () => (await tid("comment-people").count()) === 1);
+await poll(async () => (await page.locator(".doc-mention-menu.for-comment").count()) === 1);
 await page.keyboard.press("Enter");
 const boxWarned = await poll(async () => {
   const shown = await toasts();

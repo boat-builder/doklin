@@ -5,8 +5,15 @@
 // file's name now. One whose file this person can't open is shown greyed,
 // with its words as they were saved.
 //
-// A port of src/docLinks.ts's resolving (`linkKey`, `resolveLink`,
-// `shownWords`): change both; verify-harness/links-fixture.json holds them
+// A comment links a document the way a note does, `[words](destination)`
+// in its words, with its record in the same sidecar; and the `@` list of a
+// comment's field offers documents as the note's does.
+//
+// A port of src/docLinks.ts: its resolving (`linkKey`, `resolveLink`,
+// `shownWords`), the links in a comment's words (`linksInWords`,
+// `wordsLink`, `wordsRecord`, `linksForSidecar`) and the `@` list's
+// documents (`documentsFor`, `sectionName`, `whoCanOpen`, `opensForReaders`,
+// `pickNotice`): change both; verify-harness/links-fixture.json holds them
 // to it.
 
 import Foundation
@@ -195,5 +202,337 @@ public extension DocLinks {
             }
         }
         return MarkdownDocument(frontmatter: document.frontmatter, blocks: blocks(document.blocks))
+    }
+}
+
+/// What following a link that opens nothing tells the person, wherever it
+/// was tapped: the reader, a version, a comment.
+public enum LinkProblem {
+    /// A link whose file this person can't open: the engine's sentence for
+    /// one that finds nothing (`Follow`, engine/src/cloud/engine.rs). A
+    /// deleted page and one in a folder this person is not in are never
+    /// told apart.
+    public static func closed(in workspace: String) -> String {
+        "That page isn't one you can open in \(workspace): it may have been deleted, or moved where you can't see it."
+    }
+
+    /// A path with no file at it here.
+    public static func notHere(_ path: String) -> String { "\(DocLinks.name(of: path)) is not in this workspace." }
+
+    /// A path that climbs out of the workspace.
+    public static let outside = "That link leads outside this workspace."
+}
+
+/// A link found in a comment's words: where its `[` is and where it ends,
+/// in UTF-16 units as JavaScript counts them, and its words and destination
+/// with markdown's backslashes read.
+public struct FoundLink: Equatable, Sendable {
+    public let at: Int
+    public let end: Int
+    public let words: String
+    public let href: String
+}
+
+/* ---------- Links in a comment's words ---------- */
+
+public extension DocLinks {
+    /// What a backslash escapes in markdown: ASCII punctuation.
+    private static func escapable(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E: return true
+        default: return false
+        }
+    }
+
+    private static func blank(_ unit: UInt16) -> Bool { unit == 0x20 || unit == 0x09 }
+
+    /// The links `text` writes, in order: `[words](destination)` on one
+    /// line. The words may hold brackets in pairs; the destination is one
+    /// run with no space in it (brackets in pairs), or anything inside
+    /// `<…>`; spaces may stand either side of it. A backslash before
+    /// punctuation is read past, in both. No title, and words that are
+    /// blank are no link.
+    static func links(inWords text: String) -> [FoundLink] {
+        let units = Array(text.utf16)
+        var found: [FoundLink] = []
+        var i = 0
+        while i < units.count {
+            if units[i] == 0x5C {
+                i += 2
+                continue
+            }
+            if units[i] == 0x5B, let link = link(at: i, in: units) {
+                found.append(link)
+                i = link.end
+            } else {
+                i += 1
+            }
+        }
+        return found
+    }
+
+    /// The link whose `[` is at `at`, when `text` writes one there.
+    private static func link(at: Int, in text: [UInt16]) -> FoundLink? {
+        // The words: to the `]` that closes the first `[`.
+        var words: [UInt16] = []
+        var depth = 1
+        var i = at + 1
+        while i < text.count {
+            let unit = text[i]
+            if unit == 0x0A { return nil }
+            if unit == 0x5C, i + 1 < text.count, escapable(text[i + 1]) {
+                words.append(text[i + 1])
+                i += 2
+                continue
+            }
+            if unit == 0x5B {
+                depth += 1
+            } else if unit == 0x5D {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            words.append(unit)
+            i += 1
+        }
+        guard i + 1 < text.count, text[i + 1] == 0x28, !JSText.trim(JSString(units: words)).isEmpty else { return nil }
+        i += 2
+        while i < text.count, blank(text[i]) { i += 1 }
+        // The destination.
+        var href: [UInt16] = []
+        if i < text.count, text[i] == 0x3C {
+            i += 1
+            while true {
+                guard i < text.count else { return nil }
+                let unit = text[i]
+                if unit == 0x0A || unit == 0x3C { return nil }
+                if unit == 0x3E { break }
+                if unit == 0x5C, i + 1 < text.count, escapable(text[i + 1]) {
+                    href.append(text[i + 1])
+                    i += 2
+                } else {
+                    href.append(unit)
+                    i += 1
+                }
+            }
+            i += 1
+        } else {
+            var open = 0
+            while i < text.count {
+                let unit = text[i]
+                // A space or a control character ends it, as in markdown.
+                if unit <= 0x20 || (unit == 0x29 && open == 0) { break }
+                if unit == 0x5C, i + 1 < text.count, escapable(text[i + 1]) {
+                    href.append(text[i + 1])
+                    i += 2
+                    continue
+                }
+                if unit == 0x28 { open += 1 } else if unit == 0x29 { open -= 1 }
+                href.append(unit)
+                i += 1
+            }
+            if open != 0 { return nil }
+        }
+        while i < text.count, blank(text[i]) { i += 1 }
+        guard !href.isEmpty, i < text.count, text[i] == 0x29 else { return nil }
+        return FoundLink(at: at, end: i + 1, words: String(decoding: words, as: UTF16.self), href: String(decoding: href, as: UTF16.self))
+    }
+
+    /// A path as markdown writes it as a link's destination: inside `<…>`
+    /// when it holds a space or anything else that would end it there.
+    static func markdownDestination(_ path: String) -> String {
+        let units = Array(path.utf16)
+        guard units.contains(where: { JSText.isSpace($0) || $0 == 0x28 || $0 == 0x29 || $0 == 0x3C || $0 == 0x3E }) else { return path }
+        var out: [UInt16] = [0x3C]
+        for unit in units {
+            if unit == 0x5C || unit == 0x3C || unit == 0x3E { out.append(0x5C) }
+            out.append(unit)
+        }
+        out.append(0x3E)
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// A link to `document` as a comment on the document at `from` writes
+    /// it: its name as the words, the path between the two as the
+    /// destination.
+    static func wordsLink(from: String, to document: WorkspaceDocument) -> String {
+        var words: [UInt16] = []
+        for unit in documentName(document.path).utf16 {
+            if unit == 0x5C || unit == 0x5B || unit == 0x5D { words.append(0x5C) }
+            words.append(unit)
+        }
+        return "[\(String(decoding: words, as: UTF16.self))](\(markdownDestination(relativePath(from: from, to: document.path))))"
+    }
+
+    /// The record a document picked in a comment's field files, so that the
+    /// link `wordsLink` writes is to that file whatever is at its path
+    /// later; nil for a document with no file id yet (never synced), which
+    /// a path finds.
+    static func wordsRecord(from: String, to document: WorkspaceDocument) -> LinkRecord? {
+        guard let id = key(of: relativePath(from: from, to: document.path)), let file = document.fileId, !file.isEmpty else { return nil }
+        return LinkRecord(id: JSString(id), file: JSString(file))
+    }
+
+    /// Whether a link from a document in section `from` to `document` opens
+    /// for everyone who reads it: `document` is in Library, or in that
+    /// same section.
+    static func opensForReaders(_ document: WorkspaceDocument, from section: String?) -> Bool {
+        document.section == nil || document.section == section
+    }
+
+    /// The link records a document's sidecar is to hold: the ones its text
+    /// uses (`note`, as its editor said them) and one for each document a
+    /// comment on it links (`bodies`), found by the record there is
+    /// (`records`), else by its path where that is the same file for
+    /// everyone who reads it: in the document's own section (`section`, nil
+    /// for Library) or in Library. A comment keeps the words it was written
+    /// with, so its record stays under the destination it says, through a
+    /// rename or a move.
+    ///
+    /// `note` nil is a write that is not of the text (a comment alone
+    /// changed): every record there is stays, since nothing here says which
+    /// the text uses. `documents` nil: the workspace's are not known yet,
+    /// and no path is looked up.
+    static func forSidecar(
+        note: [LinkRecord]?, bodies: [String], records: [LinkRecord], from path: String, section: String?, documents: DocumentIndex?
+    ) -> [LinkRecord] {
+        var order: [JSString] = []
+        var kept: [JSString: JSString] = [:]
+        for record in note ?? records where kept[record.id] == nil {
+            order.append(record.id)
+            kept[record.id] = record.file
+        }
+        // `new Map(…)`: a later record of one destination replaces an earlier one.
+        var filed: [JSString: JSString] = [:]
+        for record in records { filed[record.id] = record.file }
+        for body in bodies {
+            for link in links(inWords: body) {
+                guard let key = key(of: link.href) else { continue }
+                let id = JSString(key)
+                if kept[id] != nil { continue }
+                var file = filed[id]
+                if file == nil, let target = keyTarget(key, from: path), let document = documents?.document(at: target),
+                   let fileId = document.fileId, !fileId.isEmpty, opensForReaders(document, from: section) {
+                    file = JSString(fileId)
+                }
+                guard let file else { continue }
+                order.append(id)
+                kept[id] = file
+            }
+        }
+        return order
+            .compactMap { id in kept[id].map { LinkRecord(id: id, file: $0) } }
+            .sorted { JSText.less($0.id.units, $1.id.units) }
+    }
+}
+
+/* ---------- The list `@` opens ---------- */
+
+public extension DocLinks {
+    /// Where a document is, as a person calls it: "Library", "My files", a
+    /// private library's name, or, for what somebody shared with them, its
+    /// own name.
+    static func sectionName(_ path: String) -> String {
+        let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+        let top = parts.first.map(String.init) ?? ""
+        if top == TreeModel.sharedFolder, parts.count > 1, !parts[1].isEmpty { return documentName(String(parts[1])) }
+        return top
+    }
+
+    /// A document's folder below its section's folder at the top of the
+    /// workspace: "GTM" for `Library/GTM/launch-plan.md`, "Finance" for
+    /// `Shared with me/Finance/budget.md`, "Deals" for
+    /// `Founders/Deals/terms.md` in the private library Founders. A private
+    /// library's folder goes by the library's name, which no path says, so
+    /// the caller says when the document is in a section (`inSection`): only
+    /// the three fixed folders are known by their names (`folderWithin`,
+    /// src/docLinks.ts: change both).
+    static func folderWithin(_ path: String, inSection: Bool = false) -> String {
+        var folders = path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
+        if let top = folders.first,
+           inSection || [TreeModel.libraryFolder, TreeModel.myFilesFolder, TreeModel.sharedFolder].contains(String(top)) {
+            folders = folders.dropFirst()
+        }
+        return folders.joined(separator: "/")
+    }
+
+    /// Who can open a document, as a sentence. The Mac names the share or
+    /// the private library a document is in when it knows it; the iPhone's
+    /// note names neither (its editor's page is told of none), so a
+    /// comment's field names neither.
+    static func whoCanOpen(_ document: WorkspaceDocument, workspace: String) -> String {
+        guard let section = document.section else { return "Everyone in \(workspace) can open it." }
+        if section.hasPrefix("p-") { return "Only you can open it, on any device of yours." }
+        return "Only the people it is shared with can open it."
+    }
+
+    /// What picking `document` for a document in section `from` tells the
+    /// author, when the people who read that are not all people who can
+    /// open it: its name and its folder are in the words for all of them to
+    /// see.
+    static func pickNotice(_ document: WorkspaceDocument, from section: String?) -> String? {
+        // Nobody but its owner reads what is in their My files.
+        guard let theirs = document.section, theirs != section, section?.hasPrefix("p-") != true else { return nil }
+        let name = documentName(document.path)
+        if theirs.hasPrefix("p-") { return "Everyone who can read this note can see “\(name)”, but only you can open it." }
+        return "Everyone who can read this note can see “\(name)”, but only the people it is shared with can open it."
+    }
+
+    private static let wordBreaks = Set("-_.,;:()[]".utf16)
+
+    /// Whether `text` holds `wanted` somewhere, unit for unit.
+    private static func holds(_ text: [UInt16], _ wanted: [UInt16]) -> Bool {
+        guard !wanted.isEmpty else { return true }
+        guard text.count >= wanted.count else { return false }
+        return (0...(text.count - wanted.count)).contains { text[$0...].starts(with: wanted) }
+    }
+
+    /// The documents the `@` list offers the document at `note` for
+    /// `query`, best first. With nothing typed: the document's own folder,
+    /// then what changed lately (`recent`, workspace-relative paths, latest
+    /// first), then the rest. With a query: names that start with it, then
+    /// a word of the name that does, then names that hold it, then folders
+    /// that do; within each, what changed lately first. The document itself
+    /// is never offered.
+    static func offered(for query: String, note: String?, in documents: DocumentIndex, recent: [String]) -> [WorkspaceDocument] {
+        struct Ranked {
+            let document: WorkspaceDocument
+            let tier: Int
+            let lateness: Int
+            let name: [UInt16]
+            let path: [UInt16]
+        }
+        let q = Array(JSText.trim(query).lowercased().utf16)
+        var late: [String: Int] = [:]
+        for (index, path) in recent.enumerated() { late[path.lowercased()] = index }
+        let own = note.map { directory(of: $0).lowercased() }
+        let itself = note?.lowercased()
+        func fit(_ path: String, _ name: [UInt16]) -> Int {
+            let folder = directory(of: path).lowercased()
+            if q.isEmpty { return own == folder ? 0 : 1 }
+            if name.starts(with: q) { return 0 }
+            let words = name.split { JSText.isSpace($0) || wordBreaks.contains($0) }
+            if words.contains(where: { $0.starts(with: q) }) { return 1 }
+            if holds(name, q) { return 2 }
+            return holds(Array(folder.utf16), q) ? 3 : -1
+        }
+        var ranked: [Ranked] = []
+        for document in documents.documents {
+            let lower = document.path.lowercased()
+            if lower == itself { continue }
+            let name = Array(documentName(document.path).lowercased().utf16)
+            let tier = fit(document.path, name)
+            if tier < 0 { continue }
+            ranked.append(Ranked(
+                document: document, tier: tier, lateness: late[lower] ?? Int.max, name: name, path: Array(document.path.utf16)
+            ))
+        }
+        return ranked
+            .sorted { a, b in
+                if a.tier != b.tier { return a.tier < b.tier }
+                if a.lateness != b.lateness { return a.lateness < b.lateness }
+                if a.name != b.name { return JSText.less(a.name, b.name) }
+                return JSText.less(a.path, b.path)
+            }
+            .map(\.document)
     }
 }

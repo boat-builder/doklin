@@ -660,6 +660,24 @@ fn mention_words(v: &Value, dry: bool) -> String {
     out
 }
 
+/// What a comment's answer says of the documents it links, each on a line
+/// of its own after the first: what each link opens, or that it opens
+/// nothing.
+fn link_words(v: &Value) -> String {
+    let mut out = String::new();
+    for l in v["links"].as_array().into_iter().flatten() {
+        if l.get("closed").is_some() {
+            out.push_str(&format!(
+                "\n\"{}\" is a link that opens nothing: no document you can open is at its path, which starts from this document's folder.",
+                text(l, "words")
+            ));
+        } else {
+            out.push_str(&format!("\n\"{}\" links to {}.", text(l, "words"), text(l, "path")));
+        }
+    }
+    out
+}
+
 fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -764,10 +782,119 @@ pub fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let to = args.need(1, usage)?;
     args.at_most(2)?;
     let s = session(ctx)?;
+    let said = Cell::new(false);
     let body = json!({ "from": from, "to": to, "dryRun": ctx.dry_run });
-    let v = s.client.send("POST", "move", &[], &[], Some(Body::Json(&body)))?.json()?;
+    // The domain reads its index of links up before it moves anything, so
+    // that every link to what moves is known — for an asker that says it
+    // waits (`wait`, cloud-worker/src/agentDocs.ts). When the index is
+    // getting nowhere the move is asked for without it: a move never waits
+    // for ever.
+    let mut waiting = body.clone();
+    waiting["wait"] = json!(true);
+    let mut v = match linked(&s, ctx, "move", &waiting, &said)? {
+        Some(v) => v,
+        None => s.client.send("POST", "move", &[], &[], Some(Body::Json(&body)))?.json()?,
+    };
+    if !ctx.dry_run {
+        relink(&s, ctx, &mut v, &said);
+    }
     ctx.answer(&v, || moved_words(&v, ctx.dry_run));
     Ok(())
+}
+
+/// A POST that the domain answers `202` while it reads documents into its
+/// index of links, asked again for as long as that is getting somewhere:
+/// `pending` going down. `None` once two rounds running it did not — what
+/// its caller then does without the index is the caller's to say. A browser
+/// goes by the same (`onceIndexed`, src/web/saving.ts).
+fn linked(s: &Session, ctx: &Ctx, route: &str, body: &Value, said: &Cell<bool>) -> Result<Option<Value>, Failure> {
+    let mut last = u64::MAX;
+    let mut stalled = 0;
+    loop {
+        let reply = s.client.send("POST", route, &[], &[], Some(Body::Json(body)))?;
+        let v = reply.json()?;
+        if reply.status != 202 {
+            return Ok(Some(v));
+        }
+        if !said.replace(true) && !ctx.json {
+            eprintln!("Reading the workspace into its index of links — this happens after documents change…");
+        }
+        let pending = v["pending"].as_u64().unwrap_or(0);
+        stalled = if pending < last { 0 } else { stalled + 1 };
+        last = pending;
+        if stalled >= 2 {
+            return Ok(None);
+        }
+    }
+}
+
+/// What the domain says of the links around a move, under a move's `links`
+/// and as the answer of `POST links` (`LinksAnswer`,
+/// cloud-worker/src/wire.ts — change both): the notes it wrote, the
+/// notes it has yet to look at (`None`: it cannot say), where the next round
+/// starts, and the notes it left alone because somebody has them open.
+#[derive(Debug, PartialEq)]
+struct Links {
+    rewritten: u64,
+    left: Option<u64>,
+    next: Option<String>,
+    skipped: u64,
+}
+
+impl Links {
+    fn read(v: &Value) -> Option<Links> {
+        Some(Links {
+            rewritten: v.get("rewritten")?.as_u64()?,
+            left: v.get("left")?.as_u64(),
+            next: v.get("next").and_then(Value::as_str).map(String::from),
+            skipped: v.get("skipped").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+
+    /// As `mv --json` answers it: what every round came to, with no `next` —
+    /// the rounds were this command's to ask for.
+    fn value(&self) -> Value {
+        let mut v = json!({ "rewritten": self.rewritten, "left": self.left });
+        if self.skipped > 0 {
+            v["skipped"] = json!(self.skipped);
+        }
+        v
+    }
+
+    /// One more round's answer, added to what came before it.
+    fn add(&mut self, round: Links) {
+        self.rewritten += round.rewritten;
+        self.skipped += round.skipped;
+        self.left = round.left;
+        self.next = round.next;
+    }
+}
+
+/// Have the links around a move that was made written to the end: the
+/// domain writes as many notes as one request has calls for and says where
+/// the next starts (`links.next`), so it is asked again from there until
+/// none are left. The move's answer then holds what all of it came to. A
+/// round that fails ends it with `left` unknown, never the command: the
+/// move was made.
+fn relink(s: &Session, ctx: &Ctx, moved: &mut Value, said: &Cell<bool>) {
+    let Some(mut links) = Links::read(&moved["links"]) else { return };
+    while links.left != Some(0) {
+        let mut body = json!({ "from": moved["from"], "to": moved["to"], "kind": moved["kind"] });
+        if let Some(after) = &links.next {
+            body["after"] = json!(after);
+        }
+        let round = match linked(s, ctx, "links", &body, said) {
+            Ok(Some(v)) => Links::read(&v),
+            _ => None,
+        };
+        // No answer, or one that starts where it was asked to: it is not asked again.
+        let Some(round) = round.filter(|r| r.left == Some(0) || r.next != links.next) else {
+            links.left = None;
+            break;
+        };
+        links.add(round);
+    }
+    moved["links"] = links.value();
 }
 
 /// The sentence for what a move did, from the worker's answer. Something
@@ -785,9 +912,50 @@ fn moved_words(v: &Value, dry: bool) -> String {
         None => String::new(),
     };
     let mut out = format!("{} {} to {}{}.", if dry { "Would move" } else { "Moved" }, what, text(v, "to"), files);
+    if let Some(links) = Links::read(&v["links"]) {
+        out.push_str(&links_words(&links, dry));
+    }
     let unpublished = strings(&v["unpublished"]);
     if !unpublished.is_empty() {
         out.push_str(&format!(" It is no longer public at {} — publish it again.", list(&unpublished)));
+    }
+    out
+}
+
+/// What became of the links around a move — the links to what moved, and
+/// the links in it — as sentences after the move's own; nothing when no
+/// note links to it.
+fn links_words(links: &Links, dry: bool) -> String {
+    let mut out = String::new();
+    let notes = |n: u64| plural(n as usize, "note", "notes");
+    if dry {
+        match links.left {
+            Some(0) => {}
+            Some(n) => out.push_str(&format!(" The links around it would be rewritten in {}.", notes(n))),
+            None => out.push_str(" How many notes link to it is not known yet."),
+        }
+    } else if links.rewritten > 0 {
+        out.push_str(&format!(" The links around it were rewritten in {}.", notes(links.rewritten)));
+    }
+    if links.skipped > 0 {
+        let one = links.skipped == 1;
+        out.push_str(&format!(
+            " {} open on somebody's device and {} left as {}: {} links still open what moved.",
+            if one { "1 note is".to_string() } else { format!("{} notes are", links.skipped) },
+            match (dry, one) {
+                (true, _) => "would be",
+                (false, true) => "was",
+                (false, false) => "were",
+            },
+            if one { "it is" } else { "they are" },
+            if one { "its" } else { "their" },
+        ));
+    }
+    if !dry && links.left != Some(0) {
+        out.push_str(&format!(
+            " {} could not be checked just now: they still open what moved, and each is rewritten when its note is next saved.",
+            if links.rewritten > 0 { "The rest" } else { "The links around it" }
+        ));
     }
     out
 }
@@ -959,6 +1127,11 @@ pub fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             for c in t["comments"].as_array().into_iter().flatten() {
                 let author = if text(c, "author").is_empty() { "someone" } else { text(c, "author") };
                 lines.push(format!("    {} · {}: {}", author, stamp(c["at"].as_u64().unwrap_or(0)), text(c, "body")));
+                // What its links to documents open now, as `links` shows them.
+                for l in c["links"].as_array().into_iter().flatten() {
+                    let to = if l.get("closed").is_some() { "can't be opened" } else { text(l, "path") };
+                    lines.push(format!("        \"{}\" → {}", text(l, "words"), to));
+                }
             }
         }
         lines.join("\n")
@@ -1015,12 +1188,13 @@ pub fn comment(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             format!("\"{}\", line {}", text(&v, "on"), v["line"])
         };
         format!(
-            "{} thread #{} on {} in {}.{}",
+            "{} thread #{} on {} in {}.{}{}",
             if ctx.dry_run { "Would start" } else { "Started" },
             text(&v, "thread"),
             place,
             text(&v, "path"),
-            mention_words(&v, ctx.dry_run)
+            mention_words(&v, ctx.dry_run),
+            link_words(&v)
         )
     });
     Ok(())
@@ -1037,12 +1211,13 @@ pub fn reply(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let v = s.client.send("POST", "comments", &[], &[], Some(Body::Json(&body)))?.json()?;
     ctx.answer(&v, || {
         format!(
-            "{} thread #{} in {} — it has {} now.{}",
+            "{} thread #{} in {} — it has {} now.{}{}",
             if ctx.dry_run { "Would answer" } else { "Answered" },
             text(&v, "thread"),
             text(&v, "path"),
             plural(v["comments"].as_u64().unwrap_or(0) as usize, "comment", "comments"),
-            mention_words(&v, ctx.dry_run)
+            mention_words(&v, ctx.dry_run),
+            link_words(&v)
         )
     });
     Ok(())
@@ -1424,5 +1599,57 @@ mod tests {
         assert_eq!(moved_words(&dry, true), "Would move the shared document Shared with me/Forecast to Shared with me/Outlook.");
         let nowhere = json!({ "kind": "document", "from": "Shared with me/Outlook", "to": "Shared with me/Outlook", "files": 0, "moved": false });
         assert_eq!(moved_words(&nowhere, false), "The document Shared with me/Outlook is already there — nothing was moved.");
+    }
+
+    #[test]
+    fn a_move_says_what_became_of_the_links_around_it() {
+        let moved = |links: Value| json!({ "kind": "document", "from": "Library/a", "to": "Library/b", "files": 1, "links": links });
+        let said = |links: Value, dry: bool| moved_words(&moved(links), dry);
+        assert_eq!(said(json!({ "rewritten": 0, "left": 0 }), false), "Moved the document Library/a to Library/b (1 file).");
+        assert_eq!(
+            said(json!({ "rewritten": 3, "left": 0 }), false),
+            "Moved the document Library/a to Library/b (1 file). The links around it were rewritten in 3 notes."
+        );
+        assert_eq!(
+            said(json!({ "rewritten": 1, "left": 0, "skipped": 1 }), false),
+            "Moved the document Library/a to Library/b (1 file). The links around it were rewritten in 1 note. 1 note is open on somebody's device and was left as it is: its links still open what moved."
+        );
+        assert_eq!(
+            said(json!({ "rewritten": 0, "left": 0, "skipped": 2 }), false),
+            "Moved the document Library/a to Library/b (1 file). 2 notes are open on somebody's device and were left as they are: their links still open what moved."
+        );
+        assert_eq!(
+            said(json!({ "rewritten": 2, "left": null }), false),
+            "Moved the document Library/a to Library/b (1 file). The links around it were rewritten in 2 notes. The rest could not be checked just now: they still open what moved, and each is rewritten when its note is next saved."
+        );
+        assert_eq!(
+            said(json!({ "rewritten": 0, "left": 4 }), false),
+            "Moved the document Library/a to Library/b (1 file). The links around it could not be checked just now: they still open what moved, and each is rewritten when its note is next saved."
+        );
+        // A dry run counts them and writes none.
+        assert_eq!(said(json!({ "rewritten": 0, "left": 0 }), true), "Would move the document Library/a to Library/b (1 file).");
+        assert_eq!(
+            said(json!({ "rewritten": 0, "left": 5, "skipped": 1 }), true),
+            "Would move the document Library/a to Library/b (1 file). The links around it would be rewritten in 5 notes. 1 note is open on somebody's device and would be left as it is: its links still open what moved."
+        );
+        assert_eq!(
+            said(json!({ "rewritten": 0, "left": null }), true),
+            "Would move the document Library/a to Library/b (1 file). How many notes link to it is not known yet."
+        );
+    }
+
+    #[test]
+    fn the_rounds_of_links_add_up_and_the_last_says_what_is_left() {
+        let mut links = Links::read(&json!({ "rewritten": 4, "left": 9, "next": "/f-1", "skipped": 1 })).unwrap();
+        assert_eq!(links, Links { rewritten: 4, left: Some(9), next: Some("/f-1".into()), skipped: 1 });
+        links.add(Links::read(&json!({ "rewritten": 6, "left": 3, "next": "/f-2" })).unwrap());
+        links.add(Links::read(&json!({ "rewritten": 3, "left": 0 })).unwrap());
+        assert_eq!(links.value(), json!({ "rewritten": 13, "left": 0, "skipped": 1 }));
+        // Nobody can say yet: `left` is null, and is said as null.
+        let unknown = Links::read(&json!({ "rewritten": 0, "left": null })).unwrap();
+        assert_eq!(unknown.left, None);
+        assert_eq!(unknown.value(), json!({ "rewritten": 0, "left": null }));
+        // Something shared, renamed: its answer has no links to read.
+        assert_eq!(Links::read(&Value::Null), None);
     }
 }
