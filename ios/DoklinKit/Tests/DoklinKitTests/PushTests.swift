@@ -232,7 +232,7 @@ final class PushOnceTests: XCTestCase {
     private func notification(_ id: String) throws -> CloudNotification {
         try JSONDecoder().decode(CloudNotification.self, from: Data("""
         {"id":"\(id)","kind":"mention","actor":"m-maya","by":"Maya","text":"Maya mentioned you in “Plan”","name":"Plan",
-         "path":"Library/Plan.md","dir":false,"section":"Library","at":1000,"read":false}
+         "path":"Library/Plan.md","dir":false,"section":"Library","library":false,"at":1000,"read":false}
         """.utf8))
     }
 
