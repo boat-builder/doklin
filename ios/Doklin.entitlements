@@ -9,5 +9,19 @@
 	<array>
 		<string>applinks:doklin.cc</string>
 	</array>
+	<!-- Apple gives the app an address on this device, where a workspace
+	     reaches it while it is closed. `development` is a build Xcode
+	     installs; signing an archive for TestFlight makes it `production`
+	     (which of the two a build is: PushEnvironment). -->
+	<key>aps-environment</key>
+	<string>development</string>
+	<!-- The group the app shares with its notification extension: the secret
+	     that opens a notification (a Keychain group too) and what the two
+	     tell each other (DoklinNotify.entitlements, PushShared.group in
+	     DoklinKit's DoklinPush: change all three). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.sherin.doklin.ios</string>
+	</array>
 </dict>
 </plist>

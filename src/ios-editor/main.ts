@@ -105,11 +105,13 @@ import {
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
 import { setUpTables } from "../tables";
+import { firstBlockPlugin } from "../blockClasses";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { noteTags, type TagDef } from "../tags";
 
-import "@milkdown/crepe/theme/common/style.css";
+// Crepe's common stylesheet, as scripts/editor-styles.mjs takes it.
+import "../styles/crepe.css";
 import "@milkdown/crepe/theme/frame.css";
 import "../styles/tokens.css";
 import "../styles/docLinks.css";
@@ -351,6 +353,7 @@ async function load(input: Load): Promise<void> {
     // As on the Mac: typing in a table and selecting its cells, after the
     // links' clipboard rules (src/tables.ts).
     setUpTables(editor.editor);
+    editor.editor.use(firstBlockPlugin);
     // Last, so the menus and the editor's own keys have them first.
     editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
     editor.on((api) => {

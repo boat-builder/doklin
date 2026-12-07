@@ -11,13 +11,16 @@
 	<false/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
-		<!-- The workspace last selected (Workspaces.remembered). -->
+		<!-- The workspace last selected (Workspaces.remembered), and what the app
+		     and its notification extension tell each other, in their group's
+		     defaults (PushShared). -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+				<string>1C8F.1</string>
 			</array>
 		</dict>
 		<!-- Sizes and modification times of the workspace copies in Documents (WorkspaceFiles; the engine's stat calls). -->

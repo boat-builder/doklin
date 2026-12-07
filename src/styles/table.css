@@ -11,6 +11,22 @@
   display: block;
 }
 
+/* A cell is a positioned box only while something is laid over it: the
+   wash of a selection, a column's resize handle. WebKit (the Mac, the
+   iPhone) gives every positioned box a layer, and while the caret blinks
+   on a layer of its own it tests each later layer against it on every
+   change: with the stock rule, one layer a cell, a letter typed in a note
+   with a 1,000-row table took up to half a second. */
+.milkdown .ProseMirror .dk-table td,
+.milkdown .ProseMirror .dk-table th {
+  position: static;
+}
+
+.milkdown .ProseMirror .dk-table .selectedCell,
+.milkdown .ProseMirror .dk-table :is(td, th):has(> .column-resize-handle) {
+  position: relative;
+}
+
 /* The browser's own highlight sits on the last cell selected; the wash over
    the cells says all there is to say. */
 .milkdown .ProseMirror .dk-table .selectedCell ::selection {

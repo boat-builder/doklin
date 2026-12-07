@@ -808,6 +808,30 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   that parses the editor's markdown must go through the same parser.
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
+- Nothing that comes and goes as somebody types may restyle the whole note:
+  in a note with 12,000 cells that is 100 ms each time.
+  - The caret is an element (`prosemirror-virtual-cursor`) that comes and
+    goes as the editor's first child. A rule on the editor's children that
+    counts them (`:nth-child(1 of …)`) or goes by a neighbour's tag
+    (`h1 + *`) has the engine restyle every block after it each time. The
+    first block and the headings say what they are (`dk-first-block`,
+    `dk-heading`, `src/blockClasses.ts`), and their rules weigh what the
+    ones they replaced did (`App.css`).
+  - No custom property on a class the editor takes and loses
+    (`.ProseMirror-focused`, `.ProseMirror-hideselection`), and no `*` rule
+    under one: every element in the note is restyled.
+  - The editor's stylesheet is `src/styles/crepe.css`, not Crepe's
+    `common/style.css`. `scripts/editor-styles.mjs` writes it and
+    `src/styles/prosemirror.css` from the packages (`--check` in CI; run it
+    after an update of Milkdown or prosemirror-view), without
+    prosemirror-view's `.ProseMirror-hideselection *::selection`, which
+    Crepe's reset outweighs and which costs that restyle.
+- A table cell is not a positioned box, but while something lies over it
+  (`styles/table.css`): WebKit gives each positioned box a layer and tests
+  every one against the blinking caret's on each change.
+- The focused pane has no editor until its tab's document is installed
+  (`editorHere`, `App.tsx`): one made while the document is read would be
+  made of the last note's text and thrown away.
 - Tables (`src/tables.ts`, which sets up `src/tableCells.ts`,
   `src/tableClipboard.ts`, `src/tableCellBreaks.ts` and
   `src/tableCommands.ts` in every editor, the iPhone's page too): nothing
@@ -943,8 +967,7 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   tick. It sits right, or left while the comment rail holds the right, or
   nowhere when neither side has room.
 - Milkdown's listener reports a change 200 ms after it and never cancels that
-  wait, so it also calls an editor destroyed in the meantime — and a tab
-  switch mounts one for a moment, holding the outgoing note's text.
+  wait, so it also calls an editor destroyed in the meantime.
   `Editor.tsx` listens to `updated`, checks `editor.status` first and
   serializes there. Subscribing to `markdownUpdated` has Milkdown serialize
   on that wait instead, and writing a paragraph asks for the view, which

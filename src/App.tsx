@@ -5466,13 +5466,11 @@ export default function App() {
   }, []);
 
   // A change from the focused pane's editor — the instance keyed `editorKey`.
-  // Only the instance the machinery was loaded for is listened to. A tab
-  // switch re-renders (new active tab → a new editor key) before the
-  // incoming document has been read, so for a moment an editor is mounted
-  // under the incoming tab that still holds the OUTGOING document's text; its
-  // mount-time serialization must not become the incoming document's
-  // baseline, content or title. The load replaces that instance by bumping
-  // the tab's seq, and from then on only the replacement's key matches.
+  // Only the instance the machinery was loaded for is listened to: an editor
+  // on its way out (its tab left, or a reload about to replace it) can still
+  // report, and what it holds must not become the incoming document's
+  // baseline, content or title. A load bumps the tab's seq, and from then on
+  // only the editor made for it has the matching key.
   const onMarkdownChange = useCallback(
     (editorKey: string, md: string) => {
       const loaded = loadedIdRef.current;
@@ -6831,6 +6829,11 @@ export default function App() {
       : isMirror
         ? `mirror:${s!.tabId}:${mirror.seq}`
         : `${s!.tabId}:${editorSeqRef.current.get(s!.tabId) ?? 0}`;
+    // The focused pane has an editor once its tab's document is installed
+    // (loadedIdRef). While another tab's is still being read there is none:
+    // one made now would be made from the last note's text and thrown away
+    // when the read lands, and making an editor for a long note takes long.
+    const editorHere = showEditorHere && (!focused || loadedIdRef.current === activeTab?.id);
 
     const paneHtmlContent = focused
       ? showHtmlView
@@ -6846,11 +6849,12 @@ export default function App() {
 
     // *Linked from* is said of a document of the workspace, where it is
     // shown: nothing outside the workspace's folder is linked to by path.
+    // It ends a note's text, so it comes with the editor, not ahead of it.
     const linkedFromHere =
       paneTab?.kind === "file" &&
       workspaceRoot != null &&
       paneTab.path.startsWith(`${workspaceRoot}/`) &&
-      (showEditorHere || showHtmlHere);
+      (editorHere || showHtmlHere);
 
     // Header facts (split mode only): which toggle sides exist.
     const paneIsHtmlOnlyDoc = focused
@@ -6977,7 +6981,7 @@ export default function App() {
               addToken={addTagToken}
             />
           )}
-          {showEditorHere && (
+          {editorHere && (
             // Three wirings, one slot: the live machinery editor (focused),
             // a two-document companion (read-only, promotes on edit), or a
             // same-document mirror (read-only snapshot of the live editor;

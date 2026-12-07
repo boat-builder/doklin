@@ -48,7 +48,7 @@
 // printed). DOKLIN_ONLY=<class> runs one class; DOKLIN_SIMULATOR=<udid>
 // picks the simulator rather than the newest iPhone.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { createWriteStream, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
@@ -235,6 +235,28 @@ async function sharedWithSherin(name) {
   await cy.call("/api/spaces", { method: "POST", body: JSON.stringify(share) }, 201);
   await cyPuts(cy, id, "Numbers.md", `# Numbers\n\nShared by Cy, in ${name}.\n`);
   return `shared ${name}`;
+}
+
+/** The notification `id` as the workspace's worker handed it to the relay
+ *  (serve-worker.mjs stands in for it) for the device Apple reaches at `to`:
+ *  which of Apple's services it named, and what was sealed, opened as that
+ *  device opens it — with the key its `secret` (hex) makes for this workspace
+ *  (verify-harness/push-fixture.json). A worker sends after it has answered,
+ *  so it is waited for. */
+async function pushedTo(to, id, secret) {
+  let found;
+  await eventually(async () => {
+    const handed = await (await fetch(`${WORKER}/__relay`)).json();
+    found = handed.find((push) => push.to === to && push.id === id);
+    return found !== undefined;
+  });
+  if (!found) throw new Error(`the relay was handed no notification ${id} for ${to}`);
+  const key = hkdfSync("sha256", Buffer.from(secret, "hex"), Buffer.alloc(0), `doklin-push-1:${found.key}`, 32);
+  const bytes = Buffer.from(found.sealed, "base64");
+  const opening = createDecipheriv("aes-256-gcm", Buffer.from(key), bytes.subarray(0, 12));
+  opening.setAuthTag(bytes.subarray(bytes.length - 16));
+  const opened = JSON.parse(Buffer.concat([opening.update(bytes.subarray(12, bytes.length - 16)), opening.final()]).toString("utf8"));
+  return JSON.stringify({ env: found.env, kind: found.kind, opened });
 }
 
 /** The private libraries Cy made, by name: their ids. */
@@ -427,7 +449,10 @@ async function eventually(check) {
  *    /inLibrary?name=<name>&path=<rel>  whether that library holds a document at `path` on the domain.
  *    /outOfLibrary?name=<name>          Sherin taken out of that library by the person who made it.
  *    /deleted?name=<name>  a folder Sherin shares deleted for everyone on another device of hers.
- *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document. */
+ *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document.
+ *    /pushed?to=<address>&id=<notification>&secret=<hex>
+ *                          what the workspace's worker handed the relay for a phone whose app is
+ *                          closed, opened as that phone opens it. */
 async function serveAsks() {
   const server = createHttpServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -440,6 +465,7 @@ async function serveAsks() {
       "/outOfLibrary": () => outOfLibrary(url.searchParams.get("name") ?? ""),
       "/deleted": () => deletedElsewhere(url.searchParams.get("name") ?? ""),
       "/mentioned": () => cyWasMentioned(url.searchParams.get("path") ?? ""),
+      "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),
     };
     const asked = asks[url.pathname]?.() ?? Promise.reject(new Error(`nothing at ${url.pathname}`));
     asked.then(

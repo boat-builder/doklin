@@ -35,7 +35,9 @@ on:
       # The domain the driver starts, which the app is driven against.
       - "verify-harness/serve-worker.mjs"
       # The cases the core's tests read, beside the Mac's: every shared
-      # fixture, so a new one is built here without being named here.
+      # fixture, so a new one is built here without being named here. The
+      # sealed notification among them (push-fixture.json) is opened only
+      # here: only a Mac has CryptoKit.
       - "verify-harness/*-fixture.json"
       # The engine reads the tag list's limits from here (engine/build.rs).
       - "src/tags.ts"
