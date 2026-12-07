@@ -1,10 +1,11 @@
 // A table being edited in the note's editor, as its page says it
-// (src/ios-editor/tableBar.ts and main.ts — change both;
+// (src/ios-editor/tableBar.ts, sheet.ts and main.ts — change both;
 // verify-harness/table-bridge-fixture.json holds both sides to it). The
 // app's bar over the keyboard reads where in a table the selection is, and
 // its panel in the keyboard's place draws what the page sends: the page
 // decides what an entry is called, whether it can be run and what running
-// it does, so the phone's menus are the Mac's.
+// it does, so the phone's menus are the Mac's. The bar over a table open
+// as a sheet says what the page says of it, in the Mac's words.
 
 import Foundation
 
@@ -62,6 +63,15 @@ public struct TablePanel: Decodable, Equatable, Sendable {
     /// Each answers the table as text, for the clipboard.
     public var copy: [Entry]
     public var remove: [Entry]
+}
+
+/// A table open as a sheet, for the bar over it: what the sheet is called
+/// (the heading its table is under), how big its table is, and what the
+/// selected cells come to, nil unless several are selected.
+public struct SheetShown: Decodable, Equatable, Sendable {
+    public var label: String
+    public var size: String
+    public var summary: String?
 }
 
 /// What the editor's page said, read as what it is.

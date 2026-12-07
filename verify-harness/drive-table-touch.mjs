@@ -6,13 +6,15 @@
 // side of the bridge is stood in for: what the page says is read from
 // `window.doklinMessages`, what the app would say is called on
 // `window.doklin`, and a panel sent takes the keyboard's place as it does
-// in the app (the page loses the keys). Needs the repo-root vite dev
+// in the app (the page loses the keys). Last, an iPad with a keyboard:
+// the page shows a table as a sheet (src/ios-editor/sheet.ts), under a bar
+// the app draws from what the page sends it. Needs the repo-root vite dev
 // server (port 1420, or PORT). ENGINE=webkit runs it in the engine the
 // iPhone has; the default is Chromium.
 //
 // What the page says of a table is what the app reads
 // (ios/DoklinKit: TableEditing.swift, whose tests read
-// table-bridge-fixture.json): three things it says here are held to that
+// table-bridge-fixture.json): four things it says here are held to that
 // file. FIXTURE=write writes the file from what the page says instead,
 // after a change to both sides.
 import { chromium, webkit } from "playwright";
@@ -59,11 +61,11 @@ After the table.
 
 let page;
 let context;
-/** The page with a note, in a phone of its own: `meta` is the note's
- *  sidecar, as the app hands it over. */
-async function open(markdown, meta = null) {
+/** The page with a note, in a phone of its own (or a screen of another
+ *  `size`): `meta` is the note's sidecar, as the app hands it over. */
+async function open(markdown, meta = null, size = { width: WIDE, height: 844 }) {
   await context?.close();
-  context = await browser.newContext({ viewport: { width: WIDE, height: 844 }, hasTouch: true, isMobile: WEBKIT ? true : undefined });
+  context = await browser.newContext({ viewport: size, hasTouch: true, isMobile: WEBKIT ? true : undefined });
   page = await context.newPage();
   page.on("pageerror", (e) => {
     console.log("PAGEERROR:", e.message);
@@ -571,6 +573,228 @@ look = await page.evaluate((rows) => {
 }, ROWS);
 step("scrolled down the page, the rows there are the ones drawn", far.first > 50 && far.first <= look.inView && far.last >= look.inView + 15 && far.kept < 150, JSON.stringify([far, look]));
 step("and a copy of the header row stays at the top of the page", look.stuck && look.head?.[0] === 0 && look.head[1] > 30 && look.copy === "NNameNote", JSON.stringify(look));
+
+/* ---------- An iPad with a keyboard: a table as a sheet ---------- */
+
+const PAD = { width: 1024, height: 700 };
+const HEAD = ["Task", "Owner", "Status", "Days", "Notes", "Ticket", "Area", "Reviewer", "Updated", "Sprint", "Risk", "Due"];
+const LONG_NOTE = "Blocked on the invoice export. Sam is asking the bank for a test file, and the answer decides whether this ships.";
+const TASKS = `Intro paragraph.\n\n## Launch tasks\n\n${[
+  `| ${HEAD.join(" | ")} |`,
+  `| ${HEAD.map(() => "---").join(" | ")} |`,
+  ...Array.from({ length: 60 }, (_, r) => `| ${HEAD.map((h, c) => (c === 0 ? `Task number ${r + 1}` : c === 3 ? String((r % 6) + 1) : c === 4 && r % 5 === 2 ? LONG_NOTE : `${h.slice(0, 3)}-${r + 1}`)).join(" | ")} |`),
+].join("\n")}\n\nAfter the table.\n`;
+await open(TASKS, null, PAD);
+// The key a keyboard opens a sheet with: Command where ProseMirror takes
+// the platform for Apple's, as on an iPad.
+const MOD = (await page.evaluate(() => /Mac|iP(hone|[oa]d)/.test(navigator.platform))) ? "Meta" : "Control";
+const sheetKey = async () => {
+  await page.keyboard.press(`${MOD}+Alt+Enter`);
+  await sleep(400);
+};
+const sheets = async (set) => {
+  await page.evaluate((set) => window.doklin.sheets(set), set);
+  await sleep(250);
+};
+/** The sheet the app was last told of; null for the note. */
+const sheetSaid = async () => {
+  await sleep(150);
+  return (await last("sheet"))?.sheet ?? null;
+};
+const onSheet = () =>
+  page.evaluate(() => {
+    const shows = (el) => !!el && el.getClientRects().length > 0;
+    return {
+      page: document.documentElement.classList.contains("is-sheet"),
+      editor: !!document.querySelector(".milkdown .ProseMirror.dk-sheet-on"),
+      title: shows(document.querySelector("#title")),
+      // Of the note's blocks, the ones that show.
+      blocks: [...document.querySelectorAll(".milkdown .ProseMirror > *")].filter((el) => shows(el) && !el.classList.contains("ProseMirror-virtualcursor")).length,
+      numbers: document.querySelectorAll(".sheet-number").length,
+      pieces: document.querySelectorAll(".sheet-piece").length,
+    };
+  });
+const chosen = () =>
+  page.evaluate((rows) => [...document.querySelectorAll(`${rows} > .selectedCell`)].map((el) => el.textContent), ROWS);
+const opener = () => page.locator(".table-open:not([hidden])");
+
+await cell(3, 3).tap();
+await sleep(200);
+await command("tableMore");
+await page.evaluate(() => window.doklin.tablePanel("table"));
+shown = await panel();
+step("a device that has not said it opens sheets: the table's panel offers none", shown?.shown === "table" && shown.change.length === 0, JSON.stringify(shown?.change));
+await page.evaluate(() => window.doklin.focus());
+await sleep(200);
+await sheetKey();
+look = await onSheet();
+step("nor does the key open one, and the table has no button for it", !look.page && !look.editor && (await opener().count()) === 0 && (await sheetSaid()) === null, JSON.stringify(look));
+
+await sheets({ on: true, wrap: false });
+step("a device that opens sheets: the table the caret is in has the button", (await opener().count()) === 1);
+await command("tableMore");
+await page.evaluate(() => window.doklin.tablePanel("table"));
+shown = await panel();
+same("and its panel offers the sheet, as the Mac's menu words it", shown?.change, [{ name: "sheet", label: "Open as a sheet", enabled: true, danger: false }]);
+await run("table", "sheet");
+await sleep(400);
+let sheet = await sheetSaid();
+same("the panel's entry opens the table as a sheet, and the app is told what its bar says", sheet, { label: "Launch tasks", size: "60 rows · 12 columns", summary: null });
+look = await onSheet();
+step(
+  "the page shows the sheet and nothing else of the note: no title, the table alone, its strip and its row numbers",
+  look.page && look.editor && !look.title && look.blocks === 1 && look.pieces === 12 && look.numbers > 10,
+  JSON.stringify(look),
+);
+step("the panel went with the note it was over", (await panel()) === null);
+same("the cell the caret was in is the cell selected, and the sheet has the keys", [await chosen(), await hasKeys()], [["Sta-2"], true]);
+
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("Shift+ArrowDown");
+sheet = await sheetSaid();
+same("the arrows walk the cells, and several selected are summed for the bar", [await chosen(), sheet?.summary], [["2", "3"], "Count 2 · Sum 5 · Average 2.5"]);
+bridge("sheet", sheet);
+await page.keyboard.press("ArrowUp");
+await type("9");
+await page.keyboard.press("Enter");
+await sleep(200);
+step(
+  "a letter starts the selected cell anew, and Return goes on to the cell under it",
+  (await column(3))[1] === "9" && JSON.stringify(await chosen()) === '["2"]' && /\| Task number 1 +\| Own-1 +\| Sta-1 +\| 9 +\|/.test((await written()).markdown),
+  JSON.stringify([(await column(3)).slice(0, 4), await chosen()]),
+);
+same("one cell selected is not summed", (await sheetSaid())?.summary, null);
+
+await page.evaluate(() => window.scrollTo(300, 600));
+await sleep(500);
+look = await page.evaluate((rows) => {
+  const all = [...document.querySelectorAll(rows)];
+  const inView = all.find((tr, i) => i > 0 && tr.getBoundingClientRect().top > 60);
+  const strip = document.querySelector(".sheet-strip").getBoundingClientRect();
+  const head = all[0].getBoundingClientRect();
+  const first = inView.children[0].getBoundingClientRect();
+  const number = [...document.querySelectorAll(".sheet-number")].find((el) => Math.abs(el.getBoundingClientRect().top - inView.getBoundingClientRect().top) < 2);
+  return {
+    scroll: [Math.round(scrollX), Math.round(scrollY)],
+    strip: Math.round(strip.top),
+    head: Math.round(head.top - strip.bottom),
+    headText: all[0].children[0].textContent,
+    first: Math.round(first.left),
+    number: number ? [Math.round(number.getBoundingClientRect().left), number.textContent, inView.children[0].textContent] : null,
+    classes: document.querySelector(".milkdown").className,
+  };
+}, ROWS);
+step(
+  "the page scrolls the sheet both ways under its strip, its header row, its row numbers and its first column",
+  look.scroll[0] > 100 && look.scroll[1] === 600 && look.strip === 0 && look.head === 0 && look.headText === "Task" && look.first === 40 && look.number?.[0] === 0 && look.number[2] === `Task number ${look.number[1]}` && /is-scrolled-down/.test(look.classes) && /is-scrolled-right/.test(look.classes),
+  JSON.stringify(look),
+);
+await page.evaluate(() => window.scrollTo(0, 0));
+await sleep(300);
+
+const rowHeights = () => page.evaluate((rows) => [...document.querySelectorAll(rows)].slice(1, 5).map((tr) => Math.round(tr.getBoundingClientRect().height)), ROWS);
+same("a long cell is cut to one line", await rowHeights(), [25, 25, 25, 25]);
+await sheets({ on: true, wrap: true });
+let tall = await rowHeights();
+step("the app's Wrap shows all a cell holds, on as many lines as it takes", tall[0] === 25 && tall[2] > 40, JSON.stringify(tall));
+await sheets({ on: true, wrap: false });
+same("and off again, one line a row", await rowHeights(), [25, 25, 25, 25]);
+
+const widthsSet = () => page.evaluate((rows) => [...document.querySelector(`${rows}:nth-child(1)`).children].filter((el) => el.hasAttribute("data-colwidth")).length, ROWS);
+same("no column has a width of its own yet", await widthsSet(), 0);
+await page.evaluate(() => window.doklin.sheetFit());
+await sleep(300);
+step("the app's Fit columns makes every column as wide as what it holds, and a write holds the widths", (await widthsSet()) === 12 && (await written()).tables[0]?.cols.every((w) => w > 0), JSON.stringify((await written()).tables));
+
+await page.locator(".sheet-strip .sheet-column:nth-of-type(3) .sheet-piece").tap();
+await sleep(250);
+shown = await panel();
+step("a press of a column's piece of the strip selects the column and asks for its panel", shown?.shown === "column" && shown.title === "Status column" && (await chosen()).length === 61, JSON.stringify([shown?.title, (await chosen()).length]));
+await page.evaluate(() => window.doklin.focus());
+await sleep(200);
+step("the keys asked back: the panel goes and the column stays selected, as cells are in a sheet", (await panel()) === null && (await chosen()).length === 61 && (await hasKeys()), JSON.stringify([(await chosen()).length, await hasKeys()]));
+
+await cell(5, 2).tap();
+await sleep(200);
+await page.evaluate(() => window.doklin.editable(false));
+await sleep(200);
+const widthsThen = (await written()).tables;
+await page.evaluate(() => window.doklin.sheetFit());
+await page.keyboard.press("ArrowDown");
+await sleep(200);
+step("a note that cannot be changed: the sheet still walks its cells, and Fit columns changes nothing", JSON.stringify(await chosen()) === '["Own-5"]' && JSON.stringify((await written()).tables) === JSON.stringify(widthsThen), JSON.stringify(await chosen()));
+await page.evaluate(() => window.doklin.editable(true));
+await sleep(200);
+
+await page.evaluate(() => window.doklin.sheetLeave());
+await sleep(500);
+look = await onSheet();
+let caret = await page.evaluate(() => {
+  const selection = getSelection();
+  const cell = selection.anchorNode && (selection.anchorNode.nodeType === 1 ? selection.anchorNode : selection.anchorNode.parentElement).closest("td, th");
+  const at = cell?.getBoundingClientRect();
+  return { cell: cell?.textContent ?? null, collapsed: selection.isCollapsed, inView: !!at && at.top >= 0 && at.bottom <= innerHeight };
+});
+step(
+  "the app's way back: the note again, at the cell that was selected in the sheet, and the app is told no sheet shows",
+  !look.page && !look.editor && look.title && look.blocks > 3 && (await sheetSaid()) === null && caret.cell === "Own-5" && caret.inView,
+  JSON.stringify([look, caret]),
+);
+
+await sheetKey();
+look = await onSheet();
+step("the key opens the table the caret is in", look.page && look.editor && (await sheetSaid())?.label === "Launch tasks" && JSON.stringify(await chosen()) === '["Own-5"]', JSON.stringify([look, await chosen()]));
+await sheetKey();
+look = await onSheet();
+step("and in the sheet the key goes back to the note", !look.page && !look.editor && (await sheetSaid()) === null, JSON.stringify(look));
+
+await opener().tap();
+await sleep(400);
+look = await onSheet();
+step("the table's button opens it too", look.page && look.editor && (await sheetSaid())?.size === "60 rows · 12 columns", JSON.stringify(look));
+
+await sheets({ on: false, wrap: false });
+look = await onSheet();
+step("a keyboard taken away leaves the sheet that shows: only the person puts one away", look.page && look.editor && (await sheetSaid()) !== null, JSON.stringify(look));
+await sheets({ on: true, wrap: false });
+
+await command("tableMore");
+await page.evaluate(() => window.doklin.tablePanel("table"));
+await sleep(150);
+await run("table", "delete-table");
+await sleep(400);
+look = await onSheet();
+step(
+  "the table deleted in its sheet: the note is what there is to show",
+  !look.page && !look.editor && look.title && (await sheetSaid()) === null && (await page.locator(".milkdown .dk-table").count()) === 0,
+  JSON.stringify(look),
+);
+await command("undo");
+await sleep(300);
+look = await onSheet();
+step("Undo there brings the table back, in the note", !look.page && (await page.locator(".milkdown .dk-table").count()) === 1 && (await sheetSaid()) === null, JSON.stringify(look));
+
+await cell(3, 2).tap();
+await sleep(200);
+await sheetKey();
+step("a sheet is up", (await onSheet()).page);
+await page.evaluate(
+  (markdown) =>
+    window.doklin.load({ markdown, base: null, meta: null, note: "Library/other.md", name: "Other", documents: [], recent: [], workspace: "Acme", people: null, readers: null, shares: {}, block: null, prefix: null, naming: false, tags: [] }),
+  PLAN,
+);
+await sleep(600);
+look = await onSheet();
+step("another note handed to the page: it shows the note, and the app is told no sheet shows", !look.page && !look.editor && look.title && (await sheetSaid()) === null, JSON.stringify(look));
+await cell(3, 2).tap();
+await sleep(200);
+await sheetKey();
+same("the device still opens sheets there: what its bar says of a table under no heading", await sheetSaid(), { label: "Table", size: "3 rows · 5 columns", summary: null });
+await sheetKey();
+await sheets({ on: false, wrap: false });
+await sheetKey();
+look = await onSheet();
+step("a device that no longer opens sheets: the key opens none, and the button is gone", !look.page && !look.editor && (await opener().count()) === 0, JSON.stringify(look));
 
 await context.close();
 await browser.close();

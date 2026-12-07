@@ -34,7 +34,8 @@ import { cellAfter, cellBefore, lineBreak } from "../tableCells";
 import { tableAs } from "../tableClipboard";
 import { cellPosition, columnsAt, insertColumn, insertRow, rowsAt, selectedLines, type Lines } from "../tableCommands";
 import { TABLE_MENU_EVENT, askCellMenu, tableKeysBack, tableMenuClosed, type TableMenuAsk } from "../tableGrips";
-import { columnMenu, deleteTableAction, rowMenu, type TableAction } from "../tableMenus";
+import { columnMenu, deleteTableAction, rowMenu, sheetAction, type TableAction } from "../tableMenus";
+import { sheetShown } from "../tableSheet";
 
 /** Where in a table the selection is, for the bar: null outside one. */
 export type TableAt = { row: number; column: number; rows: number; columns: number };
@@ -209,6 +210,7 @@ export class TablePanelSession {
               ...none,
               shown: "table",
               title: `Table of ${count(lines.height - 1, "row")} and ${count(lines.width, "column")}`,
+              change: [sheetAction(state)].flatMap((it) => (it ? [entry(it)] : [])),
               copy: COPIES.map(({ name, label }) => ({ name, label, enabled: true, danger: false })),
               remove: [entry(deleteTableAction)],
             };
@@ -227,6 +229,15 @@ export class TablePanelSession {
     if (!lines || !this.shown) return null;
     const copy = part === "table" ? COPIES.find((it) => it.name === name) : undefined;
     if (copy) return tableAs(this.ctx, lines.table, copy.format);
+    // A note that cannot be changed can still be looked at as a sheet. The
+    // panel goes with the view it was over, and the sheet opens on the
+    // cell the panel was about.
+    const sheet = part === "table" ? sheetAction(state) : null;
+    if (sheet?.name === name) {
+      this.toKeys();
+      sheet.command(this.view.state, this.view.dispatch, this.view);
+      return null;
+    }
     if (!this.view.editable) return null;
     const column = part === "column" ? columnMenu(state) : null;
     const row = part === "row" ? rowMenu(state) : null;
@@ -247,19 +258,26 @@ export class TablePanelSession {
     tableMenuClosed(this.view);
   }
 
+  /** The panel put away by the page itself. */
+  private away() {
+    tableKeysBack(this.view);
+    if (this.shown) this.gone();
+  }
+
   /** Whether the panel is up. */
   get up(): boolean {
     return this.shown !== null;
   }
 
   /** The keyboard is coming back: the panel goes, and cells selected are
-   *  let go for a caret at the end of the cell the panel was about. */
+   *  let go for a caret at the end of the cell the panel was about. In a
+   *  sheet they stay selected: there the keys are for cells (the arrows
+   *  walk them, a letter starts one anew). */
   toKeys() {
-    tableKeysBack(this.view);
-    if (this.shown) this.gone();
+    this.away();
     const state = this.view.state;
     const lines = selectedLines(state);
-    if (!lines || !(state.selection instanceof CellSelection)) return;
+    if (!lines || !(state.selection instanceof CellSelection) || sheetShown(state)) return;
     const at = cellPosition(state.doc, lines.start, clamp(this.about.row, lines.height - 1), clamp(this.about.col, lines.width - 1));
     const cell = state.doc.nodeAt(at);
     if (cell) this.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, at + cell.nodeSize - 2)));

@@ -46,6 +46,19 @@ final class TableEditingTests: XCTestCase {
         XCTAssertNil(EditorSaid.read(TablePanel.self, from: ["shown": "cell", "title": "x"]))
     }
 
+    func testASheetIsReadAsThePageSendsIt() {
+        XCTAssertEqual(
+            EditorSaid.read(SheetShown.self, from: Self.fixture["sheet"]),
+            SheetShown(label: "Launch tasks", size: "60 rows · 12 columns", summary: "Count 2 · Sum 5 · Average 2.5")
+        )
+        // One cell selected comes to nothing worth saying.
+        let one: [String: Any] = ["label": "Table", "size": "3 rows · 5 columns", "summary": NSNull()]
+        XCTAssertEqual(EditorSaid.read(SheetShown.self, from: one), SheetShown(label: "Table", size: "3 rows · 5 columns", summary: nil))
+        // The note shown again is null.
+        XCTAssertNil(EditorSaid.read(SheetShown.self, from: NSNull()))
+        XCTAssertNil(EditorSaid.read(SheetShown.self, from: ["label": "Table"]))
+    }
+
     func testTheWidthsAWriteHolds() {
         XCTAssertEqual(EditorSaid.tables(Self.fixture["tables"]), [TableCols(id: "1i5t6dl9", cols: [240, 0, 150, 0, 0])])
         XCTAssertEqual(EditorSaid.tables(nil), [])

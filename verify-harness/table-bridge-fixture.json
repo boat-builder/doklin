@@ -104,5 +104,10 @@
         0
       ]
     }
-  ]
+  ],
+  "sheet": {
+    "label": "Launch tasks",
+    "size": "60 rows · 12 columns",
+    "summary": "Count 2 · Sum 5 · Average 2.5"
+  }
 }

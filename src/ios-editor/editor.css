@@ -22,13 +22,14 @@ body {
   padding: 16px 0 120px;
 }
 
-/* The margins beside the text are the note's own padding: a table grows
-   into them (tablePane.ts: the room a note has is the box around it).
-   Each is centred in a wide page; what room it leaves above and under
-   itself is its own to say. */
+/* The title and the tags keep to the text's column, centred in a page
+   wider than it (an iPad's); what room each leaves above and under itself
+   is its own to say. The editor is as wide as the page: the margins
+   beside its text are the note's own padding (`.ProseMirror`, below), and
+   a table grows into them as far as the screen's edges, as the reader's
+   does (tablePane.ts: the room a note has is the box around it). */
 #title,
-#tags,
-#editor {
+#tags {
   box-sizing: border-box;
   max-width: 700px;
   margin-left: auto;
@@ -39,6 +40,26 @@ body {
 #tags {
   padding-left: 20px;
   padding-right: 20px;
+}
+
+/* ---------- A table as a sheet (./sheet.ts, styles/sheet.css) ----------
+   On an iPad with a keyboard. The page is the pane, so it is the page that
+   is laid out for a sheet: the title, the tags and the room around the
+   note are out of it, and the editor is as wide as its table, which has
+   the page scroll both ways. The page says it shows one (`is-sheet` on the
+   document) and is not asked with :has(): styles/sheet.css says why. */
+html.is-sheet body {
+  padding: 0;
+}
+
+html.is-sheet #title,
+html.is-sheet #tags {
+  display: none;
+}
+
+html.is-sheet #editor {
+  width: max-content;
+  min-width: 100%;
 }
 
 /* The note's tags under the title, as the reader's chips look
@@ -158,8 +179,11 @@ body {
   background: transparent;
 }
 
+/* The text's column: 20px clear of each edge of a phone's screen, and no
+   wider than the reader sets a note (660px, DocumentView.swift: change
+   both). */
 .milkdown .ProseMirror {
-  padding: 0 20px;
+  padding: 0 max(20px, calc(50% - 330px));
   outline: none;
   font-family: var(--font-text);
   font-size: 17px;
@@ -347,6 +371,25 @@ body {
 
 .milkdown .table-grip svg {
   stroke-width: 2.4;
+}
+
+/* The button that opens a table as a sheet, where the device opens them
+   (./sheet.ts), for a finger as much as for a pointer. */
+.milkdown .table-open {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.milkdown .table-open::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.milkdown .table-open svg {
+  width: 16px;
+  height: 16px;
 }
 
 .milkdown .table-add.is-row {

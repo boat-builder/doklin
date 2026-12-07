@@ -46,6 +46,14 @@
 //                     panel; answers the text of a copy, for the app to
 //                     put on the clipboard, else null
 //                   window.doklin.tablePanelClosed()  the app put it away
+//                   window.doklin.sheets({on, wrap})  whether this device
+//                     opens a table as a sheet (./sheet.ts: an iPad with a
+//                     keyboard), and whether a sheet shows all a cell
+//                     holds: the app keeps the second, for every sheet
+//                   window.doklin.sheetLeave()     from the sheet shown,
+//                     back to its table in the note
+//                   window.doklin.sheetFit()       its columns, each as
+//                     wide as what it holds
 //                   window.doklin.focus()          the keyboard, please:
 //                     the note takes the keys
 //                   window.doklin.markdown()       what a write now would hold
@@ -63,7 +71,10 @@
 //                   are selected; `table`: where in a table the selection
 //                   is, `{row, column, rows, columns}`, else null),
 //                   {kind: "tablePanel", panel} (a table's panel as it is
-//                   now, `TablePanel` in ./tableBar.ts; null: it goes), {kind: "notice", message, share} (`share`: the
+//                   now, `TablePanel` in ./tableBar.ts; null: it goes),
+//                   {kind: "sheet", sheet} (the sheet shown as it is now,
+//                   `SheetShown` in ./sheet.ts; null: the note is shown
+//                   again), {kind: "notice", message, share} (`share`: the
 //                   member id of somebody just mentioned who cannot open
 //                   the note, else null), {kind: "failed", message}, {kind: "title",
 //                   title, left} (make it the name; `left`: the title was
@@ -122,11 +133,13 @@ import {
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
 import { setUpTables } from "../tables";
+import { focusSheet } from "../tableSheet";
 import { readTableWidths, type TableCols } from "../tableWidths";
 import { firstBlockPlugin } from "../blockClasses";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { TablePanelSession, tableAt, tableCommand, type PanelPart, type TableAt, type TablePanel } from "./tableBar";
+import { SheetSession, type SheetShown, type SheetsSet } from "./sheet";
 import { insertTable } from "../tableCommands";
 import { noteTags, type TagDef } from "../tags";
 
@@ -136,6 +149,7 @@ import "@milkdown/crepe/theme/frame.css";
 import "../styles/tokens.css";
 import "../styles/docLinks.css";
 import "../styles/table.css";
+import "../styles/sheet.css";
 import "./editor.css";
 
 // As on the Mac (src/Editor.tsx): a code block's editor, once mounted, stays.
@@ -190,6 +204,7 @@ type Message =
   | ({ kind: "relinked" } & Written)
   | { kind: "selection"; marks: string[]; block: string; selected: boolean; table: TableAt | null }
   | { kind: "tablePanel"; panel: TablePanel | null }
+  | { kind: "sheet"; sheet: SheetShown | null }
   | { kind: "notice"; message: string; share: string | null }
   | { kind: "failed"; message: string }
   | { kind: "title"; title: string; left: boolean };
@@ -208,6 +223,9 @@ let crepe: Crepe | null = null;
 let panel: TablePanelSession | null = null;
 /** Tells the panel of every change to the editor's state. */
 const panelFollows = $prose(() => new Plugin({ view: () => ({ update: (v) => panel?.update(v) }) }));
+/** A table of the note shown as a sheet, where the app says this device
+ *  opens one (./sheet.ts). */
+const sheets = new SheetSession(view, (sheet) => post({ kind: "sheet", sheet }));
 /** The frontmatter block as the file has it: put back on every write. */
 let head = "";
 /** The workspace's tag list, for the chips under the title. */
@@ -318,6 +336,7 @@ async function load(input: Load): Promise<void> {
       await crepe.destroy();
       crepe = null;
     }
+    sheets.reset();
     const root = document.getElementById("editor");
     if (!root) throw new Error("the page has no editor");
     root.replaceChildren();
@@ -400,6 +419,7 @@ async function load(input: Load): Promise<void> {
       // table's widths along.
       widths: { initial: meta?.tcols ?? [], sink: () => widthsChanged },
       grips: "touch",
+      sheets: sheets.host,
     });
     editor.editor.use(panelFollows);
     editor.editor.use(firstBlockPlugin);
@@ -747,6 +767,9 @@ declare global {
       tablePanel: (part: PanelPart) => void;
       tableRun: (part: PanelPart, name: string) => string | null;
       tablePanelClosed: () => void;
+      sheets: (set: SheetsSet) => void;
+      sheetLeave: () => void;
+      sheetFit: () => void;
     };
   }
 }
@@ -770,11 +793,15 @@ window.doklin = {
   blur: () => (document.activeElement as HTMLElement | null)?.blur(),
   focus: () => {
     panel?.toKeys();
-    view()?.focus();
+    const v = view();
+    if (v) focusSheet(v);
   },
   tablePanel: (part) => panel?.show(part),
   tableRun: (part, name) => panel?.run(part, name) ?? null,
   tablePanelClosed: () => panel?.closed(),
+  sheets: (set) => sheets.say(set),
+  sheetLeave: () => sheets.leave(),
+  sheetFit: () => sheets.fit(),
   copyAsMarkdown: async () => {
     const v = view();
     if (!crepe || !v) return;
