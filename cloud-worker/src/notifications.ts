@@ -27,6 +27,8 @@
 // A phone whose app is closed is told as the row is written (push.ts):
 // whoever writes rows says which, and `pushAfter` sends them on. An
 // `unowned` one is in the superadmin's list and is never sent to a phone.
+// And when its person reads some somewhere else, it is told what is left
+// (`readAfter`).
 //
 // A person's only. An agent's token is answered none of these, and neither
 // is a browser's `mentions`: its save says whom it mentions.
@@ -35,7 +37,8 @@
 //                                             at, read}], unread, next?}: 50 a page, newest
 //                                             first; `next` is the `before` of the page after;
 //                                             `unread` says 100 at most
-//   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}
+//   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}; the person's
+//                                             other phones are told what is left (push.ts)
 //   POST /api/notifications/mentions          {items: [{space, file, people: [memberId]}]} → 202:
 //                                             the documents this device just synced a new
 //                                             mention in, and whom each mentions: 20 documents
@@ -48,8 +51,8 @@ import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
-import { pushAfter, pushTold, type Told } from "./push";
-import { withDb } from "./schema";
+import { pushAfter, pushTold, readAfter, type Told } from "./push";
+import { idsOf, withDb } from "./schema";
 import { listOpenSpaces } from "./spaces";
 import { OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
 import type { Notification, NotificationsAnswer } from "./wire";
@@ -125,8 +128,14 @@ async function listNotifications(
 }
 
 /** Mark the caller's notifications read: the ones named, or every one they
- *  are shown. How many are unread after. Null when the database cannot say. */
-async function markRead(env: Env, auth: Auth, ids: readonly string[] | "all", now = Date.now()): Promise<number | null> {
+ *  are shown. How many are unread after, and whether any was unread before.
+ *  Null when the database cannot say. */
+async function markRead(
+  env: Env,
+  auth: Auth,
+  ids: readonly string[] | "all",
+  now = Date.now(),
+): Promise<{ unread: number; changed: boolean } | null> {
   return withDb(env, async (db) => {
     const mark =
       ids === "all"
@@ -140,7 +149,7 @@ async function markRead(env: Env, auth: Auth, ids: readonly string[] | "all", no
             )
             .bind(auth.memberId, now, JSON.stringify(ids));
     const results = await db.batch([mark, unreadStatement(db, auth.memberId)]);
-    return unreadFrom(results[1]).unread;
+    return { unread: unreadFrom(results[1]).unread, changed: (results[0]?.meta.changes ?? 0) > 0 };
   });
 }
 
@@ -160,9 +169,9 @@ export type Mentioned = { space: string; file: string; people: readonly string[]
  * One person mentioned by one writer in one document, again, while the row
  * that said so is unread: that row's `at` moves, and no second one is made.
  *
- * Answers which rows that left written — whose, by whom and when — for
- * whoever sends them on to a phone (`pushAfter`). Null when the database
- * could not take it.
+ * Answers which rows that left written — by whom, and their ids, the moved
+ * one's like a new one's — for whoever sends them on to a phone
+ * (`pushAfter`). Null when the database could not take it.
  */
 export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentioned[], now = Date.now()): Promise<Told | null> {
   const actor = auth.agent?.id ?? auth.memberId;
@@ -180,7 +189,7 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
       told.set(`${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file });
     }
   }
-  if (told.size === 0) return { actor, at: now, people: [] };
+  if (told.size === 0) return { actor, ids: [] };
   const list = JSON.stringify([...told.values()]);
   // Both bind the list as ?1, the writer as ?2 and the clock as ?3.
   const SAME = `n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?2 AND n.member_id = json_extract(j.value, '$.p')
@@ -191,7 +200,8 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
         .prepare(
           `UPDATE notifications AS n SET at = ?3
             WHERE n.read_at IS NULL AND n.member_id IN (SELECT json_extract(value, '$.p') FROM json_each(?1))
-              AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${SAME})`,
+              AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${SAME})
+           RETURNING id`,
         )
         .bind(list, actor, now),
       // `members` is the check that they are here: nobody removed is told.
@@ -200,12 +210,13 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
           `INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
            SELECT m.id, 'mention', ?2, json_extract(j.value, '$.s'), json_extract(j.value, '$.f'), ?3
              FROM json_each(?1) j JOIN members m ON m.id = json_extract(j.value, '$.p')
-            WHERE m.disabled = 0 AND NOT EXISTS (SELECT 1 FROM notifications n WHERE ${SAME})`,
+            WHERE m.disabled = 0 AND NOT EXISTS (SELECT 1 FROM notifications n WHERE ${SAME})
+           RETURNING id`,
         )
         .bind(list, actor, now),
     ]),
   );
-  return done === null ? null : { actor, at: now, people: [...new Set([...told.values()].map((t) => t.p))] };
+  return done === null ? null : { actor, ids: done.flatMap(idsOf) };
 }
 
 /**
@@ -276,8 +287,11 @@ export async function handleNotifications(
     if (body.all !== true && !named) {
       return json({ error: `the body is {"all": true}, or {"ids": […]} with at most ${MAX_READ_IDS} notification ids` }, 400);
     }
-    const unread = await markRead(env, auth, body.all === true ? "all" : (ids as string[]));
-    return unread === null ? noDatabase() : json({ unread });
+    const read = await markRead(env, auth, body.all === true ? "all" : (ids as string[]));
+    if (read === null) return noDatabase();
+    // What was read already tells no phone anything new.
+    if (read.changed) await readAfter({ env, ctx }, { memberId: auth.memberId, tokenId: auth.tokenId });
+    return json({ unread: read.unread });
   }
 
   if (parts.length === 3 && parts[2] === "mentions") {

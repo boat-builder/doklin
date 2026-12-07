@@ -199,6 +199,31 @@ await test("a notification goes to Apple as it came, beside a line that names no
   });
 });
 
+await test("word that something was read goes to Apple as what only wakes the app: nothing to show, the lower speed, and kept for nobody", async () => {
+  const env = newEnv();
+  await withApple(() => 200, async (sent) => {
+    const res = await ask(env, { pushes: [push({ kind: "read", id: "read-0123456789abcdef" }), push()] });
+    assert.deepEqual([res.status, res.json], [200, { results: ["sent", "sent"] }]);
+    const [read, mention] = sent;
+    assert.equal(read.url, `https://api.push.apple.com/3/device/${ADDRESS}`);
+    const { authorization: _a, ...headers } = read.headers;
+    assert.deepEqual(headers, {
+      "apns-topic": apns.TOPIC,
+      "apns-push-type": "background",
+      "apns-priority": "5",
+      "apns-expiration": "0",
+      "apns-collapse-id": "read-0123456789abcdef",
+      "content-type": "application/json",
+    });
+    // Apple's rule for one that wakes the app: `content-available` and nothing else of its own.
+    assert.deepEqual(read.body, { aps: { "content-available": 1 }, sealed: "c2VhbGVk", key: "0123456789abcdef" });
+    assert.ok(readToken(tokenOf(read), PRODUCTION.publicKey).signed);
+    assert.equal(mention.headers["apns-push-type"], "alert", "a notification beside it goes as ever");
+  });
+  assert.equal(apns.fits(push({ kind: "read", sealed: "A".repeat(4000) })), true);
+  assert.equal(apns.fits(push({ kind: "read", sealed: "A".repeat(4096) })), false, "Apple's size is the same for it");
+});
+
 await test("the app and the team are what the Xcode project says", () => {
   const project = readFileSync(path.join(relayDir, "..", "ios", "Doklin.xcodeproj", "project.pbxproj"), "utf8");
   const all = (re) => [...new Set([...project.matchAll(re)].map((m) => m[1]))];

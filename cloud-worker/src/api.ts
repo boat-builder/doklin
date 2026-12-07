@@ -990,12 +990,11 @@ async function handleSpaces(
     if (!MEMBER_ID_RE.test(person)) return json({ error: "invalid member id" }, 400);
     if (space.kind === "private") return json({ error: MY_FILES_STAY }, 409);
     if (method === "PUT") {
-      const at = Date.now();
-      const now = await addToSpace(env, auth, space, person, at);
+      const now = await addToSpace(env, auth, space, person);
       if (now === null) return noDatabase();
       if (now === "missing") return json({ error: "only people in this workspace can be added" }, 404);
-      await pushAfter({ env, ctx }, { actor: auth.memberId, at, people: [person] });
-      return json({ space: now });
+      await pushAfter({ env, ctx }, { actor: auth.memberId, ids: now.told });
+      return json({ space: now.space });
     }
     const out = await removeFromSpace(env, space, person);
     if (out === null) return noDatabase();
@@ -1110,16 +1109,15 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
   // A private library sits in no section: it is made of its name and its people.
   if (kind === "team") {
     if (body.parent !== undefined || body.dir !== undefined || body.was !== undefined) return json({ error: LIBRARIES_STAY }, 400);
-    // The people added are told in rows that carry this, which is how their
-    // phones are then told (`pushAfter`).
-    const told = Date.now();
-    const made = await createTeam(env, auth, { id, name, people }, told);
+    const made = await createTeam(env, auth, { id, name, people });
     if (made === null) return noDatabase();
     if (made === "taken") return json({ error: "that id is taken — mint another", code: "id_taken" }, 409);
     if (made === "named") return json({ error: namedAlready(name) }, 409);
     if ("unknown" in made) return json({ error: "only people in this workspace can be added", unknown: made.unknown }, 400);
-    await pushAfter({ env, ctx }, { actor: auth.memberId, at: told, people });
-    return json({ space: made }, 201);
+    // The people newly added are told in the rows that wrote, and their
+    // phones of those rows.
+    await pushAfter({ env, ctx }, { actor: auth.memberId, ids: made.told });
+    return json({ space: made.space }, 201);
   }
   const at = placingOf(body);
   if (at instanceof Response) return at;
@@ -1129,22 +1127,22 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
   // share: the one already made, with these people as well.
   const twin = await sharedAlready(env, auth, parent, { id, kind, name }, at);
   if (twin === null) return noDatabase();
-  // Whoever is told of it is told in a row that carries this, which is how
-  // their phones are then told (`pushAfter`).
-  const told = Date.now();
+  // Whoever is told of it is told in a row of this one time, and their
+  // phones of the rows that wrote (`pushAfter`).
+  const when = Date.now();
   if (twin !== "none") {
     let now: Space = twin;
     let refused: Response | null = null;
-    const added: string[] = [];
+    const told: string[] = [];
     for (const person of people.filter((p) => p !== auth.memberId && !twin.members.includes(p))) {
-      const next = await addToSpace(env, auth, now, person, told);
+      const next = await addToSpace(env, auth, now, person, when);
       if (next === null) refused = noDatabase();
       else if (next === "missing") refused = json({ error: "only people in this workspace can be added", unknown: [person] }, 400);
       if (next === null || next === "missing") break;
-      now = next;
-      added.push(person);
+      now = next.space;
+      told.push(...next.told);
     }
-    await pushAfter({ env, ctx }, { actor: auth.memberId, at: told, people: added });
+    await pushAfter({ env, ctx }, { actor: auth.memberId, ids: told });
     return refused ?? json({ space: now }, 201);
   }
   // Where it sits is in its section's manifest before its rows are there:
@@ -1153,12 +1151,12 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
     const placed = await setMount(spaceEnv(env, parent), auth.memberId, id, at);
     if (placed instanceof Refusal) throw new Error(placed.error);
   };
-  const made = await createSpace(env, auth, { id, kind, name, parent, people, first }, told);
+  const made = await createSpace(env, auth, { id, kind, name, parent, people, first }, when);
   if (made === null) return noDatabase();
   if (made === "taken") return json({ error: "that id is taken — mint another", code: "id_taken" }, 409);
   if ("unknown" in made) return json({ error: "only people in this workspace can be added", unknown: made.unknown }, 400);
-  await pushAfter({ env, ctx }, { actor: auth.memberId, at: told, people });
-  return json({ space: made }, 201);
+  await pushAfter({ env, ctx }, { actor: auth.memberId, ids: made.told });
+  return json({ space: made.space }, 201);
 }
 
 /* ---------- Every public address ---------- */

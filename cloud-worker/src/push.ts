@@ -8,9 +8,14 @@
 // spaces.ts), the worker words it as the apps do, seals the words with that
 // key, and hands the sealed bytes to the relay to pass on.
 //
+// And when a person reads some of theirs (`POST /api/notifications/read`),
+// their other devices are told what is left unread, sealed the same way: a
+// phone takes down the banners of the rest and counts again (`pushRead`).
+//
 // What leaves the domain: the device's address, which kind of notification
-// it is, its id, and bytes neither the relay nor Apple has the key to. No
-// name of anybody or anything, and nothing of the workspace's but those.
+// it is (or that it is word of a read), its id, and bytes neither the relay
+// nor Apple has the key to. No name of anybody or anything, and nothing of
+// the workspace's but those.
 //
 // Best effort, like Apple's own delivery: a notification that could not be
 // sent is in its person's list all the same, and is never queued.
@@ -34,7 +39,7 @@ import { splitName } from "./mount";
 import { notificationText } from "./notificationWords";
 import { withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceStore } from "./spaces";
-import { unreadFrom, unreadStatement } from "./unread";
+import { UNREAD_MOST, leftFrom, leftStatement, unreadFrom, unreadStatement } from "./unread";
 import { basename, openWorkspace } from "./workspace";
 import { ADDRESS_RE, KEY_ID_LENGTH, KEY_ID_RE, MOST, fits, type Environment, type Kind, type Push, type Result } from "../../relay/src/apns";
 
@@ -53,9 +58,10 @@ const MOST_TOLD = 200;
  *  many characters, a workspace's name and the ids always fit in. */
 const MOST_TEXT = 300;
 
-/** Rows just written: whose they are, who did it, and when — the `at` every
- *  one of them carries. */
-export type Told = { actor: string; at: number; people: readonly string[] };
+/** Rows just written: who did it, and which, by the ids the statements that
+ *  wrote them answered (`idsOf`, schema.ts). Never by when: two requests of
+ *  one person's can read the same millisecond. */
+export type Told = { actor: string; ids: readonly string[] };
 
 /**
  * What a phone unseals: the row, the words for it, and what its banner and
@@ -82,6 +88,34 @@ export type Sealed = {
   unread: number;
 };
 
+/**
+ * What a phone unseals when its person has read some of theirs somewhere
+ * else (README.md, *Push*): what is left unread here, never what was read.
+ * iOS hands an app only the newest of these it holds, so the newest is the
+ * whole of it: the app takes down every banner of this workspace's that is
+ * not of one of `left`, and counts `unread`.
+ */
+export type SealedRead = {
+  v: 1;
+  kind: "read";
+  /** The workspace's id. */
+  ws: string;
+  /** When this was worked out, by the clock a notification's `at` is by.
+   *  Apple hands these over late and in no promised order, so a phone
+   *  leaves the banner of a notification written after it be, and does not
+   *  count by it once something written later has said the count. */
+  at: number;
+  /** How many of this person's are unread in this workspace then. */
+  unread: number;
+  /** Their ids, newest first: `UNREAD_MOST` at most, which is all the count
+   *  says. */
+  left: string[];
+  /** Where `left` stops short of all of them: when the oldest in it was
+   *  written. A notification written then or before may be unread too, so a
+   *  phone leaves its banner be. */
+  since?: number;
+};
+
 /* ---------- Sealing ---------- */
 
 const fromBase64 = (text: string): Uint8Array => {
@@ -104,7 +138,7 @@ const toBase64 = (bytes: Uint8Array): string => {
  * opens it and how a device makes that key (engine/src/cloud/push.rs):
  * every side is held to it.
  */
-export async function seal(key: string, payload: Sealed): Promise<string | null> {
+export async function seal(key: string, payload: Sealed | SealedRead): Promise<string | null> {
   try {
     const secret = await crypto.subtle.importKey("raw", fromBase64(key), "AES-GCM", false, ["encrypt"]);
     const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -170,8 +204,8 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
 /* ---------- Telling ---------- */
 
 /** A row just written, once for each device of its person's that signed up
- *  and is still signed in. Binds the people as ?1, the time as ?2 and who
- *  did it as ?3. Only what somebody did for its person — shared something
+ *  and is still signed in. Binds the rows' ids as ?1. Only what somebody did
+ *  for its person — shared something
  *  with them, added them to a private library, mentioned them: a private
  *  library left with nobody (`unowned`) waits in the superadmin's list, and
  *  is no banner. */
@@ -181,7 +215,7 @@ SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.at,
   FROM notifications n
   JOIN push_devices d ON d.member_id = n.member_id
   JOIN tokens t ON t.member_id = d.member_id AND t.id = d.token_id
- WHERE n.member_id IN (SELECT value FROM json_each(?1)) AND n.at = ?2 AND n.actor = ?3 AND n.read_at IS NULL
+ WHERE n.id IN (SELECT value FROM json_each(?1)) AND n.read_at IS NULL
    AND n.kind IN ('shared', 'mention')
  ORDER BY n.id, d.token_id LIMIT ${MOST_TOLD}`;
 
@@ -215,7 +249,7 @@ type Found = {
 async function found(db: D1Database, told: Told): Promise<Found | null> {
   const [setting, devices] = await db.batch([
     db.prepare("SELECT value FROM settings WHERE key = 'push'"),
-    db.prepare(TOLD_SQL).bind(JSON.stringify(told.people), told.at, told.actor),
+    db.prepare(TOLD_SQL).bind(JSON.stringify(told.ids)),
   ]);
   if ((setting?.results?.[0] as { value?: unknown } | undefined)?.value === "off") return null;
   const rows = (devices?.results ?? []) as ToldRow[];
@@ -243,8 +277,8 @@ const clipped = (text: string): string => {
 };
 
 /**
- * Tell the phones of the people `told` names what was just written for
- * them. Each row is worded as the apps word it (`named`,
+ * Tell the phones of whoever the rows `told` names were written for. Each
+ * row is worded as the apps word it (`named`,
  * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share or a
  * private library by its name, a mention by its document's as its section's
  * manifest has it now —
@@ -255,7 +289,7 @@ const clipped = (text: string): string => {
  * in the list.
  */
 export async function pushTold(env: Env, told: Told): Promise<void> {
-  if (told.people.length === 0) return;
+  if (told.ids.length === 0) return;
   try {
     // Whichever section the write was in, this is the workspace's.
     const root = sharedEnv(env);
@@ -309,20 +343,24 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
       devices.set(row.address, row.token_id);
     }
 
-    const gone = await sendPushes(pushes);
-    if (gone.size === 0) return;
-    // Only where that sign-in still has that address: a device that signed
-    // up again meanwhile has another.
-    await withDb(root, (db) =>
-      db.batch(
-        [...gone].map((address) =>
-          db.prepare("DELETE FROM push_devices WHERE token_id = ?1 AND address = ?2").bind(devices.get(address) ?? "", address),
-        ),
-      ),
-    );
+    await forget(root, await sendPushes(pushes), devices);
   } catch {
     // Best effort.
   }
+}
+
+/** Forget the addresses the relay said are no longer the app's. `devices`
+ *  says whose sign-in each was sent for: only where that sign-in still has
+ *  that address, since a device that signed up again meanwhile has another. */
+async function forget(root: Env, gone: ReadonlySet<string>, devices: ReadonlyMap<string, string>): Promise<void> {
+  if (gone.size === 0) return;
+  await withDb(root, (db) =>
+    db.batch(
+      [...gone].map((address) =>
+        db.prepare("DELETE FROM push_devices WHERE token_id = ?1 AND address = ?2").bind(devices.get(address) ?? "", address),
+      ),
+    ),
+  );
 }
 
 /**
@@ -330,8 +368,94 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
  * the runtime allows it, and never fails the request it follows.
  */
 export async function pushAfter(c: { env: Env; ctx: ExecutionContext | undefined }, told: Told): Promise<void> {
-  if (told.people.length === 0) return;
+  if (told.ids.length === 0) return;
   const work = pushTold(c.env, told);
+  if (c.ctx) c.ctx.waitUntil(work);
+  else await work;
+}
+
+/* ---------- Read somewhere else ---------- */
+
+/** Who just read some of theirs: the person, and the sign-in that said so. */
+export type Reader = { memberId: string; tokenId: string };
+
+/** A person's devices that signed up and are still signed in, but the one
+ *  that is asking: it knows what it read. Binds the person as ?1 and the
+ *  asking sign-in as ?2. */
+const OTHERS_SQL = `
+SELECT d.token_id, d.address, d.env, d.key, d.key_id
+  FROM push_devices d
+  JOIN tokens t ON t.member_id = d.member_id AND t.id = d.token_id
+ WHERE d.member_id = ?1 AND d.token_id <> ?2
+ ORDER BY d.token_id LIMIT ${MOST_TOLD}`;
+
+/** What a `read` is known by at the relay and at Apple: one for each of a
+ *  device's keys, so the newest for a workspace takes the place of the one
+ *  before it. */
+const readId = (keyId: string): string => `read-${keyId}`;
+
+/**
+ * Tell a person's other phones what they have left unread, now that they
+ * read some here: each takes down the banners of the rest, and its icon
+ * counts again. Sent as what shows nothing and only wakes the app, which
+ * iOS does when it chooses and never for an app its person swiped away
+ * (relay/README.md): a phone not told is put right by its next
+ * notification, or when its app is opened.
+ *
+ * Never throws, and says nothing of how it went.
+ */
+export async function pushRead(env: Env, reader: Reader, now = Date.now()): Promise<void> {
+  try {
+    const root = sharedEnv(env);
+    const said = await withDb(root, async (db) => {
+      const [setting, others, left] = await db.batch([
+        db.prepare("SELECT value FROM settings WHERE key = 'push'"),
+        db.prepare(OTHERS_SQL).bind(reader.memberId, reader.tokenId),
+        leftStatement(db, reader.memberId),
+      ]);
+      if ((setting?.results?.[0] as { value?: unknown } | undefined)?.value === "off") return null;
+      const rows = (others?.results ?? []) as Pick<ToldRow, "token_id" | "address" | "env" | "key" | "key_id">[];
+      return rows.length === 0 ? null : { rows, left: leftFrom(left) };
+    });
+    if (!said) return;
+    const record = await readWorkspace(root);
+    if (!record) return;
+
+    const { left } = said;
+    const oldest = left.at(-1);
+    const payload: SealedRead = {
+      v: 1,
+      kind: "read",
+      ws: record.id,
+      at: now,
+      unread: left.length,
+      left: left.map((row) => row.id),
+      // As many as the count says: there may be more, older than these.
+      ...(left.length >= UNREAD_MOST && oldest ? { since: oldest.at } : {}),
+    };
+    const pushes: Push[] = [];
+    const devices = new Map<string, string>();
+    for (const row of said.rows) {
+      const sealed = await seal(row.key, payload);
+      if (sealed === null) continue;
+      const push: Push = { to: row.address, env: row.env === "sandbox" ? "sandbox" : "production", kind: "read", id: readId(row.key_id), sealed, key: row.key_id };
+      if (!fits(push)) continue;
+      pushes.push(push);
+      devices.set(row.address, row.token_id);
+    }
+    await forget(root, await sendPushes(pushes), devices);
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * After a person's notifications were marked read: tell their other
+ * phones. Runs after the response where the runtime allows it, and never
+ * fails the request it follows.
+ */
+export async function readAfter(c: { env: Env; ctx: ExecutionContext | undefined }, reader: Reader): Promise<void> {
+  const work = pushRead(c.env, reader);
   if (c.ctx) c.ctx.waitUntil(work);
   else await work;
 }
