@@ -34,7 +34,7 @@ type Row = {
   /** Its folder, below the top of its section; "" at the top. */
   where: string;
   /** Where it is, when that is not where the document is: "Library",
-   *  "My files", or what somebody shared. */
+   *  "My files", a private library, or what somebody shared. */
   place: string;
 };
 
@@ -44,6 +44,9 @@ type Props = {
   path: string;
   /** Whether the workspace has sections: a folder that doesn't sync has none. */
   sections: boolean;
+  /** Whether the note at a workspace-relative path is in a section: its
+   *  first folder is then that section's, a private library's by its name. */
+  inSection: (path: string) => boolean;
   /** Changes when the workspace's documents may have: the list is read again. */
   refreshToken: number;
   /** Open a note, by its absolute path: with `newTab`, in a tab beside this one. */
@@ -52,7 +55,7 @@ type Props = {
   bar?: boolean;
 };
 
-export function LinkedFrom({ root, path, sections, refreshToken, onOpen, bar = false }: Props) {
+export function LinkedFrom({ root, path, sections, inSection, refreshToken, onOpen, bar = false }: Props) {
   // What was last read, and the document it was read for: another
   // document's list is never shown under this one.
   const [found, setFound] = useState<{ of: string; notes: string[] } | null>(null);
@@ -90,14 +93,14 @@ export function LinkedFrom({ root, path, sections, refreshToken, onOpen, bar = f
     return notes
       .map((note): Row => {
         const place = sections ? sectionName(note) : "";
-        return { path: note, name: documentName(note), where: folderWithin(note), place: place === here ? "" : place };
+        return { path: note, name: documentName(note), where: folderWithin(note, inSection(note)), place: place === here ? "" : place };
       })
       .sort(
         (a, b) =>
           a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
           (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
       );
-  }, [notes, root, path, sections]);
+  }, [notes, root, path, sections, inSection]);
 
   if (rows.length === 0) return null;
   // Keyed by the document: what was opened under one is closed under the next.

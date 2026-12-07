@@ -163,7 +163,7 @@ pub fn login(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let shown = json!({ "workspace": v["workspace"], "agent": v["agent"], "scopes": v["scopes"], "endpoint": endpoint });
     ctx.answer(&shown, || {
         format!(
-            "Logged in to {} ({}) as {}. It may {}.\nEvery path starts with its section: Library/, My files/ or Shared with me/.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes.\nRun `doklin help agent` for what to do next.",
+            "Logged in to {} ({}) as {}. It may {}.\nEvery path starts with its section: Library/, My files/, Shared with me/, or the name of a private library your person is in. `doklin ls` lists the ones you have.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes.\nRun `doklin help agent` for what to do next.",
             text(&v["workspace"], "name"),
             domain,
             text(&v["agent"], "name"),
@@ -421,6 +421,24 @@ impl Pages {
     }
 }
 
+/// A listing's line for a section, at the top of the workspace: its folder,
+/// and who can open it (`SectionRow`, cloud-worker/src/agentPlace.ts). A
+/// private library says who is in it, when the domain could name them.
+fn section_words(section: &Value) -> String {
+    let who = match section.get("kind").and_then(Value::as_str) {
+        Some("library") => "everyone".to_string(),
+        Some("private") => "only your person".to_string(),
+        Some("team") => match strings(&section["people"]) {
+            people if people.is_empty() => "a private library".to_string(),
+            people => format!("a private library: {}", list(&people)),
+        },
+        Some("shared") => "what others shared with your person".to_string(),
+        // A kind a newer worker has: its folder, and nothing said of it.
+        _ => return format!("{}/", text(section, "path")),
+    };
+    format!("{}/  ({})", text(section, "path"), who)
+}
+
 /// A listing's line for a document: its versions and tags — or, for one
 /// shared right there, only that it is: a listing that is not deep does not
 /// open what is shared, so `--deep` and `info` are what show its versions.
@@ -456,9 +474,13 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     }
     ctx.answer(&v, || {
         let mut lines = Vec::new();
-        for folder in strings(&v["folders"]) {
-            lines.push(format!("{}/", folder));
-        }
+        // At the top of the workspace a folder is a section: each is said
+        // in the order the app lists them, with who can open it.
+        let sections: &[Value] = v["sections"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let folders = strings(&v["folders"]);
+        let is_section = |folder: &String| sections.iter().any(|s| s.get("path").and_then(Value::as_str) == Some(folder.as_str()));
+        lines.extend(sections.iter().filter(|s| folders.iter().any(|f| Some(f.as_str()) == s.get("path").and_then(Value::as_str))).map(section_words));
+        lines.extend(folders.iter().filter(|f| !is_section(f)).map(|f| format!("{}/", f)));
         for doc in v["documents"].as_array().into_iter().flatten() {
             lines.push(row_words(doc));
         }
@@ -1520,6 +1542,20 @@ mod tests {
         assert_eq!(row_words(&json!({ "path": "Shared with me/Forecast", "shared": true })), "Shared with me/Forecast  (shared)");
         let row = json!({ "path": "My files/plan", "md": { "rev": 1 }, "html": { "rev": 1 }, "htmlBehind": true, "tags": [{ "name": "status", "value": "Doing", "known": true }] });
         assert_eq!(row_words(&row), "My files/plan  [md · html, html is behind]  status: Doing");
+    }
+
+    #[test]
+    fn a_section_is_listed_with_who_can_open_it() {
+        let words = |section: Value| section_words(&section);
+        assert_eq!(words(json!({ "path": "Library", "kind": "library" })), "Library/  (everyone)");
+        assert_eq!(words(json!({ "path": "My files", "kind": "private" })), "My files/  (only your person)");
+        assert_eq!(
+            words(json!({ "path": "Founders 2", "kind": "team", "people": ["Ada", "Bob", "Cy"] })),
+            "Founders 2/  (a private library: Ada, Bob and Cy)"
+        );
+        assert_eq!(words(json!({ "path": "Founders", "kind": "team", "people": [] })), "Founders/  (a private library)");
+        assert_eq!(words(json!({ "path": "Shared with me", "kind": "shared" })), "Shared with me/  (what others shared with your person)");
+        assert_eq!(words(json!({ "path": "Later", "kind": "something new" })), "Later/", "a kind a newer worker has is still its folder");
     }
 
     #[test]

@@ -156,12 +156,15 @@ function lowerPaths(m: Manifest): Map<string, string> {
 /**
  * The folder a section's notes are read from, for what a link of theirs
  * means by its path: Library and a My files are where every person has
- * them. A share is where no path names it: where it sits is each person's
- * own (agentPlace.ts). Whoever writes a note's links for the worker reads
- * them from the same place (linkRewrite.ts).
+ * them, and a private library (`top`: a space of kind `team`, which only
+ * the route that opened it can say) is at the top of the workspace beside
+ * Library, under a name of its own that no path is held to. A share is
+ * where no path names it: where it sits is each person's own
+ * (agentPlace.ts). Whoever writes a note's links for the worker reads them
+ * from the same place (linkRewrite.ts).
  */
-export const linkMount = (space: string): string =>
-  space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : `${SHARED_FOLDER}/\u0000`;
+export const linkMount = (space: string, top: boolean): string =>
+  space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : top ? "\u0000" : `${SHARED_FOLDER}/\u0000`;
 
 /**
  * The files the note at `path` in `space` links to, for the `links` index.
@@ -170,10 +173,14 @@ export const linkMount = (space: string): string =>
  * what a save writes (`linksToSave`, src/docLinks.ts): only into the note's
  * own section or into Library, never from outside into a My files or
  * something shared. Where a share is is each person's own (agentPlace.ts),
- * so a path that names one, the note's own included, is not followed.
+ * so a path that names one, the note's own included, is not followed. A
+ * private library (`top`) is at the top of the workspace on every device,
+ * as Library and a My files are, under a name of its own that a path cannot
+ * be held to.
  */
 function targetsOf(
   space: string,
+  top: boolean,
   path: string,
   text: string,
   metaText: string | null,
@@ -182,7 +189,7 @@ function targetsOf(
   workspace: string | null,
 ): string[] {
   const records = metaText === null ? [] : parseEntityMeta(metaText).links;
-  const mount = linkMount(space);
+  const mount = linkMount(space, top);
   const out = new Set<string>();
   for (const link of linksIn(text)) {
     const page = pageLinkOf(link.href);
@@ -299,6 +306,9 @@ async function catchUp(
   known: Known = NOTHING_KNOWN,
 ): Promise<{ pending: number; reads: number }> {
   const space = spaceOf(env);
+  // Whether the space is a private library is the route's to say, which
+  // opened it (`spaceEnv`): an id alone does not tell one from a share.
+  const top = env.SPACE?.kind === "team";
   const want = searchable(m);
   const stale = [...want].filter(([fid, w]) => state.held[fid] !== w.signature);
   const dead = Object.keys(state.held).filter((fid) => !want.has(fid));
@@ -348,7 +358,7 @@ async function catchUp(
     if (text === null) return null;
     const path = w.text.file.path;
     const md = isMarkdownPath(path);
-    const targets = md ? targetsOf(space, path, text, metaText, own, library, context.workspace) : [];
+    const targets = md ? targetsOf(space, top, path, text, metaText, own, library, context.workspace) : [];
     return { fid, w, text: folded(path, text, metaText), targets, pairs: md ? pairsOf(text) : [] };
   });
 

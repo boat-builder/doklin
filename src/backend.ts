@@ -484,9 +484,10 @@ export interface CloudAccess {
 }
 
 /** Sharing: a folder or a document of your own with the people you pick,
- *  who has it, deleting it for everyone and bringing it back. Who there is
- *  to share with is `CloudAccess.people`, so what offers these asks for
- *  both groups. */
+ *  who has it, deleting it for everyone and bringing it back; and private
+ *  libraries, whose people are added, taken off, and whose deleting and
+ *  restoring go the same way. Who there is to share with is
+ *  `CloudAccess.people`, so what offers these asks for both groups. */
 export interface CloudShares {
   /** Share the folder or the document at `path` with `members` (member
    *  ids). It stays where it is; the people it is shared with find it under
@@ -503,6 +504,13 @@ export interface CloudShares {
   /** Bring a deleted share back as it was: its files, its people, its
    *  history. */
   shareRestore(root: string, id: string): Promise<void>;
+  /** Make a private library called `name`: a section of its own beside
+   *  Library, for this person and `members` (member ids) and nobody else.
+   *  A name the workspace cannot give it is refused in a sentence. Resolves
+   *  to it as the status lists it. */
+  libraryNew(root: string, name: string, members: string[]): Promise<CloudSpace>;
+  /** Rename a private library, for everyone in it. */
+  libraryRename(root: string, id: string, name: string): Promise<void>;
 }
 
 /** A sign-in the page itself holds, where there is no copy of the workspace

@@ -17,15 +17,16 @@
 // that is the workspace's name as a root, then the path the Mac app would
 // give the same file under its folder (`Engine::reconcile_spaces`,
 // engine/src/cloud/engine.rs — change both): Library's files are under
-// `Library`, this person's own under `My files`, and something shared is
-// where it sits — in the folder of the section it is in that that section's
+// `Library`, this person's own under `My files`, a private library's under
+// a folder of its own name at the top, and something shared is where it
+// sits — in the folder of the section it is in that that section's
 // manifest names (`mounts`), when this person can open that section, and
 // under `Shared with me` when they cannot. A shared folder's files are under
 // that folder; a shared document's are in the folder it sits in, under the
 // name it wears there. A path in none of those is in no section. What is
 // sent to the worker is the section's id and the path inside the section.
 
-import { LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
+import { LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { Manifest, ManifestFile } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
 import { notificationText } from "../../cloud-worker/src/notificationWords";
@@ -56,6 +57,7 @@ import type {
   PresenceDevice,
   PublicPage,
 } from "../cloud";
+import { isShare } from "../cloud";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import { HTML_EXT_RE, MD_EXT_RE, META_SUFFIX, htmlSiblingOf, metaFileOf } from "../metaFile";
 import { Refused, Unreachable, ask, askJson, deviceId, deviceName, nextDay, send, usedToday } from "./http";
@@ -308,7 +310,11 @@ export class Workspace {
    * Say where every section is in the tree, the sections things sit in
    * before what sits in them. Something shared wears its own name where it
    * sits; where that is taken there, its name and its owner's; then a number
-   * (`free_name`, engine/src/cloud/space.rs — change both).
+   * (`free_name`, engine/src/cloud/space.rs — change both). A private
+   * library is at the top of the workspace under its name, and the second
+   * of one name under a number: nobody owns one, and none is called what
+   * Doklin calls a folder there itself (`place_folder`, engine.rs — change
+   * both).
    *
    * Answers what is somewhere else than it was, for the documents open from
    * it to follow.
@@ -373,12 +379,14 @@ export class Workspace {
       const space = section.space as Space;
       const around = space.parent === null ? undefined : done.find((d) => d.id === space.parent && !d.at.named);
       const mount = around?.manifest.mounts?.[space.id];
-      const home = around ? join(around.at.mount, mount?.dir ?? "") : SHARED_FOLDER;
+      const team = space.kind === "team";
+      const home = around ? join(around.at.mount, mount?.dir ?? "") : team ? "" : SHARED_FOLDER;
       const name = space.kind === "document" ? this.documentName(section) : folderName(space.name);
       const kept = this.worn.get(space.id);
       let shown = kept?.shown ?? name;
       if (!kept || kept.home !== home || kept.name !== name) {
         const taken = takenIn(home, around && mount?.was ? join(around.at.mount, mount.was).toLowerCase() : null);
+        if (team) for (const top of RESERVED_TOPS) taken.add(top);
         const owner = this.people.get(space.owner);
         const names = [name, ...(owner ? [`${name} (${folderName(owner)})`] : [])];
         for (let n = 2; names.every((candidate) => taken.has(candidate.toLowerCase())); n += 1) names.push(`${name} ${n}`);
@@ -456,7 +464,7 @@ export class Workspace {
     const rel = this.relOf(abs);
     if (rel === null) return [];
     return [...this.sections.values()]
-      .filter((s) => s.space && s.space.kind !== "private" && this.itemOf(s).toLowerCase().startsWith(`${rel.toLowerCase()}/`))
+      .filter((s) => s.space && isShare(s.space) && this.itemOf(s).toLowerCase().startsWith(`${rel.toLowerCase()}/`))
       .map((s) => s.id);
   }
 
@@ -481,7 +489,7 @@ export class Workspace {
    *  it is a folder, where its item is, and where those files are. */
   leftovers(): { id: string; dir: boolean; item: string; from: { space: string; path: string } }[] {
     return [...this.sections.values()].flatMap((section) => {
-      const from = section.space && section.space.kind !== "private" ? this.leftOf(section.id) : null;
+      const from = section.space && isShare(section.space) ? this.leftOf(section.id) : null;
       if (!from) return [];
       const dir = !section.at.named;
       const item = dir ? join(this.root, section.at.mount) : join(this.root, shownPath(section.at, nameIn(from.path)));
@@ -902,7 +910,7 @@ export class Workspace {
       by: this.nameOf(space.by),
       owner: space.owner,
       parent: space.parent,
-      placed: space.kind === "private" || space.parent !== null,
+      placed: space.kind === "private" || space.kind === "team" || space.parent !== null,
       members: space.members,
       above: space.above,
       deletedAt: space.deletedAt ?? null,
@@ -1044,7 +1052,12 @@ export class Workspace {
     this.worn.delete(section.id);
     this.entering.delete(section.id);
     if (said && section.space && section.space.kind !== "private") {
-      tell(this.spaceLeftHeard, { root: this.root, name: section.space.name, path: this.itemOf(section) });
+      tell(this.spaceLeftHeard, {
+        root: this.root,
+        name: section.space.name,
+        path: this.itemOf(section),
+        library: section.space.kind === "team",
+      });
     }
     return [...section.files.keys()].map((path) => shownPath(section.at, path));
   }
@@ -1095,8 +1108,9 @@ export class Workspace {
 
   /* ---------- Notifications ---------- */
 
-  /** A section in words: Library, My files, or what a share is called. Null
-   *  for one this page does not hold (`section_name`, engine.rs). */
+  /** A section in words: Library, My files, or what a private library or a
+   *  share is called. Null for one this page does not hold (`section_name`,
+   *  engine.rs). */
   private sectionName(id: string): string | null {
     if (id === "") return LIBRARY_FOLDER;
     const space = this.sections.get(id)?.space;
@@ -1106,17 +1120,21 @@ export class Workspace {
 
   /** A notification as the UI is told it: the domain's row, which holds ids
    *  alone, with what it is about named from the manifests held. Something
-   *  shared is its share, where it sits in the tree; a mention is its
-   *  document, in whichever section it is now. What is not held has no path,
-   *  and a document no name: the row says its section. The engine names one
-   *  the same way (`named`, engine/src/cloud/engine.rs): change both. So does
-   *  the worker, for a phone whose app is closed (`pushTold`,
-   *  cloud-worker/src/push.ts). */
+   *  shared is its share, where it sits in the tree — a private library its
+   *  folder; a mention is its document, in whichever section it is now.
+   *  What is not held has no path, and a document no name: the row says its
+   *  section. A private library left with nobody is not held at all, and is
+   *  named by the row itself. The engine names one the same way (`named`,
+   *  engine/src/cloud/engine.rs): change both. So does the worker, for a
+   *  phone whose app is closed (`pushTold`, cloud-worker/src/push.ts). */
   private named(row: NotificationRow): CloudNotification {
     let name: string | null = null;
     let path: string | null = null;
     let dir = false;
-    if (row.kind === "shared") {
+    const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
+    if (row.kind === "unowned") {
+      name = row.name ?? null;
+    } else if (row.kind === "shared") {
       const section = this.sections.get(row.space);
       name = this.sectionName(row.space);
       if (section && !section.at.named) {
@@ -1135,8 +1153,8 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text = notificationText(row.kind, by, name, section);
-    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, at: row.at, read: row.read };
+    const text = notificationText(row.kind, by, name, section, library);
+    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, at: row.at, read: row.read };
   }
 
   /** When the newest notification this browser has shown was written; null
@@ -1284,6 +1302,29 @@ export class Workspace {
     await this.take(await askJson<PollAnswer>("GET", "/api/poll"));
   }
 
+  /** Have the domain make a share or a private library under an id minted
+   *  here. An id somebody else holds is not this one: another is minted. */
+  private async minted(body: Record<string, unknown>): Promise<Space> {
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return (await askJson<{ space: Space }>("POST", "/api/spaces", { body: { id: shareId(), ...body } })).space;
+      } catch (e) {
+        if (!(e instanceof Refused && e.body.code === "id_taken") || tries >= 2) throw e;
+      }
+    }
+  }
+
+  /** Make a private library called `name` for this person and `members`,
+   *  and hold it from now on rather than from the next poll. It starts
+   *  empty, at the top of the workspace under its name (`settle`). */
+  async makeLibrary(name: string, members: string[]): Promise<Space> {
+    const made = await this.minted({ kind: "team", name, members });
+    this.entering.set(made.id, made);
+    this.adopt([await this.readSection(made.id, made, null)], true);
+    this.restate();
+    return made;
+  }
+
   /**
    * Make a share of the folder or the document at `was` in the section
    * `parent` — as that section stores it: a folder's path, a document's
@@ -1293,16 +1334,7 @@ export class Workspace {
    * carried (saving.ts).
    */
   async makeShare(kind: "folder" | "document", name: string, parent: string, was: string, members: string[]): Promise<Space> {
-    const body = { kind, name, parent, dir: dirIn(was), was, members };
-    let made: Space | null = null;
-    // An id somebody else holds is not this share: another is minted.
-    for (let tries = 0; made === null; tries += 1) {
-      try {
-        ({ space: made } = await askJson<{ space: Space }>("POST", "/api/spaces", { body: { id: shareId(), ...body } }));
-      } catch (e) {
-        if (!(e instanceof Refused && e.body.code === "id_taken") || tries >= 2) throw e;
-      }
-    }
+    const made = await this.minted({ kind, name, parent, dir: dirIn(was), was, members });
     this.entering.set(made.id, made);
     const around = this.sections.get(parent);
     this.adopt(
@@ -1336,7 +1368,8 @@ export class Workspace {
     this.restate();
   }
 
-  /** Rename a shared folder, for everyone it is shared with. */
+  /** Rename a shared folder, for everyone it is shared with; or a private
+   *  library, for everyone in it. */
   async renameShare(id: string, name: string): Promise<void> {
     const { space } = await this.aboutSpace(
       askJson<{ space: Space }>("PATCH", `/api/spaces/${encodeURIComponent(id)}`, { body: { name } }),

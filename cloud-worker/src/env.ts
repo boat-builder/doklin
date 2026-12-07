@@ -2,6 +2,8 @@
 // store holds. (Global runtime types — R2Bucket, ExecutionContext,
 // ExportedHandler — come from @cloudflare/workers-types via tsconfig.)
 
+import type { SpaceKind } from "./wire";
+
 export interface Env {
   /** The R2 bucket behind this domain: `[[r2_buckets]] binding = "DATA"`. */
   DATA: R2Bucket;
@@ -26,5 +28,5 @@ export interface Env {
    *  the bucket itself. `kind` is which kind of section it is, and `placed`
    *  whether the caller can open the section it sits in: only they take its
    *  item out of it. Absent for Library. */
-  SPACE?: { id: string; whole: R2Bucket; kind: "private" | "folder" | "document"; placed: boolean };
+  SPACE?: { id: string; whole: R2Bucket; kind: SpaceKind; placed: boolean };
 }

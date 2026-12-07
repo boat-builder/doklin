@@ -34,6 +34,8 @@ const MD_EXTENSIONS = ["md", "markdown", "mdown", "mkd"] as const;
  *  engine/src/lib.rs; `isHiddenOrIgnored` in the iPhone app's Files.swift).
  *  A file put under one would sync to nobody. Change all three. */
 const IGNORED_NAMES: ReadonlySet<string> = new Set(["node_modules", "target", "dist", "build", "__pycache__"]);
+/** Whether a folder called `name` is one no device's scan looks into. */
+export const ignoredName = (name: string): boolean => IGNORED_NAMES.has(name);
 /** The engine's own in-flight writes (`TMP_SUFFIX`, engine/src/cloud/scan.rs). */
 const TMP_SUFFIX = ".doklin-sync-tmp";
 

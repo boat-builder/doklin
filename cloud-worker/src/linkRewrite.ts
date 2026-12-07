@@ -17,7 +17,11 @@
 // read to find them. They are in the section the thing is in now, and, when
 // that is Library, in the mover's own My files — the two places whose notes
 // every device of the mover's would write. Somebody else's My files is not
-// the mover's to write in. A share is written for the links inside it and no
+// the mover's to write in. A private library is where Library is, at the top
+// of the workspace, so its notes' links into Library are written when one of
+// them moves in it; a move in Library leaves them as written, as it leaves
+// the notes of every section but the mover's own My files, and their records
+// still open what moved. A share is written for the links inside it and no
 // others: where it sits is each person's own (`linkMount`, search.ts), so
 // the path between one of its notes and Library is not the worker's to say,
 // and such a link is left as it was written. A record still opens it.
@@ -118,11 +122,13 @@ function partsAt(files: Files, kind: Moved["kind"], at: string): Entry[] {
 }
 
 /** Whether a note in `viewer` reads a document in `space` by a path: its
- *  own section's, and Library's from a My files. */
-const sees = (viewer: string, space: string): boolean => space === viewer || (space === "" && viewer.startsWith("p-"));
+ *  own section's, and Library's from a My files or a private library, which
+ *  are beside it on every device (`tops`: the private libraries in hand). */
+const sees = (viewer: string, space: string, tops: ReadonlySet<string>): boolean =>
+  space === viewer || (space === "" && (viewer.startsWith("p-") || tops.has(viewer)));
 
 /** A file's path as links are written from it and to it. */
-const placed = (space: string, path: string): string => `${linkMount(space)}/${path}`;
+const placed = (space: string, path: string, tops: ReadonlySet<string>): string => `${linkMount(space, tops.has(space))}/${path}`;
 
 /** What moved, as the walk needs it: each file by its id, and the two
  *  sections. */
@@ -132,6 +138,8 @@ type Around = {
   steps: ReadonlyMap<string, Step>;
   /** Every section in hand, as it is once the move is made: by space. */
   files: Map<string, Files>;
+  /** The ones of them that are private libraries. */
+  tops: ReadonlySet<string>;
 };
 
 /** Where the file `fid` of `space` was before the move. */
@@ -158,11 +166,11 @@ function documents(around: Around, viewer: string, when: "before" | "after"): Do
       if (!md && !isHtmlPath(f.path)) continue;
       const was = wasAt(around, space, fid, f.path);
       const at = when === "before" ? was : { space, path: f.path };
-      if (!sees(viewer, at.space)) continue;
+      if (!sees(viewer, at.space, around.tops)) continue;
       const rendition = !md && notes.has(nameOf(f.path).stem.toLowerCase());
       list.push({
-        path: placed(at.space, at.path),
-        fileId: rendition ? standIn(placed(was.space, was.path)) : fid,
+        path: placed(at.space, at.path, around.tops),
+        fileId: rendition ? standIn(placed(was.space, was.path, around.tops)) : fid,
         section: at.space || null,
       });
     }
@@ -195,7 +203,9 @@ export function staleNotes(rows: readonly { space: string; fid: string; target: 
     return null;
   };
   const said = (note: { space: string; path: string }, doc: { space: string; path: string }): string | null =>
-    sees(note.space, doc.space) ? relativePath(placed(note.space, note.path), placed(doc.space, doc.path)) : null;
+    sees(note.space, doc.space, around.tops)
+      ? relativePath(placed(note.space, note.path, around.tops), placed(doc.space, doc.path, around.tops))
+      : null;
   const stale = new Map<string, Candidate>();
   for (const row of rows) {
     if (!walked.includes(row.space) || stale.has(keyOf(row))) continue;
@@ -290,8 +300,8 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
     const meta = sidecar ? parseEntityMeta((await calls.text(tx, sidecar.fid)) ?? "") : emptyMeta();
 
     const was = wasAt(here, space, fid, file.path);
-    const before: NotePlace = { path: placed(was.space, was.path), section: was.space || null };
-    const after: NotePlace = { path: placed(space, file.path), section: space || null };
+    const before: NotePlace = { path: placed(was.space, was.path, around.tops), section: was.space || null };
+    const after: NotePlace = { path: placed(space, file.path, around.tops), section: space || null };
     const next = afterMove({ before, after }, { text, records: meta.links }, { before: docs(was.space, "before"), after: docs(space, "after") });
     if (!next) continue;
 
@@ -428,12 +438,15 @@ export async function rewriteLinks(
   }
   if (steps.size === 0) return "nothing";
 
-  // The mover's own My files, beside Library; and Library, which a My files' notes link into.
+  // The mover's own My files, beside Library; and Library, which the notes
+  // of a My files and of a private library link into.
   const walked: string[] = [];
   for (const section of walkedBy(who, to)) if (await open(section.space, section.env)) walked.push(section.space);
-  if (to.space.startsWith("p-") || from.space.startsWith("p-")) await open("", sharedEnv(to.env));
+  const beside = (end: End): boolean => end.space.startsWith("p-") || kindOf(end.env) === "team";
+  if (beside(to) || beside(from)) await open("", sharedEnv(to.env));
+  const tops = new Set([...opened].filter(([, o]) => kindOf(o.env) === "team").map(([space]) => space));
 
-  const around: Around = { from: from.space, to: to.space, steps, files: new Map() };
+  const around: Around = { from: from.space, to: to.space, steps, files: new Map(), tops };
   for (const [space, section] of opened) around.files.set(space, section.ws.manifest.files);
   if (opts.dry) {
     // As the sections are once the move is made.

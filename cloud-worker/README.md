@@ -15,7 +15,7 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - `x-doklin-used: <integer>` — the caller's requests today (UTC day) on this domain; any authenticated route, at most every 15 min. Upserted after the answer (`ctx.waitUntil`) into `usage` under the caller's `tokenId`, replacing its last report; a report within a minute of the last is not written; a malformed header is ignored. `fleetToday` = today's sum.
 - Loop catchers, right after `authenticate`: `DEVICE_LIMIT` (a person's device) and `AGENT_LIMIT` (an agent's machine), keyed by `tokenId`, numbers in `wrangler.toml`'s `[[ratelimits]]`. Over → `429 {error: "This device is sending too many requests — it will slow down by itself."}` + `Retry-After: 60`, before anything else is done (its `x-doklin-used` included). Approximate, a loop catcher only: the refused request has been counted against the account already. A binding the env lacks is not checked.
 - Bearer kinds (`src/auth.ts`): `OWNER_TOKEN` → **the key**, nobody's sign-in: `GET /api/meta` and `POST /api/auth/recover` only, `403` elsewhere (`handleKey`, `api.ts`). `dka_…` → `agent_tokens` → `agent`; `dkw_…` → a browser's sign-in, `401` as a bearer (*Browser version*); else `tokens` → the person's role, read every request: `superadmin` when the `superadmin` row names them, else `members.role` (`owner` | `member`).
-- Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`; the superadmin also `people.recover` and `workspace.manage`.
+- Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
 - Agent bearer off `/api/agent` → `403`; non-agent bearer on `/api/agent/*` → `403`. A browser's sign-in off `/api/web` and its few reads → `403`; anybody else's credential on `/api/web/*` → `403`. A route the role may not use → `403 {error}`, naming who may (`refusal`, `roles.ts`).
 - No bearer, matched on method and path exactly: `POST /api/auth/join`, `POST /api/agent/login`, `POST /api/web/session`. A join (an invite's code, or a device code) or a trade of the key (`recover`) is how a device gets its bearer; a browser's session takes the same codes.
 - No `DB` / D1 down: every bearer but the key → `503` (never `401`); `/api/meta` with the key still answers, `"d1": null`.
@@ -102,24 +102,29 @@ deleted, read or not.
 
 ## Spaces (`src/spaces.ts`, `src/mounts.ts`, `src/api.ts`)
 
-A space is one person's My files (`p-` + their member id's hex, kind `private`) or a share:
-a folder or one document (`s-` + 8 hex, minted by the device that shares it; kind `folder` |
-`document`). **Sections are a tree**: a share sits in a My files or in a shared folder
+A space is one person's My files (`p-` + their member id's hex, kind `private`), a private
+library (`s-` + 8 hex, minted by the device that makes it; kind `team`) or a share: a folder or
+one document (`s-` + 8 hex, minted by the device that shares it; kind `folder` | `document`).
+**Sections are a tree**: a share sits in a My files, a private library or a shared folder
 (`parent`, never Library, never a shared document), and whoever can open the section it sits in
-can open it; the people it is shared with are `space_members`. Any person may call these.
+can open it; the people it is shared with are `space_members`. A private library sits in no
+section, as a My files does: it is the people in it (`space_members`) and nobody's. Any person
+may call these.
 
 `space` = `{id, kind, name, by, createdAt, etag, parent, owner, members: [memberId], above:
 [memberId], deletedAt?}` (`Space`, `wire.ts`). `etag` is its manifest's. `owner` is whose My
-files it is in, in the end. `members` is who it is shared with; `above` is everyone else who
-can open it, through the section it sits in. `parent` is `null` for a My files — and to
-somebody who cannot open that section, who is told nothing of where it sits. `deletedAt` only
-on a deleted share, told only to somebody who can restore it.
+files it is in, in the end: `""` for a private library and what sits in one. `members` is who
+it is shared with — a private library's people; `above` is everyone else who can open it,
+through the section it sits in. `parent` is `null` for a My files and a private library — and
+to somebody who cannot open that section, who is told nothing of where it sits. `deletedAt`
+only on a deleted share or private library, told only to somebody who can restore it.
 
 **Everything under `/api/spaces/<id>` is `404 {"error":"not found"}` to anyone who cannot open
 it, owners included** — the same body an unknown id gets. Malformed id `400`.
 
 ```
-GET    /api/spaces  {spaces} — the ones the caller can open, and the deleted shares they can restore
+GET    /api/spaces  {spaces} — the ones the caller can open, and the deleted shares and private
+       libraries they can restore
 POST   /api/spaces  {id, kind: folder|document, name, parent, dir?, was?, members?: [memberId]} →
        201 {space}: a share in the section `parent`, in its folder `dir` ("" its top), which the
        worker writes into that section's manifest (`mounts`) with `was`, the item's path there
@@ -128,6 +133,13 @@ POST   /api/spaces  {id, kind: folder|document, name, parent, dir?, was?, member
        kind) is the first, with the people added. 409 {code: "id_taken"} somebody else's id;
        400 {unknown: [id]} for ids that are not people here; name = one file name (no "/" or
        ":", no leading ".", ≤ 200)
+POST   /api/spaces  {id, kind: team, name, members?: [memberId]} → 201 {space}: a private library
+       with the caller and `members` in it. `parent`, `dir` or `was` 400: it sits in no section.
+       The same `id` from its maker again answers the same library, the people added, while its
+       maker is in it; any other use of the id 409 {code: "id_taken"}. name = a folder's name
+       that is none of Doklin's own at the top of a workspace (`RESERVED_TOPS`, `layout.ts`: the
+       three sections' and two an older layout had, any case) and none a scan passes over: 400
+       with a sentence; 409 with a sentence when the caller is in one called that already
 PUT    /api/spaces/private  {space} — the caller's My files, made on first asking
 PATCH  /api/spaces/<id>  {name} → {space}, a shared folder (a shared document is renamed by renaming
        its file, and `name` follows its manifest); or {parent, dir?} → {space}: it sits there from
@@ -140,25 +152,39 @@ POST   /api/spaces/<id>/restore  → {space}, as it was; 409 while the folder it
 PUT    /api/spaces/<id>/members/<memberId>  → {space}; 404 not a person here
 DELETE /api/spaces/<id>/members/<memberId>  204 (self = leave); 404 not on it; 409 somebody who
        opens it through the section it sits in. Their `shared` notification of it goes
+GET    /api/spaces/unowned  superadmin (`libraries.recover`); {libraries: [{id, name, by, createdAt,
+       deletedAt}]}: every private library nobody is in, until the sweep erases it
+POST   /api/spaces/<id>/adopt  superadmin (`libraries.recover`) → {space}: the caller is its one
+       person, and it is restored with what sat in it; asked again, the same answer; 404
+       anything but a private library nobody is in
 *      /api/spaces/<id>/manifest · /blobs/… · /versions/…  the engine routes above, on that space
 ```
 
-Each person a `POST` or a members `PUT` newly puts on a share is told (a `shared` row,
-*Notifications*), in the batch that puts them on it: never the caller, never somebody who
-could open it already through the section it sits in.
+Each person a `POST` or a members `PUT` newly puts on a share or in a private library is told
+(a `shared` row, *Notifications*), in the batch that puts them on it: never the caller, never
+somebody who could open it already through the section it sits in.
 
 Anyone who can open a share changes who it is shared with, and renames it. Moving it (`PATCH
 {parent}`), `DELETE` and `restore` are for somebody who can open the section it sits in: `403`
-with a sentence for anyone else. All of them are `409` on a My files. A deleted share answers `restore` alone. A space's manifest may not name a `root`
+with a sentence for anyone else. All of them are `409` on a My files. A deleted share answers `restore` alone.
+
+A private library is its people's, any of them: they rename it (`PATCH {name}`, held to the
+name rule above), add and remove people, delete and restore it. Nobody moves it (`PATCH
+{parent}` `409` with a sentence), and its last person cannot leave or be taken off (`409` with
+a sentence): it always has somebody in it. **To everyone else it does not exist**, the
+superadmin and owners included, deleted or not. The one way it is left with nobody is its last
+person's removal from the workspace: that batch marks it deleted, with every share in it, and
+tells the superadmin (`emptiedBy`; an `unowned` row, *Notifications*), who alone then sees it
+(`unowned`) and can take it over (`adopt`) until the sweep erases it. A space's manifest may not name a `root`
 page (`400`); a shared document's holds that one document at its root, and a write from somebody
 who cannot open its parent that would leave it without its document is `409`.
 
 ## Notifications (`src/notifications.ts`; any person, never an agent)
 
 ```
-GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention, actor, space,
-     file?, at, read}], unread, next?}: the caller's, newest first, 50 a page; `next` is the
-     `before` of the page after; 400 a `before` that is no `next`
+GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention|unowned, actor,
+     space, file?, name?, at, read}], unread, next?}: the caller's, newest first, 50 a page;
+     `next` is the `before` of the page after; 400 a `before` that is no `next`
 POST /api/notifications/read  {ids: [id]} (≤ 100) | {all: true} → {unread}; another person's id
      marks nothing
 POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} → 202 {}: the
@@ -171,9 +197,15 @@ POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} �
   and the poll's count all leave out a row whose `space` the caller cannot open now (taken off
   the share, or the share deleted), and it is back when they can again. `{all: true}` marks what
   is shown.
-- A row holds ids and no name. `shared`: `space` is the share, `actor` who put the reader on it,
-  no `file`. `mention`: `space` is the section the document is in, `file` its file id, `actor`
-  the writer (a member id, or an agent's).
+- A row holds ids and no name. `shared`: `space` is the share, or the private library the
+  reader was added to; `actor` who put the reader on it, no `file`. `mention`: `space` is the
+  section the document is in, `file` its file id, `actor` the writer (a member id, or an
+  agent's).
+- **`unowned` is the one exception to both.** A private library was left with nobody: written
+  for the superadmin in the batch that removed its last person from the workspace (`emptiedBy`,
+  `spaces.ts`), `space` the library, `actor` that person. Its reader cannot open the library,
+  so the answer names it (`name`, read from `spaces` as the list is read), and the row shows
+  while the library still has nobody (`UNOWNED_SQL`): gone once it is taken over or erased.
 - `mentions` writes a `mention` row for each person named who is here and can open `space`:
   never the caller, and nothing for a `space` the caller cannot open (the answer is the same).
   The same person, actor and file again while that row is unread moves its `at`; no second row.
@@ -203,11 +235,13 @@ DELETE /api/push  → 204: no longer, however often it is said
 - A row a sign-in (`push_devices`, by `token_id`). An address is one sign-in's: a sign-up
   takes it from any other. The row goes with its sign-in, however that ends, and when the
   relay answers `gone` for its address.
-- **Every notification row written is sent to its reader's signed-up devices**
+- **Every `shared` and `mention` row written is sent to its reader's signed-up devices**
   (`pushAfter`, after the response): by `mentions`, a browser's save, an agent's write, and
-  each route that puts somebody on a share. Found again by `(member_id, at, actor)`, so a
-  route that writes rows passes `pushAfter` the `at` it wrote them with. 200 device rows a
-  telling at most; a row read before it is sent is not sent.
+  each route that puts somebody on a share or in a private library. Found again by
+  `(member_id, at, actor)`, so a route that writes rows passes `pushAfter` the `at` it wrote
+  them with. 200 device rows a telling at most; a row read before it is sent is not sent.
+  An `unowned` row is never sent: it waits in the superadmin's list, and the relay has a line
+  for the two kinds alone.
 - **Best effort, never queued, never the request's failure.** What is not sent is in the
   list. `settings.push = off` (absent = on) sends nothing and keeps who signed up.
 - **What leaves the domain** is one `POST https://push.doklin.cc/v1/push` (`RELAY`;
@@ -217,8 +251,9 @@ DELETE /api/push  → 204: no longer, however often it is said
 - `sealed` = base64 of nonce (12) ‖ AES-256-GCM ciphertext ‖ tag (16), no associated data,
   under the row's `key`, of the JSON
   `{v: 1, id, ws, title, kind, space, file?, text, at, unread}`: `ws` and `title` the
-  workspace's id and name, `text` the sentence the apps show for the row
-  (`notificationWords.ts` ⇄ `Engine::named`, **change both**; 300 characters at most),
+  workspace's id and name, `kind` `shared` or `mention`, `text` the sentence the apps show
+  for the row — "… added you to …" of a private library (`notificationWords.ts` ⇄
+  `Engine::named`, **change both**; 300 characters at most),
   `unread` the reader's count as the poll says it, this row counted. A field is added,
   never changed.
 - The device's `key` is HKDF-SHA256 of a secret it keeps, no salt, info
@@ -300,33 +335,43 @@ document bytes; refusals `{error, code?, …}`. `dry=1` / `dryRun: true`
 validates without writing (`written: false`). Commit lost 5 times → `503`.
 
 Every path is literal, as on the disk of the agent's person, and starts with
-its section (`src/agentPlace.ts`): `Library/…`, `My files/…`, or
+its section (`src/agentPlace.ts`): `Library/…`, `My files/…`, a private
+library its person is in by its name (`Founders/…`), or
 `Shared with me/<item>/…` for what others shared with them. Section names
-match in any case. A path is answered in the deepest section that holds it,
+match in any case, the three fixed ones before any private library's, which
+never carries one of them. A path is answered in the deepest section that holds it,
 so `My files/Work/Plan` reaches a shared document where it sits. Any other
 path is in no section → `400 "Projects/plan is in no section. Say which:
 Library/Projects/plan (everyone), "My files/Projects/plan" (only your
 person) or "Shared with me/<name>/…" (something shared with them)."`, with
-the path as sent; `Private/…` and `Restricted/…` are told what they are
+the path as sent and each private library of the person's among the choices
+(`"Founders/Projects/plan" (a private library: only its people)`); `Private/…` and `Restricted/…` are told what they are
 called now. A route is answered with its section's manifest mounted where
 the section is (`src/mount.ts`): the stored paths stay relative to the
 section, and every answer carries the mounted path. A shared document whose
 name is taken where it is shown wears another (`named {stored, shown}`).
-Something the person cannot open → `404`. `""` is the workspace itself, for
-`tree` and `search` only: its listing is `Library`, `My files` and `Shared
-with me`, and no document. `tree` (`deep=1`), `search`, `links` and `pages`
+Something the person cannot open → `404`: a private library they are not in
+is in no section, as a folder that was never there is. `""` is the workspace
+itself, for `tree` and `search` only: its listing is the sections in the
+apps' order — `Library`, the person's private libraries by name, `My files`,
+and `Shared with me` while something is shared with them — and no document,
+with `sections: [{path, kind: library|team|private|shared, people?: [name]}]`
+saying who can open each (`people` a private library's, by name). `move` of a
+private library itself is `400` with a sentence: what is in it is moved, and
+its people rename it in an app. `tree` (`deep=1`), `search`, `links` and `pages`
 cover every section, Library among them, opening at most 8 spaces a request
 beside it; an answer that left sections out carries `next`, and the same
 request with `after=<next>` goes on. Something shared is called what a Mac
 calls it (`free_name`, `engine/src/cloud/space.rs`, **change both**), the
-names given out in creation order.
+names given out in creation order; of two private libraries of one name the
+second goes by a number (`Founders 2`).
 
 ```
 POST   login  no bearer; {code, host?} → 201 {token, agent: {id, name}, scopes, workspace: {id,
        name}|null, version, limits}; 400 not a code; 401 unknown/used/expired (identical); 503
 DELETE login  revoke this token (204)
-GET    me     {agent, person: {id, name}|null, scopes, sections: [folder] (Library first),
-       workspace, version, limits}
+GET    me     {agent, person: {id, name}|null, scopes, sections: [folder] (in the workspace
+       listing's order), workspace, version, limits}
 read:
 GET tree?dir=&deep=1[&where=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
     tags?: [{name, value, known}]} | {path, shared: true}], tagsBehind?, next?}; a version is
@@ -736,11 +781,11 @@ spaces        (id s-…|p-…, kind private|folder|document, name, created_by, c
 space_members ((member_id, space_id) PK, added_by, added_at)   who a space is shared with; a My
                files holds its one person
 addresses     (slug PK, space_id)       which space a public address is; '' = shared
-notifications (id n-… minted by the table, member_id, kind shared|mention, actor, space_id,
-               file_id, at, read_at)   member_id = whose it is to read; actor = a member or an
-               agent; space_id = the share, or a mention's section ('' = shared); file_id = a
-               mention's file, '' for a share; by (member_id, at, id), and the unread rows by
-               (member_id, at, space_id)
+notifications (id n-… minted by the table, member_id, kind shared|mention|unowned, actor,
+               space_id, file_id, at, read_at)   member_id = whose it is to read; actor = a
+               member or an agent; space_id = the share or private library, or a mention's
+               section ('' = shared); file_id = a mention's file, '' otherwise; by (member_id,
+               at, id), and the unread rows by (member_id, at, space_id)
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
                every route that ends a sign-in deletes its row, and a send joins `tokens`

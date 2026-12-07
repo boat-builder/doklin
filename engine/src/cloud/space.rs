@@ -2,22 +2,25 @@
 //!
 //! A connected workspace's folder holds three folders side by side:
 //! `Library/` is everyone's, `My files/` this person's own, and `Shared with
-//! me/` holds what others shared with them, each under its own name.
-//! Anything else at the top is in no section: it stays on this device and
-//! syncs nowhere.
+//! me/` holds what others shared with them, each under its own name. Beside
+//! them, each private library this person is in has a folder of its own,
+//! under its name: `Founders/`. Anything else at the top is in no section:
+//! it stays on this device and syncs nowhere.
 //!
 //! Sections are a tree. Something shared — a folder, or one document — is a
-//! section of its own that sits where its item is: inside My files, or
-//! inside another shared folder, for whoever can open that; at the top of
-//! `Shared with me/` for the people it is shared with. So one folder on disk
-//! can hold several sections: what a section is of it, is its [`Reach`].
+//! section of its own that sits where its item is: inside My files, a
+//! private library or another shared folder, for whoever can open that; at
+//! the top of `Shared with me/` for the people it is shared with. So one
+//! folder on disk can hold several sections: what a section is of it, is
+//! its [`Reach`].
 //!
 //! A shared folder says it is one by the marker inside it,
-//! `<folder>/.doklin/space.json`, and so does My files. The marker travels
-//! with the folder, so a folder moved in Finder is still that share. A
-//! shared document has none: which files are its own is in its unit's state
-//! (`DocPlace`, unit.rs). A folder without a marker is never deleted on the
-//! domain's word.
+//! `<folder>/.doklin/space.json`, and so do My files and a private library.
+//! The marker travels with the folder, so a folder moved in Finder is still
+//! that section — and is never read as part of the section it was dropped
+//! into (`Reach::fences`). A shared document has none: which files are its
+//! own is in its unit's state (`DocPlace`, unit.rs). A folder without a
+//! marker is never deleted on the domain's word.
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +56,18 @@ pub fn section_dir(name: &str) -> Option<&'static str> {
     SECTION_DIRS.into_iter().find(|dir| dir.eq_ignore_ascii_case(name))
 }
 
+/// The names no private library carries, in any case: the three folders
+/// beside it, and the two an older layout had there (layout.rs). The
+/// worker's list, which a browser places a library by too, is
+/// `RESERVED_TOPS`, cloud-worker/src/layout.ts: change both.
+pub const RESERVED_TOPS: [&str; 5] = [LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR, "Private", "Restricted"];
+
+/// Whether `name` is one of the names Doklin has at the top of a workspace
+/// itself.
+pub fn reserved_top(name: &str) -> bool {
+    RESERVED_TOPS.into_iter().any(|top| top.eq_ignore_ascii_case(name))
+}
+
 /* ---------- What a section is of a folder ---------- */
 
 /// A shared document's name: the one its files have on this device, and the
@@ -77,12 +92,31 @@ pub struct Reach {
     /// For a shared document: the folder is the one it sits in, and of that
     /// folder only the document's own files are this section.
     pub only: Option<DocName>,
+    /// The workspace it is a section of. A folder under it whose marker says
+    /// it is a section of that workspace is another section's, whether or
+    /// not this device has heard of that section yet (`fences`). Empty for a
+    /// walk that goes by no marker.
+    pub ws_id: String,
 }
 
 impl Reach {
     /// A shared document's reach.
     pub fn document(local: &str, stored: &str) -> Reach {
-        Reach { dirs: Vec::new(), docs: Vec::new(), only: Some(DocName { local: local.to_string(), stored: stored.to_string() }) }
+        Reach {
+            dirs: Vec::new(),
+            docs: Vec::new(),
+            only: Some(DocName { local: local.to_string(), stored: stored.to_string() }),
+            ws_id: String::new(),
+        }
+    }
+
+    /// Whether the folder `dir`, somewhere under this section's, says it is
+    /// a section itself: a walk never enters it. `dirs` lists the sections
+    /// this device knows; this is the folder's own word, which holds before
+    /// any list has arrived and for a folder dropped here by hand — a
+    /// private library dragged into `Library/` is not read as Library's.
+    pub fn fences(&self, dir: &Path) -> bool {
+        !self.ws_id.is_empty() && read_space_marker(dir).is_some_and(|marker| marker.ws_id == self.ws_id)
     }
 
     /// Whether the folder at `rel` is another section's: a walk never enters it.
@@ -214,6 +248,10 @@ pub struct SpaceMarker {
     /// elsewhere. Nothing for one this person cannot place.
     #[serde(default)]
     pub dir: String,
+    /// A private library's folder: it sits at the top of the workspace, and
+    /// is one before any poll has said so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub team: bool,
 }
 
 fn space_marker_path(dir: &Path) -> PathBuf {
@@ -290,17 +328,22 @@ pub fn is_real_dir(path: &Path) -> bool {
 }
 
 /// Every folder in the workspace at `root` whose marker names a space of
-/// workspace `ws_id`: My files, and each shared folder wherever it is — in
-/// My files, inside another shared folder, under `Shared with me`, or
-/// dragged somewhere it does not belong. A walk of the whole workspace, so
-/// it is asked when an engine starts and when a folder is not where it was,
-/// never on a clock.
+/// workspace `ws_id`: My files, each private library, and each shared folder
+/// wherever it is — in My files, inside a private library or another shared
+/// folder, under `Shared with me`, or dragged somewhere it does not belong.
+/// A walk of the whole workspace, so it is asked when an engine starts and
+/// when a folder is not where it was, never on a clock.
+///
+/// Of the folders at the top that are none of the three, only one that says
+/// it is a section is walked: a private library's, or a section's folder
+/// dragged there. Anything else at the top is in no section, and may be a
+/// cloned repository.
 ///
 /// Two folders that say they are one space are a folder and a copy of it
 /// made outside the app, marker and all. The one that is where its marker
-/// says — called what the space is called, in the folder it sat in — is the
-/// space; the other is an ordinary folder, shared with nobody, and stops
-/// saying otherwise.
+/// says — called what the space is called, in the folder it sat in, or for
+/// a private library at the top — is the space; the other is an ordinary
+/// folder, shared with nobody, and stops saying otherwise.
 pub fn held(root: &Path, ws_id: &str) -> Vec<Held> {
     let mut found = Vec::new();
     for name in SECTION_DIRS {
@@ -309,12 +352,33 @@ pub fn held(root: &Path, ws_id: &str) -> Vec<Held> {
             find_markers(root, &dir, 1, ws_id, &mut found);
         }
     }
+    let mut tops: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    !crate::is_hidden_or_ignored(&name) && section_dir(&name).is_none()
+                })
+                .map(|e| e.path())
+                .filter(|path| is_real_dir(path) && read_space_marker(path).is_some_and(|m| m.ws_id == ws_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    tops.sort();
+    for dir in tops {
+        find_markers(root, &dir, 1, ws_id, &mut found);
+    }
     let fits = |held: &Held| {
         let (around, name) = held.rel.rsplit_once('/').unwrap_or(("", held.rel.as_str()));
         let named = name.eq_ignore_ascii_case(&held.marker.name);
-        let placed = !held.marker.dir.is_empty()
-            && around.len() >= held.marker.dir.len()
-            && around[around.len() - held.marker.dir.len()..].eq_ignore_ascii_case(&held.marker.dir);
+        let placed = if held.marker.team {
+            around.is_empty()
+        } else {
+            !held.marker.dir.is_empty()
+                && around.len() >= held.marker.dir.len()
+                && around[around.len() - held.marker.dir.len()..].eq_ignore_ascii_case(&held.marker.dir)
+        };
         (named, placed)
     };
     let mut out: Vec<Held> = Vec::new();
@@ -440,10 +504,13 @@ pub fn document_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
 /// Deleting a tree cannot be taken back, so the folder has to be inside the
 /// workspace and not one of its three top folders, be a real directory
 /// rather than a link to one, and still say in its marker that it is that
-/// space of that workspace.
+/// space of that workspace — and never somebody's My files, which is theirs
+/// for as long as they are here.
 pub fn remove_space_dir(root: &Path, held: &Held) -> bool {
-    let inside = held.dir.starts_with(root) && held.dir.parent().is_some_and(|parent| parent != root);
-    if !inside || !is_real_dir(&held.dir) {
+    let fixed = held.dir.parent() == Some(root)
+        && held.dir.file_name().is_some_and(|name| section_dir(&name.to_string_lossy()).is_some());
+    let inside = held.dir.starts_with(root) && held.dir != root && !fixed;
+    if !inside || !is_real_dir(&held.dir) || held.marker.space.starts_with("p-") {
         return false;
     }
     if read_space_marker(&held.dir).is_none_or(|m| m.ws_id != held.marker.ws_id || m.space != held.marker.space) {
