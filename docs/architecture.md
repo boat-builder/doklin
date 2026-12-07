@@ -863,10 +863,35 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   - The slash menu stays shut in a table: every entry is a block. Crepe has
     no setting for it, so `keepSlashMenuOutOfTables` wraps the plugin spec
     Crepe registers, found by its name (`CREPE_MENU_SLASH_SPEC`).
+  - A sheet (`src/tableSheet.ts`; the app's side `src/sheets.ts`) is the
+    note's own editor showing one of its tables, never a second editor or a
+    copy, so what is typed there is typed in the note. Its tab is a view of
+    the note, not a tab of the document machinery: nothing is loaded,
+    watched or saved for it, and the active tab stays the note's.
+  - A sheet's rows are boxes of their own that the browser skips while out
+    of view. Nothing may make it lay out the whole table: no `:has()` at
+    the pane's or the editor's level (every key slowed down in a big
+    table), and no walk with `table.nodeAt` or `forEachCell`, which are
+    O(rows²) in a big table; walk the rows.
+  - A read-only view showing a sheet takes keys through `handleDOMEvents`
+    (a view that cannot be changed runs no `handleKeyDown`) and the focus
+    through `focusSheet` (`tabindex`). An editable one is always given
+    `view.focus()`, even when it has the focus: that call also puts the
+    page's selection back, which a right-click on selected cells needs.
+  - Find looks through what the editor shows: the note, or the sheet's
+    table (`scopeOf`, `searchPlugin.ts`). The sheet's plugin is in front of
+    every other, so what a transaction left on screen is known when the
+    find's state is made.
+  - A second view of the same note (a split on one note, a sheet beside
+    its note) follows the live editor's document (`follow`, `Editor.tsx`)
+    and is asked for no markdown. Made again from the saved text it would
+    lose its place and its sheet, and cost a whole parse of the note.
   - `verify-harness/drive-table-cells.mjs` (typing, selecting, the
     clipboard; also in the iPhone's page) and
     `verify-harness/drive-table-tools.mjs` (grips, menus, sorting, the keys
-    for rows) hold all of it, in Chromium and with `ENGINE=webkit`.
+    for rows) hold all of it, in Chromium and with `ENGINE=webkit`;
+    `drive-sheet.mjs` the sheet in an editor, with its times at 12,000
+    cells, and `drive-sheet-app.mjs` the sheet in the app.
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*
   source, never both, driven by `:focus-within` plus the `.dk-figure-editing`
