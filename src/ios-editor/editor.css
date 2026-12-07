@@ -190,9 +190,11 @@ body {
   font-weight: 500;
 }
 
-/* The first block sits flush under the title. Crepe's virtual cursor is an
-   element at the top of the document, so the first block is counted past it. */
-.milkdown .ProseMirror > :nth-child(1 of :not(.ProseMirror-widget, .prosemirror-virtual-cursor)) {
+/* The first block sits flush under the title. It is the one the editor
+   marks (src/blockClasses.ts), never the editor's first child: Crepe's virtual
+   cursor is an element at the top of the document. Its class is written
+   twice so that the rule outweighs each kind of block's own margin. */
+.milkdown .ProseMirror > .dk-first-block.dk-first-block {
   margin-top: 0;
   padding-top: 0;
 }
