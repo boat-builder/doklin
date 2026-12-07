@@ -7476,9 +7476,20 @@ await test("links: a comment links a document as a note does — an agent's comm
   ]);
   assert.equal((await read(pat))[0].comments[0].links.length, 4, "and they still open what they did");
 
-  // What links to a document is what a note's text links: a comment's link is not counted.
-  assert.deepEqual((await pat(linksUrl("Library/Elsewhere/reference", "&to=1"))).json.to, []);
-  assert.deepEqual((await pat(linksUrl("Library/Said/note", "&from=1"))).json.from, []);
+  // What links to a document is what a note's text and its comments link,
+  // a comment's link by its record as the text's are (`targetsOf`, search.ts).
+  assert.deepEqual((await pat(linksUrl("Library/Elsewhere/reference", "&to=1"))).json.to.map((l) => l.path), ["Library/Said/note"]);
+  assert.deepEqual(
+    (await pat(linksUrl("Library/Said/note", "&from=1"))).json.from,
+    [
+      { words: "reference", path: "Library/Elsewhere/reference" },
+      { words: "the terms", path: "My files/Deals/terms-2" },
+      { words: "own", path: "My files/own" },
+      { words: "nowhere", closed: true },
+      { words: "mine", path: "My files/own" },
+    ],
+    "each once, the text's then the comments', as the person can open them",
+  );
 
   // On an html page a comment's link starts from the page's folder too.
   assert.equal((await pat(docUrl("Library/Said/page", "html"), { method: "PUT", body: "<h1>Sightings</h1><p>None yet.</p>" })).status, 201);

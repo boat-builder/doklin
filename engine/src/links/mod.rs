@@ -46,6 +46,7 @@ use crate::sidecar;
 pub use moved::Rewritten;
 pub use rule::{key_target, link_key};
 use rule::is_markdown;
+use words::links_in_words;
 use written::links_in;
 
 /* ---------- What a note links to ---------- */
@@ -62,15 +63,21 @@ struct NoteLinks {
     keys: Vec<String>,
 }
 
-/// The links of a note's markdown, with the records its sidecar holds for them.
+/// The links of a note's markdown and of every comment on it, with the
+/// records its sidecar holds for them. A comment links a document as the
+/// text does and shares its records (`links_in_words`, words.rs).
 fn note_links(text: &str, meta: Option<&str>) -> NoteLinks {
     let mut out = NoteLinks::default();
+    let said = meta.map(sidecar::said_of).unwrap_or_default();
     // Every inline link has one.
-    if !text.contains("](") {
+    let written = |text: &str| text.contains("](");
+    if !written(text) && !said.iter().any(|body| written(body)) {
         return out;
     }
     let records: HashMap<String, String> = meta.map(sidecar::links_of).unwrap_or_default().into_iter().collect();
-    for href in links_in(text).into_iter().map(|link| link.href) {
+    let in_text = if written(text) { links_in(text).into_iter().map(|link| link.href).collect() } else { Vec::new() };
+    let in_comments = said.iter().flat_map(|body| links_in_words(body)).map(|link| link.href);
+    for href in in_text.into_iter().chain(in_comments) {
         if let Some(page) = PageLink::parse(&href) {
             out.pages.push((page.ws_id, page.file));
             continue;
@@ -335,6 +342,34 @@ mod tests {
         // From another section, by its record.
         write(root, "My files/mine.md", "[launch](../Library/GTM/old-name.md)\n");
         write(root, "My files/mine.meta.jsonl", &meta(&[("../Library/GTM/old-name.md", "f-launch")]));
+
+        let found = linkers(&Cache::default(), "/ws", &asked(root, "", "GTM/launch.md", &["f-launch"]));
+        assert_eq!(found, ["Library/Roadmap/q1.md", "My files/mine.md"]);
+    }
+
+    #[test]
+    fn a_link_in_a_comment_links_its_note_as_one_in_the_text_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "Library/GTM/launch.md", "# Launch\n");
+        let thread = |bodies: &[&str]| {
+            let comments: Vec<String> = bodies
+                .iter()
+                .enumerate()
+                .map(|(at, body)| format!(r#"{{"author":"m-ada","at":{at},"body":"{body}"}}"#))
+                .collect();
+            format!(r#"{{"t":"mthread","id":"c1","comments":[{}]}}"#, comments.join(","))
+        };
+        // Its text links nowhere; a comment on it, by the record it shares.
+        write(root, "Library/Roadmap/q1.md", "Nothing here links.\n");
+        let filed = meta(&[("../GTM/old-name.md", "f-launch")]);
+        write(root, "Library/Roadmap/q1.meta.jsonl", &format!("{filed}{}\n", thread(&["Is [launch](../GTM/old-name.md) ready?"])));
+        // A reply, by its path alone, from another section into Library.
+        write(root, "My files/mine.md", "# Mine\n");
+        write(root, "My files/mine.meta.jsonl", &format!("{}{}\n", meta(&[]), thread(&["Hm.", "See [it](<../Library/GTM/launch.md>)"])));
+        // Words that only look like a link, and a link to the web, are none.
+        write(root, "Library/other.md", "# Other\n");
+        write(root, "Library/other.meta.jsonl", &format!("{}{}\n", meta(&[]), thread(&["[launch] (GTM/launch.md) and [web](https://example.com/GTM/launch.md)"])));
 
         let found = linkers(&Cache::default(), "/ws", &asked(root, "", "GTM/launch.md", &["f-launch"]));
         assert_eq!(found, ["Library/Roadmap/q1.md", "My files/mine.md"]);

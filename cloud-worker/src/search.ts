@@ -60,7 +60,7 @@ import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
-import { keyTarget, linkKey } from "../../src/docLinks";
+import { keyTarget, linkKey, linksInWords } from "../../src/docLinks";
 import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
 import { keyedLines, type TagFilter } from "../../src/tags";
@@ -85,6 +85,11 @@ const SEARCH_READS = 44;
 type Held = Record<string, string>;
 type State = { etag: string; held: Held };
 
+/** What a document is read for, as one word in each row's signature: when it
+ *  changes (a note's comments came to be read for their links), every row
+ *  is stale, and each document is read again as a search or a move goes by. */
+const READ_FOR = "r2";
+
 /** Content a caller holds, by the key it is stored under (`blobKey`). */
 export type Known = ReadonlyMap<string, string>;
 const NOTHING_KNOWN: Known = new Map();
@@ -105,7 +110,7 @@ function searchable(m: Manifest): Map<string, Searchable> {
     // not a document of its own.
     if (!md && index.doc(stem).md) continue;
     const meta = index.at(`${stem}${META_SUFFIX}`);
-    out.set(fid, { text: { fid, file }, meta, signature: `${file.hash}.${meta?.file.hash ?? ""}` });
+    out.set(fid, { text: { fid, file }, meta, signature: `${READ_FOR}.${file.hash}.${meta?.file.hash ?? ""}` });
   }
   return out;
 }
@@ -167,9 +172,11 @@ export const linkMount = (space: string, top: boolean): string =>
   space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : top ? "\u0000" : `${SHARED_FOLDER}/\u0000`;
 
 /**
- * The files the note at `path` in `space` links to, for the `links` index.
- * A link with a record names its file; so does a *Copy link* to a page of
- * this workspace. A link without either goes by its path, under rule 3 of
+ * The files the note at `path` in `space` links to, for the `links` index:
+ * the links of its text and of every comment on it (`linksInWords`,
+ * src/docLinks.ts), which links a document as the text does and shares its
+ * records. A link with a record names its file; so does a *Copy link* to a
+ * page of this workspace. A link without either goes by its path, under rule 3 of
  * what a save writes (`linksToSave`, src/docLinks.ts): only into the note's
  * own section or into Library, never from outside into a My files or
  * something shared. Where a share is is each person's own (agentPlace.ts),
@@ -188,16 +195,19 @@ function targetsOf(
   library: () => Map<string, string> | null,
   workspace: string | null,
 ): string[] {
-  const records = metaText === null ? [] : parseEntityMeta(metaText).links;
+  const meta = metaText === null ? null : parseEntityMeta(metaText);
+  const records = meta?.links ?? [];
+  const said = meta ? [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body)) : [];
+  const hrefs = [...linksIn(text), ...said.flatMap(linksInWords)].map((link) => link.href);
   const mount = linkMount(space, top);
   const out = new Set<string>();
-  for (const link of linksIn(text)) {
-    const page = pageLinkOf(link.href);
+  for (const href of hrefs) {
+    const page = pageLinkOf(href);
     if (page) {
       if (workspace !== null && page.workspace === workspace && page.file !== "") out.add(page.file);
       continue;
     }
-    const key = linkKey(link.href);
+    const key = linkKey(href);
     if (key === null) continue;
     const record = records.find((r) => r.id === key);
     if (record) {
