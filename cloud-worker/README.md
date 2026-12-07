@@ -576,8 +576,12 @@ own by (`afterMove` ⇄ `after_move`, [docs/cloud.md](../docs/cloud.md)
   change made somewhere else.
 - **Which notes** come from D1 `links`, so nothing is read to find them: in
   the section the thing is in now, and, when that is Library, in the mover's
-  own My files (`walkedBy`). Never somebody else's My files. A share is
-  written for the links inside it only: where a share sits is each person's
+  own My files (`walkedBy`). Never somebody else's My files. A private
+  library is at the top of the workspace beside Library (`linkMount`,
+  `search.ts`), so a move in it writes its notes' links into Library from
+  where they are; a move in Library does not walk it, and its links open
+  what moved by their records. A share is written for the links inside it
+  only: where a share sits is each person's
   own, so a path between one of its notes and Library is not the worker's
   to say, and such a link stays as written. Its record still opens it.
 - **The index is read up before the move, never after** (`indexBeforeMove`).
