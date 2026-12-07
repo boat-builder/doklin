@@ -11,8 +11,9 @@
 //   typing and selecting in it (tableCells.ts), the clipboard
 //   (tableClipboard.ts), what makes and rearranges a table
 //   (tableCommands.ts), the grips, bars and menus (tableGrips.ts,
-//   TableMenu.tsx), column widths (tableResize.ts, tableWidths.ts) and the
-//   styles (styles/table.css).
+//   TableMenu.tsx), column widths (tableResize.ts, tableWidths.ts), a table
+//   shown as a sheet (tableSheet.ts, tableSheetFrame.ts) and the styles
+//   (styles/table.css).
 // - Nothing is Crepe's. An editor leaves Crepe's Table feature off when it
 //   makes its Crepe (`[Crepe.Feature.Table]: false`): that feature is a
 //   node view with its handles inside the table, and the Table entry of the
@@ -31,6 +32,7 @@ import { enableTableCells, keepSlashMenuOutOfTables, tableCells, tableView } fro
 import { configureTablePaste, pastedTables } from "./tableClipboard";
 import { tableGrips } from "./tableGrips";
 import { enableColumnResizing, resizableTableView, type TableWidthStore } from "./tableResize";
+import { enableSheets, type SheetHost } from "./tableSheet";
 
 export type TableOptions = {
   /** Columns are resized by dragging a border: the widths the note was
@@ -38,6 +40,9 @@ export type TableOptions = {
   widths?: TableWidthStore;
   /** Grips, bars and menus, for a pointer. */
   grips?: boolean;
+  /** A table can be shown as a sheet: who keeps the sheets. Wants `grips`,
+   *  which draw a sheet's frame. */
+  sheets?: SheetHost;
   /** This editor has Crepe's slash menu, which stays shut in a cell. */
   slashMenu?: boolean;
 };
@@ -57,6 +62,8 @@ export function setUpTables(editor: Editor, options: TableOptions = {}): void {
     // One plugin of its two goes in front of the resizing one's and the
     // other after every plugin there is, so it is set up after.
     enableTableCells(ctx);
+    // In front of those: a press in a sheet is its plugin's first.
+    if (options.sheets) enableSheets(ctx, options.sheets);
     if (options.slashMenu) keepSlashMenuOutOfTables(ctx);
   });
 }

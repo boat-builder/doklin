@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useDismiss } from "./dismiss";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { backend } from "./backend";
 import { BoardIcon } from "./Board";
 import { keys } from "./keys";
+import { SheetIcon } from "./SheetBar";
 import { dragWindowFromGap } from "./windowDrag";
 import { isUnsaved, tabLabel, type DocTab, type Tab } from "./tabs";
 
@@ -11,9 +12,21 @@ import { isUnsaved, tabLabel, type DocTab, type Tab } from "./tabs";
 const tabHint = (t: Tab) =>
   t.kind === "untitled" ? "Not saved to a file yet" : t.kind === "board" ? `${t.path}, shown as a board` : t.path;
 
+/** A table open as a sheet (sheets.ts), as the strip shows it: a tab of its
+ *  own, right after its note's. */
+export type SheetTab = { id: string; tabId: string; label: string };
+
 type Props = {
   tabs: Tab[];
   activeId: string | null;
+  // Tables open as sheets, and the one the note in front shows in place of
+  // itself: then its tab is the lit one, not the note's. A sheet's tab is
+  // switched to and closed like any other; it is not moved along the strip
+  // (it stays after its note's), and it can be dragged down out of it.
+  sheets?: readonly SheetTab[];
+  activeSheetId?: string | null;
+  onSwitchSheet?: (id: string) => void;
+  onCloseSheet?: (id: string) => void;
   // The active document's pending-autosave state. A file's tab shows the
   // edited dot only for that moment — inactive tabs have already autosaved —
   // while an untitled note's shows it for as long as the note has text: it
@@ -32,9 +45,10 @@ type Props = {
   // split-view drop zones): `onDragOut` streams pointer positions while the
   // tab is below the bar, `onDragOutEnd` commits the drop, `onDragOutCancel`
   // fires when the pointer comes back up into the bar (or the drag dies).
-  // Reordering pauses while the tab is out.
-  onDragOut?: (tabId: string, x: number, y: number) => void;
-  onDragOutEnd?: (tabId: string, x: number, y: number) => void;
+  // Reordering pauses while the tab is out. A sheet's tab names its note's
+  // tab and itself.
+  onDragOut?: (tabId: string, x: number, y: number, sheetId?: string) => void;
+  onDragOutEnd?: (tabId: string, x: number, y: number, sheetId?: string) => void;
   onDragOutCancel?: () => void;
   // Rendered at the bar's left edge, before the tabs. The bar is the window's
   // title row, and with no left column showing the app puts the traffic-light
@@ -55,6 +69,8 @@ type Props = {
   live: ReadonlySet<string>;
 };
 
+const NO_SHEETS: readonly SheetTab[] = [];
+
 // A press only becomes a drag after moving this far, so plain clicks (switch
 // tab) are untouched.
 const DRAG_THRESHOLD_PX = 4;
@@ -62,6 +78,10 @@ const DRAG_THRESHOLD_PX = 4;
 export default function TabBar({
   tabs,
   activeId,
+  sheets = NO_SHEETS,
+  activeSheetId = null,
+  onSwitchSheet,
+  onCloseSheet,
   dirty,
   onSwitch,
   onClose,
@@ -80,12 +100,15 @@ export default function TabBar({
 }: Props) {
   const activeRef = useRef<HTMLButtonElement>(null);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [sheetMenu, setSheetMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  // The sheet in front: one of the active note's.
+  const activeSheet = sheets.find((sheet) => sheet.id === activeSheetId && sheet.tabId === activeId) ?? null;
 
   // Keep the active tab in view when switching (e.g. via ⌘N or the sidebar).
   useEffect(() => {
     activeRef.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeId]);
+  }, [activeId, activeSheet?.id]);
 
   // Drag-to-reorder. The pressed tab is tracked in a ref (pointermove is
   // high-frequency); reorders are applied live via onReorder, and the new
@@ -97,6 +120,8 @@ export default function TabBar({
   // split-view drop zones instead; coming back up resumes reordering.
   const dragRef = useRef<{
     id: string;
+    // The sheet whose tab is dragged, when it is one.
+    sheet: string | null;
     startX: number;
     moved: boolean;
     out: boolean;
@@ -106,10 +131,11 @@ export default function TabBar({
   const suppressClickRef = useRef(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
-  const onTabPointerDown = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
+  const onTabPointerDown = (e: React.PointerEvent<HTMLButtonElement>, id: string, sheet: string | null = null) => {
     if (e.button !== 0) return; // middle-click stays close, right-click stays menu
     dragRef.current = {
       id,
+      sheet,
       startX: e.clientX,
       moved: false,
       out: false,
@@ -125,7 +151,7 @@ export default function TabBar({
     if (!drag.moved) {
       if (Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD_PX) return;
       drag.moved = true;
-      setDraggingId(drag.id);
+      setDraggingId(drag.sheet ?? drag.id);
     }
     drag.lastX = e.clientX;
     drag.lastY = e.clientY;
@@ -140,15 +166,17 @@ export default function TabBar({
       if (!isOut) onDragOutCancel?.();
     }
     if (isOut) {
-      onDragOut?.(drag.id, e.clientX, e.clientY);
+      onDragOut?.(drag.id, e.clientX, e.clientY, drag.sheet ?? undefined);
       return;
     }
+    // A sheet's tab stays after its note's.
+    if (drag.sheet) return;
     const from = tabs.findIndex((t) => t.id === drag.id);
     if (from < 0) return;
     // Target slot = how many of the OTHER tabs' midpoints lie left of the
     // pointer; that count is exactly the dragged tab's index in the new order.
     let to = 0;
-    for (const el of strip.querySelectorAll<HTMLElement>(".tab")) {
+    for (const el of strip.querySelectorAll<HTMLElement>(".tab:not(.is-sheet)")) {
       if (el.dataset.tabId === drag.id) continue;
       const r = el.getBoundingClientRect();
       if (e.clientX > r.left + r.width / 2) to++;
@@ -171,7 +199,7 @@ export default function TabBar({
       setDraggingId(null);
       if (drag.out) {
         if (cancelled) onDragOutCancel?.();
-        else onDragOutEnd?.(drag.id, drag.lastX, drag.lastY);
+        else onDragOutEnd?.(drag.id, drag.lastX, drag.lastY, drag.sheet ?? undefined);
       }
       if (!cancelled) {
         suppressClickRef.current = true;
@@ -264,11 +292,14 @@ export default function TabBar({
         onMouseDown={dragWindowFromGap}
       >
         {tabs.map((t) => {
-          const active = t.id === activeId;
-          const edited = isUnsaved(t) || (active && dirty);
+          // The note in front; its own tab is the lit one unless one of its
+          // sheets is what the note shows.
+          const current = t.id === activeId;
+          const active = current && !activeSheet;
+          const edited = isUnsaved(t) || (current && dirty);
           return (
+            <Fragment key={t.id}>
             <div
-              key={t.id}
               data-tab-id={t.id}
               className={`tab ${active ? "is-active" : ""} ${
                 t.id === draggingId ? "is-dragging" : ""
@@ -328,6 +359,64 @@ export default function TabBar({
                 <span className="tab-dirty-dot" aria-hidden />
               </button>
             </div>
+            {sheets
+              .filter((sheet) => sheet.tabId === t.id)
+              .map((sheet) => {
+                const lit = sheet.id === activeSheet?.id;
+                return (
+                  <div
+                    key={sheet.id}
+                    data-sheet-id={sheet.id}
+                    className={`tab is-sheet ${lit ? "is-active" : ""} ${sheet.id === draggingId ? "is-dragging" : ""}`}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSheetMenu({ x: e.clientX, y: e.clientY, id: sheet.id });
+                    }}
+                  >
+                    <button
+                      ref={lit ? activeRef : undefined}
+                      role="tab"
+                      aria-selected={lit}
+                      className="tab-main"
+                      title={`${sheet.label}, a table of ${tabLabel(t)}`}
+                      onClick={() => {
+                        if (suppressClickRef.current) {
+                          suppressClickRef.current = false;
+                          return;
+                        }
+                        onSwitchSheet?.(sheet.id);
+                      }}
+                      onPointerDown={(e) => onTabPointerDown(e, t.id, sheet.id)}
+                      onPointerMove={onTabPointerMove}
+                      onPointerUp={() => endDrag(false)}
+                      onPointerCancel={() => endDrag(true)}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onCloseSheet?.(sheet.id); // middle-click closes
+                        }
+                      }}
+                    >
+                      <span className="tab-icon">
+                        <SheetIcon />
+                      </span>
+                      <span className="tab-label">{sheet.label}</span>
+                    </button>
+                    <button
+                      className="tab-close"
+                      aria-label={`Close ${sheet.label}`}
+                      title={backend.windows ? `Close tab (${keys("⌘W")})` : "Close tab"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseSheet?.(sheet.id);
+                      }}
+                    >
+                      <CloseIcon />
+                    </button>
+                  </div>
+                );
+              })}
+            </Fragment>
           );
         })}
         {onNewNote && (
@@ -349,6 +438,14 @@ export default function TabBar({
           onClose={() => setTabMenu(null)}
         />
       )}
+      {sheetMenu && sheets.some((sheet) => sheet.id === sheetMenu.id) && (
+        <ContextMenu
+          x={sheetMenu.x}
+          y={sheetMenu.y}
+          groups={[[{ label: "Close", onClick: () => onCloseSheet?.(sheetMenu.id) }]]}
+          onClose={() => setSheetMenu(null)}
+        />
+      )}
       {overflowing && (
         <div ref={menuWrapRef} className="tab-overflow">
           <button
@@ -363,10 +460,10 @@ export default function TabBar({
           {menuOpen && (
             <div className="tab-overflow-menu" role="menu" aria-label="Open tabs">
               {tabs.map((t) => {
-                const active = t.id === activeId;
+                const active = t.id === activeId && !activeSheet;
                 return (
+                  <Fragment key={t.id}>
                   <button
-                    key={t.id}
                     role="menuitemradio"
                     aria-checked={active}
                     className={`tab-overflow-item ${active ? "is-active" : ""} ${
@@ -383,6 +480,25 @@ export default function TabBar({
                     </span>
                     <span className="tab-overflow-label">{tabLabel(t)}</span>
                   </button>
+                  {sheets
+                    .filter((sheet) => sheet.tabId === t.id)
+                    .map((sheet) => (
+                      <button
+                        key={sheet.id}
+                        role="menuitemradio"
+                        aria-checked={sheet.id === activeSheet?.id}
+                        className={`tab-overflow-item is-sheet ${sheet.id === activeSheet?.id ? "is-active" : ""}`}
+                        title={`${sheet.label}, a table of ${tabLabel(t)}`}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onSwitchSheet?.(sheet.id);
+                        }}
+                      >
+                        <span className="tab-overflow-check">{sheet.id === activeSheet?.id ? <CheckIcon /> : null}</span>
+                        <span className="tab-overflow-label">{sheet.label}</span>
+                      </button>
+                    ))}
+                  </Fragment>
                 );
               })}
             </div>

@@ -4314,9 +4314,22 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(etagNow(), untouched, "nothing was written");
   // A name with a dot of its own is a document when a version says so, and
   // found by that name once it is there.
-  const dotted = await api(docUrl("Library/Notes/v1.2", "md"), { method: "PUT", body: "# v1.2\n" });
-  assert.deepEqual([dotted.status, dotted.json.path, dotted.json.file], [201, "Library/Notes/v1.2", "v1.2.md"]);
-  assert.equal((await api(docUrl("Library/Notes/v1.2"))).text, "# v1.2\n");
+  // A dot in a document's own name is no extension: every verb takes the
+  // name as it is, with nothing after it.
+  for (const name of ["Push test 17.06", "v1.2", "Notes for Dr. Lee", "2026.12.07"]) {
+    const p = `Library/Dots/${name}`;
+    assert.deepEqual([(await api(docUrl(p))).status, (await api(docUrl(p, "", "&info=1"))).status], [404, 404], `${name}: not there yet`);
+    const made = await api(docUrl(p), { method: "PUT", body: `# ${name}\n` });
+    assert.deepEqual([made.status, made.json.path, made.json.file], [201, p, `${name}.md`], name);
+    assert.equal((await api(docUrl(p))).text, `# ${name}\n`, name);
+    assert.equal((await api(docUrl(p, "", "&info=1"))).json.path, p, name);
+    assert.equal((await api(docUrl(p), { method: "DELETE" })).status, 200, name);
+  }
+  // A name that ends as another kind of file does is a document when a
+  // version says so, and found by that name once it is there.
+  const dotted = await api(docUrl("Library/Notes/node.js", "md"), { method: "PUT", body: "# node.js\n" });
+  assert.deepEqual([dotted.status, dotted.json.path, dotted.json.file], [201, "Library/Notes/node.js", "node.js.md"]);
+  assert.equal((await api(docUrl("Library/Notes/node.js"))).text, "# node.js\n");
 
   assert.equal((await api(docUrl("Library/Notes/huge.bin"), { method: "PUT", body: new Uint8Array(25 * 1024 * 1024 + 1) })).status, 413);
 

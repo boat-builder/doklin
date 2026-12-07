@@ -45,6 +45,7 @@ Changing
   tag <doc> <tag>=<value>…     set a document's tags; <tag>= removes one
   mv <from> <to>               move or rename a document or a folder
   rm <doc>                     remove a document, or one version of it   [--md|--html]
+                               (only a person can restore it: doklin help rm)
   comment <doc>                start a comment thread         --on "…" -m "…"
   reply <doc> <thread>         answer a thread                -m "…"
   comment rm <doc> <thread>    remove a thread
@@ -78,6 +79,11 @@ Exit codes: 0 done · 2 bad usage · 3 not found · 4 not permitted · 5 conflic
 const DOCUMENTS: &str = r#"DOCUMENTS
 
 A document is named by its path, without an extension: Library/Projects/plan
+
+A dot in a document's own name is part of the name, and needs nothing after it:
+"Library/Push test 17.06", Library/v1.2. Only a name that ends as a file of
+another kind does (chart.png, node.js) is taken for one, and refused; to make a
+document really called that, say --md.
 
 One document can have two versions.
 
@@ -123,7 +129,10 @@ refused.
 
 `mv` and `rm` act on the whole document — both versions and its comments —
 whatever extension you type. `rm --md` or `rm --html` removes one version, and
-never the last one."#;
+never the last one.
+
+doklin cannot bring back what `rm` removed. A person can, in the Doklin app
+(doklin help rm)."#;
 
 const COMMENTS: &str = r##"COMMENTS
 
@@ -568,6 +577,9 @@ What matters here
     it again (doklin help writing).
   · To set something apart (a note, a warning), use a callout: "> [!NOTE]" on
     its own line, the text on the "> " lines after it (doklin help writing).
+  · Removing has no undo here: only a person can restore what doklin rm <doc>
+    removed, in the Doklin app (doklin help rm). Remove what you made; ask
+    before removing anything else.
   · Every command that changes something takes --dry-run.
 
 Output is JSON whenever it is not going to a terminal. A refusal is one sentence

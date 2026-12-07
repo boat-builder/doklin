@@ -27,6 +27,10 @@
 //   are a plugin put FIRST (as tableResize.ts does): ahead of
 //   prosemirror-tables, whose arrow keys would otherwise drop the selection
 //   to a caret.
+//
+// In a table shown as a sheet (tableSheet.ts) the same keys keep a
+// spreadsheet's manners: a cell is left for the next one SELECTED, never
+// with a caret in it, and no key leaves the table.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import { editorStateOptionsCtx } from "@milkdown/kit/core";
@@ -58,6 +62,7 @@ import {
   nextCell,
   selectedRect,
   selectionCell,
+  tableEditingKey,
 } from "@milkdown/kit/prose/tables";
 import {
   Decoration,
@@ -77,6 +82,7 @@ import {
   selectedLines,
   typingCell,
 } from "./tableCommands";
+import { rowsNear, sheetShown, toggleSheet } from "./tableSheet";
 
 /* ---------- The node view ---------- */
 
@@ -117,6 +123,30 @@ export class TableNodeView implements NodeView {
 /** The table's node view where columns are not resized (the iPhone). */
 export const tableView = $view(tableSchema.node, () => (node: Node) => new TableNodeView(node));
 
+/** The cell the selection ends in, put in the middle of the pane, and
+ *  brought into view along its table where the table scrolls sideways. For
+ *  a table come back to from elsewhere (its sheet): the editor's own
+ *  scrolling stops as soon as a cell's first line touches the pane's edge.
+ *  False where the selection is in no cell. */
+export function revealCell(view: EditorView): boolean {
+  const selection = view.state.selection;
+  const $cell = selection instanceof CellSelection ? selection.$headCell : typingCell(selection);
+  const cell = $cell ? view.nodeDOM($cell.pos) : null;
+  const pane = view.dom.closest<HTMLElement>(".editor-wrap");
+  if (!(cell instanceof HTMLElement) || !pane) return false;
+  const at = cell.getBoundingClientRect();
+  const port = pane.getBoundingClientRect();
+  const along = cell.closest<HTMLElement>(`.${TABLE_SCROLLER}`);
+  const box = along?.getBoundingClientRect();
+  pane.scrollBy(0, at.top + at.height / 2 - (port.top + pane.clientHeight / 2));
+  if (along && box) {
+    const right = box.left + along.clientWidth;
+    if (at.left < box.left) along.scrollBy(at.left - box.left, 0);
+    else if (at.right > right) along.scrollBy(Math.min(at.right - right, at.left - box.left), 0);
+  }
+  return true;
+}
+
 /* ---------- Where a selection is ---------- */
 
 type Around = { pos: number; node: Node };
@@ -153,8 +183,22 @@ export function growTable(ctx: Ctx, tr: Transaction, start: number, rows: number
 
 /* ---------- Keys while typing in a cell ---------- */
 
-// Return: the cell below, its text selected so typing replaces it; from the
-// last row, a new row.
+/** Where a key that goes to another cell lands in it: in the note, on its
+ *  text, selected so typing replaces it; in a sheet, on the cell. */
+const landing = (state: EditorState, doc: Node, pos: number): Selection =>
+  sheetShown(state) ? new CellSelection(doc.resolve(pos)) : textOf(doc, pos);
+
+/** The cell after (or before) the last one of the selection, in reading
+ *  order; null past the table's end. */
+function cellBeside(state: EditorState, dir: 1 | -1): number | null {
+  const $cell = selectionCell(state);
+  const start = $cell.start(-1);
+  const { map } = tableAt(state.doc, start);
+  const at = map.map.indexOf($cell.pos - start) + dir;
+  return at >= 0 && at < map.map.length ? start + map.map[at] : null;
+}
+
+// Return: the cell below; from the last row, a new row.
 const cellBelow =
   (ctx: Ctx): Command =>
   (state, dispatch) => {
@@ -165,7 +209,7 @@ const cellBelow =
       const { top, left } = TableMap.get($cell.node(-1)).findCell($cell.pos - start);
       const tr = state.tr;
       growTable(ctx, tr, start, top + 2, 0);
-      tr.setSelection(textOf(tr.doc, cellPosition(tr.doc, start, top + 1, left)));
+      tr.setSelection(landing(state, tr.doc, cellPosition(tr.doc, start, top + 1, left)));
       dispatch(closeHistory(tr).scrollIntoView());
     }
     return true;
@@ -177,13 +221,19 @@ const cellAfter =
   (ctx: Ctx): Command =>
   (state, dispatch) => {
     if (!isInTable(state)) return false;
-    if (goToNextCell(1)(state, dispatch)) return true;
+    if (sheetShown(state)) {
+      const next = cellBeside(state, 1);
+      if (next !== null) {
+        dispatch?.(state.tr.setSelection(new CellSelection(state.doc.resolve(next))).scrollIntoView());
+        return true;
+      }
+    } else if (goToNextCell(1)(state, dispatch)) return true;
     if (dispatch) {
       const start = selectionCell(state).start(-1);
       const rows = tableAt(state.doc, start).map.height;
       const tr = state.tr;
       growTable(ctx, tr, start, rows + 1, 0);
-      tr.setSelection(textOf(tr.doc, cellPosition(tr.doc, start, rows, 0)));
+      tr.setSelection(landing(state, tr.doc, cellPosition(tr.doc, start, rows, 0)));
       dispatch(closeHistory(tr).scrollIntoView());
     }
     return true;
@@ -193,7 +243,10 @@ const cellAfter =
 // there is none, and the browser's is to leave the editor).
 const cellBefore: Command = (state, dispatch) => {
   if (!isInTable(state)) return false;
-  goToNextCell(-1)(state, dispatch);
+  if (sheetShown(state)) {
+    const before = cellBeside(state, -1);
+    if (before !== null) dispatch?.(state.tr.setSelection(new CellSelection(state.doc.resolve(before))).scrollIntoView());
+  } else goToNextCell(-1)(state, dispatch);
   return true;
 };
 
@@ -209,14 +262,15 @@ const lineBreak =
   };
 
 // Cmd+A: this cell's text; again, every cell of the table; again, the note
-// (the base keymap's, by answering false).
+// (the base keymap's, by answering false). A sheet has no note around it:
+// there it stays on every cell.
 const selectWider: Command = (state, dispatch) => {
   const selection = state.selection;
   const $cell = selection instanceof CellSelection ? selection.$anchorCell : typingCell(selection);
   if (!$cell) return false;
   let wider: Selection | null = null;
   if (selection instanceof CellSelection) {
-    if (selection.isRowSelection() && selection.isColSelection()) return false;
+    if (selection.isRowSelection() && selection.isColSelection()) return sheetShown(state);
   } else {
     const text = textOf(state.doc, $cell.pos);
     if (!text.empty && !(text.from === selection.from && text.to === selection.to)) wider = text;
@@ -261,6 +315,8 @@ const typingKeys = $shortcut((ctx) => ({
   "Shift-Tab": { key: "Shift-Tab", onRun: () => cellBefore, priority: FIRST },
   "Mod-a": { key: "Mod-a", onRun: () => selectWider, priority: FIRST },
   Escape: { key: "Escape", onRun: () => selectCell, priority: FIRST },
+  // The table as a sheet; in the sheet, back to the table in the note.
+  "Mod-Alt-Enter": { key: "Mod-Alt-Enter", onRun: () => toggleSheet, priority: FIRST },
 }));
 
 // Rows from the keyboard, while typing and while cells are selected: a row
@@ -313,10 +369,24 @@ function removeEmptyLines(state: EditorState, dispatch: (tr: Transaction) => voi
   return true;
 }
 
+/** Whether the caret is where an arrow key would take it out of its
+ *  cell's text. */
+function atTextEdge(view: EditorView, selection: Selection, axis: "horiz" | "vert", dir: 1 | -1): boolean {
+  if (!selection.empty) return false;
+  const $head = selection.$head;
+  if (axis === "vert") return view.endOfTextblock(dir < 0 ? "up" : "down");
+  return $head.parentOffset === (dir < 0 ? 0 : $head.parent.content.size);
+}
+
 function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
   const { state } = view;
   const selection = state.selection;
   const arrow = ARROWS[event.key];
+  const sheet = sheetShown(state);
+
+  // The key that leaves a table for the line under it (Cmd+Return) has
+  // nowhere to go from a sheet.
+  if (sheet && event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) return true;
 
   if (selection instanceof CellSelection) {
     if (event.metaKey || event.ctrlKey) return false;
@@ -331,18 +401,21 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
         return true;
       }
       // Alone: the one cell next to where the selection started. Past the
-      // top or the bottom is out of the table, as it is while typing.
+      // top or the bottom is out of the table, as it is while typing; a
+      // sheet's arrows stop at its edge.
       const $cell = selection.$anchorCell;
       const $next = nextCell($cell, axis, dir);
       const next = $next
         ? new CellSelection($next)
-        : axis === "horiz"
+        : axis === "horiz" || sheet
           ? new CellSelection($cell)
           : Selection.near(state.doc.resolve(dir < 0 ? $cell.before(-1) : $cell.after(-1)), dir);
       if (!next.eq(selection)) view.dispatch(state.tr.setSelection(next).scrollIntoView());
       return true;
     }
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+    // Return, and a spreadsheet's F2: a caret at the end of the cell's text.
+    if ((event.key === "Enter" && !event.shiftKey && !event.altKey) || event.key === "F2") {
+      if (!view.editable) return true;
       const text = textOf(state.doc, selection.$anchorCell.pos);
       view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, text.to)).scrollIntoView());
       return true;
@@ -350,6 +423,17 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
     if (event.key === "Backspace" || event.key === "Delete") return removeEmptyLines(state, view.dispatch);
     if (types(event)) view.dispatch(state.tr.setSelection(textOf(state.doc, selection.$anchorCell.pos)));
     return false;
+  }
+
+  // Typing in a sheet's cell: an arrow that has no more text to cross
+  // selects the cell that way, and at the table's edge does nothing.
+  if (sheet && arrow && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    const $cell = typingCell(selection);
+    if ($cell && atTextEdge(view, selection, arrow[0], arrow[1])) {
+      const $next = nextCell($cell, arrow[0], arrow[1]);
+      if ($next) view.dispatch(state.tr.setSelection(new CellSelection($next)).scrollIntoView());
+      return true;
+    }
   }
 
   // A selection from the note that took a table in (`contained` below) has
@@ -373,6 +457,27 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
     return true;
   }
   return false;
+}
+
+// A sheet that cannot be changed is still walked with the keys and copied
+// from. The editor hears no key in a view that is not editable, so the keys
+// that only move the selection are answered here, as they are in a sheet
+// that can be changed: the arrows (with Shift, more cells), Tab and
+// Shift+Tab, Select All, and the key that goes back to the note.
+function readingKeys(view: EditorView, event: KeyboardEvent): boolean {
+  const { state } = view;
+  if (view.editable || !sheetShown(state)) return false;
+  const mod = event.metaKey || event.ctrlKey;
+  let done = false;
+  if (ARROWS[event.key] && !mod && !event.altKey) done = cellKeys(view, event);
+  else if (event.key === "Tab" && !mod && !event.altKey) {
+    const next = cellBeside(state, event.shiftKey ? -1 : 1);
+    if (next !== null) view.dispatch(state.tr.setSelection(new CellSelection(state.doc.resolve(next))).scrollIntoView());
+    done = true;
+  } else if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") done = selectWider(state, view.dispatch);
+  else if (mod && event.altKey && event.key === "Enter") done = toggleSheet(state, view.dispatch, view);
+  if (done) event.preventDefault();
+  return done;
 }
 
 /* ---------- Selections put right ---------- */
@@ -416,10 +521,17 @@ const anchorCell = (selection: Selection): number =>
 
 /* ---------- How selected cells look ---------- */
 
-// prosemirror-tables marks each selected cell; these say which of them are
-// on the selection's edge, so App.css can draw ONE outline around all of
-// them, and which one it started in, which stays clear (the cell typing
-// goes to).
+// More cells than this selected in a sheet, and the ones marked are those
+// in the rows in view and around them (the sheet's frame says which, and
+// says again as it scrolls): a mark is a decoration, and one for each of a
+// big table's cells is most of a second's work on every change.
+const MARK_ALL = 1500;
+
+// Each selected cell is marked, with which of its sides are on the
+// selection's edge, so App.css can lay ONE wash over all of them with one
+// outline around it, and which cell the selection started in, which stays
+// clear (the cell typing goes to). prosemirror-tables' own marks are taken
+// out (`withoutCellMarks`): they are one for every cell, always.
 function outline(state: EditorState): DecorationSet | null {
   const selection = state.selection;
   if (!(selection instanceof CellSelection)) return null;
@@ -427,32 +539,46 @@ function outline(state: EditorState): DecorationSet | null {
   const start = $anchor.start(-1);
   const { table, map } = tableAt(state.doc, start);
   const rect = map.rectBetween($anchor.pos - start, selection.$headCell.pos - start);
+  const near = (rect.bottom - rect.top) * (rect.right - rect.left) > MARK_ALL ? rowsNear(state) : null;
   const decorations: Decoration[] = [];
-  for (let row = rect.top; row < rect.bottom; row++) {
+  const mark = (row: number) => {
     for (let col = rect.left; col < rect.right; col++) {
       const at = map.map[row * map.width + col];
       const cell = table.nodeAt(at);
       if (!cell) continue;
       const pos = start + at;
       const names = [
+        "selectedCell",
         row === rect.top && "selected-top",
         row === rect.bottom - 1 && "selected-bottom",
         col === rect.left && "selected-left",
         col === rect.right - 1 && "selected-right",
         pos === $anchor.pos && "selected-first",
       ].filter(Boolean);
-      if (names.length > 0) decorations.push(Decoration.node(pos, pos + cell.nodeSize, { class: names.join(" ") }));
+      decorations.push(Decoration.node(pos, pos + cell.nodeSize, { class: names.join(" ") }));
     }
-  }
+  };
+  const from = near ? Math.max(rect.top, near.from) : rect.top;
+  const to = near ? Math.min(rect.bottom, near.to) : rect.bottom;
+  // The header row is in view wherever a sheet is scrolled to.
+  if (near && rect.top === 0 && from > 0) mark(0);
+  for (let row = from; row < to; row++) mark(row);
   return DecorationSet.create(state.doc, decorations);
 }
+
+/** prosemirror-tables' editing plugin without the marks it gives selected
+ *  cells: `outline` above makes them. */
+const withoutCellMarks = (plugin: Plugin): Plugin =>
+  plugin.spec.key === tableEditingKey
+    ? new Plugin({ ...plugin.spec, props: { ...plugin.spec.props, decorations: undefined } })
+    : plugin;
 
 /* ---------- The plugin ---------- */
 
 const cellsPlugin = () =>
   new Plugin({
     key: new PluginKey("doklin-table-cells"),
-    props: { handleKeyDown: cellKeys, decorations: outline },
+    props: { handleKeyDown: cellKeys, handleDOMEvents: { keydown: readingKeys }, decorations: outline },
     appendTransaction(_trs, _oldState, state) {
       const fixed = contained(state);
       return fixed ? state.tr.setSelection(fixed) : null;
@@ -514,6 +640,6 @@ export function enableTableCells(ctx: Ctx) {
   ctx.update(tableKeymap.key, (prev) => ({ ...prev, ExitTable: { ...prev.ExitTable, shortcuts: "Mod-Enter" } }));
   ctx.update(editorStateOptionsCtx, (prev) => (options) => {
     const opts = prev(options);
-    return { ...opts, plugins: [cellsPlugin(), ...(opts.plugins ?? []), stepsPlugin()] };
+    return { ...opts, plugins: [cellsPlugin(), ...(opts.plugins ?? []).map(withoutCellMarks), stepsPlugin()] };
   });
 }

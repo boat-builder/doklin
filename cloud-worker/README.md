@@ -474,9 +474,12 @@ DELETE pages?path= | ?slug= → {stopped: [...]}; a path in no section that is a
 There are no plain files: only documents sync (`syncs`, `src/layout.ts`),
 and a folder's `boards.json`, which no route here names (*Boards*). A
 path is a document's stem (`plan`) or a version's full name (`plan.md`,
-`plan.html`); a name with another extension that names no document and no
-folder → `400 {error: "Doklin syncs markdown and html documents only — …"}`,
-on every route (a version flag makes it a stem: `v1.2` + `v=md` is `v1.2.md`).
+`plan.html`); a name that ends as a file of another kind does (a dot, then
+letters and digits with a letter among them: `chart.png`) and names no
+document and no folder → `400 {error: "Doklin syncs markdown and html
+documents only — …"}`, on every route (a version flag makes it a stem:
+`node.js` + `v=md` is `node.js.md`). Any other dot is the name's own:
+`Push test 17.06`, `v1.2`.
 Also `400`: hidden, ignored, temp-suffix or sidecar paths. `409`:
 case-insensitive collision.
 
