@@ -1839,11 +1839,24 @@ body,
 }
 
 /* Tables (tables.ts; what every editor's table shares is styles/table.css):
-   as wide as their content (not stretched to the column), a step smaller
+   as wide as what they hold (not stretched to the column), a step smaller
    than the text, warm hairlines and a tinted header row in the body weight.
-   A cell wraps past 42ch unless a drag gave its column a width. The
-   scroller adds room above and below, and may run 64px into the right
-   margin before it scrolls, as the viewer lets a wide table bleed. */
+
+   A table is drawn a row at a time (tableFit.ts). Every row is a box of
+   its own, a grid with the columns' set widths, so nothing typed in one row
+   moves another, and a row out of view is left to the browser to skip
+   (content-visibility): a table of thousands of cells costs what the rows
+   on screen cost. The widths are written on the table's block as that
+   block's own `grid-template-columns`, which says nothing of a block and
+   which everything down to the rows takes by name. A custom property there
+   would be handed to every cell, and WebKit styles each of them again when
+   one changes; a property taken by name restyles the rows alone.
+
+   A column with no width of its own is as wide as what it holds, and a
+   cell wraps past 42ch: that is asked of a copy of the cell
+   (`.dk-table-measure`), never of the cell in its row, which is as wide as
+   its column. The scroller adds room above and below, and may run 64px
+   into the right margin before it scrolls. */
 .editor-wrap .milkdown .dk-table {
   margin: 0.6em 0;
 }
@@ -1859,23 +1872,54 @@ body,
   }
 }
 
+.editor-wrap .milkdown .dk-table :is(.dk-table-room, .dk-table-scroller, .dk-table-frame, table, tbody, tr) {
+  grid-template-columns: inherit;
+}
+
+/* prosemirror-tables' resizing sets a width and a least width on the table
+   for a table it would draw itself: here the rows say how wide it is. */
 .editor-wrap .milkdown .dk-table table {
-  width: max-content;
+  display: block;
+  width: max-content !important;
+  min-width: 0 !important;
   max-width: none;
+  margin: 0;
+  /* The stock css cuts a table off at its box: a sheet's header row and
+     first column are stuck to the pane, not to the table. */
+  overflow: visible;
   font-size: 0.94em;
   line-height: 1.45;
 }
 
-.editor-wrap .milkdown .dk-table th,
-.editor-wrap .milkdown .dk-table td {
-  border: 1px solid var(--table-rule);
-  padding: 6px 10px;
-  vertical-align: top;
+.editor-wrap .milkdown .dk-table colgroup {
+  display: none;
 }
 
-.editor-wrap .milkdown .dk-table td:not([data-colwidth]):not(.column-resize-dragging),
-.editor-wrap .milkdown .dk-table th:not([data-colwidth]):not(.column-resize-dragging) {
-  max-width: 42ch;
+/* The rules: one at each cell's right and bottom, and the table's own at
+   its top and left, so every cell is set alike. */
+.editor-wrap .milkdown .dk-table tbody {
+  display: block;
+  border: 0 solid var(--table-rule);
+  border-width: 1px 0 0 1px;
+}
+
+/* A row not yet drawn is taken to be one line high: a paragraph's line, a
+   cell's padding and its rule. */
+.editor-wrap .milkdown .dk-table tr {
+  display: grid;
+  contain: layout paint style;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(1em * var(--doc-leading) + 13px);
+}
+
+.editor-wrap .milkdown .dk-table th,
+.editor-wrap .milkdown .dk-table td,
+.editor-wrap .milkdown .dk-table .dk-table-cell {
+  display: block;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0 solid var(--table-rule);
+  border-width: 0 1px 1px 0;
 }
 
 .editor-wrap .milkdown .dk-table th {
@@ -1885,9 +1929,34 @@ body,
 }
 
 .editor-wrap .milkdown .dk-table th p,
-.editor-wrap .milkdown .dk-table td p {
+.editor-wrap .milkdown .dk-table td p,
+.editor-wrap .milkdown .dk-table .dk-table-cell p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* Copies of cells, each as wide as it wants to be up to the measure a
+   cell wraps at. Never seen, and in nothing's way. */
+.editor-wrap .milkdown .dk-table .dk-table-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.editor-wrap .milkdown .dk-table .dk-table-measure > .dk-table-cell {
+  flex: none;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 42ch;
 }
 
 /* Task lists: the checked box takes the accent. */
@@ -1918,18 +1987,17 @@ body,
    around them. The cell the selection started in stays clear: it is the one
    typing goes to. prosemirror-tables' stock css lays an ::after over every
    selected cell; the edge classes say which of its sides are the
-   selection's own. The layer runs a pixel past the cell, over the rules
-   between cells, so the outline sits on them (the stock css clips a table
-   to its box, which would cut that pixel off at the table's own edge). */
-.editor-wrap .milkdown .dk-table table {
-  overflow: visible;
-}
-
+   selection's own. A row is cut off at its own box, so the layer runs over
+   the rules at a cell's left, right and bottom, and stays inside its top. */
 .editor-wrap .milkdown .dk-table .selectedCell::after {
-  inset: -1px;
+  inset: 0 -1px -1px -1px;
   border: 0 solid var(--accent);
   background: var(--accent-wash);
   opacity: 1;
+}
+
+.editor-wrap .milkdown .dk-table tr > .selectedCell:first-child::after {
+  left: 0;
 }
 
 .editor-wrap .milkdown .dk-table .selectedCell.selected-first::after {
@@ -2143,11 +2211,8 @@ body,
    tableSheetFrame.ts beside ProseMirror's element, and writes the columns'
    widths on the table's block.
 
-   What makes a sheet fast is here: every row is a box of its own (a grid
-   with the columns' set widths), so nothing in one row moves another, and a
-   row out of view is not laid out or painted until it comes near
-   (content-visibility). A sheet's text is 13px in rows 25px high, and is
-   not part of document zoom. */
+   A sheet's text is 13px in rows 25px high, one line a cell, and is not
+   part of document zoom. */
 .editor-wrap .milkdown {
   --dk-sheet-gutter: 40px;
   --dk-sheet-strip: 14px;
@@ -2205,69 +2270,42 @@ body,
   display: none !important;
 }
 
-/* The widths are the frame's, written on the table's block: how wide the
-   table is, and its columns as the block's own `grid-template-columns`,
-   which says nothing of a block and which the rows take by name. A custom
-   property there, or on anything above, would be handed to every cell, and
-   WebKit styles each of them again when one changes; a property taken by
-   name restyles the rows alone. The widths the note's view sets on the
-   table and its columns (tableResize.ts) stand aside. */
+/* A sheet's table is drawn as the note's is, a row at a time (the rules for
+   `.dk-table`, far above): what is here is what a sheet does its own way.
+   The widths are the frame's, written on the table's block where the
+   note's were: how wide the table is, and its columns. Nothing of the
+   note's room for a table stands. */
 .editor-wrap .milkdown .dk-sheet {
   margin: 0;
 }
 
-.editor-wrap .milkdown .dk-sheet .dk-table-scroller {
+.editor-wrap .milkdown .dk-sheet :is(.dk-table-room, .dk-table-scroller, .dk-table-frame) {
   margin: 0;
   padding: 0;
   overflow: visible;
 }
 
-.editor-wrap .milkdown .dk-sheet .dk-table-scroller,
-.editor-wrap .milkdown .dk-sheet table,
-.editor-wrap .milkdown .dk-sheet tbody,
-.editor-wrap .milkdown .dk-sheet tr {
-  grid-template-columns: inherit;
-}
-
 .editor-wrap .milkdown .dk-sheet table {
-  display: block;
   width: 100% !important;
-  min-width: 0 !important;
-  margin: 0;
   font-size: 13px;
   line-height: 18px;
 }
 
-.editor-wrap .milkdown .dk-sheet colgroup {
-  display: none;
-}
-
+/* The strip and the row numbers are the table's top and left rules. */
 .editor-wrap .milkdown .dk-sheet tbody {
-  display: block;
+  border: 0;
 }
 
 .editor-wrap .milkdown .dk-sheet tr {
-  display: grid;
   height: var(--dk-sheet-row);
-  contain: layout paint style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto var(--dk-sheet-row);
+  contain-intrinsic-block-size: var(--dk-sheet-row);
 }
 
 .editor-wrap .milkdown .dk-sheet th,
 .editor-wrap .milkdown .dk-sheet td {
-  display: block;
-  min-width: 0;
   height: var(--dk-sheet-row);
   padding: 3px 8px;
-  border: 0 solid var(--table-rule);
-  border-width: 0 1px 1px 0;
   background: var(--sheet);
-}
-
-.editor-wrap .milkdown .dk-sheet td:not([data-colwidth]):not(.column-resize-dragging),
-.editor-wrap .milkdown .dk-sheet th:not([data-colwidth]):not(.column-resize-dragging) {
-  max-width: none;
 }
 
 .editor-wrap .milkdown .dk-sheet th {
@@ -2308,17 +2346,6 @@ body,
 
 .editor-wrap .milkdown.is-scrolled-down .dk-sheet tr:first-child {
   box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.22);
-}
-
-/* Selected cells. A row is cut off at its own box, so the wash and the
-   outline run over the rules at a cell's left, right and bottom, and stay
-   inside its top. */
-.editor-wrap .milkdown .dk-sheet .selectedCell::after {
-  inset: 0 -1px -1px -1px;
-}
-
-.editor-wrap .milkdown .dk-sheet tr > .selectedCell:first-child::after {
-  left: 0;
 }
 
 /* The cell that shows all it holds: the one selected alone, or typed in.
