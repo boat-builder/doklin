@@ -110,7 +110,7 @@ From source, one script builds the release bundle, installs `Doklin.app` to
 ```
 
 It's idempotent — re-run it any time you change the code. Prerequisites: `pnpm`
-and Rust (`rustup`); the script sources `~/.cargo/env` for you.
+10 or later and Rust (`rustup`); the script sources `~/.cargo/env` for you.
 
 Optional env overrides:
 

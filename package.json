@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.181",
   "type": "module",
+  "engines": {
+    "pnpm": ">=10"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
