@@ -52,7 +52,7 @@ import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
 import { pushAfter, pushTold, readAfter, type Told } from "./push";
-import { withDb } from "./schema";
+import { idsOf, withDb } from "./schema";
 import { listOpenSpaces } from "./spaces";
 import { OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
 import type { Notification, NotificationsAnswer } from "./wire";
@@ -169,9 +169,9 @@ export type Mentioned = { space: string; file: string; people: readonly string[]
  * One person mentioned by one writer in one document, again, while the row
  * that said so is unread: that row's `at` moves, and no second one is made.
  *
- * Answers which rows that left written — whose, by whom and when — for
- * whoever sends them on to a phone (`pushAfter`). Null when the database
- * could not take it.
+ * Answers which rows that left written — by whom, and their ids, the moved
+ * one's like a new one's — for whoever sends them on to a phone
+ * (`pushAfter`). Null when the database could not take it.
  */
 export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentioned[], now = Date.now()): Promise<Told | null> {
   const actor = auth.agent?.id ?? auth.memberId;
@@ -189,7 +189,7 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
       told.set(`${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file });
     }
   }
-  if (told.size === 0) return { actor, at: now, people: [] };
+  if (told.size === 0) return { actor, ids: [] };
   const list = JSON.stringify([...told.values()]);
   // Both bind the list as ?1, the writer as ?2 and the clock as ?3.
   const SAME = `n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?2 AND n.member_id = json_extract(j.value, '$.p')
@@ -200,7 +200,8 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
         .prepare(
           `UPDATE notifications AS n SET at = ?3
             WHERE n.read_at IS NULL AND n.member_id IN (SELECT json_extract(value, '$.p') FROM json_each(?1))
-              AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${SAME})`,
+              AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${SAME})
+           RETURNING id`,
         )
         .bind(list, actor, now),
       // `members` is the check that they are here: nobody removed is told.
@@ -209,12 +210,13 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
           `INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
            SELECT m.id, 'mention', ?2, json_extract(j.value, '$.s'), json_extract(j.value, '$.f'), ?3
              FROM json_each(?1) j JOIN members m ON m.id = json_extract(j.value, '$.p')
-            WHERE m.disabled = 0 AND NOT EXISTS (SELECT 1 FROM notifications n WHERE ${SAME})`,
+            WHERE m.disabled = 0 AND NOT EXISTS (SELECT 1 FROM notifications n WHERE ${SAME})
+           RETURNING id`,
         )
         .bind(list, actor, now),
     ]),
   );
-  return done === null ? null : { actor, at: now, people: [...new Set([...told.values()].map((t) => t.p))] };
+  return done === null ? null : { actor, ids: done.flatMap(idsOf) };
 }
 
 /**

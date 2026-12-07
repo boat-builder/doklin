@@ -237,9 +237,11 @@ DELETE /api/push  → 204: no longer, however often it is said
   relay answers `gone` for its address.
 - **Every `shared` and `mention` row written is sent to its reader's signed-up devices**
   (`pushAfter`, after the response): by `mentions`, a browser's save, an agent's write, and
-  each route that puts somebody on a share or in a private library. Found again by
-  `(member_id, at, actor)`, so a route that writes rows passes `pushAfter` the `at` it wrote
-  them with. 200 device rows a telling at most; a row read before it is sent is not sent.
+  each route that puts somebody on a share or in a private library. Found again by their
+  ids: a statement that writes them ends `RETURNING id`, and its route passes `pushAfter`
+  what that answered (`idsOf`). Never by when they were written: two requests of one
+  person's can read the same millisecond, and the later would send the earlier's row again.
+  200 device rows a telling at most; a row read before it is sent is not sent.
   An `unowned` row is never sent: it waits in the superadmin's list, and the relay has a line
   for the two kinds alone.
 - **Best effort, never queued, never the request's failure.** What is not sent is in the

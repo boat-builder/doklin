@@ -465,6 +465,11 @@ export async function withDb<T>(env: Env, fn: (db: D1Database) => Promise<T>): P
   }
 }
 
+/** The ids of the rows a statement wrote, for one that ends `RETURNING id`:
+ *  its answer, alone or in a batch. None when it wrote nothing. */
+export const idsOf = (result: D1Result | undefined): string[] =>
+  ((result?.results ?? []) as { id?: unknown }[]).flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
+
 /**
  * The D1 half of the owner's wipe: empty every table a step created,
  * so a rebound domain inherits no ghost members. The schema is brought up
