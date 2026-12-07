@@ -221,7 +221,10 @@ struct CommentsView: View {
         if let field = focus {
             let binding = field == .comment ? $comment : $reply
             if let asking = model.asking(in: binding.wrappedValue.text, from: binding.wrappedValue.settled) {
-                AtRows(asking: asking, section: model.section, workspace: model.workspace.name) { row in
+                AtRows(
+                    asking: asking, section: model.section, workspace: model.workspace.name,
+                    shares: Sections.named(in: model.workspace.status)
+                ) { row in
                     pick(row, at: asking.at, in: binding)
                 }
             }
@@ -451,6 +454,9 @@ private struct AtRows: View {
     /// them.
     let section: String?
     let workspace: String
+    /// The shares and the private libraries this person can open, by
+    /// section: the one a document is in is named in who can open it.
+    let shares: [String: DocLinks.ShareNamed]
     let pick: (AtRow) -> Void
 
     var body: some View {
@@ -521,7 +527,7 @@ private struct AtRows: View {
         case .person(let person, let opens):
             line("at", person.name, beside: opens ? "" : "Can’t open this")
         case .document(let document):
-            line("doc.text", AtList.words(of: document, among: section, workspace: workspace))
+            line("doc.text", AtList.words(of: document, among: section, workspace: workspace, shares: shares))
         }
     }
 

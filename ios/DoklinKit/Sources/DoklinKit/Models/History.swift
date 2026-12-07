@@ -403,9 +403,36 @@ public final class RecentlyDeleted {
     /// Across the workspace's sections, the most recently seen first.
     public private(set) var documents: [DeletedDocument] = []
     public private(set) var phase: LoadPhase = .idle
+    /// The private libraries left with nobody, for the superadmin: theirs
+    /// to take over. Asked of the domain, since nothing of one is on any
+    /// device.
+    public private(set) var unowned: [UnownedLibrary] = []
 
     public init(workspace: Workspace) {
         self.workspace = workspace
+    }
+
+    /// Ask the domain for the libraries left with nobody, where this person
+    /// takes one over. Unreachable, what was last heard stands until it can
+    /// be asked again.
+    public func loadUnowned() async {
+        guard workspace.recoversLibraries else {
+            unowned = []
+            return
+        }
+        if let listed = try? await workspace.unownedLibraries() { unowned = listed }
+    }
+
+    /// Take one of them over. Taken or not, the list is what the domain now
+    /// says.
+    public func takeOver(_ library: UnownedLibrary) async throws {
+        do {
+            try await workspace.takeOver(library)
+        } catch {
+            await loadUnowned()
+            throw error
+        }
+        await loadUnowned()
     }
 
     /// Read what every store of the workspace holds that its folders do not.

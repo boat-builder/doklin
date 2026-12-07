@@ -12,6 +12,10 @@
 // does: a person added or taken out shows the moment the command answers,
 // and when the library leaves this device — left, deleted, or this person
 // taken out of it — the status stops listing it and the dialog closes.
+//
+// The iPhone's two sheets say the same words by the same rules
+// (`LibraryWords`, `NewLibraryModel`, `LibraryModel`,
+// ios/DoklinKit/Sources/DoklinKit/Models/Libraries.swift) — change both.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { libraryOf, type CloudMember, type CloudSpace, type CloudStatus } from "./cloud";

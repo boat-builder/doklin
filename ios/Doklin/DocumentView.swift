@@ -151,6 +151,9 @@ struct DocumentView: View {
                 session?.peopleChanged()
             }
             .onChange(of: workspace.readers(of: model.path)) { session?.peopleChanged() }
+            // A share or a private library made, renamed, or with other
+            // people in it: what is said of who can open a document follows.
+            .onChange(of: Sections.named(in: workspace.status)) { session?.peopleChanged() }
             .task(id: model.phase == .loaded) {
                 guard model.phase == .loaded else { return }
                 if naming {

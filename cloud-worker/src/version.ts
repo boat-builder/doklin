@@ -39,7 +39,7 @@ export const MINIMUM_IOS = "0.1.0+12";
 // library it cannot show: a domain on an older worker still answers older
 // builds. Keep the declaration on one line in exactly this shape: the app's
 // build parses it with /^export const LIBRARIES_FROM = (\d+);$/m
-// (vite.config.ts).
+// (vite.config.ts), and the engine's does for the iPhone (engine/build.rs).
 export const LIBRARIES_FROM = 50;
 
 // The Workers runtime compatibility date wrangler.toml pins — the app writes

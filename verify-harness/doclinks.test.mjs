@@ -224,8 +224,13 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   }
   // The `@` list's documents.
   for (const c of fx.offered) assert.deepEqual(documentsFor(c.query, c.note, index, c.recent).map((d) => d.path), c.paths, `documents offered: ${c.about}`);
-  for (const c of fx.whoCanOpen) assert.equal(whoCanOpen(c.doc, c.workspace, null), c.said, `who can open ${c.doc.path}`);
-  for (const c of fx.pickNotice) assert.equal(pickNotice(c.doc, c.from), c.notice, `picking ${c.doc.path} from ${c.from}`);
+  assert.ok(fx.whoCanOpen.some((c) => c.share?.library) && fx.pickNotice.some((c) => c.share?.library), "the cases that name a private library were not read");
+  for (const c of fx.whoCanOpen) {
+    assert.equal(whoCanOpen(c.doc, c.workspace, c.share ?? null), c.said, `who can open ${c.doc.path}${c.share ? `, in ${c.share.name}` : ""}`);
+  }
+  for (const c of fx.pickNotice) {
+    assert.equal(pickNotice(c.doc, c.from, c.share ?? null), c.notice, `picking ${c.doc.path} from ${c.from}${c.share ? `, in ${c.share.name}` : ""}`);
+  }
   for (const c of fx.folderWithin) assert.equal(folderWithin(c.path, c.inSection), c.folder, `the folder of ${c.path}${c.inSection ? ", in a section" : ""}`);
 }
 

@@ -107,13 +107,16 @@ export type DeletedIn = { root: string; files: DeletedFile[] };
  *  three). */
 const SHARE_KEPT_DAYS = 30;
 
-/** "kept 12 more days", of something deleted at `deletedAt`. */
+/** "kept 12 more days", of something deleted at `deletedAt`
+ *  (`DeletedShare.kept`, ios/DoklinKit — change both). */
 const keptLine = (deletedAt: number): string => {
   const left = Math.max(1, Math.ceil(SHARE_KEPT_DAYS - (Date.now() - deletedAt) / 86_400_000));
   return `kept ${left} more ${left === 1 ? "day" : "days"}`;
 };
 
-/** What a deleted share is, in its row. */
+/** What a deleted share is, in its row. The iPhone's rows say the same, and
+ *  so does its line under a library left with nobody (`DeletedShare.words`,
+ *  `UnownedLibrary.words`, ios/DoklinKit — change both). */
 const KIND_WORDS: Record<CloudSpace["kind"], string> = {
   folder: "shared folder",
   document: "shared document",

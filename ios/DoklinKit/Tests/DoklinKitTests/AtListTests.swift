@@ -208,6 +208,24 @@ final class AtListTests: XCTestCase {
             AtList.words(of: founders, among: nil, workspace: "Acme"),
             AtList.DocumentWords(name: "terms", folder: "Deals", section: "Founders", who: "Only the people it is shared with can open it.")
         )
+        // Told what is shared and which private libraries there are, the
+        // row names the one a document is in, as the note's own list does.
+        let shares = [
+            "s-founders": DocLinks.ShareNamed(name: "Founders", alone: false, library: true),
+            "s-board": DocLinks.ShareNamed(name: "Board", alone: false),
+        ]
+        XCTAssertEqual(
+            AtList.words(of: founders, among: nil, workspace: "Acme", shares: shares).who, "Only the people in “Founders” can open it."
+        )
+        XCTAssertEqual(
+            AtList.words(of: shared, among: nil, workspace: "Acme", shares: shares).who, "Only the people “Board” is shared with can open it."
+        )
+        XCTAssertEqual(
+            AtList.words(of: founders, among: nil, workspace: "Acme", shares: ["s-founders": DocLinks.ShareNamed(name: "Founders", alone: true, library: true)]).who,
+            "Only you can open it, on any device of yours.", "nobody else is in it yet"
+        )
+        XCTAssertEqual(AtList.words(of: mine, among: nil, workspace: "Acme", shares: shares).who, "Only you can open it, on any device of yours.")
+        XCTAssertNil(AtList.words(of: founders, among: "s-founders", workspace: "Acme", shares: shares).who, "from a note in the library itself")
         // From a document in something shared: Library is named, and who can open it is not said of what everyone can.
         XCTAssertEqual(
             AtList.words(of: library, among: "s-board", workspace: "Acme"),

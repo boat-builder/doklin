@@ -96,6 +96,12 @@ use status::{
 /// compares a domain's `/api/meta` against.
 pub const BUNDLED_WORKER_VERSION: u32 = parse_u32(env!("DOKLIN_WORKER_VERSION"));
 
+/// The first worker an app offers a new private library on, parsed out of
+/// cloud-worker/src/version.ts by build.rs. The Mac and a browser read the
+/// same line in their own build (`mayMakeLibrary`, src/cloud.ts); the
+/// iPhone asks the engine (`libraries_from`).
+pub const LIBRARIES_FROM: u32 = parse_u32(env!("DOKLIN_LIBRARIES_FROM"));
+
 /// A decimal integer, at compile time (build.rs hands the versions over as
 /// strings).
 pub(crate) const fn parse_u32(s: &str) -> u32 {

@@ -455,25 +455,47 @@ public extension DocLinks {
         return folders.joined(separator: "/")
     }
 
-    /// Who can open a document, as a sentence. The Mac names the share or
-    /// the private library a document is in when it knows it; the iPhone's
-    /// note names neither (its editor's page is told of none), so a
-    /// comment's field names neither.
-    static func whoCanOpen(_ document: WorkspaceDocument, workspace: String) -> String {
+    /// A share or a private library as far as a sentence about it goes:
+    /// what it is called, whether this person alone can open it, and
+    /// whether it is a private library — which has people in it, where a
+    /// share is shared with them (`ShareNamed`, src/docLinks.ts: change
+    /// both).
+    struct ShareNamed: Equatable, Sendable {
+        public let name: String
+        public let alone: Bool
+        public let library: Bool
+
+        public init(name: String, alone: Bool, library: Bool = false) {
+            self.name = name
+            self.alone = alone
+            self.library = library
+        }
+    }
+
+    /// Who can open a document, as a sentence: `share` is the share or the
+    /// private library it is in, when the app knows (`Sections.named`). The
+    /// Mac says it in the same words (`whoCanOpen`, src/docLinks.ts, which
+    /// the note's own `@` list on this iPhone runs): change both.
+    static func whoCanOpen(_ document: WorkspaceDocument, workspace: String, share: ShareNamed? = nil) -> String {
         guard let section = document.section else { return "Everyone in \(workspace) can open it." }
-        if section.hasPrefix("p-") { return "Only you can open it, on any device of yours." }
-        return "Only the people it is shared with can open it."
+        if section.hasPrefix("p-") || share?.alone == true { return "Only you can open it, on any device of yours." }
+        guard let share else { return "Only the people it is shared with can open it." }
+        return share.library ? "Only the people in “\(share.name)” can open it." : "Only the people “\(share.name)” is shared with can open it."
     }
 
     /// What picking `document` for a document in section `from` tells the
     /// author, when the people who read that are not all people who can
     /// open it: its name and its folder are in the words for all of them to
-    /// see.
-    static func pickNotice(_ document: WorkspaceDocument, from section: String?) -> String? {
+    /// see. `share` is the share or the private library `document` is in,
+    /// when the app knows (`pickNotice`, src/docLinks.ts: change both).
+    static func pickNotice(_ document: WorkspaceDocument, from section: String?, share: ShareNamed? = nil) -> String? {
         // Nobody but its owner reads what is in their My files.
         guard let theirs = document.section, theirs != section, section?.hasPrefix("p-") != true else { return nil }
         let name = documentName(document.path)
         if theirs.hasPrefix("p-") { return "Everyone who can read this note can see “\(name)”, but only you can open it." }
+        if let share, share.library {
+            return "Everyone who can read this note can see “\(name)”, but only the people in “\(share.name)” can open it."
+        }
         return "Everyone who can read this note can see “\(name)”, but only the people it is shared with can open it."
     }
 

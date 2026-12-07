@@ -5,8 +5,10 @@
 // is here, and sharing in place: a folder of My files shared with somebody,
 // renamed, stopped, deleted for everyone and restored; a document shared on
 // its own; a folder somebody else shares, found under Shared with me, copied
-// and left; and a shared folder deleted on another device while a note in it
-// is open here.
+// and left; a shared folder deleted on another device while a note in it
+// is open here; and a private library: made with somebody in it, its people
+// changed, renamed, deleted and restored — and one left with nobody, which
+// the superadmin is told of and takes over.
 
 import XCTest
 
@@ -393,6 +395,116 @@ final class PeopleUITests: UITestCase {
         Thread.sleep(forTimeInterval: 2)
         XCTAssertFalse(marked("entry-Plans").exists, "the folder came back on this iPhone")
         app.buttons["Dismiss"].tap()
+
+        // A private library, made from the plus at the top of Browse with
+        // Bea in it: a section of its own beside Library, under its name,
+        // saying how many are in it and what it is for while it is empty.
+        browse()
+        expect(marked("new"), "New, at the top of Browse").tap()
+        expect(app.buttons["New private library…"], "New private library in the menu").tap()
+        expect(text(containing: "Only the people you pick can open it."), "what a private library is")
+        // Return puts the keyboard away, from over the people to pick.
+        type("Founders\n", into: expect(marked("library-name"), "the library's name field"))
+        tick(reveal(marked("library-pick-bea@example.com"), "Bea, to pick for the library"))
+        record("a private library, being made")
+        reveal(marked("library-submit"), "Create library").tap()
+        gone(marked("library-submit"), "the sheet, once the library is made")
+        reveal(app.staticTexts["Founders"], "the library's heading, beside Library")
+        expect(text(containing: "Only the 2 people in “Founders” can open what is put here."), "what the empty library says it is for")
+        says(marked("library-people"), "2 people are in it", "the heading says how many are in it")
+        record("browse, with the private library")
+
+        // Its people, from the menu on its heading: Sherin and Bea. Cy is
+        // added, and taken out again.
+        reveal(marked("library-menu"), "the menu on the library's heading").tap()
+        expect(app.buttons["People…"], "People in the library's menu").tap()
+        expect(words("2 people are in it"), "Sherin and Bea, in the library")
+        expect(marked("library-member-Bea"), "Bea, in the library")
+        reveal(marked("library-add-cy@example.com"), "Add, on Cy").tap()
+        expect(words("3 people are in it"), "Cy, added to the library")
+        record("the library's people")
+        reveal(marked("library-take-out-Cy"), "Take out, on Cy").tap()
+        confirm("Take out")
+        expect(words("2 people are in it"), "Cy, taken out of the library")
+        marked("library-close").tap()
+
+        // Renamed from the same menu, for everyone in it.
+        reveal(marked("library-menu"), "the menu on the library's heading, to rename it").tap()
+        expect(app.buttons["Rename…"], "Rename in the library's menu").tap()
+        expect(text(containing: "It is renamed for everyone in it."), "what renaming a library does")
+        let libraryName = expect(app.alerts["Rename library"].textFields.firstMatch, "the library's new name field")
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "Partners", into: libraryName)
+        answerAlert("Rename library", with: "Rename")
+        reveal(app.staticTexts["Partners"], "the library's heading, renamed")
+        XCTAssertFalse(app.staticTexts["Founders"].exists, "the library is still headed by its old name")
+
+        // A note in it, for its people. It is also what makes the library
+        // worth keeping once deleted.
+        _ = reveal(marked("new-library"), "New, on the library's heading")
+        newNote(named: "Terms", from: "new-library").typeText("Between the two of us.")
+        marked("done").tap()
+        says(expect(marked("audience"), "who can open a note in the library"), "You and 1 other", "a note in the library is Bea's to open too")
+        browse()
+
+        // Deleted for everyone in it, from the same menu: it goes with no
+        // word of news, the way back is offered at once, and it waits in
+        // Recently deleted, apart from what was shared.
+        reveal(marked("library-menu"), "the menu on the library's heading, to delete it").tap()
+        expect(app.buttons["Delete library…"], "Delete library in the menu").tap()
+        confirm("Delete for everyone")
+        expect(text(containing: "“Partners” is deleted for everyone, and kept for 30 days."), "the delete, said")
+        expect(app.buttons["Restore"], "the way back, offered at once")
+        gone(app.staticTexts["Partners"], "the deleted library's heading")
+        XCTAssertFalse(text(containing: "is no longer on this iPhone").exists, "a library deleted here was told as news")
+        record("browse, after deleting the library")
+        app.buttons["Dismiss"].tap()
+        open("Recently deleted")
+        let deleted = expect(marked("deleted-share-Partners"), "the deleted library, to restore", timeout: 60)
+        XCTAssertTrue(deleted.label.contains("private library"), deleted.label)
+        expect(words("Private libraries"), "the deleted libraries, under a heading of their own")
+        record("recently deleted, with the library")
+        marked("restore-share-Partners").tap()
+        expect(text(containing: "“Partners” is back, for everyone in it."), "the restore, said")
+        gone(marked("deleted-share-Partners"), "the restored library, from Recently deleted")
+        browse()
+        reveal(app.staticTexts["Partners"], "the library's heading, restored")
+        expect(marked("entry-Terms"), "the note in the library, back with it", timeout: 60)
+
+        // A private library left with nobody — somebody made it, alone in
+        // it, and was removed from the workspace — is the superadmin's to
+        // take over. She is told, and the row leads to Recently deleted,
+        // which lists it.
+        try ask("orphaned?name=Old%20deals")
+        tab("Notifications")
+        let nobody = marked("notification-unowned")
+        // It is here once a poll has listed it: pulling the list down asks now.
+        for _ in 0..<6 where !nobody.waitForExistence(timeout: 10) {
+            app.collectionViews.firstMatch.swipeDown()
+        }
+        says(
+            expect(nobody, "the library left with nobody, in her Notifications", timeout: 15),
+            "“Old deals” has nobody in it now: Dee was removed", "the row says what happened to it"
+        )
+        nobody.tap()
+        expect(app.navigationBars["Recently deleted"], "Recently deleted, where a library is taken over")
+        let unowned = expect(marked("unowned-Old deals"), "the library left with nobody, to take over", timeout: 60)
+        XCTAssertTrue(unowned.label.contains("nobody is in it"), unowned.label)
+        record("recently deleted, with a library left with nobody")
+        marked("take-over-Old deals").tap()
+        expect(text(containing: "“Old deals” is back, and you are the one person in it."), "the take over, said")
+        gone(marked("unowned-Old deals"), "the library taken over, from Recently deleted")
+
+        // Its people are the next thing, from the line that said so. Alone
+        // in it she cannot leave: the domain says why.
+        app.buttons["Add people"].tap()
+        expect(words("1 person is in it"), "Sherin, the one person in it")
+        record("the people of a library taken over")
+        reveal(marked("library-leave"), "Leave this library").tap()
+        expect(text(containing: "A private library always has somebody in it"), "why its last person cannot leave")
+        answerAlert("That did not work", with: "OK")
+        marked("library-close").tap()
+        browse()
+        reveal(app.staticTexts["Old deals"], "the library taken over, a heading in Browse")
 
         // Bea removed from the workspace.
         open("People")

@@ -139,12 +139,14 @@ final class EditorPage: NSObject {
     /// the workspace, for its links, and `documents` what they can lead to;
     /// `people` are whom it can mention (nil: nobody can be) and `readers`
     /// who can open it, by member id (nil: everyone in the workspace);
+    /// `shares` names the shares and the private libraries this person can
+    /// open, by section, for what is said of who can open a document;
     /// `tags`, the workspace's list, says which lines of its block are the
     /// tags shown under the title.
     func open(
         _ markdown: String, meta: String?, path: String, name: String, workspace: String, documents: [WorkspaceDocument],
-        recent: [String], people: [DirectoryPerson]?, readers: [String]?, files: WorkspaceFiles, block: Int?, prefix: String?,
-        naming: Bool, tags: [TagDef]
+        recent: [String], people: [DirectoryPerson]?, readers: [String]?, shares: [String: DocLinks.ShareNamed],
+        files: WorkspaceFiles, block: Int?, prefix: String?, naming: Bool, tags: [TagDef]
     ) async {
         await whenReady()
         self.files = files
@@ -162,6 +164,7 @@ final class EditorPage: NSObject {
             "workspace": workspace,
             "people": people.map { $0.map(Self.json) as Any } ?? nothing,
             "readers": readers.map { $0 as Any } ?? nothing,
+            "shares": shares.mapValues(Self.json),
             "block": block.map { $0 as Any } ?? nothing,
             "prefix": prefix.map { $0 as Any } ?? nothing,
             "naming": naming,
@@ -185,6 +188,12 @@ final class EditorPage: NSObject {
         ["id": person.id, "name": person.name, "gone": person.gone]
     }
 
+    /// A share or a private library, as the page names it (`ShareNamed`,
+    /// src/docLinks.ts).
+    private static func json(_ share: DocLinks.ShareNamed) -> [String: Any] {
+        ["name": share.name, "alone": share.alone, "library": share.library]
+    }
+
     /// What a title came to: the note's name and where it is now, and why
     /// `title` could not be its name (nil when it is).
     func named(_ name: String, note: String, title: String, problem: String?) {
@@ -198,13 +207,15 @@ final class EditorPage: NSObject {
         Task { _ = await run("window.doklin.documents(list)", ["list": documents.map(Self.json)]) }
     }
 
-    /// The workspace's people changed, or who can open the note did: the
-    /// list `@` opens and the note's mentions follow.
-    func people(_ people: [DirectoryPerson]?, readers: [String]?) {
+    /// The workspace's people changed, who can open the note did, or what
+    /// is shared and which private libraries there are: the list `@` opens
+    /// and the note's mentions follow.
+    func people(_ people: [DirectoryPerson]?, readers: [String]?, shares: [String: DocLinks.ShareNamed]) {
         let nothing: Any = NSNull()
         let now: [String: Any] = [
             "people": people.map { $0.map(Self.json) as Any } ?? nothing,
             "readers": readers.map { $0 as Any } ?? nothing,
+            "shares": shares.mapValues(Self.json),
         ]
         Task { _ = await run("window.doklin.people(now)", ["now": now]) }
     }
@@ -494,7 +505,8 @@ final class NoteEditing {
         await page.open(
             saved, meta: meta, path: model.path, name: model.title, workspace: workspace.name,
             documents: workspace.documents.documents, recent: workspace.recent?.files.map(\.path) ?? [], people: people,
-            readers: readers, files: workspace.files, block: block, prefix: prefix, naming: naming, tags: shownTags
+            readers: readers, shares: Sections.named(in: workspace.status), files: workspace.files, block: block,
+            prefix: prefix, naming: naming, tags: shownTags
         )
         page.editable(lease == nil && !changedElsewhere)
         // Somebody invited a minute ago can be mentioned: the domain is
@@ -528,12 +540,13 @@ final class NoteEditing {
         EditorPage.shared.documents(model.workspace.documents.documents)
     }
 
-    /// The workspace's people changed, or who can open the note did: the
-    /// editor offers them, and names them, as they are now.
+    /// The workspace's people changed, who can open the note did, or what
+    /// is shared and which private libraries there are: the editor offers
+    /// them, and names them, as they are now.
     func peopleChanged() {
         guard phase == .editing else { return }
         let (people, readers) = whom()
-        EditorPage.shared.people(people, readers: readers)
+        EditorPage.shared.people(people, readers: readers, shares: Sections.named(in: model.workspace.status))
     }
 
     private func hear(_ said: EditorPage.Said) {

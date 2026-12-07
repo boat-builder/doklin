@@ -5,11 +5,16 @@ import SwiftUI
 /// here, on another device, or by a restore. A note comes back with its page
 /// and its comments, where it was, or beside it when that name is taken now.
 /// Above them, what was shared and deleted for everyone, for whoever can
-/// bring it back: it returns whole, with its people and its history.
+/// bring it back: it returns whole, with its people and its history. Above
+/// those, the private libraries: one that was deleted, for the people who
+/// were in it, any of whom restores it; and, for the workspace's superadmin,
+/// one left with nobody — its last person was removed from the workspace —
+/// which they take over. The Mac's list (src/RecentlyDeleted.tsx).
 struct RecentlyDeletedView: View {
     @Binding var route: [Route]
     @Environment(Workspaces.self) private var device
     @Environment(Toaster.self) private var toaster
+    @Environment(Shell.self) private var shell
     @State private var model: RecentlyDeleted
     @State private var restoring: String?
     @State private var failure: String?
@@ -25,7 +30,30 @@ struct RecentlyDeletedView: View {
     var body: some View {
         let dates = HistoryDates()
         let shares = DeletedShare.listed(in: workspace.status)
+        let libraries = DeletedShare.libraries(in: workspace.status)
         List {
+            if !model.unowned.isEmpty {
+                Section {
+                    ForEach(model.unowned) { library in
+                        row(library)
+                    }
+                } header: {
+                    Text("Left with nobody")
+                } footer: {
+                    Text(LibraryWords.takingOver)
+                }
+            }
+            if !libraries.isEmpty {
+                Section {
+                    ForEach(libraries) { library in
+                        row(library)
+                    }
+                } header: {
+                    Text("Private libraries")
+                } footer: {
+                    Text(LibraryWords.restoring)
+                }
+            }
             if !shares.isEmpty {
                 Section {
                     ForEach(shares) { share in
@@ -48,13 +76,15 @@ struct RecentlyDeletedView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .overlay { if shares.isEmpty { emptiness } }
+        .overlay { if shares.isEmpty, libraries.isEmpty, model.unowned.isEmpty { emptiness } }
         .navigationTitle("Recently deleted")
         .navigationBarTitleDisplayMode(.inline)
         .ticking($now)
         .task { await load() }
         .refreshable { await load() }
-        .onChange(of: workspace.changes) { Task { await load() } }
+        .onChange(of: workspace.changes) { Task { await loadDocuments() } }
+        // Once the domain has said this person takes libraries over.
+        .onChange(of: workspace.recoversLibraries) { Task { await model.loadUnowned() } }
         .alert("That did not work", isPresented: failureShown) {
             Button("OK", role: .cancel) { failure = nil }
         } message: {
@@ -66,11 +96,58 @@ struct RecentlyDeletedView: View {
         Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
     }
 
+    /// What was deleted, and — asked of the domain, which alone knows —
+    /// the libraries left with nobody.
     private func load() async {
+        let asked = Task { await model.loadUnowned() }
+        await loadDocuments()
+        await asked.value
+    }
+
+    private func loadDocuments() async {
         await model.load(stores: device.stores(of: workspace))
     }
 
-    /// Something shared, deleted for everyone: it comes back as it was.
+    /// A private library left with nobody: the superadmin's to take over.
+    private func row(_ library: UnownedLibrary) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(library.name)
+                    .foregroundStyle(Theme.text1)
+                    .lineLimit(2)
+                Text(library.words(now: now))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text3)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("unowned-\(library.name)")
+            Button(restoring == library.id ? "Taking it over…" : "Take over") { takeOver(library) }
+                .disabled(restoring != nil)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("take-over-\(library.name)")
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Once it is theirs, the next thing is usually its people.
+    private func takeOver(_ library: UnownedLibrary) {
+        restoring = library.id
+        Task {
+            defer { restoring = nil }
+            do {
+                try await model.takeOver(library)
+                toaster.show(LibraryWords.takenOver(library.name), action: Toaster.Action(label: "Add people") { [shell] in
+                    shell.library = .people(library.id)
+                })
+            } catch {
+                failure = HistoryWords.failed("Couldn't take “\(library.name)” over", error)
+            }
+        }
+    }
+
+    /// Something shared, or a private library, deleted for everyone: it
+    /// comes back as it was.
     private func row(_ share: DeletedShare) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {

@@ -365,6 +365,23 @@ public enum Sections {
         return ids.filter { seen.insert($0).inserted }
     }
 
+    /// Every share and private library this person can open, by its
+    /// section's id, as a sentence about a document in it names it: what it
+    /// is called, whether they alone can open it, and whether it is a
+    /// library. Their My files is none of them. The Mac's `sharesNamed`
+    /// (src/App.tsx) — change both.
+    public static func named(in status: CloudStatus?) -> [String: DocLinks.ShareNamed] {
+        var named: [String: DocLinks.ShareNamed] = [:]
+        for space in status?.spaces ?? [] where space.kind != .private {
+            named[space.id] = DocLinks.ShareNamed(
+                name: space.name,
+                alone: (space.members + space.above).allSatisfy { $0 == status?.meId },
+                library: space.kind == .team
+            )
+        }
+        return named
+    }
+
     /// What *Copy path* puts on the clipboard: `path` (workspace-relative) as
     /// an agent's `doklin` names it, for a person to hand an agent. Its
     /// section comes first, spelled the CLI's way; a folder ends in `/`; a
@@ -819,50 +836,86 @@ extension Workspace {
 /* ---------- Deleted shares ---------- */
 
 /// Something shared that was deleted for everyone and can still be brought
-/// back, by whoever can open the folder it sat in: a row of Recently deleted.
+/// back, by whoever can open the folder it sat in — or a private library
+/// that was deleted, which any of the people who were in it brings back: a
+/// row of Recently deleted.
 public struct DeletedShare: Identifiable, Equatable, Sendable {
     public let space: SpaceStatus
     public let deletedAt: Int
 
     public var id: String { space.id }
 
+    /// A private library, as against something shared.
+    public var isLibrary: Bool { space.kind == .team }
+
     /// The deleted shares this person may restore, the last deleted first.
-    /// A deleted private library is not one of them.
+    /// A deleted private library is listed apart (`libraries`).
     public static func listed(in status: CloudStatus?) -> [DeletedShare] {
         (status?.spaces ?? [])
             .compactMap { space in space.placed && space.isShare ? space.deletedAt.map { DeletedShare(space: space, deletedAt: $0) } : nil }
             .sorted { $0.deletedAt > $1.deletedAt }
     }
 
-    /// How long the domain keeps something shared that was deleted
-    /// (`SHARE_KEPT_DAYS`, src/RecentlyDeleted.tsx; `DELETED_KEPT_MS`,
-    /// cloud-worker/src/sweep.ts — change all three).
+    /// The private libraries this person was in that were deleted and can
+    /// still be restored, the last deleted first: any of a library's people
+    /// restores it (`deletedLibraries`, src/cloud.ts — change both).
+    public static func libraries(in status: CloudStatus?) -> [DeletedShare] {
+        (status?.spaces ?? [])
+            .compactMap { space in space.kind == .team ? space.deletedAt.map { DeletedShare(space: space, deletedAt: $0) } : nil }
+            .sorted { $0.deletedAt > $1.deletedAt }
+    }
+
+    /// How long the domain keeps something shared, or a private library,
+    /// that was deleted (`SHARE_KEPT_DAYS`, src/RecentlyDeleted.tsx;
+    /// `DELETED_KEPT_MS`, cloud-worker/src/sweep.ts — change all three).
     static let keptDays = 30
 
+    /// "kept 12 more days", of something deleted at `deletedAt`
+    /// (`keptLine`, src/RecentlyDeleted.tsx — change both).
+    static func kept(since deletedAt: Int, now: Int = Clock.now) -> String {
+        let left = max(1, Int((Double(keptDays) - Double(now - deletedAt) / 86_400_000).rounded(.up)))
+        return "kept \(left) more \(left == 1 ? "day" : "days")"
+    }
+
+    /// What it is, in its row (`KIND_WORDS`, src/RecentlyDeleted.tsx —
+    /// change both).
+    private var kind: String {
+        switch space.kind {
+        case .folder: return "shared folder"
+        case .document: return "shared document"
+        case .team: return "private library"
+        case .private: return "My files"
+        }
+    }
+
     /// "shared folder · deleted 3 d ago · kept 27 more days": the Mac's line
-    /// under a deleted share (src/RecentlyDeleted.tsx) — change both.
+    /// under a deleted share or private library (src/RecentlyDeleted.tsx) —
+    /// change both.
     public func words(now: Int = Clock.now) -> String {
-        let left = max(1, Int((Double(Self.keptDays) - Double(now - deletedAt) / 86_400_000).rounded(.up)))
-        return [
-            "shared \(space.kind == .folder ? "folder" : "document")",
-            "deleted \(Clock.ago(deletedAt, now: now))",
-            "kept \(left) more \(left == 1 ? "day" : "days")",
-        ].joined(separator: " · ")
+        [kind, "deleted \(Clock.ago(deletedAt, now: now))", Self.kept(since: deletedAt, now: now)].joined(separator: " · ")
     }
 
     /// What restoring one does, under the list of them: the Mac says it on
-    /// its Restore button.
+    /// its Restore button. A private library's is `LibraryWords.restoring`.
     public static let restoring = "Restored, it comes back for everyone it was shared with, with its history."
 
     /// What is said once one is back (the Mac's toast, src/App.tsx — change both).
-    public var restored: String { "“\(space.name)” is back, for everyone it was shared with." }
+    public var restored: String {
+        isLibrary ? LibraryWords.restored(space.name) : "“\(space.name)” is back, for everyone it was shared with."
+    }
 }
 
 extension Workspace {
-    /// Bring a deleted share back, as it was: its files, its people, its
-    /// history, its pages.
+    /// Bring a deleted share, or a deleted private library, back as it was:
+    /// its files, its people, its history, its pages.
     public func restore(_ share: DeletedShare) async throws {
-        try await Engine.shared.run("cloud_share_restore", ["root": .string(root), "id": .string(share.space.id)])
+        try await restore(deleted: share.space.id)
+    }
+
+    /// The same by its section's id: the way back a delete made here offers
+    /// at once, before the status has listed it as deleted.
+    public func restore(deleted id: String) async throws {
+        try await Engine.shared.run("cloud_share_restore", ["root": .string(root), "id": .string(id)])
         await refresh()
     }
 }
