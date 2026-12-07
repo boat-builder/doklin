@@ -359,6 +359,13 @@ pub(crate) async fn cloud_documents(app: AppHandle, root: String) -> Result<Opti
     cloud::cloud_documents(&core(&app)?, root).await
 }
 
+/// The documents that link to the one at `path`, in the folder open at
+/// `root`, whether or not it syncs: a note's *Linked from*.
+#[tauri::command]
+pub(crate) async fn cloud_linkers(app: AppHandle, root: String, path: String) -> Result<Vec<String>, String> {
+    cloud::cloud_linkers(&core(&app)?, root, path).await
+}
+
 /// One page of what this person was told, newest first.
 #[tauri::command]
 pub(crate) async fn cloud_notifications(

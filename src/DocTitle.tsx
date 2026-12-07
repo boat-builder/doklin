@@ -2,7 +2,8 @@
 // name is its title, so a new title renames the file — a moment after typing
 // stops, and when the title is left. Until then the host shows the title as
 // typed wherever the name shows (`onDraft`).
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useHeightVar } from "./heightVar";
 import { oneLine, RENAME_PAUSE_MS, shownTitle } from "./titleText";
 
 
@@ -79,19 +80,7 @@ const DocTitle = forwardRef<DocTitleHandle, Props>(function DocTitle(
 
   // The note under the title starts a viewport below the window's top: the
   // wrap is told how tall the title is, so a short note doesn't scroll.
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    const wrap = root?.parentElement;
-    if (!root || !wrap) return;
-    const observer = new ResizeObserver(() =>
-      wrap.style.setProperty("--doc-title-h", `${root.offsetHeight}px`),
-    );
-    observer.observe(root);
-    return () => {
-      observer.disconnect();
-      wrap.style.removeProperty("--doc-title-h");
-    };
-  }, []);
+  useHeightVar(rootRef, "--doc-title-h");
 
   // Rename to what was typed, once the renames before it are done. Resolves
   // to why it couldn't be, or null.

@@ -211,6 +211,14 @@ function changesAt(file: string): DocumentChange[] {
   return out;
 }
 
+/** Who is told that a note's text was written here (`Documents.onLinksSaved`). */
+const linksSaved = new Set<(path: string) => void>();
+/** A note's text is on disk, where `cloud_linkers` reads it. A check here
+ *  costs no request, so every write of a note says so, whatever it changed. */
+const wrote = (path: string) => {
+  if (MD_EXT_RE.test(path)) for (const cb of linksSaved) cb(path);
+};
+
 const documents: Documents = {
   async open(path) {
     const doc = await read(path);
@@ -229,7 +237,12 @@ const documents: Documents = {
   // once the text is down.
   async save(path, parts, over) {
     const { text, meta } = parts;
-    if (meta === undefined) return { rev: text === undefined ? null : await write(path, text, over) };
+    if (meta === undefined) {
+      if (text === undefined) return { rev: null };
+      const rev = await write(path, text, over);
+      wrote(path);
+      return { rev };
+    }
     const sidecar = metaFileOf(path);
     if (text === undefined) {
       await write(sidecar, meta, null);
@@ -242,6 +255,7 @@ const documents: Documents = {
       // Only drops are left: failing them leaves records nothing uses.
       await write(sidecar, meta, null).catch((e) => console.error("sidecar tidy failed", e));
     }
+    wrote(path);
     return { rev };
   },
 
@@ -258,6 +272,13 @@ const documents: Documents = {
     };
     walk(await invoke<TreeNode>("list_md_tree", { path: root, all: false }));
     return documentsOf(found);
+  },
+  linkers: async (root, path) => listOf<string>(await invoke("cloud_linkers", { root, path })),
+  onLinksSaved(cb) {
+    linksSaved.add(cb);
+    return () => {
+      linksSaved.delete(cb);
+    };
   },
   create: (path, kind) => invoke<void>(kind === "file" ? "create_file" : "create_dir", { path }),
 
@@ -539,6 +560,10 @@ const windows: Windows = {
     }),
   onAddTag: (cb) =>
     on<string>("menu-add-tag", (label) => {
+      if (label === getCurrentWindow().label) cb();
+    }),
+  onCopyAsMarkdown: (cb) =>
+    on<string>("menu-copy-markdown", (label) => {
       if (label === getCurrentWindow().label) cb();
     }),
   startDragging: () => void getCurrentWindow().startDragging(),

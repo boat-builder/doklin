@@ -5,9 +5,9 @@
 // (from Xcode's Test button, say).
 //
 // One journey, in the order a person would take it: join with a line from
-// another device, look around, read a note and one with a flowchart, edit
-// one, make one, tick a box in it, search, quit and come back, remove the
-// workspace from this iPhone.
+// another device, look around, read a note, open one that links to it, read
+// one with a flowchart, edit one, make one, tick a box in it, search, quit
+// and come back, remove the workspace from this iPhone.
 //
 // Every step prints what is on screen (lines that begin `UI>`) and keeps a
 // screenshot in the result bundle, so a run can be read afterwards without
@@ -42,6 +42,16 @@ final class DoklinUITests: UITestCase {
         expect(app.staticTexts["The plan"], "the plan's heading")
         expect(text(containing: "Ship it by June"), "the plan's first paragraph")
         record("a note, read")
+
+        // *Linked from*, at the plan's end: the notes that link to it, and
+        // a tap opens one over the plan, as a link to it does.
+        reveal(marked("linked-from-Home"), "Home among the notes that link to the plan")
+        let linker = reveal(marked("linked-from-status"), "status among the notes that link to the plan")
+        record("linked from")
+        linker.tap()
+        expect(text(containing: "Where things stand"), "the note that links to the plan, opened from the list")
+        back()
+        expect(text(containing: "Ship it by June"), "the plan again")
 
         // Its path as an agent's doklin names it, from More; its link, from
         // its row's long press in the tree.

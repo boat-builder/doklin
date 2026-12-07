@@ -703,21 +703,26 @@ export async function searchIn(
   };
 }
 
+/** A document that links to another: its section, its markdown file there,
+ *  and that file's path as the caller names paths. */
+export type Linker = { space: string; fid: string; path: string };
+
 /**
  * The documents in `sections` that link to any of `targets` — the files of
- * one document — from the `links` index, caught up first, by the path their
- * caller names them by. A document gone since is none, and so is the one
- * whose files `targets` are.
+ * one document — from the `links` index, caught up first, in the order of
+ * the paths their caller names them by. A document gone since is none, and
+ * so is the one whose files `targets` are. A device says the same of the
+ * notes it holds (`linkers`, engine/src/links.rs): change both.
  */
 export async function linkersOf(
   env: Env,
   sections: readonly Where[],
   targets: readonly string[],
-): Promise<{ paths: string[]; left: Where[] } | { indexing: number } | Refusal> {
+): Promise<{ linkers: Linker[]; left: Where[] } | { indexing: number } | Refusal> {
   const up = await caughtUp(env, sections);
   if (up instanceof Refusal || "indexing" in up) return up;
   const { open, left, db } = up;
-  if (open.length === 0 || targets.length === 0) return { paths: [], left };
+  if (open.length === 0 || targets.length === 0) return { linkers: [], left };
   let rows: { space_id: string; fid: string }[];
   try {
     const found = await db
@@ -732,13 +737,13 @@ export async function linkersOf(
     return new Refusal(503, "this needs the domain's database, which isn't answering — try again in a moment");
   }
   const bySpace = new Map(open.map((o) => [o.section.space, o]));
-  const paths: string[] = [];
+  const linkers: Linker[] = [];
   for (const r of rows) {
     const from = bySpace.get(r.space_id);
     const doc = from?.want.get(r.fid);
     if (!from || !doc || targets.includes(r.fid)) continue;
-    paths.push(shownPath(from.section, doc.text.file.path));
+    linkers.push({ space: r.space_id, fid: r.fid, path: shownPath(from.section, doc.text.file.path) });
   }
-  paths.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-  return { paths, left };
+  linkers.sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }));
+  return { linkers, left };
 }

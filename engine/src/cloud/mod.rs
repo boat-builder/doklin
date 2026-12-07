@@ -1624,6 +1624,30 @@ pub async fn cloud_documents(core: &Arc<Core>, root: String) -> Result<Option<Ve
     ask(tx, |reply| EngineCmd::Documents { reply }).await.map(Some)
 }
 
+/// The documents that link to the one at `path` (absolute) in the folder
+/// open at `root`, by their paths in it, in order: what a note's *Linked
+/// from* lists. Read off the notes and sidecars on this device, in every
+/// section, so it works offline and asks the domain nothing; what counts as
+/// linking is `links.rs`'s. In a folder that doesn't sync every link goes
+/// by its path. None links to a document in no section.
+pub async fn cloud_linkers(core: &Arc<Core>, root: String, path: String) -> Result<Vec<String>, String> {
+    let rel = rel_path(Path::new(&root), Path::new(&path))
+        .filter(|rel| !rel.is_empty())
+        .ok_or_else(|| "that document isn't in this folder".to_string())?;
+    let engine = with_inner(core, |inner| Ok(inner.engines.get(&root).map(|h| h.tx.clone())))?;
+    let asked = match engine {
+        Some(tx) => match ask(tx, |reply| EngineCmd::Linkers { rel, reply }).await? {
+            Some(asked) => asked,
+            None => return Ok(Vec::new()),
+        },
+        None => crate::links::Ask::folder(Path::new(&root), rel),
+    };
+    let core = core.clone();
+    tokio::task::spawn_blocking(move || crate::links::linkers(&core.links, &root, &asked))
+        .await
+        .map_err(|_| "reading the links of this folder's notes was stopped".to_string())
+}
+
 /// The people and agents of the workspace at `root`, as its engine holds
 /// them: whom a mention can mean. `fresh`: ask the domain again first when
 /// that is old (`Engine::directory`).

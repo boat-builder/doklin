@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts) and of the iPhone's reader (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Editing.swift) must answer alike: the key a link's record is filed under, the path between two notes, and what a link opens and shows. Read by verify-harness/doclinks.test.mjs and ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift. Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's reader (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift) and of the engine (engine/src/links.rs) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; and the inline links of a note's markdown, as the worker (cloud-worker/src/noteLinks.ts) and the engine find them. Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift and engine/src/links.rs. Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -80,6 +80,48 @@
     {
       "href": "",
       "key": null
+    }
+  ],
+  "target": [
+    {
+      "key": "plan.md",
+      "from": "Library/Roadmap/q1.md",
+      "path": "Library/Roadmap/plan.md"
+    },
+    {
+      "key": "../GTM/launch-plan.md",
+      "from": "Library/Roadmap/q1.md",
+      "path": "Library/GTM/launch-plan.md"
+    },
+    {
+      "key": "../../My files/a.md",
+      "from": "Library/Roadmap/q1.md",
+      "path": "My files/a.md"
+    },
+    {
+      "key": "a.md",
+      "from": "top.md",
+      "path": "a.md"
+    },
+    {
+      "key": "sub/a.md",
+      "from": "top.md",
+      "path": "sub/a.md"
+    },
+    {
+      "key": "../a.md",
+      "from": "top.md",
+      "path": null
+    },
+    {
+      "key": "../../../a.md",
+      "from": "Library/Roadmap/q1.md",
+      "path": null
+    },
+    {
+      "key": "../../a.md",
+      "from": "Library/Roadmap/q1.md",
+      "path": "a.md"
     }
   ],
   "relativePath": [
@@ -404,6 +446,144 @@
       "by": "path",
       "opens": null,
       "shown": "launch-plan"
+    }
+  ],
+  "written": [
+    {
+      "about": "an inline link, with its fragment as written",
+      "md": "See [the plan](../GTM/launch-plan.md#friday) for more.\n",
+      "hrefs": [
+        "../GTM/launch-plan.md#friday"
+      ]
+    },
+    {
+      "about": "each link once, in the order the text has them",
+      "md": "[a](a.md), [b](b.md) and [a](a.md) again.\n",
+      "hrefs": [
+        "a.md",
+        "b.md",
+        "a.md"
+      ]
+    },
+    {
+      "about": "a title after the address is not part of it",
+      "md": "[plan](plan.md \"The plan\") and [other](other.md 'Other')\n",
+      "hrefs": [
+        "plan.md",
+        "other.md"
+      ]
+    },
+    {
+      "about": "an address in angle brackets may hold spaces and brackets",
+      "md": "[notes](<my notes/a (draft).md>)\n",
+      "hrefs": [
+        "my notes/a (draft).md"
+      ]
+    },
+    {
+      "about": "an address with balanced brackets, and one with them escaped",
+      "md": "[a](a(1).md) [b](b\\(2\\).md)\n",
+      "hrefs": [
+        "a(1).md",
+        "b(2).md"
+      ]
+    },
+    {
+      "about": "an address keeps its percent escapes",
+      "md": "[notes](my%20notes/a.md)\n",
+      "hrefs": [
+        "my%20notes/a.md"
+      ]
+    },
+    {
+      "about": "an address with a space and no angle brackets is no link",
+      "md": "[notes](my notes/a.md)\n",
+      "hrefs": []
+    },
+    {
+      "about": "words with formatting, and a link inside formatting",
+      "md": "[**bold** and `code`](a.md) and *[b](b.md)* and ~~[c](c.md)~~\n",
+      "hrefs": [
+        "a.md",
+        "b.md",
+        "c.md"
+      ]
+    },
+    {
+      "about": "in a heading, a list, a task, a quote and a table",
+      "md": "# Title with [a](a.md)\n\n- item [b](b.md)\n  - nested [c](c.md)\n- [ ] task [d](d.md)\n\n> quoted [e](e.md)\n\n| one | two |\n| --- | --- |\n| [f](f.md) | [g](g.md) |\n",
+      "hrefs": [
+        "a.md",
+        "b.md",
+        "c.md",
+        "d.md",
+        "e.md",
+        "f.md",
+        "g.md"
+      ]
+    },
+    {
+      "about": "never in code: a span, a fence, an indented block",
+      "md": "`[a](a.md)`\n\n```\n[b](b.md)\n```\n\n    [c](c.md)\n\n~~~md\n[d](d.md)\n~~~\n",
+      "hrefs": []
+    },
+    {
+      "about": "a picture is not a link, and a link around a picture is",
+      "md": "![chart](chart.png) [![chart](chart.png)](report.md)\n",
+      "hrefs": [
+        "report.md"
+      ]
+    },
+    {
+      "about": "a reference link, an autolink and a bare address are left as written",
+      "md": "[plan][p] and [p] and <https://example.com/a.md> and https://example.com/b.md\n\n[p]: plan.md\n",
+      "hrefs": []
+    },
+    {
+      "about": "an escaped bracket starts no link",
+      "md": "\\[a](a.md) and [b\\]](b.md)\n",
+      "hrefs": [
+        "b.md"
+      ]
+    },
+    {
+      "about": "nothing inside an html block; between inline tags it is a link",
+      "md": "<div>\n[a](a.md)\n</div>\n\nText <span>[b](b.md)</span> here.\n",
+      "hrefs": [
+        "b.md"
+      ]
+    },
+    {
+      "about": "a note's frontmatter and its comment markers change nothing",
+      "md": "---\nstatus: draft\n---\n\n{==Read [the plan](plan.md)==}{>>c1<<} first.\n",
+      "hrefs": [
+        "plan.md"
+      ]
+    },
+    {
+      "about": "links to the web, a heading and a Copy link are links too: their key says what they are",
+      "md": "[web](https://example.com) [top](#top) [page](https://doklin.cc/open#d=notes.example.com&w=w-1&f=f-1)\n",
+      "hrefs": [
+        "https://example.com",
+        "#top",
+        "https://doklin.cc/open#d=notes.example.com&w=w-1&f=f-1"
+      ]
+    },
+    {
+      "about": "a link across two lines of a paragraph",
+      "md": "See [the\nplan](plan.md) and [more](\n  more.md\n).\n",
+      "hrefs": [
+        "plan.md",
+        "more.md"
+      ]
+    },
+    {
+      "about": "other alphabets and emoji, before and inside a link",
+      "md": "Ünïcödé 😀 [Besprechung — März](Besprechung%20M%C3%A4rz.md) and [日本語](<日本語 ノート.md>)\n",
+      "hrefs": [
+        "Besprechung%20M%C3%A4rz.md",
+        "日本語 ノート.md"
+      ]
     }
   ]
 }

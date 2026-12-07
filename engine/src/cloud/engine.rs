@@ -276,6 +276,12 @@ pub enum EngineCmd {
     Documents {
         reply: oneshot::Sender<Result<Vec<WorkspaceDocument>, String>>,
     },
+    /// `cloud_linkers`: what says which notes link to the document at `rel`
+    /// (workspace-relative) reads. None for a path in no section.
+    Linkers {
+        rel: String,
+        reply: oneshot::Sender<Result<Option<crate::links::Ask>, String>>,
+    },
     /// `cloud_directory`: the workspace's people and agents, asked for
     /// again first when `fresh` and what is held is old.
     Directory {
@@ -1013,6 +1019,28 @@ impl<R: Remote> Engine<R> {
             file_id: file.file_id,
             section: file.section,
         }))
+    }
+
+    /// `cloud_linkers`: where every section is on this device, and the
+    /// document at `ws_rel` with the ids of its files — what the walk that
+    /// says which notes link to it reads (`links::linkers`). The walk is not
+    /// made here: it reads every note, and this task is the sync's. None for
+    /// a path in no section.
+    pub(crate) fn linkers_ask(&self, ws_rel: &str) -> Option<crate::links::Ask> {
+        let (section, rel) = self.place(ws_rel)?;
+        let files = self.units.get(&section)?.document_ids(&rel);
+        let sections = self
+            .units
+            .values()
+            .map(|unit| crate::links::Section {
+                id: unit.id.clone(),
+                library: unit.is_library(),
+                root: unit.root.clone(),
+                reach: unit.reach.clone(),
+                prefix: unit.prefix.clone(),
+            })
+            .collect();
+        Some(crate::links::Ask { workspace: self.cfg.ws_id.clone(), sections, section, rel, files })
     }
 
     /* ----- notifications ----- */
@@ -3918,6 +3946,9 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::Documents { reply }) => {
                         let _ = reply.send(Ok(self.documents()));
+                    }
+                    Some(EngineCmd::Linkers { rel, reply }) => {
+                        let _ = reply.send(Ok(self.linkers_ask(&rel)));
                     }
                     Some(EngineCmd::Directory { fresh, reply }) => {
                         let _ = reply.send(Ok(self.directory(fresh).await));

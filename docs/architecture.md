@@ -179,7 +179,9 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   `cloud-worker/src/changes.ts`): `Saving.carry` asks until none is left.
 - Search is the worker's (`GET /api/web/search`): it does not see what this
   page has yet to send, cannot match case, and answers `202` while its
-  mirror catches up, which is asked again a few times and then said.
+  mirror catches up, which is asked again a few times and then said. Who
+  links to a document is the worker's the same way (`GET /api/web/links`,
+  *Linked from*).
 - Publishing is the worker's too; after a page is published, stopped or made
   the home page, the section's manifest is read again.
 - `verify-harness/drive-web.mjs` drives the built page, not a dev server.
@@ -324,6 +326,40 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   tab in front. The app's own Back and Forward go through `history.go` while
   the browser has an entry of the app's that way, so the two never drift
   apart by a step.
+
+## Linked from (`src/LinkedFrom.tsx`)
+
+- The notes that link to a document are listed at its end, on the Mac, in a
+  browser and on the iPhone ([ios.md](ios.md)): by name, each with its
+  folder, and its section when that is another than the document's. No
+  notes, no list. Which notes link to a document is one rule on every
+  surface ([cloud.md](cloud.md) *Links*).
+- `Documents.linkers(root, path)` answers them, workspace-relative as
+  `documents` lists paths: the Mac off the notes on disk (`cloud_linkers`),
+  a browser from the worker's index (`GET /api/web/links`, with search's
+  `202` while it catches up). A browser's answer is a request, so one is
+  kept for as long as the page knows of no change to the workspace's files
+  (`Workspace.turn`, `linkersOf` in `src/web/backend.ts`): going back to a
+  note asks nothing.
+- The list is asked for when its document is shown, when the tree is read
+  again (`treeRefreshToken`: a sync applied, a move) and when
+  `Documents.onLinksSaved` says another note saved here may link somewhere
+  else. A Mac says so of every write of a note's text. A browser says so
+  only of a send that carried the note's sidecar: every link the editor
+  saves to a document has a record, so no other send changes who links to
+  what, and asking costs a request. A note's own save never asks.
+- A row opens its note as a link to it does (`followLinker`, which shares
+  `followTo` with `followLink`). One whose note is gone opens nothing, and
+  the list is read again.
+- **Under a note the list is in the scroller**, after the editor, and the
+  note is a viewport tall less its title, its tags and the list
+  (`--doc-title-h`, `--doc-tags-h`, `--doc-links-h`, each set by
+  `useHeightVar`, `src/heightVar.ts`): a short note shows it without a
+  scroll. **An html page scrolls inside its own frame**, so there the list
+  is a bar along the pane's foot, closed until pressed (`bar`), and
+  `.html-view` ends where the bar begins.
+- The title, the tags and the list are the note's column: beside comment
+  cards (`.has-comments`) all three move left with the text.
 
 ## Windows and session
 
@@ -683,11 +719,40 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   edit: the editor reports the text as it stood through `onChange`, then the
   relinked text through `onRelinked`, which the host takes as its baseline
   only when nothing was unsaved. The mark's `toDOM` writes no id into the
-  page, and every clipboard text is the markdown without the records line:
-  copy and cut (`criticCopyPlugin`, which puts the records beside it in
-  `application/x-doklin-links` for a paste into another note) and any drag
-  (`clipboardTextSerializer`, a view prop, so it is asked before Milkdown's
-  clipboard plugin).
+  page, and nothing on a clipboard holds the records line (*the clipboard*,
+  next).
+- The clipboard (`src/clipboard.ts`): a copy, a cut and a drag out of the
+  editor hold one selection in three versions, for the app pasted into to
+  pick from. Nothing else decides what a copy holds.
+  - `text/plain`: a selection inside one block (part or all of a paragraph,
+    a heading, a list item, a cell) is its words; one that spans blocks is
+    the markdown. No text ends with a line break.
+  - `text/html`: the editor's own document in plain tags, with nothing of
+    the app in them (`tidy`; the iPhone's reader writes the same tags,
+    `Copying.swift`: **change both**). Left out where a selection inside one
+    block has no formatting, so words alone land in the style of where they
+    land. A link to a document and a mention are their words.
+  - `application/x-doklin-note` (`NOTE_TYPE`, `linkMark.ts`): the markdown
+    exactly, where the note is, and its link and person records. A paste
+    into a note reads this one first (`configureNotePaste`), so a paste
+    between notes depends on neither of the others. Every copy writes it:
+    without it Milkdown's paste takes the html.
+  - Comments are in none of the three.
+  - *Copy as Markdown* (`copyAsMarkdown`) writes the markdown as the text
+    and no html. It is a command its host runs, not a key of the editor's (a
+    code block takes its own keys): ⇧⌘C in the window's key handler
+    (`App.tsx`), the Edit menu's item on the Mac (`menu-copy-markdown`; the
+    menu takes the key, so the web view never sees it there), the selection
+    menu on the iPhone (`window.doklin.copyAsMarkdown`). It runs the
+    browser's own copy, which WebKit allows only in a key, a click or a
+    script the app evaluates itself (a menu event, the iPhone's bridge):
+    nothing is awaited before it.
+  - A drag's text is the copy's (`clipboardTextSerializer`, a view prop, so
+    it is asked before Milkdown's clipboard plugin); its html stays
+    ProseMirror's, which a drop into another window of the app reads whole.
+  - A copy inside a code block is CodeMirror's own: the code, with no fence.
+  - `verify-harness/drive-copy.mjs` holds it (also in the iPhone's page), in
+    Chromium and with `ENGINE=webkit`.
 - The `@` list (`src/mentionMenu.ts`) opens on an `@` typed through
   `handleTextInput`, never on the caret landing after one. Only a person's
   mention keeps its `@` in the text (*Mentions*, above).
@@ -766,11 +831,11 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     cell is empty. Left to Milkdown, every `<br>` is dropped on the way in
     (outside a table it still is), a break in a cell is written as a space
     and an empty cell as `<br />`.
-  - `configureTablePaste` is used after `configureLinkClipboard`: a paste
+  - `configureTablePaste` is used after `configureNotePaste`: a paste
     while the selection is in a table reaches neither that one nor
     Milkdown's, which cut the table at the caret. Copied cells are a markdown
-    table in `text/plain` and a `<table>` in `text/html`; every other copy
-    leaves `text/html` empty.
+    table in `text/plain` and a `<table>` in `text/html` (`copiedCells`,
+    which the clipboard asks before anything else); one cell is its text.
   - The slash menu stays shut in a table: every entry is a block. Crepe has
     no setting for it, so `keepSlashMenuOutOfTables` wraps the plugin spec
     Crepe registers, found by its name (`CREPE_MENU_SLASH_SPEC`).
