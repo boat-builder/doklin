@@ -1,0 +1,352 @@
+{
+  "about": "What a comment shows of its words: what src/commentWords.ts (wordsParts, linkToFollow) and its port, ios/DoklinKit/Sources/DoklinKit/Comments/Words.swift, both answer. A comment on the document at `from` is drawn by that document's person and link records, the workspace's people and its documents. Each case's parts are in the order they are said: text; a person by their id, with the name shown and whether they are gone; or a link by its destination as written, with the words shown, the path of the document it opens (null: none here), whether it is closed (greyed) and the address a tap follows. `people` false is a comment drawn with no people to go by, `links` false with no documents, `known` false before the workspace's documents are known. Read by verify-harness/doclinks.test.mjs and ios/DoklinKit/Tests/DoklinKitTests/WordsTests.swift.",
+  "from": "Shared with me/Board/talk.md",
+  "people": [
+    {
+      "id": "m-1",
+      "name": "Maya Chen",
+      "gone": false
+    },
+    {
+      "id": "m-2",
+      "name": "Bo Li",
+      "gone": false
+    },
+    {
+      "id": "m-3",
+      "name": "Sam Lee",
+      "gone": false
+    },
+    {
+      "id": "m-4",
+      "name": "Sam Lee",
+      "gone": false
+    },
+    {
+      "id": "m-5",
+      "name": "Dana Old",
+      "gone": true
+    },
+    {
+      "id": "m-6",
+      "name": "Zed Quill",
+      "gone": false
+    }
+  ],
+  "personRecords": [
+    {
+      "id": "maya c",
+      "member": "m-1"
+    },
+    {
+      "id": "dana",
+      "member": "m-5"
+    }
+  ],
+  "linkRecords": [
+    {
+      "id": "../../Library/GTM/launch-plan.md",
+      "file": "f-launch"
+    },
+    {
+      "id": "gone.md",
+      "file": "f-gone"
+    },
+    {
+      "id": "board-plan.md",
+      "file": "f-board"
+    }
+  ],
+  "documents": [
+    {
+      "path": "Shared with me/Board/talk.md",
+      "fileId": "f-talk",
+      "section": "s-board"
+    },
+    {
+      "path": "Shared with me/Board/board-plan final.md",
+      "fileId": "f-board",
+      "section": "s-board"
+    },
+    {
+      "path": "Library/GTM/launch-plan-v2.md",
+      "fileId": "f-launch",
+      "section": null
+    },
+    {
+      "path": "Library/Money/budget.md",
+      "fileId": "f-budget",
+      "section": null
+    },
+    {
+      "path": "Shared with me/Board/gone.md",
+      "fileId": "f-other",
+      "section": "s-board"
+    }
+  ],
+  "cases": [
+    {
+      "about": "plain words",
+      "text": "nothing to see",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "text": "nothing to see"
+        }
+      ]
+    },
+    {
+      "about": "a mention and a link, in the order they are said",
+      "text": "@Maya C see [launch-plan](../../Library/GTM/launch-plan.md) please",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "person": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "text": " see "
+        },
+        {
+          "link": "../../Library/GTM/launch-plan.md",
+          "words": "launch-plan-v2",
+          "opens": "Library/GTM/launch-plan-v2.md",
+          "closed": false,
+          "follow": "../../Library/GTM/launch-plan-v2.md"
+        },
+        {
+          "text": " please"
+        }
+      ]
+    },
+    {
+      "about": "a named link shows its document's name now; the author's own words stay",
+      "text": "[launch-plan](../../Library/GTM/launch-plan.md) or [the launch](../../Library/GTM/launch-plan.md)",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "link": "../../Library/GTM/launch-plan.md",
+          "words": "launch-plan-v2",
+          "opens": "Library/GTM/launch-plan-v2.md",
+          "closed": false,
+          "follow": "../../Library/GTM/launch-plan-v2.md"
+        },
+        {
+          "text": " or "
+        },
+        {
+          "link": "../../Library/GTM/launch-plan.md",
+          "words": "the launch",
+          "opens": "Library/GTM/launch-plan-v2.md",
+          "closed": false,
+          "follow": "../../Library/GTM/launch-plan-v2.md"
+        }
+      ]
+    },
+    {
+      "about": "a link whose record's file is gone is closed, not the file at its path",
+      "text": "[gone](gone.md)",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "link": "gone.md",
+          "words": "gone",
+          "opens": null,
+          "closed": true,
+          "follow": "gone.md"
+        }
+      ]
+    },
+    {
+      "about": "by its path, with no record",
+      "text": "[budget](../../Library/Money/budget.md)",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "link": "../../Library/Money/budget.md",
+          "words": "budget",
+          "opens": "Library/Money/budget.md",
+          "closed": false,
+          "follow": "../../Library/Money/budget.md"
+        }
+      ]
+    },
+    {
+      "about": "a link to the web stays text; a path that names nothing is a link that opens nothing",
+      "text": "[w](https://example.com) [n](nothing.md) @Bo Li",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "text": "[w](https://example.com) "
+        },
+        {
+          "link": "nothing.md",
+          "words": "n",
+          "opens": null,
+          "closed": false,
+          "follow": "nothing.md"
+        },
+        {
+          "text": " "
+        },
+        {
+          "person": "m-2",
+          "name": "Bo Li",
+          "gone": false
+        }
+      ]
+    },
+    {
+      "about": "a mention inside a link's words is the link's words",
+      "text": "[ask @Bo Li](board-plan.md) @Bo Li",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "link": "board-plan.md",
+          "words": "ask @Bo Li",
+          "opens": "Shared with me/Board/board-plan final.md",
+          "closed": false,
+          "follow": "board-plan%20final.md"
+        },
+        {
+          "text": " "
+        },
+        {
+          "person": "m-2",
+          "name": "Bo Li",
+          "gone": false
+        }
+      ]
+    },
+    {
+      "about": "a name with a space is followed by its escaped path",
+      "text": "[board-plan](board-plan.md)",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "link": "board-plan.md",
+          "words": "board-plan final",
+          "opens": "Shared with me/Board/board-plan final.md",
+          "closed": false,
+          "follow": "board-plan%20final.md"
+        }
+      ]
+    },
+    {
+      "about": "until the documents are known a link shows as written and opens nothing",
+      "text": "[launch-plan](../../Library/GTM/launch-plan.md) [n](nothing.md)",
+      "people": true,
+      "links": true,
+      "known": false,
+      "parts": [
+        {
+          "link": "../../Library/GTM/launch-plan.md",
+          "words": "launch-plan",
+          "opens": null,
+          "closed": false,
+          "follow": "../../Library/GTM/launch-plan.md"
+        },
+        {
+          "text": " "
+        },
+        {
+          "link": "nothing.md",
+          "words": "n",
+          "opens": null,
+          "closed": false,
+          "follow": "nothing.md"
+        }
+      ]
+    },
+    {
+      "about": "with no documents to go by, links are text",
+      "text": "@Maya C [budget](../../Library/Money/budget.md)",
+      "people": true,
+      "links": false,
+      "known": true,
+      "parts": [
+        {
+          "person": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "text": " [budget](../../Library/Money/budget.md)"
+        }
+      ]
+    },
+    {
+      "about": "with no people to go by, mentions are text",
+      "text": "@Maya C [budget](../../Library/Money/budget.md)",
+      "people": false,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "text": "@Maya C "
+        },
+        {
+          "link": "../../Library/Money/budget.md",
+          "words": "budget",
+          "opens": "Library/Money/budget.md",
+          "closed": false,
+          "follow": "../../Library/Money/budget.md"
+        }
+      ]
+    },
+    {
+      "about": "somebody removed, and a link straight after",
+      "text": "@Dana[budget](../../Library/Money/budget.md)",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "person": "m-5",
+          "name": "Dana Old",
+          "gone": true
+        },
+        {
+          "link": "../../Library/Money/budget.md",
+          "words": "budget",
+          "opens": "Library/Money/budget.md",
+          "closed": false,
+          "follow": "../../Library/Money/budget.md"
+        }
+      ]
+    },
+    {
+      "about": "what follows a destination's path is not followed: a link opens its document",
+      "text": "[launch-plan](../../Library/GTM/launch-plan.md#friday)",
+      "people": true,
+      "links": true,
+      "known": true,
+      "parts": [
+        {
+          "link": "../../Library/GTM/launch-plan.md#friday",
+          "words": "launch-plan-v2",
+          "opens": "Library/GTM/launch-plan-v2.md",
+          "closed": false,
+          "follow": "../../Library/GTM/launch-plan-v2.md"
+        }
+      ]
+    }
+  ]
+}

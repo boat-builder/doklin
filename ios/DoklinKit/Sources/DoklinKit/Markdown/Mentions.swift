@@ -7,9 +7,9 @@
 // text says it, and the record only finds the person again after a rename,
 // or when a second person takes the name. No member id is ever in the text.
 //
-// A port of src/docPeople.ts (`foldName`, `uniqueNames`, `mentionsIn`,
-// `peopleForSidecar`, `namesMeant`, `shownPerson`, `mentionParts`,
-// `peopleFor` and the two notices): change both;
+// A port of src/docPeople.ts (`foldName`, `uniqueNames`, `standsApart`,
+// `mentionsIn`, `peopleForSidecar`, `namesMeant`, `shownPerson`,
+// `mentionParts`, `peopleFor` and the two notices): change both;
 // verify-harness/people-fixture.json holds them to it. What a save of a
 // note's text writes (`peopleToSave`) is the editor's page's alone
 // (src/ios-editor/), so it has no port here.
@@ -141,8 +141,25 @@ public enum Mentions {
         }
     }
 
-    /// Whether an `@` at `at` can start a mention: at the start, or after a
-    /// space, punctuation or a symbol. A backslash before it is its escape.
+    /// Whether an `@` at `at` of `text`, in UTF-16 units, stands apart from
+    /// what is before it: at the start, or after a space, punctuation or a
+    /// symbol, never inside a word (an email address stays one). The
+    /// character before is read whole, both halves of a pair. The `@` list
+    /// opens by this rule too (`AtList.opens`).
+    public static func standsApart(_ text: String, at: Int) -> Bool {
+        guard at > 0 else { return true }
+        let units = Array(text.utf16)
+        guard at <= units.count else { return false }
+        let low = units[at - 1]
+        if UTF16.isTrailSurrogate(low), at > 1, UTF16.isLeadSurrogate(units[at - 2]) {
+            let value = 0x10000 + ((UInt32(units[at - 2]) - 0xD800) << 10) + (UInt32(low) - 0xDC00)
+            return Unicode.Scalar(value).map(opens) ?? false
+        }
+        return Unicode.Scalar(low).map(opens) ?? false
+    }
+
+    /// Whether an `@` at `at` can start a mention: one that stands apart. A
+    /// backslash before it is its escape.
     private static func opensAfter(_ text: [Unicode.Scalar], _ at: Int) -> Bool {
         var before = at - 1
         if before >= 0, text[before] == "\\" { before -= 1 }
@@ -385,26 +402,5 @@ public enum Mentions {
     /// tells the author: a document tells one person of a name.
     public static func sameNameNotice(_ person: MentionPerson) -> String {
         "This already mentions another \(person.name). A mention goes by its name, so this one means them too."
-    }
-
-    /* ---------- A field that takes mentions ---------- */
-
-    /// Past this many units after the `@`, it was not a pick (`BOX_LONGEST`,
-    /// src/CommentsRail.tsx).
-    static let longestQuery = 60
-
-    /// What a field's text is asking the list for: the `@` it ends with
-    /// and what was typed after it, when that `@` is at the start or after
-    /// a space or punctuation, as in the note. A field here writes at its
-    /// end, so the last `@` is the one being typed. `from`: where what was
-    /// picked already ends, in UTF-16 units; an `@` before it is settled.
-    public static func asking(in text: String, from settled: Int = 0) -> (at: Int, query: String)? {
-        let scalars = Array(text.unicodeScalars)
-        guard let index = scalars.lastIndex(of: "@") else { return nil }
-        let at = scalars[0..<index].reduce(0) { $0 + $1.utf16.count }
-        guard at >= settled, index == 0 || opens(scalars[index - 1]) else { return nil }
-        let query = String(String.UnicodeScalarView(scalars[(index + 1)...]))
-        if query.utf16.count > longestQuery || query.unicodeScalars.contains("\n") || query.unicodeScalars.first == " " { return nil }
-        return (at, query)
     }
 }

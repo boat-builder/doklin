@@ -11,22 +11,33 @@
 //     (`linksWritten`) — then what a save writes decides (`linksToSave`,
 //     src/docLinks.ts), so a link into a section the note's readers are not
 //     all in is stored as it was;
-//   · `GET links` says what a document links to and what links to it.
+//   · `GET links` says what a document links to and what links to it;
+//   · a move writes the links around it, in the notes its person's own
+//     devices would write (linkRewrite.ts), and `POST links` goes on with
+//     the ones its request did not reach;
+//   · a comment links a document the way a note does (`linksInWords`,
+//     src/docLinks.ts). Its words are stored as written and never rewritten,
+//     so a comment the agent writes gets each link's record at once, by its
+//     path in its person's view (`commentLinksWritten`), and a read of the
+//     comments says beside each what its links open now (`commentLinks`).
 //
 // The rules of a link — its key, its record, its words — are
 // src/docLinks.ts's; where a link is in a note's text is noteLinks.ts's.
 //
-//   GET /api/agent/links?path=&from=1&to=1[&after=]
+//   GET  /api/agent/links?path=&from=1&to=1[&after=]
+//   POST /api/agent/links   {from, to, kind, after?}
 
 import { cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
-import { Index, docExists, locate, nameOf, type Doc, type Entry } from "./documents";
+import { Index, docExists, locate, nameOf, pathProblem, type Doc, type Entry } from "./documents";
 import type { Env } from "./env";
-import { json } from "./http";
+import { json, readJsonObject } from "./http";
 import { LIBRARY_FOLDER, blobKey } from "./layout";
+import { rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import type { ManifestFile } from "./manifest";
+import { storedPath } from "./mount";
 import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
 import { linkersOf } from "./search";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
@@ -37,6 +48,8 @@ import {
   isNamedLink,
   keyTarget,
   linkKey,
+  linksForSidecar,
+  linksInWords,
   linksToSave,
   markdownDestination,
   shownLink,
@@ -44,7 +57,7 @@ import {
   type NoteLink,
   type WorkspaceDocument,
 } from "../../src/docLinks";
-import { parseEntityMeta, type LinkRecord } from "../../src/metaFile";
+import { parseEntityMeta, type EntityMeta, type LinkRecord } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
 
 /** The section a call is answered in, as a document's `section` names it:
@@ -248,9 +261,33 @@ export async function linksWritten(
 
 /* ---------- GET links ---------- */
 
-/** A link of a document, as `links --from` answers it: the document it
- *  opens, as `doklin` names it, or `closed` — which says no more. */
-type From = { words: string; path: string } | { words: string; closed: true };
+/** A link of a document, as `links --from` answers it and as a comment's
+ *  links are answered: the document it opens, as `doklin` names it, or
+ *  `closed` — which says no more. */
+export type From = { words: string; path: string } | { words: string; closed: true };
+
+/** What a link opens, to be found: a file by its id ("" for none), else a
+ *  path; `key` is the destination a link to a document writes. */
+type Ask = { words: string; key?: string; id?: string; path?: string | null };
+
+/** Each of `asks` as an answer says it, in order, each said once: a deleted
+ *  file, one in a section the agent's person is not in and one that never
+ *  was are each `closed`, alike. */
+function opened(asks: readonly Ask[], docs: DocumentIndex): From[] {
+  const out: From[] = [];
+  const said = new Set<string>();
+  for (const a of asks) {
+    const found = a.id !== undefined ? docs.byId.get(a.id) : a.path ? docs.byPath.get(a.path.toLowerCase()) : undefined;
+    // The words a read shows: a named link's are its document's name now.
+    const words = found && a.key !== undefined && isNamedLink(a.words, a.key) ? documentName(found.path) : a.words;
+    const entry: From = found ? { words, path: nameOf(found.path).stem } : { words, closed: true };
+    const once = JSON.stringify(entry);
+    if (said.has(once)) continue;
+    said.add(once);
+    out.push(entry);
+  }
+  return out;
+}
 
 const blobText = async (env: Env, e: Entry): Promise<string | null> => {
   const obj = await env.DATA.get(blobKey(e.fid, e.file.hash));
@@ -266,8 +303,7 @@ async function linksFrom(c: Call, doc: Doc, files: Record<string, ManifestFile>)
   const filed = new Map(parseEntityMeta(metaText ?? "").links.map((r) => [r.id, r.file]));
   const host = c.url.host.toLowerCase();
   let workspace: Promise<string | null> | undefined;
-  // What each link opens: a file by its id ("" for none), else a path.
-  const asks: { words: string; key?: string; id?: string; path?: string | null }[] = [];
+  const asks: Ask[] = [];
   for (const link of linksIn(text)) {
     const page = pageLinkOf(link.href);
     if (page) {
@@ -285,19 +321,67 @@ async function linksFrom(c: Call, doc: Doc, files: Record<string, ManifestFile>)
     asks.flatMap((a) => (a.id ? [a.id] : [])),
     asks.flatMap((a) => (a.path ? [a.path] : [])),
   );
-  const out: From[] = [];
-  const said = new Set<string>();
+  return opened(asks, docs);
+}
+
+/* ---------- A comment's links ---------- */
+
+/** The links to documents a comment's words write, each as what it opens is
+ *  to be found: by the record its destination has, else by its path from
+ *  the document the comment is on (`from`, as its person names it). */
+function asksOf(body: string, from: string, filed: ReadonlyMap<string, string>): Ask[] {
+  return linksInWords(body).flatMap((link): Ask[] => {
+    const key = linkKey(link.href);
+    if (key === null) return [];
+    const file = filed.get(key);
+    return [file !== undefined ? { words: link.words, key, id: file } : { words: link.words, key, path: keyTarget(key, from) }];
+  });
+}
+
+const idsOf = (asks: readonly Ask[]): string[] => asks.flatMap((a) => (a.id ? [a.id] : []));
+const pathsOf = (asks: readonly Ask[]): string[] => asks.flatMap((a) => (a.path ? [a.path] : []));
+
+/**
+ * What the links of each of `bodies` open for the agent's person, in the
+ * order of `bodies`: the comments on the document at `from`, read by its
+ * link records. A comment with no link to a document answers none, and
+ * nothing is read when none has one.
+ */
+export async function commentLinks(person: PersonDocs, from: string, bodies: readonly string[], records: readonly LinkRecord[]): Promise<From[][]> {
+  const filed = new Map(records.map((r) => [r.id, r.file]));
+  const asks = bodies.map((body) => asksOf(body, from, filed));
+  const all = asks.flat();
+  if (all.length === 0) return asks.map(() => []);
+  const docs = await person.index(idsOf(all), pathsOf(all));
+  return asks.map((mine) => opened(mine, docs));
+}
+
+/**
+ * What an agent's comment `said` on the document at `on.path` does about
+ * the documents it links, given that document's sidecar: each link that has
+ * no record yet gets one by its path in its person's view, in any section,
+ * as a link the agent writes in a note does (`linksWritten`), since nothing
+ * rewrites a comment later. Answers the link records the sidecar is to hold
+ * (every one it had stays: this is no write of the text) and what each of
+ * the comment's links opens. Nothing is read for a comment that links no
+ * document.
+ */
+export async function commentLinksWritten(
+  person: PersonDocs,
+  on: { path: string; section: string | null },
+  meta: EntityMeta,
+  said: string,
+): Promise<{ records: LinkRecord[]; links: From[] }> {
+  const filed = new Map(meta.links.map((r) => [r.id, r.file]));
+  const asks = asksOf(said, on.path, filed);
+  if (asks.length === 0) return { records: meta.links, links: [] };
+  const docs = await person.index(idsOf(asks), pathsOf(asks));
+  const made: LinkRecord[] = [];
   for (const a of asks) {
-    const found = a.id !== undefined ? docs.byId.get(a.id) : a.path ? docs.byPath.get(a.path.toLowerCase()) : undefined;
-    // The words a read shows: a named link's are its document's name now.
-    const words = found && a.key !== undefined && isNamedLink(a.words, a.key) ? documentName(found.path) : a.words;
-    const entry: From = found ? { words, path: nameOf(found.path).stem } : { words, closed: true };
-    const once = JSON.stringify(entry);
-    if (said.has(once)) continue;
-    said.add(once);
-    out.push(entry);
+    const doc = a.path ? docs.byPath.get(a.path.toLowerCase()) : undefined;
+    if (a.key !== undefined && doc?.fileId && !made.some((r) => r.id === a.key)) made.push({ id: a.key, file: doc.fileId });
   }
-  return out;
+  return { records: linksForSidecar(null, [said], [...made, ...meta.links], on, docs), links: opened(asks, docs) };
 }
 
 /**
@@ -342,4 +426,50 @@ export async function getLinks(c: Call): Promise<Response> {
     answer.from = links;
   }
   return json(answer);
+}
+
+/* ---------- The links around a move ---------- */
+
+/** An agent, as who has links written: its person's My files is the one
+ *  written in beside Library, and it holds no note open itself. */
+export const relinker = (c: Pick<Call, "who" | "auth">): Relinker => ({ by: c.who.id, member: c.auth.memberId, device: null });
+
+/** A move as `move` answers it (`kind`, `from`, `to`: paths as the agent's
+ *  person names them, a document's without its extension), in the sections
+ *  those paths are in. */
+export function movedOf(kind: unknown, from: unknown, to: unknown, source: Section, dest: Section): Moved {
+  const end = (section: Section, path: unknown) => ({
+    space: section.space,
+    env: section.env,
+    path: storedPath(section, typeof path === "string" ? path : "", true) ?? "",
+  });
+  return { kind: kind === "folder" ? "folder" : "document", from: end(source, from), to: end(dest, to) };
+}
+
+/**
+ * Go on writing the links around a move that was made: `from`, `to` and
+ * `kind` as `move` answered them, `after` its `links.next` (or the last
+ * answer's here). Answers what `move` answers under `links`: `{rewritten,
+ * left, next?, skipped?}`, to be asked again while `left` is not 0. A `202`
+ * while the index of links catches up, as a search's.
+ */
+export async function postLinks(c: Call): Promise<Response> {
+  const body = await readJsonObject(c.request);
+  if (!body) return json({ error: "invalid json body" }, 400);
+  const { from, to, kind, after } = body;
+  if (typeof from !== "string" || typeof to !== "string" || (kind !== "document" && kind !== "folder") || (after !== undefined && typeof after !== "string")) {
+    return json({ error: 'say what moved, as `move` answered it: {from, to, kind: "document" | "folder", after?}' }, 400);
+  }
+  const problem = pathProblem(from.replace(/^\/+|\/+$/g, "")) ?? pathProblem(to.replace(/^\/+|\/+$/g, ""));
+  if (problem) return json({ error: problem }, 400);
+  const source = await c.places.of(from, kind === "folder");
+  if (source instanceof Refusal) return refuse(source);
+  const dest = await c.places.of(to, kind === "folder");
+  if (dest instanceof Refusal) return refuse(dest);
+  const stem = (path: string): string => (kind === "document" ? nameOf(path).stem : path).replace(/^\/+|\/+$/g, "");
+  const round = await rewriteLinks(relinker(c), movedOf(kind, stem(from), stem(to), source, dest), { after });
+  if (round === "nothing") return json({ error: `there is nothing at "${to}" — say where it is now, as \`move\` answered it` }, 404);
+  if (round instanceof Refusal) return refuse(round);
+  if ("indexing" in round) return json({ indexing: true, pending: round.indexing }, 202);
+  return json(round);
 }

@@ -30,7 +30,10 @@
 //              GET    /api/agent/tags
 //   edit       PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //              DELETE /api/agent/doc?path=&v=[&dry=1]
-//              POST   /api/agent/move               {from, to, dryRun?}
+//              POST   /api/agent/move               {from, to, dryRun?, wait?}: with `wait`, 202 while the
+//                                                   index of links is read up first, nothing moved (linkRewrite.ts)
+//              POST   /api/agent/links              {from, to, kind, after?}: the links around a move
+//                                                   that was made, from where its answer left off
 //              POST   /api/agent/tag                {path, set: {<tag>: value | null}, dryRun?}
 //              POST   /api/agent/tags               {name, values, dryRun?}: a tag, or values, added
 //   comment    POST   /api/agent/comments           {path, on, body, v?, dryRun?} | {path, thread, body, dryRun?}
@@ -61,7 +64,7 @@
 import { inSection, refuse, type AgentCaller, type Call } from "./agentCall";
 import { deleteComment, getComments, postComment } from "./agentComments";
 import { deleteDoc, getDoc, getFind, getSearch, getTree, postMove, putDoc } from "./agentDocs";
-import { getLinks } from "./agentLinks";
+import { getLinks, postLinks } from "./agentLinks";
 import { deletePage, getPages, putPage } from "./agentPages";
 import { getTags, postTag, postTags } from "./agentTags";
 import { Places } from "./agentPlace";
@@ -160,7 +163,7 @@ const ROUTES: Record<string, Partial<Record<string, [Scope, Handler, PathIn]>>> 
     DELETE: ["comment", deleteComment, "query"],
   },
   search: { GET: ["read", getSearch, "self"] },
-  links: { GET: ["read", getLinks, "query"] },
+  links: { GET: ["read", getLinks, "query"], POST: ["edit", postLinks, "self"] },
   pages: { GET: ["read", getPages, "self"], PUT: ["publish", putPage, "body"], DELETE: ["publish", deletePage, "self"] },
   tags: { GET: ["read", getTags, "self"], POST: ["edit", postTags, "self"] },
   tag: { POST: ["edit", postTag, "body"] },

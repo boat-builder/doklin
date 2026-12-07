@@ -159,13 +159,16 @@ import { tableWidthsKey } from "./tableWidths";
 import {
   indexDocuments,
   linkTargetPath,
+  linksForSidecar,
+  pickNotice,
   splitLinkRecords,
+  wordsRecord,
   type DocumentIndex,
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
 import { cannotOpenNotice, canOpen, foldName, peopleForSidecar, sameNameNotice, samePeople, type Person } from "./docPeople";
-import type { RailPeople } from "./CommentsRail";
+import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
 import { splitFrontmatter } from "./frontmatter";
@@ -255,9 +258,22 @@ const unionRecords = <T extends { id: string }>(prev: T[], next: T[]): T[] => {
 };
 
 // What every comment of some threads says: where a document's comments
-// mention people (`peopleForSidecar`, src/docPeople.ts).
+// mention people (`peopleForSidecar`, src/docPeople.ts) and link documents
+// (`linksForSidecar`, src/docLinks.ts).
 const bodiesOf = (...threads: { comments: { body: string }[] }[][]): string[] =>
   threads.flatMap((list) => list.flatMap((t) => t.comments.map((c) => c.body)));
+
+// The same records, whatever their order: of links, by their destination
+// and file.
+const sameLinks = (a: LinkRecord[], b: LinkRecord[]): boolean => {
+  if (a.length !== b.length) return false;
+  const have = new Map(a.map((r) => [r.id, r.file]));
+  return b.every((r) => have.get(r.id) === r.file);
+};
+
+// Where the workspace's documents are, for the writers that compose a
+// sidecar outside a render: its folder, its sections and its documents.
+type LinkPlaces = { root: string | null; sections: Pick<CloudStatus, "spaces"> | null; docs: DocumentIndex | null };
 
 // The same people, in the same order, under the same names.
 const samePersons = (a: Person[], b: Person[]): boolean =>
@@ -963,6 +979,19 @@ export default function App() {
   // The workspace's people, for the writers that compose a sidecar outside
   // a render (set where they are read, below).
   const peopleRef = useRef<Person[]>([]);
+  // And where its documents are, for the links its comments write.
+  const linkPlacesRef = useRef<LinkPlaces>({ root: null, sections: null, docs: null });
+  // The link records the sidecar of the document at `path` is to hold: the
+  // ones its text uses (`note`; null for a write that is not of the text)
+  // and the ones its comments use (`linksForSidecar`, src/docLinks.ts). A
+  // document in no workspace links nothing from a comment: its records are
+  // its text's.
+  const sidecarLinks = useCallback((note: LinkRecord[] | null, bodies: string[], records: LinkRecord[], path: string | null): LinkRecord[] => {
+    const { root, sections, docs } = linkPlacesRef.current;
+    const rel = path && root ? relPathIn(root, path) : null;
+    if (rel === null) return note ?? records;
+    return linksForSidecar(note, bodies, records, { path: rel, section: sectionIdOf(sections, rel) }, docs);
+  }, []);
   const metaForeignRef = useRef<ForeignRecord[]>([]);
   // The hybrid markdown as last read from / written to disk — lets a
   // body-only comment edit skip the (byte-identical) markdown write. This is
@@ -1456,9 +1485,10 @@ export default function App() {
   // it, with this save's thread bodies, keeping the sections this save
   // doesn't own — html threads, table widths, foreign records — and any
   // orphaned bodies whose marker is still missing from the given hybrid
-  // markdown. Its link records are this save's (`links`, from the editor),
-  // and so are its text's person records (`people`), beside the ones its
-  // comments use. Undefined for a document that has no meta and needs none.
+  // markdown. Its text's link records are this save's (`links`, from the
+  // editor), and so are its text's person records (`people`), each beside
+  // the ones its comments use. Undefined for a document that has no meta
+  // and needs none.
   const metaWithMdThreads = useCallback(
     async (
       target: string,
@@ -1471,17 +1501,18 @@ export default function App() {
       const rooted = new Set(mthreads.map((t) => t.id));
       const ids = markerIds(hybridMd);
       const kept = [...mthreads, ...base.mthreads.filter((t) => !rooted.has(t.id) && !ids.has(t.id))];
+      const bodies = bodiesOf(base.hthreads, kept);
       const out: EntityMeta = {
         hthreads: base.hthreads,
         mthreads: kept,
         tcols: base.tcols,
-        links,
-        people: peopleForSidecar(people, bodiesOf(base.hthreads, kept), base.people, peopleRef.current),
+        links: sidecarLinks(links, bodies, base.links, target),
+        people: peopleForSidecar(people, bodies, base.people, peopleRef.current),
         foreign: base.foreign,
       };
       return metaIsEmpty(out) && !exists ? undefined : serializeEntityMeta(out);
     },
-    [],
+    [sidecarLinks],
   );
 
 
@@ -1623,25 +1654,21 @@ export default function App() {
   // write goes through this one composer — the html rail and the markdown
   // save path both mutate sections of the same file, and independent writers
   // would clobber each other's records.
-  // Its person records: every one there is while the document has text
-  // (which only a save of the text reads), and for a page with no markdown,
-  // the ones its comments use.
+  // Its link and person records: every one there is while the document has
+  // text (which only a save of the text reads), with the ones its comments
+  // use, and for a page with no markdown, the ones its comments use.
   const composeActiveMeta = useCallback((): EntityMeta => {
     const mthreads = [...mdThreadsRef.current, ...mdOrphansRef.current];
+    const bodies = bodiesOf(htmlThreadsRef.current, mthreads);
     return {
       hthreads: htmlThreadsRef.current,
       mthreads,
       tcols: tableWidthsRef.current,
-      links: metaLinksRef.current,
-      people: peopleForSidecar(
-        pathRef.current ? null : [],
-        bodiesOf(htmlThreadsRef.current, mthreads),
-        metaPeopleRef.current,
-        peopleRef.current,
-      ),
+      links: sidecarLinks(pathRef.current ? null : [], bodies, metaLinksRef.current, pathRef.current ?? htmlPathRef.current),
+      people: peopleForSidecar(pathRef.current ? null : [], bodies, metaPeopleRef.current, peopleRef.current),
       foreign: metaForeignRef.current,
     };
-  }, []);
+  }, [sidecarLinks]);
 
 
   // `contents` is the editor's serialization — FULL CriticMarkup, and the
@@ -1652,11 +1679,13 @@ export default function App() {
   // edit (a reply typed in the rail) leaves the hybrid markdown
   // byte-identical and its text is not sent at all — only the meta moves.
   const writeToDisk = useCallback(async (target: string, contents: string): Promise<void> => {
-    const { md: noteMd, records: links, people: said } = splitLinkRecords(contents);
+    const { md: noteMd, records: textLinks, people: said } = splitLinkRecords(contents);
     const { md: hybrid, mthreads } = extractMarkdown(noteMd);
     const isActive = pathRef.current === target;
-    // The person records this save leaves the active document with, and the
-    // ones it had when the save began.
+    // The link and person records this save leaves the active document
+    // with, and the ones it had when the save began.
+    let links: LinkRecord[] = [];
+    const linksBefore = metaLinksRef.current;
     let people: PersonRecord[] = [];
     const peopleBefore = metaPeopleRef.current;
     // The editor never saw the document's frontmatter block; put it back,
@@ -1685,7 +1714,9 @@ export default function App() {
     try {
       if (isActive) {
         const kept = [...mthreads, ...mdOrphansRef.current.filter(stillOrphan)];
-        people = peopleForSidecar(said, bodiesOf(htmlThreadsRef.current, kept), metaPeopleRef.current, peopleRef.current);
+        const bodies = bodiesOf(htmlThreadsRef.current, kept);
+        links = sidecarLinks(textLinks, bodies, metaLinksRef.current, target);
+        people = peopleForSidecar(said, bodies, metaPeopleRef.current, peopleRef.current);
         const next: EntityMeta = { ...composeActiveMeta(), mthreads: kept, links, people };
         if (!metaIsEmpty(next) || htmlSidecarExistsRef.current) meta = serializeEntityMeta(next);
         // Until this save is down, a meta-only write keeps the records of
@@ -1693,7 +1724,7 @@ export default function App() {
         metaLinksRef.current = unionRecords(metaLinksRef.current, links);
         metaPeopleRef.current = unionRecords(metaPeopleRef.current, people);
       } else {
-        meta = await metaWithMdThreads(target, hybrid, mthreads, links, said);
+        meta = await metaWithMdThreads(target, hybrid, mthreads, textLinks, said);
       }
       const saved =
         mdUnchanged && meta === undefined
@@ -1727,9 +1758,12 @@ export default function App() {
         diskHeadRef.current = head;
       }
       if (saved || meta === undefined) {
-        metaLinksRef.current = links;
-        // What it wrote, and whoever was picked in a comment's box while it
-        // was on its way: theirs is the next write's.
+        // What it wrote, and whatever was picked in a comment's box while
+        // it was on its way: that is the next write's.
+        const linked = new Set([...linksBefore, ...links].map((r) => r.id));
+        const linksLanded = [...links, ...metaLinksRef.current.filter((r) => !linked.has(r.id))];
+        metaLinksRef.current = linksLanded;
+        setLinkRecords((prev) => (sameLinks(prev, linksLanded) ? prev : linksLanded));
         const known = new Set([...peopleBefore, ...people].map((r) => r.id));
         const landed = [...people, ...metaPeopleRef.current.filter((r) => !known.has(r.id))];
         metaPeopleRef.current = landed;
@@ -1775,7 +1809,7 @@ export default function App() {
         console.error("autosave failed", e);
       }
     }
-  }, [setSplitState, followMirror, metaWithMdThreads, composeActiveMeta, refreshWatchSet]);
+  }, [setSplitState, followMirror, metaWithMdThreads, composeActiveMeta, refreshWatchSet, sidecarLinks]);
 
   // The active document's write in flight, if one is: a tag change waits for
   // it, so the two never go out over the same rev.
@@ -1839,7 +1873,7 @@ export default function App() {
   // writers read, and the editor's next mount.
   const adoptLinkRecords = useCallback((records: LinkRecord[]) => {
     metaLinksRef.current = records;
-    setLinkRecords(records);
+    setLinkRecords((prev) => (sameLinks(prev, records) ? prev : records));
   }, []);
   // And its person records: the same two, and what the rail draws its
   // comments' mentions by.
@@ -3198,6 +3232,21 @@ export default function App() {
         await followTo(path, origin, side, newTab);
       }),
     [inTurn, followFrom, followTo],
+  );
+
+  // A link in the pane on `side`, as its note or one of its comments says
+  // it. One whose file can't be opened here is never followed by its path,
+  // which may be another's file.
+  const openLink = useCallback(
+    (href: string, side: PaneSide, link: { closed: boolean; newTab: boolean }) => {
+      if (link.closed) {
+        const workspace = cloudForRoot?.name ?? "this workspace";
+        pushToast("info", `That page isn't one you can open in ${workspace}: it may have been deleted, or moved where you can't see it.`);
+        return;
+      }
+      void followLink(href, side, link.newTab);
+    },
+    [followLink, pushToast, cloudForRoot],
   );
 
   // One step Back (-1) or Forward (1) for the active tab.
@@ -4698,6 +4747,28 @@ export default function App() {
     [pushToast],
   );
 
+  // The notes that link to what moved, and the notes that moved, say where
+  // things are now (`Documents.relink`). Not waited for: the move is done,
+  // and every link opens its document by its record meanwhile.
+  const relinkAfter = useCallback(
+    (from: string, to: string, kind: "file" | "dir") => {
+      const root = sessionWorkspaceRoot;
+      if (!root || !from.startsWith(`${root}/`) || !to.startsWith(`${root}/`)) return;
+      void backend.documents.relink(root, from, to, kind).then(
+        (failed) => {
+          if (failed.length === 0) return;
+          const where = failed.length === 1 ? basename(failed[0]) : `${failed.length} notes`;
+          pushToast(
+            "warn",
+            `Couldn't write the links in ${where} to where “${basename(to)}” is now. They still open it, and are written the next time each note is saved.`,
+          );
+        },
+        (e) => console.error("writing the links after a move failed", e),
+      );
+    },
+    [pushToast],
+  );
+
   // Move or rename a file/folder on disk (the sidebar's drag-and-drop and
   // inline Rename both end here), then repoint the state that keyed off the
   // old path (`repointMoved`). Returns an error message for the caller to
@@ -4705,15 +4776,11 @@ export default function App() {
   // success.
   const movePath = useCallback(
     async (from: string, to: string, kind: "file" | "dir"): Promise<string | null> => {
-      // If the active document is about to move, land any pending autosave at
-      // the OLD path first — a debounced write firing mid-rename would
-      // otherwise recreate the file at the path it just left.
-      if (
-        pathRef.current &&
-        (pathRef.current === from || (kind === "dir" && pathRef.current.startsWith(from + "/")))
-      ) {
-        await flushPendingAutosave();
-      }
+      // What is typed lands first. If the active document is what moves, a
+      // debounced write firing mid-rename would recreate the file at the
+      // path it just left; if it links to what moves, its links are written
+      // on disk (`relinkAfter`), over what the editor last saved.
+      await flushPendingAutosave();
       // Same for a pending comment write: land it before its sidecar (or the
       // rendition it belongs to) moves out from under it.
       await flushSidecarWrite();
@@ -4730,9 +4797,10 @@ export default function App() {
       }
       await repointMoved(from, to, kind);
       if (kind === "file") await followCard(from, to);
+      relinkAfter(from, to, kind);
       return null;
     },
-    [flushPendingAutosave, flushSidecarWrite, repointMoved, followCard],
+    [flushPendingAutosave, flushSidecarWrite, repointMoved, followCard, relinkAfter],
   );
 
   /* ---------- The title above the note ---------- */
@@ -5592,6 +5660,32 @@ export default function App() {
           snapshotRef.current = r.rev;
           return;
         }
+        // Nor is there anything to reload when what is there now reads in
+        // as the text this editor last saved: the same words, and links to
+        // the same documents, written where those are now. A rename does
+        // that to every note that links to what moved (`Documents.relink`),
+        // this one included, and the editor shows its links there by
+        // itself. So the file is taken as the one typed over, and what is
+        // typed since stays unsaved text and no conflict.
+        if (baselineCapturedRef.current) {
+          const { meta } = await readEntityMeta(target);
+          if (pathRef.current !== target) return;
+          const disk = { markdown: expandMarkdown(fm.body, meta.mthreads).md, links: meta.links, people: meta.people };
+          if (editorRef.current?.readsAs(disk, lastSavedRef.current)) {
+            adoptFrontmatter(r.text);
+            snapshotRef.current = r.rev;
+            lastDiskMdRef.current = fm.body;
+            adoptLinkRecords(meta.links);
+            adoptPersonRecords(meta.people);
+            // A save that went out over the file as it was before is why a
+            // conflict is showing: there is none.
+            if (conflictRef.current) {
+              setConflict(null);
+              if (currentMarkdownRef.current !== lastSavedRef.current) scheduleAutosave();
+            }
+            return;
+          }
+        }
         if (dirtyRef.current || conflictRef.current) {
           setConflict({ theirs: r.rev });
         } else {
@@ -5601,6 +5695,7 @@ export default function App() {
     });
   }, [
     reloadFromDisk,
+    scheduleAutosave,
     applyHtmlThreads,
     adoptTableWidths,
     adoptLinkRecords,
@@ -6635,6 +6730,9 @@ export default function App() {
     const spaces = JSON.parse(spacesSaid) as CloudSpace[] | null;
     return spaces && { spaces };
   }, [spacesSaid]);
+  useEffect(() => {
+    linkPlacesRef.current = { root: workspaceRoot, sections, docs: workspaceDocs };
+  }, [workspaceRoot, sections, workspaceDocs]);
   // Whether the note at a workspace-relative path is in a section, where
   // the workspace has them: its first folder is then that section's, which
   // for a private library is called what the library is (`folderWithin`).
@@ -6707,7 +6805,56 @@ export default function App() {
         : undefined,
     [activeLinks, personRecords, pickedInComment, askForPeople],
   );
+  // The documents the active document's comments can link, and the records
+  // their links go by. A pick in a comment's box files its record at once,
+  // as a person's is: the link is to that file whatever is at its path
+  // later. What a pick tells the author is the note's own (`pickNotice`).
+  const pickedDocInComment = useCallback(
+    (doc: WorkspaceDocument) => {
+      const note = activeLinks.note;
+      if (!note) return;
+      const record = wordsRecord(note.path, doc);
+      if (record && !metaLinksRef.current.some((r) => r.id === record.id && r.file === record.file)) {
+        adoptLinkRecords(unionRecords(metaLinksRef.current, [record]));
+      }
+      const notice = pickNotice(doc, note.section, activeLinks.shares?.get(doc.section ?? "") ?? null);
+      if (notice) activeLinks.notify(notice);
+    },
+    [activeLinks, adoptLinkRecords],
+  );
+  const activeRailLinks = useMemo(
+    (): RailLinks | undefined =>
+      activeLinks.note
+        ? {
+            from: activeLinks.note.path,
+            section: activeLinks.note.section,
+            records: linkRecords,
+            docs: activeLinks.docs,
+            recent: activeLinks.recent,
+            workspace: activeLinks.workspace,
+            shares: activeLinks.shares,
+            onPick: pickedDocInComment,
+          }
+        : undefined,
+    [activeLinks, linkRecords, pickedDocInComment],
+  );
   // The other pane's comments are read, not written.
+  const companionLinksSaid = split?.doc?.kind === "file" ? split.doc.metaLinks : null;
+  const companionRailLinks = useMemo(
+    (): RailLinks | undefined =>
+      companionLinks.note && companionLinksSaid
+        ? {
+            from: companionLinks.note.path,
+            section: companionLinks.note.section,
+            records: companionLinksSaid,
+            docs: companionLinks.docs,
+            recent: companionLinks.recent,
+            workspace: companionLinks.workspace,
+            shares: companionLinks.shares,
+          }
+        : undefined,
+    [companionLinks, companionLinksSaid],
+  );
   const companionPeopleSaid = split?.doc?.kind === "file" ? split.doc.metaPeople : null;
   const companionRailPeople = useMemo(
     (): RailPeople | undefined =>
@@ -7329,20 +7476,14 @@ export default function App() {
               // neighbours correctly, and the pane follows it in its own tab.
               // One whose file can't be opened here is never followed by its
               // path, which may be another's file.
-              onOpenLink={(href, link) =>
-                link.closed
-                  ? pushToast(
-                      "info",
-                      `That page isn't one you can open in ${workspaceName}: it may have been deleted, or moved where you can't see it.`,
-                    )
-                  : followLink(href, side, link.newTab)
-              }
+              onOpenLink={(href, link) => openLink(href, side, link)}
               onNotice={(text) => pushToast("info", text)}
               paste={backend.paste}
               links={focused || isMirror ? activeLinks : companionLinks}
               linkRecords={focused || isMirror ? linkRecords : doc!.metaLinks}
               personRecords={focused || isMirror ? personRecords : doc!.metaPeople}
               railPeople={focused || isMirror ? activeRailPeople : companionRailPeople}
+              railLinks={focused || isMirror ? activeRailLinks : companionRailLinks}
               onRelinked={
                 focused
                   ? (md) => onActiveRelinked(editorKey, md)
@@ -7398,6 +7539,7 @@ export default function App() {
               onThreadsChange={focused || !doc ? onHtmlThreadsChange : noopThreadsChange}
               commentAuthor={deviceName}
               railPeople={focused || !doc ? activeRailPeople : companionRailPeople}
+              railLinks={focused || !doc ? activeRailLinks : companionRailLinks}
               commentsEnabled={focused || !doc}
               commentsVisible={commentsVisible}
               onRequestShowComments={showComments}
@@ -7418,6 +7560,7 @@ export default function App() {
               zoom={docZoom}
               onShortcut={runShortcut}
               onFollowLink={(href, newTab) => followLink(href, side, newTab)}
+              onOpenCommentLink={(href, link) => openLink(href, side, link)}
               onScrollRatio={side === "left" ? htmlRatioLeft : htmlRatioRight}
               onGesture={
                 side === effectiveSplit?.side && !focused

@@ -13,6 +13,9 @@
 // that doesn't exist offers nothing.
 //
 // Pure, so it is tested without an editor (verify-harness/people.test.mjs).
+// Ported to Swift for a comment's fields on the iPhone
+// (ios/DoklinKit/Sources/DoklinKit/Markdown/Dates.swift): change both;
+// verify-harness/dates-fixture.json holds them to it.
 
 /** A day: `month` counts from 1. */
 export type Day = { year: number; month: number; day: number };

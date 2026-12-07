@@ -385,7 +385,9 @@ GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -pa
     -version, -html-behind: 1; values percent-encoded. clean=1 strips markers; info=1 → JSON
     row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
-GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body}]}]}
+GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
+    links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
+    `links`'s from: [{words, path} | {words, closed: true}]
 GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
     document by its stem; a file that moved to another section is followed there. 404 for every
     page this agent cannot open, alike
@@ -413,18 +415,25 @@ POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, 
 POST   tags {name, values, dryRun?} → {tag, added, created?, unchanged?}: a new tag at the end of the
        list, or values at the end of a tag's; one it has, in any case, is left. Never a rename or
        a removal
-POST   move {from, to, dryRun?}  document/folder; to ending in /, or a section's own folder,
-       = into → {kind, from, to, files?, unpublished?}. `Library`, `My files` and `Shared with
+POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a section's own
+       folder, = into → {kind, from, to, files?, unpublished?, links?}; with `wait`, 202
+       {indexing, pending} and nothing moved while the index of links reads up (*The links
+       around a move*). Without `wait` it is never 202: the move is made at once.
+       `Library`, `My files` and `Shared with
        me` never move → 400. Something shared is renamed, and moved inside the section it sits
        in (its `mounts` entry; no `files`); to another section → 409 {code: "shared"}, and so
-       is a folder that holds shares. Between two sections:
-       ≤ 16 files,
+       is a folder that holds shares. A folder never moves onto another → 409. Between two
+       sections: ≤ 16 files,
        written where they go (the ids they had) before they are removed with a tombstone `to`;
        pages re-claimed after, and `unpublished` lists addresses that could not be
+POST   links {from, to, kind: "document"|"folder", after?}  the next round of the links around a
+       move that was made: `from` and `to` as `move` answered them → {rewritten, left, next?,
+       skipped?} | 202 {indexing, pending}; 404 nothing is at `to`
 comment:
 POST   comments {path, on, body, v?} → 201 {path, thread, version, on, line?|tag?}
        {path, thread, body} → 200 {path, thread, version, comments}
-       each with mentions?, newMentions?, notMentions? of the comment's body, as a write's
+       each with mentions?, newMentions?, notMentions? of the comment's body, as a write's,
+       and links? of it, as GET comments answers them
 DELETE comments?path=&thread= → {path, thread, version, removed}
 publish:
 PUT    pages {path, slug?, title?, desc?}  document or folder/; a section's own folder is the
@@ -514,12 +523,16 @@ PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [
        (*Notifications*); not a list of strings → 400
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409)
 DELETE folder?space=&path=  every file under it, its board's too → {kind: "folder", path, files}; 404 none
-POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder"} → {kind, from, to,
-       files}; to exactly `to`, never "into it". Across sections: unpublished?; a document
+POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder", wait?} →
+       {kind, from, to, files, links?}; with `wait`, 202 {indexing, pending} and nothing moved
+       (*The links around a move*); to exactly `to`, never "into it", and a folder never onto another
+       (409). Across sections: unpublished?; a document
        is ≤ 16 files; a folder goes 16 files a request, whole documents at a time, by path:
        `remaining` (files still where they were) until the same request, made again, answers
-       without it. `to.path` "" = the top of another section, a folder only: what was in the
+       without it, and `links` comes with that last answer. `to.path` "" = the top of another
+       section, a folder only: what was in the
        folder is what is in the section (a folder that was just shared)
+POST   links  the move's own body, and `after?` → as the document API's `links`
 PUT    mount?space=&id=  {dir, was?} → {etag, over}: the share `id`, which sits in the section
        `space`, is in its folder `dir` ("" the top) from now on; 404 not shared from there
 POST   copy  the same body → {kind, from, to, files}: every file written again at `to` as a new
@@ -555,6 +568,66 @@ DELETE tags?name=  → {tags, etag}; 404 none of that name
 Shared with the document API, never copied: `commit.ts`; `changes.ts`
 (removing a document or a version, moving in and across sections, copying,
 `keepPublic`); `publishing.ts`; `search.ts` (`searchIn`).
+
+## The links around a move (`src/linkRewrite.ts`, `src/movedLinks.ts`)
+
+A move by a browser or an agent leaves the notes that link to what moved
+saying the old path. The worker writes them, by the rule a device writes its
+own by (`afterMove` ⇄ `after_move`, [docs/cloud.md](../docs/cloud.md)
+*Links*).
+
+- **Never in the move's own manifest write.** A browser is answered what a
+  change did to the manifest it holds (`etag`, `over`); a move that also
+  wrote other notes would change files it was not told of. The notes are
+  written after, one write a section, which every device takes in as a
+  change made somewhere else.
+- **Which notes** come from D1 `links`, so nothing is read to find them: in
+  the section the thing is in now, and, when that is Library, in the mover's
+  own My files (`walkedBy`). Never somebody else's My files. A private
+  library is at the top of the workspace beside Library (`linkMount`,
+  `search.ts`), so a move in it writes its notes' links into Library from
+  where they are; a move in Library does not walk it, and its links open
+  what moved by their records. A share is written for the links inside it
+  only: where a share sits is each person's
+  own, so a path between one of its notes and Library is not the worker's
+  to say, and such a link stays as written. Its record still opens it.
+- **The index is read up before the move, never after** (`indexBeforeMove`).
+  A link with no record is in the index by the path it had when its note
+  was read, and after the move that path leads nowhere. So a move asked for
+  with `wait: true` while the index has more to read than a request reads
+  answers `202 {indexing, pending}` and moves nothing; a move inside a
+  section is checked first, so a refusal is said at once. The asker asks
+  again while `pending` goes down and leaves `wait` out once it does not (a
+  blob missing from the bucket keeps an index behind for good): then links
+  with no record that were not read yet are left as written.
+- **Waiting is the asker's to ask for, never the answer to a plain move.**
+  `move` answered `200` to every move it made before links were written, and
+  a `doklin` of then, or a script, reads any `2xx` as "moved". So without
+  `wait` the answer is never `202`: the move is made at once and the links
+  the index knows of are written, as when waiting got nowhere. `doklin` and
+  the browser always ask with `wait` first.
+- **What moved** is said by where it is now. Inside a section, a file at or
+  under `to` was at `from`, which is exact because a folder never moves onto
+  another. Between sections it is the source's tombstones (`to` = the
+  section it went to), so a folder carried in parts, or into one that held
+  files, is told apart file by file.
+- **A request makes ≤ 50 bucket calls** and a note costs up to four, so a
+  request writes one round: `ROUND_CALLS` when it is all the request does,
+  what the move left of `ROUND_CALLS_AFTER_MOVE` in the move's own. The
+  answer is `links: {rewritten, left, next?, skipped?}` (`LinksAnswer`,
+  `wire.ts` ⇄ `Links`, `cli/src/commands.rs`: **change both**): `left` is
+  how many notes are still to be looked at, null when that is not known (the
+  index is behind, or the round failed: the move was made all the same), and
+  `POST links` with `after: next` goes on from there until `left` is 0. A
+  dry run answers the count from the index and reads no note.
+- **A note another device holds the lease on is left** for that device's
+  next save and counted in `skipped`, on the first round only. One the
+  asking device holds is written first, in the move's own request: the page
+  that asked reads it back with the move. This is the one write that reads
+  a lease (`presence.ts`).
+- A rewritten note is a revision like any other, `by` the mover. Its
+  sidecar is written as a save writes it: the link records replaced, every
+  other record kept, the file removed when nothing is left in it.
 
 ## Boards (`boards.json`; `src/boards.ts`, `src/webBoards.ts`)
 

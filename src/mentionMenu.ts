@@ -1,14 +1,12 @@
-// The list `@` opens: the editor's way to pick a date, a person or a
-// document.
+// The list `@` opens in a note: the editor's way to pick a date, a person
+// or a document.
 //
-// Typing `@` at the start of a block, or after a space or punctuation,
-// opens it; never inside a word (an email address stays one), in code, or
-// in a link's words. What is typed after the `@` filters its three groups:
-// **Date** (`datesFor`, src/docDates.ts), **People** (`peopleFor`,
-// src/docPeople.ts: those who can open the note, a line, then everyone
-// else) and **Documents** (`documentsFor`, src/docLinks.ts). ↑ ↓ choose,
-// Enter or Tab picks, a click or a tap picks; Esc, or a space when nothing
-// matches, leaves the text as typed, and so does taking the caret out of it.
+// What it offers, when it opens and when it ends are the `@` list's own
+// rules, the same wherever an `@` is typed (src/atList.ts), and so is the
+// list on screen (src/atListView.ts). Here is the note's side of it: an `@`
+// opens it in text, never in code or in a link's words; ↑ ↓ choose, Enter
+// or Tab picks, a click or a tap picks; Esc leaves the text as typed, and
+// so does taking the caret out of it.
 //
 // Picking replaces the `@` and what followed it: a date with its words, a
 // document with a named link (`insertDocumentLink`, src/linkMark.ts), a
@@ -20,9 +18,11 @@ import type { Ctx } from "@milkdown/kit/ctx";
 import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
-import { dateBegun, datesFor, todayHere, type DateOffer } from "./docDates";
-import { documentName, documentsFor, folderWithin, pickNotice, sectionName, whoCanOpen, type WorkspaceDocument } from "./docLinks";
-import { cannotOpenNotice, peopleFor, sameNameNotice, type Person } from "./docPeople";
+import { atEnded, atHolds, atNone, atOpens, atRows, type AtRow, type AtSource } from "./atList";
+import { AtListView } from "./atListView";
+import { todayHere } from "./docDates";
+import { pickNotice } from "./docLinks";
+import { cannotOpenNotice, sameNameNotice } from "./docPeople";
 import { insertDocumentLink, linkContextCtx, type LinkContext } from "./linkMark";
 import { insertPerson, mentionedAs } from "./personNode";
 
@@ -32,30 +32,14 @@ type MentionMeta = { open: number } | { close: true } | { index: number };
 
 const mentionKey = new PluginKey<MentionState>("doklin-mention");
 
-/** One thing the list offers. */
-type Row =
-  | { kind: "date"; offer: DateOffer }
-  | { kind: "person"; person: Person; opens: boolean }
-  | { kind: "doc"; doc: WorkspaceDocument };
-
-/** How many people and how many documents the list shows. */
-const PEOPLE_ROWS = 5;
-const DOC_ROWS = 6;
-
-const GROUP: Record<Row["kind"], string> = { date: "Date", person: "People", doc: "Documents" };
-/** Past this many characters after the `@`, it was not a pick. */
-const LONGEST = 60;
-
-const OPENS_AFTER = /[\s\p{P}\p{S}]/u;
-
 /** Whether an `@` typed at `pos` opens the list. */
 function opensAt(state: EditorState, pos: number): boolean {
   const $pos = state.doc.resolve(pos);
   if (!$pos.parent.isTextblock || $pos.parent.type.spec.code) return false;
   if ($pos.marks().some((m) => m.type.name === "inlineCode" || m.type.name === "link")) return false;
-  if ($pos.parentOffset === 0) return true;
-  const before = state.doc.textBetween(pos - 1, pos, "\n", "\n");
-  return OPENS_AFTER.test(before);
+  // What is before it in its block, a pill or a break as a line's end.
+  const before = state.doc.textBetween($pos.start(), pos, "\n", "\n");
+  return atOpens(before, before.length);
 }
 
 /** The open list after `state`: still around its `@`, with what follows it
@@ -68,29 +52,21 @@ function follow(at: number, state: EditorState, index: number): MentionState {
   if ($caret.pos <= at || $at.parent !== $caret.parent) return null;
   if (doc.textBetween(at, at + 1) !== "@") return null;
   const query = doc.textBetween(at + 1, $caret.pos, "\n", "\n");
-  if (query.length > LONGEST || query.includes("\n") || query.startsWith(" ")) return null;
-  return { at, query, index };
+  return atHolds(query) ? { at, query, index } : null;
 }
 
 const menuOf = (state: EditorState): MentionState => mentionKey.getState(state) ?? null;
 
-/** Whether the note's people can be mentioned: it has a place in a
- *  workspace whose people are known. */
-const mentions = (ctx: LinkContext): ctx is LinkContext & { people: Person[] } => ctx.note !== null && ctx.people !== null;
+/** What the note's list offers from: its people, where they can be
+ *  mentioned (it has a place in a workspace whose people are known), and
+ *  the workspace's documents. */
+const sourceOf = (ctx: LinkContext): AtSource => ({
+  people: ctx.note !== null ? ctx.people : null,
+  readers: ctx.readers,
+  docs: { index: ctx.docs, from: ctx.note?.path ?? null, recent: ctx.recent },
+});
 
-/** What the list offers for what is typed: dates, people, documents. */
-function results(open: Open, ctx: LinkContext): Row[] {
-  const rows: Row[] = datesFor(open.query, todayHere()).map((offer) => ({ kind: "date", offer }));
-  if (mentions(ctx)) {
-    for (const found of peopleFor(open.query, ctx.people, ctx.readers).slice(0, PEOPLE_ROWS)) rows.push({ kind: "person", ...found });
-  }
-  if (ctx.docs) {
-    for (const doc of documentsFor(open.query, ctx.note?.path ?? null, ctx.docs, ctx.recent).slice(0, DOC_ROWS)) rows.push({ kind: "doc", doc });
-  }
-  return rows;
-}
-
-function pick(view: EditorView, open: Open, row: Row, ctx: LinkContext) {
+function pick(view: EditorView, open: Open, row: AtRow, ctx: LinkContext) {
   const to = view.state.selection.from;
   if (row.kind === "date") {
     view.dispatch(view.state.tr.insertText(`${row.offer.words} `, open.at, to).setMeta(mentionKey, { close: true }).scrollIntoView());
@@ -110,200 +86,91 @@ function pick(view: EditorView, open: Open, row: Row, ctx: LinkContext) {
   if (notice) ctx.notify(notice);
 }
 
-/** The list on screen, beside the editor. */
-class MentionList {
-  private readonly el: HTMLDivElement;
-  private shown: Row[] = [];
-  /** Where the pointer last was over the list. The pointer chooses a row
-   *  only by moving: a list that opens, or is drawn again, under a pointer
-   *  at rest leaves the choice with the keyboard. */
-  private pointer: { x: number; y: number } | null = null;
-  private readonly reposition = () => this.place();
+/** The note's list: what it offers now, and the list on screen. */
+class NoteList {
+  private rows: AtRow[] = [];
+  private readonly list: AtListView;
 
   constructor(
     private view: EditorView,
     private readonly ctx: Ctx,
   ) {
-    this.el = document.createElement("div");
-    this.el.className = "doc-mention-menu";
-    this.el.setAttribute("role", "listbox");
-    this.el.hidden = true;
-    // A press on a row must not take the caret out of the note.
-    this.el.addEventListener("mousedown", (e) => e.preventDefault());
-    document.body.appendChild(this.el);
-    document.addEventListener("scroll", this.reposition, true);
-    window.visualViewport?.addEventListener("resize", this.reposition);
-    window.visualViewport?.addEventListener("scroll", this.reposition);
+    this.list = new AtListView({
+      anchor: () => {
+        const open = menuOf(this.view.state);
+        if (!open) return null;
+        if (this.links.placement === "keyboard") return "keyboard";
+        try {
+          return this.view.coordsAtPos(open.at);
+        } catch {
+          return null;
+        }
+      },
+      pick: (row) => {
+        const now = menuOf(this.view.state);
+        if (now) pick(this.view, now, row, this.links);
+      },
+      point: (index) => {
+        const now = menuOf(this.view.state);
+        if (now && now.index !== index) this.view.dispatch(this.view.state.tr.setMeta(mentionKey, { index }));
+      },
+    });
+  }
+
+  private get links(): LinkContext {
+    return this.ctx.get(linkContextCtx.key);
   }
 
   update(view: EditorView) {
     this.view = view;
     const open = menuOf(view.state);
     if (!open) {
-      this.hide();
+      this.rows = [];
+      this.list.hide();
       return;
     }
-    const links = this.ctx.get(linkContextCtx.key);
-    const found = results(open, links);
-    if (found.length === 0 && open.query.endsWith(" ") && !dateBegun(open.query)) {
+    const links = this.links;
+    const source = sourceOf(links);
+    const found = atRows(open.query, source, todayHere());
+    if (atEnded(open.query, found)) {
       // A space with nothing to pick: it was text after all.
       queueMicrotask(() => {
         if (menuOf(this.view.state)) this.view.dispatch(this.view.state.tr.setMeta(mentionKey, { close: true }));
       });
       return;
     }
-    this.shown = found;
-    this.render(open, links);
-    this.el.hidden = false;
-    this.place();
-  }
-
-  private render(open: Open, links: LinkContext) {
-    const selected = Math.min(open.index, Math.max(0, this.shown.length - 1));
-    const parts: HTMLElement[] = [];
-    const rows = this.shown.map((found, i) => {
-      const before = this.shown[i - 1];
-      if (before?.kind !== found.kind) {
-        const group = document.createElement("div");
-        group.className = "group";
-        group.textContent = GROUP[found.kind];
-        parts.push(group);
-      } else if (found.kind === "person" && before.kind === "person" && before.opens && !found.opens) {
-        // Above the line, the people who can open the note.
-        const rule = document.createElement("div");
-        rule.className = "rule";
-        rule.setAttribute("role", "separator");
-        parts.push(rule);
-      }
-      const row = document.createElement("div");
-      row.className = i === selected ? "row selected" : "row";
-      row.dataset.kind = found.kind;
-      row.setAttribute("role", "option");
-      row.setAttribute("aria-selected", String(i === selected));
-      const line = row.appendChild(document.createElement("div"));
-      line.className = "line";
-      const name = line.appendChild(document.createElement("span"));
-      name.className = "name";
-      const where = line.appendChild(document.createElement("span"));
-      where.className = "where";
-      if (found.kind === "date") {
-        name.textContent = found.offer.label;
-        where.textContent = found.offer.hint === found.offer.label ? "" : found.offer.hint;
-      } else if (found.kind === "person") {
-        name.textContent = found.person.name;
-        if (!found.opens) where.textContent = "can't open this";
-      } else {
-        const doc = found.doc;
-        name.textContent = documentName(doc.path);
-        // In a space, its first folder is its section's: a private library's too.
-        where.textContent = folderWithin(doc.path, doc.section !== null);
-        if (links.note && doc.section !== links.note.section) {
-          const section = line.appendChild(document.createElement("span"));
-          section.className = "section";
-          section.textContent = sectionName(doc.path);
-          if (doc.section !== null) {
-            const who = row.appendChild(document.createElement("div"));
-            who.className = "who";
-            who.textContent = whoCanOpen(doc, links.workspace, links.shares?.get(doc.section) ?? null);
-          }
-        }
-      }
-      row.addEventListener("mousemove", (e) => {
-        const was = this.pointer;
-        this.pointer = { x: e.clientX, y: e.clientY };
-        // The first the list hears of the pointer, or the list moving
-        // under it: a browser says so with the pointer where it was.
-        if (!was || (was.x === e.clientX && was.y === e.clientY)) return;
-        const now = menuOf(this.view.state);
-        if (now && now.index !== i) this.view.dispatch(this.view.state.tr.setMeta(mentionKey, { index: i }));
-      });
-      row.addEventListener("click", () => {
-        const now = menuOf(this.view.state);
-        if (now) pick(this.view, now, found, this.ctx.get(linkContextCtx.key));
-      });
-      parts.push(row);
-      return row;
-    });
-    if (rows.length === 0) {
-      const none = document.createElement("div");
-      none.className = "none";
-      none.textContent = dateBegun(open.query)
-        ? "A date is a day and a month: “5 dec”, “dec 5” or “5/12”."
-        : !links.docs
-          ? "Finding documents…"
-          : mentions(links)
-            ? "No person or document is called that."
-            : "No document is called that.";
-      parts.push(none);
-    }
-    this.el.replaceChildren(...parts);
-    // The chosen row in view, without scrolling anything but the list.
-    const row = rows[selected];
-    if (row && this.el.scrollHeight > this.el.clientHeight) {
-      const top = selected === 0 ? 0 : row.offsetTop;
-      if (top < this.el.scrollTop) this.el.scrollTop = top;
-      else if (row.offsetTop + row.offsetHeight > this.el.scrollTop + this.el.clientHeight) {
-        this.el.scrollTop = row.offsetTop + row.offsetHeight - this.el.clientHeight;
-      }
-    }
-  }
-
-  private place() {
-    const open = menuOf(this.view.state);
-    if (!open || this.el.hidden) return;
-    const { placement } = this.ctx.get(linkContextCtx.key);
-    if (placement === "keyboard") {
-      // Above the keyboard: the bottom of what is left of the screen.
-      const vv = window.visualViewport;
-      const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      this.el.style.left = "8px";
-      this.el.style.right = "8px";
-      this.el.style.top = `${Math.max(8, bottom - this.el.offsetHeight - 8)}px`;
+    this.rows = found;
+    const none = atNone(open.query, source);
+    if (found.length === 0 && none === null) {
+      this.list.hide();
       return;
     }
-    let at: { left: number; bottom: number; top: number };
-    try {
-      at = this.view.coordsAtPos(open.at);
-    } catch {
-      return;
-    }
-    const height = this.el.offsetHeight;
-    const below = at.bottom + 4;
-    const top = below + height > window.innerHeight - 8 ? Math.max(8, at.top - height - 4) : below;
-    this.el.style.top = `${top}px`;
-    this.el.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - this.el.offsetWidth - 8))}px`;
-  }
-
-  private hide() {
-    if (this.el.hidden) return;
-    this.el.hidden = true;
-    this.el.replaceChildren();
-    this.shown = [];
-    this.pointer = null;
+    this.list.show(
+      found,
+      Math.min(open.index, Math.max(0, found.length - 1)),
+      none,
+      links.note ? { section: links.note.section, workspace: links.workspace, shares: links.shares } : null,
+    );
   }
 
   pickSelected(): boolean {
     const open = menuOf(this.view.state);
-    if (!open || this.shown.length === 0) return false;
-    const row = this.shown[Math.min(open.index, this.shown.length - 1)];
-    pick(this.view, open, row, this.ctx.get(linkContextCtx.key));
+    if (!open || this.rows.length === 0) return false;
+    pick(this.view, open, this.rows[Math.min(open.index, this.rows.length - 1)], this.links);
     return true;
   }
 
   get count() {
-    return this.shown.length;
+    return this.rows.length;
   }
 
   destroy() {
-    document.removeEventListener("scroll", this.reposition, true);
-    window.visualViewport?.removeEventListener("resize", this.reposition);
-    window.visualViewport?.removeEventListener("scroll", this.reposition);
-    this.el.remove();
+    this.list.destroy();
   }
 }
 
 export const mentionPlugin = $prose((ctx) => {
-  let list: MentionList | null = null;
+  let list: NoteList | null = null;
   return new Plugin<MentionState>({
     key: mentionKey,
     state: {
@@ -366,7 +233,7 @@ export const mentionPlugin = $prose((ctx) => {
       },
     },
     view(view) {
-      list = new MentionList(view, ctx);
+      list = new NoteList(view, ctx);
       return {
         update: (v) => list?.update(v),
         destroy: () => {
