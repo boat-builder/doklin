@@ -258,8 +258,8 @@ body {
 }
 
 /* A table (src/tables.ts; what a table is in any editor is
-   styles/table.css), set as the reader sets one (TableView,
-   ios/Doklin/MarkdownView.swift: change both): the reader's size for a
+   styles/table.css), set as the reader sets one (TableLook.note,
+   ios/Doklin/TableReader.swift: change both): the reader's size for a
    table, 8 by 12 around what a cell holds, the header row semibold on its
    wash, a cell wrapping past 260 px.
 

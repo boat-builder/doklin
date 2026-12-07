@@ -95,6 +95,8 @@ struct MarkdownView: View {
     var showsFrontmatter = true
 
     @Environment(\.readerMarks) private var marks
+    /// How wide the note is set: what its tables fit themselves to.
+    @State private var column: CGFloat = 0
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 16) {
@@ -111,6 +113,8 @@ struct MarkdownView: View {
         }
         // Its blocks are what a scroll position names: where Edit starts.
         .scrollTargetLayout()
+        .environment(\.readerColumn, column)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
     }
 
     private func block(_ node: BlockNode, at index: Int) -> some View {
@@ -118,7 +122,7 @@ struct MarkdownView: View {
             if let gone = marks.changes?.removedBefore[node.id] {
                 RemovedBlocks(texts: gone)
             }
-            BlockView(node: node, file: file, workspace: workspace, actions: actions)
+            BlockView(node: node, file: file, workspace: workspace, actions: actions, top: index)
                 .overlay(alignment: .leading) {
                     if let kind = marks.changes?.blocks[node.id] {
                         ChangeBar(kind: kind)
@@ -128,24 +132,40 @@ struct MarkdownView: View {
         .id(node.id)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture(count: 2).onEnded { actions.edit?(index) }, including: actions.edit == nil ? .subviews : .all)
-        .contextMenu {
-            Button {
-                UIPasteboard.general.hold(node.copied)
-            } label: {
-                Label("Copy", systemImage: "doc.on.doc")
-            }
-            if let comment = actions.comment {
+        .modifier(BlockMenu(node: node, index: index, actions: actions))
+    }
+}
+
+/// What a long press on a block of a note offers. A table offers its own,
+/// by the cell pressed (`TableBlockView`).
+private struct BlockMenu: ViewModifier {
+    let node: BlockNode
+    let index: Int
+    let actions: MarkdownActions
+
+    func body(content: Content) -> some View {
+        if case .table = node.block {
+            content
+        } else {
+            content.contextMenu {
                 Button {
-                    comment(node.line)
+                    UIPasteboard.general.hold(node.copied)
                 } label: {
-                    Label("Comment", systemImage: "bubble.left")
+                    Label("Copy", systemImage: "doc.on.doc")
                 }
-            }
-            if let edit = actions.edit {
-                Button {
-                    edit(index)
-                } label: {
-                    Label("Edit", systemImage: "pencil")
+                if let comment = actions.comment {
+                    Button {
+                        comment(node.line)
+                    } label: {
+                        Label("Comment", systemImage: "bubble.left")
+                    }
+                }
+                if let edit = actions.edit {
+                    Button {
+                        edit(index)
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
                 }
             }
         }
@@ -244,6 +264,9 @@ struct BlockView: View {
     let file: String
     let workspace: Workspace
     let actions: MarkdownActions
+    /// Which of the note's own blocks it is, when it is one and not a block
+    /// inside another.
+    var top: Int?
 
     var body: some View {
         switch node.block {
@@ -288,7 +311,11 @@ struct BlockView: View {
                 CodeView(text: text, container: Find.container(node.id))
             }
         case .table(let table):
-            TableView(table: table, id: node.id)
+            TableBlockView(
+                table: table, id: node.id, grows: top != nil, copied: { node.copied },
+                comment: top == nil ? nil : actions.comment.map { comment in { comment(node.line) } },
+                edit: top.flatMap { index in actions.edit.map { edit in { edit(index) } } }
+            )
         case .image(let source, let alt):
             DocImage(source: source, alt: alt, file: file, workspace: workspace)
         case .html(let text):
@@ -509,80 +536,6 @@ struct CodeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.codeBg, in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-}
-
-private struct TableView: View {
-    let table: TableBlock
-    let id: Int
-
-    @Environment(\.readerMarks) private var marks
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(Array(table.header.enumerated()), id: \.offset) { column, cell in
-                        cellView(cell, column, row: -1)
-                            .fontWeight(.semibold)
-                    }
-                }
-                ForEach(Array(table.rows.enumerated()), id: \.offset) { number, row in
-                    Rectangle()
-                        .fill(Theme.tableRule)
-                        .frame(height: 1)
-                        .gridCellUnsizedAxes(.horizontal)
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
-                            cellView(cell, column, row: number)
-                        }
-                    }
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(Theme.tableRule, lineWidth: 1)
-            }
-        }
-    }
-
-    private func cellView(_ content: [Inline], _ column: Int, row: Int) -> some View {
-        Text(InlineText.attributed(content.runs, marks: marks.marks(Find.container(table: id, row: row, column: column))))
-            .font(.callout)
-            .foregroundStyle(Theme.text1)
-            .multilineTextAlignment(textAlignment(column))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minWidth: 56, maxWidth: 260, alignment: frameAlignment(column))
-            .gridColumnAlignment(horizontal(column))
-    }
-
-    private func alignment(_ column: Int) -> TableBlock.Alignment {
-        column < table.alignments.count ? table.alignments[column] : .leading
-    }
-
-    private func textAlignment(_ column: Int) -> TextAlignment {
-        switch alignment(column) {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    private func frameAlignment(_ column: Int) -> Alignment {
-        switch alignment(column) {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    private func horizontal(_ column: Int) -> HorizontalAlignment {
-        switch alignment(column) {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
         }
     }
 }

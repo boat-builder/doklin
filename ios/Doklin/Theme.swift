@@ -22,6 +22,8 @@ enum Theme {
     static let quoteBar = Color("quote-bar")
     static let tableRule = Color("table-rule")
     static let tableHead = Color("table-head")
+    static let tableMore = Color("table-more")
+    static let tableHeadShadow = Color("table-head-shadow")
     static let mark = Color("mark")
     static let warnInk = Color("warn-ink")
     static let errorInk = Color("error-ink")

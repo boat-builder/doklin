@@ -281,7 +281,10 @@ struct DocumentView: View {
                 .frame(maxWidth: 700)
                 .frame(maxWidth: .infinity)
                 .environment(\.readerMarks, marks)
+                .environment(\.tableWidths, model.tableWidths)
+                .environment(\.readerTitle, model.title)
             }
+            .readerScroller()
             .scrollPosition(id: $topBlock, anchor: .top)
             .refreshable { await workspace.syncNow() }
             .onChange(of: scrollTarget) { _, target in

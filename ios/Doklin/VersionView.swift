@@ -134,7 +134,9 @@ struct VersionView: View {
                         .padding(.vertical, 16)
                         .frame(maxWidth: 700)
                         .frame(maxWidth: .infinity)
+                        .environment(\.readerTitle, DocLinks.stem(of: DocLinks.name(of: opened.path)))
                 }
+                .readerScroller()
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
                     withAnimation { proxy.scrollTo(target, anchor: .top) }

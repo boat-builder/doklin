@@ -291,6 +291,7 @@ struct DocumentPeek: View {
                         .padding(20)
                         .environment(\.readerMarks, ReaderMarks(find: find.map { Find.occurrences(of: $0, in: document) }))
                 }
+                .readerScroller()
                 .background(Theme.sheet)
             } else {
                 ContentUnavailableView("Could not read this", systemImage: "exclamationmark.triangle")
