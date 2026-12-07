@@ -64,6 +64,7 @@ Read a doc only when the change is in its area.
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
+| Removing the one-time move from `Private/` and `Restricted/`, those two names, and `LIBRARIES_FROM` (not done, waits a few weeks) | `docs/legacy-removal-plan.md` |
 | Building what is left of notifications (not built): Request access, the email digest, a browser's push | `docs/notifications-plan.md` |
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
