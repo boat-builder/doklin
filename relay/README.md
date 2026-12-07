@@ -74,18 +74,41 @@ past the size of 40 notifications.
 
 ## Secrets
 
-The relay's key is put on the deployed Worker by hand, once, and is never in
-the repository. A deploy leaves it as it is. From `relay/`:
+The relay's key is put on the deployed Worker by hand, and is never in the
+repository. A deploy leaves it as it is. From `relay/`:
 
 ```sh
-npx wrangler@4 secret put APNS_KEY      # paste the whole text of the .p8 file
-npx wrangler@4 secret put APNS_KEY_ID   # the key's 10-character id
+npx wrangler@4 secret put APNS_KEY < AuthKey_XXXXXXXXXX.p8   # the .p8 file, whole, as Apple gave it
+npx wrangler@4 secret put APNS_KEY_ID                        # the key's 10-character id: the X's
 ```
 
-A key of Apple's is for one of its two services. `APNS_KEY` is the production
-one: what TestFlight and App Store builds use. `APNS_SANDBOX_KEY` and
-`APNS_SANDBOX_KEY_ID` are the same for builds run from Xcode, and a relay
-without them sends nothing to such a build.
+- **Apple makes a key for one of its two services, or for both.** `APNS_KEY`
+  and `APNS_KEY_ID` are the production pair: what TestFlight and App Store
+  builds use. `APNS_SANDBOX_KEY` and `APNS_SANDBOX_KEY_ID` are the same for
+  builds run from Xcode, and a relay without them sends nothing to such a
+  build. A key made for both goes in both pairs.
+- **Signed in to more than one Cloudflare account, wrangler asks which**, and
+  where it cannot ask, it fails: `CLOUDFLARE_ACCOUNT_ID` says it, the account
+  doklin.cc is on.
+- **`GET /` says which pairs the relay holds, not that Apple takes them.** A
+  notification for an address that is nobody's says that:
+
+  ```sh
+  curl -s https://push.doklin.cc/v1/push -H 'content-type: application/json' --data '{"pushes":[{
+    "to":"0000000000000000000000000000000000000000000000000000000000000000",
+    "env":"production","kind":"mention","id":"check","sealed":"AAAA","key":"0000000000000000"}]}'
+  ```
+
+  `{"results":["gone"]}` is Apple's `BadDeviceToken`, which it answers only
+  once it has accepted the relay's token: one it refuses is a 403 before it
+  looks at the address, and `later` here. `later` is also a relay with no key
+  for that `env`.
+- **No copy of the key is kept anywhere else.** Cloudflare gives no secret
+  back and Apple gives the file once, so a relay that has lost its key gets
+  a new one: the old one revoked at Apple, which allows two a service, a new
+  one made there (*Keys*, with Apple Push Notifications service; the
+  account's holder or an admin), and put here. No app is updated for it, and
+  no device signs up again.
 
 ## Commands
 
