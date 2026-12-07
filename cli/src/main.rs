@@ -200,7 +200,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "rm",
         usage: "doklin rm <doc> [--md|--html]",
-        about: "Remove a document, with its comments — or one version of it with --md or --html, never the last. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin.",
+        about: "Remove a document, with its comments — or one version of it with --md or --html, never the last. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask your person before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin.",
         accepts: Accepts { values: &[], switches: VERSION_FLAGS },
         run: commands::rm,
     },
