@@ -6,9 +6,12 @@
 // autosaved over the newer text, because nothing can be typed.
 //
 // The three exits are on the banner: restore it, copy it out beside the
-// original, or go back to now.
+// original, or go back to now. The banner stands above the pane's scroller
+// (the host says where: `bannerSlot`), not at the top of what scrolls: that
+// is where a table of the old version keeps its header row in view.
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useDismiss } from "./dismiss";
 import Editor from "./Editor";
 import { type FileVersion } from "./versions";
@@ -79,6 +82,7 @@ export default function VersionPreview({
   root,
   version,
   newer,
+  bannerSlot,
   onBack,
   onRestore,
   onOpenFile,
@@ -94,6 +98,9 @@ export default function VersionPreview({
   /** The version one step newer, which *Show changes* compares against;
    *  null for the newest, which is compared against the file on disk. */
   newer: FileVersion | null;
+  /** Where the banner stands: the pane's place for banners, once it is on
+   *  the page. */
+  bannerSlot: HTMLElement | null;
   onBack: () => void;
   /** The app owns the restore: it is one Rust command, never a capture and
    *  a write from here. The loaded text rides along for a version this Mac's
@@ -171,46 +178,49 @@ export default function VersionPreview({
     }
   }, [text, copying, docPath, version.ts, onOpenFile, onError]);
 
+  const banner = (
+    <div className="version-banner" data-testid="version-banner">
+      <span className="version-banner-text">
+        Viewing the version from <strong>{momentLabel(version.ts)}</strong>
+        {version.path !== basename(docPath) && version.path.split("/").pop() !== basename(docPath) && (
+          <span className="version-banner-was"> · then called {version.path}</span>
+        )}
+      </span>
+      <span className="version-banner-actions">
+        <button
+          className="version-banner-btn is-primary"
+          data-testid="restore-version"
+          disabled={text == null}
+          onClick={() => onRestore(version, version.source === "local" ? null : text)}
+        >
+          Restore this version
+        </button>
+        <button
+          className="version-banner-btn"
+          data-testid="copy-version"
+          disabled={text == null || copying}
+          onClick={() => void makeCopy()}
+        >
+          {copying ? "Copying…" : "Make a copy"}
+        </button>
+        <button
+          className={`version-banner-btn ${showChanges ? "is-on" : ""}`}
+          data-testid="show-changes"
+          aria-pressed={showChanges}
+          onClick={() => setShowChanges((v) => !v)}
+        >
+          Show changes
+        </button>
+        <button className="version-banner-btn" data-testid="back-to-now" onClick={onBack}>
+          Back to now
+        </button>
+      </span>
+    </div>
+  );
+
   return (
     <div className="version-preview" data-testid="version-preview">
-      <div className="version-banner" data-testid="version-banner">
-        <span className="version-banner-text">
-          Viewing the version from <strong>{momentLabel(version.ts)}</strong>
-          {version.path !== basename(docPath) && version.path.split("/").pop() !== basename(docPath) && (
-            <span className="version-banner-was"> · then called {version.path}</span>
-          )}
-        </span>
-        <span className="version-banner-actions">
-          <button
-            className="version-banner-btn is-primary"
-            data-testid="restore-version"
-            disabled={text == null}
-            onClick={() => onRestore(version, version.source === "local" ? null : text)}
-          >
-            Restore this version
-          </button>
-          <button
-            className="version-banner-btn"
-            data-testid="copy-version"
-            disabled={text == null || copying}
-            onClick={() => void makeCopy()}
-          >
-            {copying ? "Copying…" : "Make a copy"}
-          </button>
-          <button
-            className={`version-banner-btn ${showChanges ? "is-on" : ""}`}
-            data-testid="show-changes"
-            aria-pressed={showChanges}
-            onClick={() => setShowChanges((v) => !v)}
-          >
-            Show changes
-          </button>
-          <button className="version-banner-btn" data-testid="back-to-now" onClick={onBack}>
-            Back to now
-          </button>
-        </span>
-      </div>
-
+      {bannerSlot && createPortal(banner, bannerSlot)}
       <div className="version-preview-body">
         {failed && <div className="version-preview-hint">{failed}</div>}
         {!failed && text == null && <div className="version-preview-hint">Opening that version…</div>}

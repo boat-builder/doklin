@@ -387,13 +387,24 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - A row opens its note as a link to it does (`followLinker`, which shares
   `followTo` with `followLink`). One whose note is gone opens nothing, and
   the list is read again.
-- **Under a note the list is in the scroller**, after the editor, and the
-  note is a viewport tall less its title, its tags and the list
-  (`--doc-title-h`, `--doc-tags-h`, `--doc-links-h`, each set by
-  `useHeightVar`, `src/heightVar.ts`): a short note shows it without a
-  scroll. **An html page scrolls inside its own frame**, so there the list
-  is a bar along the pane's foot, closed until pressed (`bar`), and
-  `.html-view` ends where the bar begins.
+- **Under a note the list is in the scroller**, after the editor: a short
+  note shows it without a scroll. **An html page scrolls inside its own
+  frame**, so there the list is a bar along the pane's foot, closed until
+  pressed (`bar`), and `.html-view` ends where the bar begins. Both by the
+  pane's column (below), which the list comes last in.
+- **The pane's scroller is a column** (`.editor-wrap`, a flex column): the
+  title, the tags and the list keep their own heights, and the note
+  (`[data-milkdown-root]`) or the page (`.html-view`) takes what is left,
+  so a note shorter than its pane fills it. No height is measured and
+  written back to the pane (see *No custom property set from script*,
+  under the editor's rules). A box in the column that is centred by its
+  margins says its width outright: such a box is not stretched.
+- **Nothing sticks inside the pane's scroller but a table's header row.**
+  What stands over a pane's document (a change on disk, who else holds the
+  note, which old version is shown) is in `.pane-banners`, above the
+  scroller; `VersionPreview` puts its banner there through a portal
+  (`bannerSlot`). The scroller's top is where a table keeps its header in
+  view (`tablePane.ts`), in a note, a sheet and an old version alike.
 - The title, the tags and the list are the note's column: beside comment
   cards (`.has-comments`) all three move left with the text.
 
@@ -871,10 +882,9 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     block, `tableSheetFrame.ts`), and what one cell needs is on its
     decoration. A registered property (`@property`, `inherits: false`)
     handed down by `inherit` keeps stale values in WebKit, and a rule
-    changed in a constructed stylesheet is the same whole restyle. The
-    pane's heights (`heightVar.ts`) are such properties: they change with
-    the title, the tags and the links, never with typing, and are set from
-    the height the observer is handed, with no read of the page.
+    changed in a constructed stylesheet is the same whole restyle. What
+    the page's own layout can say is never measured: the note fills its
+    pane as the last box of the pane's column (*Linked from*).
   - The editor's stylesheet is `src/styles/crepe.css`, not Crepe's
     `common/style.css`. `scripts/editor-styles.mjs` writes it and
     `src/styles/prosemirror.css` from the packages (`--check` in CI; run it

@@ -614,6 +614,32 @@ body,
   background: var(--sheet);
   min-width: 0;
   min-height: 0;
+  /* A column: what stands above and below the note (its title, its tags,
+     the notes that link to it) keeps its own height, and the note takes
+     what is left of the pane, so a note shorter than its pane fills it and
+     nothing scrolls. By the page's own layout: no height is measured and
+     written back here, which would have every element of the note styled
+     again each time one of them changed. */
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-wrap > * {
+  flex: none;
+}
+
+.editor-wrap > [data-milkdown-root] {
+  flex: 1 0 auto;
+}
+
+/* A page takes what is left of the pane and no more: it scrolls inside its
+   own frame. The note behind it has no box in the column. */
+.editor-wrap.is-html-view > .html-view {
+  flex: 1 1 0;
+}
+
+.editor-wrap.is-html-view > [data-milkdown-root] {
+  display: none;
 }
 
 /* ---------- Split view chrome ---------- */
@@ -767,17 +793,13 @@ body,
   cursor: default;
 }
 
-/* With a pane header above, the canvas is ~30px shorter than the full grid
-   row — trim the document's min-height so short docs don't grow a phantom
-   scroll range. */
-.editor-pane.is-split .editor-wrap .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px);
-}
-
+/* As tall as the room the pane's column gives the note (above), and the
+   text as tall as that: a press under a short note's last line is in the
+   note. */
 .editor-wrap .milkdown {
   background: transparent !important;
   color: var(--text-1);
-  min-height: 100%;
+  height: 100%;
 }
 
 /* ---------- Document zoom (⌘+ / ⌘- / ⌘0) ----------
@@ -801,7 +823,7 @@ body,
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 64px 64px 240px;
-  min-height: calc(100vh - var(--bar-h) - 1px);
+  min-height: 100%;
   font-family: var(--font-text);
   font-size: calc(var(--doc-size) * var(--doc-zoom, 1));
   line-height: var(--doc-leading);
@@ -917,8 +939,8 @@ body,
    are shown and the page has some, the frame's box gives the column its
    width — the gutter a note reserves for its own cards. */
 .html-view {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  min-height: 0;
 }
 
 .html-frame-box {
@@ -3673,22 +3695,26 @@ input[type="checkbox"]:focus-visible {
 
 /* ---------- Conflict banner ---------- */
 
-/* Over the top of the document it is about, and stays there as it scrolls. */
+/* What stands over a pane's document (a change on disk, who else holds the
+   note, the old version shown): above the pane's scroller, so it stays
+   while the document scrolls and nothing of the document goes under it. */
+.pane-banners {
+  flex: none;
+  background: var(--sheet);
+}
+
 .conflict-banner {
-  position: sticky;
-  top: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 10px 16px;
-  margin: 8px 12px 0;
+  margin: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--hover);
   color: var(--text-1);
   font-size: var(--fs-md);
-  z-index: 4;
 }
 
 .conflict-banner-text {
@@ -5679,6 +5705,10 @@ body.tree-dragging.tree-drag-invalid * {
    it, so a long title wraps instead of scrolling. */
 .doc-title {
   position: relative;
+  /* All of the pane's width up to the column's, said outright: in the
+     pane's column of boxes (.editor-wrap) one centred by its margins is
+     otherwise only as wide as what it holds. */
+  width: 100%;
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 64px 64px 0;
@@ -5744,15 +5774,9 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--error-ink);
 }
 
-/* Under a title the note starts closer, and is a viewport tall less the
-   title, so a short note does not scroll. */
+/* Under a title the note starts closer. */
 .editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
   padding-top: 32px;
-  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px));
-}
-
-.editor-pane.is-split .editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px));
 }
 
 /* A note that opens with a heading keeps part of the heading's gap, so the
@@ -5783,6 +5807,7 @@ body.tree-dragging.tree-drag-invalid * {
    decorated. The rest of the block, when there is any, is a closed
    disclosure under them, as the file has it. */
 .doc-tags {
+  width: 100%;
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 14px 64px 0;
@@ -5905,15 +5930,6 @@ body.tree-dragging.tree-drag-invalid * {
 .editor-wrap:has(> .doc-tags) .doc-title-problem {
   z-index: 1;
   background: var(--canvas);
-}
-
-/* Under a title and its tags the note is a viewport tall less both. */
-.editor-wrap:has(> .doc-tags) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px));
-}
-
-.editor-pane.is-split .editor-wrap:has(> .doc-tags) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px));
 }
 
 .editor-wrap.is-html-view > .doc-tags {
@@ -6096,6 +6112,7 @@ body.tree-dragging.tree-drag-invalid * {
    page width and side padding of .doc-title) and in the app's face: the list
    is the app's, not part of the note's text. */
 .doc-linked-from {
+  width: 100%;
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 0 64px 88px;
@@ -6115,6 +6132,7 @@ body.tree-dragging.tree-drag-invalid * {
 .editor-wrap.has-comments > .doc-title,
 .editor-wrap.has-comments > .doc-tags,
 .editor-wrap.has-comments > .doc-linked-from {
+  width: calc(100% - var(--comments-gutter));
   margin-right: var(--comments-gutter);
 }
 
@@ -6214,15 +6232,11 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-1);
 }
 
-/* With the list after it a note ends closer, and is a viewport tall less
-   the list too: under a short note the list shows without a scroll. */
+/* With the list after it a note ends closer. Under a short note the list
+   shows without a scroll: the note takes only what the list leaves of the
+   pane. */
 .editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
   padding-bottom: 56px;
-  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px) - var(--doc-links-h, 0px));
-}
-
-.editor-pane.is-split .editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px) - var(--doc-links-h, 0px));
 }
 
 /* An old version stands in the document area: the list is the live document's. */
@@ -6231,22 +6245,15 @@ body.tree-dragging.tree-drag-invalid * {
 }
 
 /* Under an html page, which scrolls inside its own frame: a line along the
-   pane's foot that opens when pressed. The frame ends where it begins. */
+   pane's foot that opens when pressed. It comes after the page in the
+   pane's column, so the frame ends where it begins. */
 .editor-wrap.is-html-view > .doc-linked-from {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 6;
+  width: 100%;
   max-width: none;
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--border);
   background: var(--sheet);
-}
-
-.editor-wrap.is-html-view:has(> .doc-linked-from) > .html-view {
-  bottom: var(--doc-links-h, 0px);
 }
 
 .doc-linked-from.is-bar .doc-linked-from-head {
@@ -7160,9 +7167,6 @@ body.tree-dragging.tree-drag-invalid * {
 }
 
 .version-banner {
-  position: sticky;
-  top: 0;
-  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;

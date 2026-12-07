@@ -1097,6 +1097,10 @@ export default function App() {
   const [barToolSlot, setBarToolSlot] = useState<HTMLDivElement | null>(null);
   const [leftToolSlot, setLeftToolSlot] = useState<HTMLDivElement | null>(null);
   const [rightToolSlot, setRightToolSlot] = useState<HTMLDivElement | null>(null);
+  // Where an old version's banner stands in each pane: above the pane's
+  // scroller, with the pane's other banners.
+  const [leftBannerSlot, setLeftBannerSlot] = useState<HTMLDivElement | null>(null);
+  const [rightBannerSlot, setRightBannerSlot] = useState<HTMLDivElement | null>(null);
   // Which pane the pointer is over — the scroll-sync publisher. Only the
   // hovered pane broadcasts its scrolls; the other only follows, so the two
   // can never feed back.
@@ -7392,9 +7396,9 @@ export default function App() {
     } ${sheetHere ? "is-sheet" : ""}`;
 
     // What stands over the document: the question a change on disk asks,
-    // and who else holds the note. In the note they scroll with it at the
-    // top of the pane; a sheet keeps its own header rows there, so over a
-    // sheet they stand above the pane's scroller instead.
+    // and who else holds the note. They stand above the pane's scroller,
+    // never stuck inside it: the top of the scroller is where a table
+    // keeps its header row in view (tablePane.ts), and a sheet its own.
     const banners = (
       <>
         {focused && conflict && (
@@ -7445,7 +7449,10 @@ export default function App() {
             onClose={() => void closePane(side)}
           />
         )}
-        {sheetHere && banners}
+        <div className="pane-banners">
+          {banners}
+          <div ref={side === "left" ? setLeftBannerSlot : setRightBannerSlot} />
+        </div>
         {sheetHere?.found && paneTab && noteKey && (
           <SheetBar
             sheet={sheetHere}
@@ -7477,7 +7484,6 @@ export default function App() {
               focusToken={findFocusToken}
             />
           )}
-          {!sheetHere && banners}
           {sheetHere && !sheetHere.found && paneTab && noteKey && (
             <SheetGone note={tabLabel(paneTab)} onNote={() => leaveSheet(noteKey, false)} />
           )}
@@ -7587,19 +7593,6 @@ export default function App() {
               onLeaveTop={focused && !leasedHere ? () => docTitleRef.current?.focus() : undefined}
             />
           )}
-          {linkedFromHere && (
-            // The notes that link to this document, at its end: after a
-            // note's text, and along the foot of an html page.
-            <LinkedFrom
-              root={workspaceRoot!}
-              path={paneTab!.path}
-              sections={syncsHere}
-              inSection={inSection}
-              refreshToken={treeRefreshToken}
-              bar={showHtmlHere}
-              onOpen={(path, newTab) => followLinker(path, side, newTab)}
-            />
-          )}
           {previewHere && versionPreview && versionStore && (
             <VersionPreview
               store={versionStore}
@@ -7607,6 +7600,7 @@ export default function App() {
               root={versionPreview.root}
               version={versionPreview.version}
               newer={versionPreview.newer}
+              bannerSlot={side === "left" ? leftBannerSlot : rightBannerSlot}
               onBack={() => setVersionPreview(null)}
               onRestore={(version, text) =>
                 void restoreVersion(versionPreview.docPath, versionPreview.root, version, text)
@@ -7662,6 +7656,21 @@ export default function App() {
                     : promoteRight
                   : undefined
               }
+            />
+          )}
+          {linkedFromHere && !sheetHere && (
+            // The notes that link to this document, at its end: after a
+            // note's text, and along the foot of an html page. It comes
+            // after both in the pane's column (App.css, .editor-wrap), which
+            // is what puts it there. A sheet is the note's table alone.
+            <LinkedFrom
+              root={workspaceRoot!}
+              path={paneTab!.path}
+              sections={syncsHere}
+              inSection={inSection}
+              refreshToken={treeRefreshToken}
+              bar={showHtmlHere}
+              onOpen={(path, newTab) => followLinker(path, side, newTab)}
             />
           )}
           {paneBoard && (

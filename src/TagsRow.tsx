@@ -9,7 +9,6 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useDismiss } from "./dismiss";
-import { useHeightVar } from "./heightVar";
 import { splitFrontmatter } from "./frontmatter";
 import { hasOtherFrontmatter, noteTags, type NoteTag, type TagDef } from "./tags";
 
@@ -141,8 +140,6 @@ export function TagsRow({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  // A short note is a viewport tall less the title and this row.
-  useHeightVar(rowRef, "--doc-tags-h");
 
   // The Edit menu's *Add Tag…*: the menu opens under *+ Tag*.
   const seenToken = useRef(addToken);
