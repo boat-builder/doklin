@@ -198,10 +198,13 @@ export interface Documents {
    *  that left stale are written, in the notes that link to what moved and
    *  in the notes that moved, each as a save writes it (`linksToSave`,
    *  src/docLinks.ts). A Mac writes the notes on its disk
-   *  (`cloud_links_moved`, engine/src/links/moved.rs) and says each one on
-   *  screen through `onChange`; in a browser the worker wrote them with the
-   *  move itself. A note somebody is editing on another device is left for
-   *  that device's next save. Resolves to the notes that could not be
+   *  (`cloud_links_moved`, engine/src/links/moved.rs); in a browser the
+   *  worker writes them, with the move and in the requests after it
+   *  (`Saving.relink`, src/web/saving.ts), and this resolves at once. A
+   *  note on screen is heard of through `onChange` either way, and is no
+   *  change to it: its editor shows the same links (`readsAs`,
+   *  src/linkMark.ts). A note somebody is editing on another device is left
+   *  for that device's next save. Resolves to the notes that could not be
    *  written. */
   relink(root: string, from: string, to: string, kind: EntryKind): Promise<string[]>;
   /** Duplicate; a document's parts go with it. Rejects when nothing was copied. */

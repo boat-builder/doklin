@@ -186,7 +186,8 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     onLinksSaved: (cb) => saving.onLinksSaved(cb),
     create: said((path, kind) => saving.create(path, kind)),
     move: said((from, to, kind) => saving.move(from, to, kind)),
-    // The worker wrote them with the move (`rewriteLinks`, cloud-worker/src/linkRewrite.ts).
+    // The worker writes them: with the move, and in the requests `Saving`
+    // makes after it (`relink`, saving.ts). None is this page's to write.
     relink: async () => [],
     copy: said((from, to, kind) => saving.copy(from, to, kind)),
     remove: said((path, kind) => saving.remove(path, kind)),
