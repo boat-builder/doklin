@@ -4,8 +4,10 @@
 // README *Push*). What opens one is DoklinPush, which the notification
 // extension shares; this is what the app's own screens need of it: which of
 // Apple's services this build is on, where one workspace stands for this
-// device, and the words for both.
+// device, and the words for both. And the banners iOS still shows, which
+// come down once their notifications are read (`PushBanners`).
 
+import DoklinPush
 import Foundation
 
 /// Which of Apple's two services gives this build its address: an address
@@ -29,6 +31,54 @@ public enum PushEnvironment: String, Equatable, Sendable {
               let close = text.range(of: "</string>", range: open.upperBound..<text.endIndex)
         else { return .production }
         return text[open.upperBound..<close.lowerBound] == "development" ? .sandbox : .production
+    }
+}
+
+/// A banner iOS still shows of one of this app's notifications.
+public struct PushBanner: Equatable, Sendable {
+    /// What iOS knows it by.
+    public let key: String
+    /// Which notification it is of.
+    public let named: PushInfo.Named
+
+    public init(key: String, named: PushInfo.Named) {
+        self.key = key
+        self.named = named
+    }
+}
+
+/// The banners iOS still shows of this app's notifications, on its lock
+/// screen and in its Notification Centre. The app's are iOS's own
+/// (`ShownBanners`, ios/Doklin/Alerts.swift).
+public protocol PushBanners: Sendable {
+    /// Every one still up that says which notification it is of.
+    func shown() async -> [PushBanner]
+    /// Take these down, each by its `key`.
+    func takeDown(_ keys: [String]) async
+}
+
+extension PushBanners {
+    /// This device learned what its person has read: the banners of those
+    /// come down.
+    public func clear(_ read: PushRead) async {
+        let down = await shown().filter { read.covers($0.named) }.map(\.key)
+        if !down.isEmpty { await takeDown(down) }
+    }
+}
+
+extension PushRead {
+    /// What the newest page of a workspace's Notifications list says is
+    /// read: every one from its oldest row to its newest that it does not
+    /// show unread. Nil for a page with no rows, which says nothing of any
+    /// banner.
+    init?(ws: String, newest page: CloudNotifications) {
+        guard let first = page.items.first, let last = page.items.last else { return nil }
+        self.init(
+            ws: ws, left: Set(page.items.filter { !$0.read }.map(\.id)),
+            // There are older rows: one written when the last of these was
+            // may be among them.
+            since: page.next == nil ? nil : Double(last.at), upTo: Double(first.at)
+        )
     }
 }
 

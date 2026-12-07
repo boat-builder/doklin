@@ -179,9 +179,10 @@ pub enum EngineCmd {
     /// What the app says of this device being told while it is closed has
     /// changed (`cloud_set_push`, `cloud_set_banners`): the domain hears.
     Push,
-    /// Apple brought this device a notification while its app was in front
-    /// (`cloud_pushed`), about the workspace with this id, or about one the
-    /// app could not tell: the domain is asked now what is new.
+    /// Apple brought this device a notification while its app was in front,
+    /// or word of a read somewhere else (`cloud_pushed`), about the
+    /// workspace with this id, or about one the app could not tell: the
+    /// domain is asked now what is new.
     Pushed(Option<String>),
     Pause(bool),
     ConfirmDeletes,

@@ -27,6 +27,8 @@
 // A phone whose app is closed is told as the row is written (push.ts):
 // whoever writes rows says which, and `pushAfter` sends them on. An
 // `unowned` one is in the superadmin's list and is never sent to a phone.
+// And when its person reads some somewhere else, it is told what is left
+// (`readAfter`).
 //
 // A person's only. An agent's token is answered none of these, and neither
 // is a browser's `mentions`: its save says whom it mentions.
@@ -35,7 +37,8 @@
 //                                             at, read}], unread, next?}: 50 a page, newest
 //                                             first; `next` is the `before` of the page after;
 //                                             `unread` says 100 at most
-//   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}
+//   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}; the person's
+//                                             other phones are told what is left (push.ts)
 //   POST /api/notifications/mentions          {items: [{space, file, people: [memberId]}]} → 202:
 //                                             the documents this device just synced a new
 //                                             mention in, and whom each mentions: 20 documents
@@ -48,7 +51,7 @@ import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
-import { pushAfter, pushTold, type Told } from "./push";
+import { pushAfter, pushTold, readAfter, type Told } from "./push";
 import { withDb } from "./schema";
 import { listOpenSpaces } from "./spaces";
 import { OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
@@ -125,8 +128,14 @@ async function listNotifications(
 }
 
 /** Mark the caller's notifications read: the ones named, or every one they
- *  are shown. How many are unread after. Null when the database cannot say. */
-async function markRead(env: Env, auth: Auth, ids: readonly string[] | "all", now = Date.now()): Promise<number | null> {
+ *  are shown. How many are unread after, and whether any was unread before.
+ *  Null when the database cannot say. */
+async function markRead(
+  env: Env,
+  auth: Auth,
+  ids: readonly string[] | "all",
+  now = Date.now(),
+): Promise<{ unread: number; changed: boolean } | null> {
   return withDb(env, async (db) => {
     const mark =
       ids === "all"
@@ -140,7 +149,7 @@ async function markRead(env: Env, auth: Auth, ids: readonly string[] | "all", no
             )
             .bind(auth.memberId, now, JSON.stringify(ids));
     const results = await db.batch([mark, unreadStatement(db, auth.memberId)]);
-    return unreadFrom(results[1]).unread;
+    return { unread: unreadFrom(results[1]).unread, changed: (results[0]?.meta.changes ?? 0) > 0 };
   });
 }
 
@@ -276,8 +285,11 @@ export async function handleNotifications(
     if (body.all !== true && !named) {
       return json({ error: `the body is {"all": true}, or {"ids": […]} with at most ${MAX_READ_IDS} notification ids` }, 400);
     }
-    const unread = await markRead(env, auth, body.all === true ? "all" : (ids as string[]));
-    return unread === null ? noDatabase() : json({ unread });
+    const read = await markRead(env, auth, body.all === true ? "all" : (ids as string[]));
+    if (read === null) return noDatabase();
+    // What was read already tells no phone anything new.
+    if (read.changed) await readAfter({ env, ctx }, { memberId: auth.memberId, tokenId: auth.tokenId });
+    return json({ unread: read.unread });
   }
 
   if (parts.length === 3 && parts[2] === "mentions") {

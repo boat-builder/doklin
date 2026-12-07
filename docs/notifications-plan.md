@@ -8,7 +8,7 @@ Built on the Notifications list: its `notifications` table and routes, the poll'
 
 - **Request access:** a third kind in the list, "Dave asks to open “Marketing”", with **Share** and **Dismiss**.
 - **An email digest** of what is still unread after a while, through whichever email provider the workspace's admin connects. Only to addresses that are proven: an invitation that arrived by email, or a confirm link.
-- **Push to a closed app**, what is left of it (*Later: push to a closed app*): a browser's, and on an iPhone what is read on one device clearing the others.
+- **Push to a closed app**, what is left of it (*Later: push to a closed app*): a browser's.
 
 ## Decided
 
@@ -117,8 +117,6 @@ The user's, for the near future, after the two releases. These are outlines; eac
 - Every row written for a person is pushed to their subscriptions in `ctx.waitUntil`. The payload is end-to-end encrypted (RFC 8291, WebCrypto only; Workers libraries exist), so it may carry the sentence.
 - Turned on from the list (*Notify me when this tab is closed*): the permission needs that click.
 - Reaches Chrome, Edge and Firefox, and Safari on a Mac in a normal tab. A phone isn't offered the browser version.
-
-**On an iPhone, read on one device clears the others**, a step of its own on the push that is built ([`ios.md`](ios.md) *Told while the app is closed*). The badge drops at once; a banner already shown clears only when iOS lets the app wake, which it does not promise.
 
 **A Mac app that is closed** is told nothing, the user's decision of 2026-12-05. Push to a Developer ID app is unproven (Apple developer forum threads 860050, 837941, 806789 have no answer): test a signed build with a real push before building anything for it; the fallback is an app that keeps running after its last window closes.
 

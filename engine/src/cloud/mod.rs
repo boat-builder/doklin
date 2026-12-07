@@ -1733,9 +1733,11 @@ pub fn cloud_set_push(
 
 /// Apple brought this device a notification about the workspace with the id
 /// `ws` — or, when what came would not open, about one the app cannot tell —
-/// and no banner said it, or its banner was just chosen. Those engines ask
-/// their domain now what is new, and say it as they say anything new
-/// (`cloud-notified`). Only an iPhone or an iPad says it.
+/// and no banner said it, or its banner was just chosen; or it brought word
+/// that this person read some of that workspace's somewhere else. Those
+/// engines ask their domain now what is new and how many are unread, and
+/// say what is new as they say anything new (`cloud-notified`). Only an
+/// iPhone or an iPad says it.
 pub fn cloud_pushed(core: &Arc<Core>, ws: Option<String>) -> Result<(), String> {
     with_inner(core, |inner| {
         tell_engines(inner, || EngineCmd::Pushed(ws.clone()));

@@ -139,11 +139,23 @@ public final class Workspaces {
     /// What the engine named that a banner had already said, by id, kept in
     /// case that banner was never shown after all (`arrived`).
     @ObservationIgnored private var heldBack: [String: (root: String, item: CloudNotification)] = [:]
+    /// The banners iOS still shows of this app's notifications; none in a
+    /// test that brings none. (`banners()` is another thing: the switch.)
+    @ObservationIgnored private let shownBanners: (any PushBanners)?
+    /// What each workspace's status said of its person's notifications when
+    /// its banners were last looked at, by workspace id. Forgotten when the
+    /// app comes back in front: banners may have come meanwhile.
+    @ObservationIgnored private var settled: [String: CloudUnread] = [:]
+    /// The banners are being looked at.
+    @ObservationIgnored private var settling = false
 
-    public init(remembered: UserDefaults = .standard, seen: SeenStore? = nil, shared: PushShared? = nil) {
+    public init(
+        remembered: UserDefaults = .standard, seen: SeenStore? = nil, shared: PushShared? = nil, banners: (any PushBanners)? = nil
+    ) {
         self.remembered = remembered
         self.seen = seen
         self.shared = shared
+        shownBanners = banners
     }
 
     /// How long a followed link waits for its page to arrive.
@@ -209,6 +221,7 @@ public final class Workspaces {
     func take(_ all: [CloudStatus]) {
         statuses = all
         keepUnread()
+        settleBanners()
         defer { Task { await focus() } }
         if let selected, let status = all.first(where: { $0.root == selected }) {
             // By id, not by path: iOS moves the app's folder between launches.
@@ -468,6 +481,8 @@ public final class Workspaces {
     public func woke() async {
         onScreen = true
         keptUnread = nil
+        settled = [:]
+        settleBanners()
         await focus()
         for status in statuses { await syncNow(status.root) }
     }
@@ -605,6 +620,47 @@ public final class Workspaces {
         if counts == keptUnread { return }
         keptUnread = counts
         shared.keep(unread: counts)
+    }
+
+    /// The banners of what this person has read come down, wherever they
+    /// read it and whether or not Apple brought word of it as it happened
+    /// (`readElsewhere`). Looked at whenever what a workspace's status says
+    /// of its notifications has moved, and when the app comes back in
+    /// front; the domain is asked for its list only where a banner of that
+    /// workspace's is still up.
+    private func settleBanners() {
+        guard let banners = shownBanners, !settling else { return }
+        let moved = statuses.filter { settled[$0.wsId] != $0.notifications }
+        guard !moved.isEmpty else { return }
+        settling = true
+        for status in moved { settled[status.wsId] = status.notifications }
+        Task {
+            let up = Set(await banners.shown().map(\.named.ws))
+            var asked = true
+            for status in moved where up.contains(status.wsId) {
+                guard let page: CloudNotifications = try? await Engine.shared.call(
+                    "cloud_notifications", ["root": .string(status.root), "before": .null]
+                ) else {
+                    // Not now: again the next time the engine says anything.
+                    settled[status.wsId] = nil
+                    asked = false
+                    continue
+                }
+                if let read = PushRead(ws: status.wsId, newest: page) { await banners.clear(read) }
+            }
+            settling = false
+            // What moved meanwhile.
+            if asked { settleBanners() }
+        }
+    }
+
+    /// Apple brought word that this person read some of a workspace's
+    /// somewhere else (the app took its banners down by it): the engine
+    /// asks the domain now rather than at its next poll, and the counts in
+    /// the app follow.
+    public func readElsewhere(ws: String) async {
+        guard ready, failure == nil, statuses.contains(where: { $0.wsId == ws }) else { return }
+        try? await Engine.shared.run("cloud_pushed", ["ws": .string(ws)])
     }
 
     /// Where Apple reaches this device and which of its services gave the

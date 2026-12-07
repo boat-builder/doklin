@@ -5,7 +5,8 @@
 // push key, so the key is here and nowhere else. What a workspace's worker
 // hands over is sealed for one device (cloud-worker/src/push.ts): the relay
 // passes it on as it came, beside a line of its own that names nobody, and
-// the phone unseals it before anything shows.
+// the phone unseals it before anything shows. Word that something was read
+// somewhere else goes the same way, with no line: there is nothing to show.
 
 /** Which of Apple's two services a device is on: a build from TestFlight or
  *  the App Store is `production`, one run from Xcode is `sandbox`. An
@@ -16,14 +17,21 @@ export type Environment = "production" | "sandbox";
  *  (cloud-worker/src/notifications.ts). */
 export type Kind = "mention" | "shared";
 
+/** What is handed over: a notification of one of those kinds, or `read`: no
+ *  notification, but word that its person has read some somewhere else,
+ *  which shows nothing on the phone and has the app there take their
+ *  banners down. */
+export type Handed = Kind | "read";
+
 /** One notification for one device, as a workspace's worker hands it over
  *  (`sendPushes`, cloud-worker/src/push.ts: change both). */
 export type Push = {
   /** The device's address: the token Apple gave the app there, hex. */
   to: string;
   env: Environment;
-  kind: Kind;
-  /** The notification's own id. One told again takes the place of itself. */
+  kind: Handed;
+  /** The notification's own id. One told again takes the place of itself.
+   *  For a `read`, a name for what it says, by the same rule. */
   id: string;
   /** The notification, sealed for that device: base64. */
   sealed: string;
@@ -81,8 +89,11 @@ const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** The notification as Apple is sent it. */
+/** The notification as Apple is sent it. A `read` has nothing a phone
+ *  shows: only what wakes the app, which is all Apple lets one that is to
+ *  wake it hold. */
 export function payloadOf(push: Push): string {
+  if (push.kind === "read") return JSON.stringify({ aps: { "content-available": 1 }, sealed: push.sealed, key: push.key });
   return JSON.stringify({
     aps: { alert: { body: LINES[push.kind] }, sound: "default", "mutable-content": 1 },
     sealed: push.sealed,
@@ -107,7 +118,7 @@ export function readPushes(body: unknown): Push[] | string {
     const { to, env, kind, id, sealed, key } = item;
     if (typeof to !== "string" || !ADDRESS_RE.test(to)) return "to is a device's address: the token Apple gave it, in lower-case hex";
     if (env !== "production" && env !== "sandbox") return 'env is "production" or "sandbox"';
-    if (kind !== "mention" && kind !== "shared") return 'kind is "mention" or "shared"';
+    if (kind !== "mention" && kind !== "shared" && kind !== "read") return 'kind is "mention", "shared" or "read"';
     if (typeof id !== "string" || !ID_RE.test(id)) return "id is the notification's id: 64 letters, digits, - and _ at most";
     if (typeof key !== "string" || !KEY_ID_RE.test(key)) return `key is the id of the key it was sealed with: ${KEY_ID_LENGTH} hex digits`;
     if (typeof sealed !== "string" || !BASE64_RE.test(sealed)) return "sealed is the sealed notification, in base64";
@@ -120,8 +131,22 @@ export function readPushes(body: unknown): Push[] | string {
   return out;
 }
 
+/**
+ * How Apple is to treat one. A notification is shown at once, and kept a
+ * day for a phone that is off. A `read` shows nothing, so by Apple's rule it
+ * is the kind that only wakes the app and goes at the lower of its two
+ * speeds; and it is kept for nobody (0): Apple keeps one thing an app for a
+ * phone that is off, and a `read` kept would take the place of a
+ * notification kept.
+ */
+function treatment(push: Push, now: number): { type: string; priority: string; expiration: string } {
+  if (push.kind === "read") return { type: "background", priority: "5", expiration: "0" };
+  return { type: "alert", priority: "10", expiration: String(Math.floor(now / 1000) + KEPT_FOR) };
+}
+
 /** The request that hands one to Apple, signed with `token`. */
 export function requestFor(push: Push, token: string, now: number): { url: string; init: RequestInit } {
+  const { type, priority, expiration } = treatment(push, now);
   return {
     url: `${HOSTS[push.env]}/3/device/${push.to}`,
     init: {
@@ -129,9 +154,9 @@ export function requestFor(push: Push, token: string, now: number): { url: strin
       headers: {
         authorization: `bearer ${token}`,
         "apns-topic": TOPIC,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
-        "apns-expiration": String(Math.floor(now / 1000) + KEPT_FOR),
+        "apns-push-type": type,
+        "apns-priority": priority,
+        "apns-expiration": expiration,
         "apns-collapse-id": push.id,
         "content-type": "application/json",
       },
