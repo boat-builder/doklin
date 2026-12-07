@@ -96,7 +96,7 @@ export type Relinker = {
  * links is still being read, and nobody can say. `next` is where the next
  * round starts, while any are left. `skipped`: the notes left alone because
  * somebody has them open, said once, by the round that starts at the start.
- * The CLI reads this (`Links`, cli/src/commands/mv.rs) and so does the
+ * The CLI reads this (`Links`, cli/src/commands.rs) and so does the
  * browser (`LinksAnswer`, src/web/saving.ts): change all three.
  */
 export type LinksAnswer = { rewritten: number; left: number | null; next?: string; skipped?: number };

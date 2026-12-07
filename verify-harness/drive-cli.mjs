@@ -1309,15 +1309,15 @@ await check("mv: a document moves whole — both versions and its comments — w
   const old = (await doklin(editorBox, ["ls", "Library/Drive/Old"])).json;
   const text = await doklin(editorBox, ["read", "Library/Drive/Old/alpha2"]);
   return {
-    "--dry-run says what would move": dry.code === 0 && same(dry.json, { kind: "document", from: "Library/Drive/alpha", to: "Library/Drive/Archive/alpha2", files: 3, moved: false }) && stillThere,
-    "the document moved: markdown, html and comments": moved.code === 0 && same(moved.json, { kind: "document", from: "Library/Drive/alpha", to: "Library/Drive/Archive/alpha2", files: 3 }),
+    "--dry-run says what would move": dry.code === 0 && same(dry.json, { kind: "document", from: "Library/Drive/alpha", to: "Library/Drive/Archive/alpha2", files: 3, links: { rewritten: 0, left: 0 }, moved: false }) && stillThere,
+    "the document moved: markdown, html and comments": moved.code === 0 && same(moved.json, { kind: "document", from: "Library/Drive/alpha", to: "Library/Drive/Archive/alpha2", files: 3, links: { rewritten: 0, left: 0 } }),
     "both versions are there": info.md.file === "alpha2.md" && info.html.file === "alpha2.html" && info.comments === 1,
     "so are its comments": same(threads.map((t) => t.id), [htmlThread]),
     "nothing is left where it was": refused(gone, 3),
     "its page follows it": page.status === 200 && listed.path === "Library/Drive/Archive/alpha2",
-    "a destination ending in / means into it": into.code === 0 && same(into.json, { kind: "document", from: "Library/Drive/beta", to: "Library/Drive/Archive/beta", files: 1 }),
-    "a rename": renamed.code === 0 && same(renamed.json, { kind: "document", from: "Library/Drive/Archive/beta", to: "Library/Drive/Archive/gamma", files: 1 }),
-    "a folder, with everything in it": folder.code === 0 && same(folder.json, { kind: "folder", from: "Library/Drive/Archive", to: "Library/Drive/Old", files: 4 }),
+    "a destination ending in / means into it": into.code === 0 && same(into.json, { kind: "document", from: "Library/Drive/beta", to: "Library/Drive/Archive/beta", files: 1, links: { rewritten: 0, left: 0 } }),
+    "a rename": renamed.code === 0 && same(renamed.json, { kind: "document", from: "Library/Drive/Archive/beta", to: "Library/Drive/Archive/gamma", files: 1, links: { rewritten: 0, left: 0 } }),
+    "a folder, with everything in it": folder.code === 0 && same(folder.json, { kind: "folder", from: "Library/Drive/Archive", to: "Library/Drive/Old", files: 4, links: { rewritten: 0, left: 0 } }),
     "what the folder holds now": same(old.documents.map((d) => d.path), ["Library/Drive/Old/alpha2", "Library/Drive/Old/gamma"]) && same(old.folders, []),
     "a move is not an edit: the text is the same": text.out === "# Alpha\n\nThe boat leaves in July if the paint dries.\n\nThe boat was teal.\n",
     "a renamed document's page follows it too": (await published()).find((p) => p.slug === "beta-page")?.path === "Library/Drive/Old/gamma" && (await fetch(`${WORKER}/beta-page`)).status === 200,
@@ -1464,10 +1464,24 @@ await check("search: whatever its case; a phrase, quoted or not; --in a folder; 
   };
 });
 
-await check("links: a link written through the CLI keeps its document when that is renamed — a read shows where it is now; links says what a document links to and what links to it, to a program and to a person", async () => {
+await check("links: a link written through the CLI keeps its document when that is renamed — the rename writes it in the notes that link there, and says so; links says what a document links to and what links to it, to a program and to a person", async () => {
   await doklin(editorBox, ["write", "Library/Links/b"], { input: "# B\n" });
   await doklin(editorBox, ["write", "Library/Links/a"], { input: "# A\n\nSee [b](b.md) and [nowhere](gone.md).\n" });
-  await doklin(editorBox, ["mv", "Library/Links/b", "Library/Links/c"]);
+  for (let i = 1; i <= 9; i += 1) await doklin(editorBox, ["write", `Library/Links/Many/n${i}`], { input: `# n${i}\n\nUp to [the b](../b.md).\n` });
+  const wouldMove = await doklin(editorBox, ["mv", "Library/Links/b", "Library/Links/c", "--dry-run"]);
+  const wouldSay = (await doklin(editorBox, ["mv", "Library/Links/b", "Library/Links/c", "--dry-run"], { tty: true })).out;
+  const untouched = (await doklin(editorBox, ["read", "Library/Links/Many/n9"])).out;
+  const sent = calls.length;
+  const renamedB = await doklin(editorBox, ["mv", "Library/Links/b", "Library/Links/c"]);
+  const rounds = asked(sent);
+  // What the workspace stores, read as a Mac would: not what a read shows.
+  const stored = await (await owner("/api/manifest")).json();
+  const storedText = async (path) => {
+    const [fid, f] = Object.entries(stored.files).find(([, x]) => x.path === path) ?? [];
+    return fid ? (await owner(`/api/blobs/${fid}/${f.hash}`)).text() : null;
+  };
+  const said = (await doklin(editorBox, ["mv", "Library/Links/c", "Library/Links/c2"], { tty: true })).out;
+  await doklin(editorBox, ["mv", "Library/Links/c2", "Library/Links/c"]);
   const read = await doklin(editorBox, ["read", "Library/Links/a"]);
   const from = calls.length;
   const both = await doklin(editorBox, ["links", "Library/Links/a"]);
@@ -1477,10 +1491,16 @@ await check("links: a link written through the CLI keeps its document when that 
   const words = (await doklin(editorBox, ["links", "Library/Links/a"], { tty: true })).out;
   const none = await doklin(editorBox, ["links", "Library/Links/nothing"]);
   return {
+    "--dry-run counts the notes whose links would be rewritten, and writes none": wouldMove.code === 0 && same(wouldMove.json.links, { rewritten: 0, left: 10 }) && wouldMove.json.moved === false && untouched === "# n9\n\nUp to [the b](../b.md).\n",
+    "and says so to a person": /Would move the document Library\/Links\/b to Library\/Links\/c \(1 file\)\. The links around it would be rewritten in 10 notes\./.test(wouldSay),
+    "the rename answers what every round came to": renamedB.code === 0 && same(renamedB.json, { kind: "document", from: "Library/Links/b", to: "Library/Links/c", files: 1, links: { rewritten: 10, left: 0 } }),
+    "asked of move, then of links from where each answer stopped": rounds[0].startsWith("POST move") && rounds.length > 1 && rounds.slice(1).every((w) => w.startsWith("POST links")) && rounds.at(-1) === "POST links → 200",
+    "the notes are written where they are stored: a named link by its name now, the author's own words kept": (await storedText("Links/a.md")) === "# A\n\nSee [c](c.md) and [nowhere](gone.md).\n" && (await storedText("Links/Many/n9.md")) === "# n9\n\nUp to [the b](../c.md).\n",
+    "a person is told how many notes were rewritten": /Moved the document Library\/Links\/c to Library\/Links\/c2 \(1 file\)\. The links around it were rewritten in 10 notes\./.test(said),
     "a read shows the link where its document is now, by its name now": read.out === "# A\n\nSee [c](c.md) and [nowhere](gone.md).\n",
     "with neither flag, both": both.code === 0 && same(both.json, { path: "Library/Links/a", to: [], from: [{ words: "c", path: "Library/Links/c" }, { words: "nowhere", closed: true }] }),
     "asked of links, and asked again while the index was read": wire.length >= 1 && wire.every((w) => w.startsWith("GET links")) && wire.at(-1) === "GET links → 200",
-    "--to": same(to, { path: "Library/Links/c", to: [{ path: "Library/Links/a" }] }),
+    "--to": same(to, { path: "Library/Links/c", to: [{ path: "Library/Links/a" }, ...Array.from({ length: 9 }, (_, i) => ({ path: `Library/Links/Many/n${i + 1}` }))] }),
     "--from": same(onlyFrom, { path: "Library/Links/a", from: [{ words: "c", path: "Library/Links/c" }, { words: "nowhere", closed: true }] }),
     "a person reads it as sentences": /Library\/Links\/a links to:\r?\n  "c" → Library\/Links\/c\r?\n  "nowhere" → can't be opened/.test(words) && /No document links to Library\/Links\/a\./.test(words),
     "a document that isn't there is exit 3": refused(none, 3),
