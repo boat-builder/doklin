@@ -20,9 +20,9 @@ One request carries 40 notifications at most. Each is:
 |---|---|
 | `to` | The device's address: the token Apple gave the app there, lower-case hex. |
 | `env` | `production` (a build from TestFlight or the App Store) or `sandbox` (one run from Xcode). An address is good on its own service only. |
-| `kind` | `mention` or `shared`: which fixed line goes beside it. |
-| `id` | The notification's own id. One told again takes the place of itself on the phone. |
-| `sealed` | The notification, sealed for that device, in base64. |
+| `kind` | `mention` or `shared`: which fixed line goes beside it. Or `read`: no notification, but word that its person has read some somewhere else. |
+| `id` | The notification's own id. One told again takes the place of itself on the phone. For a `read`, a name for what it says, by the same rule. |
+| `sealed` | The notification, or what a `read` says, sealed for that device, in base64. |
 | `key` | Which of the device's keys it was sealed with: 16 hex digits. |
 
 `results` has one answer for each, in order:
@@ -46,6 +46,11 @@ past the size of 40 notifications.
   address, its kind, and bytes it has no key to. The only words it sends Apple
   are the two lines in `src/apns.ts`, which name nobody, and which a phone
   shows only when it could not unseal what came with them.
+- **A `read` shows nothing.** It goes to Apple as the kind that only wakes
+  the app (`content-available` alone, `background`, priority 5), which Apple
+  delivers when it chooses and not at all to an app its person has swiped
+  away. Apple keeps one thing an app for a phone that is off, so a `read` is
+  kept for nobody: one kept would take the place of a notification kept.
 - **Anybody may ask.** A workspace is its admin's own worker on a domain the
   relay has never heard of, so there is nobody to tell apart. An address is
   known only to the workspaces its device signed up with, and all one of them
@@ -57,7 +62,10 @@ past the size of 40 notifications.
 - **What a workspace's worker sends, the relay has to take, whichever is
   older.** A workspace updates its worker when its admin chooses to. A field
   is added, never renamed or removed, and a change that cannot be made that
-  way is a new route beside `/v1/push`.
+  way is a new route beside `/v1/push`. A new `kind` is one an older relay
+  refuses the whole request for: the relay takes it in a release before the
+  one whose worker sends it, or in the same one, since the relay is deployed
+  as that merges and a workspace's worker only when its admin updates it.
 - The app and the team in `src/apns.ts` are the Xcode project's. A test holds
   them to it.
 - **A custom domain, never a route** (`wrangler.jsonc`): a workspace whose own

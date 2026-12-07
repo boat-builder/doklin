@@ -1,12 +1,16 @@
 // What the app and its notification extension tell each other, in the
-// defaults of the group they share. Two things, each a key of its own so
+// defaults of the group they share. Three things, each a key of its own so
 // that neither process ever writes over what the other just wrote:
 //
 // - `said:<notification id>`: a banner said this one while the app was
 //   closed, so the app does not say it again when it next asks its domain.
 // - `unread:<workspace id>`: how many notifications are unread there, as the
-//   newest notification or the app's last poll said. The count on the app's
-//   icon is all of them added up.
+//   newest notification, the newest word of a read somewhere else, or the
+//   app's last poll said. The count on the app's icon is all of them added
+//   up.
+// - `counted:<workspace id>`: when what last said that count from outside
+//   was written, by its domain's clock. Apple hands these over late and in
+//   no promised order, and one written before that says nothing new.
 
 import Foundation
 
@@ -18,6 +22,7 @@ public struct PushShared: @unchecked Sendable {
 
     private static let said = "said:"
     private static let unread = "unread:"
+    private static let counted = "counted:"
 
     private let defaults: UserDefaults
 
@@ -57,19 +62,33 @@ public struct PushShared: @unchecked Sendable {
 
     /* ---------- Unread ---------- */
 
-    /// One workspace's count, as a notification just said it.
-    public func setUnread(_ count: Int, for ws: String) {
+    /// One workspace's count, as a notification or word of a read says it:
+    /// `at` is when that was written (milliseconds, its domain's clock).
+    /// False, and nothing kept, when something written later has said the
+    /// count already. What does not say when it was written is taken as it
+    /// comes.
+    @discardableResult
+    public func setUnread(_ count: Int, for ws: String, at: Double?) -> Bool {
+        if let at {
+            guard at >= defaults.double(forKey: Self.counted + ws) else { return false }
+            defaults.set(at, forKey: Self.counted + ws)
+        }
         defaults.set(max(0, count), forKey: Self.unread + ws)
+        return true
     }
 
-    /// Every workspace's count, as the app knows them: these and no others.
+    /// Every workspace's count, as the app knows them from its domains:
+    /// these and no others.
     public func keep(unread counts: [String: Int]) {
         var kept: [String: Int] = [:]
         for key in keys(Self.unread) {
             let ws = String(key.dropFirst(Self.unread.count))
             if counts[ws] == nil { defaults.removeObject(forKey: key) } else { kept[ws] = defaults.integer(forKey: key) }
         }
-        for (ws, count) in counts where kept[ws] != max(0, count) { setUnread(count, for: ws) }
+        for key in keys(Self.counted) where counts[String(key.dropFirst(Self.counted.count))] == nil {
+            defaults.removeObject(forKey: key)
+        }
+        for (ws, count) in counts where kept[ws] != max(0, count) { defaults.set(max(0, count), forKey: Self.unread + ws) }
     }
 
     /// What the app's icon says: every workspace's count added up.

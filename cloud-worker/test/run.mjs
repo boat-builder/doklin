@@ -9166,6 +9166,7 @@ await test("push: a person's device signs up to be told while its app is closed 
 await test("push: what the worker seals is what a phone opens — the fixture every side is held to", async () => {
   const fixture = JSON.parse(readFileSync(path.join(workerDir, "..", "verify-harness", "push-fixture.json"), "utf8"));
   assert.deepEqual(unseal(fixture.key, fixture.sealed), fixture.payload, "the fixture opens as a phone opens one");
+  assert.deepEqual(unseal(fixture.key, fixture.read.sealed), fixture.read.payload, "and so does its word of a read");
   assert.deepEqual(
     Buffer.from(hkdfSync("sha256", Buffer.from(fixture.secret, "base64"), Buffer.alloc(0), `doklin-push-1:${fixture.keyId}`, 32)).toString("base64"),
     fixture.key,
@@ -9356,6 +9357,116 @@ await test("push: somebody added to a private library is told so by its name, at
     assert.equal((await call("/api/push", { method: "DELETE", token: phone.token, device: "d-sherinphone" })).status, 204);
   });
   db.run("DELETE FROM notifications");
+});
+
+await test("push: read on one device, a person's other phones are told what is left unread — sealed, as what shows nothing; never the device that read, never for what was read already", async () => {
+  db.run("DELETE FROM notifications");
+  const maya = MAYA.member.id;
+  const workspace = (await call("/api/workspace", { token: OWNER })).json;
+  const [note] = entryAt(storedManifest(), "mentions/Plan.md");
+  // Maya has a Mac, which did not sign up, a phone, and now an iPad that runs a build from Xcode.
+  const pad = await phoneOf(MAYA.token, "MAYAPHNE000000000004", "d-mayapad2", "Maya's iPad");
+  const PAD = { ...pad, device: "d-mayapad2", address: "ad".repeat(32), key: pushKey(), keyId: "00000000000000ad" };
+  assert.equal((await signUp(pad.token, PAD.device, { address: PAD.address, env: "sandbox", key: PAD.key, keyId: PAD.keyId })).status, 204);
+  const unreadIds = () => db.rows("SELECT id FROM notifications WHERE member_id = ? AND read_at IS NULL ORDER BY at DESC, id DESC", maya).map((r) => r.id);
+  // What a device opens, less when it was worked out: that is the clock's, as a notification's `at` is.
+  const began = Date.now();
+  const opened = (key, sealed) => {
+    const { at, ...rest } = unseal(key, sealed);
+    assert.ok(Number.isInteger(at) && at >= began && at <= Date.now(), "it says when it was worked out");
+    return rest;
+  };
+
+  await withRelay(() => undefined, async (asked) => {
+    // Three of hers, a second apart.
+    for (const [i, file] of [note, "f-nowhere01", "f-nowhere02"].entries()) {
+      await mention(MEMBER, [{ space: "", file, people: [maya] }]);
+      db.run("UPDATE notifications SET at = at - ? WHERE member_id = ? AND file_id = ?", (3 - i) * 1000, maya, file);
+    }
+    const [newest, middle, oldest] = unreadIds();
+    asked.length = 0;
+
+    // Read on the Mac: the phone and the iPad are told, each under its own key.
+    const read = await markRead(MAYA.token, { ids: [middle] }, "d-maya");
+    assert.deepEqual([read.status, read.json], [200, { unread: 2 }]);
+    assert.equal(asked.length, 1, "one request");
+    const [request] = asked;
+    assert.deepEqual([request.url, request.method, request.headers], ["https://push.doklin.cc/v1/push", "POST", { "content-type": "application/json" }]);
+    const byTo = Object.fromEntries(request.pushes.map((p) => [p.to, p]));
+    assert.deepEqual(Object.keys(byTo).sort(), [MAYA_PHONE.address, PAD.address].sort());
+    const { sealed, ...plain } = byTo[MAYA_PHONE.address];
+    assert.deepEqual(plain, { to: MAYA_PHONE.address, env: "production", kind: "read", id: `read-${MAYA_PHONE.keyId}`, key: MAYA_PHONE.keyId });
+    assert.deepEqual([byTo[PAD.address].env, byTo[PAD.address].id, byTo[PAD.address].key], ["sandbox", `read-${PAD.keyId}`, PAD.keyId]);
+    // What is left, never what was read: the newest of these is the whole of it.
+    const left = { v: 1, kind: "read", ws: workspace.id, unread: 2, left: [newest, oldest] };
+    assert.deepEqual(opened(MAYA_PHONE.key, sealed), left);
+    assert.deepEqual(opened(PAD.key, byTo[PAD.address].sealed), left);
+    assert.equal(unseal(MAYA_PHONE.key, sealed).at, unseal(PAD.key, byTo[PAD.address].sealed).at);
+    assert.throws(() => unseal(MAYA_PHONE.key, byTo[PAD.address].sealed));
+    for (const word of [newest, middle, oldest, workspace.id, workspace.name, maya, "Maya"]) {
+      assert.ok(!request.text.includes(word), `the relay is not told ${word}`);
+    }
+
+    // Read already: nothing is new, and nothing is sent.
+    assert.deepEqual((await markRead(MAYA.token, { ids: [middle] }, "d-maya")).json, { unread: 2 });
+    assert.equal(asked.length, 1);
+
+    // Read on the phone: it knows, and only the iPad is told.
+    assert.deepEqual((await markRead(MAYA_PHONE.token, { ids: [newest] }, MAYA_PHONE.device)).json, { unread: 1 });
+    assert.deepEqual(asked[1].pushes.map((p) => p.to), [PAD.address]);
+    assert.deepEqual(opened(PAD.key, asked[1].pushes[0].sealed), { ...left, unread: 1, left: [oldest] });
+
+    // In a browser, every one of them: both are told there is nothing left.
+    const web = await browser("/api/web/session", {
+      method: "POST",
+      device: "d-mayaweb",
+      body: { code: await codeFor("MAYAWEB0000000000001", MAYA.token), deviceId: "d-mayaweb", deviceName: "Safari on a Mac" },
+    });
+    assert.equal(web.status, 201, web.text);
+    assert.equal((await browser("/api/notifications/read", { method: "POST", device: "d-mayaweb", cookie: cookieOf(web), body: { all: true } })).json.unread, 0);
+    assert.equal((await call(`/api/auth/devices/${web.json.tokenId}`, { method: "DELETE", token: MAYA.token, device: "d-maya" })).status, 204);
+    assert.deepEqual(asked[2].pushes.map((p) => p.to).sort(), [MAYA_PHONE.address, PAD.address].sort());
+    assert.deepEqual(opened(MAYA_PHONE.key, asked[2].pushes.find((p) => p.to === MAYA_PHONE.address).sealed), { ...left, unread: 0, left: [] });
+    assert.equal((await markRead(MAYA.token, { all: true }, "d-maya")).json.unread, 0);
+    assert.equal(asked.length, 3, "all of nothing is nothing new");
+
+    // More unread than the count says: the newest hundred, and where they stop — older banners are not this one's to take down.
+    const insert = "INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at) VALUES (?, 'mention', ?, '', ?, ?)";
+    for (let i = 0; i < 105; i += 1) db.run(insert, maya, ALICE.id, `f-many${String(i).padStart(4, "0")}`, 1_782_900_000_000 + i * 1000);
+    const all = unreadIds();
+    assert.equal(all.length, 105);
+    assert.deepEqual((await markRead(MAYA.token, { ids: [all[0]] }, "d-maya")).json, { unread: 100 });
+    const sealedMany = asked[3].pushes.find((p) => p.to === MAYA_PHONE.address).sealed;
+    const many = opened(MAYA_PHONE.key, sealedMany);
+    // The fields a phone reads, by the names the fixture every side is held to has.
+    const fixture = JSON.parse(readFileSync(path.join(workerDir, "..", "verify-harness", "push-fixture.json"), "utf8"));
+    assert.deepEqual(Object.keys(unseal(MAYA_PHONE.key, sealedMany)).sort(), Object.keys(fixture.read.payload).sort());
+    assert.deepEqual(many, { v: 1, kind: "read", ws: workspace.id, unread: 100, left: all.slice(1, 101), since: 1_782_900_000_000 + 4 * 1000 });
+    assert.ok(new TextEncoder().encode(JSON.stringify({ aps: { "content-available": 1 }, sealed: asked[3].pushes[0].sealed, key: PAD.keyId })).length <= 4096, "which Apple's size takes");
+
+    // The superadmin's switch is for this too, and a person with no phone asks the relay nothing.
+    assert.equal((await call("/api/settings/push", { method: "PUT", token: OWNER, body: { on: false } })).status, 200);
+    assert.equal((await markRead(MAYA.token, { ids: [all[1]] }, "d-maya")).status, 200);
+    assert.equal(asked.length, 4, "off, nothing leaves the domain");
+    assert.equal((await call("/api/settings/push", { method: "PUT", token: OWNER, body: { on: true } })).status, 200);
+    await mention(MEMBER, [{ space: "", file: note, people: [JO.member.id] }]);
+    assert.equal((await markRead(JO.token, { all: true }, "d-jo")).json.unread, 0);
+    assert.equal(asked.length, 4);
+  });
+
+  // An address the relay says is gone is forgotten here as well, and a relay's bad day costs the read nothing.
+  await withRelay((pushes) => pushes.map((p) => (p.to === PAD.address ? "gone" : "sent")), async (asked) => {
+    assert.equal((await markRead(MAYA.token, { all: true }, "d-maya")).json.unread, 0);
+    assert.equal(asked.length, 1);
+    assert.ok(!signedUp().some((r) => r.token_id === pad.tokenId), "the iPad is gone from the list");
+  });
+  db.run("INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at) VALUES (?, 'mention', ?, '', ?, ?)", maya, ALICE.id, note, Date.now());
+  await withRelay(() => new Error("no route"), async (asked) => {
+    assert.deepEqual((await markRead(MAYA.token, { all: true }, "d-maya")).json, { unread: 0 });
+    assert.equal(asked.length, 2, "tried once more, then let go");
+  });
+  assert.equal((await call(`/api/auth/devices/${pad.tokenId}`, { method: "DELETE", token: MAYA.token, device: "d-maya" })).status, 204);
+  assert.deepEqual(signedUp().map((r) => r.token_id).sort(), [MAYA_PHONE.tokenId, BO_PHONE.tokenId].sort());
 });
 
 await test("push: nothing is sent where nobody signed up, to a device that signed out, or once the superadmin says so — and a relay's bad day costs the request nothing", async () => {

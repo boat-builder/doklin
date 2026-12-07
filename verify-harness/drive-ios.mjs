@@ -237,26 +237,34 @@ async function sharedWithSherin(name) {
   return `shared ${name}`;
 }
 
-/** The notification `id` as the workspace's worker handed it to the relay
- *  (serve-worker.mjs stands in for it) for the device Apple reaches at `to`:
- *  which of Apple's services it named, and what was sealed, opened as that
- *  device opens it — with the key its `secret` (hex) makes for this workspace
- *  (verify-harness/push-fixture.json). A worker sends after it has answered,
- *  so it is waited for. */
-async function pushedTo(to, id, secret) {
-  let found;
-  await eventually(async () => {
-    const handed = await (await fetch(`${WORKER}/__relay`)).json();
-    found = handed.find((push) => push.to === to && push.id === id);
-    return found !== undefined;
-  });
-  if (!found) throw new Error(`the relay was handed no notification ${id} for ${to}`);
+/** Everything the workspace's worker has handed the relay, oldest first
+ *  (serve-worker.mjs stands in for it). */
+const handedToTheRelay = async () => (await fetch(`${WORKER}/__relay`)).json();
+
+/** What the relay was handed for a device, as that device has it: which of
+ *  Apple's services it named, which kind it is, and what was sealed, opened
+ *  with the key the device's `secret` (hex) makes for this workspace
+ *  (verify-harness/push-fixture.json). */
+function asThePhoneOpensIt(found, secret) {
   const key = hkdfSync("sha256", Buffer.from(secret, "hex"), Buffer.alloc(0), `doklin-push-1:${found.key}`, 32);
   const bytes = Buffer.from(found.sealed, "base64");
   const opening = createDecipheriv("aes-256-gcm", Buffer.from(key), bytes.subarray(0, 12));
   opening.setAuthTag(bytes.subarray(bytes.length - 16));
   const opened = JSON.parse(Buffer.concat([opening.update(bytes.subarray(12, bytes.length - 16)), opening.final()]).toString("utf8"));
   return JSON.stringify({ env: found.env, kind: found.kind, opened });
+}
+
+/** The notification `id` as the workspace's worker handed it to the relay
+ *  for the device Apple reaches at `to`. A worker sends after it has
+ *  answered, so it is waited for. */
+async function pushedTo(to, id, secret) {
+  let found;
+  await eventually(async () => {
+    found = (await handedToTheRelay()).find((push) => push.to === to && push.id === id);
+    return found !== undefined;
+  });
+  if (!found) throw new Error(`the relay was handed no notification ${id} for ${to}`);
+  return asThePhoneOpensIt(found, secret);
 }
 
 /** The private libraries Cy made, by name: their ids. */
@@ -298,6 +306,35 @@ async function outOfLibrary(name) {
   if (!id) throw new Error(`Cy made no private library called ${name}`);
   await cy.call(`/api/spaces/${id}/members/${cy.sherin.id}`, { method: "DELETE" }, 204);
   return `Sherin is no longer in ${name}`;
+}
+
+/** Cy mentions Sherin in the note of the folder called `name` that he shares
+ *  with her (`sharedWithSherin`), as his Mac says once a save of his has
+ *  synced: she is told. */
+async function cyMentionsSherin(name) {
+  const cy = await cyAndSherin(`mention Sherin in ${name}`);
+  const listed = await (await cy.call("/api/spaces", {}, 200)).json();
+  const space = listed.spaces.find((s) => s.kind === "folder" && s.name === name && !s.deletedAt);
+  if (!space) throw new Error(`Cy shares nothing called ${name}`);
+  const items = [{ space: space.id, file: fidOf(`${space.id}/Numbers.md`), people: [cy.sherin.id] }];
+  await cy.call("/api/notifications/mentions", { method: "POST", body: JSON.stringify({ items }) }, 202);
+  return `mentioned Sherin in ${name}`;
+}
+
+/** Sherin reads the notification `id` on another device of hers. Her phone,
+ *  which Apple reaches at `to`, is sent word of what she has left unread:
+ *  what the relay was handed for it then, as the phone opens it. */
+async function readElsewhere(id, to, secret) {
+  const before = (await handedToTheRelay()).length;
+  const res = await fetch(`${WORKER}/api/notifications/read`, { method: "POST", headers: asOwner, body: JSON.stringify({ ids: [id] }) });
+  if (!res.ok) throw new Error(`Sherin could not read ${id} on her other device: ${res.status} ${await res.text()}`);
+  let found;
+  await eventually(async () => {
+    found = (await handedToTheRelay()).slice(before).find((push) => push.to === to && push.kind === "read");
+    return found !== undefined;
+  });
+  if (!found) throw new Error(`the relay was handed no word for ${to} that ${id} was read`);
+  return asThePhoneOpensIt(found, secret);
 }
 
 /** Cy, told of being mentioned by Sherin in the document at `path` of
@@ -452,7 +489,11 @@ async function eventually(check) {
  *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document.
  *    /pushed?to=<address>&id=<notification>&secret=<hex>
  *                          what the workspace's worker handed the relay for a phone whose app is
- *                          closed, opened as that phone opens it. */
+ *                          closed, opened as that phone opens it.
+ *    /mentions?name=<name> Cy mentioning Sherin in the note of the folder he shares with her.
+ *    /read?id=<notification>&to=<address>&secret=<hex>
+ *                          Sherin reading a notification on another device of hers: the word of
+ *                          what is left that the relay was handed for her phone, as it opens it. */
 async function serveAsks() {
   const server = createHttpServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -466,6 +507,8 @@ async function serveAsks() {
       "/deleted": () => deletedElsewhere(url.searchParams.get("name") ?? ""),
       "/mentioned": () => cyWasMentioned(url.searchParams.get("path") ?? ""),
       "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),
+      "/mentions": () => cyMentionsSherin(url.searchParams.get("name") ?? ""),
+      "/read": () => readElsewhere(url.searchParams.get("id") ?? "", url.searchParams.get("to") ?? "", url.searchParams.get("secret") ?? ""),
     };
     const asked = asks[url.pathname]?.() ?? Promise.reject(new Error(`nothing at ${url.pathname}`));
     asked.then(
