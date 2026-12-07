@@ -596,47 +596,6 @@ function startSimulator(simulator) {
   }
 }
 
-/** Where a build of the app for this simulator is, and the id iOS knows it
- *  by: the project's own answer, never retyped. */
-function builtApp(common) {
-  const said = execFileSync("xcodebuild", [...common, "-showBuildSettings", "-json"], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const app = JSON.parse(said.slice(said.indexOf("[")))
-    .map((target) => target.buildSettings)
-    .find((settings) => settings.PRODUCT_TYPE === "com.apple.product-type.application");
-  if (!app) throw new Error("The Doklin scheme builds no app.");
-  return { path: join(app.TARGET_BUILD_DIR, app.WRAPPER_NAME), id: app.PRODUCT_BUNDLE_IDENTIFIER };
-}
-
-/** How long XCTest waits for a launch before it fails the test that asked
- *  for it, in milliseconds, and so how long the first launch is left to
- *  itself here. */
-const FIRST_LAUNCH = 30_000;
-
-/**
- * Start the app once, leave it be, and stop it, before any test starts it.
- * The first launch on a simulator that never ran the app is the slow one: 12
- * to more than 28 seconds on GitHub's Mac, against 6 for each launch after
- * it, and XCTest waits about 28. Left to the first journey, that launch
- * failed it at `app.launch()` ("Timed out while acquiring background
- * assertion"), on a simulator that had been up for five minutes:
- * `startSimulator` is not enough by itself. `simctl launch` answers once the
- * app's process is there, which is before that launch is over, so the app
- * is then given as long as XCTest would have given it.
- */
-async function launchOnce(simulator, common) {
-  const app = builtApp(common);
-  const simctl = (...args) => execFileSync("xcrun", ["simctl", ...args], { stdio: "inherit", timeout: SIMULATOR_START });
-  simctl("install", simulator.udid, app.path);
-  simctl("launch", simulator.udid, app.id);
-  await new Promise((resolve) => setTimeout(resolve, FIRST_LAUNCH));
-  simctl("terminate", simulator.udid, app.id);
-  console.log(`the app was started once on ${simulator.name}, before the tests start it`);
-}
-
 async function driveApp() {
   // What a journey asks of the domain's side (ios/DoklinUITests/UITestCase.swift).
   const asks = await serveAsks();
@@ -653,41 +612,36 @@ async function driveApp() {
   const log = createWriteStream(join(out, "xcodebuild.log"));
   // What a reader of the run wants: the screens, the tests, and anything that went wrong.
   const worthSaying = /^UI> |^Test (Case|Suite) |^\s*Executed |^\*\* |error:|: error |Testing failed|Testing started/;
-  const common = [
-    "-project", join(ROOT, "ios/Doklin.xcodeproj"),
-    "-scheme", "Doklin",
-    "-destination", `id=${simulator.udid}`,
-    ...(process.env.DOKLIN_DERIVED_DATA ? ["-derivedDataPath", process.env.DOKLIN_DERIVED_DATA] : []),
-  ];
-  /** One xcodebuild action, its whole output in the log and what is worth saying said. Answers its exit status. */
-  const xcodebuild = (action, more = []) =>
-    new Promise((resolve, reject) => {
-      const child = spawn("xcodebuild", [action, ...common, ...more], {
+  const status = await new Promise((resolve, reject) => {
+    const child = spawn(
+      "xcodebuild",
+      [
+        "test",
+        "-project", join(ROOT, "ios/Doklin.xcodeproj"),
+        "-scheme", "Doklin",
+        "-destination", `id=${simulator.udid}`,
+        "-resultBundlePath", result,
+        ...(process.env.DOKLIN_ONLY ? [`-only-testing:DoklinUITests/${process.env.DOKLIN_ONLY}`] : []),
+        ...(process.env.DOKLIN_DERIVED_DATA ? ["-derivedDataPath", process.env.DOKLIN_DERIVED_DATA] : []),
+      ],
+      {
         // xcodebuild hands the test runner every variable named TEST_RUNNER_<name>, as <name>.
         env: { ...process.env, TEST_RUNNER_DOKLIN_TEST_DRIVE: asks.at },
         stdio: ["ignore", "pipe", "pipe"],
-      });
-      let rest = "";
-      const hear = (chunk) => {
-        log.write(chunk);
-        const lines = (rest + chunk).split("\n");
-        rest = lines.pop();
-        for (const line of lines) if (worthSaying.test(line)) console.log(line);
-      };
-      child.stdout.on("data", hear);
-      child.stderr.on("data", hear);
-      child.on("error", reject);
-      child.on("exit", (code) => resolve(code ?? 1));
-    });
-  // Built apart from being tested, so that the app is started once in between (`launchOnce`).
-  let status = await xcodebuild("build-for-testing");
-  if (status === 0) {
-    await launchOnce(simulator, common);
-    status = await xcodebuild("test-without-building", [
-      "-resultBundlePath", result,
-      ...(process.env.DOKLIN_ONLY ? [`-only-testing:DoklinUITests/${process.env.DOKLIN_ONLY}`] : []),
-    ]);
-  }
+      },
+    );
+    let rest = "";
+    const hear = (chunk) => {
+      log.write(chunk);
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop();
+      for (const line of lines) if (worthSaying.test(line)) console.log(line);
+    };
+    child.stdout.on("data", hear);
+    child.stderr.on("data", hear);
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code ?? 1));
+  });
   await new Promise((resolve) => log.end(resolve));
   asks.close();
 
