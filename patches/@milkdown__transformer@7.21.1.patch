@@ -1,0 +1,30 @@
+diff --git a/lib/index.js b/lib/index.js
+index 1afa101c8e31f634cd86a1f13f83cace3967556e..bd0219373c27aef12cb3e8c8a99999fd8a4ba1d6 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -64,10 +64,10 @@ var ParserState = class extends Stack {
+ 			if (this.#hasText(a) && this.#hasText(b) && Mark.sameSet(a.marks, b.marks)) return this.schema.text(a.text + b.text, a.marks);
+ 		};
+ 		this.#matchTarget = (node) => {
+-			const result = Object.values({
++			const result = (this.matchable ??= Object.values({
+ 				...this.schema.nodes,
+ 				...this.schema.marks
+-			}).find((x) => {
++			})).find((x) => {
+ 				return x.spec.parseMarkdown.match(node);
+ 			});
+ 			if (!result) throw parserMatchError(node);
+@@ -207,10 +207,10 @@ var SerializerState = class extends Stack {
+ 		super();
+ 		this.#marks = Mark.none;
+ 		this.#matchTarget = (node) => {
+-			const result = Object.values({
++			const result = (this.matchable ??= Object.values({
+ 				...this.schema.nodes,
+ 				...this.schema.marks
+-			}).find((x) => {
++			})).find((x) => {
+ 				return x.spec.toMarkdown.match(node);
+ 			});
+ 			if (!result) throw serializerMatchError(node.type);

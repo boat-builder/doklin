@@ -885,6 +885,11 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - The focused pane has no editor until its tab's document is installed
   (`editorHere`, `App.tsx`): one made while the document is read would be
   made of the last note's text and thrown away.
+- `patches/` (pnpm's `patchedDependencies`, in `pnpm-workspace.yaml`):
+  Milkdown's transformer lists every node and mark type again for each node
+  it reads or writes. The patch keeps the list; drop it when a Milkdown
+  release does. pnpm 9 refuses that file ("packages field missing or
+  empty"): the repo needs pnpm 10 (`engines` in `package.json`).
 - Tables (`src/tables.ts`, which sets up `src/tableCells.ts`,
   `src/tableClipboard.ts`, `src/tableCellBreaks.ts` and
   `src/tableCommands.ts` in every editor, the iPhone's page too): nothing

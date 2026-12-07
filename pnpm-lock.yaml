@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@milkdown/transformer@7.21.1':
+    hash: 47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04
+    path: patches/@milkdown__transformer@7.21.1.patch
+
 importers:
 
   .:
@@ -2548,7 +2553,7 @@ snapshots:
       '@milkdown/preset-commonmark': 7.21.1
       '@milkdown/preset-gfm': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       '@milkdown/utils': 7.21.1
       '@types/lodash-es': 4.17.12
       clsx: 2.1.1
@@ -2566,7 +2571,7 @@ snapshots:
       '@milkdown/ctx': 7.21.1
       '@milkdown/exception': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       remark-parse: 11.0.0
       remark-stringify: 11.0.0
       unified: 11.0.5
@@ -2626,7 +2631,7 @@ snapshots:
       '@milkdown/preset-commonmark': 7.21.1
       '@milkdown/preset-gfm': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       '@milkdown/utils': 7.21.1
     transitivePeerDependencies:
       - '@codemirror/language'
@@ -2670,7 +2675,7 @@ snapshots:
       '@milkdown/core': 7.21.1
       '@milkdown/ctx': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       '@milkdown/utils': 7.21.1
     transitivePeerDependencies:
       - supports-color
@@ -2758,7 +2763,7 @@ snapshots:
       '@milkdown/ctx': 7.21.1
       '@milkdown/exception': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       '@milkdown/utils': 7.21.1
       remark-inline-links: 7.0.0
       unist-util-visit: 5.1.0
@@ -2773,7 +2778,7 @@ snapshots:
       '@milkdown/exception': 7.21.1
       '@milkdown/preset-commonmark': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       '@milkdown/utils': 7.21.1
       prosemirror-safari-ime-span: 1.0.2
       remark-gfm: 4.0.1
@@ -2813,7 +2818,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@milkdown/transformer@7.21.1':
+  '@milkdown/transformer@7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)':
     dependencies:
       '@milkdown/exception': 7.21.1
       '@milkdown/prose': 7.21.1
@@ -2828,7 +2833,7 @@ snapshots:
       '@milkdown/ctx': 7.21.1
       '@milkdown/exception': 7.21.1
       '@milkdown/prose': 7.21.1
-      '@milkdown/transformer': 7.21.1
+      '@milkdown/transformer': 7.21.1(patch_hash=47ab9088dcd8a294ec761840e0c0fdf8555753ebea23c7ecda52a621f27b6d04)
       nanoid: 5.1.11
     transitivePeerDependencies:
       - supports-color
