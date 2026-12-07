@@ -44,6 +44,7 @@ use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
 use super::push::{self, SharedPush};
 use super::remote::{
     Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
+    UnownedLibrary,
 };
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
 use super::layout;
@@ -267,6 +268,15 @@ pub enum EngineCmd {
     RenameLibrary {
         id: String,
         name: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// The private libraries left with nobody: the superadmin's to see.
+    UnownedLibraries {
+        reply: oneshot::Sender<Result<Vec<UnownedLibrary>, String>>,
+    },
+    /// Take over one of them: the superadmin becomes its one person.
+    AdoptLibrary {
+        id: String,
         reply: oneshot::Sender<Result<(), String>>,
     },
     /// *Copy link*: the section and file id of `rel` (workspace-relative),
@@ -3426,6 +3436,47 @@ impl<R: Remote> Engine<R> {
         Ok(())
     }
 
+    /// A failed call about a private library left with nobody, in a
+    /// sentence: the domain's own for anybody but the superadmin
+    /// (`refusal`, cloud-worker/src/roles.ts), which a `403` here stands for.
+    fn describe_unowned(&self, e: RemoteError) -> String {
+        match e {
+            RemoteError::Forbidden => {
+                "Only the workspace's superadmin can take over a private library that has nobody in it.".to_string()
+            }
+            RemoteError::NotFound => {
+                "That library can't be taken over any more: somebody is in it again, or its thirty days are up.".to_string()
+            }
+            other => super::flows::describe(&self.cfg.domain, other.into()),
+        }
+    }
+
+    /// The private libraries left with nobody, oldest first: what the
+    /// superadmin can take over before the domain erases each, thirty days
+    /// after its last person was removed. Asked of the domain each time:
+    /// nothing of one is on any device.
+    pub(crate) async fn unowned_libraries(&self) -> Result<Vec<UnownedLibrary>, String> {
+        self.remote.unowned_libraries().await.map_err(|e| self.describe_unowned(e))
+    }
+
+    /// Take over a private library left with nobody: this person, the
+    /// superadmin, becomes the one person in it, and it comes back with
+    /// its history and what was shared from inside it. Its folder is here
+    /// at once, and its files by the pass this starts.
+    pub(crate) async fn adopt_library(&mut self, id: &str) -> Result<(), String> {
+        if self.spaces.is_none() {
+            return Err(self.not_caught_up());
+        }
+        let mine = self.remote.adopt_library(id).await.map_err(|e| self.describe_unowned(e))?;
+        let list = self.spaces.get_or_insert_with(Vec::new);
+        list.retain(|s| s.id != id);
+        list.push(mine);
+        // What was deleted with it is listed again by the next poll.
+        self.reconcile_spaces().await;
+        self.refresh_status();
+        Ok(())
+    }
+
     /// This person is off a share, by something done on this Mac: the list
     /// says so now rather than at the next poll, and its copy goes.
     async fn forget_space(&mut self, id: &str) {
@@ -4176,6 +4227,14 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::RenameLibrary { id, name, reply }) => {
                         let _ = reply.send(self.rename_library(&id, &name).await);
+                    }
+                    Some(EngineCmd::UnownedLibraries { reply }) => {
+                        let _ = reply.send(self.unowned_libraries().await);
+                    }
+                    Some(EngineCmd::AdoptLibrary { id, reply }) => {
+                        let adopted = self.adopt_library(&id).await;
+                        cycle_now = adopted.is_ok();
+                        let _ = reply.send(adopted);
                     }
                     Some(EngineCmd::LinkTo { rel, reply }) => {
                         let linked = if !crate::is_document(&rel) {

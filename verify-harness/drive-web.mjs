@@ -87,7 +87,15 @@
 //   - Shared with me is listed only while it holds something;
 //   - a private library made on the domain is a list of its own after
 //     Library for the people in it and nobody else: a note is made in it,
-//     and somebody added to it is told and has it.
+//     and somebody added to it is told and has it;
+//   - one is made in a browser, from Library's heading or the workspace's
+//     menu, and to a third person outside it does not exist: no list of it,
+//     nothing found by search, none of its notes among what links to a note
+//     of Library, nothing told, nothing answered by hand;
+//   - its people are added, taken out and leave from *People…*, and its
+//     last person is told why they cannot;
+//   - it is renamed, deleted and restored for everyone in it, and one left
+//     with nobody is taken over by the superadmin from *Recently deleted*.
 //
 // And tags (the `tags` group), which the worker's index answers in a browser:
 //
@@ -2407,6 +2415,308 @@ async function driveSharing(name) {
       linkSaid &&
       String(await boss.copied()).includes(`&s=${libraryId}&`),
     `${foLists.join(" | ")} // ${addedSaid}`,
+  );
+
+  /* 10 — a private library made in the browser: *New Private Library…* on
+          Library's heading, a name and the people picked. It is theirs and
+          nobody else's: somebody outside it has no list of it, finds nothing
+          of it by search, sees none of its notes among what links to a note
+          of Library, is told nothing of it, and is refused it asked for by
+          hand. */
+  const OUT_EMAIL = `out-${name}@example.com`;
+  const outCode = Array.from({ length: 20 }, () => CROCKFORD[Math.floor(Math.random() * 32)]).join("");
+  const outInvited = await owner("/api/auth/invites", { method: "POST", json: { email: OUT_EMAIL, name: `Out ${name}`, codeHash: sha(outCode), expiresAt: Date.now() + 86_400_000 } });
+  if (outInvited.status !== 201) throw new Error(`could not invite a third person: ${outInvited.status}`);
+  const out = await open("somebody outside");
+  await out.signIn(`doklin-invite ${ORIGIN} dkln-${outCode.slice(0, 5)}-${outCode.slice(5, 10)}-${outCode.slice(10, 15)}-${outCode.slice(15)}`);
+  const outsider = (await (await owner("/api/auth/members")).json()).members.find((m) => m.email === OUT_EMAIL);
+  const LEGAL = `Legal ${name}`;
+  const WORD = `zebrafish${name}`;
+  const PACT = `Pact-${name}.md`;
+  await other.ask(`/api/web/doc?path=${encodeURIComponent(PACT)}`, { method: "PUT", body: JSON.stringify({ md: { text: "# Pact\n\nWhat a note of the library points at.\n", ifRev: null } }) });
+  const libOf = (who, called) => who.page.locator(`[data-testid="section-team"][data-library="${called}"]`);
+  const countOf = async (who, called) => (await libOf(who, called).locator('[data-testid="section-team-people"]').innerText()).trim();
+  const headMenu = async (who, called, label) => {
+    await libOf(who, called).locator('[data-testid="section-team-toggle"]').click({ button: "right" });
+    await who.page.locator(".sidebar-menu-item").filter({ hasText: new RegExp(`^${label}$`) }).click();
+  };
+  const closeLibrary = async (who) => {
+    await who.page.locator('[data-testid="library-dialog"] .modal-close').click();
+    await who.at("library-dialog").waitFor({ state: "detached", timeout: 15_000 });
+  };
+  /** The People dialog's count, as written (its label is set in capitals). */
+  const peopleSaid = async (who) => ((await who.at("library-count").textContent({ timeout: 15_000 })) ?? "").trim();
+  const inDialog = async (who) => (await who.at("library-members").locator(".space-person-name").allInnerTexts()).map((t) => t.trim());
+  from = answered.length;
+  await boss.at("section-library-toggle").click({ button: "right" });
+  await boss.page.locator(".sidebar-menu-item").filter({ hasText: /^New Private Library…$/ }).click();
+  await boss.at("library-people").waitFor({ timeout: 15_000 });
+  const newLibraryHint = await dialogText(boss, "library-hint");
+  await boss.at("library-name").fill("Library");
+  await boss.at("library-submit").click();
+  const reservedSaid = await dialogText(boss, "library-error");
+  await boss.at("library-name").fill(LEGAL);
+  await boss.at(`library-pick-${them.id}`).check();
+  await boss.at("library-submit").click();
+  const legalListed = await libOf(boss, LEGAL).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const legalCall = answered.slice(from).findLast((a) => a.method === "POST" && a.path === "/api/spaces" && a.status === 201);
+  const legalSent = legalCall ? JSON.parse(legalCall.body) : {};
+  const legal = (await spacesNow()).find((s) => s.name === LEGAL);
+  const legalPut = await other.ask(`/api/web/doc?space=${legal?.id}&path=Merger.md`, {
+    method: "PUT",
+    body: JSON.stringify({ md: { text: `# Merger\n\nTerms for ${WORD}. See [the pact](../Library/${PACT}).\n`, ifRev: null } }),
+  });
+  await again(fo);
+  await again(out);
+  /** The names of the notes a search for `word` lists; `wanted`: wait for one. */
+  const finds = async (who, word, wanted) => {
+    const at = answered.length;
+    await who.page.locator(".sidebar-search").click();
+    await who.page.locator(".ws-search-input").fill(word);
+    if (wanted) await who.page.locator(".ws-result-row", { hasText: word }).first().waitFor({ timeout: 30_000 }).catch(() => {});
+    else {
+      await until(async () => answered.slice(at).some((a) => a.method === "GET" && a.path.startsWith("/api/web/search") && a.path.includes(word) && a.status === 200), 30_000);
+      await who.page.waitForTimeout(800);
+    }
+    const names = (await who.page.locator(".ws-result-file-name").allInnerTexts()).map((n) => n.trim());
+    await who.page.locator('button[title="Back to files"]').click();
+    return names;
+  };
+  /** The notes listed as linking to Library's Pact; `wanted`: wait for one. */
+  const linkers = async (who, wanted) => {
+    const at = answered.length;
+    await row(who, `Library/${PACT}`).click();
+    await editorHas(who, "What a note of the library points at.");
+    const names = () => who.page.locator('.editor-pane.is-focused [data-testid="linked-from"] .doc-linked-from-row .name').allInnerTexts();
+    if (wanted) await until(async () => ((await names()).includes(wanted) ? true : null), 30_000);
+    else {
+      await until(async () => answered.slice(at).some((a) => a.method === "GET" && a.path.startsWith("/api/web/links") && a.path.includes(encodeURIComponent(PACT)) && a.status === 200), 30_000);
+      await who.page.waitForTimeout(800);
+    }
+    return (await names()).map((n) => n.trim());
+  };
+  /** The library's manifest, asked for as the page asks for one. */
+  const byHand = (who) =>
+    who.page.evaluate(
+      async (path) => (await fetch(path, { headers: { "content-type": "application/json", "x-doklin-device": localStorage.getItem("doklin:web:device") ?? "" } })).status,
+      `/api/spaces/${legal?.id}/manifest`,
+    );
+  const foFinds = await finds(fo, WORD, true);
+  const foLinkers = await linkers(fo, "Merger");
+  const outLists = await lists(out);
+  const outFinds = await finds(out, WORD, false);
+  const outLinkers = await linkers(out, null);
+  await out.at("bell").click();
+  await out.at("notifications").waitFor({ timeout: 15_000 });
+  await out.page.waitForTimeout(800);
+  const outTold = (await out.at("notification").allInnerTexts()).join(" | ");
+  await out.page.locator('[title="Back to files"]').click();
+  const handed = [await byHand(fo), await byHand(out)];
+  say(
+    "New Private Library… on Library's heading makes one in a browser from a name and the people picked, and a name the domain cannot give is refused in its sentence",
+    newLibraryHint === "Only the people you pick can open it. To everyone else it does not exist." &&
+      reservedSaid === "“Library” is a name Doklin uses itself. Give the library another name." &&
+      legalListed &&
+      legalSent.kind === "team" &&
+      legalSent.name === LEGAL &&
+      (legalSent.members ?? []).join() === them.id &&
+      (await countOf(boss, LEGAL)) === "2" &&
+      (await lists(boss)).join("|") === `Library|${FOUNDERS}|${LEGAL}|My files` &&
+      (await libOf(fo, LEGAL).count()) === 1,
+    `${reservedSaid} // ${JSON.stringify(legalSent)}`,
+  );
+  say(
+    "to somebody outside a private library it does not exist: no list of it in their tree, nothing of it found by search, none of its notes among what links to a note of Library, nothing told of it, and nothing answered when it is asked for by hand — while somebody in it has all of that",
+    legalPut.status === 200 &&
+      foFinds.includes("Merger") &&
+      foLinkers.includes("Merger") &&
+      handed[0] === 200 &&
+      !outLists.includes(LEGAL) &&
+      !outLists.includes(FOUNDERS) &&
+      outFinds.length === 0 &&
+      !outLinkers.includes("Merger") &&
+      !outTold.includes(LEGAL) &&
+      handed[1] === 404,
+    `in it: ${foFinds.join(",")} / ${foLinkers.join(",")} / ${handed[0]} // outside: ${outLists.join(" | ")} / ${outFinds.join(",") || "nothing found"} / ${outLinkers.join(",") || "no links"} / ${handed[1]}`,
+  );
+
+  /* 11 — People… on its heading: who is in it; somebody added has it and
+          reads it; somebody taken out loses it; somebody leaves, and it
+          goes from their browser with nothing said; its last person is told
+          why they cannot. */
+  await headMenu(boss, LEGAL, "People…");
+  await boss.at("library-members").waitFor({ timeout: 15_000 });
+  await boss.at(`library-add-${outsider.id}`).waitFor({ timeout: 15_000 });
+  const legalPeople = [await peopleSaid(boss), ...(await inDialog(boss))];
+  await boss.at(`library-add-${outsider.id}`).click();
+  const addedHere = await until(async () => (await peopleSaid(boss)) === "3 people are in it", 30_000);
+  await again(out);
+  const outHas = await libOf(out, LEGAL).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  await row(out, `${LEGAL}/Merger.md`).click();
+  const outReads = await editorHas(out, `Terms for ${WORD}.`);
+  await boss.at(`library-out-${outsider.id}`).click();
+  const takeOutAsk = (await boss.page.locator('[data-testid="library-dialog"] .cloud-inline-confirm').innerText()).replace(/\s+/g, " ").trim();
+  await boss.at(`library-out-yes-${outsider.id}`).click();
+  const takenOut = await until(async () => (await peopleSaid(boss)) === "2 people are in it", 30_000);
+  await closeLibrary(boss);
+  await again(out);
+  const outLost = (await libOf(out, LEGAL).count()) === 0 && !(await editorHas(out, `Terms for ${WORD}.`, 1_000));
+  await headMenu(fo, LEGAL, "People…");
+  await fo.at("library-leave").waitFor({ timeout: 15_000 });
+  await fo.at("library-leave").click();
+  const libraryLeaveAsk = await dialogText(fo, "library-leave-confirm");
+  await fo.at("library-leave-yes").click();
+  const foLeft = await until(async () => (await libOf(fo, LEGAL).count()) === 0, 30_000);
+  const foDialogClosed = await until(async () => (await fo.at("library-dialog").count()) === 0, 15_000);
+  const leftQuietly = !(await toastsOf(fo)).some((t) => t.includes(LEGAL) && t.includes("no longer on this"));
+  await again(boss);
+  const aloneCount = await countOf(boss, LEGAL);
+  await headMenu(boss, LEGAL, "People…");
+  await until(async () => (await peopleSaid(boss)) === "1 person is in it", 15_000);
+  await boss.at("library-leave").click();
+  const lastSaid = await dialogText(boss, "library-error");
+  await closeLibrary(boss);
+  say(
+    "People… on a library's heading in a browser: somebody added has it and reads what is in it, somebody taken out loses it, somebody who leaves has it gone with nothing said, and its last person is told to add somebody or delete it",
+    legalPeople.join("|") === `2 people are in it|Sherin|Fo ${name}` &&
+      addedHere &&
+      outHas &&
+      outReads &&
+      takeOutAsk.startsWith("Their devices delete their copy of it.") &&
+      takenOut &&
+      outLost &&
+      libraryLeaveAsk.startsWith("It is removed from this browser and your other devices. The others keep theirs.") &&
+      foLeft &&
+      foDialogClosed &&
+      leftQuietly &&
+      aloneCount === "1" &&
+      lastSaid === "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library." &&
+      (await libOf(boss, LEGAL).count()) === 1,
+    `${legalPeople.join(" | ")} // ${libraryLeaveAsk} // ${lastSaid}`,
+  );
+
+  /* 12 — Rename… and Delete library… on its heading, and back from
+          Library's Recently deleted: each for everyone in it. */
+  const backIn = await owner(`/api/spaces/${legal?.id}/members/${them.id}`, { method: "PUT" });
+  await again(boss);
+  await again(fo);
+  const COUNSEL = `Counsel ${name}`;
+  await headMenu(boss, LEGAL, "Rename…");
+  const renameInput = libOf(boss, LEGAL).locator(".tree-create-input");
+  await renameInput.waitFor({ timeout: 15_000 });
+  await renameInput.fill(FOUNDERS);
+  await boss.page.keyboard.press("Enter");
+  const renameRefused = (await libOf(boss, LEGAL).locator(".tree-create-error").innerText({ timeout: 15_000 })).trim();
+  await renameInput.fill(COUNSEL);
+  await boss.page.keyboard.press("Enter");
+  const renamedHere = await libOf(boss, COUNSEL).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const noteFollowed = await there(boss, `${COUNSEL}/Merger.md`);
+  await again(fo);
+  const renamedForFo = (await libOf(fo, COUNSEL).count()) === 1 && (await libOf(fo, LEGAL).count()) === 0 && (await there(fo, `${COUNSEL}/Merger.md`));
+  from = answered.length;
+  await headMenu(boss, COUNSEL, "Delete library…");
+  const libraryDeleteAsk = await question(boss);
+  await boss.at("question-yes").click();
+  const libraryDeleted = await until(async () => (await libOf(boss, COUNSEL).count()) === 0, 30_000);
+  const deleteCalled = answered.slice(from).some((x) => x.method === "DELETE" && x.path === `/api/spaces/${legal?.id}` && x.status === 200);
+  await again(fo);
+  const goneForBoth = (await libOf(fo, COUNSEL).count()) === 0;
+  await boss.at("recently-deleted-button").click();
+  const deletedLibrary = boss.page.locator(`[data-testid="deleted-share"][data-share="${legal?.id}"]`);
+  await deletedLibrary.waitFor({ timeout: 30_000 });
+  const deletedLibraryRow = (await deletedLibrary.innerText({ timeout: 15_000 })).replace(/\s+/g, " ").trim();
+  await deletedLibrary.locator('[data-testid="deleted-share-restore"]').click();
+  const restoredLibrary = await until(async () => (await deletedLibrary.count()) === 0, 30_000);
+  const restoredSaid = await boss.page
+    .locator(".toast-text", { hasText: `“${COUNSEL}” is back, for everyone in it.` })
+    .waitFor({ timeout: 15_000 })
+    .then(() => true, () => false);
+  if ((await boss.page.locator('.ws-deleted [title="Back to files"]').count()) === 1) await boss.page.locator('.ws-deleted [title="Back to files"]').click();
+  const libraryBack = await there(boss, `${COUNSEL}/Merger.md`, 30_000);
+  await again(fo);
+  say(
+    "Rename… on a library's heading renames it for everyone in it, and a name the domain cannot give is refused under the heading; Delete library… asks first and takes it from everyone; Library's Recently deleted lists it, and Restore brings it back with its notes and its people",
+    backIn.status === 200 &&
+      renameRefused === `You already have a private library called “${FOUNDERS}”. Give this one another name.` &&
+      renamedHere &&
+      noteFollowed &&
+      renamedForFo &&
+      libraryDeleteAsk.includes(`Delete “${COUNSEL}” for everyone?`) &&
+      libraryDeleteAsk.includes("Recently deleted for 30 days") &&
+      libraryDeleted &&
+      deleteCalled &&
+      goneForBoth &&
+      deletedLibraryRow.includes(COUNSEL) &&
+      deletedLibraryRow.includes("private library") &&
+      restoredLibrary &&
+      restoredSaid &&
+      libraryBack &&
+      (await countOf(boss, COUNSEL)) === "2" &&
+      (await there(fo, `${COUNSEL}/Merger.md`)),
+    `${renameRefused} // ${libraryDeleteAsk} // ${deletedLibraryRow}`,
+  );
+
+  /* 13 — anyone makes one, from the workspace's menu too. Left with nobody
+          — its one person removed from the workspace — the superadmin is
+          told, the notification opens Library's Recently deleted, and Take
+          over makes them its one person, with what was in it. */
+  const ORPHAN = `Orphan ${name}`;
+  from = answered.length;
+  await out.page.locator(".sidebar-header-button").first().click();
+  await out.at("sidebar-menu-new-library").click();
+  await out.at("library-name").waitFor({ timeout: 15_000 });
+  await out.at("library-name").fill(ORPHAN);
+  await out.page.keyboard.press("Enter");
+  const orphanMade = await libOf(out, ORPHAN).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const orphanCall = answered.slice(from).findLast((a) => a.method === "POST" && a.path === "/api/spaces" && a.status === 201);
+  const orphanId = orphanCall ? JSON.parse(orphanCall.body).id : "";
+  await libOf(out, ORPHAN).locator('[data-testid="new-team"]').click();
+  await row(out, `${ORPHAN}/Untitled.md`).waitFor({ timeout: 15_000 });
+  await out.page.keyboard.type("Left behind");
+  await out.page.keyboard.press("Enter");
+  await there(out, `${ORPHAN}/Left behind.md`, 15_000);
+  from = answered.length;
+  await out.page.keyboard.type("Kept for whoever takes it over.");
+  const orphanStored = await until(
+    async () => answered.slice(from).some((a) => a.method === "PUT" && a.path.startsWith(`/api/web/doc?space=${orphanId}`) && a.status === 200),
+    30_000,
+  );
+  const outRemoved = await owner(`/api/auth/members/${outsider.id}`, { method: "DELETE" });
+  await again(boss);
+  await boss.at("bell").click();
+  const nobodyRow = boss.at("notification").filter({ hasText: `“${ORPHAN}” has nobody in it now` }).first();
+  const toldNobody = await nobodyRow.waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  if (toldNobody) await nobodyRow.click();
+  const orphanRow = boss.page.locator(`[data-testid="deleted-unowned"][data-library="${ORPHAN}"]`);
+  const orphanKept = await orphanRow.waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const orphanWords = orphanKept ? (await orphanRow.innerText()).replace(/\s+/g, " ").trim() : "";
+  from = answered.length;
+  if (orphanKept) await orphanRow.locator('[data-testid="deleted-take-over"]').click();
+  const takenSaid = await boss.page
+    .locator(".toast-text", { hasText: `“${ORPHAN}” is back, and you are the one person in it.` })
+    .waitFor({ timeout: 30_000 })
+    .then(() => true, () => false);
+  const adopted = answered.slice(from).some((a) => a.method === "POST" && a.path === `/api/spaces/${orphanId}/adopt` && a.status === 200);
+  if (takenSaid) await boss.page.locator(".toast", { hasText: `“${ORPHAN}” is back` }).locator(".toast-btn", { hasText: "Add people" }).click();
+  const orphanPeople = takenSaid ? [(await boss.page.locator('[data-testid="library-dialog"] .modal-title').innerText({ timeout: 15_000 })).trim(), await peopleSaid(boss)] : [];
+  if (takenSaid) await closeLibrary(boss);
+  if ((await boss.page.locator('.ws-deleted [title="Back to files"]').count()) === 1) await boss.page.locator('.ws-deleted [title="Back to files"]').click();
+  const orphanBack = await there(boss, `${ORPHAN}/Left behind.md`, 30_000);
+  if (orphanBack) await row(boss, `${ORPHAN}/Left behind.md`).click();
+  say(
+    "anyone makes a private library, from the workspace's menu too; left with nobody, the superadmin is told, its notification opens Library's Recently deleted, and Take over makes them its one person with what was in it",
+    orphanMade &&
+      orphanStored &&
+      outRemoved.status === 204 &&
+      toldNobody &&
+      orphanWords.startsWith(`${ORPHAN} private library · nobody is in it · kept 30 more days`) &&
+      adopted &&
+      takenSaid &&
+      orphanPeople.join("|") === `People in “${ORPHAN}”|1 person is in it` &&
+      orphanBack &&
+      (await editorHas(boss, "Kept for whoever takes it over.")) &&
+      (await countOf(boss, ORPHAN)) === "1",
+    `${orphanWords} // ${orphanPeople.join(" | ")}`,
   );
   say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
 

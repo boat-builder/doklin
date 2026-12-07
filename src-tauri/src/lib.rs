@@ -174,6 +174,10 @@ const ADD_TAG_MENU_ID: &str = "doklin-add-tag";
 /// what is selected in its note as markdown source (src/clipboard.ts).
 #[cfg(target_os = "macos")]
 const COPY_MARKDOWN_MENU_ID: &str = "doklin-copy-markdown";
+/// The File menu's *New Private Library…* (macOS-only): the focused window
+/// opens the dialog that makes one in its workspace (src/LibraryDialog.tsx).
+#[cfg(target_os = "macos")]
+const NEW_LIBRARY_MENU_ID: &str = "doklin-new-library";
 /// How long a quit waits for window acks before exiting anyway — the escape
 /// hatch if a webview is hung, mid-load, or otherwise never answers.
 #[cfg(target_os = "macos")]
@@ -1567,6 +1571,21 @@ fn build_app_menu<R: tauri::Runtime>(handle: &AppHandle<R>) -> tauri::Result<Men
         }
     }
 
+    // File → New Private Library…, first: the window hears the menu event
+    // (`onNewLibrary`) and says why when its workspace cannot have one.
+    for kind in menu.items()? {
+        let Some(submenu) = kind.as_submenu() else { continue };
+        if submenu.text().ok().as_deref() != Some("File") {
+            continue;
+        }
+        submenu.insert(
+            &MenuItem::with_id(handle, NEW_LIBRARY_MENU_ID, "New Private Library…", true, None::<&str>)?,
+            0,
+        )?;
+        submenu.insert(&PredefinedMenuItem::separator(handle)?, 1)?;
+        break;
+    }
+
     // Edit → Copy as Markdown under Copy, and Add Tag… after what the default
     // menu has there. ⇧⌘C is the menu's, so the web view never sees the key:
     // the window hears the menu event instead (`onCopyAsMarkdown`).
@@ -1866,6 +1885,15 @@ pub fn run() {
                 {
                     let _ = app.emit("menu-add-tag", win.label().to_string());
                 }
+            } else if event.id() == NEW_LIBRARY_MENU_ID {
+                // As Add Tag…: the window in front opens the dialog.
+                if let Some(win) = app
+                    .webview_windows()
+                    .into_values()
+                    .find(|w| w.is_focused().unwrap_or(false))
+                {
+                    let _ = app.emit("menu-new-library", win.label().to_string());
+                }
             } else if event.id() == COPY_MARKDOWN_MENU_ID {
                 // As Add Tag…: the window in front copies.
                 if let Some(win) = app
@@ -1989,6 +2017,8 @@ pub fn run() {
             cloud::cloud_share_restore,
             cloud::cloud_library_new,
             cloud::cloud_library_rename,
+            cloud::cloud_libraries_unowned,
+            cloud::cloud_library_adopt,
             cloud::cloud_pages,
             cloud::cloud_page_take_down,
             cloud::cloud_wipe,

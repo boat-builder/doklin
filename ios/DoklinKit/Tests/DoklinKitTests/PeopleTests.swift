@@ -616,9 +616,18 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(ShareWords.count(3), "3 people can open it")
         XCTAssertEqual(ShareWords.everyoneOn(in: "Acme"), "Everyone in Acme can open it already.")
         // The mark on a row.
-        XCTAssertEqual(ShareWords.mark(space("s-fin")), "Shared with 1 person")
-        XCTAssertEqual(ShareWords.mark(space("s-solo")), "Shared with nobody yet")
-        XCTAssertEqual(ShareWords.mark(space("s-bud")), "Shared with you")
+        XCTAssertEqual(ShareWords.mark(space("s-fin"), in: status), "Shared with 1 person")
+        XCTAssertEqual(ShareWords.mark(space("s-solo"), in: status), "Shared with nobody yet")
+        XCTAssertEqual(ShareWords.mark(space("s-bud"), in: status), "Shared with you")
+        // In a private library only the people outside it count, and a
+        // share its own people alone are on has no mark.
+        XCTAssertEqual(ShareWords.mark(space("s-deals"), in: status), "Shared with 1 person outside “Founders”")
+        let theirs = try decode(SpaceStatus.self, """
+        {"id":"s-terms","kind":"folder","name":"Terms","path":"Founders/Terms","by":"Ada","owner":"","parent":"s-found",
+         "placed":true,"members":["m-bea","m-eve"],"above":["m-ada"],"deletedAt":null}
+        """)
+        XCTAssertNil(ShareWords.mark(theirs, in: status))
+        XCTAssertEqual(ShareWords.mark(theirs, in: nil), "Shared with 2 people", "as it is shared once it is moved out")
     }
 
     @MainActor

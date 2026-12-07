@@ -4,7 +4,8 @@
 // shared). The editor's own behaviour (the pill, the list, dates, a
 // comment's box) is drive-doclinks.mjs's; this is what the app does with it:
 // the people it hands the `@` list are the workspace's (no agent, nobody
-// removed), those who can open the note first; opening the list asks for
+// removed), those who can open the note first — in a private library, the
+// people in it; opening the list asks for
 // them anew; picking somebody who can't open the note offers Share, which
 // opens the Share dialog with them entered; a save writes the mention's
 // record into the note's sidecar; a person picked in a comment's box is
@@ -184,6 +185,28 @@ step(
   JSON.stringify(await pills()) === JSON.stringify(["@Carol=m-carol"]) && (await toasts()).length === 0,
   JSON.stringify(await toasts()),
 );
+
+/* 5b — a note in a private library: the people in it can open it and
+       nobody else, so somebody outside it is offered below the line, and
+       picking them offers to share the note with them. */
+await open("/docs/Founders/cap-table.md");
+await atEnd();
+await page.keyboard.type(" @");
+const inLibrary = await poll(listed);
+await page.keyboard.type("bo");
+await poll(async () => JSON.stringify(people((await listed()) ?? [])) === JSON.stringify(["Bob · can't"]));
+await page.keyboard.press("Enter");
+const libraryWarned = await poll(async () => {
+  const shown = await toasts();
+  return shown.length === 1 ? shown : null;
+});
+step(
+  "in a private library the people in it can open a note and nobody else: somebody outside it is below the line, and picking them offers to share the note",
+  JSON.stringify(people(inLibrary)) === JSON.stringify(["Carol", "Sherin", "—", "Bob · can't"]) &&
+    JSON.stringify(libraryWarned) === JSON.stringify([{ text: "Bob can't open this. Share it?", actions: ["Share"] }]),
+  `${JSON.stringify(people(inLibrary))} ${JSON.stringify(libraryWarned)}`,
+);
+await noToast();
 
 /* 6 — a comment's box: the same people, the same warning, the record. */
 await page.evaluate(() => {

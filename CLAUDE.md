@@ -67,7 +67,7 @@ Read a doc only when the change is in its area.
 | Building what is left of notifications (not built): Request access, the email digest, a browser's push | `docs/notifications-plan.md` |
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
-| Building what is left of private libraries (not built): making and managing one in the apps, moving shares in | `docs/private-libraries-plan.md` |
+| Building what is left of private libraries (not built): making and managing one on the iPhone, moving shares in | `docs/private-libraries-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a
 change alters those; never add history, "as built" notes or test walkthroughs.

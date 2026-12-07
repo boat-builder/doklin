@@ -6,7 +6,7 @@
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::invite::Pasted;
-use doklin_engine::cloud::remote::{AgentRecord, EveryPages, MemberRecord};
+use doklin_engine::cloud::remote::{AgentRecord, EveryPages, MemberRecord, UnownedLibrary};
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
@@ -337,6 +337,16 @@ pub(crate) async fn cloud_library_new(
 #[tauri::command]
 pub(crate) async fn cloud_library_rename(app: AppHandle, root: String, id: String, name: String) -> Result<(), String> {
     cloud::cloud_library_rename(&core(&app)?, root, id, name).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_libraries_unowned(app: AppHandle, root: String) -> Result<Vec<UnownedLibrary>, String> {
+    cloud::cloud_libraries_unowned(&core(&app)?, root).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_library_adopt(app: AppHandle, root: String, id: String) -> Result<(), String> {
+    cloud::cloud_library_adopt(&core(&app)?, root, id).await
 }
 
 #[tauri::command]
