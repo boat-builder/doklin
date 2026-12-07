@@ -259,7 +259,10 @@ DELETE /api/push  → 204: no longer, however often it is said
 - The device's `key` is HKDF-SHA256 of a secret it keeps, no salt, info
   `doklin-push-1:<keyId>`, 32 bytes (`engine/src/cloud/push.rs`): a key for each workspace,
   which no workspace can turn into another's. `verify-harness/push-fixture.json` is one
-  secret, key, sealed notification and payload; the worker's tests and the engine's read it.
+  secret, key, sealed notification and payload; the worker's tests, the engine's and the
+  iPhone's (`PushSeal`, `ios/DoklinKit/Sources/DoklinPush/`) read it: **change all three**.
+  A phone reads `v`, `id`, `ws`, `title`, `text` and `unread`, and shows nothing of a `v`
+  it does not know.
 - A mention's document is named from its section's manifest as it is when the row is sent,
   `MAX_SECTIONS_READ` sections a telling; past that, and for a file no manifest has, the
   sentence names the section.

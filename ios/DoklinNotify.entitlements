@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The group the extension shares with the app: the secret that opens a
+	     notification (a Keychain group too) and what the two tell each other
+	     (Doklin.entitlements, PushShared.group in DoklinKit's DoklinPush:
+	     change all three). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.sherin.doklin.ios</string>
+	</array>
+</dict>
+</plist>

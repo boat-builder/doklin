@@ -149,8 +149,7 @@ final class HistoryUITests: UITestCase {
         // comments, and comes back to its folder. The tree is longer than a
         // screen, and finding Scratch left this row under the navigation bar.
         let comments = reveal(marked("entry-Comments"), "the Comments note")
-        comments.swipeLeft()
-        expect(app.buttons["Remove"], "Remove, under the swipe").tap()
+        swipe(comments, for: app.buttons["Remove"], "Remove, under the swipe").tap()
         answer("Remove")
         expectGone(marked("entry-Comments"), "the removed note, in the folder")
         setting("Recently deleted")

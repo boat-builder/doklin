@@ -1963,6 +1963,7 @@ pub fn run() {
             cloud::cloud_confirm_adds,
             cloud::cloud_lift_wait,
             cloud::cloud_set_plan,
+            cloud::cloud_set_workspace_push,
             cloud::cloud_set_activity,
             cloud::cloud_take_over,
             cloud::cloud_link,
