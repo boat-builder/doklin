@@ -17,10 +17,18 @@
 // rows in view and their neighbours, since a sheet has thousands of rows.
 //
 // The widths are the frame's to say because rows are boxes of their own:
-// every row takes its columns from one list of widths, set on the editor's
-// host as a custom property (App.css reads it). A width saved for the note
-// is drawn at the sheet's scale; a column with none is as wide as its cells
-// need, measured once when the sheet is shown.
+// every row takes its columns from one list of widths, which the frame
+// writes on the table's block as that block's own `grid-template-columns`
+// and the rows take by name (`inherit`, App.css). A width saved for the
+// note is drawn at the sheet's scale; a column with none is as wide as its
+// cells need, measured once when the sheet is shown.
+//
+// Nothing the frame measures is a custom property on anything above the
+// rows. One there is handed down to every cell, and WebKit styles all of
+// them again for each change: five times for a sheet shown, once a frame
+// for a column dragged wider. What the frame's own pieces need is set on
+// those pieces, and what the one open cell needs is part of how it looks
+// (`setMeasured`, tableSheet.ts).
 
 import type { Node } from "@milkdown/kit/prose/model";
 import { CellSelection, TableMap } from "@milkdown/kit/prose/tables";
@@ -34,7 +42,7 @@ import {
   coveredBy,
   focusSheet,
   savedWidths,
-  setRowsNear,
+  setMeasured,
   setSheetWidths,
   sheetOf,
 } from "./tableSheet";
@@ -164,6 +172,8 @@ export class SheetFrame {
   private auto: { id: string; widths: number[] } | null = null;
   private widths: number[] = [];
   private drawn = "";
+  /** The table's block the widths are written on. */
+  private block: HTMLElement | null = null;
   /** A column being dragged wider or narrower, and how wide it is now. */
   private live: { col: number; width: number } | null = null;
   private head = 0;
@@ -227,20 +237,24 @@ export class SheetFrame {
     this.widths = saved.map((width, col) =>
       this.live?.col === col ? this.live.width : width > 0 ? Math.round(width * SHEET_SCALE) : auto[col] || 120,
     );
-    this.draw();
+    const block = view.nodeDOM(sheet.pos);
+    this.draw(block instanceof HTMLElement ? block : null);
   }
 
-  /** The columns' widths, said to the page, and the strip's pieces put
-   *  over their columns. */
-  private draw() {
-    const host = this.host;
-    if (!host) return;
+  /** The columns' widths, written on the table's block, and the strip's
+   *  pieces put over their columns. */
+  private draw(block: HTMLElement | null) {
+    if (!this.host) return;
     const template = this.widths.map((width) => `${width}px`).join(" ");
-    if (template === this.drawn) return;
+    if (template === this.drawn && block === this.block) return;
+    if (block !== this.block) this.undraw();
     this.drawn = template;
+    this.block = block;
     const total = this.widths.reduce((sum, width) => sum + width, 0);
-    host.style.setProperty("--dk-sheet-cols", template);
-    host.style.setProperty("--dk-sheet-width", `${total}px`);
+    if (block) {
+      block.style.gridTemplateColumns = template;
+      block.style.width = `${total}px`;
+    }
     while (this.pieces.length > this.widths.length) this.pieces.pop()?.column.remove();
     while (this.pieces.length < this.widths.length) {
       const col = this.pieces.length;
@@ -264,11 +278,20 @@ export class SheetFrame {
     });
   }
 
+  /** The table's block as the note draws it: without the sheet's widths. */
+  private undraw() {
+    this.block?.style.removeProperty("grid-template-columns");
+    this.block?.style.removeProperty("width");
+    this.block = null;
+    this.drawn = "";
+  }
+
   private sized() {
     const scroller = this.scroller;
     if (!scroller || !this.host) return;
-    this.host.style.setProperty("--dk-sheet-port-width", `${scroller.clientWidth}px`);
-    this.host.style.setProperty("--dk-sheet-port-height", `${scroller.clientHeight}px`);
+    const { clientWidth, clientHeight } = scroller;
+    this.more.style.setProperty("--dk-sheet-port-width", `${clientWidth}px`);
+    this.more.style.setProperty("--dk-sheet-port-height", `${clientHeight}px`);
     this.onScroll();
   }
 
@@ -328,13 +351,11 @@ export class SheetFrame {
 
     if (head !== this.head) {
       this.head = head;
-      host.style.setProperty("--dk-sheet-head", `${head}px`);
+      this.strip.style.setProperty("--dk-sheet-head", `${head}px`);
     }
     host.classList.toggle("is-scrolled-down", scrolled.down);
     host.classList.toggle("is-scrolled-right", scrolled.right);
     host.classList.toggle("has-more-right", scrolled.more);
-    if (under > 0) host.style.setProperty("--dk-sheet-under", `${under}px`);
-    else host.style.removeProperty("--dk-sheet-under");
     // It is lifted off the rows it lies over, when it lies over any.
     host.classList.toggle("has-tall-cell", tall);
 
@@ -376,12 +397,14 @@ export class SheetFrame {
     this.rail.style.height = `${height}px`;
 
     // Which rows a selection too big to mark whole is marked in: moved on
-    // when the view comes near the end of them.
-    const near = this.near;
+    // when the view comes near the end of them. The editor hears that and
+    // how far the open cell is under the first column, to the tenth of a
+    // pixel: the cell is cut off there.
+    let near = this.near;
     if (!near || first - near.from < Math.min(ROWS_MARGIN, first) || near.to - last < Math.min(ROWS_MARGIN, rows.length - last)) {
-      this.near = { from: Math.max(0, first - ROWS_MARKED), to: Math.min(rows.length, last + ROWS_MARKED) };
-      setRowsNear(view, this.near);
+      near = this.near = { from: Math.max(0, first - ROWS_MARKED), to: Math.min(rows.length, last + ROWS_MARKED) };
     }
+    setMeasured(view, { near, under: under > 0 ? Math.round(under * 10) / 10 : 0 });
   }
 
   private near: { from: number; to: number } | null = null;
@@ -401,16 +424,10 @@ export class SheetFrame {
     this.more.remove();
     this.strip.remove();
     this.gutter.remove();
-    for (const name of [
-      "--dk-sheet-cols",
-      "--dk-sheet-width",
-      "--dk-sheet-head",
-      "--dk-sheet-under",
-      "--dk-sheet-port-width",
-      "--dk-sheet-port-height",
-    ]) {
-      this.host.style.removeProperty(name);
-    }
+    this.undraw();
+    this.strip.style.removeProperty("--dk-sheet-head");
+    this.more.style.removeProperty("--dk-sheet-port-width");
+    this.more.style.removeProperty("--dk-sheet-port-height");
     this.host.classList.remove("is-sheet", "is-scrolled-down", "is-scrolled-right", "has-more-right", "has-tall-cell", "is-resizing-column");
     for (const number of this.numbers.values()) number.el.remove();
     this.numbers.clear();

@@ -783,6 +783,20 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   - No custom property on a class the editor takes and loses
     (`.ProseMirror-focused`, `.ProseMirror-hideselection`), and no `*` rule
     under one: every element in the note is restyled.
+  - No custom property set from script above the note's blocks (the pane,
+    the editor's host, a table's block) for what is measured as the note is
+    used: every element under it takes the property, WebKit styles each of
+    them again, rows out of view too, and a read of the page after it has
+    that done on the spot. A standard property that does not inherit, taken
+    by `inherit` down to where it is used, has that chain alone styled
+    again (a sheet's column widths: `grid-template-columns` on the table's
+    block, `tableSheetFrame.ts`), and what one cell needs is on its
+    decoration. A registered property (`@property`, `inherits: false`)
+    handed down by `inherit` keeps stale values in WebKit, and a rule
+    changed in a constructed stylesheet is the same whole restyle. The
+    pane's heights (`heightVar.ts`) are such properties: they change with
+    the title, the tags and the links, never with typing, and are set from
+    the height the observer is handed, with no read of the page.
   - The editor's stylesheet is `src/styles/crepe.css`, not Crepe's
     `common/style.css`. `scripts/editor-styles.mjs` writes it and
     `src/styles/prosemirror.css` from the packages (`--check` in CI; run it

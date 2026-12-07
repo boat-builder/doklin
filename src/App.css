@@ -2140,8 +2140,8 @@ body,
    editor says so with classes: `dk-sheet-on` on ProseMirror's element,
    `dk-sheet` on the table's block, `dk-sheet-open` on the one cell that
    shows all it holds. The frame (the strip, the row numbers) is made by
-   tableSheetFrame.ts beside ProseMirror's element, and gives the editor's
-   host the columns' widths as custom properties.
+   tableSheetFrame.ts beside ProseMirror's element, and writes the columns'
+   widths on the table's block.
 
    What makes a sheet fast is here: every row is a box of its own (a grid
    with the columns' set widths), so nothing in one row moves another, and a
@@ -2205,6 +2205,13 @@ body,
   display: none !important;
 }
 
+/* The widths are the frame's, written on the table's block: how wide the
+   table is, and its columns as the block's own `grid-template-columns`,
+   which says nothing of a block and which the rows take by name. A custom
+   property there, or on anything above, would be handed to every cell, and
+   WebKit styles each of them again when one changes; a property taken by
+   name restyles the rows alone. The widths the note's view sets on the
+   table and its columns (tableResize.ts) stand aside. */
 .editor-wrap .milkdown .dk-sheet {
   margin: 0;
 }
@@ -2215,11 +2222,16 @@ body,
   overflow: visible;
 }
 
-/* The widths are the frame's: the ones the note's view sets on the table
-   and its columns (tableResize.ts) stand aside. */
+.editor-wrap .milkdown .dk-sheet .dk-table-scroller,
+.editor-wrap .milkdown .dk-sheet table,
+.editor-wrap .milkdown .dk-sheet tbody,
+.editor-wrap .milkdown .dk-sheet tr {
+  grid-template-columns: inherit;
+}
+
 .editor-wrap .milkdown .dk-sheet table {
   display: block;
-  width: var(--dk-sheet-width) !important;
+  width: 100% !important;
   min-width: 0 !important;
   margin: 0;
   font-size: 13px;
@@ -2236,7 +2248,6 @@ body,
 
 .editor-wrap .milkdown .dk-sheet tr {
   display: grid;
-  grid-template-columns: var(--dk-sheet-cols);
   height: var(--dk-sheet-row);
   contain: layout paint style;
   content-visibility: auto;
@@ -2314,7 +2325,7 @@ body,
    It keeps its column's width and lies over the rows under it; its row is
    the one row that is not cut off at its box. Where it is scrolled under
    the first column it is cut off at that column's edge (the frame says how
-   far that is). */
+   far that is, to the cell itself: `--dk-sheet-under` on it). */
 .editor-wrap .milkdown .dk-sheet tr.dk-sheet-open-row {
   position: relative;
   z-index: 2;

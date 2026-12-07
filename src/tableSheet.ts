@@ -117,12 +117,15 @@ type SheetState = {
    *  sheet is shown: of a selection too big to mark whole, the cells in
    *  these rows are the ones marked (tableCells.ts). */
   near: Rows | null;
+  /** How far the cell that shows all it holds lies under the first column,
+   *  in pixels, as the frame last measured it: the cell is cut off there. */
+  under: number;
 };
 
 /** Rows of a table: `from` up to `to`. */
 export type Rows = { from: number; to: number };
 
-const NONE: SheetState = { open: [], shown: null, wrap: false, note: null, near: null };
+const NONE: SheetState = { open: [], shown: null, wrap: false, note: null, near: null, under: 0 };
 
 export const sheetKey = new PluginKey<SheetState>("doklin-table-sheet");
 
@@ -260,8 +263,10 @@ export function askSheets(view: EditorView, asked: SheetsAsked): void {
     if ((columnResizingPluginKey.getState(state)?.activeHandle ?? -1) > -1) tr.setMeta(columnResizingPluginKey, { setHandle: -1 });
   }
   if (selection && !selection.eq(state.selection)) tr.setSelection(selection);
-  const near = was.shown === asked.shown ? was.near : null;
-  view.dispatch(tr.setMeta(sheetKey, { state: { open, shown: asked.shown, wrap: asked.wrap, note, near } } satisfies Meta));
+  // What the frame measured stands while the same sheet is shown.
+  const kept = was.shown === asked.shown;
+  const value: SheetState = { open, shown: asked.shown, wrap: asked.wrap, note, near: kept ? was.near : null, under: kept ? was.under : 0 };
+  view.dispatch(tr.setMeta(sheetKey, { state: value } satisfies Meta));
 }
 
 /** The note's selection, put on what is selected in the sheet shown: going
@@ -275,11 +280,17 @@ export function returnToTable(view: EditorView): void {
   view.dispatch(state.tr.setMeta("addToHistory", false).setMeta(sheetKey, { state: { ...value, note } } satisfies Meta));
 }
 
-/** The frame's word on which rows are in and around the ones in view. */
-export function setRowsNear(view: EditorView, rows: Rows): void {
+/** What the frame measured of the page: which rows are in and around the
+ *  ones in view, and how far the cell that shows all it holds lies under
+ *  the first column. The second is said to that one cell, as part of how
+ *  it looks: a property on anything above the rows would have every cell
+ *  styled again each time the sheet scrolls sideways. */
+export function setMeasured(view: EditorView, measured: { near: Rows; under: number }): void {
   const value = sheetKey.getState(view.state);
-  if (!value?.shown || (value.near && value.near.from === rows.from && value.near.to === rows.to)) return;
-  view.dispatch(view.state.tr.setMeta("addToHistory", false).setMeta(sheetKey, { state: { ...value, near: rows } } satisfies Meta));
+  if (!value?.shown) return;
+  const { near, under } = measured;
+  if (value.near && value.near.from === near.from && value.near.to === near.to && value.under === under) return;
+  view.dispatch(view.state.tr.setMeta("addToHistory", false).setMeta(sheetKey, { state: { ...value, near, under } } satisfies Meta));
 }
 
 /* ---------- What the host hears ---------- */
@@ -435,9 +446,13 @@ function looks(state: EditorState): DecorationSet | null {
     const { $cell, typing } = open;
     const cell = $cell.nodeAfter as Node;
     const row = $cell.before();
+    const under = sheetKey.getState(state)?.under ?? 0;
     decorations.push(
       Decoration.node(row, row + $cell.parent.nodeSize, { class: "dk-sheet-open-row" }),
-      Decoration.node($cell.pos, $cell.pos + cell.nodeSize, { class: typing ? "dk-sheet-open dk-sheet-typing" : "dk-sheet-open" }),
+      Decoration.node($cell.pos, $cell.pos + cell.nodeSize, {
+        class: typing ? "dk-sheet-open dk-sheet-typing" : "dk-sheet-open",
+        ...(under > 0 && !wrap ? { style: `--dk-sheet-under: ${under}px` } : {}),
+      }),
     );
   }
   return DecorationSet.create(state.doc, decorations);
@@ -609,6 +624,7 @@ const sheetPlugin = (host: SheetHost) => {
           // A note that opens on one of its sheets comes back to its start.
           note: asked.shown ? state.selection.getBookmark() : null,
           near: null,
+          under: 0,
         };
       },
       apply(tr, value, _old, state) {

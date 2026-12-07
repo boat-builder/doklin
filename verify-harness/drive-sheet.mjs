@@ -111,7 +111,7 @@ const scrollTo = async (left, top) => {
   await sleep(200);
 };
 const widths = () =>
-  page.evaluate(() => getComputedStyle(document.querySelector(".milkdown")).getPropertyValue("--dk-sheet-cols").trim().split(/\s+/).map((w) => parseFloat(w)));
+  page.evaluate(() => document.querySelector(".milkdown .dk-sheet").style.gridTemplateColumns.trim().split(/\s+/).map((w) => parseFloat(w)));
 const menuLabels = () => page.evaluate(() => [...document.querySelectorAll(".ctx-menu .ctx-item, .context-menu button, [role=menu] [role=menuitem]")].map((el) => el.textContent.trim()));
 const closeMenu = async () => {
   await page.keyboard.press("Escape");
@@ -339,6 +339,29 @@ const long = await page.evaluate((rows) => {
 }, ROWS);
 step("the selected cell shows all it holds, over the rows under it, and no row moves", long.cell > 40 && long.row === 25 && long.nextTop === 25, JSON.stringify(long));
 await page.screenshot({ path: SHOTS + "sheet-long-cell.png" });
+// Scrolled sideways until it lies partly under the first column, the cell is
+// cut off there: the first column stays whole, and is still what a click finds.
+const cutOff = () =>
+  page.evaluate((rows) => {
+    const el = document.querySelector(`${rows} > .dk-sheet-open`);
+    const first = el.parentElement.firstElementChild;
+    const edge = first.getBoundingClientRect().right;
+    const at = el.getBoundingClientRect();
+    return {
+      under: Math.round(edge - at.left),
+      said: Math.round(parseFloat(el.style.getPropertyValue("--dk-sheet-under")) || 0),
+      first: first.contains(document.elementFromPoint(edge - 6, at.top + 12)),
+      cell: el.contains(document.elementFromPoint(edge + 6, at.top + 12)),
+    };
+  }, ROWS);
+await scrollTo(0, 0);
+await click(4, 2);
+const clear = await cutOff();
+await page.evaluate((by) => document.querySelector(".editor-wrap").scrollBy(by, 0), 30 - clear.under);
+await sleep(250);
+same("scrolled under the first column, the selected cell is cut off at its edge", await cutOff(), { under: 30, said: 30, first: true, cell: true });
+await scrollTo(0, 0);
+same("and is whole again once it is clear of it", [(await cutOff()).said, clear.said], [0, 0]);
 await click(2, 2);
 await page.locator("#wrap").click();
 await sleep(300);
