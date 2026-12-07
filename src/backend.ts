@@ -425,6 +425,9 @@ export interface CloudDomain {
   /** Tell the domain which Cloudflare plan the account is on; the new
    *  limits arrive in the next status. */
   setPlan(root: string, plan: CloudPlan): Promise<void>;
+  /** Say whether the domain tells phones whose app is closed; what it says
+   *  now arrives in the next status (`CloudStatus.push`). */
+  setWorkspacePush(root: string, on: boolean): Promise<void>;
   /** Erase everything on the workspace's domain and forget it here; resolves to the purged count. */
   wipe(root: string): Promise<number>;
 }

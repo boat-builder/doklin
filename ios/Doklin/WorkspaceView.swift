@@ -79,6 +79,14 @@ struct WorkspaceView: View {
             device.listed(workspace.root)
             shell.showNotifications()
         }
+        // A banner of the phone's about this workspace, chosen: the list,
+        // and over it what the notification is about.
+        .onChange(of: device.chosen, initial: true) { _, chosen in
+            guard let chosen, chosen.root == workspace.root else { return }
+            device.took(chosen)
+            shell.showNotifications()
+            Task { await open(notification: chosen.notification) }
+        }
         .sheet(isPresented: $shell.switching) {
             WorkspaceSwitcher(workspace: workspace)
         }
@@ -121,6 +129,23 @@ struct WorkspaceView: View {
                 fades: true
             )
         }
+    }
+
+    /// Open what a chosen banner is about, as its row in the list does, read
+    /// from then on. A banner can be chosen before sync has brought what it
+    /// is about: the list shows meanwhile, the domain has just been asked
+    /// (`Workspaces.chose`), and it opens once it is here, unless the
+    /// person has gone somewhere else by then. What is further back than
+    /// the list's newest pages stays a row in the list.
+    private func open(notification id: String) async {
+        var item = await workspace.notification(id)
+        if let found = item, found.path == nil {
+            _ = await device.synced(workspace.root, within: Workspaces.arrivalWait)
+            item = await workspace.notification(id) ?? found
+        }
+        guard let item, shell.tab == .notifications, shell.notifications.isEmpty else { return }
+        Task { try? await workspace.readNotifications([item.id]) }
+        shell.open(item, in: workspace, on: device.kind, toaster: toaster)
     }
 
     /// Something shared left this iPhone: every screen of it or inside it

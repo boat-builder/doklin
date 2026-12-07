@@ -148,8 +148,11 @@ struct FakeWorker {
     push: BTreeMap<String, SignUp>,
     /// Every sign-up and sign-off a device sent.
     push_requests: u64,
-    /// A worker from before any of that: it has no such route.
+    /// A worker from before any of that: it has no such route, and its
+    /// `/api/meta` says nothing of the switch.
     no_push: bool,
+    /// The superadmin turned the switch off (`settings.push`).
+    push_off: bool,
     next_id: u64,
 }
 
@@ -701,7 +704,8 @@ impl Remote for FakeRemote {
                 }))
                 .collect();
             let limits = b.limits.clone();
-            Ok(Meta { version: b.worker_version, workspace: b.bound.clone(), you, superadmin, people, limits })
+            let push = (!b.no_push).then_some(!b.push_off);
+            Ok(Meta { version: b.worker_version, workspace: b.bound.clone(), you, superadmin, people, limits, push })
         }
     }
 
@@ -9408,7 +9412,7 @@ async fn a_device_signs_up_to_be_told_while_closed_and_says_so_again_only_when_t
     say(&a, phone("a1", 1));
     a.engine.poll_for_test().await;
     assert_eq!(pushes(&be), (1, 1));
-    assert!(a.engine.push_signed_up());
+    assert!(a.status().push.signed_up);
     let first = be.lock().unwrap().push[OWNER_TOKEN].clone();
     assert_eq!((first.address.as_str(), first.env), ("a1".repeat(32).as_str(), PushEnv::Production));
     let Push::On(device) = phone("a1", 1) else { unreachable!() };
@@ -9449,7 +9453,7 @@ async fn a_device_signs_up_to_be_told_while_closed_and_says_so_again_only_when_t
     a.quiet.store(true, Ordering::Relaxed);
     a.engine.keep_push().await;
     assert_eq!(pushes(&be), (0, 4));
-    assert!(!a.engine.push_signed_up() && !a._state.path().join("push.json").exists());
+    assert!(!a.status().push.signed_up && !a._state.path().join("push.json").exists());
     a.engine.keep_push().await;
     assert_eq!(pushes(&be), (0, 4), "signed off once");
 
@@ -9532,7 +9536,7 @@ async fn a_sign_up_the_domain_cannot_take_waits_for_what_would_change_that() {
     a.engine.probe_worker().await;
     say(&a, Push::Off);
     a.engine.keep_push().await;
-    assert!(!a.engine.push_signed_up());
+    assert!(!a.status().push.signed_up);
 
     // Asked to slow down: not said again until the wait is over.
     be.lock().unwrap().no_push = false;
@@ -9554,6 +9558,37 @@ async fn a_sign_up_the_domain_cannot_take_waits_for_what_would_change_that() {
     be.lock().unwrap().too_old = Some("Update Doklin to keep syncing with notes.example.com.".into());
     a.engine.keep_push().await;
     assert_eq!(a.phase(), Phase::AppOutdated);
+}
+
+/// The status says whether the domain tells phones at all, which is the
+/// superadmin's switch as `/api/meta` last said it, and whether this device
+/// is one it tells. A device signs up whichever way the switch is, so one
+/// turned on again tells it at once. A worker that predates the switch says
+/// nothing of it.
+#[tokio::test(start_paused = true)]
+async fn the_status_says_whether_the_domain_tells_phones_and_whether_this_is_one() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.sync().await;
+    assert_eq!(a.status().push, PushStatus { on: Some(true), signed_up: false });
+
+    be.lock().unwrap().push_off = true;
+    a.engine.probe_worker().await;
+    say(&a, phone("a1", 1));
+    a.engine.keep_push().await;
+    assert_eq!(a.status().push, PushStatus { on: Some(false), signed_up: true });
+    assert_eq!(pushes(&be).0, 1);
+
+    be.lock().unwrap().push_off = false;
+    a.engine.probe_worker().await;
+    say(&a, Push::Off);
+    a.engine.keep_push().await;
+    assert_eq!(a.status().push, PushStatus { on: Some(true), signed_up: false });
+
+    be.lock().unwrap().no_push = true;
+    a.engine.probe_worker().await;
+    a.sync().await;
+    assert_eq!(a.status().push.on, None);
 }
 
 /// The engine's own task signs up on first contact when the app has already
@@ -9578,6 +9613,60 @@ async fn the_engine_task_signs_up_on_first_contact_and_when_the_app_says() {
         tokio::task::yield_now().await;
     }
     assert_eq!(be.lock().unwrap().push[OWNER_TOKEN].address, "a2".repeat(32), "without waiting for a poll");
+
+    cmd_tx.send(EngineCmd::Shutdown).unwrap();
+    assert_eq!(task.await.unwrap(), Exit::Shutdown);
+    drop((root, _state));
+}
+
+/// A notification Apple brought while the app was in front is said by the
+/// app, not by a banner: the engine of the workspace it is about asks its
+/// domain at once what is new, and no other does.
+#[tokio::test(start_paused = true)]
+async fn a_push_that_came_while_the_app_was_in_front_is_asked_about_at_once() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    alice.write("a.md", "a\n");
+    alice.sync().await;
+    let (writer, fid) = (member_of(&alice), fid_at(&be, "a.md"));
+    ada.sync().await;
+    ada.engine.poll_for_test().await;
+    let ws = ada.status().ws_id;
+
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<EngineCmd>();
+    let (_fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
+    let Device { engine, root, _state, events, .. } = ada;
+    let task = tokio::spawn(engine.run(cmd_rx, fs_rx));
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let said = |events: &Collected| events.of(EV_NOTIFIED).iter().map(|e| e["items"].as_array().map_or(0, Vec::len)).sum::<usize>();
+    mention(&be, &writer, "", &fid, ADA);
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(said(&events), 0, "not before a poll");
+
+    cmd_tx.send(EngineCmd::Pushed(Some("w-another".into()))).unwrap();
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(said(&events), 0, "another workspace's is not this engine's to ask about");
+
+    cmd_tx.send(EngineCmd::Pushed(Some(ws))).unwrap();
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(said(&events), 1, "asked at once, without waiting for the poll");
+
+    mention(&be, &writer, "", &fid, ADA);
+    cmd_tx.send(EngineCmd::Pushed(None)).unwrap();
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(said(&events), 2, "one that would not open is every workspace's to ask about");
 
     cmd_tx.send(EngineCmd::Shutdown).unwrap();
     assert_eq!(task.await.unwrap(), Exit::Shutdown);

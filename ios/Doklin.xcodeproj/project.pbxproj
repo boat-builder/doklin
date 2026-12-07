@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		D0C0000000000000000000A1 /* DoklinKit in Frameworks */ = {isa = PBXBuildFile; productRef = D0C000000000000000000141 /* DoklinKit */; };
+		D0C0000000000000000000A2 /* DoklinPush in Frameworks */ = {isa = PBXBuildFile; productRef = D0C000000000000000000142 /* DoklinPush */; };
+		D0C0000000000000000000A3 /* DoklinPush in Frameworks */ = {isa = PBXBuildFile; productRef = D0C000000000000000000143 /* DoklinPush */; };
+		D0C0000000000000000000A4 /* DoklinNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D0C0000000000000000000B4 /* DoklinNotify.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,12 +21,35 @@
 			remoteGlobalIDString = D0C0000000000000000000F1;
 			remoteInfo = Doklin;
 		};
+		D0C000000000000000000152 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D0C000000000000000000101 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D0C0000000000000000000F3;
+			remoteInfo = DoklinNotify;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D0C0000000000000000000D9 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D0C0000000000000000000A4 /* DoklinNotify.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		D0C0000000000000000000B1 /* Doklin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Doklin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D0C0000000000000000000B3 /* DoklinUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DoklinUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D0C0000000000000000000B2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D0C0000000000000000000B4 /* DoklinNotify.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DoklinNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D0C0000000000000000000B5 /* DoklinNotify.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = DoklinNotify.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -37,6 +63,11 @@
 			path = DoklinUITests;
 			sourceTree = "<group>";
 		};
+		D0C0000000000000000000C3 /* DoklinNotify */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = DoklinNotify;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -45,6 +76,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				D0C0000000000000000000A1 /* DoklinKit in Frameworks */,
+				D0C0000000000000000000A3 /* DoklinPush in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D0C0000000000000000000DA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0C0000000000000000000A2 /* DoklinPush in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -63,7 +103,9 @@
 			children = (
 				D0C0000000000000000000C1 /* Doklin */,
 				D0C0000000000000000000C2 /* DoklinUITests */,
+				D0C0000000000000000000C3 /* DoklinNotify */,
 				D0C0000000000000000000B2 /* Info.plist */,
+				D0C0000000000000000000B5 /* DoklinNotify.plist */,
 				D0C0000000000000000000E2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -73,6 +115,7 @@
 			children = (
 				D0C0000000000000000000B1 /* Doklin.app */,
 				D0C0000000000000000000B3 /* DoklinUITests.xctest */,
+				D0C0000000000000000000B4 /* DoklinNotify.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -88,11 +131,13 @@
 				D0C0000000000000000000D2 /* Sources */,
 				D0C0000000000000000000D1 /* Frameworks */,
 				D0C0000000000000000000D3 /* Resources */,
+				D0C0000000000000000000D9 /* Embed Foundation Extensions */,
 				D0C0000000000000000000D8 /* Build the note editor */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D0C000000000000000000162 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				D0C0000000000000000000C1 /* Doklin */,
@@ -100,6 +145,7 @@
 			name = Doklin;
 			packageProductDependencies = (
 				D0C000000000000000000141 /* DoklinKit */,
+				D0C000000000000000000143 /* DoklinPush */,
 			);
 			productName = Doklin;
 			productReference = D0C0000000000000000000B1 /* Doklin.app */;
@@ -127,6 +173,29 @@
 			productName = DoklinUITests;
 			productReference = D0C0000000000000000000B3 /* DoklinUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D0C0000000000000000000F3 /* DoklinNotify */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D0C000000000000000000124 /* Build configuration list for PBXNativeTarget "DoklinNotify" */;
+			buildPhases = (
+				D0C0000000000000000000DB /* Sources */,
+				D0C0000000000000000000DA /* Frameworks */,
+				D0C0000000000000000000DC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D0C0000000000000000000C3 /* DoklinNotify */,
+			);
+			name = DoklinNotify;
+			packageProductDependencies = (
+				D0C000000000000000000142 /* DoklinPush */,
+			);
+			productName = DoklinNotify;
+			productReference = D0C0000000000000000000B4 /* DoklinNotify.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -187,6 +256,9 @@
 						CreatedOnToolsVersion = 16.0;
 						TestTargetID = D0C0000000000000000000F1;
 					};
+					D0C0000000000000000000F3 = {
+						CreatedOnToolsVersion = 16.0;
+					};
 				};
 			};
 			buildConfigurationList = D0C000000000000000000121 /* Build configuration list for PBXProject "Doklin" */;
@@ -208,6 +280,7 @@
 			targets = (
 				D0C0000000000000000000F1 /* Doklin */,
 				D0C0000000000000000000F2 /* DoklinUITests */,
+				D0C0000000000000000000F3 /* DoklinNotify */,
 			);
 		};
 /* End PBXProject section */
@@ -221,6 +294,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		D0C0000000000000000000D6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D0C0000000000000000000DC /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -244,6 +324,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D0C0000000000000000000DB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -251,6 +338,11 @@
 			isa = PBXTargetDependency;
 			target = D0C0000000000000000000F1 /* Doklin */;
 			targetProxy = D0C000000000000000000151 /* PBXContainerItemProxy */;
+		};
+		D0C000000000000000000162 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D0C0000000000000000000F3 /* DoklinNotify */;
+			targetProxy = D0C000000000000000000152 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -416,6 +508,56 @@
 			};
 			name = Release;
 		};
+		D0C000000000000000000117 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = DoklinNotify.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H7PXDFJXSP;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DoklinNotify.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Doklin;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sherin.doklin.ios.notify;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D0C000000000000000000118 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = DoklinNotify.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H7PXDFJXSP;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DoklinNotify.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Doklin;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sherin.doklin.ios.notify;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -446,6 +588,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		D0C000000000000000000124 /* Build configuration list for PBXNativeTarget "DoklinNotify" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0C000000000000000000117 /* Debug */,
+				D0C000000000000000000118 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -459,6 +610,14 @@
 		D0C000000000000000000141 /* DoklinKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = DoklinKit;
+		};
+		D0C000000000000000000142 /* DoklinPush */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DoklinPush;
+		};
+		D0C000000000000000000143 /* DoklinPush */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DoklinPush;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

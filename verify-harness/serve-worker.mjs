@@ -7,6 +7,11 @@
 // the bucket, the database and the cache are the in-memory fakes the worker
 // tests use; state resets on restart.
 //
+// The relay is stood in for here: what the worker would hand push.doklin.cc
+// for a phone whose app is closed is kept instead, each answered `sent`, and
+// listed at /__relay for a driver to read. Nothing a harness does reaches
+// the real one.
+//
 //   node verify-harness/serve-worker.mjs [--no-app]   # http://localhost:8787
 //
 // The domain's key is "owner-secret", and it is spent at start: traded, as an
@@ -14,7 +19,7 @@
 // written with and which is printed — `superadmin token: <hex>` — for a
 // driver that needs to act as them.
 import { createServer } from "node:http";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { withAssets } from "../cloud-worker/test/assets.mjs";
 import { FakeCache, FakeR2 } from "../cloud-worker/test/fake-r2.mjs";
@@ -34,6 +39,20 @@ const code = await bundleWorker(await buildWeb(webDir, { app: withApp }));
 const out = new URL("serve-worker.js", distDir);
 writeFileSync(out, code);
 const worker = withAssets((await import(`${pathToFileURL(out.pathname).href}?t=${Date.now()}`)).default, webDir);
+
+// Where the worker posts a phone's notifications, as its own source says.
+const RELAY = /^export const RELAY = "([^"]+)";$/m.exec(readFileSync(new URL("../cloud-worker/src/push.ts", import.meta.url), "utf8"))?.[1];
+if (!RELAY) throw new Error("cloud-worker/src/push.ts does not say where the relay is");
+/** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
+const handed = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url !== RELAY) return realFetch(input, init);
+  const { pushes } = JSON.parse(init.body);
+  handed.push(...pushes);
+  return Response.json({ results: pushes.map(() => "sent") });
+};
 
 const env = { OWNER_TOKEN: KEY, DATA: new FakeR2(), DB: new FakeD1() };
 // The runtime's cache, so the harness exercises the same path a deploy does.
@@ -59,6 +78,11 @@ const ctx = {
 };
 
 createServer(async (req, res) => {
+  if (req.url === "/__relay") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(handed));
+    return;
+  }
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);

@@ -5,7 +5,8 @@
 // with no button (and, for the superadmin, the line pointing at the plan),
 // the slow mode, the used-up day — the quiet line of today's requests, the
 // plan row (the superadmin's control behind a confirmation, plain words for
-// everyone else), the many-new-documents question on a notice and in the
+// everyone else), the switch for phones whose app is closed (the
+// superadmin's too), the many-new-documents question on a notice and in the
 // panel with both answers, and the greyed row of a file that stays on this
 // Mac. `PORT` picks the vite server (default 1420).
 import { chromium } from "playwright";
@@ -89,6 +90,7 @@ const status = (over = {}, usage = {}) => ({
   presence: [],
   leases: [],
   notifications: { unread: 0, latest: 0 },
+  push: { on: true, signedUp: false },
   spaces: [],
   ...over,
 });
@@ -280,6 +282,41 @@ step(
     (await tid("plan-confirm").count()) === 0 &&
     paidLine === `This Mac today: ${n(1240)} requests · everyone ≈ ${n(8900)}`,
   `${confirmText} | ${paidLine}`,
+);
+
+/* 6b — phones: whether the domain tells them while their app is closed is
+   the superadmin's switch, and plain words for everyone else */
+const pushOnFirst = (await tid("push-on").getAttribute("aria-checked")) === "true";
+const pushHintOn = await text("push-hint");
+await tid("push-on").click();
+const saidAgain = (await calls("cloud_set_workspace_push")).length;
+await tid("push-off").click();
+await poll(async () => (await calls("cloud_set_workspace_push")).length === 1);
+await poll(async () => (await tid("push-off").getAttribute("aria-checked")) === "true");
+const pushCall = (await calls("cloud_set_workspace_push"))[0].args;
+await dialog("Cloud").screenshot({ path: SHOTS + "limits-06-push-off.png" });
+// Somebody who cannot change it reads what it is, and whose it is to change.
+await setStatuses([status({ can: MEMBER_CAN, me: "Bob", meId: "m-bob", push: { on: false, signedUp: false } })]);
+await poll(async () => (await tid("push-value").count()) === 1);
+const pushValue = await text("push-value");
+const pushHintOff = await text("push-hint");
+const noSwitch = (await tid("push-off").count()) === 0;
+// A worker from before the switch says nothing of it: no row.
+await setStatuses([status({ push: { on: null, signedUp: false } })]);
+const noRow = await holds(async () => (await tid("push-row").count()) === 0);
+step(
+  "phones: On / Off for the superadmin, cloud_set_workspace_push {root, on}, and what is on is not said again; everyone else reads it and whom to ask; a worker without it has no row",
+  pushOnFirst &&
+    pushHintOn.includes("sealed for the device it goes to") &&
+    pushHintOn.includes("push.doklin.cc") &&
+    saidAgain === 0 &&
+    pushCall.root === "/docs" &&
+    pushCall.on === false &&
+    pushValue === "Off" &&
+    noSwitch &&
+    pushHintOff === "Off for this workspace: an iPhone or iPad hears of a mention or a share only when Doklin is opened. Turning it on is the superadmin’s — ask Ada." &&
+    noRow,
+  `${pushHintOn} | ${pushValue} | ${pushHintOff}`,
 );
 await closePanel();
 
