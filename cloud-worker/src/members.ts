@@ -32,6 +32,7 @@ import type { Env } from "./env";
 import { MAX_EMAIL_LEN, MAX_NAME_LEN, validName } from "./layout";
 import type { PersonRole } from "./roles";
 import { withDb } from "./schema";
+import { emptiedBy } from "./spaces";
 import type { DirectoryEntry } from "./wire";
 
 export type Member = {
@@ -428,9 +429,11 @@ export async function setMemberRole(env: Env, id: string, role: StoredRole): Pro
  * what keeps their name on what they wrote, and what makes inviting the same
  * address later the same person — with the My files they had, and what
  * they shared from it, which stays open to the people it is shared with.
- * What was shared with them they leave: somebody on each adds them again. Their
- * agents go with them, machines and all — an agent is its person's way in,
- * and comes back only by being connected again.
+ * What was shared with them they leave, and their private libraries: somebody
+ * on each adds them again. A private library they were the last person in
+ * is marked deleted, and the superadmin is told of it (`emptiedBy`,
+ * spaces.ts). Their agents go with them, machines and all — an agent is its
+ * person's way in, and comes back only by being connected again.
  * Their presence and their leases go with them, so nobody keeps seeing — or
  * being kept out of a document by — a person who is no longer here. So does
  * what they were told (notifications.ts); what others were told of them
@@ -455,13 +458,14 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
     // person is still here. The role is read by the statements above the one
     // that resets it.
     const here = `IN (SELECT id FROM members WHERE disabled = 0 AND id ${NOT_SUPERADMIN})`;
+    const now = Date.now();
     const results = await db.batch([
       db
         .prepare(
           `INSERT OR IGNORE INTO removed_tokens (hash, removed_at)
              SELECT hash, ?1 FROM tokens WHERE member_id = ?2 AND member_id ${here}`,
         )
-        .bind(Date.now(), id),
+        .bind(now, id),
       db.prepare(`DELETE FROM presence WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM leases WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM notifications WHERE member_id = ? AND member_id ${here}`).bind(id),
@@ -471,6 +475,8 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
         .prepare(`DELETE FROM invites WHERE EXISTS (SELECT 1 FROM members WHERE id = ? AND role = 'owner' AND id ${here})`)
         .bind(id),
       db.prepare(`DELETE FROM invites WHERE member_id = ? AND member_id ${here}`).bind(id),
+      // Before they are taken off anything: which private libraries they are the last person in.
+      ...emptiedBy(db, id, here, now),
       db
         .prepare(
           `DELETE FROM space_members

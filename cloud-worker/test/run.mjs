@@ -887,7 +887,7 @@ await test("key: whoever trades a fresh one becomes the superadmin — the role'
 
 await test("roles: a role is the person's — an owner makes another, and it lands on their very next request", async () => {
   const AN_OWNER = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage"];
-  const EVERYTHING = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "workspace.manage"];
+  const EVERYTHING = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "workspace.manage"];
   const role = (id, to, token = OWNER) =>
     call(`/api/auth/members/${id}`, { method: "PATCH", token, body: { role: to } });
   const superadmin = (await call("/api/auth/members", { token: OWNER })).json.members.find((m) => m.role === "superadmin");
@@ -2790,6 +2790,279 @@ await test("poll: a database that fails past the sign-in costs presence, leases,
   }
 });
 
+/* ---------- Private libraries ---------- */
+
+let FOUNDERS;
+/** Make a private library, as a device does: it mints the id. */
+const library = (token, { name, members = [], id = shareId(), ...more }, device = DEVICE) =>
+  call("/api/spaces", { method: "POST", token, device, body: { id, kind: "team", name, members, ...more } });
+/** Put one document in a space, over whatever its manifest holds. */
+async function fill(id, who, name, file = "f-note0001") {
+  const got = await call(`/api/spaces/${id}/manifest`, who);
+  assert.equal(got.status, 200, got.text);
+  const put = await call(`/api/spaces/${id}/manifest`, {
+    method: "PUT",
+    ...who,
+    headers: { "x-base-etag": got.headers.get("x-manifest-etag") },
+    body: manifest(got.json.seq + 1, { ...got.json.files, [file]: fileEntry("Note.md", 1, name) }, { name, mounts: got.json.mounts ?? {} }),
+  });
+  assert.equal(put.status, 200, put.text);
+}
+
+await test("libraries: anyone makes a private library — a section of its own with its maker and the people they named in it, and to everyone else, the superadmin included, it does not exist", async () => {
+  db.run("DELETE FROM notifications");
+  const jo = { token: JO.token, device: "d-jo" };
+  const kim = { token: KIM.token, device: "d-kim" };
+  const id = shareId();
+  const made = await library(MEMBER, { id, name: "  Founders ", members: [JO.member.id] });
+  assert.equal(made.status, 201, made.text);
+  FOUNDERS = made.json.space;
+  assert.deepEqual(
+    [FOUNDERS.id, FOUNDERS.kind, FOUNDERS.name, FOUNDERS.by, FOUNDERS.parent, FOUNDERS.owner],
+    [id, "team", "Founders", ALICE.id, null, ""],
+    "it sits in no section, and is nobody's in particular",
+  );
+  assert.deepEqual(FOUNDERS.members, [ALICE.id, JO.member.id].sort(), "its maker is one of its people");
+  assert.deepEqual(FOUNDERS.above, []);
+  assert.ok(fake.store.has(`spaces/${id}/manifest.json`));
+  // Whoever she named is told, by the notification a share tells them with; she is not.
+  assert.deepEqual((await notified(...Object.values(jo))).notifications.map(plain), [{ kind: "shared", actor: ALICE.id, space: id, read: false }]);
+  assert.deepEqual(await notified(MEMBER), { notifications: [], unread: 0 });
+
+  // The same id from her again is the same library, with those people added.
+  const again = await library(MEMBER, { id, name: "Founders", members: [KIM.member.id] });
+  assert.equal(again.status, 201, again.text);
+  assert.deepEqual(again.json.space.members, [ALICE.id, JO.member.id, KIM.member.id].sort());
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", id), 1);
+  assert.equal((await call(`/api/spaces/${id}/members/${KIM.member.id}`, { method: "DELETE", token: MEMBER })).status, 204);
+  // Anybody else's is taken, and so is hers for another thing.
+  assert.equal((await library(JO.token, { id, name: "Mine now" })).json.code, "id_taken");
+  assert.equal((await share(MEMBER, { id, name: "Founders" })).status, 409);
+  assert.equal((await library(MEMBER, { id: FINANCE.id, name: "Finance" })).json.code, "id_taken", "a share's id is no library's");
+
+  // Its name is a folder's at the top of the workspace: none of the names Doklin has there, in any case.
+  for (const name of ["", "   ", "a/b", "a:b", ".hidden", "x".repeat(201), 7]) {
+    assert.equal((await library(MEMBER, { name })).status, 400, JSON.stringify(name));
+  }
+  for (const name of ["Library", "my files", "SHARED WITH ME", "Private", "restricted"]) {
+    const refused = await library(MEMBER, { name });
+    assert.equal(refused.status, 400, name);
+    assert.equal(refused.json.error, `“${name}” is a name Doklin uses itself. Give the library another name.`);
+  }
+  // …nor one of the folders no device's scan enters: its files would reach nobody.
+  const unsynced = await library(MEMBER, { name: "node_modules" });
+  assert.equal(unsynced.status, 400);
+  assert.equal(unsynced.json.error, "Doklin does not sync a folder called “node_modules”. Give the library another name.");
+  // Two of one name would be two folders of one name for whoever is in both — said only of their own.
+  for (const who of [{ token: MEMBER }, jo]) {
+    const twice = await library(who.token, { name: "founders" }, who.device);
+    assert.equal(twice.status, 409);
+    assert.equal(twice.json.error, "You already have a private library called “founders”. Give this one another name.");
+  }
+  const kims = await library(KIM.token, { name: "Founders" }, "d-kim");
+  assert.equal(kims.status, 201, "Kim cannot open Alice's, so nothing tells her there is one");
+  assert.deepEqual(kims.json.space.members, [KIM.member.id], "a library of one");
+  assert.deepEqual((await call(`/api/spaces/${kims.json.space.id}`, { method: "DELETE", ...kim })).json, { deleted: true, kept: false, purged: 1, remaining: false }, "holding nothing, it is erased at once");
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", kims.json.space.id), 0);
+  // It sits in no section, and only people here are in it.
+  for (const more of [{ parent: (await myFiles(MEMBER)).id }, { dir: "Work" }, { was: "Work/Founders" }]) {
+    assert.equal((await library(MEMBER, { name: "Placed", ...more })).status, 400, JSON.stringify(more));
+  }
+  const stranger = await library(MEMBER, { name: "X", members: ["m-00000000"] });
+  assert.equal(stranger.status, 400);
+  assert.deepEqual(stranger.json.unknown, ["m-00000000"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'team'"), 1, "none of those made anything");
+
+  // Its people sync it, and are told of it by the poll. Nobody else is told anything: not an owner, not the superadmin.
+  await fill(id, jo, "Founders");
+  for (const who of [{ token: MEMBER }, jo]) {
+    assert.equal((await call(`/api/spaces/${id}/manifest`, who)).status, 200);
+    const listed = (await polledSpaces(who.token, who.device)).find((x) => x.id === id);
+    assert.deepEqual([listed.kind, listed.parent, listed.members], ["team", null, FOUNDERS.members]);
+  }
+  for (const who of [{ token: OWNER }, kim]) {
+    for (const [path, method, body] of [
+      ["/manifest", "GET"],
+      ["", "PATCH", { name: "Ours" }],
+      ["", "DELETE"],
+      ["/restore", "POST"],
+      [`/members/${KIM.member.id}`, "PUT"],
+      [`/members/${JO.member.id}`, "DELETE"],
+    ]) {
+      const res = await call(`/api/spaces/${id}${path}`, { method, ...who, body });
+      assert.deepEqual([res.status, res.json], [404, { error: "not found" }], `${method} ${path}`);
+    }
+    assert.ok(!(await polledSpaces(who.token, who.device)).some((x) => x.id === id));
+    assert.ok(!(await mySpaces(who.token, who.device)).some((x) => x.id === id));
+    assert.equal((await share(who.token, { name: "Into it", parent: id })).status, 404, "nor is it somewhere to share from");
+  }
+
+  // Something in it is shared further, as in My files: it sits in the library, and the library's people open it for that.
+  const pack = await share(JO.token, { name: "Board pack", members: [KIM.member.id], parent: id });
+  assert.equal(pack.status, 201, pack.text);
+  assert.deepEqual(
+    [pack.json.space.parent, pack.json.space.owner, pack.json.space.members, pack.json.space.above],
+    [id, "", [KIM.member.id], [ALICE.id, JO.member.id].sort()],
+  );
+  const kimsView = (await mySpaces(KIM.token, "d-kim")).find((x) => x.id === pack.json.space.id);
+  assert.deepEqual([kimsView.parent, kimsView.owner], [null, ""], "Kim is told nothing of where it sits");
+  assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 404);
+
+  // Any of its people renames it. It is never placed in a folder.
+  const renamed = await call(`/api/spaces/${id}`, { method: "PATCH", ...jo, body: { name: "Founding team" } });
+  assert.equal(renamed.json.space.name, "Founding team");
+  assert.equal((await call(`/api/spaces/${id}`, { method: "PATCH", ...jo, body: { name: "LIBRARY" } })).status, 400);
+  assert.equal((await call(`/api/spaces/${id}`, { method: "PATCH", token: MEMBER, body: { name: "Founders" } })).json.space.name, "Founders");
+  const placed = await call(`/api/spaces/${id}`, { method: "PATCH", token: MEMBER, body: { parent: (await myFiles(MEMBER)).id } });
+  assert.deepEqual([placed.status, placed.json.error], [409, "A private library sits at the top of the workspace, beside Library: it is not moved into a folder."]);
+  assert.equal(db.value("SELECT parent FROM spaces WHERE id = ?", id), null);
+
+  // Any of them adds and removes people, and leaves — but the last of them: a library is never nobody's.
+  assert.equal((await call(`/api/spaces/${id}/members/${KIM.member.id}`, { method: "PUT", ...jo })).status, 200);
+  assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 200);
+  assert.equal((await call(`/api/spaces/${id}/members/${KIM.member.id}`, { method: "DELETE", ...kim })).status, 204, "Kim leaves");
+  assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 404);
+  assert.equal((await call(`/api/spaces/${id}/members/${JO.member.id}`, { method: "DELETE", token: MEMBER })).status, 204);
+  const last = await call(`/api/spaces/${id}/members/${ALICE.id}`, { method: "DELETE", token: MEMBER });
+  assert.deepEqual(
+    [last.status, last.json.error],
+    [409, "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library."],
+  );
+  assert.deepEqual(db.rows("SELECT member_id FROM space_members WHERE space_id = ?", id), [{ member_id: ALICE.id }]);
+  assert.equal((await call(`/api/spaces/${id}/manifest`, { token: MEMBER })).status, 200, "and she has lost nothing of it");
+  assert.equal((await call(`/api/spaces/${id}/members/${JO.member.id}`, { method: "PUT", token: MEMBER })).status, 200);
+});
+
+await test("libraries: deleted by any of its people, a private library is kept thirty days with every share in it — listed to its people alone, and restored whole by any of them", async () => {
+  const jo = { token: JO.token, device: "d-jo" };
+  const kim = { token: KIM.token, device: "d-kim" };
+  const id = FOUNDERS.id;
+  const pack = db.value("SELECT id FROM spaces WHERE parent = ?", id);
+  const held = [...fake.store.keys()].filter((k) => k.startsWith(`spaces/${id}/`)).sort();
+  assert.equal((await call(`/api/spaces/${pack}/manifest`, kim)).status, 200);
+
+  const gone = await call(`/api/spaces/${id}`, { method: "DELETE", ...jo });
+  assert.deepEqual(gone.json, { deleted: true, kept: true });
+  assert.deepEqual([...fake.store.keys()].filter((k) => k.startsWith(`spaces/${id}/`)).sort(), held, "everything it stored is still stored");
+  for (const who of [{ token: MEMBER }, jo]) assert.equal((await call(`/api/spaces/${id}/manifest`, who)).status, 404);
+  assert.equal((await call(`/api/spaces/${pack}/manifest`, kim)).status, 404, "what was shared from it went with it");
+  // Its people are told it can be restored: it, not what sat in it. Nobody else hears of it.
+  for (const who of [{ token: MEMBER }, jo]) {
+    const told = (await polledSpaces(who.token, who.device)).filter((x) => x.deletedAt !== undefined && x.kind === "team");
+    assert.deepEqual(told.map((x) => [x.id, x.name, x.parent, x.members]), [[id, "Founders", null, FOUNDERS.members]]);
+  }
+  for (const who of [{ token: OWNER }, kim]) {
+    assert.ok(!(await polledSpaces(who.token, who.device)).some((x) => x.id === id || x.id === pack));
+    assert.equal((await call(`/api/spaces/${id}/restore`, { method: "POST", ...who })).status, 404, "not theirs to restore");
+  }
+  assert.deepEqual((await call("/api/spaces/unowned", { token: OWNER })).json, { libraries: [] }, "it has its people: it is not the superadmin's to take over");
+  assert.equal((await call(`/api/spaces/${id}/adopt`, { method: "POST", token: OWNER })).status, 404);
+  const early = await call(`/api/spaces/${pack}/restore`, { method: "POST", token: MEMBER });
+  assert.deepEqual([early.status, early.json.error], [409, "What this was in is deleted too. Restore that, and this comes back with it."]);
+
+  const back = await call(`/api/spaces/${id}/restore`, { method: "POST", token: MEMBER });
+  assert.equal(back.status, 200, back.text);
+  assert.deepEqual([back.json.space.kind, back.json.space.members, back.json.space.deletedAt], ["team", FOUNDERS.members, undefined]);
+  assert.equal((await call(`/api/spaces/${id}/manifest`, jo)).status, 200);
+  assert.equal((await call(`/api/spaces/${pack}/manifest`, kim)).status, 200, "and what sat in it is back with it");
+});
+
+await test("libraries: left with nobody — its last person removed from the workspace, a private library is marked deleted with every share in it, the superadmin is told, and takes it over or the sweep erases it", async () => {
+  db.run("DELETE FROM notifications");
+  const kim = { token: KIM.token, device: "d-kim" };
+  const sherin = (await call("/api/meta", { token: OWNER })).json.you.memberId;
+  const LEE = await joinAs("lee@example.com", "Lee", "EEEEEEEEEEEEEEEEEEE1", "d-lee");
+  const lee = { token: LEE.token, device: "d-lee" };
+  const mk = async (name) => {
+    const made = await library(LEE.token, { name }, "d-lee");
+    assert.equal(made.status, 201, made.text);
+    await fill(made.json.space.id, lee, name);
+    return made.json.space;
+  };
+  const [board, scratch, old] = [await mk("Board"), await mk("Scratch"), await mk("Old")];
+  const minutes = (await share(LEE.token, { name: "Minutes", members: [KIM.member.id], parent: board.id })).json.space;
+  await fill(minutes.id, lee, "Minutes");
+  // One he deleted himself, and one he shares with somebody.
+  assert.equal((await call(`/api/spaces/${old.id}`, { method: "DELETE", ...lee })).json.kept, true);
+  assert.equal((await call(`/api/spaces/${FOUNDERS.id}/members/${LEE.member.id}`, { method: "PUT", token: MEMBER })).status, 200);
+  assert.equal((await call("/api/poll", { method: "POST", ...kim, body: { name: "Kim's Air", space: minutes.id, path: "Note.md", take: true } })).status, 200);
+  assert.equal(db.value("SELECT COUNT(*) FROM leases WHERE space_id = ?", minutes.id), 1);
+  db.run("DELETE FROM notifications");
+
+  const before = Date.now();
+  assert.equal((await call(`/api/auth/members/${LEE.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
+  // A library other people are in loses him and nothing else.
+  assert.deepEqual(db.rows("SELECT deleted_at FROM spaces WHERE id = ?", FOUNDERS.id), [{ deleted_at: null }]);
+  assert.ok(!(await mySpaces(MEMBER)).find((x) => x.id === FOUNDERS.id).members.includes(LEE.member.id));
+  // The ones he was the last person in are deleted, as if he had deleted them — and nobody is in them.
+  for (const s of [board, scratch, minutes]) {
+    const at = db.value("SELECT deleted_at FROM spaces WHERE id = ?", s.id);
+    assert.ok(at >= before && at <= Date.now(), s.name);
+  }
+  assert.equal(db.value("SELECT COUNT(*) FROM space_members WHERE space_id IN (?, ?, ?)", board.id, scratch.id, old.id), 0);
+  assert.equal((await call(`/api/spaces/${minutes.id}/manifest`, kim)).status, 404, "what was shared from one goes with it");
+  assert.equal(db.value("SELECT COUNT(*) FROM leases WHERE space_id = ?", minutes.id), 0, "and nobody holds a document in it");
+  assert.ok(fake.store.has(`spaces/${board.id}/manifest.json`), "everything it stored is still stored");
+
+  // The superadmin is told of each, by name: they cannot open it, so nothing else would name it. Nobody else is told.
+  const told = await notified(OWNER);
+  assert.deepEqual(
+    told.notifications.map(plain).sort((a, b) => a.name.localeCompare(b.name)),
+    [
+      { kind: "unowned", actor: LEE.member.id, space: board.id, name: "Board", read: false },
+      { kind: "unowned", actor: LEE.member.id, space: scratch.id, name: "Scratch", read: false },
+    ],
+    "not the one its own person had deleted",
+  );
+  assert.equal((await unreadOf(OWNER)).unread, 2);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE member_id <> ?", sherin), 0);
+  const listed = await call("/api/spaces/unowned", { token: OWNER });
+  assert.deepEqual(
+    listed.json.libraries.map((l) => [l.id, l.name, l.by]).sort(),
+    [board, scratch, old].map((s) => [s.id, s.name, LEE.member.id]).sort(),
+    "every library that has nobody: the superadmin controls where it is stored",
+  );
+  assert.ok(listed.json.libraries.every((l) => l.deletedAt > 0 && l.createdAt > 0));
+  // To everybody else it still does not exist — an owner included.
+  for (const who of [{ token: MEMBER }, kim]) {
+    assert.equal((await call("/api/spaces/unowned", who)).status, 403);
+    assert.equal((await call(`/api/spaces/${board.id}/adopt`, { method: "POST", ...who })).status, 403);
+    assert.ok(!(await polledSpaces(who.token, who.device)).some((x) => x.id === board.id));
+  }
+  assert.equal((await call("/api/spaces/unowned", { method: "POST", token: OWNER })).status, 405);
+  assert.ok(!(await polledSpaces(OWNER)).some((x) => x.id === board.id), "nor is it among the superadmin's sections until they take it over");
+  assert.equal((await call(`/api/spaces/${board.id}/restore`, { method: "POST", token: OWNER })).status, 404);
+
+  // Taken over: the superadmin is its one person, and it is back with what sat in it.
+  for (const bad of [FOUNDERS.id, minutes.id, "s-00000000"]) {
+    assert.equal((await call(`/api/spaces/${bad}/adopt`, { method: "POST", token: OWNER })).status, 404, bad);
+  }
+  assert.equal((await call(`/api/spaces/${board.id}/adopt`, { token: OWNER })).status, 405);
+  const mine = await call(`/api/spaces/${board.id}/adopt`, { method: "POST", token: OWNER });
+  assert.equal(mine.status, 200, mine.text);
+  assert.deepEqual([mine.json.space.kind, mine.json.space.name, mine.json.space.members, mine.json.space.deletedAt], ["team", "Board", [sherin], undefined]);
+  assert.equal((await call(`/api/spaces/${board.id}/manifest`, { token: OWNER })).status, 200);
+  assert.equal((await call(`/api/spaces/${minutes.id}/manifest`, kim)).status, 200, "what was shared from it is shared again");
+  assert.deepEqual((await call(`/api/spaces/${board.id}/adopt`, { method: "POST", token: OWNER })).json.space.members, [sherin], "asked twice, the same answer");
+  assert.deepEqual((await notified(OWNER)).notifications.map((n) => n.name), ["Scratch"], "and what was said of it is said no more");
+  assert.deepEqual((await call("/api/spaces/unowned", { token: OWNER })).json.libraries.map((l) => l.name).sort(), ["Old", "Scratch"]);
+
+  // Not taken over, it is erased thirty days after, like anything deleted — and what was said of it.
+  db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE id IN (?, ?)", 31 * DAY, scratch.id, old.id);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id IN (?, ?)", scratch.id, old.id), 0);
+  assert.deepEqual([...fake.store.keys()].filter((k) => k.startsWith(`spaces/${scratch.id}/`) || k.startsWith(`spaces/${old.id}/`)), []);
+  assert.deepEqual(await notified(OWNER), { notifications: [], unread: 0 });
+  assert.deepEqual((await call("/api/spaces/unowned", { token: OWNER })).json, { libraries: [] });
+
+  // What these tests made goes the same way.
+  for (const s of [board, FOUNDERS]) assert.equal((await call(`/api/spaces/${s.id}`, { method: "DELETE", token: s === board ? OWNER : MEMBER })).json.kept, true);
+  db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE id IN (?, ?)", 31 * DAY, board.id, FOUNDERS.id);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'team'"), 0);
+  db.run("DELETE FROM notifications");
+});
+
 /* ---------- The public surface ---------- */
 
 const pub = (path, init = {}) => call(path, { device: null, ...init });
@@ -4290,9 +4563,17 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   // A listing is folders and documents — never a sidecar.
   const root = (await api("/api/agent/tree")).json;
   // (The top is the sections the agent's person has: Library, and their Private.)
-  assert.deepEqual(root, { dir: "", folders: ["Library", "My files"], documents: [] });
+  assert.deepEqual(root, {
+    dir: "",
+    folders: ["Library", "My files"],
+    documents: [],
+    sections: [
+      { path: "Library", kind: "library" },
+      { path: "My files", kind: "private" },
+    ],
+  });
   const deep = (await api("/api/agent/tree?deep=1")).json;
-  assert.deepEqual(Object.keys(deep), ["dir", "folders", "documents"]);
+  assert.deepEqual(Object.keys(deep), ["dir", "folders", "documents", "sections"]);
   assert.deepEqual(deep.folders, ["Library", "Library/Case", "Library/Case/Sub", "My files"]);
   assert.deepEqual(deep.documents.map((d) => d.path), ["Library/Case/Report", "Library/Case/Sub/inner"]);
   assert.ok(!JSON.stringify(deep).includes("meta.jsonl"));
@@ -6294,7 +6575,16 @@ await test("sections: an agent sees what its person sees — a path under Librar
   // each is listed like any other folder; --deep is everything this person
   // can see, Library included.
   const ls = async (api, dir = "", deep = false) => (await api(`/api/agent/tree?dir=${encodeURIComponent(dir)}${deep ? "&deep=1" : ""}`));
-  assert.deepEqual((await ls(pat)).json, { dir: "", folders: ["Library", "My files", "Shared with me"], documents: [] });
+  assert.deepEqual((await ls(pat)).json, {
+    dir: "",
+    folders: ["Library", "My files", "Shared with me"],
+    documents: [],
+    sections: [
+      { path: "Library", kind: "library" },
+      { path: "My files", kind: "private" },
+      { path: "Shared with me", kind: "shared" },
+    ],
+  });
   assert.deepEqual((await ls(pat, "Library")).json, { dir: "Library", folders: ["Library/Shared"], documents: [] });
   assert.deepEqual((await ls(pat, "Shared with me")).json, { dir: "Shared with me", folders: ["Shared with me/Deals"], documents: [] });
   assert.deepEqual((await ls(pat, "My files")).json.folders, ["My files/Deals", "My files/notes"], "a shared folder is a folder where it sits");
@@ -7118,6 +7408,116 @@ await test("sections: an agent goes with its person — removed from the workspa
   assert.deepEqual((await as(PAT_BOT)("/api/agent/me")).json.sections, ["Library", "My files", "Shared with me"]);
   const hers = (await call("/api/spaces", { token: back.token, device: "d-quinn" })).json.spaces.map((x) => x.id).sort();
   assert.deepEqual(hers, [privateOf(QUINN), DEALS_QUINN.id].sort());
+});
+
+await test("sections: a private library is a section at its own name — an agent whose person is in it reads, writes, lists, searches and moves under `<name>/…`, the workspace's listing says who can open each section, and to anybody else's agent no such folder is there", async () => {
+  const [pat, alice] = [as(PAT_BOT), as(ALICE_BOT)];
+  const kims = as(await addAgentFor(KIM.token, "Kim's bot", ["comment", "edit", "publish"]));
+  const made = await library(PAT.token, { name: "Deal room", members: [ALICE.id] }, "d-pat");
+  assert.equal(made.status, 201, made.text);
+  const room = made.json.space;
+  const search = async (api, q) => {
+    for (let round = 0; round < 6; round += 1) {
+      const res = await api(searchUrl(q));
+      if (res.status !== 202) return res.json.results.map((r) => r.path);
+    }
+    throw new Error("the search never finished indexing");
+  };
+  const tree = async (api, dir = "", deep = false) => (await api(`/api/agent/tree?dir=${encodeURIComponent(dir)}${deep ? "&deep=1" : ""}`)).json;
+
+  // It is one of the folders a path starts with, after Library as the app lists it — for its people's agents.
+  assert.deepEqual((await pat("/api/agent/me")).json.sections, ["Library", "Deal room", "My files", "Shared with me"]);
+  assert.ok((await alice("/api/agent/me")).json.sections.includes("Deal room"));
+  assert.ok(!(await kims("/api/agent/me")).json.sections.includes("Deal room"));
+
+  // A path under it is in it, and nowhere else.
+  const sharedEtag = etagNow();
+  const wrote = await put(pat, "Deal room/terms", "# Terms\n\nThe narwhal clause.\n");
+  assert.equal(wrote.status, 201, wrote.text);
+  assert.equal(wrote.json.path, "Deal room/terms");
+  assert.deepEqual(pathsOf(spaceManifest(room.id)), ["terms.md"], "stored relative to the library's own section");
+  assert.equal(etagNow(), sharedEtag, "Library heard nothing of it");
+  const read = await alice(docUrl("deal ROOM/Terms"));
+  assert.equal(read.text, "# Terms\n\nThe narwhal clause.\n");
+  assert.equal(decodeURIComponent(read.headers.get("x-doklin-path")), "Deal room/terms", "whatever case it was asked in");
+
+  // The workspace's own listing names each section and who can open it; a private library's people by name.
+  const top = await tree(pat);
+  assert.deepEqual(top.folders, ["Deal room", "Library", "My files", "Shared with me"]);
+  assert.deepEqual(top.sections, [
+    { path: "Library", kind: "library" },
+    { path: "Deal room", kind: "team", people: [ALICE.name, "Pat"].sort() },
+    { path: "My files", kind: "private" },
+    { path: "Shared with me", kind: "shared" },
+  ]);
+  assert.deepEqual((await tree(pat, "Deal room")).documents.map((d) => d.path), ["Deal room/terms"]);
+  assert.ok((await tree(pat, "", true)).documents.some((d) => d.path === "Deal room/terms"), "--deep is every section, this one too");
+  assert.deepEqual(await search(pat, "narwhal"), ["Deal room/terms"]);
+  assert.deepEqual(await search(alice, "narwhal"), ["Deal room/terms"]);
+
+  // To an agent whose person is not in it, it is a folder in no section: refused as any such path is, and named nowhere.
+  const outside = await kims(docUrl("Deal room/terms"));
+  assert.equal(outside.status, 400);
+  assert.equal(
+    outside.json.error,
+    'Deal room/terms is in no section. Say which: Library/Deal room/terms (everyone), "My files/Deal room/terms" (only your person) or "Shared with me/<name>/…" (something shared with them).',
+  );
+  assert.equal((await put(kims, "Deal room/mine", "# Mine\n")).status, 400);
+  assert.deepEqual(pathsOf(spaceManifest(room.id)), ["terms.md"], "and nothing was written");
+  assert.ok(!JSON.stringify(await tree(kims, "", true)).includes("Deal room"));
+  assert.deepEqual(await search(kims, "narwhal"), []);
+  // For its own people's agents a path in no section says the library is one of the choices.
+  const lost = await pat(docUrl("Deals/terms"));
+  assert.equal(
+    lost.json.error,
+    'Deals/terms is in no section. Say which: Library/Deals/terms (everyone), "My files/Deals/terms" (only your person), "Deal room/Deals/terms" (a private library: only its people) or "Shared with me/<name>/…" (something shared with them).',
+  );
+
+  // What is in it moves like anything else — inside it, and to and from another section. The library itself is no folder to move.
+  assert.equal((await pat("/api/agent/move", { method: "POST", body: { from: "Deal room/terms", to: "Deal room/Signed/terms" } })).status, 200);
+  assert.equal((await put(pat, "My files/Scratch/memo", "# Memo\n")).status, 201);
+  const across = await pat("/api/agent/move", { method: "POST", body: { from: "My files/Scratch/memo", to: "Deal room/memo" } });
+  assert.equal(across.status, 200, across.text);
+  assert.deepEqual(pathsOf(spaceManifest(room.id)), ["Signed/terms.md", "memo.md"]);
+  const whole = await pat("/api/agent/move", { method: "POST", body: { from: "Deal room", to: "Board room" } });
+  assert.deepEqual(
+    [whole.status, whole.json.error],
+    [400, '"Deal room" is a private library, not a folder to move — move what is in it. Its people rename it in Doklin.'],
+  );
+  assert.equal(db.value("SELECT name FROM spaces WHERE id = ?", room.id), "Deal room");
+
+  // Something in it shared further sits where it is for the library's people, and under Shared with me for whoever it is shared with.
+  const data = (await share(PAT.token, { name: "Data room", members: [KIM.member.id], parent: room.id })).json.space;
+  assert.equal((await put(alice, "Deal room/Data room/q1", "# Q1\n")).status, 201);
+  assert.deepEqual(pathsOf(spaceManifest(data.id)), ["q1.md"], "in the share's own section");
+  assert.equal((await kims(docUrl("Shared with me/Data room/q1"))).text, "# Q1\n");
+  assert.equal((await kims(docUrl("Deal room/Data room/q1"))).status, 400, "the library it sits in is still no folder of Kim's");
+
+  // Two of one name for one person: the second made goes by a number.
+  const second = (await library(KIM.token, { name: "Deal room", members: [PAT.member.id] }, "d-kim")).json.space;
+  assert.deepEqual((await pat("/api/agent/me")).json.sections, ["Library", "Deal room", "Deal room 2", "My files", "Shared with me"]);
+  assert.deepEqual((await tree(pat)).sections.filter((s) => s.kind === "team").map((s) => [s.path, s.people]), [
+    ["Deal room", [ALICE.name, "Pat"].sort()],
+    ["Deal room 2", ["Kim", "Pat"]],
+  ]);
+  assert.equal((await put(pat, "Deal room 2/note", "# Note\n")).status, 201);
+  assert.deepEqual(pathsOf(spaceManifest(second.id)), ["note.md"]);
+  assert.deepEqual((await kims("/api/agent/me")).json.sections.filter((s) => s.startsWith("Deal room")), ["Deal room"], "for Kim, who is in one, it has the name alone");
+
+  // Taken off it, an agent follows its person by its next request.
+  assert.equal((await call(`/api/spaces/${room.id}/members/${ALICE.id}`, { method: "DELETE", token: PAT.token, device: "d-pat" })).status, 204);
+  assert.equal((await alice(docUrl("Deal room/Signed/terms"))).status, 400);
+  assert.ok(!(await alice("/api/agent/me")).json.sections.includes("Deal room"));
+
+  // What this made is erased, as the sweep would thirty days after it was deleted.
+  assert.equal((await call(`/api/spaces/${room.id}`, { method: "DELETE", token: PAT.token, device: "d-pat" })).json.kept, true);
+  assert.equal((await call(`/api/spaces/${second.id}`, { method: "DELETE", token: KIM.token, device: "d-kim" })).json.kept, true);
+  assert.equal((await pat(docUrl("Deal room/Signed/terms"))).status, 400, "deleted, it is no section");
+  db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE deleted_at IS NOT NULL AND id IN (?, ?, ?)", 31 * DAY, room.id, second.id, data.id);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'team'"), 0);
+  assert.deepEqual((await pat("/api/agent/me")).json.sections, ["Library", "My files", "Shared with me"]);
+  db.run("DELETE FROM notifications");
 });
 
 /* ---------- What the account may spend ---------- */
@@ -8396,6 +8796,45 @@ await test("push: something shared, and a mention inside it, reach the phones by
     assert.equal(asked.length, 4);
     assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: MEMBER })).status, 200);
   });
+});
+
+await test("push: somebody added to a private library is told so by its name, at its making and after — and a library left with nobody is in the superadmin's list, and is no banner", async () => {
+  db.run("DELETE FROM notifications");
+  const [maya, bo] = [MAYA.member.id, BO.member.id];
+  await withRelay(() => undefined, async (asked) => {
+    const made = await library(MEMBER, { name: "Quarterdeck", members: [maya] });
+    assert.equal(made.status, 201, made.text);
+    const space = made.json.space;
+    assert.equal(asked.length, 1);
+    const told = unseal(MAYA_PHONE.key, asked[0].pushes[0].sealed);
+    assert.deepEqual(
+      [asked[0].pushes[0].kind, told.kind, told.space, told.text, told.unread],
+      ["shared", "shared", space.id, "Alice added you to “Quarterdeck”", 1],
+      "of the two kinds the relay has a line for",
+    );
+    // One more person in it is told; made again under its id, nobody is told twice.
+    assert.equal((await call(`/api/spaces/${space.id}/members/${bo}`, { method: "PUT", token: MEMBER })).status, 200);
+    assert.deepEqual(asked[1].pushes.map((p) => p.to), [BO_PHONE.address]);
+    assert.equal(unseal(BO_PHONE.key, asked[1].pushes[0].sealed).text, "Alice added you to “Quarterdeck”");
+    assert.equal((await library(MEMBER, { id: space.id, name: "Quarterdeck", members: [maya, bo] })).status, 201);
+    assert.equal(asked.length, 2, "nothing new was written, so nothing was sent");
+    assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: MEMBER })).status, 200);
+
+    // Left with nobody: the superadmin's phone signed up, and hears nothing. It is in their list.
+    const phone = await phoneOf(OWNER, "SHRNPHNE000000000001", "d-sherinphone", "Sherin's iPhone");
+    const up = { address: "c3".repeat(32), env: "production", key: pushKey(), keyId: "00000000000000c3" };
+    assert.equal((await signUp(phone.token, "d-sherinphone", up)).status, 204);
+    const NIA = await joinAs("nia@example.com", "Nia", "NNNNNNNNNNNNNNNNNNN1", "d-nia");
+    assert.equal((await library(NIA.token, { name: "Crow's nest" }, "d-nia")).status, 201);
+    assert.equal((await call(`/api/auth/members/${NIA.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
+    assert.deepEqual(
+      (await notified(OWNER)).notifications.map((n) => [n.kind, n.name]),
+      [["unowned", "Crow's nest"]],
+    );
+    assert.equal(asked.length, 2, "nothing was done for them, and the library is kept thirty days");
+    assert.equal((await call("/api/push", { method: "DELETE", token: phone.token, device: "d-sherinphone" })).status, 204);
+  });
+  db.run("DELETE FROM notifications");
 });
 
 await test("push: nothing is sent where nobody signed up, to a device that signed out, or once the superadmin says so — and a relay's bad day costs the request nothing", async () => {

@@ -164,6 +164,8 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["GET", /^manifest$/],
   ["GET", /^blobs\/[^/]+\/[^/]+$/],
   ["PUT", /^spaces\/private$/],
+  ["GET", /^spaces\/unowned$/],
+  ["POST", /^spaces\/[^/]+\/adopt$/],
   ["GET", /^spaces\/[^/]+\/manifest$/],
   ["GET", /^spaces\/[^/]+\/blobs\/[^/]+\/[^/]+$/],
   ["POST", /^spaces$/],

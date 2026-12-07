@@ -1,22 +1,27 @@
-// Spaces: one person's My files, or something shared from it.
+// Spaces: one person's My files, a private library, or something shared from
+// either.
 //
 // A space is a small workspace of its own beside Library. Its manifest, its
 // blobs and its version history live under `spaces/<id>/` in the bucket, and
 // the routes that serve it are Library's own handlers, handed an `Env` whose
 // bucket is that prefix (`spaceEnv`).
 //
-// Spaces are a tree. Its roots are each person's My files: the space
-// `p-<their member id's hex>`, made the first time one of their devices asks
-// for it (`ensurePrivate`), with one person on it and never another. Every
-// other space is a share — a folder, or one document — and sits in the
-// section its item is in: a My files, or another share (`spaces.parent`).
-// Library holds none.
+// Spaces are a tree, and it has two kinds of root. One is each person's My
+// files: the space `p-<their member id's hex>`, made the first time one of
+// their devices asks for it (`ensurePrivate`), with one person on it and
+// never another. The other is a private library (`team`): a section a few
+// people have as everyone has Library, made by any of them (`createTeam`),
+// with its people on it and never nobody. Every other space is a share — a
+// folder, or one document — and sits in the section its item is in: a My
+// files, a private library, or another share (`spaces.parent`). Library
+// holds none.
 //
 // So there is one question, asked once, before anything under a space
 // (`openSpace`): is this person on it, or on anything above it? Whoever can
 // open a folder can open what sits in it; `space_members` holds only the
-// people a share itself is shared with. Changing who can open something is a
-// change to these rows and to nothing else: no file moves.
+// people a share itself is shared with, and a private library's own.
+// Changing who can open something is a change to these rows and to nothing
+// else: no file moves.
 //
 // To anybody who cannot open it — an owner of the workspace included — a
 // space does not exist: every route answers what it answers for an id nobody
@@ -25,14 +30,23 @@
 //
 // A deleted share stays thirty days (`deleted_at`, and sweep.ts): it and
 // every share beneath it are marked, nobody opens them, and whoever can open
-// the section it sat in can restore it whole.
+// the section it sat in can restore it whole. A private library is deleted
+// and restored the same way, by its own people.
+//
+// A private library is nobody's in particular, so it cannot be left with
+// nobody: its last person does not leave it (`removeFromSpace`). The one way
+// it loses everyone is that its last person is removed from the workspace
+// (`emptiedBy`). It is then marked deleted like any other, the superadmin is
+// told (`unowned`, notifications.ts), and for those thirty days they can
+// take it over (`adoptTeam`) — the one thing anybody outside a private
+// library is ever told of it.
 
 import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { MANIFEST_KEY, MY_FILES_FOLDER, spacePrefix } from "./layout";
 import { emptyManifest, type Manifest } from "./manifest";
 import { withDb } from "./schema";
-import type { Space, SpaceKind } from "./wire";
+import type { Space, SpaceKind, Unowned } from "./wire";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /* ---------- A space's part of the bucket ---------- */
@@ -75,7 +89,7 @@ type Opened = Pick<Space, "id" | "kind" | "parent">;
 /** The `Env` a space's routes run with: `DATA` is that space alone. */
 export function spaceEnv(env: Env, space: Opened): Env {
   const whole = env.SPACE?.whole ?? env.DATA;
-  const placed = space.kind === "private" || space.parent !== null;
+  const placed = space.kind === "private" || space.kind === "team" || space.parent !== null;
   return { ...env, DATA: scoped(whole, spacePrefix(space.id)), SPACE: { id: space.id, whole, kind: space.kind, placed } };
 }
 
@@ -84,7 +98,8 @@ export function spaceEnv(env: Env, space: Opened): Env {
 export const spaceStore = (env: Env, id: string): Env => spaceEnv(env, { id, kind: "folder", parent: "" });
 
 /** The section a space sits in, whoever is asking and whether or not it is
- *  deleted. Null for a My files, and for a space that is not there. */
+ *  deleted. Null for a My files and a private library, and for a space that
+ *  is not there. */
 export async function parentIdOf(env: Env, id: string): Promise<string | null> {
   const parent = await withDb(env, (db) => db.prepare("SELECT parent FROM spaces WHERE id = ?").bind(id).first<string>("parent"));
   return parent ?? null;
@@ -138,7 +153,7 @@ export type SpaceRow = {
   parent: string | null;
   members: string | null;
   above: string | null;
-  /** The space at the top of its chain: a My files. */
+  /** The space at the top of its chain: a My files, or a private library. */
   root: string | null;
 };
 
@@ -158,14 +173,18 @@ const COLUMNS = "s.id, s.kind, s.name, s.created_by, s.created_at, s.etag, s.del
 const MEMBERS = "(SELECT group_concat(x.member_id) FROM space_members x WHERE x.space_id = s.id) AS members";
 
 /** Every space the caller (their member id, bound as ?1) can open, each with
- *  everyone who can, and the deleted shares they can restore: the ones that
- *  sat in a section they can open. One statement, so the poll can carry it
- *  in the batch it already sends (presence.ts). */
+ *  everyone who can, and the deleted ones they can restore: the shares that
+ *  sat in a section they can open, and the private libraries they are on.
+ *  One statement, so the poll can carry it in the batch it already sends
+ *  (presence.ts). */
 export const SPACES_SQL = `WITH RECURSIVE ${OPEN_CTE},
   listed(id) AS (
     SELECT id FROM open
     UNION ALL
-    SELECT d.id FROM open o JOIN spaces d ON d.parent = o.id WHERE d.deleted_at IS NOT NULL),
+    SELECT d.id FROM open o JOIN spaces d ON d.parent = o.id WHERE d.deleted_at IS NOT NULL
+    UNION ALL
+    SELECT t.id FROM space_members m JOIN spaces t ON t.id = m.space_id
+     WHERE m.member_id = ?1 AND t.kind = 'team' AND t.deleted_at IS NOT NULL),
   up(id, anc) AS (
     SELECT s.id, s.parent FROM listed l JOIN spaces s ON s.id = l.id WHERE s.parent IS NOT NULL
     UNION
@@ -200,7 +219,7 @@ export const toSpace = (r: SpaceRow): Space => {
   const members = ids(r.members);
   return {
     id: r.id,
-    kind: r.kind === "private" ? "private" : r.kind === "document" ? "document" : "folder",
+    kind: r.kind === "private" || r.kind === "team" || r.kind === "document" ? r.kind : "folder",
     name: r.name,
     by: r.created_by,
     createdAt: Number(r.created_at),
@@ -217,9 +236,9 @@ export const toSpace = (r: SpaceRow): Space => {
 export const spacesStatement = (db: D1Database, auth: Auth): D1PreparedStatement =>
   db.prepare(SPACES_SQL).bind(auth.memberId);
 
-/** The spaces the caller can open — their My files once it exists, and the
- *  shares — and the deleted ones they can restore. Null when the database
- *  cannot say. */
+/** The spaces the caller can open — their My files once it exists, their
+ *  private libraries, and the shares — and the deleted ones they can restore.
+ *  Null when the database cannot say. */
 export async function listSpaces(env: Env, auth: Auth): Promise<Space[] | null> {
   return withDb(env, async (db) => {
     const { results } = await spacesStatement(db, auth).all<SpaceRow>();
@@ -250,12 +269,14 @@ export async function openSpace(env: Env, auth: Auth, id: string): Promise<Space
   });
 }
 
-/** A deleted share, for whoever can restore it: somebody who can open the
- *  section it sat in. "none" otherwise. */
+/** A deleted space, for whoever can restore it: for a share somebody who can
+ *  open the section it sat in, for a private library one of its people.
+ *  "none" otherwise. */
 export async function openDeleted(env: Env, auth: Auth, id: string): Promise<Space | "none" | null> {
   return withDb(env, async (db) => {
     const space = await readSpace(db, auth, id);
-    return space && space.deletedAt !== undefined && space.parent !== null ? space : ("none" as const);
+    const theirs = space !== null && (space.kind === "team" ? space.members.includes(auth.memberId) : space.parent !== null);
+    return space && space.deletedAt !== undefined && theirs ? space : ("none" as const);
   });
 }
 
@@ -420,11 +441,92 @@ export async function createSpace(
   });
 }
 
+/** Whether the caller is on another live private library called `name`, in
+ *  any case: two of one name would be two folders of one name side by side.
+ *  Only their own are asked — what they cannot open is never told them, by a
+ *  refusal either. */
+async function namedAlready(db: D1Database, me: string, name: string, but: string): Promise<boolean> {
+  const { results } = await db
+    .prepare(
+      `SELECT s.name FROM space_members m JOIN spaces s ON s.id = m.space_id
+        WHERE m.member_id = ?1 AND s.kind = 'team' AND s.deleted_at IS NULL AND s.id <> ?2`,
+    )
+    .bind(me, but)
+    .all<{ name: string }>();
+  return results.some((r) => r.name.toLowerCase() === name.toLowerCase());
+}
+
+/** What a private library is made from. The device that makes it mints `id`. */
+export type TeamAsk = { id: string; name: string; people: readonly string[] };
+
+/**
+ * Make a private library: a section at the top of the workspace, with the
+ * caller and whoever they named on it — who must already be people here.
+ * `{ unknown }` lists the ids that are not, and nothing was made. "named"
+ * when the caller already has one called that.
+ *
+ * The same id from its maker again is the same library, with these people
+ * added, while its maker is still on it. "taken" when the id is anybody
+ * else's, or is something else.
+ *
+ * Everyone but its maker is told they were added, in rows that carry `now`.
+ */
+export async function createTeam(
+  env: Env,
+  auth: Auth,
+  ask: TeamAsk,
+  now = Date.now(),
+): Promise<Space | { unknown: string[] } | "taken" | "named" | null> {
+  return withDb(env, async (db) => {
+    const me = auth.memberId;
+    const wanted = [...new Set(ask.people)].filter((id) => id !== me);
+    const here = await peopleHere(db, wanted);
+    const unknown = wanted.filter((id) => !here.has(id));
+    if (unknown.length > 0) return { unknown };
+
+    const on = (person: string): D1PreparedStatement =>
+      db
+        .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
+        .bind(person, ask.id, me, now);
+    const people = [...tellShared(db, me, ask.id, wanted, now), ...wanted.map(on)];
+    const there = await db
+      .prepare(
+        `SELECT s.kind, s.deleted_at,
+                EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND x.member_id = ?2) AS mine
+           FROM spaces s WHERE s.id = ?1 AND s.created_by = ?2`,
+      )
+      .bind(ask.id, me)
+      .first<{ kind: string; deleted_at: number | null; mine: number }>();
+    if (there) {
+      if (there.kind !== "team" || there.deleted_at !== null || !there.mine) return "taken" as const;
+      if (people.length > 0) await db.batch(people);
+    } else {
+      if (await db.prepare("SELECT 1 AS there FROM spaces WHERE id = ?").bind(ask.id).first()) return "taken" as const;
+      if (await namedAlready(db, me, ask.name, ask.id)) return "named" as const;
+      const etag = await makeManifest(env, ask.id, ask.name);
+      if (etag === null) throw new Error("the bucket refused the manifest");
+      await db.batch([
+        db
+          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'team', ?, ?, ?, ?)")
+          .bind(ask.id, ask.name, me, now, etag),
+        on(me),
+        ...people,
+      ]);
+    }
+    const made = await readSpace(db, auth, ask.id);
+    if (!made) throw new Error("the space did not land");
+    return made;
+  });
+}
+
 /* ---------- Changing ---------- */
 
-/** Rename a shared folder. The space as it now is. */
-export async function renameSpace(env: Env, auth: Auth, space: Space, name: string): Promise<Space | null> {
+/** Rename a shared folder or a private library. The space as it now is —
+ *  "named" for a private library when the caller already has one called
+ *  that. */
+export async function renameSpace(env: Env, auth: Auth, space: Space, name: string): Promise<Space | "named" | null> {
   return withDb(env, async (db) => {
+    if (space.kind === "team" && (await namedAlready(db, auth.memberId, name, space.id))) return "named" as const;
     await db.prepare("UPDATE spaces SET name = ? WHERE id = ?").bind(name, space.id).run();
     return (await readSpace(db, auth, space.id)) ?? { ...space, name };
   });
@@ -496,21 +598,39 @@ export async function addToSpace(
  * there stops being theirs in the same batch, and so does having been told
  * it was shared with them: shared with them again, they are told again. A
  * share with nobody left on it stays what it is.
+ *
+ * A private library is nobody's but its people's, so "last" for the only
+ * person on one: it is deleted, or somebody else is added first. The row
+ * goes only while another is there, which is what holds when two leave at
+ * once.
  */
 export async function removeFromSpace(
   env: Env,
   space: Space,
   person: string,
-): Promise<true | "missing" | "above" | null> {
+): Promise<true | "missing" | "above" | "last" | null> {
   if (!space.members.includes(person)) return space.above.includes(person) ? "above" : "missing";
   return withDb(env, async (db) => {
+    const team = space.kind === "team";
+    const another = team ? " AND EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = ?1 AND x.member_id <> ?2)" : "";
+    // The rest runs only once the person is off it.
+    const off = "NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = ?1 AND x.member_id = ?2)";
     await db.batch([
-      db.prepare("DELETE FROM leases WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person),
-      db.prepare("UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person),
-      db.prepare("DELETE FROM notifications WHERE space_id = ?1 AND member_id = ?2 AND kind = 'shared'").bind(space.id, person),
-      db.prepare("DELETE FROM space_members WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person),
+      db.prepare(`DELETE FROM space_members WHERE space_id = ?1 AND member_id = ?2${another}`).bind(space.id, person),
+      db.prepare(`DELETE FROM leases WHERE space_id = ?1 AND member_id = ?2 AND ${off}`).bind(space.id, person),
+      db
+        .prepare(`UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?1 AND member_id = ?2 AND ${off}`)
+        .bind(space.id, person),
+      db
+        .prepare(`DELETE FROM notifications WHERE space_id = ?1 AND member_id = ?2 AND kind = 'shared' AND ${off}`)
+        .bind(space.id, person),
     ]);
-    return true as const;
+    if (!team) return true as const;
+    const still = await db
+      .prepare("SELECT 1 AS there FROM space_members WHERE space_id = ?1 AND member_id = ?2")
+      .bind(space.id, person)
+      .first();
+    return still ? ("last" as const) : (true as const);
   });
 }
 
@@ -567,12 +687,12 @@ async function holdsAnything(env: Env, db: D1Database, id: string): Promise<bool
 }
 
 /**
- * Delete a share. One that holds something is marked, with every share
- * beneath it, and kept: nobody opens it, and whoever can open the section it
- * sat in can restore it for thirty days (sweep.ts). One that holds nothing —
- * its item was moved out, or it never got one — has nothing to restore and
- * is erased now, batched as `eraseSpace` is: the caller repeats while
- * `remaining`.
+ * Delete a share or a private library. One that holds something is marked,
+ * with every share beneath it, and kept: nobody opens it, and whoever can
+ * open the section it sat in — a private library's own people — can restore
+ * it for thirty days (sweep.ts). One that holds nothing — its item was moved
+ * out, or it never got one — has nothing to restore and is erased now,
+ * batched as `eraseSpace` is: the caller repeats while `remaining`.
  */
 export async function deleteSpace(
   env: Env,
@@ -596,21 +716,129 @@ export async function deleteSpace(
   return marked === null ? null : { kept: true };
 }
 
-/** Bring a deleted share back, with every share that was deleted with it:
- *  its people, what it stored and its addresses are as they were. "orphan"
- *  when the section it sat in is itself deleted. */
+/** Bring a deleted share or private library back, with every share that was
+ *  deleted with it: its people, what it stored and its addresses are as they
+ *  were. "orphan" for a share when the section it sat in is itself deleted. */
 export async function restoreSpace(env: Env, auth: Auth, space: Space): Promise<Space | "orphan" | null> {
   return withDb(env, async (db) => {
-    const parent = await db
-      .prepare("SELECT p.deleted_at AS gone FROM spaces s JOIN spaces p ON p.id = s.parent WHERE s.id = ?")
-      .bind(space.id)
-      .first<{ gone: number | null }>();
+    const parent =
+      space.kind === "team"
+        ? { gone: null }
+        : await db
+            .prepare("SELECT p.deleted_at AS gone FROM spaces s JOIN spaces p ON p.id = s.parent WHERE s.id = ?")
+            .bind(space.id)
+            .first<{ gone: number | null }>();
     if (!parent || parent.gone !== null) return "orphan" as const;
     await db
       .prepare(`${SUB_CTE} UPDATE spaces SET deleted_at = NULL WHERE deleted_at = ?2 AND id IN (SELECT id FROM sub)`)
       .bind(space.id, space.deletedAt ?? 0)
       .run();
     return (await readSpace(db, auth, space.id)) ?? "orphan";
+  });
+}
+
+/* ---------- A private library with nobody ---------- */
+
+/** No one is on the space aliased `s`. */
+const NOBODY = "NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id)";
+
+/** The private libraries with nobody on them, as a condition on a row's
+ *  `space_id`: what an `unowned` notification is about for as long as it
+ *  shows (`SHOWN`, unread.ts). */
+export const UNOWNED_SQL = `space_id IN (SELECT s.id FROM spaces s WHERE s.kind = 'team' AND s.deleted_at IS NOT NULL AND ${NOBODY})`;
+
+/**
+ * What goes in the batch that removes `person` from the workspace
+ * (`removeMember`, members.ts), ahead of the statement that takes them off
+ * what they are on: every live private library they are the last person on
+ * is marked deleted, with every share beneath it, and the superadmin is told
+ * of each. `here` is that batch's guard over a member's id, so these run or
+ * do not with the rest of it.
+ */
+export function emptiedBy(db: D1Database, person: string, here: string, now: number): D1PreparedStatement[] {
+  const last = `s.kind = 'team' AND s.deleted_at IS NULL AND ?1 ${here}
+       AND EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND x.member_id = ?1)
+       AND NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND x.member_id <> ?1)`;
+  const emptied = `WITH RECURSIVE emptied(id) AS (
+    SELECT s.id FROM spaces s WHERE ${last}
+    UNION
+    SELECT c.id FROM emptied e JOIN spaces c ON c.parent = e.id)`;
+  return [
+    db
+      .prepare(
+        `INSERT INTO notifications (member_id, kind, actor, space_id, at)
+         SELECT a.member_id, 'unowned', ?1, s.id, ?2 FROM spaces s JOIN superadmin a WHERE ${last}`,
+      )
+      .bind(person, now),
+    db.prepare(`${emptied} DELETE FROM leases WHERE space_id IN (SELECT id FROM emptied)`).bind(person),
+    db.prepare(`${emptied} UPDATE presence SET space_id = '', path = NULL WHERE space_id IN (SELECT id FROM emptied)`).bind(person),
+    // Last of these: it is what the others' `emptied` is read by.
+    db
+      .prepare(`${emptied} UPDATE spaces SET deleted_at = ?2 WHERE deleted_at IS NULL AND id IN (SELECT id FROM emptied)`)
+      .bind(person, now),
+  ];
+}
+
+/** Every private library with nobody on it, oldest first: what the
+ *  superadmin can take over before the sweep erases it. Null when the
+ *  database cannot say. */
+export async function listUnowned(env: Env): Promise<Unowned[] | null> {
+  return withDb(env, async (db) => {
+    const { results } = await db
+      .prepare(
+        `SELECT s.id, s.name, s.created_by, s.created_at, s.deleted_at FROM spaces s
+          WHERE s.kind = 'team' AND s.deleted_at IS NOT NULL AND ${NOBODY}
+          ORDER BY s.deleted_at, s.id`,
+      )
+      .all<{ id: string; name: string; created_by: string; created_at: number; deleted_at: number }>();
+    return results.map((r) => ({
+      id: r.id,
+      name: r.name,
+      by: r.created_by,
+      createdAt: Number(r.created_at),
+      deletedAt: Number(r.deleted_at),
+    }));
+  });
+}
+
+/**
+ * Take over a private library that has nobody: the caller — the superadmin,
+ * as the route has checked — becomes its one person, and it is restored with
+ * every share that was deleted with it. "none" for anything else: an id
+ * nobody minted, a library that has people, one the sweep has erased. Asked
+ * twice, the second is answered the library as it now is.
+ */
+export async function adoptTeam(env: Env, auth: Auth, id: string): Promise<Space | "none" | null> {
+  return withDb(env, async (db) => {
+    const me = auth.memberId;
+    const gone = await db
+      .prepare(`SELECT s.deleted_at FROM spaces s WHERE s.id = ?1 AND s.kind = 'team' AND s.deleted_at IS NOT NULL AND ${NOBODY}`)
+      .bind(id)
+      .first<{ deleted_at: number }>();
+    if (gone) {
+      // Each statement after the first runs only when the first put them on it.
+      const mine = "EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = ?1 AND x.member_id = ?2)";
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO space_members (member_id, space_id, added_by, added_at)
+             SELECT ?2, s.id, ?2, ?3 FROM spaces s WHERE s.id = ?1 AND s.kind = 'team' AND s.deleted_at IS NOT NULL AND ${NOBODY}`,
+          )
+          .bind(id, me, Date.now()),
+        db.prepare(`DELETE FROM notifications WHERE space_id = ?1 AND kind = 'unowned' AND ${mine}`).bind(id, me),
+        db
+          .prepare(
+            `WITH RECURSIVE sub(id) AS (
+               SELECT ?1
+               UNION
+               SELECT c.id FROM sub s JOIN spaces c ON c.parent = s.id)
+             UPDATE spaces SET deleted_at = NULL WHERE deleted_at = ?3 AND id IN (SELECT id FROM sub) AND ${mine}`,
+          )
+          .bind(id, me, gone.deleted_at),
+      ]);
+    }
+    const now = await readSpace(db, auth, id);
+    return now && now.kind === "team" && now.deletedAt === undefined && now.members.includes(me) ? now : ("none" as const);
   });
 }
 

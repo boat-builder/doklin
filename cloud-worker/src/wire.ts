@@ -17,40 +17,50 @@ export type WorkspaceRecord = {
 
 /* ---------- Sections ---------- */
 
-/** `private` a person's My files; `folder` and `document` something shared. */
-export type SpaceKind = "private" | "folder" | "document";
+/** `private` a person's My files; `team` a private library, a few people's
+ *  as Library is everyone's; `folder` and `document` something shared. */
+export type SpaceKind = "private" | "team" | "folder" | "document";
 
 /**
  * A section of the workspace beside Library, as the person asking sees it.
- * Sections are a tree: a share sits in a My files, or in another share, and
- * whoever can open the section it sits in can open it.
+ * Sections are a tree: its roots are each person's My files and the private
+ * libraries; a share sits in one of those, or in another share, and whoever
+ * can open the section it sits in can open it.
  */
 export type Space = {
   id: string;
   kind: SpaceKind;
-  /** A shared folder's name, or a shared document's as its manifest last
-   *  spelled it. */
+  /** A private library's name or a shared folder's, or a shared document's
+   *  as its manifest last spelled it. */
   name: string;
   /** Who made it. */
   by: string;
   createdAt: number;
   /** Its manifest's etag as of the worker's last write there (`noteEtag`). */
   etag: string;
-  /** The section it sits in: null for a My files — and to somebody who
-   *  cannot open that section, who is told nothing of where it is. */
+  /** The section it sits in: null for a My files and for a private library,
+   *  which sit in none — and to somebody who cannot open that section, who
+   *  is told nothing of where it is. */
   parent: string | null;
   /** Whose My files it is in, in the end: what tells two shares of one name
-   *  apart. "" when the database cannot say. */
+   *  apart. "" for a private library and for what sits in one, which are
+   *  nobody's, and when the database cannot say. */
   owner: string;
-  /** The people it is shared with, by member id — a My files holds its one. */
+  /** The people it is shared with, by member id — a My files holds its one,
+   *  and a private library its people, never none while it is live. */
   members: string[];
   /** Everyone else who can open it, because they can open the section it
    *  sits in: its owner is one. Named, and nothing more is said of them. */
   above: string[];
-  /** When it was deleted, for a share that can still be restored. It is
-   *  told only to somebody who can restore it, and holds no manifest to sync. */
+  /** When it was deleted, for one that can still be restored. It is told
+   *  only to somebody who can restore it, and holds no manifest to sync. */
   deletedAt?: number;
 };
+
+/** A private library with nobody on it, as the superadmin is told of it
+ *  (`GET /api/spaces/unowned`): they can take it over until the sweep erases
+ *  it, thirty days after `deletedAt`. */
+export type Unowned = { id: string; name: string; by: string; createdAt: number; deletedAt: number };
 
 /* ---------- The day's limits ---------- */
 
@@ -102,9 +112,10 @@ export type LeaseEntry = {
 
 /* ---------- What somebody is told ---------- */
 
-/** `shared`: something was shared with them. `mention`: they were mentioned
- *  in a document. */
-export type NotificationKind = "shared" | "mention";
+/** `shared`: something was shared with them, or they were added to a private
+ *  library. `mention`: they were mentioned in a document. `unowned`: a
+ *  private library was left with nobody, said to the superadmin. */
+export type NotificationKind = "shared" | "mention" | "unowned";
 
 /**
  * One notification, as its reader is told it: ids, and no name of anything.
@@ -115,9 +126,13 @@ export type Notification = {
   kind: NotificationKind;
   /** Who did it: a person's id, or an agent's. */
   actor: string;
-  /** What it is about: for `shared` the share, for `mention` the section
-   *  the document is in, "" the shared workspace. */
+  /** What it is about: for `shared` the share or the private library, for
+   *  `mention` the section the document is in ("" the shared workspace), for
+   *  `unowned` the private library. */
   space: string;
+  /** An `unowned` one's library, by name: its reader cannot open it, so no
+   *  list of theirs names it. */
+  name?: string;
   /** A `mention`'s document, by its file's id. */
   file?: string;
   at: number;
