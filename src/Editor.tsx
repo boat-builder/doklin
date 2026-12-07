@@ -37,6 +37,7 @@ import { setUpTables } from "./tables";
 import {
   askSheets,
   focusSheet,
+  goToCell,
   returnToTable,
   sheetShown as showsSheet,
   type SheetReport,
@@ -165,6 +166,15 @@ export type EditorHandle = {
   focus: () => void;
   // Every column of the sheet shown made as wide as what it holds.
   fitSheetColumns: () => void;
+  // The editor's document as it stands, for a second view of the same note
+  // to take up (`follow`). Null until the editor has mounted.
+  document: () => unknown;
+  // A read-only second view brought up to the document its note's own
+  // editor holds: only what differs is replaced, so the view keeps its
+  // place, its selection and the sheet it shows, and a long note is not
+  // read and laid out again. False where it could not (not mounted yet, or
+  // a document this editor cannot hold): the host makes the view again.
+  follow: (document: unknown) => boolean;
 };
 
 // A table of the note shown as a sheet (tableSheet.ts): this editor laid
@@ -196,7 +206,10 @@ export type OrphanOps = {
 
 type Props = {
   initialMarkdown: string;
-  onChange: (markdown: string) => void;
+  // The note's markdown, at mount and after each change. A host that reads
+  // none of it (a second, read-only view of a note) leaves this out, and
+  // the note is not written out for it.
+  onChange?: (markdown: string) => void;
   onSearchState?: (info: SearchInfo) => void;
   onFocusChange?: (focused: boolean) => void;
   // Fires once the ProseMirror view exists with the full document rendered —
@@ -351,11 +364,13 @@ function selectionInState(view: EditorView): boolean {
   return true;
 }
 
+// The find's current match, brought into view. A note's selection is left
+// alone; a sheet goes to the match's cell (`goToCell`).
 function scrollToCurrent(view: EditorView) {
   const s = getSearchState(view.state);
   if (!s || s.matches.length === 0) return;
   const m = s.matches[s.current];
-  if (m) scrollPosIntoView(view, m.from);
+  if (m && !goToCell(view, m.from)) scrollPosIntoView(view, m.from);
 }
 
 const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
@@ -458,6 +473,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   const report = () => {
     const view = viewRef.current;
     if (view) onSearchStateRef.current?.(infoOf(view));
+  };
+  // The note's markdown to the host, written out only for one that listens.
+  const tell = (crepe: Crepe) => {
+    if (onChangeRef.current) onChangeRef.current(crepe.getMarkdown());
   };
 
   // Rebuild the rail from the document: scan the comment marks, group them
@@ -711,7 +730,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // reported on edit transactions only — never on mount — so without this the
         // host would mistake the first real edit (e.g. a paste into a fresh
         // untitled note) for the load-normalization baseline and never autosave it.
-        onChangeRef.current(crepe.getMarkdown());
+        tell(crepe);
         // Host visibility into editor focus.
         view.dom.addEventListener("focus", () => onFocusChangeRef.current?.(true));
         view.dom.addEventListener("blur", () => onFocusChangeRef.current?.(false));
@@ -780,7 +799,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         if (crepe.editor.status !== EditorStatus.Created) return;
         report();
         recompute();
-        onChangeRef.current(crepe.getMarkdown());
+        tell(crepe);
       });
     });
     return crepe;
@@ -804,7 +823,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     const view = viewRef.current;
     if (!crepe || !view) return; // not mounted yet: the mount reads the ref
     crepe.editor.ctx.set(linkContextCtx.key, next);
-    onChangeRef.current(crepe.getMarkdown());
+    tell(crepe);
     if (relinkDocument(view, next)) onRelinkedRef.current?.(crepe.getMarkdown());
   }, [links]);
 
@@ -815,7 +834,11 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   const askedKey = `${asked.shown ?? ""}|${asked.wrap}|${asked.open.map((sheet) => sheet.id).join(",")}`;
   useLayoutEffect(() => {
     const view = viewRef.current;
-    if (view) askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
+    if (!view) return;
+    askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
+    // A find looks through what is shown (searchPlugin.ts): its count is
+    // the note's, or the sheet's table's.
+    report();
   }, [askedKey]);
   const sheetShown = asked.shown !== null;
 
@@ -1037,7 +1060,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       flushMarkdown() {
         const crepe = crepeRef.current;
         if (!crepe || !viewRef.current) return;
-        onChangeRef.current(crepe.getMarkdown());
+        tell(crepe);
       },
       returnToTable() {
         const view = viewRef.current;
@@ -1056,6 +1079,32 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         if (!view) return;
         fitSheetColumns(view);
         view.focus();
+      },
+      document() {
+        return viewRef.current?.state.doc.toJSON() ?? null;
+      },
+      follow(document) {
+        const view = viewRef.current;
+        if (!view || document == null) return false;
+        const now = view.state.doc;
+        let next: typeof now;
+        try {
+          next = view.state.schema.nodeFromJSON(document);
+        } catch {
+          return false;
+        }
+        const start = now.content.findDiffStart(next.content);
+        if (start === null) return true;
+        // The same stretch from the end, kept from running back over the
+        // start where the same words repeat on both sides of the change.
+        let { a: endNow, b: endNext } = now.content.findDiffEnd(next.content) ?? { a: start, b: start };
+        const over = start - Math.min(endNow, endNext);
+        if (over > 0) {
+          endNow += over;
+          endNext += over;
+        }
+        view.dispatch(view.state.tr.replace(start, endNow, next.slice(start, endNext)).setMeta("addToHistory", false));
+        return true;
       },
     }),
     [],

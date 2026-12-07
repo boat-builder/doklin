@@ -569,6 +569,19 @@ function scrollToCell(view: EditorView): boolean {
   return true;
 }
 
+/** The sheet goes to the cell that holds `pos`: it is the selected one, in
+ *  view. How a find shows its match here, since a cell cut to one line may
+ *  not show the words found until it is the selected one. False where the
+ *  note is what the editor shows. */
+export function goToCell(view: EditorView, pos: number): boolean {
+  const state = view.state;
+  if (!sheetShown(state)) return false;
+  const sheet = sheetOf(state);
+  const $cell = sheet && pos > sheet.pos && pos < sheet.pos + sheet.table.nodeSize ? cellAround(state.doc.resolve(pos)) : null;
+  if ($cell) view.dispatch(state.tr.setSelection(CellSelection.create(state.doc, $cell.pos)).scrollIntoView());
+  return true;
+}
+
 /* ---------- The plugin ---------- */
 
 /** The host of the editor a state is of; null where no sheets are kept

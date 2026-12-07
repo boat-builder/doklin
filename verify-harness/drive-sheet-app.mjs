@@ -188,6 +188,45 @@ await poll(async () => (await tabs())[0] === "notes*");
 await page.keyboard.press("Control+Shift+Tab");
 await poll(() => shown());
 same("Ctrl+Tab goes through notes and sheets in the strip's order", await tabs(), ["notes", "other", "third", "sheet:Tasks*"]);
+
+/* ---------- Find ---------- */
+
+// "Task" is in the note's heading, in the table's header and in each of its
+// 40 rows: 42 in the note, 41 in the sheet.
+const found = async () => (await page.locator(".find-count").textContent()).trim();
+const says = (count) => poll(async () => (await found()) === count).then(() => true, () => false);
+await page.keyboard.press(`${MOD}+f`);
+await page.locator(".find-input").waitFor();
+await page.keyboard.type("Task");
+step("a find in a sheet looks through its table, not the rest of the note", await says("1/41"), await found());
+same("and goes to the cell of what it found", await selected(), [[1, 1]]);
+await page.keyboard.type(" number 38");
+step("more typed narrows it", await says("1/1"), await found());
+const far = await page.evaluate(() => {
+  const el = document.querySelector(".milkdown .dk-sheet .selectedCell");
+  const port = document.querySelector(".editor-wrap").getBoundingClientRect();
+  const at = el?.getBoundingClientRect();
+  return { cell: el?.textContent ?? null, inView: !!at && at.top >= port.top && at.bottom <= port.bottom, typing: document.activeElement?.className };
+});
+same("a match far down is the selected cell, in view, and the typing stays in the find's box", far, { cell: "Task number 38", inView: true, typing: "find-input" });
+await page.keyboard.press("Escape");
+await poll(async () => (await page.locator(".find-bar").count()) === 0);
+await page.keyboard.press("ArrowDown");
+await sleep(150);
+same("closed, the sheet has the keys again, from that cell", await selected(), [[40, 1]]);
+await page.keyboard.press(`${MOD}+f`);
+await page.locator(".find-input").waitFor();
+await page.keyboard.type("Task");
+await says("1/41");
+await page.locator(".tab:not(.is-sheet) .tab-main", { hasText: "third" }).click();
+await poll(async () => !(await shown()));
+step("the note's tab in front, the same find looks through the note", await says("1/42"), await found());
+await page.locator(".tab.is-sheet .tab-main", { hasText: "Tasks" }).click();
+await poll(() => shown());
+step("and the sheet's tab in front, through its table again", await says("1/41"), await found());
+await page.keyboard.press("Escape");
+await poll(async () => (await page.locator(".find-bar").count()) === 0);
+await sleep(150);
 await page.keyboard.press(`${MOD}+w`);
 await poll(async () => (await tabs()).length === 3);
 same("the key that closes a tab closes the sheet in front, and its note stays", [await tabs(), await shown()], [["notes", "other", "third*"], false]);

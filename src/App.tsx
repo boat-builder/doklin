@@ -1012,8 +1012,9 @@ export default function App() {
   const [splitRatio, setSplitRatio] = useState<number>(() => readStoredSplitRatio());
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredSidebarWidth());
   // The same-document split's read-only markdown MIRROR (both panes on md):
-  // content snapshots of the live editor, re-seeded on every autosave
-  // commit/reload. Keyed remounts (`mirror:tabId:seq`) keep it cheap.
+  // a second editor of the note that follows the live one at every autosave
+  // commit (`followMirror`), and is made again (`mirror:tabId:seq`) from a
+  // content snapshot where the live editor itself is: a reload, a view flip.
   const [mirror, setMirror] = useState<{ content: string; seq: number }>({
     content: "",
     seq: 0,
@@ -1139,6 +1140,20 @@ export default function App() {
     }
     setMirror((m) => ({ content, seq: m.seq + 1 }));
   }, [keepScroll]);
+  // After a save of the live editor's: the mirror takes up that editor's
+  // document where it stands (the editor's `follow`), which changes only
+  // what differs and leaves the pane where it is. Made again from `content`
+  // only where it cannot follow.
+  const followMirror = useCallback((content: string) => {
+    if (mirrorRef.current.content === content) return;
+    const live = editorRef.current?.document();
+    if (live != null && mirrorEditorRef.current?.follow(live)) {
+      // What the mirror would be made from, were it made again.
+      setMirror((m) => ({ content, seq: m.seq }));
+      return;
+    }
+    refreshMirror(content);
+  }, [refreshMirror]);
 
   // The split operations live below (they need the whole document
   // machinery); earlier callers (switchTab, openWorkspace) reach them
@@ -1737,7 +1752,7 @@ export default function App() {
       {
         const s = splitRef.current;
         if (s && !s.doc && s.tabId === activeIdRef.current && s.view === "md") {
-          refreshMirror(contents);
+          followMirror(contents);
         }
       }
     } catch (e) {
@@ -1757,7 +1772,7 @@ export default function App() {
         console.error("autosave failed", e);
       }
     }
-  }, [setSplitState, refreshMirror, metaWithMdThreads, composeActiveMeta, refreshWatchSet]);
+  }, [setSplitState, followMirror, metaWithMdThreads, composeActiveMeta, refreshWatchSet]);
 
   // The active document's write in flight, if one is: a tag change waits for
   // it, so the two never go out over the same rev.
@@ -3792,10 +3807,9 @@ export default function App() {
   }, [loadCompanionDoc, bumpEditorSeq, setSplitState, refreshWatchSet]);
 
   // The unfocused pane's HtmlView gets an inert threads sink (its comment
-  // layer is disabled; mutations only flow once promoted), and the mirror
-  // editor an inert markdown sink (read-only snapshot; nothing to track).
+  // layer is disabled; mutations only flow once promoted). The mirror
+  // editor is asked for no markdown at all (nothing of it is tracked).
   const noopThreadsChange = useCallback(() => {}, []);
-  const noopMarkdownChange = useCallback((_md: string) => {}, []);
 
   // Close the split (the focused document takes the whole area again; the
   // other pane's tab stays open in the strip).
@@ -5773,6 +5787,10 @@ export default function App() {
   const closeFind = useCallback(() => {
     setFindOpen(false);
     setFindQuery("");
+    // A sheet has the keys back: the cell the find stopped at is its
+    // selected one, to walk on from or to type in. A note's caret is
+    // wherever it was left, so a note has them when it is pressed.
+    if (frontSheetRef.current) editorRef.current?.focus();
   }, []);
 
   // ⌘⇧F: reveal the sidebar in Search mode and focus its input. With no
@@ -7267,7 +7285,7 @@ export default function App() {
                 focused
                   ? (md) => onMarkdownChange(editorKey, md)
                   : isMirror
-                    ? noopMarkdownChange
+                    ? undefined
                     : onCompanionMarkdownChange
               }
               onSearchState={focused ? setFindInfo : undefined}
