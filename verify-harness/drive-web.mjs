@@ -2732,6 +2732,69 @@ async function driveLinks(name) {
     await names(),
   );
   say("…and nothing was asked about the document while it was not shown", quiet);
+
+  /* 4 — renamed here: the worker writes the links around it */
+  stage = "renamed here";
+  const GOAL = `${DIR}/Goal.md`;
+  const AIM = `${DIR}/Aim.md`;
+  const last = async (path) => (await storedAt(path))?.text.trim().split("\n").at(-1);
+  const renameTo = async (path, name) => {
+    await row(path).click({ button: "right" });
+    await page.locator(".sidebar-menu-item").filter({ hasText: /^Rename…$/ }).click();
+    await page.locator(".tree-create-input").fill(name);
+    await page.keyboard.press("Enter");
+  };
+  // What this page sends for Three itself.
+  const sentForThree = () => answered.slice(from).filter((a) => a.method === "PUT" && a.path.includes(encodeURIComponent("Three.md")));
+  await row(THREE).click();
+  await pane().locator(".ProseMirror h1", { hasText: "Three" }).waitFor({ timeout: 20_000 });
+  // Three was written by somebody's request, so its link has no record:
+  // the editor holds it by the document its path leads to all the same.
+  await pane().locator(".ProseMirror").evaluate((el) => el.setAttribute("data-drive-mounted", "1"));
+  const sameEditor = async () => (await pane().locator(".ProseMirror[data-drive-mounted]").count()) === 1;
+  from = answered.length;
+  await renameTo(TARGET, "Goal.md");
+  await row(GOAL).waitFor({ timeout: 30_000 });
+  const moves = answered.slice(from).filter((a) => a.method === "POST" && a.path.startsWith("/api/web/move"));
+  const written = await until(
+    async () => ((await storedAt(TWO))?.text.includes("](../Goal.md)") && (await storedAt(THREE))?.text.includes("](Goal.md)") ? true : null),
+    30_000,
+  );
+  say(
+    "a rename here has the notes that link to it written where it is now, a note in another folder and the one on screen",
+    written && moves.some((a) => a.status === 200),
+    `${await last(TWO)} | ${await last(THREE)} | ${moves.map((a) => a.status).join(",")}`,
+  );
+  const shown = await until(async () => ((await pane().locator('.ProseMirror a[href="Goal.md"]').count()) === 1 ? true : null), 15_000);
+  // Long enough for a save the page would make of its own to have gone.
+  await page.waitForTimeout(4_000);
+  say(
+    "the note on screen shows its link there, in the editor it was in, and the page writes nothing of its own",
+    shown && (await sameEditor()) && sentForThree().length === 0 && (await page.locator(".conflict-banner").count()) === 0,
+    `shown ${Boolean(shown)}, same editor ${await sameEditor()}, sent ${sentForThree().length}, banners ${await page.locator(".conflict-banner").count()}`,
+  );
+  // Renamed again and typed into at once, before the page has read what
+  // the worker wrote: what is on the worker reads in as the note the editor
+  // holds (`readsAs`, src/linkMark.ts), so the typing is saved over it.
+  from = answered.length;
+  await renameTo(GOAL, "Aim.md");
+  await row(AIM).waitFor({ timeout: 30_000 });
+  await pane().locator(".ProseMirror p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Typed after the rename.");
+  const kept = await until(async () => {
+    const text = (await storedAt(THREE))?.text ?? "";
+    return text.includes("Typed after the rename.") && text.includes("](Aim.md)") ? true : null;
+  }, 30_000);
+  say(
+    "what is typed into it right after another rename is saved with its link as written: no conflict, no copy, nothing read in again",
+    kept && (await sameEditor()) && (await page.locator(".conflict-banner").count()) === 0 && !(await storedAt(`${DIR}/Three (conflict).md`)),
+    `${await last(THREE)} | same editor ${await sameEditor()}, banners ${await page.locator(".conflict-banner").count()}`,
+  );
+  const records = (await storedAt(`${DIR}/Three.meta.jsonl`))?.text ?? "";
+  say("and its link's record is the renamed document's", records.includes('"id":"Aim.md"') && records.includes(`"file":"${(await storedAt(AIM))?.fid}"`), records.trim());
+  await row(AIM).click();
+  say("and the renamed document lists them still", await listed("Three,Two"), await names());
   say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
 
   await other.ask(`/api/web/folder?path=${encodeURIComponent(DIR)}`, { method: "DELETE" });

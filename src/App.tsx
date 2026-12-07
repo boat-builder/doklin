@@ -5337,6 +5337,32 @@ export default function App() {
           snapshotRef.current = r.rev;
           return;
         }
+        // Nor is there anything to reload when what is there now reads in
+        // as the text this editor last saved: the same words, and links to
+        // the same documents, written where those are now. A rename does
+        // that to every note that links to what moved (`Documents.relink`),
+        // this one included, and the editor shows its links there by
+        // itself. So the file is taken as the one typed over, and what is
+        // typed since stays unsaved text and no conflict.
+        if (baselineCapturedRef.current) {
+          const { meta } = await readEntityMeta(target);
+          if (pathRef.current !== target) return;
+          const disk = { markdown: expandMarkdown(fm.body, meta.mthreads).md, links: meta.links, people: meta.people };
+          if (editorRef.current?.readsAs(disk, lastSavedRef.current)) {
+            adoptFrontmatter(r.text);
+            snapshotRef.current = r.rev;
+            lastDiskMdRef.current = fm.body;
+            adoptLinkRecords(meta.links);
+            adoptPersonRecords(meta.people);
+            // A save that went out over the file as it was before is why a
+            // conflict is showing: there is none.
+            if (conflictRef.current) {
+              setConflict(null);
+              if (currentMarkdownRef.current !== lastSavedRef.current) scheduleAutosave();
+            }
+            return;
+          }
+        }
         if (dirtyRef.current || conflictRef.current) {
           setConflict({ theirs: r.rev });
         } else {
@@ -5346,6 +5372,7 @@ export default function App() {
     });
   }, [
     reloadFromDisk,
+    scheduleAutosave,
     applyHtmlThreads,
     adoptTableWidths,
     adoptLinkRecords,

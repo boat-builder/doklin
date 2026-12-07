@@ -454,9 +454,20 @@ export function linksToSave(
       continue;
     }
     out.links.push({ href: link.href, words: link.words });
-    const path = keyTarget(key, note.path);
-    const doc = path === null ? undefined : docs.byPath.get(path.toLowerCase());
-    if (doc?.fileId && opensForAll(doc)) record(key, doc.fileId);
+    const byPath = fileByPath(note, key, docs);
+    if (byPath !== null) record(key, byPath);
   }
   return out;
+}
+
+/**
+ * The file a link with no record gets one of (rule 3 of `linksToSave`): the
+ * document its path leads to from the note, when everyone who reads the
+ * note can open it. The editor reads such a link in as that document
+ * (src/linkMark.ts), so it follows a rename like any other from then on.
+ */
+export function fileByPath(note: { path: string; section: string | null }, key: string, docs: DocumentIndex): string | null {
+  const path = keyTarget(key, note.path);
+  const doc = path === null ? undefined : docs.byPath.get(path.toLowerCase());
+  return doc?.fileId && opensForReaders(doc, note.section) ? doc.fileId : null;
 }

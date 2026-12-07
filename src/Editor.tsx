@@ -43,6 +43,7 @@ import {
   linkContextCtx,
   linkPlugins,
   NO_LINKS,
+  readsAs,
   relinkDocument,
   setNoteRecords,
   type LinkContext,
@@ -138,6 +139,11 @@ export type EditorHandle = {
   flushMarkdown: () => void;
   // The caret to the start of the note, as from the title above it.
   focusStart: () => void;
+  // Whether the note as its file and sidecar have it now reads in as
+  // `mine`, a text this editor reported (`readsAs`, src/linkMark.ts): the
+  // host's question when the file changed somewhere else. False until the
+  // editor has mounted.
+  readsAs: (disk: { markdown: string; links: LinkRecord[]; people: PersonRecord[] }, mine: string) => boolean;
 };
 
 // Markdown threads whose meta record lost its marker (deleted in another
@@ -732,7 +738,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
 
   // A new place for the note or a new list of documents: show each link
   // where its file is now. The host hears the text as it stood first, so the
-  // relinked text is never mistaken for an edit, then hears that.
+  // relinked text is never mistaken for an edit, then hears that. What the
+  // editor writes for a link goes by the documents it knows, so "as it
+  // stood" is said before it knows the new ones.
   useEffect(() => {
     const next = links ?? NO_LINKS;
     if (linksRef.current === next) return;
@@ -740,8 +748,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     const crepe = crepeRef.current;
     const view = viewRef.current;
     if (!crepe || !view) return; // not mounted yet: the mount reads the ref
-    crepe.editor.ctx.set(linkContextCtx.key, next);
     onChangeRef.current(crepe.getMarkdown());
+    crepe.editor.ctx.set(linkContextCtx.key, next);
     if (relinkDocument(view, next)) onRelinkedRef.current?.(crepe.getMarkdown());
   }, [links]);
 
@@ -964,6 +972,11 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         const crepe = crepeRef.current;
         if (!crepe || !viewRef.current) return;
         onChangeRef.current(crepe.getMarkdown());
+      },
+      readsAs(disk, mine) {
+        const crepe = crepeRef.current;
+        if (!crepe || !viewRef.current) return false;
+        return readsAs(crepe.editor.ctx, disk, mine);
       },
     }),
     [],
