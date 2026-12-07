@@ -1912,6 +1912,11 @@ body,
   contain-intrinsic-block-size: auto calc(1em * var(--doc-leading) + 13px);
 }
 
+/* A row an end of the selection is in is always drawn (tableFit.ts). */
+.editor-wrap .milkdown .dk-table tr.dk-row-kept {
+  content-visibility: visible;
+}
+
 .editor-wrap .milkdown .dk-table th,
 .editor-wrap .milkdown .dk-table td,
 .editor-wrap .milkdown .dk-table .dk-table-cell {
@@ -2296,6 +2301,8 @@ body,
   border: 0;
 }
 
+/* A row is as tall as the sheet says, drawn or not: the height the note
+   last drew it at is not kept, and the note keeps none of the sheet's. */
 .editor-wrap .milkdown .dk-sheet tr {
   height: var(--dk-sheet-row);
   contain-intrinsic-block-size: var(--dk-sheet-row);
@@ -2408,6 +2415,7 @@ body,
 .editor-wrap .milkdown .dk-sheet-wrap tr {
   height: auto;
   min-height: var(--dk-sheet-row);
+  contain-intrinsic-block-size: auto var(--dk-sheet-row);
 }
 
 .editor-wrap .milkdown .dk-sheet-wrap th,

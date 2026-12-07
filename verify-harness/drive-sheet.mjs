@@ -25,7 +25,32 @@ const browser = WEBKIT
   ? await webkit.launch()
   : await chromium.launch({ ...(executablePath ? { executablePath } : {}), args: ["--no-sandbox"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+// WebKit's word that something watching a size will hear of a change a
+// frame late. Nothing threw. It says so when a sheet is left for the note
+// at rows the note has not drawn yet: it draws them in that same frame,
+// after it has told the note's watchers the size, and the note grows. The
+// same words are what a ResizeObserver of ours that changed the page would
+// get, so they pass in the frames a sheet is left in and nowhere else: the
+// page says how long ago that was.
+const LATE = "ResizeObserver loop completed with undelivered notifications.";
+const late = [];
+await page.exposeFunction("__late", (since) => late.push(Math.round(since)));
+await page.addInitScript((words) => {
+  let sheet = false;
+  let left = -Infinity;
+  const tick = () => {
+    const now = !!document.querySelector(".milkdown.is-sheet");
+    if (sheet && !now) left = performance.now();
+    sheet = now;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  addEventListener("error", (e) => {
+    if (e.message === words) window.__late(performance.now() - left);
+  });
+}, LATE);
 page.on("pageerror", (e) => {
+  if (e.message === LATE) return;
   console.log("PAGEERROR:", e.message);
   step("no page error", false, e.message);
 });
@@ -605,6 +630,7 @@ const frames = await page.evaluate(
 quick("a frame of scrolling (the median of 38)", frames[19], 120);
 await page.screenshot({ path: SHOTS + "sheet-12000.png" });
 
+step("nothing that watches a size heard late, but as a sheet was left", late.every((since) => since < 100), JSON.stringify(late));
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

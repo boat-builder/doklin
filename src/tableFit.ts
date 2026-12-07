@@ -34,9 +34,10 @@
 // an error.
 
 import type { Node } from "@milkdown/kit/prose/model";
-import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
-import type { EditorView } from "@milkdown/kit/prose/view";
+import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
+import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { savedWidths } from "./tableSheet";
+import { TableSteady } from "./tableSteady";
 
 /** The least a column with no width of its own is drawn. Also what
  *  prosemirror-tables' resizing takes such a column to be (tableResize.ts
@@ -127,6 +128,7 @@ export class TableDrawing {
   /** Another view of the table writes the list: a sheet. */
   private aside = false;
   private columns: MutationObserver;
+  private steady: TableSteady;
 
   constructor(
     private view: EditorView,
@@ -151,6 +153,7 @@ export class TableDrawing {
     // on the column's own element, and nowhere else until the drag ends.
     this.columns = new MutationObserver(() => this.draw());
     this.columns.observe(colgroup, { attributes: true, attributeFilter: ["style"], childList: true, subtree: true });
+    this.steady = new TableSteady(block, body);
     this.wait();
   }
 
@@ -162,6 +165,7 @@ export class TableDrawing {
 
   destroy(): void {
     cancelAnimationFrame(this.frame);
+    this.steady.leave();
     this.columns.disconnect();
     looks.unobserve(this.probe);
     drawings.delete(this.block);
@@ -174,6 +178,7 @@ export class TableDrawing {
     if (aside === this.aside) return;
     this.aside = aside;
     this.drawn = "";
+    this.steady.forget();
     if (!aside) this.fit();
   }
 
@@ -226,6 +231,7 @@ export class TableDrawing {
    *  drawn. Reads the page only for cells that are more than plain text
    *  and were not asked about before. */
   fit(): void {
+    this.steady.join();
     if (this.aside) return;
     const table = this.node;
     const saved = savedWidths(table);
@@ -308,11 +314,44 @@ export class TableDrawing {
   }
 }
 
+/** The class of a row an end of the selection is in: a row the browser
+ *  never leaves undrawn (App.css). WebKit puts a caret set in a row it has
+ *  not drawn yet at the next place it has drawn, after the table: the row
+ *  moved, the row an undo brought back, the row a search went to. The row
+ *  is marked in the same update that puts the selection in it. */
+export const ROW_KEPT = "dk-row-kept";
+
+type Kept = { rows: number[]; set: DecorationSet };
+
+function keptRows(state: EditorState, prev: Kept | null, changed: boolean): Kept {
+  const rows: number[] = [];
+  for (const $pos of [state.selection.$anchor, state.selection.$head])
+    for (let depth = $pos.depth; depth > 0; depth--)
+      if ($pos.node(depth).type.spec.tableRole === "row") {
+        const at = $pos.before(depth);
+        if (!rows.includes(at)) rows.push(at);
+        break;
+      }
+  if (prev && !changed && rows.length === prev.rows.length && rows.every((at, i) => at === prev.rows[i])) return prev;
+  if (rows.length === 0) return { rows, set: DecorationSet.empty };
+  const marks = rows.map((at) => Decoration.node(at, at + (state.doc.nodeAt(at)?.nodeSize ?? 0), { class: ROW_KEPT }));
+  return { rows, set: DecorationSet.create(state.doc, marks) };
+}
+
 /** Fits the tables that changed, once the page is in step with the
- *  document and before any of it is painted. */
-export function tableFitPlugin(): Plugin {
-  return new Plugin({
-    key: new PluginKey("doklin-table-fit"),
+ *  document and before any of it is painted, and keeps the rows the
+ *  selection ends in drawn. */
+export function tableFitPlugin(): Plugin<Kept> {
+  const key = new PluginKey<Kept>("doklin-table-fit");
+  return new Plugin<Kept>({
+    key,
+    state: {
+      init: (_, state) => keptRows(state, null, true),
+      apply: (tr, prev, _old, state) => (tr.docChanged || tr.selectionSet ? keptRows(state, prev, tr.docChanged) : prev),
+    },
+    props: {
+      decorations: (state) => key.getState(state)?.set,
+    },
     view: (view) => {
       const fit = () => {
         const set = waiting.get(view);
