@@ -3,15 +3,16 @@
 // and its people (src/linkMark.ts, src/personNode.ts, src/mentionMenu.ts).
 // It records what each editor hands back (window.__said), its relinks, the
 // links it follows, what a pick tells the author (window.__notices; whom it
-// offers to share with, window.__shares) and who was picked in a comment's
-// box (window.__picked). The driver changes the documents (a rename while
+// offers to share with, window.__shares), who was picked in a comment's box
+// (window.__picked) and which documents (window.__linked: each with the
+// record it filed). The driver changes the documents (a rename while
 // the notes are open) through window.__setDocs, and the people (a person
 // renamed) through window.__setPeople. Not part of the app.
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Editor from "../src/Editor";
-import type { RailPeople } from "../src/CommentsRail";
-import { indexDocuments, sectionOf, splitLinkRecords, type WorkspaceDocument } from "../src/docLinks";
+import type { RailLinks, RailPeople } from "../src/CommentsRail";
+import { indexDocuments, pickNotice, sectionOf, splitLinkRecords, wordsRecord, type WorkspaceDocument } from "../src/docLinks";
 import type { Person } from "../src/docPeople";
 import type { LinkContext } from "../src/linkMark";
 import { expandMarkdown, type LinkRecord, type PersonRecord } from "../src/metaFile";
@@ -26,6 +27,7 @@ declare global {
     __notices: string[];
     __shares: string[];
     __picked: string[];
+    __linked: { path: string; record: LinkRecord | null }[];
     __asked: number;
     __setDocs: (docs: WorkspaceDocument[]) => void;
     __setPeople: (people: Person[]) => void;
@@ -124,6 +126,7 @@ window.__said = {};
 window.__notices = [];
 window.__shares = [];
 window.__picked = [];
+window.__linked = [];
 window.__asked = 0;
 
 function Note({ id, docs, people }: { id: keyof typeof notes; docs: WorkspaceDocument[]; people: Person[] }) {
@@ -155,6 +158,28 @@ function Note({ id, docs, people }: { id: keyof typeof notes; docs: WorkspaceDoc
     (): RailPeople => ({ list: people, readers, records: note.people, onPick: (person) => window.__picked.push(person.id) }),
     [people, readers, note.people],
   );
+  // A comment's links go by the note's records, and a pick in a comment's
+  // box files one at once, as the app does (`pickedDocInComment`, App.tsx).
+  const [records, setRecords] = useState<LinkRecord[]>(note.records);
+  const railLinks = useMemo(
+    (): RailLinks => ({
+      from: note.path,
+      section: sectionOf(note.path, index),
+      records,
+      docs: index,
+      recent: [],
+      workspace: "Acme",
+      shares: SHARES,
+      onPick: (doc) => {
+        const record = wordsRecord(note.path, doc);
+        window.__linked.push({ path: doc.path, record });
+        if (record) setRecords((now) => [record, ...now.filter((r) => r.id !== record.id)]);
+        const notice = pickNotice(doc, sectionOf(note.path, index));
+        if (notice) window.__notices.push(notice);
+      },
+    }),
+    [index, note.path, records],
+  );
   return (
     <div className={`editor-wrap harness-editor-wrap${id === "talk" ? " has-comments" : ""}`} data-note={id} style={{ height: "30vh" }}>
       <Editor
@@ -162,6 +187,7 @@ function Note({ id, docs, people }: { id: keyof typeof notes; docs: WorkspaceDoc
         linkRecords={note.records}
         personRecords={note.people}
         railPeople={railPeople}
+        railLinks={railLinks}
         commentAuthor="Ada"
         links={links}
         onChange={(md) => said.md.push(md)}

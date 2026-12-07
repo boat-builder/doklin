@@ -1,7 +1,7 @@
 {
   "name": "doklin",
   "private": true,
-  "version": "0.1.179",
+  "version": "0.1.181",
   "type": "module",
   "scripts": {
     "dev": "vite",

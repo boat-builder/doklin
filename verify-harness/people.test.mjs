@@ -4,7 +4,9 @@
 // sidecar holds with its comments' mentions, the list's order and what a
 // pick tells the author; and which words are a date. Of the cases of
 // people-fixture.json, the iPhone's port answers `fold`, `find` and
-// `sidecar` too. Run:
+// `sidecar` too, and all of dates-fixture.json's; and what the `@` list
+// offers wherever an `@` is typed (src/atList.ts, at-fixture.json, which
+// the iPhone's port answers too). Run:
 //
 //   node verify-harness/people.test.mjs
 //
@@ -171,6 +173,50 @@ for (const c of fx.sidecar) same(dp.peopleForSidecar(c.note, c.bodies, c.records
   const eve = { year: 2026, month: 12, day: 31 };
   same(dd.datesFor("tomorrow", eve)[0].words, "January 1, 2027");
   same(dd.datesFor("mon", eve)[0].words, "January 4, 2027");
+}
+
+/* ---------- The dates fixture's cases (the iPhone's port answers them too) ---------- */
+{
+  const dates = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/dates-fixture.json"), "utf8"));
+  for (const c of dates.offers) same(dd.datesFor(c.q, c.today), c.offers, `dates for ${JSON.stringify(c.q)}`);
+  for (const c of dates.begun) same(dd.dateBegun(c.q), c.begun, `a date begun: ${JSON.stringify(c.q)}`);
+}
+
+/* ---------- The `@` list (at-fixture.json; the iPhone's port answers it too) ---------- */
+{
+  const at = await load("src/atList.ts");
+  const fx = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/at-fixture.json"), "utf8"));
+  for (const c of fx.opens) same(at.atOpens(c.text, c.at), c.opens, `an @ opens the list: ${JSON.stringify(c.text)}`);
+  for (const c of fx.holds) same(at.atHolds(c.query), c.holds, `still a pick: ${JSON.stringify(c.query)}`);
+  const index = dl.indexDocuments(fx.documents);
+  const sourceOf = (s) => ({
+    people: s.people ? fx.people : null,
+    readers: s.readers && new Set(s.readers),
+    ...(s.docs ? { docs: { index: s.docs.known ? index : null, from: s.docs.from, recent: s.docs.recent } } : {}),
+  });
+  for (const c of fx.rows) {
+    const source = sourceOf(fx.sources[c.source]);
+    const rows = at.atRows(c.query, source, fx.today);
+    const about = `${c.source}, ${JSON.stringify(c.query)}`;
+    same(
+      rows.map((row) => (row.kind === "date" ? { date: row.offer.words } : row.kind === "person" ? { person: row.person.id, opens: row.opens } : { doc: row.doc.path })),
+      c.rows,
+      `the list's rows: ${about}`,
+    );
+    same(rows.length === 0 ? at.atNone(c.query, source) : null, c.none, `what the list says with nothing to offer: ${about}`);
+    same(at.atEnded(c.query, rows), c.ended, `the list has ended: ${about}`);
+  }
+  // The rules the fixture's cases are of, said once each.
+  const all = sourceOf(fx.sources.all);
+  const kinds = (q, source = all) => at.atRows(q, source, fx.today).map((r) => r.kind);
+  same(kinds(""), ["date", ...Array(5).fill("person"), ...Array(6).fill("doc")], "dates, then five people at most, then six documents at most");
+  same(kinds("", sourceOf(fx.sources.nothing)), ["date"], "a document in no workspace is offered a date alone");
+  same(at.atRows("", all, fx.today).filter((r) => r.kind === "person").map((r) => r.opens), [true, true, false, false, false], "those who can open the document first");
+  same(at.atRows("", all, fx.today).some((r) => r.kind === "doc" && r.doc.path === fx.sources.all.docs.from), false, "never the document itself");
+  same(at.atEnded("zz ", []), true, "a space with nothing to pick ends the list");
+  same(at.atEnded("5 ", []), false, "but not while a date is being typed");
+  same(at.atEnded("maya ", at.atRows("maya ", all, fx.today)), false, "nor while something is offered: a name has a space in it");
+  same(at.AT_GROUP, { date: "Date", person: "People", doc: "Documents" }, "what the groups are called");
 }
 
 console.log(`people.test.mjs: ${checked} checks passed`);

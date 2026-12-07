@@ -3,8 +3,9 @@
 // checks the TypeScript against): the name a record is filed under, the
 // mentions a run of text makes, and the records a sidecar holds with its
 // comments' mentions. Then what is this port's own to show: a mention's
-// pill in the reader and in a comment, the list a field offers, and the
-// records a save and a comment leave in a sidecar.
+// pill in the reader and in a comment, the people the list offers, and the
+// records a save and a comment leave in a sidecar. (The list itself, and a
+// field that asks it, are AtListTests'.)
 
 import XCTest
 @testable import DoklinKit
@@ -197,23 +198,6 @@ final class MentionsTests: XCTestCase {
         XCTAssertFalse(Mentions.canOpen(people[0], readers: ["m-2"]))
     }
 
-    func testAFieldAsksForTheListAfterAnAtItEndsWith() {
-        func asked(_ text: String, from settled: Int = 0) -> String? { Mentions.asking(in: text, from: settled)?.query }
-        XCTAssertEqual(asked("@"), "")
-        XCTAssertEqual(asked("thanks @ma"), "ma")
-        XCTAssertEqual(asked("thanks (@Maya Ch"), "Maya Ch", "a name has spaces in it")
-        XCTAssertEqual(Mentions.asking(in: "🎉 @bo")?.at, 3, "counted as JavaScript counts")
-        XCTAssertNil(asked("mail me at bo@li"), "inside a word it is an address")
-        XCTAssertNil(asked("no at here"))
-        XCTAssertNil(asked("@ later"), "a space straight after it: it was text")
-        XCTAssertNil(asked("@maya\nand more"), "never past a line's end")
-        XCTAssertNil(asked("@" + String(repeating: "x", count: 61)), "too long to be a name")
-        // What was picked is settled: the list does not open on it again.
-        let picked = "thanks @Maya Chen "
-        XCTAssertNil(asked(picked, from: picked.utf16.count))
-        XCTAssertEqual(asked(picked + "and @bo", from: picked.utf16.count), "bo")
-    }
-
     /* ---------- What this iPhone writes ---------- */
 
     private func people(in sidecar: String?) -> [Fixture.Record] {
@@ -230,7 +214,11 @@ final class MentionsTests: XCTestCase {
         }())
         // The text mentions Maya now, and Sam no longer: Sam's record goes
         // once the text is down, Bo's stays for the comment.
-        let plan = MetaFile.withRecords(onDisk, links: [], people: [PersonRecord(id: "maya chen", member: "m-1")], directory: directory)
+        let note = "Library/Roadmap/q1.md"
+        let plan = MetaFile.withRecords(
+            onDisk, links: [], people: [PersonRecord(id: "maya chen", member: "m-1")], directory: directory, from: note, section: nil,
+            documents: nil
+        )
         XCTAssertEqual(
             people(in: plan.whileWriting),
             [.init(id: "bo li", member: "m-2"), .init(id: "maya chen", member: "m-1"), .init(id: "sam lee", member: "m-3")],
@@ -242,11 +230,16 @@ final class MentionsTests: XCTestCase {
         )
         XCTAssertEqual(MetaFile.parse(plan.then ?? "").mthreads.count, 1, "everything else in it is kept")
         // A note with no sidecar gets one for its first mention, in one write.
-        let first = MetaFile.withRecords(nil, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], directory: directory)
+        let first = MetaFile.withRecords(
+            nil, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], directory: directory, from: note, section: nil, documents: nil
+        )
         XCTAssertEqual(first.whileWriting, "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"bo li\",\"member\":\"m-2\"}\n")
         XCTAssertNil(first.then)
         // The same records again: nothing is written.
-        let same = MetaFile.withRecords(first.whileWriting, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], directory: directory)
+        let same = MetaFile.withRecords(
+            first.whileWriting, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], directory: directory, from: note, section: nil,
+            documents: nil
+        )
         XCTAssertNil(same.whileWriting)
         XCTAssertNil(same.then)
     }

@@ -544,7 +544,7 @@ public final class Workspaces {
         }
     }
 
-    private func say(_ root: String, _ text: String, path: String?) {
+    func say(_ root: String, _ text: String, path: String?) {
         notices.append(Notice(root: root, text: text, path: path))
     }
 
@@ -725,6 +725,10 @@ public final class Workspace: Identifiable {
     /// them (`cloud_documents`): what links to documents are resolved
     /// against.
     public private(set) var documents = DocumentIndex([])
+    /// The same once the engine has listed them, nil before: whatever asks
+    /// is on a document, which is one of them, so a list with none in it is
+    /// one not heard yet.
+    public var knownDocuments: DocumentIndex? { documents.documents.isEmpty ? nil : documents }
     /// The workspace's people, then its agents, as the engine last listed
     /// them (`cloud_directory`): whom a mention can mean, and by what name.
     public private(set) var directory: [DirectoryPerson] = []
@@ -931,6 +935,26 @@ public final class Workspace: Identifiable {
             try? await Engine.shared.run("moved", ["from": .string(files.absolute(from)), "to": .string(files.absolute(to))])
         }
         await wrote(moved.flatMap { [$0.from, $0.to] } + boards)
+        await relink(moved)
+    }
+
+    /// What a rename or a move left stale in this workspace's notes, written
+    /// by the engine (`cloud_links_moved`, engine/src/links/moved.rs): the
+    /// links to what moved, and the links of the notes that moved, each as a
+    /// save writes it. Every screen hears of the notes it wrote, and the
+    /// ones it could not write are said once. Either way each link opens its
+    /// document, by its record.
+    private func relink(_ moved: WorkspaceFiles.Moved) async {
+        guard let first = moved.first else { return }
+        let moves = moved.map { JSONValue.object(["from": .string(files.absolute($0.from)), "to": .string(files.absolute($0.to))]) }
+        let asked: [String: JSONValue] = ["root": .string(root), "moves": .array(moves)]
+        guard let did = try? await Engine.shared.call("cloud_links_moved", asked, as: LinksRewritten.self) else { return }
+        if !did.written.isEmpty { changed(did.written.flatMap { [$0, DocLinks.metaFile(of: $0)] }) }
+        guard let failed = did.failed.first else { return }
+        let notes = did.failed.count == 1 ? DocLinks.name(of: failed) : "\(did.failed.count) notes"
+        let text = "Couldn’t write the links in \(notes) to where “\(DocLinks.name(of: first.to))” is now. "
+            + "They still open it, and are written the next time each note is saved."
+        device?.say(root, text, path: did.failed.count == 1 ? failed : nil)
     }
 
     /// `absolute` as a path of this workspace, or nil when it is not in it.

@@ -11,8 +11,11 @@
 // its person's name now, greyed for somebody removed; the list offers a
 // date, the people who can open the note, then everyone else, then
 // documents; picking somebody who can't open it says so, with whom to share
-// it with; a date is written as words; a comment's box offers people too,
-// and a comment shows its mentions as pills.
+// it with; a date is written as words; a comment shows its mentions as
+// pills. A comment's box opens the same list (src/atList.ts): a date, a
+// person or a document picked there is written into the box, and a comment
+// shows a link to a document by the document's name now and opens it where
+// it is now, greyed when it can't be opened.
 // Needs the repo-root vite dev server; `PORT` picks it (default 1420).
 import { chromium } from "playwright";
 import { existsSync } from "node:fs";
@@ -132,20 +135,19 @@ const said = (id, which = "md") =>
 }
 
 /* ---------- A rename while the note is open ---------- */
+// The workspace's documents from here on: one renamed.
+const RENAMED = [
+  { path: "Library/GTM/launch-final.md", fileId: "f-launch", section: null },
+  { path: "Library/Money/budget.md", fileId: "f-budget", section: null },
+  { path: "Shared with me/Board/board-plan-final.md", fileId: "f-board", section: "s-board" },
+  { path: "Library/Roadmap/notes.md", fileId: "f-notes", section: null },
+  { path: "Library/Roadmap/q1.md", fileId: "f-q1", section: null },
+  { path: "Library/Deep/Down/other.md", fileId: "f-other", section: null },
+  { path: "My files/todo.md", fileId: "f-todo", section: "p-me" },
+];
 {
   const before = await page.evaluate(() => window.__said.q1.md.length);
-  await page.evaluate(() => {
-    const docs = [
-      { path: "Library/GTM/launch-final.md", fileId: "f-launch", section: null },
-      { path: "Library/Money/budget.md", fileId: "f-budget", section: null },
-      { path: "Shared with me/Board/board-plan-final.md", fileId: "f-board", section: "s-board" },
-      { path: "Library/Roadmap/notes.md", fileId: "f-notes", section: null },
-      { path: "Library/Roadmap/q1.md", fileId: "f-q1", section: null },
-      { path: "Library/Deep/Down/other.md", fileId: "f-other", section: null },
-      { path: "My files/todo.md", fileId: "f-todo", section: "p-me" },
-    ];
-    window.__setDocs(docs);
-  });
+  await page.evaluate((docs) => window.__setDocs(docs), RENAMED);
   await poll(() => page.evaluate(() => window.__said.q1.relinked.length === 1));
   const relinked = await said("q1", "relinked");
   const links = await linksOf("q1");
@@ -571,18 +573,28 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
   );
 }
 
-/* ---------- People in a comment's box ---------- */
+/* ---------- Dates and people in a comment's box ---------- */
 {
   const boxList = () =>
     page.evaluate(() => {
-      const el = document.querySelector('[data-testid="comment-people"]');
+      const el = document.querySelector(".doc-mention-menu.for-comment");
       if (!el) return null;
-      return [...el.querySelectorAll(".row, .rule")].map((c) =>
+      return [...el.querySelectorAll(".group, .row, .rule, .none")].map((c) =>
         c.classList.contains("rule")
           ? "—"
-          : `${c.querySelector(".name").textContent}${c.querySelector(".where") ? " · can't" : ""}${c.classList.contains("selected") ? " *" : ""}`,
+          : c.classList.contains("group")
+            ? `[${c.textContent}]`
+            : c.classList.contains("none")
+              ? `(${c.textContent})`
+              : `${c.querySelector(".name").textContent}${c.dataset.kind === "person" && c.querySelector(".where").textContent ? " · can't" : ""}${c.classList.contains("selected") ? " *" : ""}`,
       );
     });
+  // The date as picking it writes it, on this machine's day.
+  const words = (ahead) => {
+    const d = new Date();
+    d.setDate(d.getDate() + ahead);
+    return `${d.toLocaleString("en-US", { month: "long" })} ${d.getDate()}, ${d.getFullYear()}`;
+  };
   await page.click('[data-note="talk"] .comment-card');
   const box = '[data-note="talk"] .comment-reply-composer textarea';
   await poll(() => page.$(box));
@@ -590,8 +602,26 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
   await page.keyboard.type("ok @");
   const open = await poll(boxList);
   step(
-    "an @ in a comment's box offers people: those who can open the document, a line, then the rest",
-    JSON.stringify(open) === JSON.stringify(["Maya Patel *", "Sam Lee", "—", "Bo Li · can't", "Sam Lee · can't", "Zed Quill · can't"]),
+    "an @ in a comment's box offers what the note's does: today, then people (those who can open the document, a line, then the rest), then documents",
+    JSON.stringify(open) ===
+      JSON.stringify([
+        "[Date]",
+        "Today *",
+        "[People]",
+        "Maya Patel",
+        "Sam Lee",
+        "—",
+        "Bo Li · can't",
+        "Sam Lee · can't",
+        "Zed Quill · can't",
+        "[Documents]",
+        "board-plan-final",
+        "budget",
+        "launch-final",
+        "notes",
+        "other",
+        "q1",
+      ]),
     JSON.stringify(open),
   );
   await page.keyboard.press("Escape");
@@ -624,6 +654,168 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
     posted?.[1] === 'ok @ <span class="person-pill" data-person="m-2">@Bo Li</span> thanks' && now.md.includes(": ok @ @Bo Li thanks<<}"),
     JSON.stringify(posted),
   );
+
+  // A date, as the note's list offers it.
+  const heardBefore = JSON.stringify(await page.evaluate(() => window.__picked));
+  await page.click(box);
+  await page.keyboard.type("by @tom");
+  const tomorrow = await poll(boxList);
+  step("a word after the @ offers its date", JSON.stringify(tomorrow) === JSON.stringify(["[Date]", "Tomorrow *"]), JSON.stringify(tomorrow));
+  await page.keyboard.press("Enter");
+  await poll(async () => (await boxList()) === null);
+  const dated = await page.$eval(box, (e) => e.value);
+  step(
+    "Enter picks: the date is written as words in place of the @, and nobody is picked",
+    dated === `by ${words(1)} ` && JSON.stringify(await page.evaluate(() => window.__picked)) === heardBefore,
+    JSON.stringify(dated),
+  );
+  await page.keyboard.type("or @5 ");
+  const begun = await poll(boxList);
+  step(
+    "the start of a typed date keeps the list open through its space, saying what a date is",
+    JSON.stringify(begun) === JSON.stringify(["(A date is a day and a month: “5 dec”, “dec 5” or “5/12”.)"]),
+    JSON.stringify(begun),
+  );
+  await page.keyboard.type("jan");
+  const typedDate = await poll(async () => {
+    const list = await boxList();
+    return list?.length === 2 ? list : null;
+  });
+  await page.keyboard.press("Tab");
+  await poll(async () => (await boxList()) === null);
+  const year = new Date().getFullYear();
+  const both = await page.$eval(box, (e) => e.value);
+  step(
+    "a typed date offers itself, and Tab picks it",
+    JSON.stringify(typedDate) === JSON.stringify(["[Date]", `January 5, ${year} *`]) && both === `by ${words(1)} or January 5, ${year} `,
+    `${JSON.stringify(typedDate)} ${JSON.stringify(both)}`,
+  );
+  await page.keyboard.type("@zz ");
+  await page.waitForTimeout(150);
+  step("a space with nothing to pick closes the list: it was text", (await boxList()) === null && (await page.$eval(box, (e) => e.value)).endsWith("@zz "));
+  await page.keyboard.press("Enter");
+  const third = await poll(async () => {
+    const bodies = await page.$$eval('[data-note="talk"] .comment-entry-body', (els) => els.map((e) => e.textContent));
+    return bodies.length === 3 ? bodies[2] : null;
+  });
+  step("the reply says the dates as words", third === `by ${words(1)} or January 5, ${year} @zz`, JSON.stringify(third));
+}
+
+/* ---------- Documents in a comment's box, and links in a comment ---------- */
+{
+  const boxDocs = () =>
+    page.evaluate(() => {
+      const el = document.querySelector(".doc-mention-menu.for-comment");
+      if (!el) return null;
+      return [...el.querySelectorAll(".group, .row")].map((c) =>
+        c.classList.contains("group")
+          ? `[${c.textContent}]`
+          : `${c.querySelector(".name").textContent}${c.querySelector(".section") ? ` in ${c.querySelector(".section").textContent}` : ""}${c.querySelector(".who") ? `: ${c.querySelector(".who").textContent}` : ""}${c.classList.contains("selected") ? " *" : ""}`,
+      );
+    });
+  const gone = () => poll(async () => (await page.$(".doc-mention-menu.for-comment")) === null);
+  const box = '[data-note="talk"] .comment-reply-composer textarea';
+  // The comment's links as they show: words, where a click goes, greyed.
+  const shownLinks = () =>
+    page.$$eval('[data-note="talk"] .comment-entry-body a', (as) =>
+      as.map((a) => `${a.textContent}→${a.getAttribute("href")}${a.classList.contains("doc-link-closed") ? " (closed)" : ""}`),
+    );
+  const openedBy = async (nth, how = {}) => {
+    await page.locator('[data-note="talk"] .comment-entry-body a').nth(nth).click(how);
+    await page.waitForTimeout(150);
+    const opened = await page.evaluate(() => window.__said.talk.opened);
+    return opened[opened.length - 1];
+  };
+
+  await page.click(box);
+  await page.keyboard.type("see @budg");
+  const offered = await poll(boxDocs);
+  step("a name after the @ narrows the list to its document", JSON.stringify(offered) === JSON.stringify(["[Documents]", "budget in Library *"]), JSON.stringify(offered));
+  await page.keyboard.press("Enter");
+  await gone();
+  const written = await page.$eval(box, (e) => e.value);
+  const linked = await page.evaluate(() => window.__linked);
+  step(
+    "Enter picks: the box says the link a note would, from this document to that one, and its record is filed at once",
+    written === "see [budget](../../Library/Money/budget.md) " &&
+      JSON.stringify(linked) === JSON.stringify([{ path: "Library/Money/budget.md", record: { id: "../../Library/Money/budget.md", file: "f-budget" } }]),
+    `${JSON.stringify(written)} ${JSON.stringify(linked)}`,
+  );
+  const noticesBefore = (await page.evaluate(() => window.__notices)).length;
+  await page.keyboard.type("and @todo");
+  const mine = await poll(boxDocs);
+  step(
+    "a document only its owner can open says so in the list",
+    JSON.stringify(mine) === JSON.stringify(["[Documents]", "todo in My files: Only you can open it, on any device of yours. *"]),
+    JSON.stringify(mine),
+  );
+  await page.keyboard.press("Tab");
+  await gone();
+  const notices = await page.evaluate(() => window.__notices);
+  step(
+    "picking it tells the author who can open it, as in the note",
+    notices.length === noticesBefore + 1 && notices[notices.length - 1] === "Everyone who can read this note can see “todo”, but only you can open it.",
+    JSON.stringify(notices.slice(noticesBefore)),
+  );
+  await page.keyboard.type("or [the web](https://example.com) or [by hand](board-plan-final.md)");
+  await page.keyboard.press("Enter");
+  const posted = await poll(async () => {
+    const bodies = await page.$$eval('[data-note="talk"] .comment-entry-body', (els) => els.map((e) => e.innerHTML));
+    return bodies.length === 4 ? bodies[3] : null;
+  });
+  step(
+    "the reply shows each link to a document by its name; a link to the web stays the words it is",
+    posted ===
+      'see <a class="comment-link" href="../../Library/Money/budget.md">budget</a> and <a class="comment-link" href="../../My files/todo.md">todo</a> or [the web](https://example.com) or <a class="comment-link" href="board-plan-final.md">by hand</a>',
+    JSON.stringify(posted),
+  );
+  await page.waitForTimeout(400);
+  const now = await said("talk");
+  step(
+    "and the note's text holds the comment as it was written, still one comment",
+    now.md.includes(": see [budget](../../Library/Money/budget.md) and [todo](<../../My files/todo.md>) or [the web](https://example.com) or [by hand](board-plan-final.md)<<}") &&
+      (await page.$$eval('[data-note="talk"] .comment-card', (els) => els.length)) === 1,
+    now.md.split("\n").find((l) => l.includes("{>>")),
+  );
+  const followed = await openedBy(0);
+  const inTab = await openedBy(1, { modifiers: ["ControlOrMeta"] });
+  step(
+    "a click follows the link to its document",
+    JSON.stringify(followed) === JSON.stringify({ href: "../../Library/Money/budget.md", closed: false }) && inTab?.href === "../../My%20files/todo.md",
+    `${JSON.stringify(followed)} ${JSON.stringify(inTab)}`,
+  );
+
+  // The document is renamed and moved: the comment's words stay, and what
+  // shows and where a click goes follow the file.
+  await page.evaluate((docs) => window.__setDocs(docs), RENAMED.map((d) => (d.fileId === "f-budget" ? { ...d, path: "Library/Finance/budget-2027.md" } : d)));
+  const moved = await poll(async () => {
+    const links = await shownLinks();
+    return links[0]?.startsWith("budget-2027") ? links : null;
+  });
+  const followedNow = await openedBy(0);
+  const kept = await said("talk");
+  step(
+    "after a rename the link shows the document's name now and opens it where it is; the comment's words are not rewritten",
+    moved?.[0] === "budget-2027→../../Library/Money/budget.md" &&
+      followedNow?.href === "../../Library/Finance/budget-2027.md" &&
+      kept.md.includes(": see [budget](../../Library/Money/budget.md) and "),
+    `${JSON.stringify(moved)} ${JSON.stringify(followedNow)}`,
+  );
+
+  // The file is gone (deleted, or moved where this person can't see it).
+  await page.evaluate((docs) => window.__setDocs(docs), RENAMED.filter((d) => d.fileId !== "f-budget"));
+  const closed = await poll(async () => {
+    const links = await shownLinks();
+    return links[0]?.endsWith("(closed)") ? links : null;
+  });
+  const refused = await openedBy(0);
+  step(
+    "a link whose file can't be opened here is greyed, says its words as written, and is not followed by its path",
+    closed?.[0] === "budget→../../Library/Money/budget.md (closed)" && JSON.stringify(refused) === JSON.stringify({ href: "../../Library/Money/budget.md", closed: true }),
+    `${JSON.stringify(closed)} ${JSON.stringify(refused)}`,
+  );
+  await page.evaluate((docs) => window.__setDocs(docs), RENAMED);
+  await poll(async () => (await shownLinks())[0] === "budget→../../Library/Money/budget.md");
 }
 
 /* ---------- A copy takes its mentions' people with it ---------- */

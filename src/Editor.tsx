@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -49,6 +50,7 @@ import { insertTable } from "./tableCommands";
 import { TABLE_MENU_EVENT, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
 import TableMenu from "./TableMenu";
 import { keys } from "./keys";
+import { linkToFollow } from "./commentWords";
 import { linkOpenPlugin, openInBrowserTab, type LinkOpener } from "./linkOpen";
 import {
   configureLinkMark,
@@ -56,6 +58,7 @@ import {
   linkContextCtx,
   linkPlugins,
   NO_LINKS,
+  readsAs,
   relinkDocument,
   setNoteRecords,
   type LinkContext,
@@ -80,7 +83,7 @@ import {
   refreshThreadBodies,
   type CommentEntry,
 } from "./criticMark";
-import CommentsRail, { type RailThread, type EditTarget, type RailPeople } from "./CommentsRail";
+import CommentsRail, { type RailThread, type EditTarget, type RailLinks, type RailPeople } from "./CommentsRail";
 import DocOutline from "./DocOutline";
 import CalloutPicker from "./CalloutPicker";
 import {
@@ -175,6 +178,11 @@ export type EditorHandle = {
   // read and laid out again. False where it could not (not mounted yet, or
   // a document this editor cannot hold): the host makes the view again.
   follow: (document: unknown) => boolean;
+  // Whether the note as its file and sidecar have it now reads in as
+  // `mine`, a text this editor reported (`readsAs`, src/linkMark.ts): the
+  // host's question when the file changed somewhere else. False until the
+  // editor has mounted.
+  readsAs: (disk: { markdown: string; links: LinkRecord[]; people: PersonRecord[] }, mine: string) => boolean;
 };
 
 // A table of the note shown as a sheet (tableSheet.ts): this editor laid
@@ -265,6 +273,9 @@ type Props = {
   // Whom a comment can mention (CommentsRail), read live. Omit where nobody
   // can be mentioned.
   railPeople?: RailPeople;
+  // The documents a comment can link, and what its links go by
+  // (CommentsRail), read live. Omit where the note is in no workspace.
+  railLinks?: RailLinks;
   // The editor showed its links anew for a change of `links` (a rename
   // while the note is open): its markdown now. Not an edit: the host takes
   // it as its baseline when nothing was unsaved before. The host's copy is
@@ -394,6 +405,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     linkRecords,
     personRecords,
     railPeople,
+    railLinks,
     onRelinked,
     onLeaveTop,
     onNotice,
@@ -464,6 +476,16 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   sheetsRef.current = sheets;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
+  // A comment's links go where the note's own do.
+  const railLinksOpen = useMemo(
+    (): RailLinks | undefined =>
+      railLinks && {
+        ...railLinks,
+        onOpen: (link, newTab) =>
+          (onOpenLinkRef.current ?? openInBrowserTab)(linkToFollow(railLinks.from, link), { closed: link.closed, newTab }),
+      },
+    [railLinks],
+  );
   const linksRef = useRef(links ?? NO_LINKS);
   const onRelinkedRef = useRef(onRelinked);
   onRelinkedRef.current = onRelinked;
@@ -814,7 +836,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
 
   // A new place for the note or a new list of documents: show each link
   // where its file is now. The host hears the text as it stood first, so the
-  // relinked text is never mistaken for an edit, then hears that.
+  // relinked text is never mistaken for an edit, then hears that. What the
+  // editor writes for a link goes by the documents it knows, so "as it
+  // stood" is said before it knows the new ones.
   useEffect(() => {
     const next = links ?? NO_LINKS;
     if (linksRef.current === next) return;
@@ -822,8 +846,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     const crepe = crepeRef.current;
     const view = viewRef.current;
     if (!crepe || !view) return; // not mounted yet: the mount reads the ref
-    crepe.editor.ctx.set(linkContextCtx.key, next);
     tell(crepe);
+    crepe.editor.ctx.set(linkContextCtx.key, next);
     if (relinkDocument(view, next)) onRelinkedRef.current?.(crepe.getMarkdown());
   }, [links]);
 
@@ -1106,6 +1130,11 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         view.dispatch(view.state.tr.replace(start, endNow, next.slice(start, endNext)).setMeta("addToHistory", false));
         return true;
       },
+      readsAs(disk, mine) {
+        const crepe = crepeRef.current;
+        if (!crepe || !viewRef.current) return false;
+        return readsAs(crepe.editor.ctx, disk, mine);
+      },
     }),
     [],
   );
@@ -1156,6 +1185,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           editing={editing}
           selfAuthor={commentAuthor}
           people={railPeople}
+          links={railLinksOpen}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
           onCommitEdit={onCommitEdit}

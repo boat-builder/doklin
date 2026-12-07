@@ -9,7 +9,10 @@ docs the way every other rule is kept.
 People and dates in `@` are built: [`architecture.md`](architecture.md)
 *Mentions*. So are backlinks (*Linked from*):
 [`architecture.md`](architecture.md) *Linked from*, and which notes link to
-a document in [`cloud.md`](cloud.md) *Links*.
+a document in [`cloud.md`](cloud.md) *Links*. So is rewriting links on a
+rename or a move: [`cloud.md`](cloud.md) *Links*,
+[`architecture.md`](architecture.md) *A rename and the links to it*, and the
+worker's part in `cloud-worker/README.md`, *The links around a move*.
 
 ## What phase 1 built (v0.1.136, worker 29, D1 schema 11)
 
@@ -44,7 +47,7 @@ a document in [`cloud.md`](cloud.md) *Links*.
 - **Links to a note's html version** (`framework.html` beside `framework.md`):
   the app treats the html file as part of the note, so a save gives such a
   link no record. It counts as a link to the note all the same (**decided**),
-  found by its path: on a device (`engine/src/links.rs`) and in the worker's
+  found by its path: on a device (`engine/src/links/`) and in the worker's
   `links` index alike.
 
 ## Decisions that bind phase 2
@@ -65,29 +68,7 @@ a document in [`cloud.md`](cloud.md) *Links*.
 
 ## The pieces
 
-### 1. Rewriting links on rename and move
-
-The device that renames or moves a file rewrites the links to it in the notes
-it holds, as Obsidian's "update internal links" does. Stored text then stays
-current, not just what people and agents are shown.
-
-- **Decided: the mover re-saves each note that links to what moved**, through
-  the save's own rule (`linksToSave`, `src/docLinks.ts`), so rule 4 holds by
-  construction: the rewrite never reveals the new name or folder of a
-  document in My files or in something shared.
-- **Decided: the worker rewrites too**, for a browser's move and an agent's
-  alike (`moveWithin`, `moveAcross`, `cloud-worker/src/changes.ts`: they are
-  one code path). `doklin mv --dry-run` says how many notes it would change.
-- **Decided: a note another device holds a lease on is skipped.** Its links
-  still resolve by record, and the next save of it writes them current.
-- **Decided: each rewritten note is a version of its own in history**, and one
-  move by the worker rewrites no more than a set number of notes.
-- **Which notes link to what moved** is already answered: `cloud_linkers` on a
-  device (`engine/src/links.rs`), `linkersOf` in the worker.
-- **Notes this device doesn't hold:** sections the mover isn't in keep stale
-  text; their links still resolve by record.
-
-### 2. `[[`
+### 1. `[[`
 
 Opens the `@` list, with a "New note “…”" choice in it.
 
@@ -95,11 +76,10 @@ Opens the `@` list, with a "New note “…”" choice in it.
   - **Where the new note goes:** its folder, or Library.
   - **What it lists:** documents only, or people and dates too, as `@` does.
 
-### 3. iPhone: long-press a link to preview it
+### 2. iPhone: long-press a link to preview it
 
 A context-menu preview of the linked note.
 
 ## Order
 
-Rewriting is next (**decided**). `[[` and the iPhone's preview were not asked
-for yet.
+Neither was asked for yet.
