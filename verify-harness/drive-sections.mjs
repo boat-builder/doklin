@@ -1194,6 +1194,7 @@ step(
        is kept its thirty days, and Take over makes them its one person —
        it is back, with what was in it, and whom it is for next is one
        click away. */
+await noToast();
 await page.evaluate(() => {
   const day = 86_400_000;
   window.__cloud.unowned = [
@@ -1224,16 +1225,17 @@ await page.evaluate(() => {
     },
   ]);
 });
-await noToast();
+// Told while the window is in front: the toast that says so opens the list.
+const nobodyToast = page.locator(".toast", { hasText: "“Deals desk” has nobody in it now" });
+await poll(async () => (await nobodyToast.count()) === 1);
 await poll(async () => (await calls("cloud_libraries_unowned")).length > 0);
 await poll(async () => (await tid("recently-deleted-button").count()) === 1);
 const binWithUnowned = (await tid("recently-deleted-button").innerText()).trim();
-await page.locator('[aria-label^="Notifications"]').first().click();
-await poll(async () => (await tid("notification").count()) > 0);
-await tid("notification").first().click();
+await nobodyToast.locator(".toast-btn").click();
 await poll(async () => (await tid("recently-deleted").count()) === 1);
 const unownedRow = page.locator('[data-testid="deleted-unowned"][data-library="Deals desk"]');
 await poll(async () => (await unownedRow.count()) === 1);
+await noToast();
 const unownedWords = (await unownedRow.locator(".ws-deleted-sub").textContent()).trim();
 const takeOverTitle = await tid("deleted-take-over").getAttribute("title");
 await page.screenshot({ path: SHOTS + "sections-19-unowned.png" });

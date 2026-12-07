@@ -246,7 +246,7 @@ export default function RecentlyDeleted({
             {unowned.map((library) => (
               <li className="ws-deleted-row" key={library.id} data-testid="deleted-unowned" data-library={library.name}>
                 <div className="ws-deleted-name">{library.name}</div>
-                <div className="ws-deleted-sub">
+                <div className="ws-deleted-sub is-whole">
                   {["private library", "nobody is in it", keptLine(library.deletedAt)].join(" · ")}
                 </div>
                 <div className="ws-deleted-actions">
@@ -273,7 +273,7 @@ export default function RecentlyDeleted({
                   data-library={library ? share.name : undefined}
                 >
                   <div className="ws-deleted-name">{share.name}</div>
-                  <div className="ws-deleted-sub">
+                  <div className="ws-deleted-sub is-whole">
                     {[KIND_WORDS[share.kind], `deleted ${timeAgo(share.deletedAt ?? 0)}`, keptLine(share.deletedAt ?? 0)].join(" · ")}
                   </div>
                   <div className="ws-deleted-actions">
