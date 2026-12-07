@@ -19,14 +19,23 @@ body {
 }
 
 body {
-  padding: 16px 20px 120px;
+  padding: 16px 0 120px;
 }
 
+/* The margins beside the text are the note's own padding: a table grows
+   into them (tablePane.ts: the room a note has is the box around it). */
 #title,
 #tags,
 #editor {
+  box-sizing: border-box;
   max-width: 700px;
   margin: 0 auto;
+}
+
+#title,
+#tags {
+  padding-left: 20px;
+  padding-right: 20px;
 }
 
 /* The note's tags under the title, as the reader's chips look
@@ -147,7 +156,7 @@ body {
 }
 
 .milkdown .ProseMirror {
-  padding: 0;
+  padding: 0 20px;
   outline: none;
   font-family: var(--font-text);
   font-size: 17px;
@@ -248,22 +257,98 @@ body {
   font-size: 13px;
 }
 
-/* A table (src/tables.ts; what every editor's table shares is
-   styles/table.css): as wide as the column, thin rules, a wash over
-   selected cells. */
-.milkdown .dk-table {
-  margin-bottom: 4px;
+/* A table (src/tables.ts; what a table is in any editor is
+   styles/table.css), set as the reader sets one (TableView,
+   ios/Doklin/MarkdownView.swift: change both): the reader's size for a
+   table, 8 by 12 around what a cell holds, the header row semibold on its
+   wash, a cell wrapping past 260 px.
+
+   It keeps to the text's left edge, where a row's grip is, and runs to the
+   screen's right edge (tablePane.ts reads how far it keeps clear of each
+   edge of the note's room). Under it is room for the bar that adds a row. */
+.milkdown .ProseMirror .dk-table {
+  --dk-table-above: 0px;
+  --dk-table-under: 0px;
+  --dk-table-clear-left: 20px;
+  --dk-table-clear-right: 0px;
+  margin-bottom: 44px;
 }
 
-.milkdown .dk-table th,
-.milkdown .dk-table td {
-  border: 1px solid color-mix(in srgb, var(--border-strong), transparent 80%);
-  padding: 4px 16px;
+.milkdown .ProseMirror .dk-table table,
+.milkdown .ProseMirror .dk-table .dk-table-head {
+  font-size: 16px;
+  line-height: 21px;
 }
 
-.milkdown .dk-table .selectedCell::after {
-  background-color: var(--selection);
-  opacity: 0.4;
+/* A row not yet drawn is taken to be one line high: a line, a cell's
+   padding and its rule. */
+.milkdown .ProseMirror .dk-table tr {
+  contain-intrinsic-block-size: auto 38px;
+}
+
+.milkdown .ProseMirror .dk-table th,
+.milkdown .ProseMirror .dk-table td,
+.milkdown .ProseMirror .dk-table .dk-table-cell {
+  padding: 8px 12px;
+}
+
+.milkdown .ProseMirror .dk-table th,
+.milkdown .ProseMirror .dk-table .dk-table-head-row > .dk-table-cell {
+  font-weight: 600;
+}
+
+.milkdown .ProseMirror .dk-table th p,
+.milkdown .ProseMirror .dk-table td p,
+.milkdown .ProseMirror .dk-table .dk-table-cell p {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.milkdown .ProseMirror .dk-table .dk-table-measure > .dk-table-cell {
+  max-width: 260px;
+}
+
+/* A table's grips and its bar (tableGrips.ts), for a finger: a column's
+   grip stands on the table's top edge and a row's against its left edge,
+   each with more around it to press than it shows; the bar under the table
+   adds a row. */
+.milkdown .table-grip.is-column {
+  width: 38px;
+  height: 20px;
+  border-radius: 7px;
+  transform: translate(-50%, calc(-100% - 2px));
+}
+
+.milkdown .table-grip.is-row {
+  width: 18px;
+  height: 36px;
+  border-radius: 7px;
+  transform: translate(calc(-100% - 2px), -50%);
+}
+
+.milkdown .table-grip {
+  touch-action: none;
+}
+
+.milkdown .table-grip::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.milkdown .table-grip svg {
+  stroke-width: 2.4;
+}
+
+.milkdown .table-add.is-row {
+  height: 30px;
+  border-radius: 8px;
+}
+
+.milkdown .table-add svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
 }
 
 /* Words under a comment: marked, as the reader marks them. */

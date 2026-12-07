@@ -583,6 +583,7 @@ await page.evaluate(() =>
     workspace: "Acme",
     people: null,
     readers: null,
+    shares: {},
     block: null,
     prefix: null,
     naming: false,

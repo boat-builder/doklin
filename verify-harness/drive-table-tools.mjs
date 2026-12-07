@@ -269,6 +269,8 @@ same("a click on a column's grip selects the column", await picked(), "1.2 2.2 3
 g = await gripOf("column", 2);
 same("…fills the grip in, and opens no menu", [g?.selected, await menu()], [true, null]);
 await press(g);
+// Fit to content is greyed out: the column has no width of its own
+// (drive-table-resize.mjs sets one, and fits it).
 same("a second click opens the column's menu", await menu(), [
   "Insert left",
   "Insert right",
@@ -278,6 +280,7 @@ same("a second click opens the column's menu", await menu(), [
   "Sort A to Z",
   "Sort Z to A",
   "Align",
+  "(Fit to content)",
   "Clear contents",
   "Delete column",
 ]);

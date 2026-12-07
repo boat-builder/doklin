@@ -72,7 +72,7 @@ import {
   type ViewMutationRecord,
 } from "@milkdown/kit/prose/view";
 import { $shortcut, $view } from "@milkdown/kit/utils";
-import { holdSelection } from "./panePlace";
+import { holdSelection, paneOf, shownIn } from "./panePlace";
 import { cellBreaksRemark, configureCellBreaks } from "./tableCellBreaks";
 import {
   cellPosition,
@@ -143,10 +143,10 @@ export function revealCell(view: EditorView): boolean {
   const selection = view.state.selection;
   const $cell = selection instanceof CellSelection ? selection.$headCell : typingCell(selection);
   const cell = $cell ? view.nodeDOM($cell.pos) : null;
-  const pane = view.dom.closest<HTMLElement>(".editor-wrap");
+  const pane = paneOf(view.dom);
   if (!(cell instanceof HTMLElement) || !pane) return false;
   const at = cell.getBoundingClientRect();
-  const port = pane.getBoundingClientRect();
+  const port = shownIn(pane);
   const along = cell.closest<HTMLElement>(`.${TABLE_SCROLLER}`);
   const box = along?.getBoundingClientRect();
   pane.scrollBy(0, at.top + at.height / 2 - (port.top + pane.clientHeight / 2));
@@ -230,7 +230,7 @@ const cellBelow =
 
 // Tab: the next cell; from the last one, a new row and its first cell (the
 // stock answer there is the indent plugin's four spaces).
-const cellAfter =
+export const cellAfter =
   (ctx: Ctx): Command =>
   (state, dispatch) => {
     if (!isInTable(state)) return false;
@@ -254,7 +254,7 @@ const cellAfter =
 
 // Shift+Tab: the cell before; in the first one it stays (the stock answer
 // there is none, and the browser's is to leave the editor).
-const cellBefore: Command = (state, dispatch) => {
+export const cellBefore: Command = (state, dispatch) => {
   if (!isInTable(state)) return false;
   if (sheetShown(state)) {
     const before = cellBeside(state, -1);
@@ -266,7 +266,7 @@ const cellBefore: Command = (state, dispatch) => {
 // Shift+Return, Option+Return: a line break in the cell. Milkdown's own
 // command is kept out of tables, and turns a second break into a new
 // paragraph, which a cell cannot hold.
-const lineBreak =
+export const lineBreak =
   (ctx: Ctx): Command =>
   (state, dispatch) => {
     if (!typingCell(state.selection)) return false;

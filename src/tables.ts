@@ -30,7 +30,7 @@ import type { Editor } from "@milkdown/kit/core";
 import { keepTableAlignPlugin } from "@milkdown/kit/preset/gfm";
 import { enableTableCells, keepSlashMenuOutOfTables, tableCells, tableView } from "./tableCells";
 import { configureTablePaste, pastedTables } from "./tableClipboard";
-import { tableGrips } from "./tableGrips";
+import { tableGrips, touchTableGrips } from "./tableGrips";
 import { enableColumnResizing, resizableTableView, type TableWidthStore } from "./tableResize";
 import { enableSheets, type SheetHost } from "./tableSheet";
 
@@ -38,8 +38,8 @@ export type TableOptions = {
   /** Columns are resized by dragging a border: the widths the note was
    *  saved with, and where they go when they change. */
   widths?: TableWidthStore;
-  /** Grips, bars and menus, for a pointer. */
-  grips?: boolean;
+  /** Grips, bars and menus: for a pointer, or for a finger. */
+  grips?: "pointer" | "touch";
   /** A table can be shown as a sheet: who keeps the sheets. Wants `grips`,
    *  which draw a sheet's frame. */
   sheets?: SheetHost;
@@ -55,7 +55,7 @@ export function setUpTables(editor: Editor, options: TableOptions = {}): void {
   void editor.remove(keepTableAlignPlugin);
   editor.use(options.widths ? resizableTableView : tableView);
   editor.use([...tableCells, pastedTables]);
-  if (options.grips) editor.use(tableGrips);
+  if (options.grips) editor.use(options.grips === "touch" ? touchTableGrips : tableGrips);
   editor.config((ctx) => {
     if (options.widths) enableColumnResizing(ctx, options.widths);
     configureTablePaste(ctx);

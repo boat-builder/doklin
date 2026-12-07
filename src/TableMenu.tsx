@@ -2,6 +2,8 @@
 // from a right-click. tableGrips.ts asks for one, having left the selection
 // on what the menu is about; every entry runs a command of tableCommands.ts
 // on that selection, and an entry that can do nothing there is greyed out.
+// What a column's and a row's menu hold is tableMenus.ts's, which the
+// iPhone's panel draws too.
 // The cell's menu also opens the table as a sheet (tableSheet.ts), and in
 // a sheet goes back to the table in the note.
 
@@ -12,29 +14,13 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { keys } from "./keys";
 import { tableAs } from "./tableClipboard";
-import {
-  alignColumns,
-  alignmentOf,
-  clearCells,
-  deleteColumns,
-  deleteRows,
-  duplicate,
-  insertColumn,
-  insertRow,
-  move,
-  removeTable,
-  selectedLines,
-  sortRows,
-  type Alignment,
-} from "./tableCommands";
+import { insertColumn, insertRow, clearCells, deleteColumns, deleteRows, selectedLines } from "./tableCommands";
 import type { TableMenuAsk } from "./tableGrips";
+import { columnMenu, deleteTableAction, rowMenu, type TableAction } from "./tableMenus";
 import { sheetHost, sheetShown, toggleSheet } from "./tableSheet";
 
-const ALIGNMENTS: { to: Alignment; label: string; lines: string }[] = [
-  { to: "left", label: "Align left", lines: "M2 3.5h10M2 7h6M2 10.5h8" },
-  { to: "center", label: "Align centre", lines: "M2 3.5h10M4 7h6M3 10.5h8" },
-  { to: "right", label: "Align right", lines: "M2 3.5h10M6 7h6M4 10.5h8" },
-];
+/** The three lines each way of aligning a column is drawn as. */
+const ALIGN_LINES = { left: "M2 3.5h10M2 7h6M2 10.5h8", center: "M2 3.5h10M4 7h6M3 10.5h8", right: "M2 3.5h10M6 7h6M4 10.5h8" };
 
 /** What is on the clipboard, pasted where the selection is. Where the
  *  platform has a Paste of its own (`Backend.paste`) the menu asks for that:
@@ -96,46 +82,35 @@ export default function TableMenu({
   const rows = lines.bottom - lines.top;
   const columns = lines.right - lines.left;
 
+  const action = (it: TableAction): ContextMenuItem => entry(it.label, it.command, it.danger);
+  const column = ask.kind === "column" ? columnMenu(state) : null;
+  const row = ask.kind === "row" ? rowMenu(state) : null;
+
   let groups: ContextMenuItem[][];
-  if (ask.kind === "column") {
-    const now = alignmentOf(state);
+  if (column) {
     groups = [
-      [
-        entry("Insert left", insertColumn("left")),
-        entry("Insert right", insertColumn("right")),
-        entry("Duplicate", duplicate("column")),
-        entry("Move left", move("column", -1)),
-        entry("Move right", move("column", 1)),
-      ],
-      [entry("Sort A to Z", sortRows(false)), entry("Sort Z to A", sortRows(true))],
+      column.change.map(action),
+      column.sort.map(action),
       [
         {
           label: "Align",
-          choices: ALIGNMENTS.map(({ to, label, lines: d }) => ({
+          choices: column.align.map(({ to, label, chosen, command }) => ({
             label,
-            chosen: now === to,
-            onClick: run(alignColumns(to)),
+            chosen,
+            onClick: run(command),
             icon: (
               <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                <path d={d} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <path d={ALIGN_LINES[to]} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
               </svg>
             ),
           })),
         },
+        action(column.fit),
       ],
-      [entry("Clear contents", clearCells), entry(columns > 1 ? "Delete columns" : "Delete column", deleteColumns, true)],
+      column.remove.map(action),
     ];
-  } else if (ask.kind === "row") {
-    groups = [
-      [
-        entry("Insert above", insertRow("above")),
-        entry("Insert below", insertRow("below")),
-        entry("Duplicate", duplicate("row")),
-        entry("Move up", move("row", -1)),
-        entry("Move down", move("row", 1)),
-      ],
-      [entry("Clear contents", clearCells), entry(rows > 1 ? "Delete rows" : "Delete row", deleteRows, true)],
-    ];
+  } else if (row) {
+    groups = [row.change.map(action), row.remove.map(action)];
   } else {
     const clip = (what: "cut" | "copy") => () => {
       view.focus();
@@ -179,7 +154,7 @@ export default function TableMenu({
         ...(sheets
           ? [{ label: inSheet ? "Show in the note" : "Open as a sheet", keys: keys("⌥⌘↩"), disabled: !toggleSheet(state), onClick: run(toggleSheet) }]
           : []),
-        entry("Delete table", removeTable, true),
+        action(deleteTableAction),
       ],
     ];
   }

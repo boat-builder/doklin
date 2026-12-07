@@ -50,7 +50,7 @@
 // with the table. It is not shown while the selection is in the header row:
 // a row partly in view would have its caret under the copy.
 
-import { paneOf } from "./panePlace";
+import { paneOf, scrollOf, shownIn } from "./panePlace";
 
 /** Rows of a table, first to last. */
 type Rows = { first: number; last: number };
@@ -68,8 +68,10 @@ export const TABLE_HEAD_ROW = "dk-table-head-row";
 /** A copy of a cell, set as a cell is (App.css). */
 export const TABLE_CELL_COPY = "dk-table-cell";
 
-/** The least a grown table keeps clear of each edge of the note's room:
- *  the add-column bar fits in it (tableGrips.ts). */
+/** The least a grown table keeps clear of each edge of the note's room,
+ *  where its editor's styles say no other (`--dk-table-clear-left` and
+ *  `-right` on the table's block): the add-column bar fits in it
+ *  (tableGrips.ts). */
 const GUTTER = 24;
 
 /** A copy of a cell with all it holds, for the page to lay out or show
@@ -166,7 +168,7 @@ class Pane {
   private rows = 0;
 
   constructor(private el: HTMLElement) {
-    el.addEventListener("scroll", this.scrolled, { passive: true });
+    scrollOf(el).addEventListener("scroll", this.scrolled, { passive: true });
     this.sizes.observe(el);
   }
 
@@ -202,7 +204,7 @@ class Pane {
   close(): void {
     cancelAnimationFrame(this.frame);
     this.sizes.disconnect();
-    this.el.removeEventListener("scroll", this.scrolled);
+    scrollOf(this.el).removeEventListener("scroll", this.scrolled);
   }
 
   /** A size changed, or the pane scrolled: looked at in the frame that
@@ -258,7 +260,7 @@ class Pane {
    *  rows than are near it (`fill`) is looked at again in the next frame,
    *  for more of them. */
   shown(): void {
-    const box = this.el.getBoundingClientRect();
+    const box = shownIn(this.el);
     const reach = this.el.clientHeight;
     if (!(reach > 0)) return;
     const top = this.el.scrollTop;
@@ -459,9 +461,14 @@ export class TablePlace {
       };
       rooms.set(room, edges);
     }
+    const said = getComputedStyle(block);
+    const clear = (side: string) => {
+      const value = parseFloat(said.getPropertyValue(`--dk-table-clear-${side}`));
+      return Number.isFinite(value) ? value : GUTTER;
+    };
     return {
-      left: Math.max(0, at.left - edges.left - GUTTER),
-      right: Math.max(0, edges.right - at.right - GUTTER),
+      left: Math.max(0, at.left - edges.left - clear("left")),
+      right: Math.max(0, edges.right - at.right - clear("right")),
       width: at.width,
     };
   }

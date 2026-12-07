@@ -715,7 +715,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // ownership of the document.
     setUpTables(crepe.editor, {
       widths: { initial: tableWidths ?? [], sink: () => onTableWidthsRef.current ?? null },
-      grips: true,
+      grips: "pointer",
       slashMenu: true,
       sheets: {
         asked: () => sheetsRef.current?.asked ?? NO_SHEETS,
