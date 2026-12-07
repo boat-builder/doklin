@@ -2328,6 +2328,7 @@ body,
 }
 
 .editor-wrap .milkdown .dk-sheet .dk-sheet-open {
+  position: relative;
   z-index: 2;
   align-self: start;
   height: auto;
