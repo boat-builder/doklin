@@ -30,7 +30,7 @@ export const MANIFEST_VERSION = 6;
 // ("1.2.0") once every release has its own. "0.0.0" turns nobody away. Keep
 // each declaration on one line in exactly this shape: release.yml rewrites
 // them with /^export const MINIMUM_(APP|IOS) = "([^"]+)";$/m and reads them.
-export const MINIMUM_APP = "0.1.159";
+export const MINIMUM_APP = "0.1.177";
 export const MINIMUM_IOS = "0.1.0+9";
 
 // The Workers runtime compatibility date wrangler.toml pins — the app writes

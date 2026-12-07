@@ -188,6 +188,7 @@ final class AtListTests: XCTestCase {
         let library = WorkspaceDocument(path: "Library/GTM/launch-plan.md", fileId: "f-launch", section: nil)
         let mine = WorkspaceDocument(path: "My files/todo.md", fileId: "f-todo", section: "p-me")
         let shared = WorkspaceDocument(path: "Shared with me/Board/Notes/board-plan.md", fileId: "f-board", section: "s-board")
+        let founders = WorkspaceDocument(path: "Founders/Deals/terms.md", fileId: "f-terms", section: "s-founders")
         // From a document in Library: one beside it says its folder alone.
         XCTAssertEqual(
             AtList.words(of: library, among: nil, workspace: "Acme"),
@@ -200,6 +201,12 @@ final class AtListTests: XCTestCase {
         XCTAssertEqual(
             AtList.words(of: shared, among: nil, workspace: "Acme"),
             AtList.DocumentWords(name: "board-plan", folder: "Board/Notes", section: "Board", who: "Only the people it is shared with can open it.")
+        )
+        // One in a private library: the library's own folder is its
+        // section's, so it is not said twice.
+        XCTAssertEqual(
+            AtList.words(of: founders, among: nil, workspace: "Acme"),
+            AtList.DocumentWords(name: "terms", folder: "Deals", section: "Founders", who: "Only the people it is shared with can open it.")
         )
         // From a document in something shared: Library is named, and who can open it is not said of what everyone can.
         XCTAssertEqual(

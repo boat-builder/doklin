@@ -4,9 +4,11 @@
 //
 // The rule: a notification shows only while its reader can open what it is
 // about. Taken off a share, or the share deleted, its rows are out of the
-// list and the count, and back when it is.
+// list and the count, and back when it is. The one exception is a private
+// library left with nobody (`unowned`), which the superadmin is told of and
+// cannot open: it shows while the library still has nobody.
 
-import { OPEN_CTE } from "./spaces";
+import { OPEN_CTE, UNOWNED_SQL } from "./spaces";
 import type { Unread } from "./wire";
 
 /** The most the count says: the poll asks it every few seconds, so it reads
@@ -16,7 +18,7 @@ export const UNREAD_MOST = 100;
 /** The rule, for a statement that begins with `OPEN` and binds the reader's
  *  member id as ?1. */
 export const OPEN = `WITH RECURSIVE ${OPEN_CTE}`;
-export const SHOWN = "(space_id = '' OR space_id IN (SELECT id FROM open))";
+export const SHOWN = `(CASE kind WHEN 'unowned' THEN ${UNOWNED_SQL} ELSE space_id = '' OR space_id IN (SELECT id FROM open) END)`;
 
 const UNREAD_SQL = `${OPEN}
 SELECT COUNT(*) AS unread, COALESCE(MAX(at), 0) AS latest FROM (

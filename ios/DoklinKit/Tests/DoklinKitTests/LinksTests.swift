@@ -49,6 +49,7 @@ final class LinksTests: XCTestCase {
         struct Offered: Decodable { let about: String; let query: String; let note: String?; let recent: [String]; let paths: [String] }
         struct WhoCanOpen: Decodable { let doc: WorkspaceDocument; let workspace: String; let said: String }
         struct PickNotice: Decodable { let doc: WorkspaceDocument; let from: String?; let notice: String? }
+        struct FolderWithin: Decodable { let path: String; let inSection: Bool; let folder: String }
         let key: [Key]
         let relativePath: [Between]
         let documents: [WorkspaceDocument]
@@ -59,6 +60,7 @@ final class LinksTests: XCTestCase {
         let offered: [Offered]
         let whoCanOpen: [WhoCanOpen]
         let pickNotice: [PickNotice]
+        let folderWithin: [FolderWithin]
     }
 
     private static let fixture: Fixture = {
@@ -249,9 +251,11 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(DocLinks.sectionName("My files/todo.md"), "My files")
         XCTAssertEqual(DocLinks.sectionName("Shared with me/Board/board-plan.md"), "Board")
         XCTAssertEqual(DocLinks.sectionName("Shared with me/Budget.md"), "Budget", "a document shared on its own")
-        XCTAssertEqual(DocLinks.folderWithin("Library/GTM/launch-plan.md"), "GTM")
-        XCTAssertEqual(DocLinks.folderWithin("Shared with me/Finance/budget.md"), "Finance")
-        XCTAssertEqual(DocLinks.folderWithin("Library/plan.md"), "")
+        XCTAssertEqual(DocLinks.sectionName("Founders/Deals/terms.md"), "Founders", "a private library goes by its folder")
+        XCTAssertFalse(Self.fixture.folderWithin.isEmpty)
+        for c in Self.fixture.folderWithin {
+            XCTAssertEqual(DocLinks.folderWithin(c.path, inSection: c.inSection), c.folder, "\(c.path)\(c.inSection ? ", in a section" : "")")
+        }
     }
 
     func testALinkToAPageIsTheAppsOwn() throws {

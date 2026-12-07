@@ -501,7 +501,7 @@ await check("help: the overview lists every command; each topic and each command
   facts["the agent's brief says where new work goes, in the app's words"] = agent
     .replace(/\s+/g, " ")
     .includes(
-      "You see what the person who gave you this sees. Every path starts with its section: Library/ is what everyone sees, My files/ is theirs, Shared with me/ is what others shared with them. Put anything new under My files/ unless they tell you where it goes, and put a path with a space in quotes",
+      "You see what the person who gave you this sees. Every path starts with its section: Library/ is what everyone sees, My files/ is theirs, Shared with me/ is what others shared with them, and a private library they are in goes by its own name (Founders/) and is only its people's. `doklin ls` lists the ones they have. Put anything new under My files/ unless they tell you where it goes, and put a path with a space in quotes",
     );
   facts["no example path lacks its section"] = !/doklin (read|write|rm|comments?|reply|publish|unpublish|mv) (?!Library\/|"My files\/|"Shared with me\/|rm\b|<)/.test(
     [documents, agent, ...(await Promise.all(["comments", "publishing", "sections"].map(async (t) => (await doklin(nobody, ["help", t])).out)))].join("\n"),
@@ -767,7 +767,12 @@ await check("ls: the sections at the top; in a folder, its folders, and document
   const plan = doc(projects, "Library/Projects/plan");
   return {
     // Sherin's My files is a section of hers, so her agents see it too.
-    "the top is the sections, and no document": same(top, { dir: "", folders: ["Library", "My files"], documents: [] }),
+    "the top is the sections, each with who can open it, and no document": same(top, {
+      dir: "",
+      folders: ["Library", "My files"],
+      documents: [],
+      sections: [{ path: "Library", kind: "library" }, { path: "My files", kind: "private" }],
+    }),
     "Library's folders": same(root.folders, ["Library/Projects"]) && root.dir === "Library",
     "Library's documents": same(root.documents.map((d) => d.path), ["Library/Comments", "Library/Diagram", "Library/Home", "Library/Ideas", "Library/Scratch", "Library/Sizes"]),
     "a listing is folders and documents, nothing else": same(Object.keys(root).sort(), ["dir", "documents", "folders"]),
@@ -1759,7 +1764,7 @@ if (!canTty) {
     const json = await t(["whoami", "--json"]);
     return {
       login: login.code === 0 && login.out.includes(`Logged in to Notes (${DOMAIN}) as Terminal bot. It may read, comment, edit and publish.`) && login.out.includes("doklin help agent") && !login.out.includes("dka_") &&
-        login.out.includes("Every path starts with its section: Library/, My files/ or Shared with me/.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes."),
+        login.out.includes("Every path starts with its section: Library/, My files/, Shared with me/, or the name of a private library your person is in. `doklin ls` lists the ones you have.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes."),
       whoami:
         whoami.out.includes(`Terminal bot, Sherin's agent on Notes (${DOMAIN})`) &&
         whoami.out.includes("It may read, comment, edit and publish.") &&
@@ -1917,7 +1922,13 @@ await check("sharing: a shared document stays where it is — its owner's agent 
     "its owner's agent lists it where it is: shared, and not opened": same(mine.documents.map((d) => [d.path, d.shared === true, d.md !== undefined]), [["My files/Work/budget", false, true], ["My files/Work/Forecast", true, false]]),
     "--deep opens it": same(deep.documents.map((d) => [d.path, d.md?.file, d.shared]), [["My files/Work/budget", "budget.md", undefined], ["My files/Work/Forecast", "Forecast.md", undefined]]),
     "…and reads it there": read.out === FORECAST && read.meta.path === "My files/Work/Forecast",
-    "the person it is shared with gains a section": same(his, ["Library", "My files", "Shared with me"]) && same(top, { dir: "", folders: ["Library", "My files", "Shared with me"], documents: [] }),
+    "the person it is shared with gains a section": same(his, ["Library", "My files", "Shared with me"]) &&
+      same(top, {
+        dir: "",
+        folders: ["Library", "My files", "Shared with me"],
+        documents: [],
+        sections: [{ path: "Library", kind: "library" }, { path: "My files", kind: "private" }, { path: "Shared with me", kind: "shared" }],
+      }),
     "…and finds it there, under its own name": same(shared, { dir: "Shared with me", folders: [], documents: [{ path: "Shared with me/Forecast", shared: true }] }),
     "…and reads it, the section's name in any case": hisRead.out === FORECAST && hisRead.meta.path === "Shared with me/Forecast",
     "where its owner keeps it is nowhere to him": refused(notHis, 3, /there is no document at "My files\/Work\/Forecast"/),
@@ -2011,6 +2022,63 @@ await check("many sections: everything shared is a section, and a request opens 
     const words = (await doklin(editorBox, ["search", "tide table", "--in", "My files/many"], { tty: true })).out;
     facts["a person reads which are shared"] = row.includes("My files/many/n00  (shared)\n") && row.includes("My files/many/n13  [md]\n");
     facts["…and one count for the whole search"] = words.includes("My files/many/n13\n  3: The tide table.") && /\n14 documents\.\s*$/.test(words);
+  }
+  return facts;
+});
+
+/* ====================================================================== */
+/* 14b — a private library: a section under its own name                  */
+/* ====================================================================== */
+
+// A private library is made by a person, in Doklin (here: Sherin's Mac, on
+// the sync API), with Dave in it. What is driven is what it is to an agent:
+// of somebody in it, and of somebody who is not.
+await check("a private library: a section under its own name for the agents of the people in it — listed with who can open it, written to, read, searched and moved into — and no section at all to anybody else's", async () => {
+  const TERMS = "# Terms\n\nFour years, with a one-year cliff.\n";
+  const made = await owner("/api/spaces", { method: "POST", json: { id: `s-${randomBytes(4).toString("hex")}`, kind: "team", name: "Founders", members: [dave.id] } });
+  const erin = await joins("erin@example.com", "Erin", "d-erin");
+  const erinBot = await addAgent("Erin's bot", ALL_SCOPES, { as: erin.mac });
+  const erinBox = machine("erin");
+  const login = await doklin(erinBox, ["login", BASE, erinBot.code]);
+
+  const top = (await doklin(editorBox, ["ls"])).json;
+  const sees = (await doklin(editorBox, ["whoami"])).json.sections;
+  const wrote = await doklin(editorBox, ["write", "Founders/Deals/terms"], { input: TERMS });
+  const listed = (await doklin(daveBox, ["ls", "founders/Deals"])).json;
+  const his = await doklin(daveBox, ["read", "Founders/Deals/terms"]);
+  const draft = await doklin(editorBox, ["write", "My files/Work/cap-table"], { input: "# Cap table\n" });
+  const dry = await doklin(editorBox, ["mv", "My files/Work/cap-table", "Founders/Deals/", "--dry-run"]);
+  const moved = await doklin(editorBox, ["mv", "My files/Work/cap-table", "Founders/Deals/"]);
+  const found = (await doklin(daveBox, ["search", "one-year cliff"])).json;
+  const hers = (await doklin(erinBox, ["ls"])).json;
+  const herSees = (await doklin(erinBox, ["whoami"])).json.sections;
+  const notHers = await doklin(erinBox, ["read", "Founders/Deals/terms"]);
+  const herSearch = (await doklin(erinBox, ["search", "one-year cliff"])).json;
+  const facts = {
+    "Sherin's Mac makes it, and Erin's agent logs in": made.status === 201 && login.code === 0,
+    "an agent of somebody in it lists it among the sections, with who is in it": same(top.sections, [
+      { path: "Library", kind: "library" },
+      { path: "Founders", kind: "team", people: ["Dave", "Sherin"] },
+      { path: "My files", kind: "private" },
+    ]) && top.folders.includes("Founders"),
+    "…and whoami names it, after Library": same(sees, ["Library", "Founders", "My files"]),
+    "it is written to by its name": wrote.code === 0 && wrote.json.path === "Founders/Deals/terms" && wrote.json.created === true,
+    "…and the other person's agent lists it there, the name in any case": same(listed.documents.map((d) => d.path), ["Founders/Deals/terms"]),
+    "…and reads it": his.out === TERMS && his.meta.path === "Founders/Deals/terms",
+    "a document of the person's own is moved into it": draft.code === 0 && dry.code === 0 && dry.json.moved === false && moved.code === 0 && moved.json.to === "Founders/Deals/cap-table",
+    "…and is the library's from then on": (await doklin(daveBox, ["read", "Founders/Deals/cap-table"])).out === "# Cap table\n" && refused(await doklin(editorBox, ["info", "My files/Work/cap-table"]), 3),
+    "a search finds what is in it": found.results.some((r) => r.path === "Founders/Deals/terms"),
+    "to an agent of somebody who is not in it, it is no section": !hers.folders.includes("Founders") && !hers.sections.some((x) => x.kind === "team") && !herSees.includes("Founders"),
+    "…a path into it is in no section, refused in the sentence that names the ones there are": refused(notHers, 2, /^Founders\/Deals\/terms is in no section\. Say which: Library\/Founders\/Deals\/terms \(everyone\), "My files\/Founders\/Deals\/terms" \(only your person\) or "Shared with me\/<name>\/…" \(something shared with them\)\.$/),
+    "…and a search finds none of it": herSearch.total === 0,
+  };
+  if (canTty) {
+    const row = (await doklin(editorBox, ["ls"], { tty: true })).out;
+    const where = (await doklin(daveBox, ["whoami"], { tty: true })).out;
+    facts["a person reads who each section is for, in the order the app lists them"] = row.includes(
+      "Library/  (everyone)\nFounders/  (a private library: Dave and Sherin)\nMy files/  (only your person)\n",
+    );
+    facts["…and the library among what an agent sees"] = where.includes("It sees Library/, Founders/, My files/ and Shared with me/.");
   }
   return facts;
 });

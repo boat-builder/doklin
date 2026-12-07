@@ -28,8 +28,8 @@ use crate::sidecar::{is_sidecar, sidecar_of};
 use super::pace::{Pacer, BATCH_BYTES, BATCH_FILES, EXPRESS};
 use super::remote::{Remote, RemoteError, RemoteResult};
 use super::scan::{
-    content_type_for, hash16, now_ms, random_id, read_file_checked, read_json, rel_path, scan_local, stat_pair,
-    write_atomic, write_json, ScanEntry,
+    content_type_for, hash16, now_ms, random_id, read_file_checked, read_json, rel_path, scan_local, scan_section, stat_pair,
+    write_atomic, write_json, ScanEntry, Scanned,
 };
 use super::space::{of_document, split_name, Reach, LIBRARY};
 use super::status::{Events, PublicPage, RecentFile, EV_ADDRESS_TAKEN, EV_CONFLICT, EV_PENDING_DELETES};
@@ -271,6 +271,9 @@ pub(crate) struct MovedOut {
 /// the disk, with no request made.
 #[derive(Default, Debug)]
 pub(crate) struct Survey {
+    /// Folders of it the walk did not enter, because they say they are
+    /// sections themselves and this unit knows none there (`Scanned`).
+    pub fenced: Vec<PathBuf>,
     /// Something here differs from what was last synced.
     pub dirty: bool,
     /// Synced files no longer on disk: (file id, last synced hash, path).
@@ -293,6 +296,8 @@ pub(crate) struct UnitConfig {
     pub prefix: String,
     /// A shared document's unit keeps that document's files and no others.
     pub document: Option<super::space::DocName>,
+    /// A private library's unit: a folder's in everything but where it sits.
+    pub team: bool,
     /// `state.json` + `base/`.
     pub state_dir: PathBuf,
     /// `<app_data>`, for this section's version store — read, to mirror it.
@@ -312,6 +317,9 @@ pub(crate) struct Unit<R: Remote> {
     /// inside it — which the engine says before every pass — or, for a
     /// shared document, that document alone.
     pub reach: Reach,
+    /// A private library's, as its folder's marker or the domain's list
+    /// said: what `kind` answers before any poll.
+    pub team: bool,
     state_dir: PathBuf,
     data_dir: PathBuf,
     device_id: String,
@@ -370,7 +378,8 @@ impl<R: Remote> Unit<R> {
             name: cfg.name,
             root: cfg.root,
             prefix: cfg.prefix,
-            reach: Reach { only: cfg.document, ..Reach::default() },
+            reach: Reach { only: cfg.document, ws_id: cfg.ws_id.clone(), ..Reach::default() },
+            team: cfg.team,
             state_dir: cfg.state_dir,
             data_dir: cfg.data_dir,
             device_id: cfg.device_id,
@@ -408,6 +417,8 @@ impl<R: Remote> Unit<R> {
             SpaceKind::Document
         } else if self.id.starts_with("p-") {
             SpaceKind::Private
+        } else if self.team {
+            SpaceKind::Team
         } else {
             SpaceKind::Folder
         }
@@ -513,10 +524,11 @@ impl<R: Remote> Unit<R> {
     /// same file arriving in another.
     pub(crate) fn survey(&self) -> Survey {
         let mut out = Survey::default();
-        let Ok(scan) = self.scan() else {
+        let Ok(Scanned { files: scan, fenced }) = scan_section(&self.root, &self.reach) else {
             out.dirty = true; // the cycle is what reports why
             return out;
         };
+        out.fenced = fenced;
         let known: HashSet<&str> = self.state.files.values().map(|st| st.path.as_str()).collect();
         for (fid, st) in &self.state.files {
             match scan.get(&st.path) {

@@ -118,6 +118,12 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         ),
         "cloud_share_delete" => json(cloud::cloud_share_delete(core, a.get("root")?, a.get("id")?).await?),
         "cloud_share_restore" => json(cloud::cloud_share_restore(core, a.get("root")?, a.get("id")?).await?),
+        "cloud_library_new" => {
+            json(cloud::cloud_library_new(core, a.get("root")?, a.get("name")?, a.get("members")?).await?)
+        }
+        "cloud_library_rename" => {
+            json(cloud::cloud_library_rename(core, a.get("root")?, a.get("id")?, a.get("name")?).await?)
+        }
         "cloud_link" => json(cloud::cloud_link(core, a.get("path")?).await?),
         "cloud_follow_link" => json(cloud::cloud_follow_link(core, a.get("url")?).await?),
         "cloud_link_target" => json(cloud::cloud_link_target(core, a.get("url")?)?),

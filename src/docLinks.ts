@@ -216,25 +216,32 @@ export function sectionOf(path: string, docs: DocumentIndex): string | null {
   return nearest?.section ?? null;
 }
 
-/** Where a document is, as a person calls it: "Library", "My files", or —
- *  for what somebody shared with them — its own name. */
+/** Where a document is, as a person calls it: "Library", "My files", a
+ *  private library's name, or — for what somebody shared with them — its
+ *  own name. */
 export function sectionName(path: string): string {
   const [top, next] = path.split("/");
   return top === "Shared with me" && next ? documentName(next) : top;
 }
 
-/** A document's folder below the one at the top of the workspace: "GTM" for
- *  `Library/GTM/launch-plan.md`, "Finance" for
- *  `Shared with me/Finance/budget.md`. */
-export function folderWithin(path: string): string {
+/** A document's folder below its section's folder at the top of the
+ *  workspace: "GTM" for `Library/GTM/launch-plan.md`, "Finance" for
+ *  `Shared with me/Finance/budget.md`, "Deals" for `Founders/Deals/terms.md`
+ *  in the private library Founders. A private library's folder goes by the
+ *  library's name, which no path says, so the caller says when the document
+ *  is in a section (`inSection`): only the three fixed folders are known by
+ *  their names. */
+export function folderWithin(path: string, inSection = false): string {
   const parts = path.split("/").slice(0, -1);
-  const skip = ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
+  const skip = inSection || ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
   return parts.slice(skip).join("/");
 }
 
-/** A share as far as a sentence about it goes: what it is called, and
- *  whether this person alone can open it. */
-export type ShareNamed = { name: string; alone: boolean };
+/** A share or a private library as far as a sentence about it goes: what it
+ *  is called, whether this person alone can open it, and whether it is a
+ *  private library — which has people in it, where a share is shared with
+ *  them. */
+export type ShareNamed = { name: string; alone: boolean; library?: boolean };
 
 /** Who can open a document, as a sentence: `share` is the share it is in,
  *  when the app knows. The engine says it in the same words (`linked`,
@@ -244,6 +251,7 @@ export type ShareNamed = { name: string; alone: boolean };
 export function whoCanOpen(doc: WorkspaceDocument, workspace: string, share: ShareNamed | null): string {
   if (doc.section === null) return `Everyone in ${workspace} can open it.`;
   if (doc.section.startsWith("p-") || share?.alone) return "Only you can open it, on any device of yours.";
+  if (share?.library) return `Only the people in “${share.name}” can open it.`;
   return share ? `Only the people “${share.name}” is shared with can open it.` : "Only the people it is shared with can open it.";
 }
 
@@ -254,13 +262,18 @@ export const opensForReaders = (doc: WorkspaceDocument, from: string | null): bo
 
 /** What picking `doc` for a note in section `from` tells the author, when
  *  the people who read the note are not all people who can open it: its
- *  name and its folder are in the note's text for all of them to see. */
-export function pickNotice(doc: WorkspaceDocument, from: string | null): string | null {
+ *  name and its folder are in the note's text for all of them to see.
+ *  `share` is the share or the private library `doc` is in, when the app
+ *  knows. */
+export function pickNotice(doc: WorkspaceDocument, from: string | null, share: ShareNamed | null = null): string | null {
   // Nobody but its owner reads a note in their My files.
   if (doc.section === null || doc.section === from || from?.startsWith("p-")) return null;
   const name = documentName(doc.path);
   if (doc.section.startsWith("p-")) {
     return `Everyone who can read this note can see “${name}”, but only you can open it.`;
+  }
+  if (share?.library) {
+    return `Everyone who can read this note can see “${name}”, but only the people in “${share.name}” can open it.`;
   }
   return `Everyone who can read this note can see “${name}”, but only the people it is shared with can open it.`;
 }

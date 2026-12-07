@@ -176,7 +176,8 @@ public enum AtList {
         let elsewhere = document.section != section
         return DocumentWords(
             name: DocLinks.documentName(document.path),
-            folder: DocLinks.folderWithin(document.path),
+            // In a space, its first folder is its section's: a private library's too.
+            folder: DocLinks.folderWithin(document.path, inSection: document.section != nil),
             section: elsewhere ? DocLinks.sectionName(document.path) : nil,
             who: elsewhere && document.section != nil ? DocLinks.whoCanOpen(document, workspace: workspace) : nil
         )

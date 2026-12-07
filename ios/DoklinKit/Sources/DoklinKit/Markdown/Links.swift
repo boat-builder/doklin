@@ -428,8 +428,9 @@ public extension DocLinks {
 /* ---------- The list `@` opens ---------- */
 
 public extension DocLinks {
-    /// Where a document is, as a person calls it: "Library", "My files",
-    /// or, for what somebody shared with them, its own name.
+    /// Where a document is, as a person calls it: "Library", "My files", a
+    /// private library's name, or, for what somebody shared with them, its
+    /// own name.
     static func sectionName(_ path: String) -> String {
         let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
         let top = parts.first.map(String.init) ?? ""
@@ -437,22 +438,27 @@ public extension DocLinks {
         return top
     }
 
-    /// A document's folder below the one at the top of the workspace: "GTM"
-    /// for `Library/GTM/launch-plan.md`, "Finance" for
-    /// `Shared with me/Finance/budget.md` (`folderWithin`,
+    /// A document's folder below its section's folder at the top of the
+    /// workspace: "GTM" for `Library/GTM/launch-plan.md`, "Finance" for
+    /// `Shared with me/Finance/budget.md`, "Deals" for
+    /// `Founders/Deals/terms.md` in the private library Founders. A private
+    /// library's folder goes by the library's name, which no path says, so
+    /// the caller says when the document is in a section (`inSection`): only
+    /// the three fixed folders are known by their names (`folderWithin`,
     /// src/docLinks.ts: change both).
-    static func folderWithin(_ path: String) -> String {
+    static func folderWithin(_ path: String, inSection: Bool = false) -> String {
         var folders = path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
-        if let top = folders.first, [TreeModel.libraryFolder, TreeModel.myFilesFolder, TreeModel.sharedFolder].contains(String(top)) {
+        if let top = folders.first,
+           inSection || [TreeModel.libraryFolder, TreeModel.myFilesFolder, TreeModel.sharedFolder].contains(String(top)) {
             folders = folders.dropFirst()
         }
         return folders.joined(separator: "/")
     }
 
-    /// Who can open a document, as a sentence. The Mac names the share a
-    /// document is in when it knows it; the iPhone's note names none (its
-    /// editor's page is told of none), so a comment's field names none
-    /// either.
+    /// Who can open a document, as a sentence. The Mac names the share or
+    /// the private library a document is in when it knows it; the iPhone's
+    /// note names neither (its editor's page is told of none), so a
+    /// comment's field names neither.
     static func whoCanOpen(_ document: WorkspaceDocument, workspace: String) -> String {
         guard let section = document.section else { return "Everyone in \(workspace) can open it." }
         if section.hasPrefix("p-") { return "Only you can open it, on any device of yours." }

@@ -82,7 +82,7 @@ function pick(view: EditorView, open: Open, row: AtRow, ctx: LinkContext) {
   }
   insertDocumentLink(view, open.at, to, row.doc, ctx);
   view.dispatch(view.state.tr.setMeta(mentionKey, { close: true }));
-  const notice = ctx.note ? pickNotice(row.doc, ctx.note.section) : null;
+  const notice = ctx.note ? pickNotice(row.doc, ctx.note.section, ctx.shares?.get(row.doc.section ?? "") ?? null) : null;
   if (notice) ctx.notify(notice);
 }
 

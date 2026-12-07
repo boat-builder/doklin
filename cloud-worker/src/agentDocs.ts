@@ -41,7 +41,7 @@
 // (tagList.ts).
 
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
-import { itemPath, takenIn, type Section, type Shared } from "./agentPlace";
+import { itemPath, takenIn, type Section, type SectionRow, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
@@ -73,9 +73,7 @@ import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
 import {
   ID_RE,
-  LIBRARY_FOLDER,
   MAX_FILE_BYTES,
-  MY_FILES_FOLDER,
   SHARED_FOLDER,
   SPACE_ID_RE,
   blobKey,
@@ -160,15 +158,18 @@ export async function getTree(c: Call): Promise<Response> {
   if (at instanceof Refusal) return refuse(at);
   if (at === "workspace" && !(await readWorkspace(c.env))) return notBound();
 
-  const listing: Listing & { documents: Row[] } = { dir, folders: [], documents: [] };
+  const listing: Listing & { documents: Row[]; sections?: SectionRow[] } = { dir, folders: [], documents: [] };
   // What is shared changes a listing only where there is some: a section
   // nothing is shared from is read alone, as it always was.
   const all = await places.all();
   if (all === null) return noDatabase();
   const within = sectionsUnder(all, at, dir);
   if (at === "workspace") {
-    listing.folders.push(LIBRARY_FOLDER, MY_FILES_FOLDER);
-    if (all.some((s) => s.share && under(itemPath(s.share), SHARED_FOLDER))) listing.folders.push(SHARED_FOLDER);
+    // The sections themselves, and who can open each: said once, on the first page.
+    const sections = await places.sections();
+    if (sections === null) return noDatabase();
+    listing.folders.push(...sections.map((s) => s.path));
+    if (after === 0) listing.sections = sections;
   }
   if (after === 0) {
     for (const s of within) if (s.share && (at === "workspace" ? deep : true)) impliedBy(s.share, s.kind, dir, deep, listing);
@@ -893,11 +894,15 @@ export async function postMove(c: Call): Promise<Response> {
   if (source.share && (source.kind === "document" || sameName(from, source.mount))) {
     return moveShared(c, source, source.share, rawTo, dryRun);
   }
+  if (sameName(from, source.mount)) {
+    const error =
+      source.kind === "team"
+        ? `"${source.mount}" is a private library, not a folder to move — move what is in it. Its people rename it in Doklin.`
+        : `${source.mount} is a section of this workspace, not a folder to move — move what is in it`;
+    return json({ error }, 400);
+  }
   const dest = await c.places.of(rawTo, true);
   if (dest instanceof Refusal) return refuse(dest);
-  if (sameName(from, source.mount)) {
-    return json({ error: `${source.mount} is a section of this workspace, not a folder to move — move what is in it` }, 400);
-  }
   const intoSection = sameName(to, dest.mount);
 
   if (source.space !== dest.space) {

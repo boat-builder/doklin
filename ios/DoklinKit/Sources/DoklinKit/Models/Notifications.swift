@@ -32,16 +32,23 @@ public enum NotificationWords {
     /// The one line for many (`newNotifications`).
     public static func many(_ count: Int) -> String { "\(count) new notifications" }
 
-    /// A row's second line: where it is, and how long ago.
+    /// A row's second line: where it is — a private library, what others
+    /// shared, or the section a mention's document is in — and how long ago
+    /// (`notificationPlace`, src/cloud.ts: change both).
     public static func sub(_ item: CloudNotification, now: Int = Clock.now) -> String {
-        [item.kind == .shared ? TreeModel.sharedFolder : item.section, Clock.ago(item.at, now: now)]
-            .compactMap { $0 }.joined(separator: " · ")
+        let place: String? = item.library ? "Private library" : item.kind == .shared ? TreeModel.sharedFolder : item.section
+        return [place, Clock.ago(item.at, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// What choosing one says while what it is about is not on this
-    /// `device` ("iPhone").
+    /// What choosing one says when what it is about cannot be opened here:
+    /// it is not on this `device` ("iPhone") yet — or it is a private
+    /// library left with nobody, which nobody opens
+    /// (`notificationNotHere`, src/cloud.ts: change both).
     public static func notHere(_ item: CloudNotification, on device: String) -> String {
-        "\(item.name.map { "“\($0)”" } ?? "That") isn't on this \(device) yet. It opens once sync has brought it."
+        if item.kind == .unowned {
+            return "\(item.name.map { "“\($0)”" } ?? "That private library") has nobody in it now. It is kept for 30 days, then erased."
+        }
+        return "\(item.name.map { "“\($0)”" } ?? "That") isn't on this \(device) yet. It opens once sync has brought it."
     }
 
     public static let empty = "Nothing yet. What people share with you, and where they mention you, shows here."

@@ -182,6 +182,7 @@ import { agentLogin, handleAgent, handleAgentAdmin } from "./agentApi";
 import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, sessionOf, type Auth } from "./auth";
 import { randomHex } from "./crypto";
 import { readManifestTotals, readWorkspace } from "./bucket";
+import { ignoredName } from "./documents";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
@@ -193,6 +194,7 @@ import {
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
   MEMBER_ID_RE,
+  RESERVED_TOPS,
   SHARE_ID_RE,
   SLUG_RE,
   SPACE_ID_RE,
@@ -234,12 +236,15 @@ import { allowed, can, refusal, type Action } from "./roles";
 import { ensureSchema, wipeSchema } from "./schema";
 import {
   addToSpace,
+  adoptTeam,
   createSpace,
+  createTeam,
   deleteSpace,
   ensurePrivate,
   isInside,
   kindOf,
   listSpaces,
+  listUnowned,
   moveSpace,
   noteEtag,
   openDeleted,
@@ -870,9 +875,25 @@ async function sync(request: Request, env: Env, url: URL, rest: string[]): Promi
 const MAX_SPACE_INVITEES = 100;
 
 const NAME_RULE = "a shared folder or document needs a name a file can carry: no slashes or colons, and not starting with a dot";
+const LIBRARY_NAME_RULE = "A private library needs a name a folder can carry: no slashes or colons, and not starting with a dot.";
 /** What somebody a share is shared with is told when they would place it. */
 const NOT_YOURS_TO_PLACE = "This is shared with you: only the people of the folder it sits in can move or delete it. You can leave it instead.";
 const MY_FILES_STAY = "My files is its person's for as long as they are here: it is not renamed, moved, shared or deleted. Share a folder or a document in it instead.";
+const LIBRARIES_STAY = "A private library sits at the top of the workspace, beside Library: it is not moved into a folder.";
+const NEVER_NOBODY = "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library.";
+const reservedName = (name: string): string => `“${name}” is a name Doklin uses itself. Give the library another name.`;
+const unsyncedName = (name: string): string => `Doklin does not sync a folder called “${name}”. Give the library another name.`;
+const namedAlready = (name: string): string => `You already have a private library called “${name}”. Give this one another name.`;
+
+/** A name a private library can carry, or the sentence that says why not. */
+function libraryName(raw: unknown): string | Response {
+  const name = validItemName(raw);
+  if (!name) return json({ error: LIBRARY_NAME_RULE }, 400);
+  if (RESERVED_TOPS.has(name.toLowerCase())) return json({ error: reservedName(name) }, 400);
+  // Its folder is at the top of the workspace under this name, and a scan
+  // enters no folder called this.
+  return ignoredName(name) ? json({ error: unsyncedName(name) }, 400) : name;
+}
 
 async function handleSpaces(
   request: Request,
@@ -899,9 +920,16 @@ async function handleSpaces(
     const mine = await ensurePrivate(env, auth);
     return mine === null ? noDatabase() : json({ space: mine });
   }
+  // The private libraries with nobody on them: the superadmin's to see.
+  if (id === "unowned" && parts.length === 3) {
+    if (method !== "GET") return methodNotAllowed();
+    if (!can(auth.role, "libraries.recover")) return notAllowed("libraries.recover");
+    const libraries = await listUnowned(env);
+    return libraries === null ? noDatabase() : json({ libraries });
+  }
   if (!SPACE_ID_RE.test(id)) return json({ error: "invalid space id" }, 400);
 
-  // A deleted share answers one route, and only the people who can restore it.
+  // A deleted space answers one route, and only the people who can restore it.
   if (parts[3] === "restore" && parts.length === 4) {
     if (method !== "POST") return methodNotAllowed();
     const gone = await openDeleted(env, auth, id);
@@ -910,8 +938,17 @@ async function handleSpaces(
     const back = await restoreSpace(env, auth, gone);
     if (back === null) return noDatabase();
     return back === "orphan"
-      ? json({ error: "The folder this was in is deleted too. Restore that folder, and this comes back with it." }, 409)
+      ? json({ error: "What this was in is deleted too. Restore that, and this comes back with it." }, 409)
       : json({ space: back });
+  }
+
+  // And a private library with nobody answers one, to the superadmin alone.
+  if (parts[3] === "adopt" && parts.length === 4) {
+    if (method !== "POST") return methodNotAllowed();
+    if (!can(auth.role, "libraries.recover")) return notAllowed("libraries.recover");
+    const mine = await adoptTeam(env, auth, id);
+    if (mine === null) return noDatabase();
+    return mine === "none" ? json({ error: "not found" }, 404) : json({ space: mine });
   }
 
   // The gate: one read, before anything under the space. Not being able to
@@ -923,24 +960,28 @@ async function handleSpaces(
   if (parts.length === 3) {
     if (method !== "PATCH" && method !== "DELETE") return methodNotAllowed();
     if (space.kind === "private") return json({ error: MY_FILES_STAY }, 409);
+    // A private library is its people's to delete, and sits in no section.
+    const library = space.kind === "team";
     if (method === "DELETE") {
-      if (space.parent === null) return json({ error: NOT_YOURS_TO_PLACE }, 403);
+      if (space.parent === null && !library) return json({ error: NOT_YOURS_TO_PLACE }, 403);
       const gone = await deleteSpace(env, space);
       if (gone === null) return noDatabase();
       // Erased, it sits nowhere: the section it sat in stops saying where.
-      if (!gone.kept && !gone.remaining) await dropMount(env, space.parent, space.id);
+      if (!gone.kept && !gone.remaining && space.parent !== null) await dropMount(env, space.parent, space.id);
       return json({ deleted: true, ...gone });
     }
     const body = await readJsonObject(request);
     if (!body) return json({ error: "invalid json body" }, 400);
-    if (body.parent !== undefined) return placeSpace(env, auth, space, body);
+    if (body.parent !== undefined) return library ? json({ error: LIBRARIES_STAY }, 409) : placeSpace(env, auth, space, body);
     if (space.kind === "document") {
       return json({ error: "A shared document is called what its file is called: rename the document." }, 409);
     }
-    const name = validItemName(body.name);
+    const name = library ? libraryName(body.name) : validItemName(body.name);
+    if (name instanceof Response) return name;
     if (!name) return json({ error: NAME_RULE }, 400);
     const renamed = await renameSpace(env, auth, space, name);
-    return renamed === null ? noDatabase() : json({ space: renamed });
+    if (renamed === null) return noDatabase();
+    return renamed === "named" ? json({ error: namedAlready(name) }, 409) : json({ space: renamed });
   }
 
   if (parts[3] === "members" && parts.length === 5) {
@@ -962,6 +1003,7 @@ async function handleSpaces(
     if (out === "above") {
       return json({ error: "They can open the folder this sits in, and nothing in a folder is kept from that folder's people." }, 409);
     }
+    if (out === "last") return json({ error: NEVER_NOBODY }, 409);
     return new Response(null, { status: 204 });
   }
 
@@ -1051,8 +1093,11 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
   if (!body) return json({ error: "invalid json body" }, 400);
   const { id, kind } = body;
   if (typeof id !== "string" || !SHARE_ID_RE.test(id)) return json({ error: "id is the share's own: s- and eight hex characters" }, 400);
-  if (kind !== "folder" && kind !== "document") return json({ error: 'kind is "folder" or "document"' }, 400);
-  const name = validItemName(body.name);
+  if (kind !== "folder" && kind !== "document" && kind !== "team") {
+    return json({ error: 'kind is "folder" or "document" for something shared, "team" for a private library' }, 400);
+  }
+  const name = kind === "team" ? libraryName(body.name) : validItemName(body.name);
+  if (name instanceof Response) return name;
   if (!name) return json({ error: NAME_RULE }, 400);
   const people: unknown = body.members ?? [];
   if (
@@ -1061,6 +1106,20 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
     !people.every((p): p is string => typeof p === "string" && MEMBER_ID_RE.test(p))
   ) {
     return json({ error: `members must be a list of at most ${MAX_SPACE_INVITEES} member ids` }, 400);
+  }
+  // A private library sits in no section: it is made of its name and its people.
+  if (kind === "team") {
+    if (body.parent !== undefined || body.dir !== undefined || body.was !== undefined) return json({ error: LIBRARIES_STAY }, 400);
+    // The people added are told in rows that carry this, which is how their
+    // phones are then told (`pushAfter`).
+    const told = Date.now();
+    const made = await createTeam(env, auth, { id, name, people }, told);
+    if (made === null) return noDatabase();
+    if (made === "taken") return json({ error: "that id is taken — mint another", code: "id_taken" }, 409);
+    if (made === "named") return json({ error: namedAlready(name) }, 409);
+    if ("unknown" in made) return json({ error: "only people in this workspace can be added", unknown: made.unknown }, 400);
+    await pushAfter({ env, ctx }, { actor: auth.memberId, at: told, people });
+    return json({ space: made }, 201);
   }
   const at = placingOf(body);
   if (at instanceof Response) return at;

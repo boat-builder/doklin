@@ -240,13 +240,17 @@ a page from My files/ is public, and its document is still only your person's."#
 
 const SECTIONS: &str = r#"SECTIONS
 
-A workspace has three sections, and every path starts with the one it is in.
+A workspace is made of sections, and every path starts with the one it is in.
 
   Library/…                 Everyone in the workspace sees and edits it.
   My files/…                Your person's own. Nobody else sees it, except a
                             folder or a document of it they share with people.
+  <a library's name>/…      A private library your person is in, such as
+                            Founders/…. Only its people see and edit it.
   Shared with me/<name>/…   What other people shared with your person, each under
                             its own name. It is there once something is.
+
+`doklin ls` lists the sections your person has, and says who can open each.
 
 A name with a space goes in quotes, as a shell needs: doklin ls "My files/Plans".
 
@@ -261,13 +265,24 @@ Put new work under My files/ unless your person says where it goes:
 
   doklin write "My files/drafts/summary" < summary.md
 
+Private libraries
+
+A private library is a section for the people picked for it, and for nobody
+else: to the rest of the workspace it does not exist. It goes by its own name,
+so a document in Founders is Founders/Deals/terms. In one you read, write,
+comment and move things as in My files/, and what you write there is its
+people's. People make a library in the Doklin app, and add and remove its
+people there: you cannot make, rename or delete one, or change who is in it.
+Two libraries of one name are told apart by a number: the second is
+"Founders 2". `doklin ls` says what each is called and who is in it.
+
 Sharing
 
-A person shares a folder or a document of their My files/ with people of the
-workspace, in the Doklin app. It stays where it is: they go on finding it in
-My files/, and the people it is shared with find it under Shared with me/.
-Whoever can open a folder can open everything in it, so what you write into a
-shared folder is its people's too.
+A person shares a folder or a document of their My files/, or of a private
+library, with people of the workspace, in the Doklin app. It stays where it is:
+they go on finding it there, and the people it is shared with find it under
+Shared with me/. Whoever can open a folder can open everything in it, so what
+you write into a shared folder is its people's too.
 
   doklin ls "Shared with me"       what is shared with your person, as it is named here
   doklin ls "My files/Work"        a shared document there says (shared), or
@@ -288,12 +303,13 @@ Moving a thing changes who can see it, so do it only when asked:
 
   doklin mv "My files/drafts/summary" Library/                    now everyone sees it
   doklin mv Library/Projects/summary "Shared with me/Finance/"    now only Finance's people
+  doklin mv "My files/drafts/terms" Founders/Deals/               now Founders' people
 
 `doklin ls` lists the sections you can see, `doklin ls --deep` everything in them,
 and `doklin search` with no folder searches all of it. `doklin ls "My files"` or
 `doklin search "…" --in "Shared with me/Finance"` keeps to that place.
-A section itself — Library, My files, Shared with me — is not a folder to move or
-rename."#;
+A section itself — Library, My files, a private library, Shared with me — is not
+a folder to move or rename."#;
 
 // The callout kinds and their meanings are src/calloutTypes.ts's (the app's
 // type picker shows the same lines): change both. The examples are the
@@ -500,9 +516,10 @@ Start here
 Where things go
   You see what the person who gave you this sees. Every path starts with its
   section: Library/ is what everyone sees, My files/ is theirs, Shared with me/
-  is what others shared with them. Put anything new under My files/ unless they
-  tell you where it goes, and put a path with a space in quotes
-  (doklin help sections).
+  is what others shared with them, and a private library they are in goes by
+  its own name (Founders/) and is only its people's. `doklin ls` lists the ones
+  they have. Put anything new under My files/ unless they tell you where it
+  goes, and put a path with a space in quotes (doklin help sections).
   · A folder or a document can be shared with people, and stays where it is. Do
     not move a document out of My files/, or into or out of a shared folder,
     unless asked: that changes who sees it.

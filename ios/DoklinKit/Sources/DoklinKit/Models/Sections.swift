@@ -1,5 +1,7 @@
 // Who can open what. Beside `Library/`, which everyone in the workspace has,
-// a person has `My files/`, which is theirs alone — and anything in it, a
+// a person has `My files/`, which is theirs alone, and each private library
+// they are in — a folder at the top under its own name, which its people
+// have and nobody else. Anything in My files or in a private library, a
 // folder or one document, can be shared with people of the workspace where
 // it is. It stays where it was; the people it is shared with find it under
 // `Shared with me/`. Everyone who can open something shared reads it, edits
@@ -23,13 +25,17 @@ public enum Place: Equatable, Sendable {
     /// Only this person, on every device of theirs: their My files, and
     /// nothing shared.
     case mine(SpaceStatus)
+    /// A private library, and nothing in it that is shared further: the
+    /// people in it, and nobody else.
+    case team(SpaceStatus)
     /// Something shared — the folder or the document the section is, or
     /// anything inside that folder: the people it is shared with, and
     /// whoever can open the folder it sits in.
     case share(SpaceStatus)
     /// In no section, so it stays on this iPhone and syncs nowhere until it
-    /// is moved: the workspace's folder itself and anything else at its top,
-    /// and what is under `Shared with me` that nobody shared.
+    /// is moved: the workspace's folder itself and anything else at its top
+    /// that is no private library's folder, and what is under `Shared with
+    /// me` that nobody shared.
     case nowhere
 }
 
@@ -44,7 +50,7 @@ extension Workspace {
     /// section. The Mac's `sectionIdOf` (src/cloud.ts).
     public func section(of path: String) -> String? {
         switch place(of: path) {
-        case .mine(let space), .share(let space): return space.id
+        case .mine(let space), .team(let space), .share(let space): return space.id
         case .library, .nowhere: return nil
         }
     }
@@ -91,16 +97,23 @@ extension Workspace {
     }
 
     /// Whether *Share* is offered on something: a folder or a document in My
-    /// files, or in something shared, is shared where it is. What is in
-    /// Library is everyone's already, what is in no section syncs nowhere,
-    /// and only markdown and html documents sync.
+    /// files, in a private library or in something shared is shared where it
+    /// is. What is in Library is everyone's already, what is in no section
+    /// syncs nowhere, and only markdown and html documents sync.
     public func shareable(_ target: ShareTarget) -> Bool {
-        guard status != nil, may("work"), !TreeModel.isSectionFolder(target.path) else { return false }
+        guard status != nil, may("work"), !isSectionFolder(target.path) else { return false }
         guard target.isFolder || [.markdown, .html].contains(FileKind.of(target.path)) else { return false }
         switch place(of: target.path) {
-        case .mine, .share: return true
+        case .mine, .team, .share: return true
         case .library, .nowhere: return false
         }
+    }
+
+    /// Whether `path` is a section's own folder — Library, My files, Shared
+    /// with me, or a private library's — whatever its case: a heading, never
+    /// a row, and never renamed, moved, removed or shared like one.
+    public func isSectionFolder(_ path: String) -> Bool {
+        TreeModel.isSectionFolder(path) || Sections.library(at: path, in: status) != nil
     }
 }
 
@@ -165,9 +178,34 @@ public enum Sections {
             }
             found = space
         }
-        if let found { return found.kind == .private ? .mine(found) : .share(found) }
+        if let found {
+            switch found.kind {
+            case .private: return .mine(found)
+            case .team: return .team(found)
+            case .folder, .document: return .share(found)
+            }
+        }
         let top = lower.prefix { $0 != "/" }
         return top == TreeModel.libraryFolder.lowercased() ? .library : .nowhere
+    }
+
+    /// The private library whose own folder `path` is, at the top of the
+    /// workspace: its heading in the tree, and no row.
+    public static func library(at path: String, in status: CloudStatus?) -> SpaceStatus? {
+        let at = path.lowercased()
+        return status?.spaces.first { $0.kind == .team && !$0.path.isEmpty && $0.path.lowercased() == at }
+    }
+
+    /// The private libraries this person is in whose folders are on this
+    /// iPhone, by name, as a person looks for one. The Mac's sidebar lists
+    /// them in the same order (`teamsSaid`, src/Sidebar.tsx) — change both.
+    public static func libraries(in status: CloudStatus?) -> [SpaceStatus] {
+        (status?.spaces ?? [])
+            .filter { $0.kind == .team && !$0.path.isEmpty && $0.deletedAt == nil }
+            .sorted { a, b in
+                let order = a.name.localizedCaseInsensitiveCompare(b.name)
+                return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+            }
     }
 
     /// Everyone who can open what is in `place`, by member id; nil for
@@ -177,7 +215,9 @@ public enum Sections {
         case .library: return nil
         case .nowhere: return []
         case .mine: return status.meId.map { [$0] } ?? []
-        case .share(let space): return unique(space.members + space.above)
+        // A private library's people are its own; something shared also
+        // opens to whoever can open the folder it sits in.
+        case .team(let space), .share(let space): return unique(space.members + space.above)
         }
     }
 
@@ -194,25 +234,44 @@ public enum Sections {
     }
 
     /// Who gains sight of something moved from one place to another —
-    /// "Everyone in Acme", "All 3 people who can open “Finance”" — or nil
-    /// when nobody does, which is every move that keeps the audience or
-    /// narrows it. `widerAudience` (src/cloud.ts) — change both.
+    /// "Everyone in Acme", "All 3 people who can open “Finance”", "Both
+    /// people in “Founders”" (a private library) — or nil when nobody does,
+    /// which is every move that keeps the audience or narrows it.
+    /// `widerAudience` (src/cloud.ts) — change both.
     public static func wider(in status: CloudStatus, from: Place, to: Place) -> String? {
         guard let before = people(of: from, in: status) else { return nil }
         if to == .nowhere { return nil }
         if case .mine = to { return nil }
         guard let after = people(of: to, in: status) else { return "Everyone in \(status.name)" }
-        guard case .share(let target) = to else { return nil }
-        if case .share(let source) = from, source.id == target.id { return nil }
+        let target: SpaceStatus
+        let inLibrary: Bool
+        switch to {
+        case .share(let space):
+            target = space
+            inLibrary = false
+        case .team(let space):
+            target = space
+            inLibrary = true
+        case .library, .mine, .nowhere:
+            return nil
+        }
+        // Within one share, or one private library, the same people have it.
+        switch from {
+        case .share(let source), .team(let source):
+            if source.id == target.id { return nil }
+        case .library, .mine, .nowhere:
+            break
+        }
         guard after.contains(where: { !before.contains($0) && $0 != status.meId }) else { return nil }
-        return "\(after.count == 2 ? "Both people" : "All \(after.count) people") who can open “\(target.name)”"
+        let people = after.count == 2 ? "Both people" : "All \(after.count) people"
+        return inLibrary ? "\(people) in “\(target.name)”" : "\(people) who can open “\(target.name)”"
     }
 
     /// What is shared from inside the folder at `dir`, the outermost of
     /// them: what is shared from inside one of those goes with it.
     public static func shares(inside dir: String, in status: CloudStatus?) -> [SpaceStatus] {
         let under = { (space: SpaceStatus, folder: String) in space.path.lowercased().hasPrefix(folder.lowercased() + "/") }
-        let held = (status?.spaces ?? []).filter { $0.kind != .private && under($0, dir) }
+        let held = (status?.spaces ?? []).filter { $0.isShare && under($0, dir) }
         return held.filter { space in !held.contains { $0.id != space.id && under(space, $0.path) } }
     }
 
@@ -233,7 +292,7 @@ public enum Sections {
             if case .folder = entry { isFolder = true } else { isFolder = false }
             let at = (isFolder ? entry.path : documentStem(entry.path)).lowercased()
             ending = status.spaces
-                .filter { $0.kind != .private && !$0.path.isEmpty }
+                .filter { $0.isShare && !$0.path.isEmpty }
                 .filter { $0.path.lowercased() == at || (isFolder && $0.path.lowercased().hasPrefix(at + "/")) }
                 .map { "“\($0.name)”" }
         }
@@ -249,7 +308,7 @@ public enum Sections {
         switch to {
         case .library: target = TreeModel.libraryFolder
         case .mine: target = TreeModel.myFilesFolder
-        case .share(let space): target = "“\(space.name)”"
+        case .team(let space), .share(let space): target = "“\(space.name)”"
         case .nowhere: target = "“\(DocLinks.name(of: folder))”"
         }
         return ShareQuestion(
@@ -310,14 +369,22 @@ public enum Sections {
     /// an agent's `doklin` names it, for a person to hand an agent. Its
     /// section comes first, spelled the CLI's way; a folder ends in `/`; a
     /// document loses its extension, as its markdown and html are one
-    /// document: `Library/GTM/launch-plan`, `My files/Finance/Q3/`. Nil for
-    /// a path in no section, which no agent can reach. `agentPath`
-    /// (src/cloud.ts) — change both.
+    /// document: `Library/GTM/launch-plan`, `My files/Finance/Q3/`. A
+    /// private library goes by its name (`Founders/Deals/terms`), whatever
+    /// its folder is called on this device — unless this person is in two of
+    /// that name, which `doklin` tells apart by a number as this device
+    /// does. Nil for a path in no section, which no agent can reach.
+    /// `agentPath` (src/cloud.ts) — change both.
     public static func agentPath(_ path: String, isFolder: Bool, in status: CloudStatus?) -> String? {
         guard let status, place(of: path, in: status) != .nowhere else { return nil }
         var parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let sections = [TreeModel.libraryFolder, TreeModel.myFilesFolder, TreeModel.sharedFolder]
-        if let section = sections.first(where: { $0.lowercased() == parts[0].lowercased() }) {
+        if let own = Sections.library(at: parts[0], in: status) {
+            let twin = status.spaces.contains {
+                $0.kind == .team && $0.deletedAt == nil && $0.id != own.id && $0.name.lowercased() == own.name.lowercased()
+            }
+            if !twin { parts[0] = own.name }
+        } else if let section = sections.first(where: { $0.lowercased() == parts[0].lowercased() }) {
             parts[0] = section
         }
         let spelled = parts.joined(separator: "/")
@@ -443,11 +510,34 @@ public enum ShareWords {
     public static func title(_ name: String) -> String { "Share “\(name)”" }
 
     /// Before it is shared. `around` is where it sits: inside a shared
-    /// folder, that folder's people can open it already.
+    /// folder, that folder's people can open it already, and inside a
+    /// private library, the people in it.
     public static func unsharedHint(around: Place) -> String {
         let hint = "It stays where it is. The people you pick find it under Shared with me, and can read it, edit it and share it with others."
         if case .share(let space) = around { return hint + " Everyone who can open “\(space.name)” can open it already." }
+        if case .team(let space) = around { return hint + " Everyone in “\(space.name)” can open it already." }
         return hint
+    }
+
+    /// What is said of something that left this iPhone, unless giving it up
+    /// was done here: something shared, or a private library
+    /// (`spaceLeftText`, src/cloud.ts — change both).
+    public static func left(_ name: String, library: Bool) -> String {
+        "“\(name)” is no longer on this iPhone — \(library ? "you are no longer in it" : "it is no longer shared with you"), or it was deleted."
+    }
+
+    /// Who a private library is for, said of the count on its heading
+    /// (`peopleLine`, src/Sidebar.tsx — change both).
+    public static func libraryPeople(_ people: Int) -> String {
+        people <= 1 ? "A private library. Only you are in it." : "A private library. \(people) people are in it."
+    }
+
+    /// What an empty private library says it is for (`teamHint`,
+    /// src/Sidebar.tsx — change both).
+    public static func libraryHint(_ name: String, people: Int) -> String {
+        people <= 1
+            ? "Only you can open what you put in “\(name)”, until you add people to it."
+            : "Only the \(people) people in “\(name)” can open what is put here."
     }
 
     /// What is shared from inside a folder already stays its own.
@@ -564,7 +654,7 @@ public final class ShareModel {
     /// nothing is.
     public var insideHint: String? {
         guard target.isFolder, let status = workspace.status else { return nil }
-        let names = status.spaces.filter { $0.kind != .private && $0.path.lowercased().hasPrefix(target.path.lowercased() + "/") }.map(\.name)
+        let names = status.spaces.filter { $0.isShare && $0.path.lowercased().hasPrefix(target.path.lowercased() + "/") }.map(\.name)
         return names.isEmpty ? nil : ShareWords.insideHint(names)
     }
 
@@ -728,9 +818,10 @@ public struct DeletedShare: Identifiable, Equatable, Sendable {
     public var id: String { space.id }
 
     /// The deleted shares this person may restore, the last deleted first.
+    /// A deleted private library is not one of them.
     public static func listed(in status: CloudStatus?) -> [DeletedShare] {
         (status?.spaces ?? [])
-            .compactMap { space in space.placed ? space.deletedAt.map { DeletedShare(space: space, deletedAt: $0) } : nil }
+            .compactMap { space in space.placed && space.isShare ? space.deletedAt.map { DeletedShare(space: space, deletedAt: $0) } : nil }
             .sorted { $0.deletedAt > $1.deletedAt }
     }
 
@@ -800,14 +891,24 @@ extension FolderModel {
 
 extension TreeSection {
     /// What an empty section says it is for, in the Mac sidebar's words
-    /// (src/Sidebar.tsx — change both).
+    /// (src/Sidebar.tsx — change both). A private library's names it and
+    /// its people (`TreeGroup.emptyHint`); Shared with me is not listed
+    /// while it is empty.
     public var emptyHint: String? {
         switch self {
         case .library: return "No documents yet. Make one with the plus above."
         case .mine: return "Only you can open what you put here, until you share it."
-        case .shared: return "What other people share with you shows here."
-        case .nowhere: return nil
+        case .team, .shared, .nowhere: return nil
         }
+    }
+}
+
+extension TreeGroup {
+    /// What the group says while it is empty: its section's words, and for
+    /// a private library who can open what is put in it.
+    public var emptyHint: String? {
+        if case .team = section, let name = name { return ShareWords.libraryHint(name, people: people) }
+        return section.emptyHint
     }
 }
 

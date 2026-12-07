@@ -853,6 +853,7 @@ struct AudienceLine: View {
         switch workspace.place(of: path) {
         case .library: return "person.3"
         case .mine: return "person"
+        case .team: return "lock"
         case .share: return "person.2"
         case .nowhere: return "icloud.slash"
         }

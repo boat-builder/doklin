@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift) and of the engine (engine/src/links.rs) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, as the worker (cloud-worker/src/noteLinks.ts) and the engine find them; and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), and what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift and engine/src/links.rs. Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift) and of the engine (engine/src/links.rs) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, as the worker (cloud-worker/src/noteLinks.ts) and the engine find them; and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift and engine/src/links.rs. Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -1692,6 +1692,55 @@
       },
       "from": "p-you",
       "notice": null
+    }
+  ],
+  "folderWithin": [
+    {
+      "path": "Library/GTM/launch-plan.md",
+      "inSection": false,
+      "folder": "GTM"
+    },
+    {
+      "path": "Library/plan.md",
+      "inSection": false,
+      "folder": ""
+    },
+    {
+      "path": "Shared with me/Finance/budget.md",
+      "inSection": false,
+      "folder": "Finance"
+    },
+    {
+      "path": "Shared with me/Finance/budget.md",
+      "inSection": true,
+      "folder": "Finance"
+    },
+    {
+      "path": "My files/todo.md",
+      "inSection": false,
+      "folder": ""
+    },
+    {
+      "path": "My files/Work/todo.md",
+      "inSection": true,
+      "folder": "Work"
+    },
+    {
+      "about": "a private library's folder is its section's",
+      "path": "Founders/Deals/terms.md",
+      "inSection": true,
+      "folder": "Deals"
+    },
+    {
+      "path": "Founders/terms.md",
+      "inSection": true,
+      "folder": ""
+    },
+    {
+      "about": "a folder in no section is all its own",
+      "path": "Scratch/Deep/x.md",
+      "inSection": false,
+      "folder": "Scratch/Deep"
     }
   ]
 }

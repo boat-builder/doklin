@@ -215,6 +215,16 @@ export const LIBRARY_FOLDER = "Library";
 export const MY_FILES_FOLDER = "My files";
 export const SHARED_FOLDER = "Shared with me";
 
+/** The names no private library carries, lower-cased: the three headings
+ *  its folder sits beside, and the two an older Doklin had there (`RENAMED`,
+ *  agentPlace.ts). A path's first folder is one of these or a private
+ *  library, and never both. A browser places a library by this list
+ *  (`settle`, src/web/workspace.ts); the engine has its own (`RESERVED_TOPS`,
+ *  engine/src/cloud/space.rs): change both. */
+export const RESERVED_TOPS: ReadonlySet<string> = new Set(
+  [LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, "Private", "Restricted"].map((name) => name.toLowerCase()),
+);
+
 /** A name a shared folder or document can carry on a disk: one path segment,
  *  trimmed and capped, not hidden. Null when it is not one. */
 export function validItemName(raw: unknown): string | null {
