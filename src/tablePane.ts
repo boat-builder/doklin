@@ -84,6 +84,9 @@ export type TableParts = {
 export type TableTold = {
   /** The rows near what the pane shows are these now. */
   near(near: Near): void;
+  /** The pane holds this many rows at most, each a line high: how far
+   *  from a row another can be and still be in view with it. */
+  reach(rows: number): void;
   /** A cell of the header's copy was pressed: its column. */
   head(column: number): void;
 };
@@ -94,7 +97,7 @@ type Free = { left: number; right: number; width: number };
 const px = (value: string) => parseFloat(value) || 0;
 
 /** The nearest box above an element that scrolls up and down. */
-function scrollerOf(el: Element): HTMLElement | null {
+export function scrollerOf(el: Element): HTMLElement | null {
   for (let at = el.parentElement; at; at = at.parentElement) {
     const flow = getComputedStyle(at).overflowY;
     if (flow === "auto" || flow === "scroll") return at;
@@ -194,8 +197,20 @@ class Pane {
     for (const table of [...this.tables]) table.place(false);
     const rooms = new Map<Element, { left: number; right: number }>();
     const read = [...this.tables].map((table) => [table, table.measure(rooms)] as const);
-    for (const [table, free] of read) table.fill(free);
+    const reach = this.el.clientHeight;
+    let line = Infinity;
+    for (const table of this.tables) if (table.line > 0 && table.line < line) line = table.line;
+    const rows = reach > 0 && line < Infinity ? Math.ceil(reach / line) : 0;
+    for (const [table, free] of read) {
+      table.fill(free);
+      table.reach(rows);
+    }
     this.shown();
+  }
+
+  /** Something the pane goes by changed that it does not watch itself. */
+  look(): void {
+    this.later(true);
   }
 
   /** What the pane shows of each table now: the rows near it, and whether
@@ -248,6 +263,10 @@ export class TablePlace {
   private stale = true;
   private stuck = false;
   private held = false;
+  /** How high a row of one line is here, as the page last said. */
+  line = 0;
+  /** The reach last told. */
+  private reached = 0;
   /** How far the table is scrolled sideways, as its scroller last said:
    *  asking the scroller has the page laid out there and then. */
   private across = 0;
@@ -295,6 +314,7 @@ export class TablePlace {
       panes.delete(this.at);
     }
     this.at = this.room = null;
+    this.reached = 0;
     this.fill(null);
     this.stick(false);
     if (!this.near) return;
@@ -316,6 +336,20 @@ export class TablePlace {
     const was = this.at;
     const pane = this.join();
     if (pane && (changed || this.at !== was)) pane.sized();
+  }
+
+  /** A row of one line is this high now. */
+  row(line: number): void {
+    if (line === this.line) return;
+    this.line = line;
+    if (this.at) panes.get(this.at)?.look();
+  }
+
+  /** The pane holds this many rows at most. */
+  reach(rows: number): void {
+    if (rows === this.reached) return;
+    this.reached = rows;
+    this.told.reach(rows);
   }
 
   /** The table is this wide now, all of it. */

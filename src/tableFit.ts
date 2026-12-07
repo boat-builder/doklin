@@ -33,10 +33,11 @@
 // everything else that watches the note's size, and the page says so as
 // an error.
 
-import type { Node } from "@milkdown/kit/prose/model";
+import type { Node, ResolvedPos } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
-import { TABLE_CELL_COPY, TablePlace, cellCopy, type Near, type TableParts } from "./tablePane";
+import { hold } from "./panePlace";
+import { TABLE_CELL_COPY, TablePlace, cellCopy, scrollerOf, type Near, type TableParts } from "./tablePane";
 import { savedWidths } from "./tableSheet";
 
 /** The least a column with no width of its own is drawn. Also what
@@ -104,7 +105,7 @@ const waiting = new WeakMap<EditorView, Set<TableDrawing>>();
 const looks = new ResizeObserver((entries) => {
   for (const entry of entries) {
     const box = entry.borderBoxSize?.[0];
-    if (box) probes.get(entry.target)?.resized(box.inlineSize);
+    if (box) probes.get(entry.target)?.resized(box.inlineSize, box.blockSize);
   }
 });
 
@@ -171,12 +172,22 @@ export class TableDrawing {
     this.columns.observe(colgroup, { attributes: true, attributeFilter: ["style"], childList: true, subtree: true });
     this.place = new TablePlace(parts, view.dom, {
       near: (near) => this.near(near),
+      reach: (rows) => {
+        if (this.gone) return;
+        reachSaid.set(this.view, rows);
+        tellNear(this.view);
+      },
       head: (column) => this.toHead(column),
     });
     let all = drawn.get(view);
     if (!all) drawn.set(view, (all = new Set()));
     all.add(this);
     this.wait();
+  }
+
+  /** Drawn in its note, row by row (not shown as a sheet). */
+  get inNote(): boolean {
+    return !this.aside && !this.gone;
   }
 
   /** The table is another node now: fitted again before it is painted. */
@@ -263,13 +274,15 @@ export class TableDrawing {
     tellNear(this.view);
   }
 
-  /** The page's word on how wide the probe is: a "0" in a cell's font, with
-   *  a cell's padding and rules. Where that is not what the look read says
-   *  it should be, the look is stale and so is everything measured by it. */
-  resized(inline: number): void {
+  /** The page's word on the probe: a "0" in a cell's font, with a cell's
+   *  padding and rules. Its height is a row's of one line. Where its width
+   *  is not what the look read says it should be, the look is stale and so
+   *  is everything measured by it. */
+  resized(inline: number, block: number): void {
     // A sheet's cells are set another way, and a pane not shown has no
     // width to say.
     if (this.aside || !(inline > 0)) return;
+    this.place.row(block);
     const look = this.look;
     const stale = !look || Math.abs(inline - (textWidth(look.font, "0") + look.around)) > 0.5;
     if (!stale && !this.guessed) {
@@ -424,14 +437,23 @@ export class TableDrawing {
  *  the same update that puts the selection in it. */
 export const ROW_KEPT = "dk-row-kept";
 
-/** The rows kept drawn: the ones the selection ends in (where each
- *  starts), and each table's rows near what its pane shows (by where the
- *  table starts; tablePane.ts says which). */
-type Kept = { held: number[]; near: Map<number, { first: number; last: number }>; set: DecorationSet };
+/** The rows kept drawn. Each table's rows near what its pane shows (by
+ *  where the table starts; tablePane.ts says which). And the rows each end
+ *  of the selection is in (`held`: where each starts) with the rows a pane
+ *  could show along with them (`span` rows each way): a selection set far
+ *  from what the pane shows is scrolled to in the same update, and a row
+ *  never drawn is taken for one line high until it is. Drawn before the
+ *  scroll, the rows around it are the height they will be: the selection
+ *  is where the scroll put it. */
+type Kept = { held: number[]; span: number; near: Map<number, { first: number; last: number }>; set: DecorationSet };
+/** What the tables of an editor say to its plugin. */
+type Said = { near?: Map<number, Near>; span?: number };
 
 const fitKey = new PluginKey<Kept>("doklin-table-fit");
 /** What the tables of an editor said is near, not yet told to its plugin. */
 const nearSaid = new WeakMap<EditorView, Map<number, Near>>();
+/** How many rows its pane holds at most, likewise. */
+const reachSaid = new WeakMap<EditorView, number>();
 const telling = new WeakSet<EditorView>();
 
 /** Tells the plugin, once whatever runs now has returned: a table says
@@ -443,24 +465,31 @@ function tellNear(view: EditorView): void {
   telling.add(view);
   queueMicrotask(() => {
     telling.delete(view);
-    const said = nearSaid.get(view);
+    const said: Said = { near: nearSaid.get(view), span: reachSaid.get(view) };
     nearSaid.delete(view);
-    if (said && said.size > 0 && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(fitKey, said));
+    reachSaid.delete(view);
+    if (view.isDestroyed || (!said.near?.size && said.span === undefined)) return;
+    view.dispatch(view.state.tr.setMeta(fitKey, said));
   });
 }
 
 function kept(state: EditorState, prev: Kept | null, tr: Transaction | null): Kept {
+  const said = tr?.getMeta(fitKey) as Said | undefined;
+  const span = said?.span ?? prev?.span ?? 0;
+  // Every row an end of the selection is in: a table in a cell is in a
+  // row of the table around it.
   const held: number[] = [];
+  const ends: { $pos: ResolvedPos; depth: number }[] = [];
   for (const $pos of [state.selection.$anchor, state.selection.$head])
     for (let depth = $pos.depth; depth > 0; depth--)
       if ($pos.node(depth).type.spec.tableRole === "row") {
         const at = $pos.before(depth);
-        if (!held.includes(at)) held.push(at);
-        break;
+        if (held.includes(at)) continue;
+        held.push(at);
+        ends.push({ $pos, depth });
       }
   let near = prev?.near ?? new Map<number, { first: number; last: number }>();
-  const said = tr?.getMeta(fitKey) as Map<number, Near> | undefined;
-  if ((tr?.docChanged && near.size > 0) || said) {
+  if ((tr?.docChanged && near.size > 0) || said?.near) {
     const next = new Map<number, { first: number; last: number }>();
     for (const [pos, rows] of near) {
       // A table is known by where it starts: followed through the change,
@@ -471,12 +500,12 @@ function kept(state: EditorState, prev: Kept | null, tr: Transaction | null): Ke
       const at = to ? to.pos : pos;
       if (state.doc.nodeAt(at)?.type.spec.tableRole === "table") next.set(at, rows);
     }
-    for (const [pos, rows] of said ?? [])
+    for (const [pos, rows] of said?.near ?? [])
       if (rows) next.set(pos, rows);
       else next.delete(pos);
     near = next;
   }
-  if (prev && !tr?.docChanged && near === prev.near && held.length === prev.held.length && held.every((at, i) => at === prev.held[i])) return prev;
+  if (prev && !tr?.docChanged && near === prev.near && span === prev.span && held.length === prev.held.length && held.every((at, i) => at === prev.held[i])) return prev;
   const marks: Decoration[] = [];
   const marked = new Set<number>();
   const mark = (at: number, size: number) => {
@@ -494,8 +523,39 @@ function kept(state: EditorState, prev: Kept | null, tr: Transaction | null): Ke
       at += size;
     }
   }
-  for (const at of held) mark(at, state.doc.nodeAt(at)?.nodeSize ?? 0);
-  return { held, near, set: marks.length > 0 ? DecorationSet.create(state.doc, marks) : DecorationSet.empty };
+  for (const { $pos, depth } of ends) {
+    const table = $pos.node(depth - 1);
+    const index = $pos.index(depth - 1);
+    const start = $pos.before(depth);
+    mark(start, table.child(index).nodeSize);
+    for (let row = index - 1, at = start; row >= 0 && row >= index - span; row--) {
+      const size = table.child(row).nodeSize;
+      at -= size;
+      mark(at, size);
+    }
+    for (let row = index + 1, at = start + table.child(index).nodeSize; row < table.childCount && row <= index + span; row++) {
+      const size = table.child(row).nodeSize;
+      mark(at, size);
+      at += size;
+    }
+  }
+  return { held, span, near, set: marks.length > 0 ? DecorationSet.create(state.doc, marks) : DecorationSet.empty };
+}
+
+/** The selection held where it is in its pane while the rows around it
+ *  are drawn (panePlace.ts). */
+function holdSelection(view: EditorView): void {
+  const pane = view.isDestroyed ? null : scrollerOf(view.dom);
+  if (!pane) return;
+  const selection = view.state.selection;
+  hold(pane, () => {
+    if (view.isDestroyed || view.state.selection !== selection) return false;
+    try {
+      return view.coordsAtPos(selection.head).top;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Fits the tables that changed, once the page is in step with the
@@ -510,6 +570,14 @@ export function tableFitPlugin(): Plugin<Kept> {
     },
     props: {
       decorations: (state) => fitKey.getState(state)?.set,
+      // The editor is about to scroll to its selection, by where that is
+      // now. Rows near it that were never drawn are drawn in the frames
+      // that follow, and are not the height they were taken for: the
+      // selection is held where the scroll puts it until they are.
+      handleScrollToSelection: (view) => {
+        if ([...(drawn.get(view) ?? [])].some((drawing) => drawing.inNote)) queueMicrotask(() => holdSelection(view));
+        return false;
+      },
     },
     view: (view) => {
       const fit = () => {
