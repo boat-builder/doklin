@@ -5,6 +5,9 @@
 // with promotion, sync scroll OFF by default (opt-in chain), divider and
 // sidebar resizing, and drag-to-pane from both the tab bar and the file
 // tree.
+//
+// Needs a vite server on the worktree (see CLAUDE.md); HARNESS_ORIGIN
+// overrides it (default http://localhost:1420).
 import { chromium } from "playwright";
 
 import { existsSync, mkdirSync } from "node:fs";
@@ -42,7 +45,7 @@ const browser = await chromium.launch(
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
 
-await page.goto("http://localhost:1420/verify-harness/split.html");
+await page.goto(`${process.env.HARNESS_ORIGIN ?? "http://localhost:1420"}/verify-harness/split.html`);
 
 const pane = (side) => page.locator(`.editor-pane[data-side="${side}"]`);
 const header = (side) => pane(side).locator(".pane-header");

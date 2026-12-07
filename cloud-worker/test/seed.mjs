@@ -11,7 +11,9 @@
 //                                    block, one with a plain rule
 //   Ideas.md                         a note outside the folder, linked with ../; callouts,
 //                                    and quotes that only look like them
-//   Sizes.md + Sizes.meta.jsonl      a table with stored column widths
+//   Sizes.md + Sizes.meta.jsonl      a long table with stored column widths and columns
+//                                    set to the middle and the right, then a long table
+//                                    of sixteen columns: too wide for the page's column
 //   Comments.md + Comments.meta.jsonl  comment markers in the text, bodies in the sidecar
 //   Diagram.md                       a ```mermaid flowchart, a ```mermaid diagram of
 //                                    another kind, and ```svg drawings (two
@@ -39,11 +41,24 @@ export const PIXEL_PNG = Buffer.from(
 // verify-harness/tablewidths.test.mjs too). The worker re-derives them from
 // marked's tokens, so a drift on either side drops the widths — and fails
 // the test.
+/** Rows in each of the two tables: more than a window shows at once. */
+const TABLE_ROWS = 40;
 export const WIDE_TABLE = `# Sizes
 
 | Name | Role | Location |
-| --- | --- | --- |
+| --- | :-: | --: |
 | Ada | Engineer | London |
+${Array.from({ length: TABLE_ROWS - 1 }, (_, i) => `| Person ${i + 2} | Role ${i + 2} | City ${i + 2} |`).join("\n")}
+
+Sales by quarter.
+
+| Quarter | ${Array.from({ length: 14 }, (_, c) => `Shop ${c + 1}`).join(" | ")} | What happened |
+| :-- | ${Array.from({ length: 14 }, () => "--:").join(" | ")} | :-- |
+${Array.from(
+  { length: TABLE_ROWS },
+  (_, i) =>
+    `| Q${(i % 4) + 1} ${2016 + Math.floor(i / 4)} | ${Array.from({ length: 14 }, (_, c) => 1200 + i * 37 + c * 113).join(" | ")} | A quarter like the others, with a note long enough to take the room a note takes |`,
+).join("\n")}
 `;
 
 /** path → content (a string, or bytes). */

@@ -157,6 +157,9 @@
   --quote-bar: #dbd9d4;
   --table-rule: #e8e5dc;
   --table-head: #f5f3ed;
+  --table-row-hover: rgba(31, 30, 29, 0.04);
+  --table-more: rgba(31, 30, 29, 0.12);
+  --table-head-shadow: rgba(0, 0, 0, 0.22);
   --mark: rgba(255, 214, 0, 0.4);
   --mark-current: rgba(255, 145, 0, 0.55);
   --mark-ring: rgba(255, 145, 0, 0.85);
@@ -248,6 +251,9 @@
   --quote-bar: #d6d3cb;
   --table-rule: #e3dfd4;
   --table-head: #efece4;
+  --table-row-hover: rgba(31, 30, 29, 0.04);
+  --table-more: rgba(31, 30, 29, 0.13);
+  --table-head-shadow: rgba(15, 12, 8, 0.22);
   --mark: rgba(240, 190, 40, 0.38);
   --mark-current: rgba(230, 130, 0, 0.5);
   --mark-ring: rgba(230, 130, 0, 0.8);
@@ -338,6 +344,9 @@
   --quote-bar: rgba(255, 255, 255, 0.2);
   --table-rule: rgba(255, 255, 255, 0.1);
   --table-head: #151515;
+  --table-row-hover: rgba(255, 255, 255, 0.04);
+  --table-more: rgba(255, 255, 255, 0.09);
+  --table-head-shadow: rgba(0, 0, 0, 0.7);
   --mark: rgba(255, 214, 0, 0.28);
   --mark-current: rgba(255, 145, 0, 0.5);
   --mark-ring: rgba(255, 145, 0, 0.85);

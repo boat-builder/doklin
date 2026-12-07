@@ -100,6 +100,7 @@ import {
   type Sheet,
   type SheetsShown,
 } from "./sheets";
+import { START, placeIn, release, showPlace, type PanePlace } from "./panePlace";
 import type { SheetReport, SheetTable } from "./tableSheet";
 import type { ContextMenuItem } from "./ContextMenu";
 import {
@@ -525,24 +526,6 @@ function stepDocZoom(current: number, dir: 1 | -1): number {
   return DOC_ZOOM_STEPS[Math.min(DOC_ZOOM_STEPS.length - 1, Math.max(0, i + dir))];
 }
 
-// Scroll a pane to `top` once it is tall enough to be there: Crepe lays a
-// long note out over several frames after it mounts, and a scroll set before
-// then is cut short to what has height yet. Set again each frame for a
-// moment; a scroll the reader makes meanwhile wins.
-function settleScroll(wrap: HTMLElement, top: number, left = 0) {
-  const until = performance.now() + 800;
-  let set = -1;
-  const apply = () => {
-    if (set >= 0 && Math.abs(wrap.scrollTop - set) > 1) return;
-    wrap.scrollTop = top;
-    // Sideways is a sheet's alone: a note's pane is never scrolled that way.
-    wrap.scrollLeft = left;
-    set = wrap.scrollTop;
-    if (set < top - 1 && performance.now() < until) requestAnimationFrame(apply);
-  };
-  apply();
-}
-
 const uuid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
@@ -899,10 +882,11 @@ export default function App() {
   // latest value without stale closures (same pattern as pathRef/dirtyRef).
   const tabsRef = useRef<Tab[]>([]);
   const activeIdRef = useRef<string | null>(null);
-  // Per-tab scroll offsets, captured before the editor remounts on a switch and
-  // restored once the incoming editor is ready. DOM-level (.editor-wrap), so it
-  // needs no editor internals. In-memory only — a fresh launch starts at top.
-  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  // The place each tab's pane is at (panePlace.ts), taken before the editor
+  // remounts on a switch and put back once the incoming editor is ready.
+  // DOM-level (.editor-wrap), so it needs no editor internals. In-memory only:
+  // a fresh launch starts at the top.
+  const scrollPositionsRef = useRef<Map<string, PanePlace>>(new Map());
 
   /* ---------- Sheets state ----------
      A note's tables open as sheets (sheets.ts), each a tab of its own in
@@ -914,9 +898,9 @@ export default function App() {
   const [sheetShown, setSheetShown] = useState<SheetsShown>({});
   const sheetShownRef = useRef<SheetsShown>({});
   const [sheetWrap, setSheetWrap] = useState<boolean>(() => readStoredSheetWrap());
-  // Where each sheet is scrolled to, both ways, by sheetScrollKey: beside
-  // the notes' own offsets above.
-  const sheetScrollsRef = useRef<Map<string, { top: number; left: number }>>(new Map());
+  // The place each sheet is at, by sheetScrollKey: beside the notes' own
+  // above.
+  const sheetScrollsRef = useRef<Map<string, PanePlace>>(new Map());
   const adoptSheets = useCallback((next: Sheet[]) => {
     sheetsRef.current = next;
     setSheets(next);
@@ -1113,6 +1097,10 @@ export default function App() {
   const [barToolSlot, setBarToolSlot] = useState<HTMLDivElement | null>(null);
   const [leftToolSlot, setLeftToolSlot] = useState<HTMLDivElement | null>(null);
   const [rightToolSlot, setRightToolSlot] = useState<HTMLDivElement | null>(null);
+  // Where an old version's banner stands in each pane: above the pane's
+  // scroller, with the pane's other banners.
+  const [leftBannerSlot, setLeftBannerSlot] = useState<HTMLDivElement | null>(null);
+  const [rightBannerSlot, setRightBannerSlot] = useState<HTMLDivElement | null>(null);
   // Which pane the pointer is over — the scroll-sync publisher. Only the
   // hovered pane broadcasts its scrolls; the other only follows, so the two
   // can never feed back.
@@ -1135,21 +1123,19 @@ export default function App() {
     if (noteKey === activeIdRef.current) return wrapElsRef.current[s ? otherSide(s.side) : "left"];
     return s && companionScrollKey(s) === noteKey ? wrapElsRef.current[s.side] : null;
   }, []);
-  // Where an editor's pane is scrolled to, kept for what the editor shows:
-  // its note, or one of the note's sheets, which scrolls both ways.
+  // The place an editor's pane is at, kept for what the editor shows: its
+  // note, or one of the note's sheets. Kept by what is at the top of the
+  // pane, not by how far it is scrolled (panePlace.ts).
   const keepScroll = useCallback((noteKey: string, wrap: HTMLElement) => {
     const sheet = sheetShownAt(sheetsRef.current, sheetShownRef.current, noteKey);
-    if (sheet) {
-      sheetScrollsRef.current.set(sheetScrollKey(noteKey, sheet.id), { top: wrap.scrollTop, left: wrap.scrollLeft });
-    } else scrollPositionsRef.current.set(noteKey, wrap.scrollTop);
+    if (sheet) sheetScrollsRef.current.set(sheetScrollKey(noteKey, sheet.id), placeIn(wrap));
+    else scrollPositionsRef.current.set(noteKey, placeIn(wrap));
   }, []);
-  // And put back, once the editor is ready (see settleScroll).
+  // And put back, once the editor is ready: held while the note settles.
   const putScroll = useCallback((noteKey: string | null, wrap: HTMLElement) => {
     const sheet = noteKey ? sheetShownAt(sheetsRef.current, sheetShownRef.current, noteKey) : null;
-    if (noteKey && sheet) {
-      const at = sheetScrollsRef.current.get(sheetScrollKey(noteKey, sheet.id));
-      settleScroll(wrap, at?.top ?? 0, at?.left ?? 0);
-    } else settleScroll(wrap, (noteKey ? scrollPositionsRef.current.get(noteKey) : 0) ?? 0);
+    const at = !noteKey ? null : sheet ? sheetScrollsRef.current.get(sheetScrollKey(noteKey, sheet.id)) : scrollPositionsRef.current.get(noteKey);
+    showPlace(wrap, at ?? START);
   }, []);
 
   const setSplitState = useCallback((next: SplitPane | null) => {
@@ -2077,8 +2063,8 @@ export default function App() {
     if (wrap) keepScroll(id, wrap);
   }, [keepScroll]);
 
-  // Restore the active tab's scroll offset. Runs from the editor's onReady
-  // (`settleScroll` covers Crepe finishing layout after mount).
+  // Put the active tab back at its place. Runs from the editor's onReady
+  // (the place is held while Crepe finishes laying the note out).
   const restoreActiveScroll = useCallback(() => {
     const id = activeIdRef.current;
     const wrap = wrapElsRef.current[focusedSideOf(splitRef.current)];
@@ -3121,7 +3107,7 @@ export default function App() {
       const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
       if (!tab || tab.kind !== "file" || (how === "follow" && to.path === tab.path)) return false;
       captureActiveScroll();
-      const here: Step = { path: tab.path, scroll: scrollPositionsRef.current.get(tab.id) ?? 0 };
+      const here: Step = { path: tab.path, place: scrollPositionsRef.current.get(tab.id) ?? START };
       const { back, forward } = tab.steps ?? NO_STEPS;
       // This tab's steps, less the one being taken.
       const left: Steps =
@@ -3158,7 +3144,7 @@ export default function App() {
       }
       const next: DocTab = { id: tab.id, kind: "file", path: to.path, steps };
       replaceTab(next);
-      scrollPositionsRef.current.set(tab.id, to.scroll);
+      scrollPositionsRef.current.set(tab.id, to.place);
       await loadActiveContent(next);
       return true;
     },
@@ -3213,7 +3199,7 @@ export default function App() {
       // press there already began it).
       if (from.s?.doc && side === from.s.side && splitRef.current?.side === side) await swapFocusRef.current();
       if (activeIdRef.current !== from.id) return;
-      if (await goTo({ path, scroll: 0 }, "follow", side)) backend.browserHistory?.took();
+      if (await goTo({ path, place: START }, "follow", side)) backend.browserHistory?.took();
     },
     [tabPathOf, openBeside, openTab, goTo],
   );
@@ -4095,6 +4081,7 @@ export default function App() {
     const range = wrap.scrollHeight - wrap.clientHeight;
     if (range <= 0) return;
     scrollMuteRef.current[side] = performance.now();
+    release(wrap);
     wrap.scrollTop = ratio * range;
   }, []);
 
@@ -6822,10 +6809,7 @@ export default function App() {
       if (key !== wasKey || view === "covered" || (view === "" && wasView === "covered")) continue;
       const wrap = wrapElsRef.current[side];
       if (!wrap) continue;
-      if (view) {
-        const at = sheetScrollsRef.current.get(sheetScrollKey(key, view));
-        wrap.scrollTo(at?.left ?? 0, at?.top ?? 0);
-      } else wrap.scrollTo(0, scrollPositionsRef.current.get(key) ?? 0);
+      showPlace(wrap, (view ? sheetScrollsRef.current.get(sheetScrollKey(key, view)) : scrollPositionsRef.current.get(key)) ?? START);
       const editor = editorOfKey(key);
       if (!view && revealKeyRef.current === key) editor?.revealSelection();
       // What the pane shows was changed from the strip, a bar or a key:
@@ -7419,9 +7403,9 @@ export default function App() {
     } ${sheetHere ? "is-sheet" : ""}`;
 
     // What stands over the document: the question a change on disk asks,
-    // and who else holds the note. In the note they scroll with it at the
-    // top of the pane; a sheet keeps its own header rows there, so over a
-    // sheet they stand above the pane's scroller instead.
+    // and who else holds the note. They stand above the pane's scroller,
+    // never stuck inside it: the top of the scroller is where a table
+    // keeps its header row in view (tablePane.ts), and a sheet its own.
     const banners = (
       <>
         {focused && conflict && (
@@ -7472,7 +7456,10 @@ export default function App() {
             onClose={() => void closePane(side)}
           />
         )}
-        {sheetHere && banners}
+        <div className="pane-banners">
+          {banners}
+          <div ref={side === "left" ? setLeftBannerSlot : setRightBannerSlot} />
+        </div>
         {sheetHere?.found && paneTab && noteKey && (
           <SheetBar
             sheet={sheetHere}
@@ -7504,7 +7491,6 @@ export default function App() {
               focusToken={findFocusToken}
             />
           )}
-          {!sheetHere && banners}
           {sheetHere && !sheetHere.found && paneTab && noteKey && (
             <SheetGone note={tabLabel(paneTab)} onNote={() => leaveSheet(noteKey, false)} />
           )}
@@ -7614,19 +7600,6 @@ export default function App() {
               onLeaveTop={focused && !leasedHere ? () => docTitleRef.current?.focus() : undefined}
             />
           )}
-          {linkedFromHere && (
-            // The notes that link to this document, at its end: after a
-            // note's text, and along the foot of an html page.
-            <LinkedFrom
-              root={workspaceRoot!}
-              path={paneTab!.path}
-              sections={syncsHere}
-              inSection={inSection}
-              refreshToken={treeRefreshToken}
-              bar={showHtmlHere}
-              onOpen={(path, newTab) => followLinker(path, side, newTab)}
-            />
-          )}
           {previewHere && versionPreview && versionStore && (
             <VersionPreview
               store={versionStore}
@@ -7634,6 +7607,7 @@ export default function App() {
               root={versionPreview.root}
               version={versionPreview.version}
               newer={versionPreview.newer}
+              bannerSlot={side === "left" ? leftBannerSlot : rightBannerSlot}
               onBack={() => setVersionPreview(null)}
               onRestore={(version, text) =>
                 void restoreVersion(versionPreview.docPath, versionPreview.root, version, text)
@@ -7689,6 +7663,21 @@ export default function App() {
                     : promoteRight
                   : undefined
               }
+            />
+          )}
+          {linkedFromHere && !sheetHere && (
+            // The notes that link to this document, at its end: after a
+            // note's text, and along the foot of an html page. It comes
+            // after both in the pane's column (App.css, .editor-wrap), which
+            // is what puts it there. A sheet is the note's table alone.
+            <LinkedFrom
+              root={workspaceRoot!}
+              path={paneTab!.path}
+              sections={syncsHere}
+              inSection={inSection}
+              refreshToken={treeRefreshToken}
+              bar={showHtmlHere}
+              onOpen={(path, newTab) => followLinker(path, side, newTab)}
             />
           )}
           {paneBoard && (

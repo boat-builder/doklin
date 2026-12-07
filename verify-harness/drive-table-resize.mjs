@@ -59,7 +59,7 @@ const waitForTable = () =>
 // sees, independent of what the document says.
 const renderedWidths = () =>
   page.evaluate(() =>
-    [...document.querySelectorAll(".milkdown .dk-table table colgroup col")].map((c) =>
+    [...document.querySelectorAll(".milkdown .dk-table table tbody tr:first-child > *")].map((c) =>
       Math.round(c.getBoundingClientRect().width),
     ),
   );

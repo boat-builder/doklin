@@ -72,6 +72,7 @@ import {
   type ViewMutationRecord,
 } from "@milkdown/kit/prose/view";
 import { $shortcut, $view } from "@milkdown/kit/utils";
+import { holdSelection } from "./panePlace";
 import { cellBreaksRemark, configureCellBreaks } from "./tableCellBreaks";
 import {
   cellPosition,
@@ -87,23 +88,33 @@ import { rowsNear, sheetShown, toggleSheet } from "./tableSheet";
 /* ---------- The node view ---------- */
 
 /** What the frame is called on the page (styles/table.css): the block a
- *  table is, and the part of it that scrolls sideways. The table is the one
- *  `table` in it, since a cell holds no table. */
+ *  table is, the room it has across the pane, the part that scrolls
+ *  sideways, and the frame the table stands in there. The table is the one
+ *  `table` in the scroller, since a cell holds no table. */
 export const TABLE_BLOCK = "dk-table";
+export const TABLE_ROOM = "dk-table-room";
 export const TABLE_SCROLLER = "dk-table-scroller";
+export const TABLE_FRAME = "dk-table-frame";
 
 export class TableNodeView implements NodeView {
   dom: HTMLElement;
   contentDOM: HTMLElement;
   /** The table itself: `dom` is the block around its scroller. */
   table: HTMLTableElement;
+  room: HTMLElement;
+  scroller: HTMLElement;
+  frame: HTMLElement;
 
   constructor(public node: Node) {
     this.dom = document.createElement("div");
     this.dom.className = TABLE_BLOCK;
-    const scroller = this.dom.appendChild(document.createElement("div"));
-    scroller.className = TABLE_SCROLLER;
-    this.table = scroller.appendChild(document.createElement("table"));
+    this.room = this.dom.appendChild(document.createElement("div"));
+    this.room.className = TABLE_ROOM;
+    this.scroller = this.room.appendChild(document.createElement("div"));
+    this.scroller.className = TABLE_SCROLLER;
+    this.frame = this.scroller.appendChild(document.createElement("div"));
+    this.frame.className = TABLE_FRAME;
+    this.table = this.frame.appendChild(document.createElement("table"));
     this.contentDOM = this.table.appendChild(document.createElement("tbody"));
   }
 
@@ -139,6 +150,8 @@ export function revealCell(view: EditorView): boolean {
   const along = cell.closest<HTMLElement>(`.${TABLE_SCROLLER}`);
   const box = along?.getBoundingClientRect();
   pane.scrollBy(0, at.top + at.height / 2 - (port.top + pane.clientHeight / 2));
+  // Held there while the rows around it are drawn (panePlace.ts).
+  holdSelection(view, pane);
   if (along && box) {
     const right = box.left + along.clientWidth;
     if (at.left < box.left) along.scrollBy(at.left - box.left, 0);

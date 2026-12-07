@@ -317,7 +317,9 @@ await page.evaluate(() => {
     },
     ...h.versions.slice(2),
   ];
-  window.__versions.blobs["f".repeat(64)] = "# Other\n\nwritten on the iMac\n";
+  // With a table long enough to scroll past the top of the pane.
+  window.__versions.blobs["f".repeat(64)] =
+    "# Other\n\nwritten on the iMac\n\n| Row | Name |\n| --- | --- |\n" + Array.from({ length: 80 }, (_, i) => `| ${i + 1} | Name ${i + 1} |`).join("\n") + "\n";
 });
 await openRail("/docs/other.md");
 await poll(async () => (await page.locator('[data-source="cloud"]').count()) === 1);
@@ -336,6 +338,30 @@ step(
   `${mirroredRow} / ${bothCounted}`,
 );
 await page.screenshot({ path: SHOTS + "versions-04-cloud.png" });
+
+/* 17b — an old version's table keeps its header row in view while its rows
+   go by: the banner stands above the pane's scroller, not over its top. */
+const headInView = await page.evaluate(async () => {
+  const wrap = document.querySelector(".editor-wrap.is-version-preview");
+  const table = wrap.querySelector(".version-preview .dk-table table");
+  const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  wrap.scrollTop += table.getBoundingClientRect().top - wrap.getBoundingClientRect().top + 400;
+  await frame();
+  await frame();
+  const at = wrap.getBoundingClientRect();
+  const banner = document.querySelector('[data-testid="version-banner"]').getBoundingClientRect();
+  const head = document.elementFromPoint(table.getBoundingClientRect().left + 30, at.top + 10)?.closest(".dk-table-head");
+  return {
+    words: head ? [...head.querySelectorAll(".dk-table-cell")].map((cell) => cell.textContent) : null,
+    top: head ? Math.round(head.getBoundingClientRect().top - at.top) : null,
+    bannerAbove: banner.height > 0 && banner.bottom <= at.top + 0.5,
+  };
+});
+step(
+  "an old version's table keeps its header row in view, at the top of the pane and under no banner",
+  JSON.stringify(headInView.words) === JSON.stringify(["Row", "Name"]) && headInView.top === 0 && headInView.bannerAbove,
+  JSON.stringify(headInView),
+);
 
 /* 18 — the sync manifest is out of the history business. Every row
    the rail has shown, on every document walked so far, came out of a version

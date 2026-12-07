@@ -11,10 +11,9 @@
 // workspace's documents may have changed (`refreshToken`), and when another
 // note saved here may link somewhere else (`Documents.onLinksSaved`).
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { backend } from "./backend";
 import { documentName, folderWithin, sectionName } from "./docLinks";
-import { useHeightVar } from "./heightVar";
 
 // The iPhone lists them the same way (`LinkedFrom`,
 // ios/DoklinKit/Sources/DoklinKit/Models/LinkedFrom.swift): by name, the
@@ -108,10 +107,6 @@ export function LinkedFrom({ root, path, sections, inSection, refreshToken, onOp
 }
 
 function List({ rows, root, bar, onOpen }: { rows: Row[]; root: string; bar: boolean; onOpen: Props["onOpen"] }) {
-  const ref = useRef<HTMLElement>(null);
-  // A short note is a viewport tall less this, so the list shows without a
-  // scroll; an html page's frame ends where the bar begins.
-  useHeightVar(ref, "--doc-links-h");
   // A bar: whether it is open. A list: whether all of it was asked for.
   const [open, setOpen] = useState(false);
   const cut = !bar && !open && rows.length >= SHOWN + SPARE;
@@ -123,7 +118,6 @@ function List({ rows, root, bar, onOpen }: { rows: Row[]; root: string; bar: boo
 
   return (
     <nav
-      ref={ref}
       className={`doc-linked-from${bar ? " is-bar" : ""}${open ? " is-open" : ""}`}
       aria-label="Linked from"
       data-testid="linked-from"

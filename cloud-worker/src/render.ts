@@ -2,18 +2,19 @@
 // the app's own reading CSS, light and dark, column widths from the meta
 // sidecar as a <colgroup>, links between public notes rewritten, the folder
 // table of contents, the MD/HTML pill, the "back to the folder" crumb, and
-// the tag that names the flowchart module. Pure string work: what feeds it
+// the tags that name the page's modules. Pure string work: what feeds it
 // (pages.ts) does the reading.
 //
 // Everything renders without JavaScript, and no page carries a script of its
-// own: the policy a page is served under (public.ts) runs the flowchart
-// module and nothing written into a page. A ```svg drawing is drawn here,
+// own: the policy a page is served under (public.ts) runs the page's two
+// modules and nothing written into a page. A ```svg drawing is drawn here,
 // through the app's own sanitizer (src/drawingSvg.ts); a ```mermaid flowchart
-// keeps its source as a code block until that module swaps the picture in,
-// and stays a code block for a reader with scripts off. Any other kind of
-// Mermaid diagram is a code block and nothing else. A callout (`> [!NOTE]`,
-// GitHub's alert) is drawn as the app draws it, from the app's own kinds
-// (src/calloutTypes.ts).
+// keeps its source as a code block until the flowchart module swaps the
+// picture in, and stays a code block for a reader with scripts off. Any
+// other kind of Mermaid diagram is a code block and nothing else. A table is
+// drawn here whole; the tables module only keeps its header row in view
+// while its rows are read. A callout (`> [!NOTE]`, GitHub's alert) is drawn
+// as the app draws it, from the app's own kinds (src/calloutTypes.ts).
 
 import { Marked, Renderer, type Token, type Tokens } from "marked";
 import { escapeHtml } from "./http";
@@ -34,6 +35,9 @@ export function deriveDescription(md: string): string {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
+    // The row under a table's header (`| :-- | :-: | --: |`): its colons
+    // are no words either.
+    .replace(/^[ \t|:-]*-[ \t|:-]*$/gm, " ")
     .replace(/[*_~>#|-]/g, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
@@ -158,8 +162,13 @@ export function markdownHtml(md: string, inputs: MarkdownInputs): string {
     renderer: {
       table(this: Renderer, token: Tokens.Table): string {
         borrow(this);
+        // In a block of its own (TABLE_BLOCK), inside the box that scrolls it
+        // sideways; the page's tables module stands the copy of its header
+        // row in the block, outside that box.
+        const block = (table: string) =>
+          `<div class="${TABLE_BLOCK}"><div class="${TABLE_SCROLL}">${table}</div></div>\n`;
         const html = base.table(token);
-        if (byId.size === 0) return html;
+        if (byId.size === 0) return block(html);
         // TextRenderer flattens the cell's inline tokens to plain text — the
         // same string ProseMirror's cell.textContent yields on the desktop.
         const headerTexts = token.header.map((cell) =>
@@ -169,15 +178,12 @@ export function markdownHtml(md: string, inputs: MarkdownInputs): string {
         const nth = seenSignatures.get(signature) ?? 0;
         seenSignatures.set(signature, nth + 1);
         const cols = byId.get(deriveId(signature, nth));
-        if (!cols || !cols.some((w) => w > 0)) return html;
+        if (!cols || !cols.some((w) => w > 0)) return block(html);
         const group = cols
           .slice(0, token.header.length)
           .map((w) => (w > 0 ? `<col style="width:${w}px">` : "<col>"))
           .join("");
-        return `<div class="dk-table-scroll">${html.replace(
-          "<table>",
-          `<table class="dk-cols"><colgroup>${group}</colgroup>`,
-        )}</div>`;
+        return block(html.replace("<table>", `<table class="dk-cols"><colgroup>${group}</colgroup>`));
       },
       code(this: Renderer, token: Tokens.Code): string {
         borrow(this);
@@ -291,7 +297,7 @@ export type NotePageInputs = {
   /** The title drawn above the body, or null when the body opens with its own H1. */
   heading: string | null;
   bodyHtml: string;
-  /** The tag the flowchart module is served under (/__web/<tag>/flowchart.js). */
+  /** The tag the page's modules are served under (/__web/<tag>/flowchart.js, tables.js). */
   webTag: string;
 };
 
@@ -310,7 +316,12 @@ ${p.hasHtml ? pillHtml(p.meta.pageUrl, "md") : ""}
 ${p.heading === null ? "" : `<h1>${escapeHtml(p.heading)}</h1>\n`}${p.bodyHtml}
 </main>
 ${footerHtml(p.meta.hostname)}
-${p.bodyHtml.includes(FLOWCHART_MARK) ? flowchartScript(p.webTag) : ""}
+${[
+  p.bodyHtml.includes(FLOWCHART_MARK) ? moduleScript(flowchartModulePath(p.webTag)) : "",
+  p.bodyHtml.includes(`class="${TABLE_BLOCK}"`) ? moduleScript(tablesModulePath(p.webTag)) : "",
+]
+  .filter(Boolean)
+  .join("\n")}
 </body>
 </html>`;
 }
@@ -457,22 +468,37 @@ ${footerHtml(p.meta.hostname)}
 </html>`;
 }
 
-/* ---------- Flowcharts ---------- */
+/* ---------- The page's modules ---------- */
 
-/** Where a domain serves the flowchart module of the web directory tagged `tag`. */
+// What a page needs done in the reader's browser is done by a module the
+// domain serves from its web directory, each on the pages that need it and
+// on no other. A script tag that names an address, never a script written
+// into the page: a page's policy (public.ts) runs these addresses and
+// nothing else.
+
+/** Where a domain serves the flowchart module of the web directory tagged
+ *  `tag` (cloud-worker/web/flowchart-entry.ts): on pages whose markdown
+ *  carries a ```mermaid flowchart, it swaps each code block for its drawn
+ *  SVG. */
 export const flowchartModulePath = (tag: string): string => `/__web/${tag}/flowchart.js`;
 
 /** On the code block of a ```mermaid flowchart: what tells a page it has one. */
 const FLOWCHART_MARK = "data-dk-flowchart";
 
-/**
- * The flowchart script, on pages whose markdown carries a ```mermaid
- * flowchart and on no other: the module the domain serves
- * (cloud-worker/web/flowchart-entry.ts), which swaps each code block for its
- * drawn SVG. A tag that names an address, never a script written into the
- * page — a page's policy (public.ts) runs that one address and nothing else.
- */
-const flowchartScript = (tag: string): string => `<script type="module" src="${flowchartModulePath(tag)}"></script>`;
+/** Where a domain serves the tables module (cloud-worker/web/tables-entry.ts):
+ *  on pages with a table, it keeps each table's header row in view while
+ *  its rows are read. */
+export const tablesModulePath = (tag: string): string => `/__web/${tag}/tables.js`;
+
+/** The block every table is drawn in, and what tells a page it has one. In
+ *  it are the box that scrolls the table sideways and, once the tables
+ *  module has made it, the copy of the table's header row over it
+ *  (`dk-table-over`, the module's). The names are the module's too: change
+ *  both. */
+const TABLE_BLOCK = "dk-table-block";
+const TABLE_SCROLL = "dk-table-scroll";
+
+const moduleScript = (path: string): string => `<script type="module" src="${path}"></script>`;
 
 /* ---------- Styles ---------- */
 
@@ -488,6 +514,11 @@ const PAGE_CSS = `${PAGE_THEME}
 /* The document flows vertically and never scrolls sideways — like the app's
    editor canvas. Wide blocks (code, tables) scroll within themselves. */
 html, body { margin: 0; padding: 0; background: var(--sheet); overflow-x: hidden; }
+/* Cut off, not scrolled: a body that could scroll is what anything stuck to
+   the top of the window (a table's header row) would stick to instead, and
+   it never scrolls. A browser that does not know the word keeps the line
+   above. */
+body { overflow-x: clip; }
 /* Sticky footer: the body fills the viewport and the footer rides its bottom
    edge. */
 body {
@@ -618,25 +649,57 @@ main.doc {
 .doc .dk-drawing > svg, .doc .dk-flowchart > svg { display: block; width: 100%; height: auto; font-family: var(--font-ui); }
 /* Tables: as wide as their content, a step smaller than the text, warm
    hairlines and a tinted header row in the body weight; a cell wraps past
-   42ch. */
-.doc table {
-  border-collapse: collapse;
+   42ch. A table too wide for the column is squeezed, its cells wrapping
+   between words, until every column is down to its longest word; from
+   there it scrolls sideways in a box of its own. A word is only ever
+   broken in a cell that is as wide as a cell gets. That box and the copy
+   of the header row that the page's tables module lays over the table
+   (below) are in one block, a grid of one cell, so the copy takes no room
+   of its own. */
+.doc .dk-table-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: calc(0.6em + 16px) 0 calc(0.6em + 10px);
-  display: block;
-  overflow-x: auto;
-  width: max-content;
-  max-width: 100%;
   font-size: 0.94em;
   line-height: 1.45;
 }
-/* A table WITH stored column widths: the widths come from a colgroup, which
-   only takes effect on a real table box — so the horizontal scroll that
-   display:block gives every other table moves out to a wrapper. */
-.doc .dk-table-scroll { overflow-x: auto; margin: calc(0.6em + 16px) 0 calc(0.6em + 10px); font-size: 0.94em; line-height: 1.45; }
-.doc table.dk-cols { display: table; table-layout: fixed; margin: 0; font-size: 1em; }
+.doc .dk-table-block > * { grid-area: 1 / 1; }
+.doc .dk-table-scroll { overflow-x: auto; }
+.doc table { border-collapse: collapse; margin: 0; width: max-content; max-width: 100%; }
+/* A table with stored column widths takes them from its colgroup. */
+.doc table.dk-cols { table-layout: fixed; }
 .doc th, .doc td { border: 1px solid var(--table-rule); padding: 6px 10px; text-align: left; vertical-align: top; }
-.doc table:not(.dk-cols) :is(th, td) { max-width: 42ch; overflow-wrap: anywhere; }
+/* A column set to the middle or the right in the note: the renderer says
+   so on each of its cells, and the rule above would win over that. */
+.doc :is(th, td)[align="center"] { text-align: center; }
+.doc :is(th, td)[align="right"] { text-align: right; }
+.doc table:not(.dk-cols) :is(th, td) { max-width: 42ch; overflow-wrap: break-word; }
 .doc th { background: var(--table-head); font-weight: inherit; }
+/* The copy of a table's header row (cloud-worker/web/tables-entry.ts), over
+   the table: it sticks to the top of the window by the page's own layout,
+   for as long as its table's block is there to stick in, and is shown once
+   the row itself is past the top. It is cut off at the table's sides; the
+   copy in it, a table of that one row with the columns as wide as they
+   were measured, is moved sideways with the table. The reader's pointer
+   and selection go to what is under it. */
+.doc .dk-table-over {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-self: start;
+  justify-self: start;
+  max-width: 100%;
+  overflow-x: clip;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--sheet);
+  box-shadow: 0 6px 8px -6px var(--table-head-shadow);
+}
+.doc .dk-table-over.is-stuck { visibility: visible; }
+.doc .dk-table-over > table { table-layout: fixed; max-width: none; }
+@media print { .doc .dk-table-over { display: none; } }
 /* ---- The page's own chrome, floating over the document ---- */
 /* MD/HTML version pill (only rendered when a page has both versions), pinned
    top-right: the app's segmented control — a tinted track, the chosen side

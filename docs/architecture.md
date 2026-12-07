@@ -387,13 +387,24 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - A row opens its note as a link to it does (`followLinker`, which shares
   `followTo` with `followLink`). One whose note is gone opens nothing, and
   the list is read again.
-- **Under a note the list is in the scroller**, after the editor, and the
-  note is a viewport tall less its title, its tags and the list
-  (`--doc-title-h`, `--doc-tags-h`, `--doc-links-h`, each set by
-  `useHeightVar`, `src/heightVar.ts`): a short note shows it without a
-  scroll. **An html page scrolls inside its own frame**, so there the list
-  is a bar along the pane's foot, closed until pressed (`bar`), and
-  `.html-view` ends where the bar begins.
+- **Under a note the list is in the scroller**, after the editor: a short
+  note shows it without a scroll. **An html page scrolls inside its own
+  frame**, so there the list is a bar along the pane's foot, closed until
+  pressed (`bar`), and `.html-view` ends where the bar begins. Both by the
+  pane's column (below), which the list comes last in.
+- **The pane's scroller is a column** (`.editor-wrap`, a flex column): the
+  title, the tags and the list keep their own heights, and the note
+  (`[data-milkdown-root]`) or the page (`.html-view`) takes what is left,
+  so a note shorter than its pane fills it. No height is measured and
+  written back to the pane (see *No custom property set from script*,
+  under the editor's rules). A box in the column that is centred by its
+  margins says its width outright: such a box is not stretched.
+- **Nothing sticks inside the pane's scroller but a table's header row.**
+  What stands over a pane's document (a change on disk, who else holds the
+  note, which old version is shown) is in `.pane-banners`, above the
+  scroller; `VersionPreview` puts its banner there through a portal
+  (`bannerSlot`). The scroller's top is where a table keeps its header in
+  view (`tablePane.ts`), in a note, a sheet and an old version alike.
 - The title, the tags and the list are the note's column: beside comment
   cards (`.has-comments`) all three move left with the text.
 
@@ -871,10 +882,9 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     block, `tableSheetFrame.ts`), and what one cell needs is on its
     decoration. A registered property (`@property`, `inherits: false`)
     handed down by `inherit` keeps stale values in WebKit, and a rule
-    changed in a constructed stylesheet is the same whole restyle. The
-    pane's heights (`heightVar.ts`) are such properties: they change with
-    the title, the tags and the links, never with typing, and are set from
-    the height the observer is handed, with no read of the page.
+    changed in a constructed stylesheet is the same whole restyle. What
+    the page's own layout can say is never measured: the note fills its
+    pane as the last box of the pane's column (*Linked from*).
   - The editor's stylesheet is `src/styles/crepe.css`, not Crepe's
     `common/style.css`. `scripts/editor-styles.mjs` writes it and
     `src/styles/prosemirror.css` from the packages (`--check` in CI; run it
@@ -974,11 +984,36 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     copy, so what is typed there is typed in the note. Its tab is a view of
     the note, not a tab of the document machinery: nothing is loaded,
     watched or saved for it, and the active tab stays the note's.
-  - A sheet's rows are boxes of their own that the browser skips while out
-    of view. Nothing may make it lay out the whole table: no `:has()` at
+  - A table is drawn a row at a time, in the note and as a sheet
+    (`src/tableFit.ts`): every row is a grid box of its own that the
+    browser skips while out of view, and all of them take their columns
+    from one list of widths on the table's block. The widths are said,
+    never found by laying the table out: a column with a width is that
+    wide, one with none as wide as what it holds, measured once a cell.
+    Nothing may make the browser lay out the whole table: no `:has()` at
     the pane's or the editor's level (every key slowed down in a big
     table), and no walk with `table.nodeAt` or `forEachCell`, which are
     O(rows²) in a big table; walk the rows.
+  - Which rows are drawn is said too (`dk-row-kept`, a decoration;
+    `src/tablePane.ts`): the ones within a pane's height of what the pane
+    shows. Left to the browser a row is drawn a frame late in WebKit, and
+    one that turns out taller than it was taken to be moves the page under
+    the reader. No frame draws more new rows than the pane shows (`fill`).
+  - A scroll listener only asks for a frame; what it has to do to the page
+    it does there. WebKit keeps no place (scroll anchoring) over a layout
+    made while a scroll event is handled, a microtask of it included.
+  - A place in a note is kept by what is there (`src/panePlace.ts`), never
+    as a `scrollTop`: every distance down a note with rows not yet drawn is
+    a guess until they are.
+  - What lies over a table (the copy of its header row, the shadow where
+    more lies sideways) is beside it, in `TABLE_OVER`, never in it. The
+    header row itself cannot stick in the note: it is in the table's
+    sideways scroller. In a sheet the pane scrolls both ways, so the row
+    and the first column stick themselves.
+  - A row drawn in a sheet is cut off at nothing (`contain: none`). A row
+    that is, is painted as a piece of its own, and Chromium then makes a
+    layer of every stuck first cell and another of the rest of each row
+    after it: a frame of scrolling took three times as long.
   - A read-only view showing a sheet takes keys through `handleDOMEvents`
     (a view that cannot be changed runs no `handleKeyDown`) and the focus
     through `focusSheet` (`tabindex`). An editable one is always given
@@ -997,7 +1032,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     `verify-harness/drive-table-tools.mjs` (grips, menus, sorting, the keys
     for rows) hold all of it, in Chromium and with `ENGINE=webkit`;
     `drive-sheet.mjs` the sheet in an editor, with its times at 12,000
-    cells, and `drive-sheet-app.mjs` the sheet in the app.
+    cells, `drive-sheet-app.mjs` the sheet in the app, and
+    `drive-table-wide.mjs` a wide or long table in the note. None runs in
+    CI. `measure-table.mjs` times a big table in the note or as a sheet
+    (`SHEET=1`), and with a style rule added (`CSS=`).
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*
   source, never both, driven by `:focus-within` plus the `.dk-figure-editing`

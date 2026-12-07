@@ -3,7 +3,6 @@
 // stops, and when the title is left. Until then the host shows the title as
 // typed wherever the name shows (`onDraft`).
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useHeightVar } from "./heightVar";
 import { oneLine, RENAME_PAUSE_MS, shownTitle } from "./titleText";
 
 
@@ -39,7 +38,6 @@ const DocTitle = forwardRef<DocTitleHandle, Props>(function DocTitle(
 ) {
   const [text, setText] = useState(() => shownTitle(name));
   const [problem, setProblem] = useState<string | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const textRef = useRef(text);
   const nameRef = useRef(name);
@@ -77,10 +75,6 @@ const DocTitle = forwardRef<DocTitleHandle, Props>(function DocTitle(
       field.setSelectionRange(field.value.length, field.value.length);
     },
   }), [readOnly]);
-
-  // The note under the title starts a viewport below the window's top: the
-  // wrap is told how tall the title is, so a short note doesn't scroll.
-  useHeightVar(rootRef, "--doc-title-h");
 
   // Rename to what was typed, once the renames before it are done. Resolves
   // to why it couldn't be, or null.
@@ -159,7 +153,7 @@ const DocTitle = forwardRef<DocTitleHandle, Props>(function DocTitle(
   };
 
   return (
-    <div className="doc-title" ref={rootRef}>
+    <div className="doc-title">
       <div className="doc-title-field" data-value={text}>
         <textarea
           ref={fieldRef}

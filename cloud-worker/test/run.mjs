@@ -44,7 +44,7 @@ let worker;
 let anotherIsolate;
 /** The web directory beside the bundle (scripts/bundle-worker.mjs), or null for a source compile. */
 const webDir = bundlePath ? path.join(path.dirname(path.resolve(bundlePath)), "doklin-cloud-web") : null;
-/** The tag the worker's pages carry: the web directory's flowchart build, or "dev". */
+/** The tag the worker's pages carry: the web directory's build of the page's modules, or "dev". */
 const webTag = webDir ? (readdirSync(path.join(webDir, "__web")).find((d) => d !== "fonts") ?? "dev") : "dev";
 if (bundlePath) {
   const href = pathToFileURL(path.resolve(bundlePath)).href;
@@ -3095,10 +3095,10 @@ async function webDirectory(fonts) {
   assert.ok(og.bytes.length > 10000, "the real image, not a placeholder");
   assert.equal((await pub("/_headers")).status, 404, "the rules file is read, never served");
 
-  // The flowchart module, at the tag the worker's pages carry (the diagram
-  // test below checks a page asks for it there) — and only there.
+  // The page's modules, at the tag the worker's pages carry (the tests
+  // below check a page asks for each there) — and only there.
   const tags = readdirSync(path.join(webDir, "__web")).filter((d) => d !== "fonts");
-  assert.equal(tags.length, 1, "one flowchart build in the web directory");
+  assert.equal(tags.length, 1, "one build of the modules in the web directory");
   const [tag] = tags;
   assert.match(tag, /^[0-9a-f]{12}$/, "a content tag");
   const module = await pub(`/__web/${tag}/flowchart.js`);
@@ -3111,8 +3111,17 @@ async function webDirectory(fonts) {
   assert.ok(!/from\s*["']d3/.test(module.text) && !module.text.includes("d3-selection"), "the layout engine alone, without the drawing library it ships beside");
   assert.equal(module.headers.get("x-content-type-options"), "nosniff");
   assert.equal(robots.headers.get("x-content-type-options"), "nosniff", "every file the web directory serves");
-  assert.equal(createHash("sha256").update(module.bytes).digest("hex").slice(0, 12), tag, "the tag is the module's hash");
+  const tables = await pub(`/__web/${tag}/tables.js`);
+  assert.equal(tables.status, 200);
+  assert.match(tables.headers.get("content-type"), /javascript/);
+  assert.equal(tables.headers.get("cache-control"), "public, max-age=31536000, immutable", "one Cache-Control rule matches");
+  assert.equal(tables.headers.get("x-robots-tag"), "noindex");
+  assert.equal(tables.headers.get("x-content-type-options"), "nosniff");
+  assert.ok(tables.text.includes(".dk-table-block") && tables.text.includes("dk-table-over"), "it finds the blocks the worker draws tables in, and lays the header's copy over each");
+  assert.ok(!tables.text.includes("layoutFlowchart") && tables.bytes.length < 8000, "by itself: a page with a table fetches nothing of the flowcharts");
+  assert.equal(createHash("sha256").update(module.bytes).update(tables.bytes).digest("hex").slice(0, 12), tag, "the tag is the hash of the two modules");
   assert.equal((await pub("/__web/abc123/flowchart.js")).status, 404, "another tag names nothing");
+  assert.equal((await pub("/__web/abc123/tables.js")).status, 404);
 
   // The fonts the app bundles, byte for byte.
   for (const [family, file] of fonts) {
@@ -3177,7 +3186,7 @@ await test(`the browser version: ${bundlePath ? "its page, scripts and frame pag
   assert.ok(frame.text.includes("frame-html") && frame.text.includes("frame-ready"), "it asks for the markup and becomes it");
 });
 
-await test(`public: the landing page; robots, icons, the OG image, fonts and the flowchart module (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); an empty folder page; anything else a 404 page`, async () => {
+await test(`public: the landing page; robots, icons, the OG image, fonts and the page's modules (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); an empty folder page; anything else a 404 page`, async () => {
   // The map the validation test left names a root page whose blob never
   // arrived: the domain root IS that page, and it is not there yet.
   const root = await pub("/");
@@ -3193,12 +3202,12 @@ await test(`public: the landing page; robots, icons, the OG image, fonts and the
     ["literata", "literata-latin-opsz-italic.woff2"],
     ["roboto-mono", "roboto-mono-latin-ext-wght-normal.woff2"],
   ];
-  const assetPaths = ["/robots.txt", "/favicon.ico", "/apple-touch-icon.png", "/og.png", "/__web/abc123/flowchart.js", ...fonts.map(([, f]) => `/__web/fonts/${f}`)];
+  const assetPaths = ["/robots.txt", "/favicon.ico", "/apple-touch-icon.png", "/og.png", "/__web/abc123/flowchart.js", "/__web/abc123/tables.js", ...fonts.map(([, f]) => `/__web/fonts/${f}`)];
   // What reaches the worker at those paths names nothing: the web directory
   // answers them on a domain, and the worker 404s without reading the bucket.
   const noBucket = { ...env, DATA: new Proxy({}, { get: () => () => { throw new Error("the bucket was read"); } }) };
   for (const p of [...assetPaths, "/__web/x/app.js"]) {
-    const served = bundlePath && p !== "/__web/abc123/flowchart.js" && p !== "/__web/x/app.js";
+    const served = bundlePath && !p.startsWith("/__web/abc123/") && p !== "/__web/x/app.js";
     assert.equal((await rawGet(p, {}, noBucket)).status, served ? 200 : 404, p);
   }
 
@@ -3243,7 +3252,8 @@ await test("public: a published note renders from its blob — title, noindex, d
   assert.equal(page.headers.get("cache-control"), "no-cache");
   assert.ok(page.text.includes("<title>Sizes</title>"), "the lead heading names the page");
   assert.ok(page.text.includes('<meta name="robots" content="noindex">'));
-  assert.ok(page.text.includes('<meta name="description" content="Sizes Name Role Location Ada Engineer London">'), page.text.match(/<meta name="description"[^>]*>/)?.[0]);
+  // The words alone, cut at 200 characters: nothing of a table's rules, nor of the row that sets its columns.
+  assert.match(page.text, /<meta name="description" content="Sizes Name Role Location Ada Engineer London Person 2 Role 2 City 2 [^":|]{120,}…">/, page.text.match(/<meta name="description"[^>]*>/)?.[0]);
   assert.ok(page.text.includes('<meta property="og:image" content="https://notes.example.com/og.png">'));
   assert.ok(page.text.includes('<meta property="og:url" content="https://notes.example.com/sizes">'));
   assert.ok(page.text.includes("<h1>Sizes</h1>") && page.text.includes("<th>Name</th>"), "the document");
@@ -3385,14 +3395,24 @@ await test("public: every page wears the app's own theme — its tokens light an
   assert.ok(!(await pub("/plan")).text.includes('rel="preload"'), "a framed rendition sets no type of its own, so fetches none");
 });
 
-await test("public: column widths come from the meta sidecar under the app's own table identity; comment markers are stripped; the flowchart module is named only on pages with a flowchart", async () => {
+await test("public: column widths come from the meta sidecar under the app's own table identity; a column is set as the note sets it; comment markers are stripped; each module is named only on the pages that need it", async () => {
   const sizes = await pub("/sizes");
   assert.ok(
-    sizes.text.includes('<table class="dk-cols"><colgroup><col style="width:260px"><col><col style="width:140px"></colgroup>'),
+    sizes.text.includes('<div class="dk-table-block"><div class="dk-table-scroll"><table class="dk-cols"><colgroup><col style="width:260px"><col><col style="width:140px"></colgroup>'),
     "the record found its table — the same id the desktop derived (pinned in verify-harness/tablewidths.test.mjs)",
   );
-  assert.ok(sizes.text.includes('class="dk-table-scroll"'));
-  assert.ok(!sizes.text.includes("flowchart.js"), "no flowchart, no script");
+  assert.equal(sizes.text.match(/<div class="dk-table-block">/g)?.length, 2, "every table in a block of its own");
+  assert.ok(sizes.text.includes('<div class="dk-table-block"><div class="dk-table-scroll"><table>\n<thead>\n<tr>\n<th align="left">Quarter</th>'), "one with no stored widths is in its block and its scroller as it is");
+  // A column set to the middle or the right: said on each of its cells,
+  // and the page's rules go by that.
+  assert.ok(sizes.text.includes('<th align="center">Role</th>') && sizes.text.includes('<td align="center">Engineer</td>'));
+  assert.ok(sizes.text.includes('<th align="right">Location</th>') && sizes.text.includes('<td align="right">London</td>'));
+  assert.ok(sizes.text.includes('.doc :is(th, td)[align="center"] { text-align: center; }') && sizes.text.includes('.doc :is(th, td)[align="right"] { text-align: right; }'));
+  assert.ok(!sizes.text.includes("flowchart.js"), "no flowchart, no flowchart module");
+  const tablesAsked = sizes.text.match(/<script type="module" src="(\/__web\/[a-z0-9]+\/tables\.js)"><\/script>\n<\/body>/)?.[1];
+  assert.ok(tablesAsked, "a page with a table names the tagged tables module, which keeps a header row in view");
+  if (bundlePath) assert.equal((await rawGet(tablesAsked)).status, 200, "at the path the web directory serves it");
+  else assert.equal(tablesAsked, "/__web/dev/tables.js", "a source compile tags its module dev");
 
   const comments = await pub("/comments");
   assert.ok(comments.text.includes("A sentence with a highlighted phrase and more after it."), "the highlight unwrapped, the marker gone");
@@ -3410,6 +3430,7 @@ await test("public: column widths come from the meta sidecar under the app's own
   );
   const asked = diagram.text.match(/<script type="module" src="(\/__web\/[a-z0-9]+\/flowchart\.js)"><\/script>\n<\/body>/)?.[1];
   assert.ok(asked, "the page names the tagged module, which draws its flowcharts");
+  assert.ok(!diagram.text.includes("tables.js"), "no table, no tables module");
   if (bundlePath) assert.equal((await rawGet(asked)).status, 200, "at the path the web directory serves it");
   else assert.equal(asked, "/__web/dev/flowchart.js", "a source compile tags its module dev");
 
@@ -3442,11 +3463,11 @@ await test("public: column widths come from the meta sidecar under the app's own
   assert.ok(ideas.text.includes(".doc .callout {"), "the page carries the callout look");
 });
 
-await test("public: every page the worker draws goes out under the page policy, which runs the flowchart module and nothing written into a note; an html document keeps its sandbox; every answer is nosniff", async () => {
+await test("public: every page the worker draws goes out under the page policy, which runs the page's two modules and nothing written into a note; an html document keeps its sandbox; every answer is nosniff", async () => {
   const policy = (origin) =>
     [
       "default-src 'none'",
-      `script-src ${origin}/__web/${webTag}/flowchart.js`,
+      `script-src ${origin}/__web/${webTag}/flowchart.js ${origin}/__web/${webTag}/tables.js`,
       "style-src 'unsafe-inline'",
       "img-src * data:",
       "media-src *",
@@ -3467,11 +3488,12 @@ await test("public: every page the worker draws goes out under the page policy, 
   const head = await rawGet("/home", { method: "HEAD" });
   assert.equal(head.headers.get("content-security-policy"), policy(HERE), "HEAD says what GET says");
 
-  // No page carries a script of its own: the only one a page ever names is
-  // the module, and only where there is a diagram to draw.
-  for (const p of ["/", "/home", "/sizes", "/plan", "/plan?v=md", "/projects", "/nope"]) {
+  // No page carries a script of its own: the only ones a page ever names
+  // are the modules, each only where there is something for it to do.
+  for (const p of ["/", "/home", "/plan", "/plan?v=md", "/projects", "/nope"]) {
     assert.ok(!(await pub(p)).text.includes("<script"), `${p}: no script`);
   }
+  assert.deepEqual((await pub("/sizes")).text.match(/<script\b[^>]*>/g), [`<script type="module" src="/__web/${webTag}/tables.js">`], "a table: the tables module alone");
 
   // HTML written into a note is drawn as written — the policy, not the
   // renderer, is what keeps it from acting (drive-public.mjs watches a

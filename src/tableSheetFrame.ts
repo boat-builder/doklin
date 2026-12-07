@@ -46,6 +46,7 @@ import {
   setSheetWidths,
   sheetOf,
 } from "./tableSheet";
+import { drawingOf } from "./tableFit";
 
 type Axis = "row" | "column";
 /** A grip as tableGrips.ts keeps one: the frame says which line it is. */
@@ -252,6 +253,8 @@ export class SheetFrame {
     this.block = block;
     const total = this.widths.reduce((sum, width) => sum + width, 0);
     if (block) {
+      // The note's own list of widths stands aside while the sheet's is here.
+      drawingOf(block)?.stand(true);
       block.style.gridTemplateColumns = template;
       block.style.width = `${total}px`;
     }
@@ -278,10 +281,11 @@ export class SheetFrame {
     });
   }
 
-  /** The table's block as the note draws it: without the sheet's widths. */
+  /** The table's block as the note draws it: its own widths again. */
   private undraw() {
     this.block?.style.removeProperty("grid-template-columns");
     this.block?.style.removeProperty("width");
+    drawingOf(this.block)?.stand(false);
     this.block = null;
     this.drawn = "";
   }

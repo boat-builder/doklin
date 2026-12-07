@@ -1,7 +1,11 @@
 // Drives the PUBLIC pages end to end in Chromium — what a visitor gets from
 // a published workspace — against the real worker served by
 // serve-worker.mjs over the seed workspace (cloud-worker/test/seed.mjs):
-// a note's page, the MD/HTML pill and the sandboxed rendition, a folder's
+// a note's page, its tables (a column set as the note sets it, the header row
+// kept in view by the page's tables module, a wide one scrolled sideways on a
+// phone: these in WebKit too where it is installed, since the header's copy
+// is laid out by the page and engines differ there), the MD/HTML pill and
+// the sandboxed rendition, a folder's
 // table of contents, a nested note with its crumb, a note whose frontmatter
 // is left off its page, a flowchart drawn by the page's module (the same
 // picture in light and in dark, laid out for the column on a phone, its
@@ -13,7 +17,7 @@
 //
 //   node verify-harness/serve-worker.mjs --no-app &     # bundles the worker, seeds, serves :8787
 //   node verify-harness/drive-public.mjs
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
 const BASE = process.env.BASE || "http://localhost:8787";
@@ -47,8 +51,8 @@ const browser = await chromium.launch(
     : {},
 );
 
-async function pageIn(options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1200, height: 860 }, ...options });
+async function pageIn(options = {}, from = browser) {
+  const context = await from.newContext({ viewport: { width: 1200, height: 860 }, ...options });
   // What a page's policy refused, where a step can read it. The driver's own
   // script, so no policy applies to it.
   await context.addInitScript(() => {
@@ -76,6 +80,185 @@ step(
   `col width ${colWidth}`,
 );
 await page.screenshot({ path: SHOTS + "public-01-note.png" });
+
+/* 1a — a note's tables: a column is set as the note sets it, the header row
+   stays in view while the rows under it are read, and a table too wide for
+   a phone scrolls sideways in a box of its own with its header's copy */
+const near = (a, b) => Math.abs(a - b) <= 0.5;
+/** The n-th table of the page: its block, its header row and what lies over it. */
+const tableLook = (p, n) =>
+  p.evaluate((n) => {
+    const block = document.querySelectorAll(".dk-table-block")[n];
+    const scroller = block.querySelector(".dk-table-scroll");
+    const table = scroller.querySelector("table");
+    const head = table.tHead.rows[0];
+    const over = block.querySelector(".dk-table-over");
+    const copy = over?.querySelector("thead tr");
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const across = (row) => [...row.cells].map((cell) => [cell.getBoundingClientRect().left, cell.getBoundingClientRect().width]);
+    const aligns = (row) => [...row.cells].map((cell) => getComputedStyle(cell).textAlign).join();
+    // How many lines a cell's words are set in.
+    const lines = (cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    };
+    return {
+      made: document.documentElement.dataset.tables ?? null,
+      top: scrollY + block.getBoundingClientRect().top,
+      block: box(block),
+      head: box(head),
+      aligns: `${aligns(head)} / ${aligns(table.tBodies[0].rows[0])}`,
+      cells: across(head),
+      lines: [...head.cells].map(lines),
+      over: over && {
+        ...box(over),
+        shown: getComputedStyle(over).visibility === "visible",
+        unread: over.getAttribute("aria-hidden") === "true" && over.inert === true,
+        words: copy ? [...copy.cells].map((cell) => cell.textContent).join() : "",
+        aligns: copy ? aligns(copy) : "",
+        cells: copy ? across(copy) : [],
+      },
+      words: [...head.cells].map((cell) => cell.textContent).join(),
+      scroll: [scroller.scrollLeft, scroller.scrollWidth, scroller.clientWidth],
+      page: [document.documentElement.scrollWidth, innerWidth],
+    };
+  }, n);
+/** Whether the copy's cells stand exactly over the header row's own. */
+const over = (look) =>
+  look.over.cells.length === look.cells.length &&
+  look.cells.every(([left, width], i) => near(left, look.over.cells[i][0]) && near(width, look.over.cells[i][1]));
+
+async function tables(name, from) {
+  const say = (what, ok, detail) => step(`${name}: ${what}`, ok, detail);
+  const p = await pageIn({}, from);
+  await p.goto(`${BASE}/sizes`);
+  await poll(async () => (await tableLook(p, 0)).made === "2");
+  await p.evaluate(() => document.fonts.ready);
+  const first = await tableLook(p, 0);
+  say(
+    "a column set to the middle or to the right in the note is set so on its page, in the header row and in every row",
+    first.aligns === "left,center,right / left,center,right",
+    first.aligns,
+  );
+  say(
+    "at the top of a note nothing shows over a table: the copy of its header row is there for the eye alone, and hidden",
+    first.over !== null && !first.over.shown && first.over.unread && first.head.top > 0,
+    JSON.stringify(first.over && { shown: first.over.shown, unread: first.over.unread }),
+  );
+
+  // Into the table's rows: the header row itself is past the top of the window.
+  await p.evaluate((y) => scrollTo(0, y), first.top + 400);
+  const kept = await poll(async () => {
+    const look = await tableLook(p, 0);
+    return look.over.shown && look;
+  });
+  await p.screenshot({ path: `${SHOTS}public-01a-table-header-${name}.png` });
+  say(
+    "scrolled into a table's rows, its header row stays at the top of the window: the copy says what the row says, set the same way, each cell exactly over its column",
+    kept.head.bottom < 0 &&
+      near(kept.over.top, 0) &&
+      kept.over.words === "Name,Role,Location" &&
+      kept.over.aligns === "left,center,right" &&
+      over(kept) &&
+      near(kept.over.left, kept.block.left),
+    `row at ${kept.head.top.toFixed(1)}, copy at ${kept.over.top.toFixed(1)}, cells ${kept.over.cells.map(([, w]) => w.toFixed(1)).join(" ")}`,
+  );
+
+  // The end of the table: the copy goes up with the last rows, then is gone,
+  // and the next table's own shows once its rows are read.
+  await p.evaluate((y) => scrollTo(0, y), first.top + (first.block.bottom - first.block.top) - 15);
+  // (An engine may scroll to a whole pixel.)
+  const leaving = await poll(async () => {
+    const look = await tableLook(p, 0);
+    return look.block.bottom > 10 && look.block.bottom < 20 && look;
+  });
+  const second = await tableLook(p, 1);
+  await p.evaluate((y) => scrollTo(0, y), second.top + 400);
+  const next = await poll(async () => {
+    const look = await tableLook(p, 1);
+    return look.over.shown && look;
+  });
+  const gone = await tableLook(p, 0);
+  say(
+    "the header row leaves with the end of its table, and the next table's takes its place once that one's rows are read",
+    leaving.over.top < 0 &&
+      leaving.over.bottom <= leaving.block.bottom + 0.5 &&
+      !gone.over.shown &&
+      near(next.over.top, 0) &&
+      next.over.words === next.words &&
+      over(next),
+    `leaving at ${leaving.over.top.toFixed(1)} to ${leaving.over.bottom.toFixed(1)}; then "${next.over.words.split(",")[0]}…" at ${next.over.top.toFixed(1)}`,
+  );
+  const refused = await refusedOn(p);
+  say("the page's policy lets the tables module run and refuses nothing", refused.length === 0, JSON.stringify(refused));
+  await p.context().close();
+
+  // A phone: the table of sixteen columns cannot fit, and no word of it is
+  // broken to make it fit. It scrolls sideways in its own box, never the page.
+  const phone = await pageIn({ viewport: { width: 390, height: 844 } }, from);
+  await phone.goto(`${BASE}/sizes`);
+  await poll(async () => (await tableLook(phone, 0)).made === "2");
+  await phone.evaluate(() => document.fonts.ready);
+  const wide = await tableLook(phone, 1);
+  say(
+    "on a phone a table of many columns keeps its words whole and scrolls sideways in a box of its own; the page does not",
+    wide.scroll[1] > wide.scroll[2] &&
+      wide.page[0] === wide.page[1] &&
+      // "Quarter", one word, is set in one line
+      wide.lines[0] === 1 &&
+      near(wide.block.right - wide.block.left, wide.scroll[2]),
+    `table ${wide.scroll[1]}px in a box of ${wide.scroll[2]}; the page ${wide.page[0]} of ${wide.page[1]}; lines ${wide.lines.slice(0, 3).join()}`,
+  );
+  await phone.evaluate((y) => scrollTo(0, y), wide.top + 300);
+  await poll(async () => (await tableLook(phone, 1)).over.shown);
+  await phone.evaluate(() => (document.querySelectorAll(".dk-table-scroll")[1].scrollLeft = 120));
+  const along = await poll(async () => {
+    const look = await tableLook(phone, 1);
+    return look.scroll[0] === 120 && over(look) && look;
+  });
+  await phone.screenshot({ path: `${SHOTS}public-01a-table-phone-${name}.png` });
+  say(
+    "scrolled sideways there, the header row at the top of the window goes along with its columns, cut off at the table's sides",
+    near(along.over.top, 0) &&
+      along.cells[0][0] < along.block.left &&
+      near(along.over.left, along.block.left) &&
+      along.over.right <= along.block.right + 0.5,
+    `first column at ${along.cells[0][0].toFixed(1)}, its copy at ${along.over.cells[0][0].toFixed(1)}; the copy's box ${along.over.left.toFixed(1)} to ${along.over.right.toFixed(1)}`,
+  );
+  await phone.context().close();
+
+  // With scripts off a table is read as written: set the same way, scrolled
+  // the same way, with nothing over it.
+  const plain = await pageIn({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false }, from);
+  await plain.goto(`${BASE}/sizes`);
+  const bare = await plain.evaluate(() => {
+    const [first, second] = document.querySelectorAll(".dk-table-scroll");
+    return {
+      copies: document.querySelectorAll(".dk-table-over").length,
+      aligns: [...first.querySelector("tbody tr").cells].map((cell) => getComputedStyle(cell).textAlign).join(),
+      scrolls: second.scrollWidth > second.clientWidth,
+    };
+  });
+  await plain.context().close();
+  say(
+    "with scripts off a table is still set as the note sets it and still scrolls in its box, with nothing over it",
+    bare.copies === 0 && bare.aligns === "left,center,right" && bare.scrolls,
+    JSON.stringify(bare),
+  );
+}
+await tables("chromium", browser);
+try {
+  const other = await webkit.launch();
+  await tables("webkit", other);
+  await other.close();
+} catch (e) {
+  if (!/Executable doesn't exist|not installed/i.test(String(e.message))) throw e;
+  console.log(`SKIP  webkit: not installed here (${String(e.message).split("\n")[0]})`);
+}
 
 /* 2 — the pill: the html rendition leads, framed and sandboxed; MD switches */
 await page.goto(`${BASE}/plan`);
@@ -114,14 +297,17 @@ await page.locator(".home-crumb").click();
 await poll(async () => (await page.locator(".toc-title").count()) === 1);
 step("the crumb: '← Projects' on a nested note goes back to the folder page", crumbLabel === "Projects" && page.url().endsWith("/projects"));
 
-/* 5 — a note that opens with a frontmatter block: the page is its body alone */
+/* 5 — a note that opens with a frontmatter block: the page is its name and its body */
 await page.goto(`${BASE}/projects/Roadmap/Ship%20the%20boat`);
 await poll(async () => (await page.locator("main.doc p").count()) === 1);
 const shipText = (await page.locator("main.doc").innerText()).trim();
 const shipRules = await page.locator("main.doc hr").count();
 step(
-  "a note's frontmatter is left off its page: the document is the body alone, and the title is the file's name",
-  shipText === "The hull is done." && shipRules === 0 && (await page.title()) === "Ship the boat",
+  "a note's frontmatter is left off its page: the document is the file's name, drawn above it as the app draws it, and the body alone",
+  /^Ship the boat\n+The hull is done\.$/.test(shipText) &&
+    shipRules === 0 &&
+    (await page.locator("main.doc h1").textContent()) === "Ship the boat" &&
+    (await page.title()) === "Ship the boat",
   JSON.stringify(shipText),
 );
 await page.screenshot({ path: SHOTS + "public-05-frontmatter.png" });

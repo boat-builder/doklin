@@ -614,6 +614,32 @@ body,
   background: var(--sheet);
   min-width: 0;
   min-height: 0;
+  /* A column: what stands above and below the note (its title, its tags,
+     the notes that link to it) keeps its own height, and the note takes
+     what is left of the pane, so a note shorter than its pane fills it and
+     nothing scrolls. By the page's own layout: no height is measured and
+     written back here, which would have every element of the note styled
+     again each time one of them changed. */
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-wrap > * {
+  flex: none;
+}
+
+.editor-wrap > [data-milkdown-root] {
+  flex: 1 0 auto;
+}
+
+/* A page takes what is left of the pane and no more: it scrolls inside its
+   own frame. The note behind it has no box in the column. */
+.editor-wrap.is-html-view > .html-view {
+  flex: 1 1 0;
+}
+
+.editor-wrap.is-html-view > [data-milkdown-root] {
+  display: none;
 }
 
 /* ---------- Split view chrome ---------- */
@@ -767,17 +793,13 @@ body,
   cursor: default;
 }
 
-/* With a pane header above, the canvas is ~30px shorter than the full grid
-   row — trim the document's min-height so short docs don't grow a phantom
-   scroll range. */
-.editor-pane.is-split .editor-wrap .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px);
-}
-
+/* As tall as the room the pane's column gives the note (above), and the
+   text as tall as that: a press under a short note's last line is in the
+   note. */
 .editor-wrap .milkdown {
   background: transparent !important;
   color: var(--text-1);
-  min-height: 100%;
+  height: 100%;
 }
 
 /* ---------- Document zoom (⌘+ / ⌘- / ⌘0) ----------
@@ -801,7 +823,7 @@ body,
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 64px 64px 240px;
-  min-height: calc(100vh - var(--bar-h) - 1px);
+  min-height: 100%;
   font-family: var(--font-text);
   font-size: calc(var(--doc-size) * var(--doc-zoom, 1));
   line-height: var(--doc-leading);
@@ -917,8 +939,8 @@ body,
    are shown and the page has some, the frame's box gives the column its
    width — the gutter a note reserves for its own cards. */
 .html-view {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  min-height: 0;
 }
 
 .html-frame-box {
@@ -1839,55 +1861,214 @@ body,
 }
 
 /* Tables (tables.ts; what every editor's table shares is styles/table.css):
-   as wide as their content (not stretched to the column), a step smaller
+   as wide as what they hold (not stretched to the column), a step smaller
    than the text, warm hairlines and a tinted header row in the body weight.
-   A cell wraps past 42ch unless a drag gave its column a width. The
-   scroller adds room above and below, and may run 64px into the right
-   margin before it scrolls, as the viewer lets a wide table bleed. */
+
+   A table is drawn a row at a time (tableFit.ts). Every row is a box of
+   its own, a grid with the columns' set widths, so nothing typed in one row
+   moves another, and a row out of view is left to the browser to skip
+   (content-visibility): a table of thousands of cells costs what the rows
+   on screen cost. The widths are written on the table's block as that
+   block's own `grid-template-columns`, which says nothing of a block and
+   which everything down to the rows takes by name. A custom property there
+   would be handed to every cell, and WebKit styles each of them again when
+   one changes; a property taken by name restyles the rows alone.
+
+   A column with no width of its own is as wide as what it holds, and a
+   cell wraps past 42ch: that is asked of a copy of the cell
+   (`.dk-table-measure`), never of the cell in its row, which is as wide as
+   its column.
+
+   A table wider than the text's column grows into the margins on both
+   sides and then scrolls sideways (tablePane.ts writes how far on its
+   room). The scroller leaves room clear above its table and under it. */
 .editor-wrap .milkdown .dk-table {
+  --dk-table-above: 18px;
+  --dk-table-under: 10px;
   margin: 0.6em 0;
 }
 
+.editor-wrap .milkdown .dk-table-room {
+  position: relative;
+}
+
 .editor-wrap .milkdown .dk-table-scroller {
-  margin: 2px -64px -8px 0;
-  padding: 16px 0 18px;
+  margin: 2px 0 -8px;
+  padding: calc(var(--dk-table-above) - 2px) 0 calc(var(--dk-table-under) + 8px);
 }
 
-@media (max-width: 720px) {
-  .editor-wrap .milkdown .dk-table-scroller {
-    margin-right: -28px;
-  }
+.editor-wrap .milkdown .dk-table :is(.dk-table-room, .dk-table-scroller, .dk-table-frame, table, tbody, tr, .dk-table-over, .dk-table-head, .dk-table-head-row) {
+  grid-template-columns: inherit;
 }
 
+/* prosemirror-tables' resizing sets a width and a least width on the table
+   for a table it would draw itself: here the rows say how wide it is. */
 .editor-wrap .milkdown .dk-table table {
-  width: max-content;
+  display: block;
+  width: max-content !important;
+  min-width: 0 !important;
   max-width: none;
+  margin: 0;
+  /* The stock css cuts a table off at its box: a sheet's header row and
+     first column are stuck to the pane, not to the table. */
+  overflow: visible;
+}
+
+/* A step smaller than the text: the table, and the copy of its header row
+   that lies over it. */
+.editor-wrap .milkdown .dk-table table,
+.editor-wrap .milkdown .dk-table .dk-table-head {
   font-size: 0.94em;
   line-height: 1.45;
 }
 
+.editor-wrap .milkdown .dk-table colgroup {
+  display: none;
+}
+
+/* The rules: one at each cell's right and bottom, and the table's own at
+   its top and left, so every cell is set alike. */
+.editor-wrap .milkdown .dk-table tbody {
+  display: block;
+  border: 0 solid var(--table-rule);
+  border-width: 1px 0 0 1px;
+}
+
+/* A row not yet drawn is taken to be one line high: a paragraph's line, a
+   cell's padding and its rule. */
+.editor-wrap .milkdown .dk-table tr {
+  display: grid;
+  contain: layout paint style;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(1em * var(--doc-leading) + 13px);
+}
+
+/* A row an end of the selection is in is always drawn (tableFit.ts). */
+.editor-wrap .milkdown .dk-table tr.dk-row-kept {
+  content-visibility: visible;
+}
+
 .editor-wrap .milkdown .dk-table th,
-.editor-wrap .milkdown .dk-table td {
-  border: 1px solid var(--table-rule);
+.editor-wrap .milkdown .dk-table td,
+.editor-wrap .milkdown .dk-table .dk-table-cell {
+  display: block;
+  min-width: 0;
   padding: 6px 10px;
-  vertical-align: top;
+  border: 0 solid var(--table-rule);
+  border-width: 0 1px 1px 0;
 }
 
-.editor-wrap .milkdown .dk-table td:not([data-colwidth]):not(.column-resize-dragging),
-.editor-wrap .milkdown .dk-table th:not([data-colwidth]):not(.column-resize-dragging) {
-  max-width: 42ch;
-}
-
-.editor-wrap .milkdown .dk-table th {
+.editor-wrap .milkdown .dk-table th,
+.editor-wrap .milkdown .dk-table .dk-table-head-row > .dk-table-cell {
   background: var(--table-head);
   font-weight: inherit;
   text-align: left;
 }
 
+/* The row under the pointer, tinted, so a wide row is followed across. */
+@media (hover: hover) {
+  .editor-wrap .milkdown .dk-table:not(.dk-sheet) tr:hover > td {
+    background: var(--table-row-hover);
+  }
+}
+
 .editor-wrap .milkdown .dk-table th p,
-.editor-wrap .milkdown .dk-table td p {
+.editor-wrap .milkdown .dk-table td p,
+.editor-wrap .milkdown .dk-table .dk-table-cell p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* What lies over a table (tablePane.ts): a shadow on each edge more of the
+   table is past, and a copy of the header row that stays at the top of the
+   pane while the table's rows go by. As tall as the table and as wide as
+   its room. Nothing of it is in the pointer's way but the copy while it
+   shows. */
+.editor-wrap .milkdown .dk-table-over {
+  position: absolute;
+  inset: var(--dk-table-above) 0 var(--dk-table-under);
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.editor-wrap .milkdown .dk-table-over::before,
+.editor-wrap .milkdown .dk-table-over::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.editor-wrap .milkdown .dk-table-over::before {
+  left: 0;
+  background: linear-gradient(to right, var(--table-more), transparent);
+}
+
+.editor-wrap .milkdown .dk-table-over::after {
+  right: 0;
+  background: linear-gradient(to left, var(--table-more), transparent);
+}
+
+.editor-wrap .milkdown .dk-table-over.more-before::before,
+.editor-wrap .milkdown .dk-table-over.more-after::after {
+  opacity: 1;
+}
+
+/* The box sticks, by the page's own layout, and cuts the copied row off at
+   the room's sides; the row in it is moved sideways with the table. The
+   box is the one thing here that is cut off: a box that cuts off what is
+   in it, above one that sticks, is what WebKit would stick it to. */
+.editor-wrap .milkdown .dk-table-head {
+  position: sticky;
+  top: 0;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: clip;
+  visibility: hidden;
+  background: var(--sheet);
+  box-shadow: 0 6px 8px -6px var(--table-head-shadow);
+  cursor: default;
+}
+
+.editor-wrap .milkdown .dk-table-over.is-stuck .dk-table-head {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.editor-wrap .milkdown .dk-table-head-row {
+  display: grid;
+  width: max-content;
+  border: 0 solid var(--table-rule);
+  border-width: 1px 0 0 1px;
+}
+
+/* Copies of cells, each as wide as it wants to be up to the measure a
+   cell wraps at. Never seen, and in nothing's way. */
+.editor-wrap .milkdown .dk-table .dk-table-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.editor-wrap .milkdown .dk-table .dk-table-measure > .dk-table-cell {
+  flex: none;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 42ch;
 }
 
 /* Task lists: the checked box takes the accent. */
@@ -1918,18 +2099,17 @@ body,
    around them. The cell the selection started in stays clear: it is the one
    typing goes to. prosemirror-tables' stock css lays an ::after over every
    selected cell; the edge classes say which of its sides are the
-   selection's own. The layer runs a pixel past the cell, over the rules
-   between cells, so the outline sits on them (the stock css clips a table
-   to its box, which would cut that pixel off at the table's own edge). */
-.editor-wrap .milkdown .dk-table table {
-  overflow: visible;
-}
-
+   selection's own. A row is cut off at its own box, so the layer runs over
+   the rules at a cell's left, right and bottom, and stays inside its top. */
 .editor-wrap .milkdown .dk-table .selectedCell::after {
-  inset: -1px;
+  inset: 0 -1px -1px -1px;
   border: 0 solid var(--accent);
   background: var(--accent-wash);
   opacity: 1;
+}
+
+.editor-wrap .milkdown .dk-table tr > .selectedCell:first-child::after {
+  left: 0;
 }
 
 .editor-wrap .milkdown .dk-table .selectedCell.selected-first::after {
@@ -2143,11 +2323,8 @@ body,
    tableSheetFrame.ts beside ProseMirror's element, and writes the columns'
    widths on the table's block.
 
-   What makes a sheet fast is here: every row is a box of its own (a grid
-   with the columns' set widths), so nothing in one row moves another, and a
-   row out of view is not laid out or painted until it comes near
-   (content-visibility). A sheet's text is 13px in rows 25px high, and is
-   not part of document zoom. */
+   A sheet's text is 13px in rows 25px high, one line a cell, and is not
+   part of document zoom. */
 .editor-wrap .milkdown {
   --dk-sheet-gutter: 40px;
   --dk-sheet-strip: 14px;
@@ -2205,69 +2382,48 @@ body,
   display: none !important;
 }
 
-/* The widths are the frame's, written on the table's block: how wide the
-   table is, and its columns as the block's own `grid-template-columns`,
-   which says nothing of a block and which the rows take by name. A custom
-   property there, or on anything above, would be handed to every cell, and
-   WebKit styles each of them again when one changes; a property taken by
-   name restyles the rows alone. The widths the note's view sets on the
-   table and its columns (tableResize.ts) stand aside. */
+/* A sheet's table is drawn as the note's is, a row at a time (the rules for
+   `.dk-table`, far above): what is here is what a sheet does its own way.
+   The widths are the frame's, written on the table's block where the
+   note's were: how wide the table is, and its columns. Nothing of the
+   note's room for a table stands. */
 .editor-wrap .milkdown .dk-sheet {
   margin: 0;
 }
 
-.editor-wrap .milkdown .dk-sheet .dk-table-scroller {
+.editor-wrap .milkdown .dk-sheet :is(.dk-table-room, .dk-table-scroller, .dk-table-frame) {
   margin: 0;
   padding: 0;
   overflow: visible;
 }
 
-.editor-wrap .milkdown .dk-sheet .dk-table-scroller,
-.editor-wrap .milkdown .dk-sheet table,
-.editor-wrap .milkdown .dk-sheet tbody,
-.editor-wrap .milkdown .dk-sheet tr {
-  grid-template-columns: inherit;
+.editor-wrap .milkdown .dk-sheet .dk-table-over {
+  display: none;
 }
 
 .editor-wrap .milkdown .dk-sheet table {
-  display: block;
   width: 100% !important;
-  min-width: 0 !important;
-  margin: 0;
   font-size: 13px;
   line-height: 18px;
 }
 
-.editor-wrap .milkdown .dk-sheet colgroup {
-  display: none;
-}
-
+/* The strip and the row numbers are the table's top and left rules. */
 .editor-wrap .milkdown .dk-sheet tbody {
-  display: block;
+  border: 0;
 }
 
+/* A row is as tall as the sheet says, drawn or not: the height the note
+   last drew it at is not kept, and the note keeps none of the sheet's. */
 .editor-wrap .milkdown .dk-sheet tr {
-  display: grid;
   height: var(--dk-sheet-row);
-  contain: layout paint style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto var(--dk-sheet-row);
+  contain-intrinsic-block-size: var(--dk-sheet-row);
 }
 
 .editor-wrap .milkdown .dk-sheet th,
 .editor-wrap .milkdown .dk-sheet td {
-  display: block;
-  min-width: 0;
   height: var(--dk-sheet-row);
   padding: 3px 8px;
-  border: 0 solid var(--table-rule);
-  border-width: 0 1px 1px 0;
   background: var(--sheet);
-}
-
-.editor-wrap .milkdown .dk-sheet td:not([data-colwidth]):not(.column-resize-dragging),
-.editor-wrap .milkdown .dk-sheet th:not([data-colwidth]):not(.column-resize-dragging) {
-  max-width: none;
 }
 
 .editor-wrap .milkdown .dk-sheet th {
@@ -2287,7 +2443,20 @@ body,
 }
 
 /* The header row and the first column stay in view. Cells that stay lie
-   over the wash of selected ones passing under them. */
+   over the wash of selected ones passing under them, and the header row
+   over the first cells of the rows passing under it.
+
+   A row that is drawn is no layer of its own here. What a row is cut off
+   at its box by (`contain`, far above) also has it painted as one piece,
+   its stuck first cell with it, and a browser that moves stuck boxes
+   without asking the page (Chromium) then needs a layer for every stuck
+   cell and another for the rest of each row after it: two a row, and a
+   frame of scrolling three times as long. Left out of that, the rows'
+   cells are painted together and their first cells over them. */
+.editor-wrap .milkdown .dk-sheet tr.dk-row-kept {
+  contain: none;
+}
+
 .editor-wrap .milkdown .dk-sheet tr > :first-child {
   position: sticky;
   left: var(--dk-sheet-gutter);
@@ -2297,7 +2466,7 @@ body,
 .editor-wrap .milkdown .dk-sheet tr:first-child {
   position: sticky;
   top: var(--dk-sheet-strip);
-  z-index: 3;
+  z-index: 4;
   contain: none;
   content-visibility: visible;
 }
@@ -2308,17 +2477,6 @@ body,
 
 .editor-wrap .milkdown.is-scrolled-down .dk-sheet tr:first-child {
   box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.22);
-}
-
-/* Selected cells. A row is cut off at its own box, so the wash and the
-   outline run over the rules at a cell's left, right and bottom, and stay
-   inside its top. */
-.editor-wrap .milkdown .dk-sheet .selectedCell::after {
-  inset: 0 -1px -1px -1px;
-}
-
-.editor-wrap .milkdown .dk-sheet tr > .selectedCell:first-child::after {
-  left: 0;
 }
 
 /* The cell that shows all it holds: the one selected alone, or typed in.
@@ -2335,7 +2493,7 @@ body,
 
 .editor-wrap .milkdown .dk-sheet tr:first-child.dk-sheet-open-row {
   position: sticky;
-  z-index: 3;
+  z-index: 4;
 }
 
 .editor-wrap .milkdown .dk-sheet .dk-sheet-open {
@@ -2381,6 +2539,7 @@ body,
 .editor-wrap .milkdown .dk-sheet-wrap tr {
   height: auto;
   min-height: var(--dk-sheet-row);
+  contain-intrinsic-block-size: auto var(--dk-sheet-row);
 }
 
 .editor-wrap .milkdown .dk-sheet-wrap th,
@@ -2408,7 +2567,7 @@ body,
 .editor-wrap .milkdown > .sheet-strip {
   position: sticky;
   top: 0;
-  z-index: 5;
+  z-index: 6;
   display: flex;
   height: var(--dk-sheet-strip);
   box-sizing: border-box;
@@ -2533,7 +2692,7 @@ body,
 .editor-wrap .milkdown > .sheet-gutter {
   position: sticky;
   left: 0;
-  z-index: 4;
+  z-index: 5;
   width: var(--dk-sheet-gutter);
   height: 0;
 }
@@ -2564,7 +2723,7 @@ body,
   position: sticky;
   top: 0;
   left: 0;
-  z-index: 4;
+  z-index: 5;
   width: var(--dk-sheet-port-width, 100%);
   height: 0;
   pointer-events: none;
@@ -3549,22 +3708,26 @@ input[type="checkbox"]:focus-visible {
 
 /* ---------- Conflict banner ---------- */
 
-/* Over the top of the document it is about, and stays there as it scrolls. */
+/* What stands over a pane's document (a change on disk, who else holds the
+   note, the old version shown): above the pane's scroller, so it stays
+   while the document scrolls and nothing of the document goes under it. */
+.pane-banners {
+  flex: none;
+  background: var(--sheet);
+}
+
 .conflict-banner {
-  position: sticky;
-  top: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 10px 16px;
-  margin: 8px 12px 0;
+  margin: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--hover);
   color: var(--text-1);
   font-size: var(--fs-md);
-  z-index: 4;
 }
 
 .conflict-banner-text {
@@ -4788,10 +4951,16 @@ body.tree-dragging.tree-drag-invalid * {
   cursor: text;
 }
 
-/* Reserve a right-hand gutter for the comment rail when comments exist; the
-   centered content column shifts left into the remaining space. */
+/* Room for the comment rail when comments exist, kept clear by the
+   editor's own element: what is inside its padding is the room the note
+   has, which a wide table grows into (tablePane.ts), and the rail is
+   outside it. The text's column stands against the rail. */
+.editor-wrap.has-comments:not(.is-sheet) .milkdown {
+  padding-right: var(--comments-gutter);
+}
+
 .editor-wrap.has-comments .milkdown .ProseMirror {
-  margin-right: var(--comments-gutter);
+  margin-right: 0;
 }
 
 /* ---------- The outline ("On this page", DocOutline.tsx) ----------
@@ -5549,6 +5718,10 @@ body.tree-dragging.tree-drag-invalid * {
    it, so a long title wraps instead of scrolling. */
 .doc-title {
   position: relative;
+  /* All of the pane's width up to the column's, said outright: in the
+     pane's column of boxes (.editor-wrap) one centred by its margins is
+     otherwise only as wide as what it holds. */
+  width: 100%;
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 64px 64px 0;
@@ -5614,15 +5787,9 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--error-ink);
 }
 
-/* Under a title the note starts closer, and is a viewport tall less the
-   title, so a short note does not scroll. */
+/* Under a title the note starts closer. */
 .editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
   padding-top: 32px;
-  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px));
-}
-
-.editor-pane.is-split .editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px));
 }
 
 /* A note that opens with a heading keeps part of the heading's gap, so the
@@ -5653,6 +5820,7 @@ body.tree-dragging.tree-drag-invalid * {
    decorated. The rest of the block, when there is any, is a closed
    disclosure under them, as the file has it. */
 .doc-tags {
+  width: 100%;
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 14px 64px 0;
@@ -5775,15 +5943,6 @@ body.tree-dragging.tree-drag-invalid * {
 .editor-wrap:has(> .doc-tags) .doc-title-problem {
   z-index: 1;
   background: var(--canvas);
-}
-
-/* Under a title and its tags the note is a viewport tall less both. */
-.editor-wrap:has(> .doc-tags) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px));
-}
-
-.editor-pane.is-split .editor-wrap:has(> .doc-tags) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px));
 }
 
 .editor-wrap.is-html-view > .doc-tags {
@@ -5966,6 +6125,7 @@ body.tree-dragging.tree-drag-invalid * {
    page width and side padding of .doc-title) and in the app's face: the list
    is the app's, not part of the note's text. */
 .doc-linked-from {
+  width: 100%;
   max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
   margin: 0 auto;
   padding: 0 64px 88px;
@@ -5985,6 +6145,7 @@ body.tree-dragging.tree-drag-invalid * {
 .editor-wrap.has-comments > .doc-title,
 .editor-wrap.has-comments > .doc-tags,
 .editor-wrap.has-comments > .doc-linked-from {
+  width: calc(100% - var(--comments-gutter));
   margin-right: var(--comments-gutter);
 }
 
@@ -6084,15 +6245,11 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-1);
 }
 
-/* With the list after it a note ends closer, and is a viewport tall less
-   the list too: under a short note the list shows without a scroll. */
+/* With the list after it a note ends closer. Under a short note the list
+   shows without a scroll: the note takes only what the list leaves of the
+   pane. */
 .editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
   padding-bottom: 56px;
-  min-height: calc(100vh - var(--bar-h) - 1px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px) - var(--doc-links-h, 0px));
-}
-
-.editor-pane.is-split .editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
-  min-height: calc(100vh - var(--bar-h) - 1px - 30px - var(--doc-title-h, 0px) - var(--doc-tags-h, 0px) - var(--doc-links-h, 0px));
 }
 
 /* An old version stands in the document area: the list is the live document's. */
@@ -6101,22 +6258,15 @@ body.tree-dragging.tree-drag-invalid * {
 }
 
 /* Under an html page, which scrolls inside its own frame: a line along the
-   pane's foot that opens when pressed. The frame ends where it begins. */
+   pane's foot that opens when pressed. It comes after the page in the
+   pane's column, so the frame ends where it begins. */
 .editor-wrap.is-html-view > .doc-linked-from {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 6;
+  width: 100%;
   max-width: none;
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--border);
   background: var(--sheet);
-}
-
-.editor-wrap.is-html-view:has(> .doc-linked-from) > .html-view {
-  bottom: var(--doc-links-h, 0px);
 }
 
 .doc-linked-from.is-bar .doc-linked-from-head {
@@ -7030,9 +7180,6 @@ body.tree-dragging.tree-drag-invalid * {
 }
 
 .version-banner {
-  position: sticky;
-  top: 0;
-  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;

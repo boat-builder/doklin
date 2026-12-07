@@ -7,6 +7,7 @@
 // doklin-cloud-web/, beside the worker file:
 //
 //   __web/<tag>/flowchart.js the standalone flowchart module (cloud-worker/web/flowchart-entry.ts)
+//   __web/<tag>/tables.js    the standalone tables module (cloud-worker/web/tables-entry.ts)
 //   __web/fonts/<file>       the fonts src/styles/fonts.css names, from src/assets/fonts/
 //   favicon.ico, apple-touch-icon.png   the app's own, from public/
 //   og.png, robots.txt, _headers        from cloud-worker/web/
@@ -15,9 +16,9 @@
 //   app/gate.js              what the page runs first (src/web/gate.js), as written
 //   app/frame.html           the page an html document is shown in, served at /app/frame
 //
-// The tag is a short content hash of the flowchart module, spliced into the
-// worker (cloud-worker/src/assets.ts) so its pages ask for the module at the
-// path this build wrote it to.
+// The tag is a short content hash of the two modules, spliced into the
+// worker (cloud-worker/src/assets.ts) so its pages ask for each module at
+// the path this build wrote it to.
 //
 // The release workflow attaches both to every GitHub release —
 // `doklin-cloud-worker.js` and `doklin-cloud-web.tar.gz`, which unpacks to the
@@ -89,6 +90,12 @@ async function buildFlowchartModule() {
   return bundle(path.join(workerDir, "web", "flowchart-entry.ts"), "flowchart");
 }
 
+// The standalone tables module (cloud-worker/web/tables-entry.ts): what keeps
+// a table's header row in view on a public page, as one ES file.
+async function buildTablesModule() {
+  return bundle(path.join(workerDir, "web", "tables-entry.ts"), "tables");
+}
+
 /**
  * The browser version of the app: the page at the repository's top
  * (app.html) and everything its script imports, built the way the Mac app's
@@ -138,8 +145,8 @@ function fontFiles() {
 
 /**
  * Write the web directory to `dir` (emptied first) and return its tag: the
- * flowchart module's content hash. `app: false` leaves the browser version
- * out.
+ * content hash of the page's modules, the flowchart module's bytes and then
+ * the tables module's. `app: false` leaves the browser version out.
  */
 export async function buildWeb(dir, { app = true } = {}) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -150,9 +157,11 @@ export async function buildWeb(dir, { app = true } = {}) {
   };
   const copy = (rel, from) => put(rel, fs.readFileSync(from));
 
-  const module = await buildFlowchartModule();
-  const tag = createHash("sha256").update(module).digest("hex").slice(0, 12);
-  put(`__web/${tag}/flowchart.js`, module);
+  const flowchart = await buildFlowchartModule();
+  const tables = await buildTablesModule();
+  const tag = createHash("sha256").update(flowchart).update(tables).digest("hex").slice(0, 12);
+  put(`__web/${tag}/flowchart.js`, flowchart);
+  put(`__web/${tag}/tables.js`, tables);
   for (const [family, file] of fontFiles()) {
     copy(`__web/fonts/${file}`, path.join(repoRoot, "src", "assets", "fonts", family, file));
   }

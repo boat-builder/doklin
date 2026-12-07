@@ -28,6 +28,7 @@ import { $prose } from "@milkdown/kit/utils";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { hasClosedLink, linkContextCtx } from "./linkMark";
+import { glideTo } from "./panePlace";
 
 // What the host does with a followed link. The href is passed through
 // verbatim — exactly what the markdown says — so the host can tell an external
@@ -85,7 +86,7 @@ function scrollToAnchor(view: EditorView, fragment: string): boolean {
   const headings = view.dom.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6");
   for (const h of headings) {
     if (h.id === want || slug(h.textContent ?? "") === slug(want)) {
-      h.scrollIntoView({ block: "start", behavior: "smooth" });
+      glideTo(h, "start");
       return true;
     }
   }

@@ -30,9 +30,12 @@
 //    editorStateOptionsCtx — the hook applied to the final EditorState
 //    options.
 //
-// 2. The node view. columnResizing applies live widths through
-//    table.firstChild, a <colgroup>. ResizableTableNodeView keeps one,
-//    synced from cell attrs, on the table's own view (tableCells.ts).
+// 2. The node view. columnResizing says the width a border is dragged to
+//    on table.firstChild, a <colgroup>. ResizableTableNodeView keeps one,
+//    synced from cell attrs, on the table's own view (tableCells.ts). The
+//    colgroup draws nothing here: a table's rows are boxes of their own, and
+//    the table's drawing (tableFit.ts) reads the widths off it into the list
+//    the rows take.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { Node } from "@milkdown/kit/prose/model";
@@ -49,6 +52,7 @@ import {
   updateColumnsOnResize,
 } from "@milkdown/kit/prose/tables";
 import { TableNodeView } from "./tableCells";
+import { COLUMN_MIN, TableDrawing, tableFitPlugin } from "./tableFit";
 import {
   applyTableWidths,
   readTableWidths,
@@ -56,36 +60,37 @@ import {
   type TableCols,
 } from "./tableWidths";
 
-// Must match columnResizing()'s defaultCellMinWidth so the widths this node
-// view renders agree with the plugin's live-drag feedback.
-const DEFAULT_CELL_MIN_WIDTH = 100;
-
 class ResizableTableNodeView extends TableNodeView {
   private colgroup: HTMLTableColElement;
+  private drawing: TableDrawing;
 
-  constructor(node: Node) {
+  constructor(node: Node, view: EditorView, getPos: () => number | undefined) {
     super(node);
     this.colgroup = document.createElement("colgroup");
     this.table.insertBefore(this.colgroup, this.contentDOM);
-    this.table.style.setProperty(
-      "--default-cell-min-width",
-      `${DEFAULT_CELL_MIN_WIDTH}px`
-    );
-    updateColumnsOnResize(node, this.colgroup, this.table, DEFAULT_CELL_MIN_WIDTH);
+    updateColumnsOnResize(node, this.colgroup, this.table, COLUMN_MIN);
+    const parts = { block: this.dom, room: this.room, scroller: this.scroller, body: this.contentDOM };
+    this.drawing = new TableDrawing(view, getPos, parts, this.table, this.colgroup, node);
   }
 
   override update(node: Node): boolean {
     const shown = this.node;
     if (!super.update(node)) return false;
-    if (node !== shown)
-      updateColumnsOnResize(node, this.colgroup, this.table, DEFAULT_CELL_MIN_WIDTH);
+    if (node !== shown) {
+      updateColumnsOnResize(node, this.colgroup, this.table, COLUMN_MIN);
+      this.drawing.changed(node);
+    }
     return true;
+  }
+
+  destroy(): void {
+    this.drawing.destroy();
   }
 }
 
 export const resizableTableView = $view(
   tableSchema.node,
-  () => (node: Node) => new ResizableTableNodeView(node)
+  () => (node: Node, view: EditorView, getPos: () => number | undefined) => new ResizableTableNodeView(node, view, getPos)
 );
 
 // ---------- Read-only views ----------
@@ -171,7 +176,7 @@ function displayColumnWidth(
     table,
     (dom as HTMLTableElement).firstChild as HTMLTableColElement,
     dom as HTMLTableElement,
-    DEFAULT_CELL_MIN_WIDTH,
+    COLUMN_MIN,
     col,
     width
   );
@@ -354,8 +359,9 @@ export function enableColumnResizing(ctx: Ctx, store?: TableWidthStore) {
       doc:
         opts.doc && store ? applyTableWidths(opts.doc, store.initial) : opts.doc,
       plugins: [
-        columnResizing({ View: null }),
+        columnResizing({ View: null, defaultCellMinWidth: COLUMN_MIN }),
         readOnlyColumnResizing(),
+        tableFitPlugin(),
         ...(store ? [tableWidthsWatcher(store.sink)] : []),
         ...(opts.plugins ?? []),
       ],
