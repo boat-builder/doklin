@@ -1,0 +1,2 @@
+patchedDependencies:
+  '@milkdown/transformer@7.21.1': patches/@milkdown__transformer@7.21.1.patch

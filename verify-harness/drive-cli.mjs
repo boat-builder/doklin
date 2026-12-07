@@ -1381,7 +1381,28 @@ await check("mv: onto something that is there is a conflict (exit 5); nothing to
   "nothing moved": same((await doklin(editorBox, ["ls", "Library/Drive/Old"])).json.documents.map((d) => d.path), ["Library/Drive/Old/alpha2", "Library/Drive/Old/gamma"]),
 }));
 
+await check("a dot in a document's own name is no extension: every command takes the name as it is", async () => {
+  const name = "Library/Drive/Push test 17.06";
+  const made = await doklin(editorBox, ["write", name], { input: "# Push test\n" });
+  const info = await doklin(editorBox, ["info", name]);
+  const edited = await doklin(editorBox, ["edit", name, "--find", "Push", "--replace", "Pushed"]);
+  const read = await doklin(editorBox, ["read", name]);
+  const moved = await doklin(editorBox, ["mv", name, "Library/Drive/Push test 17.07"]);
+  const gone = await doklin(editorBox, ["rm", "Library/Drive/Push test 17.07"]);
+  return {
+    "write makes it, as markdown": made.code === 0 && made.json.path === name && made.json.file === "Push test 17.06.md",
+    "info finds it": info.code === 0 && info.json.path === name,
+    "edit changes it": edited.code === 0,
+    "read prints it": read.code === 0 && /Pushed test/.test(String(read.out)),
+    "mv renames it to another": moved.code === 0,
+    "rm removes it": gone.code === 0 && gone.json.path === "Library/Drive/Push test 17.07",
+    "a file of another kind is still refused, and told how to be a document": refused(await doklin(editorBox, ["write", "Library/Drive/node.js"], { input: "x" }), 2, /"node\.js" is neither.*say which version: --md or --html/),
+  };
+});
+
 await check("rm: one version with --html or --md, never the last; the whole document with its comments; --dry-run only says; a page outlives its document; a plain file is refused", async () => {
+  const RESTORE = "doklin cannot bring it back. A person can, in the Doklin app: Recently deleted lists it for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash.";
+  const rmHelp = await doklin(editorBox, ["help", "rm"]);
   const dry = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--html", "--dry-run"]);
   const html = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--html"]);
   const info = (await doklin(editorBox, ["info", "Library/Drive/Old/alpha2"])).json;
@@ -1395,12 +1416,13 @@ await check("rm: one version with --html or --md, never the last; the whole docu
   const listed = (await published()).find((p) => p.slug === alphaPage.slug) ?? {};
   return {
     "--dry-run says what would go": dry.code === 0 && same(dry.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["html"], threadsRemoved: 1, removed: false }),
-    "--html removes the html, and the threads that were on it": html.code === 0 && same(html.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["html"], threadsRemoved: 1 }),
+    "--html removes the html, and the threads that were on it": html.code === 0 && same(html.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["html"], threadsRemoved: 1, restore: RESTORE }),
     "the document keeps its markdown": info.md.file === "alpha2.md" && info.html === undefined && info.comments === 0,
     "the last version cannot go that way": refused(last, 5, /only version/) && last.problem.code === "last_version",
     "a version that is not there is exit 3": refused(noHtml, 3, /no html version/),
     "rm --dry-run of the document": dryWhole.code === 0 && dryWhole.json.removed === false && stillThere,
-    "the whole document, by either name": whole.code === 0 && same(whole.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["md"], stillPublic: [alphaPage.url] }),
+    "the whole document, by either name": whole.code === 0 && same(whole.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["md"], stillPublic: [alphaPage.url], restore: RESTORE }),
+    "and says who can bring it back, as rm's help does": /only a person can restore it, in the Doklin app/.test(String(rmHelp.out).replace(/\s+/g, " ")),
     "it is gone": refused(gone, 3),
     "its page answers 404 and is listed as missing": page.status === 404 && listed.missing === true && listed.path === "Library/Drive/Old/alpha2",
     "a plain file is bad usage": refused(await doklin(editorBox, ["rm", "Library/Drive/Old/data.csv", "--json"]), 2, /Doklin syncs markdown and html documents only — "data\.csv" is neither/),
@@ -1802,7 +1824,7 @@ if (!canTty) {
       "publish --dry-run": /Would publish the folder Library\/Drive at http:\S+ — \d+ documents would be public:/.test(publish.out) && publish.out.includes("\n  Library/Drive/typed\n"),
       published: /\/home  Library\/Home  \(the home page; published by /.test(pages.out) && pages.out.includes("its document is gone, so it answers 404"),
       search: search.out.includes("Library/Drive/typed\n  3: By machine.") && search.out.includes("1 document."),
-      "rm --dry-run": rmDry.out.includes("Would remove the document Library/Drive/typed (markdown), and its comments.") && !rmDry.out.includes("Trash"),
+      "rm --dry-run": rmDry.out.includes("Would remove the document Library/Drive/typed (markdown), and its comments.\nRemoving it cannot be undone from here: only a person can restore it, in the Doklin app (doklin help rm).") && !rmDry.out.includes("Trash"),
       rm: rm.out.includes("Removed the document Library/Drive/typed (markdown), and its comments.") && rm.out.includes("keeps a copy in its Trash"),
       "--json on a terminal is JSON": json.code === 0 && JSON.parse(json.out.slice(json.out.indexOf("{"))).agent.name === "Terminal bot",
     };

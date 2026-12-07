@@ -91,8 +91,11 @@ export function versionFlag(raw: unknown): Version | null | Refusal {
   return new Refusal(400, 'a version is "md" or "html"');
 }
 
-/** Whether a name carries an extension of its own (`chart.png`, not `plan`). */
-const hasExtension = (path: string): boolean => /[^.]\.[^./]+$/.test(basename(path));
+/** Whether a name ends the way a file of some other kind does (`chart.png`,
+ *  `backup.7z`): a dot, then letters and digits with a letter among them. A
+ *  dot in a document's own name is none: `Push test 17.06`, `v1.2`,
+ *  `Notes for Dr. Lee`. */
+const hasExtension = (path: string): boolean => /[^.]\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]+$/.test(basename(path));
 
 /** The files that make up one document. `mds` is every markdown file with
  *  the stem — more than one is the ambiguous case; `md` is the one meant. */
@@ -208,10 +211,12 @@ export type Named = {
  *   Projects/plan.md     the document, and its markdown version
  *   Projects/plan.html   the document, and its html version
  *   Projects/chart.png   refused: not a document, and Doklin syncs nothing else
+ *   Projects/v1.2        the document: a dot in a name is no extension
  *
- * A name with an extension of its own that is not a document's is refused —
- * unless a document or a folder has that name (`v1.2` for `v1.2.md`, or a
- * folder called `v1.2`), or a version flag says it is one.
+ * A name that ends the way a file of another kind does (`hasExtension`) is
+ * refused — unless a document or a folder has that name (`node.js` for
+ * `node.js.md`, or a folder called `acme.com`), or a version flag says it
+ * is one.
  */
 export function locate(index: Index, path: string, flag: Version | null): Named | Refusal {
   const problem = pathProblem(path);
@@ -224,7 +229,7 @@ export function locate(index: Index, path: string, flag: Version | null): Named 
   if (named.version === null && !asked && hasExtension(path) && !docExists(doc) && !index.isFolder(path)) {
     return new Refusal(
       400,
-      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan, plan.md or plan.html.`,
+      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan, plan.md or plan.html. For a document really called "${basename(path)}", say which version: --md or --html.`,
     );
   }
 
