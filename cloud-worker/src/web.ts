@@ -38,16 +38,17 @@
 //   DELETE /api/web/doc?space=&path=[&v=md|html]   the document, or one version of two
 //   DELETE /api/web/folder?space=&path=            everything under a folder
 //   POST   /api/web/move               {from: {space, path}, to: {space, path}, kind: "document" |
-//                                      "folder", anyway?}: to exactly `to`, in the same section or
+//                                      "folder", wait?}: to exactly `to`, in the same section or
 //                                      another; a folder never onto another in its section (409).
 //                                      A folder of more than 16 files goes to another section in
 //                                      parts: the answer says `remaining` (files still where they
 //                                      were) and the same request is made again until it does not.
 //                                      `to.path` "" is the top of another section, for a folder:
 //                                      what was in it becomes what is in the section.
-//                                      202 {indexing, pending}: nothing has moved, the index of
-//                                      links is being read up first (linkRewrite.ts) — asked
-//                                      again, or with `anyway` when `pending` stops going down.
+//                                      With `wait`, 202 {indexing, pending}: nothing has moved,
+//                                      the index of links is being read up first (linkRewrite.ts)
+//                                      — asked again, or without `wait` when `pending` stops
+//                                      going down.
 //                                      The answer's `links` is {rewritten, left, next?, skipped?}:
 //                                      the notes whose links to what moved were written where it
 //                                      is now, and how many are yet to be looked at. `left` null:

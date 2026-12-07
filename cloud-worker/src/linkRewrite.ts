@@ -32,7 +32,10 @@
 // the move that path leads nowhere: read then, nothing would say the link
 // had led to what moved. A move changes no note, so what the index held
 // before it is what linked where; and a move asked for while the index has
-// more to read than a request reads is not made yet (`202`, as a search's).
+// more to read than a request reads is not made yet (`202`, as a search's)
+// — when its asker said it waits (`wait`). One that did not is made at
+// once: the routes answered `200` to every move before links were written,
+// and whoever asks as it did then reads any `2xx` as "moved".
 // What moved between sections was read again where it went, so its own
 // notes are all looked at.
 //
@@ -352,10 +355,10 @@ function walkedBy(who: Relinker, to: Pick<End, "space" | "env">): { space: strin
  * they are — the ones whose notes the move will have written, and for a dry
  * run the one the thing leaves, whose index says what its own notes link to.
  * `{ indexing }`: there was more to read than this request reads, the move
- * is not to be made yet, and its asker asks again. `{ spent }`: go on —
- * these calls to the bucket were made for it. Also when the database cannot
- * say: a move does not wait on what may never answer, and its `links` will
- * say that nobody knows.
+ * is not to be made yet, and its asker, who said it waits, asks again.
+ * `{ spent }`: go on — these calls to the bucket were made for it. Also
+ * when the database cannot say: a move does not wait on what may never
+ * answer, and its `links` will say that nobody knows.
  */
 export async function indexBeforeMove(
   who: Relinker,

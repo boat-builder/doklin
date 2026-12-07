@@ -415,9 +415,10 @@ POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, 
 POST   tags {name, values, dryRun?} → {tag, added, created?, unchanged?}: a new tag at the end of the
        list, or values at the end of a tag's; one it has, in any case, is left. Never a rename or
        a removal
-POST   move {from, to, dryRun?, anyway?}  document/folder; to ending in /, or a section's own
-       folder, = into → {kind, from, to, files?, unpublished?, links?} | 202 {indexing,
-       pending}, nothing moved (*The links around a move*; `anyway` moves without waiting).
+POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a section's own
+       folder, = into → {kind, from, to, files?, unpublished?, links?}; with `wait`, 202
+       {indexing, pending} and nothing moved while the index of links reads up (*The links
+       around a move*). Without `wait` it is never 202: the move is made at once.
        `Library`, `My files` and `Shared with
        me` never move → 400. Something shared is renamed, and moved inside the section it sits
        in (its `mounts` entry; no `files`); to another section → 409 {code: "shared"}, and so
@@ -522,9 +523,9 @@ PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [
        (*Notifications*); not a list of strings → 400
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409)
 DELETE folder?space=&path=  every file under it, its board's too → {kind: "folder", path, files}; 404 none
-POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder", anyway?} →
-       {kind, from, to, files, links?} | 202 {indexing, pending}, nothing moved (*The links
-       around a move*); to exactly `to`, never "into it", and a folder never onto another
+POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder", wait?} →
+       {kind, from, to, files, links?}; with `wait`, 202 {indexing, pending} and nothing moved
+       (*The links around a move*); to exactly `to`, never "into it", and a folder never onto another
        (409). Across sections: unpublished?; a document
        is ≤ 16 files; a folder goes 16 files a request, whole documents at a time, by path:
        `remaining` (files still where they were) until the same request, made again, answers
@@ -593,12 +594,18 @@ own by (`afterMove` ⇄ `after_move`, [docs/cloud.md](../docs/cloud.md)
 - **The index is read up before the move, never after** (`indexBeforeMove`).
   A link with no record is in the index by the path it had when its note
   was read, and after the move that path leads nowhere. So a move asked for
-  while the index has more to read than a request reads answers `202
-  {indexing, pending}` and moves nothing; a move inside a section is checked
-  first, so a refusal is said at once. The asker asks again while `pending`
-  goes down and sends `anyway: true` once it does not (a blob missing from
-  the bucket keeps an index behind for good): then links with no record
-  that were not read yet are left as written.
+  with `wait: true` while the index has more to read than a request reads
+  answers `202 {indexing, pending}` and moves nothing; a move inside a
+  section is checked first, so a refusal is said at once. The asker asks
+  again while `pending` goes down and leaves `wait` out once it does not (a
+  blob missing from the bucket keeps an index behind for good): then links
+  with no record that were not read yet are left as written.
+- **Waiting is the asker's to ask for, never the answer to a plain move.**
+  `move` answered `200` to every move it made before links were written, and
+  a `doklin` of then, or a script, reads any `2xx` as "moved". So without
+  `wait` the answer is never `202`: the move is made at once and the links
+  the index knows of are written, as when waiting got nowhere. `doklin` and
+  the browser always ask with `wait` first.
 - **What moved** is said by where it is now. Inside a section, a file at or
   under `to` was at `from`, which is exact because a folder never moves onto
   another. Between sections it is the source's tombstones (`to` = the

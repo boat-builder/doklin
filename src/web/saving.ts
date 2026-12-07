@@ -975,15 +975,16 @@ export class Saving {
     let moved = 0;
     let links: LinksAnswer | undefined;
     // The worker reads its index of links up before it moves anything, so
-    // that every link to what moves is known. When the index gets nowhere
-    // the move is asked for without it: a move never waits for ever.
-    let anyway = false;
+    // that every link to what moves is known — for a move that says it
+    // waits (`wait`, cloud-worker/src/webDocs.ts). When the index gets
+    // nowhere the move is asked for without it: a move never waits for ever.
+    let wait = true;
     for (let left = 1; left > 0; ) {
       let part: MovedAnswer;
       try {
-        const made: MovedAnswer | null = anyway ? null : await onceIndexed<MovedAnswer>("/api/web/move", body);
-        anyway ||= made === null;
-        part = made ?? (await askJson<MovedAnswer>("POST", "/api/web/move", { body: { ...body, anyway } }));
+        const made: MovedAnswer | null = wait ? await onceIndexed<MovedAnswer>("/api/web/move", { ...body, wait }) : null;
+        wait &&= made !== null;
+        part = made ?? (await askJson<MovedAnswer>("POST", "/api/web/move", { body }));
       } catch (e) {
         if (moved === 0) throw e;
         await this.ws.reread([a.space, b.space]).catch(() => {});

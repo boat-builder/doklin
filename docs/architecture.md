@@ -344,11 +344,11 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   writes each note over the text it has, and a save still waiting for a
   note it wrote would be merged with that line by line, an overlap when the
   typing is on a link's line.
-- **A browser's move waits for the worker's index of links** (`202
-  {indexing, pending}`, nothing moved): asked again while `pending` goes
-  down, and with `anyway` once two rounds running it did not, so a move
-  never waits for ever (`onceIndexed`, `src/web/saving.ts`; the CLI's
-  `linked`: **change both**).
+- **A browser's move waits for the worker's index of links**: asked for
+  with `wait: true` (`202 {indexing, pending}`, nothing moved), again while
+  `pending` goes down, and without `wait` once two rounds running it did
+  not, so a move never waits for ever (`onceIndexed`, `src/web/saving.ts`;
+  the CLI's `linked`: **change both**).
 - **The note on screen is written under its editor, and that is no change
   to it.** When its file changes somewhere else the app asks the editor
   whether what is there reads in as the text it last saved, each link

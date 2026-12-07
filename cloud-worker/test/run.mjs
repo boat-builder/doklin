@@ -4929,8 +4929,8 @@ await test("commit: what a change adds up to is checked the way a Mac's PUT is â
   assert.equal(blobKeys().length, blobs, "refused before anything was uploaded");
   // A move adds nothing, and a removal makes room. (These files were never
   // uploaded, so the index of links has nothing to read: the move is asked
-  // for without it.)
-  assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Full/file-0000", to: "Library/Full/renamed", anyway: true } })).status, 200);
+  // for without waiting for it.)
+  assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Full/file-0000", to: "Library/Full/renamed" } })).status, 200);
   assert.equal((await api(docUrl("Library/Full/file-0001"), { method: "DELETE" })).status, 200);
   assert.equal((await api(docUrl("Library/Full/one-more"), { method: "PUT", body: "# One more\n" })).status, 201);
   assert.equal(Object.keys(storedManifest().files).length, 5000);
@@ -7541,7 +7541,8 @@ const countingBucketCalls = async (run) => {
     for (const name of names) delete fake[name];
   }
 };
-const agentMove = (api, from, to, extra = {}) => api("/api/agent/move", { method: "POST", body: { from, to, ...extra } });
+/** A move as `doklin mv` asks for it: one that waits for the index of links. */
+const agentMove = (api, from, to, extra = {}) => api("/api/agent/move", { method: "POST", body: { from, to, wait: true, ...extra } });
 /** Go on writing the links around a move an agent made, as its CLI does:
  *  `POST links` from where the last answer stopped, until none are left.
  *  Answers how many notes were written in all, the move's own among them. */
@@ -7781,7 +7782,7 @@ await test("links: a move keeps the record a comment's link goes by â€” the text
   ]);
 });
 
-await test("links: a move's request writes as many notes as it has calls for and says where the next starts â€” `POST links` goes on from there; a note somebody has open is left alone and counted once; the count is not known while the index of links is behind", async () => {
+await test("links: a move's request writes as many notes as it has calls for and says where the next starts â€” `POST links` goes on from there; a note somebody has open is left alone and counted once; a move that says it waits is not made while the index of links is behind, and one that does not is made at once, never answered 202", async () => {
   const pat = as(PAT_BOT);
   const relink = (body) => pat("/api/agent/links", { method: "POST", body });
   const names = Array.from({ length: 14 }, (_, i) => `n${String(i + 1).padStart(2, "0")}`);
@@ -7866,14 +7867,17 @@ await test("links: a move's request writes as many notes as it has calls for and
   assert.equal(textAt("Rounds/Late/also.md"), "# Also\n\nSee [middle](../middle.md).\n");
   assert.equal(textAt("Rounds/Notes/n01.md"), "# n01\n\nBack to [middle](../middle.md).\n");
 
-  // Asked for `anyway`, the move is made without the index: for one that is
-  // getting nowhere. The links it knows of are written, as many as the
-  // request has calls for; a link with no record in a note it had not read
-  // is one nobody can tell of any more, and stays as it was written.
+  // Asked for without `wait`, the move is made without the index: for one
+  // that is getting nowhere â€” and for an asker that knows nothing of the
+  // wait, a `doklin` from before links were written or a script, which
+  // reads any 2xx as "moved" and so is never answered 202. The links it
+  // knows of are written, as many as the request has calls for; a link with
+  // no record in a note it had not read is one nobody can tell of any more,
+  // and stays as it was written.
   await macWrite((m, putFile) => {
     for (let i = 1; i <= 24; i += 1) putFile(`Rounds/Unread/u${i}.md`, `# u${i}\n\nSee [middle](../middle.md).\n`);
   });
-  const forced = await agentMove(pat, "Library/Rounds/middle", "Library/Rounds/core", { anyway: true });
+  const forced = await pat("/api/agent/move", { method: "POST", body: { from: "Library/Rounds/middle", to: "Library/Rounds/core" } });
   assert.equal(forced.status, 200, forced.text);
   assert.deepEqual(forced.json.links, { rewritten: 0, left: null }, "made, and nobody can say yet what links to it");
   assert.equal(await linksToTheEnd(pat, forced.json), 29, "every link the index knew of");
@@ -9715,7 +9719,8 @@ await test("web: a move writes the links around it and says how many are left â€
       cookie: WEB,
       body: { md: { text, ifRev: null }, ...(meta === null ? {} : { meta: { text: meta, ifRev: null } }) },
     });
-  const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
+  /** A move as the browser asks for it: one that waits for the index of links. */
+  const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body: { wait: true, ...body } });
   const relink = (body) => browser("/api/web/links", { method: "POST", cookie: WEB, body });
   /** As the browser does it (`carry`, src/web/saving.ts): the move asked for
    *  again while the index reads up or a folder is still on its way, then its
@@ -9788,13 +9793,13 @@ await test("web: a move writes the links around it and says how many are left â€
   const again = await carried(ask);
   assert.deepEqual([again.rewritten, again.skipped], [15, 1], "the three and the Mac's twelve");
   assert.equal(await text("relink/Mac/m12.md"), "# m12\n\nSee [Aim](../Aim.md).\n");
-  // Asked for anyway, it is made at once.
+  // Asked for without `wait`, it is made at once.
   await macWrite((m, putFile) => {
     for (let i = 1; i <= 12; i += 1) putFile(`relink/Unread/u${i}.md`, `# u${i}\n`);
   });
-  const anyway = await move({ from: { space: "", path: "relink/Aim.md" }, to: { space: "", path: "relink/Goal.md" }, kind: "document", anyway: true });
-  assert.equal(anyway.status, 200, anyway.text);
-  assert.ok("links" in anyway.json);
+  const atOnce = await move({ from: { space: "", path: "relink/Aim.md" }, to: { space: "", path: "relink/Goal.md" }, kind: "document", wait: false });
+  assert.equal(atOnce.status, 200, atOnce.text);
+  assert.ok("links" in atOnce.json);
   db.run("DELETE FROM leases WHERE path LIKE 'relink/%'");
 
   // A folder is not moved onto another: after a move, what is under where it went is what moved.

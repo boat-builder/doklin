@@ -191,9 +191,9 @@ function endOf(raw: unknown): { space: unknown; path: string } | null {
 }
 
 /** What a move or a copy names: what it is, the section it is in and the
- *  one it goes to. `anyway`: a move that does not wait for the index of
- *  links (`postMove`). */
-type Placed = { ask: MoveAsk; source: Where; dest: Where; anyway: boolean };
+ *  one it goes to. `wait`: a move that waits for the index of links
+ *  (`postMove`). */
+type Placed = { ask: MoveAsk; source: Where; dest: Where; wait: boolean };
 
 async function placedOf(c: WebCall, verb: "move" | "copy"): Promise<Placed | Refusal> {
   const body = await readJsonObject(c.request);
@@ -218,7 +218,7 @@ async function placedOf(c: WebCall, verb: "move" | "copy"): Promise<Placed | Ref
   if (problem) return new Refusal(400, problem);
   // The browser shows the tree and names the place: never "into this folder".
   // And it asks again for a folder that is more than one request carries.
-  return { ask: { from: from.path, to: to.path, what: kind, into: () => false, parts: verb === "move" }, source, dest, anyway: body.anyway === true };
+  return { ask: { from: from.path, to: to.path, what: kind, into: () => false, parts: verb === "move" }, source, dest, wait: body.wait === true };
 }
 
 /** A person at a browser, as who has links written: their own My files is
@@ -241,12 +241,13 @@ function movedOf(kind: unknown, from: unknown, to: unknown, source: Where, dest:
 export async function postMove(c: WebCall): Promise<Response> {
   const placed = await placedOf(c, "move");
   if (placed instanceof Refusal) return refuse(placed);
-  const { ask, source, dest, anyway } = placed;
-  // The index of links is read up before the move, and the move waits for
-  // it (`indexBeforeMove`, linkRewrite.ts): `202`, as a search's, and the
-  // browser asks again — with `anyway` once the index is getting nowhere.
+  const { ask, source, dest, wait } = placed;
+  // The index of links is read up before the move, and a move asked for
+  // with `wait` waits for it (`indexBeforeMove`, linkRewrite.ts): `202`, as
+  // a search's, and the browser asks again — without `wait` once the index
+  // is getting nowhere, which moves at once (as the agents' route, agentDocs.ts).
   const who = relinker(c);
-  const ready = anyway ? { spent: 0 } : await indexBeforeMove(who, source, dest);
+  const ready = wait ? await indexBeforeMove(who, source, dest) : { spent: 0 };
   if (source.space !== dest.space) {
     if ("indexing" in ready) return json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
     // The mirrors are caught up before the answer, not after it: the links are read from them.

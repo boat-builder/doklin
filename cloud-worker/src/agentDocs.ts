@@ -7,7 +7,7 @@
 //   GET    /api/agent/search?q=&dir=&limit=[&where=][&after=]
 //   PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //   DELETE /api/agent/doc?path=&v=[&dry=1]
-//   POST   /api/agent/move                                 {from, to, dryRun?, anyway?}
+//   POST   /api/agent/move                                 {from, to, dryRun?, wait?}
 //
 // Every path names a document (documents.ts, `locate`) — by its stem or by a
 // version's full name — or, for a move, a folder: the CLI sends what was
@@ -882,7 +882,7 @@ export async function postMove(c: Call): Promise<Response> {
   const rawFrom = typeof body.from === "string" ? body.from : "";
   const rawTo = typeof body.to === "string" ? body.to : "";
   const dryRun = body.dryRun === true;
-  const anyway = body.anyway === true;
+  const wait = body.wait === true;
   const from = trimSlashes(rawFrom);
   const to = trimSlashes(rawTo);
   const problem = pathProblem(from) ?? pathProblem(to);
@@ -909,10 +909,14 @@ export async function postMove(c: Call): Promise<Response> {
   // The links around the move are written after it, from an index of links
   // read up before it (linkRewrite.ts): while that has more to read than a
   // request reads the answer is `202`, nothing has moved, and the asker asks
-  // again — as a search's. `anyway` moves without it: for an index that is
-  // getting nowhere, at the cost of the links only it could have told of.
+  // again — as a search's. Only for an asker that said it would (`wait`):
+  // this route answered every move it made with a `200` before links were
+  // written, and a `doklin` of then, or a script, reads any `2xx` as "moved".
+  // Without `wait` the move is made at once, as it was then, at the cost of
+  // the links only the index's unread part could have told of — which is
+  // also what an asker does once its waiting gets nowhere.
   const who = relinker(c);
-  const indexed = (dest: Section) => (anyway ? { spent: 0 } : indexBeforeMove(who, source, dest, dryRun));
+  const indexed = (dest: Section) => (wait ? indexBeforeMove(who, source, dest, dryRun) : { spent: 0 });
 
   if (source.space !== dest.space) {
     // What is shared beneath a folder would go with it, to people who could

@@ -783,16 +783,17 @@ pub fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     args.at_most(2)?;
     let s = session(ctx)?;
     let said = Cell::new(false);
-    let mut body = json!({ "from": from, "to": to, "dryRun": ctx.dry_run });
+    let body = json!({ "from": from, "to": to, "dryRun": ctx.dry_run });
     // The domain reads its index of links up before it moves anything, so
-    // that every link to what moves is known. When the index is getting
-    // nowhere the move is asked for without it: a move never waits for ever.
-    let mut v = match linked(&s, ctx, "move", &body, &said)? {
+    // that every link to what moves is known — for an asker that says it
+    // waits (`wait`, cloud-worker/src/agentDocs.ts). When the index is
+    // getting nowhere the move is asked for without it: a move never waits
+    // for ever.
+    let mut waiting = body.clone();
+    waiting["wait"] = json!(true);
+    let mut v = match linked(&s, ctx, "move", &waiting, &said)? {
         Some(v) => v,
-        None => {
-            body["anyway"] = json!(true);
-            s.client.send("POST", "move", &[], &[], Some(Body::Json(&body)))?.json()?
-        }
+        None => s.client.send("POST", "move", &[], &[], Some(Body::Json(&body)))?.json()?,
     };
     if !ctx.dry_run {
         relink(&s, ctx, &mut v, &said);
