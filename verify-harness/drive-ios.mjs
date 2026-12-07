@@ -13,6 +13,7 @@
 //   DOKLIN_TEST_DRIVE         where this script answers what only the domain's side
 //                             can do: another person sharing a folder with this one,
 //                             or making a private library with this one in it,
+//                             a private library left with nobody,
 //                             something shared deleted on another device
 //
 // Run (a Mac with Xcode, or any machine with a Swift toolchain, and cargo):
@@ -33,7 +34,8 @@
 // (DoklinUITests: join, browse, read, edit, tick a box, search, relaunch,
 // remove from this iPhone; PeopleUITests: people, devices, agents, who is
 // here, sharing a folder and a document, what is shared with this person,
-// leaving and deleting for everyone; HistoryUITests: a note's versions, the
+// leaving and deleting for everyone, a private library made, managed,
+// deleted, restored and taken over; HistoryUITests: a note's versions, the
 // workspace's moments, recently deleted; CommentsUITests: a thread read,
 // started, answered and removed, a note published and stopped, published
 // pages; TagsUITests: a tag made, set and renamed, a note found by it;
@@ -209,8 +211,9 @@ async function cyAndSherin(what) {
   return { who, call, sherin };
 }
 
-/** One note of Cy's in the section `id`, at `path` there, as a Mac puts
- *  one: its bytes, then the section's manifest with it listed. */
+/** One note of Cy's — or of whoever `who` and `call` are — in the section
+ *  `id`, at `path` there, as a Mac puts one: its bytes, then the section's
+ *  manifest with it listed. */
 async function cyPuts({ who, call }, id, path, text) {
   const note = Buffer.from(text, "utf8");
   const fid = fidOf(`${id}/${path}`);
@@ -271,8 +274,8 @@ async function pushedTo(to, id, secret) {
 const libraries = new Map();
 
 /** A private library called `name` that Cy makes, with Sherin in it and one
- *  note: what she finds under its own heading, beside Library. No app makes
- *  one yet; the domain takes one from a device all the same. */
+ *  note: what she finds under its own heading, beside Library. Made as a
+ *  Mac makes one. */
 async function libraryWithSherin(name) {
   const cy = await cyAndSherin(`make the private library ${name}`);
   const id = `s-${randomBytes(4).toString("hex")}`;
@@ -306,6 +309,43 @@ async function outOfLibrary(name) {
   if (!id) throw new Error(`Cy made no private library called ${name}`);
   await cy.call(`/api/spaces/${id}/members/${cy.sherin.id}`, { method: "DELETE" }, 204);
   return `Sherin is no longer in ${name}`;
+}
+
+/** A private library called `name` left with nobody. Dee, somebody new to
+ *  the workspace, makes it with only herself in it and puts a note there;
+ *  then Sherin, on another device of hers, removes Dee from the workspace.
+ *  Nobody is in it from then on, and it is the superadmin's to take over. */
+async function orphaned(name) {
+  const code = freshCode();
+  const tag = randomBytes(3).toString("hex");
+  const invited = await fetch(`${WORKER}/api/auth/invites`, {
+    method: "POST",
+    headers: asOwner,
+    body: JSON.stringify({ email: `dee-${tag}@example.com`, name: "Dee", codeHash: code.hash, expiresAt: Date.now() + 3_600_000 }),
+  });
+  if (invited.status !== 201) throw new Error(`could not invite Dee: ${invited.status} ${await invited.text()}`);
+  const joined = await fetch(`${WORKER}/api/auth/join`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-doklin-client": "0.0.0-drive" },
+    body: JSON.stringify({ code: code.shown, deviceId: `d-dee-${tag}`, deviceName: "Dee's Mac (drive)" }),
+  });
+  if (joined.status !== 201) throw new Error(`Dee could not join: ${joined.status} ${await joined.text()}`);
+  const { token, member } = await joined.json();
+  const who = {
+    member,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-doklin-device": `d-dee-${tag}`, "x-doklin-client": "0.0.0-drive" },
+  };
+  const call = async (path, init, wanted) => {
+    const res = await fetch(`${WORKER}${path}`, { ...init, headers: { ...who.headers, ...(init?.headers ?? {}) } });
+    if (res.status !== wanted) throw new Error(`Dee could not make the private library ${name} (${init?.method ?? "GET"} ${path}): ${res.status} ${await res.text()}`);
+    return res;
+  };
+  const id = `s-${randomBytes(4).toString("hex")}`;
+  await call("/api/spaces", { method: "POST", body: JSON.stringify({ id, kind: "team", name, members: [] }) }, 201);
+  await cyPuts({ who, call }, id, "Terms.md", `# Terms\n\nKept by Dee, in ${name}.\n`);
+  const removed = await fetch(`${WORKER}/api/auth/members/${member.id}`, { method: "DELETE", headers: asOwner });
+  if (removed.status !== 204) throw new Error(`Sherin could not remove Dee: ${removed.status} ${await removed.text()}`);
+  return `${name} has nobody in it`;
 }
 
 /** Cy mentions Sherin in the note of the folder called `name` that he shares
@@ -485,6 +525,8 @@ async function eventually(check) {
  *    /library?name=<name>  another person making a private library, with a note in it, with Sherin in it.
  *    /inLibrary?name=<name>&path=<rel>  whether that library holds a document at `path` on the domain.
  *    /outOfLibrary?name=<name>          Sherin taken out of that library by the person who made it.
+ *    /orphaned?name=<name> a private library left with nobody: somebody new makes it, alone in it
+ *                          with a note, and is removed from the workspace.
  *    /deleted?name=<name>  a folder Sherin shares deleted for everyone on another device of hers.
  *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document.
  *    /pushed?to=<address>&id=<notification>&secret=<hex>
@@ -504,6 +546,7 @@ async function serveAsks() {
       "/library": () => libraryWithSherin(url.searchParams.get("name") ?? ""),
       "/inLibrary": () => inLibrary(url.searchParams.get("name") ?? "", url.searchParams.get("path") ?? ""),
       "/outOfLibrary": () => outOfLibrary(url.searchParams.get("name") ?? ""),
+      "/orphaned": () => orphaned(url.searchParams.get("name") ?? ""),
       "/deleted": () => deletedElsewhere(url.searchParams.get("name") ?? ""),
       "/mentioned": () => cyWasMentioned(url.searchParams.get("path") ?? ""),
       "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),

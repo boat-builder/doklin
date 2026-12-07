@@ -144,8 +144,9 @@ final class PeopleTests: XCTestCase {
     /// folder `Budget` (and with Cy), and the document `Memo`. Deleted, to
     /// be restored: `Old`, which was hers to place, and `Theirs`, which was
     /// not. And the private library `Founders`, which she, Bea and Eve are
-    /// in, with its folder `Deals` shared with Dee as well.
-    private func status(root: String = "/w") throws -> CloudStatus {
+    /// in, with its folder `Deals` shared with Dee as well; `Advisors`, a
+    /// private library she and Bea were in, deleted two days ago.
+    private func status(root: String = "/w", can: [String] = [], worker: Int? = 35, founders: String = "Founders") throws -> CloudStatus {
         func space(_ id: String, _ kind: String, _ name: String, _ path: String, by: String = "Ada", owner: String = "m-ada",
                    parent: String?, members: [String], above: [String], deletedAt: Int? = nil) -> String {
             let list = { (ids: [String]) in ids.map { "\"\($0)\"" }.joined(separator: ",") }
@@ -164,15 +165,16 @@ final class PeopleTests: XCTestCase {
             space("s-memo", "document", "Memo", "Shared with me/Memo", by: "Dee", owner: "m-dee", parent: nil, members: ["m-ada"], above: ["m-dee"]),
             space("s-old", "folder", "Old", "", parent: "p-ada", members: ["m-cy"], above: ["m-ada"], deletedAt: 1_000_000 - 3 * day),
             space("s-theirs", "folder", "Theirs", "", by: "Dee", owner: "m-dee", parent: nil, members: ["m-ada"], above: ["m-dee"], deletedAt: 1_000_000 - day),
-            space("s-found", "team", "Founders", "Founders", by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea", "m-eve"], above: []),
-            space("s-deals", "folder", "Deals", "Founders/Deals", owner: "", parent: "s-found", members: ["m-dee"], above: ["m-ada", "m-bea", "m-eve"]),
+            space("s-found", "team", "Founders", founders, by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea", "m-eve"], above: []),
+            space("s-deals", "folder", "Deals", "\(founders)/Deals", owner: "", parent: "s-found", members: ["m-dee"], above: ["m-ada", "m-bea", "m-eve"]),
+            space("s-adv", "team", "Advisors", "", by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea"], above: [], deletedAt: 1_000_000 - 2 * day),
         ]
         return try decode(CloudStatus.self, """
         {"root":"\(root)","domain":"notes.example.com","endpoint":"https://notes.example.com","wsId":"ws-1","name":"Acme",
          "phase":"idle","lastSyncMs":null,"error":null,"pendingDeletes":0,"pendingAdds":0,
          "usage":{"mode":"normal","cause":null,"today":0,"fleetToday":null,"cap":null,"plan":null,"resumesAt":null,"waiting":0,"liftable":false,"lifted":false},
-         "me":"Ada","meId":"m-ada","can":[],
-         "workerVersion":35,"public":[],"tags":[],"presence":[],"leases":[],"notifications":{"unread":0,"latest":0},"push":{"on":true,"signedUp":false},
+         "me":"Ada","meId":"m-ada","can":[\(can.map { "\"\($0)\"" }.joined(separator: ","))],
+         "workerVersion":\(worker.map(String.init) ?? "null"),"public":[],"tags":[],"presence":[],"leases":[],"notifications":{"unread":0,"latest":0},"push":{"on":true,"signedUp":false},
          "spaces":[\(spaces.joined(separator: ","))]}
         """)
     }
@@ -305,6 +307,140 @@ final class PeopleTests: XCTestCase {
         XCTAssertTrue(FolderModel(workspace: workspace, dir: "My files").takes(.folder("My files/Work"), in: "Founders"))
         XCTAssertEqual(workspace.audience(of: "Founders/cap-table.md"), "You and 2 others")
         XCTAssertFalse(DeletedShare.listed(in: status).contains { $0.id == "s-found" })
+    }
+
+    /// Making and managing a private library, in the Mac's words
+    /// (src/LibraryDialog.tsx, src/RecentlyDeleted.tsx, src/cloud.ts): where
+    /// a new one is offered, who is in one, what is asked before somebody
+    /// is taken out or it is left or deleted, and what Recently deleted
+    /// says of one that was deleted and of one left with nobody.
+    @MainActor
+    func testAPrivateLibraryIsMadeAndManagedInTheMacsWords() throws {
+        let status = try status()
+        let space = { (id: String) in status.spaces.first { $0.id == id }! }
+
+        // A new one is offered from the first worker whose iPhone minimum
+        // shows a library — the number the engine carries — and not before
+        // the domain or the engine has said.
+        XCTAssertTrue(Libraries.mayMake(try self.status(worker: 50), from: 50))
+        XCTAssertTrue(Libraries.mayMake(try self.status(worker: 52), from: 50))
+        XCTAssertFalse(Libraries.mayMake(try self.status(worker: 49), from: 50))
+        XCTAssertFalse(Libraries.mayMake(try self.status(worker: nil), from: 50), "the domain has not said which worker it runs")
+        XCTAssertFalse(Libraries.mayMake(try self.status(worker: 52), from: nil), "the engine has not said the number")
+        XCTAssertFalse(Libraries.mayMake(nil, from: 50))
+        let device = Workspaces(remembered: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
+        device.take([try self.status(worker: 50)])
+        XCTAssertFalse(device.workspace("/w").mayMakeLibrary)
+        device.librariesFrom = 50
+        XCTAssertTrue(device.workspace("/w").mayMakeLibrary)
+        // The number is the worker's own, which the engine parses and never retypes.
+        let version = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("cloud-worker/src/version.ts"),
+            encoding: .utf8
+        )
+        XCTAssertNotNil(version.range(of: #"(?m)^export const LIBRARIES_FROM = \d+;$"#, options: .regularExpression))
+
+        // What the two sheets say.
+        XCTAssertEqual(LibraryWords.newTitle, "New private library")
+        XCTAssertEqual(LibraryWords.newHint, "Only the people you pick can open it. To everyone else it does not exist.")
+        XCTAssertEqual(
+            LibraryWords.alone(in: "Acme"), "Nobody else is in Acme yet. It starts with only you in it, and you add people as they join."
+        )
+        XCTAssertEqual(LibraryWords.peopleTitle("Founders"), "People in “Founders”")
+        XCTAssertEqual(
+            LibraryWords.peopleHint("Founders"),
+            "Only the people here can open what is in “Founders”. To everyone else it does not exist. Anyone in it can add people, take them out, rename it and delete it."
+        )
+        XCTAssertEqual(LibraryWords.count(1), "1 person is in it")
+        XCTAssertEqual(LibraryWords.count(3), "3 people are in it")
+        XCTAssertEqual(LibraryWords.everyoneIn("Acme"), "Everyone in Acme is in it already.")
+        XCTAssertEqual(
+            LibraryWords.takingOut("Bea", of: "Founders"),
+            ShareQuestion(title: "Take Bea out of “Founders”?", body: "Their devices delete their copy of it.", button: "Take out")
+        )
+        XCTAssertEqual(LibraryWords.leave, "Leave this library")
+        XCTAssertEqual(
+            LibraryWords.leaving("Founders"),
+            ShareQuestion(
+                title: "Leave “Founders”?", body: "It is removed from this iPhone and your other devices. The others keep theirs.", button: "Leave"
+            )
+        )
+
+        // Who is in one: this person first, then the others as the domain
+        // lists them. Names come from the People list, once it is read.
+        let workspace = try workspace()
+        XCTAssertEqual(workspace.library("s-found")?.name, "Founders")
+        XCTAssertNil(workspace.library("s-adv"), "a deleted one is not live")
+        XCTAssertNil(workspace.library("s-fin"), "a share is no library")
+        let founders = LibraryModel(workspace: workspace, id: "s-found")
+        XCTAssertEqual(founders.people.map(\.id), ["m-ada", "m-bea", "m-eve"])
+        XCTAssertEqual(founders.people.map(\.tags), [["you"], [], []])
+        XCTAssertEqual(founders.people.first?.name, "Ada")
+        XCTAssertFalse(founders.alone)
+        XCTAssertFalse(founders.gone)
+        XCTAssertEqual(founders.name, "Founders")
+        XCTAssertEqual(founders.addable, [], "before the People list is read, nobody is offered")
+        let never = LibraryModel(workspace: workspace, id: "s-nowhere")
+        XCTAssertNil(never.library)
+        XCTAssertFalse(never.gone, "one never listed did not go")
+        let naming = NewLibraryModel(workspace: workspace)
+        XCTAssertFalse(naming.ready)
+        naming.name = "  \n"
+        XCTAssertFalse(naming.ready, "space is no name")
+        naming.name = " Advisors "
+        XCTAssertEqual(naming.called, "Advisors")
+        XCTAssertTrue(naming.ready)
+
+        // Deleting one asks as deleting anything shared does, naming who loses it.
+        XCTAssertEqual(Sections.deleteQuestion(space("s-found"), in: status), ShareQuestion(
+            title: "Delete “Founders” for everyone?",
+            body: "It is removed from your devices and from those of the 2 other people who can open it."
+                + " It stays in Recently deleted for 30 days, where it can be restored with its people and its history.",
+            button: "Delete for everyone"
+        ))
+        XCTAssertEqual(LibraryWords.deleted("Founders"), "“Founders” is deleted for everyone, and kept for 30 days.")
+
+        // Recently deleted: a deleted library any of its people restores…
+        XCTAssertEqual(DeletedShare.libraries(in: status).map(\.id), ["s-adv"])
+        XCTAssertEqual(DeletedShare.listed(in: status).map(\.id), ["s-old"], "which is listed apart from what was shared")
+        let advisors = DeletedShare.libraries(in: status)[0]
+        XCTAssertTrue(advisors.isLibrary)
+        XCTAssertEqual(advisors.words(now: 1_000_000), "private library · deleted 2 d ago · kept 28 more days")
+        XCTAssertEqual(advisors.restored, "“Advisors” is back, for everyone in it.")
+        XCTAssertEqual(LibraryWords.restoring, "Restored, it comes back for everyone in it, with its history.")
+        // …and one left with nobody, which the superadmin takes over.
+        let orphan = try decode(UnownedLibrary.self, """
+        {"id":"s-orph","name":"Orphan","by":"m-dee","createdAt":0,"deletedAt":\(1_000_000 - 5 * day)}
+        """)
+        XCTAssertEqual(orphan.words(now: 1_000_000), "private library · nobody is in it · kept 25 more days")
+        XCTAssertEqual(LibraryWords.takenOver("Orphan"), "“Orphan” is back, and you are the one person in it.")
+        XCTAssertFalse(workspace.recoversLibraries, "not before the domain has said what this person may do")
+        device.take([try self.status(can: ["work", "libraries.recover"])])
+        XCTAssertTrue(device.workspace("/w").recoversLibraries)
+        device.take([try self.status(can: ["work"])])
+        XCTAssertFalse(device.workspace("/w").recoversLibraries)
+
+        // Where something can be moved, a library goes by its name whatever
+        // its folder is called on this device.
+        XCTAssertTrue(Libraries.shown("Founders", in: status) == ("Founders", true))
+        XCTAssertTrue(Libraries.shown("founders/Deals", in: status) == ("Founders/Deals", false))
+        XCTAssertTrue(Libraries.shown("My files/Work", in: status) == ("My files/Work", false))
+        XCTAssertTrue(Libraries.shown("Library", in: status) == ("Library", false))
+        let numbered = try self.status(founders: "Founders 2")
+        XCTAssertTrue(Libraries.shown("Founders 2", in: numbered) == ("Founders", true), "another of the name is on this device")
+        XCTAssertTrue(Libraries.shown("Founders 2/Board", in: numbered) == ("Founders/Board", false))
+
+        // The sentences that say who can open a document name the share or
+        // the library it is in (`sharesNamed`, src/App.tsx).
+        let named = Sections.named(in: status)
+        XCTAssertNil(named["p-ada"], "her My files is no share")
+        XCTAssertEqual(named["s-found"], DocLinks.ShareNamed(name: "Founders", alone: false, library: true))
+        XCTAssertEqual(named["s-fin"], DocLinks.ShareNamed(name: "Finance", alone: false))
+        XCTAssertEqual(named["s-solo"], DocLinks.ShareNamed(name: "Solo", alone: true), "shared with nobody yet")
+        XCTAssertEqual(Sections.named(in: nil), [:])
     }
 
     /// The tree lists a private library under its own heading, after

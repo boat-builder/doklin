@@ -47,8 +47,14 @@ final class LinksTests: XCTestCase {
             let out: [Record]
         }
         struct Offered: Decodable { let about: String; let query: String; let note: String?; let recent: [String]; let paths: [String] }
-        struct WhoCanOpen: Decodable { let doc: WorkspaceDocument; let workspace: String; let said: String }
-        struct PickNotice: Decodable { let doc: WorkspaceDocument; let from: String?; let notice: String? }
+        struct Share: Decodable {
+            let name: String
+            let alone: Bool
+            let library: Bool
+            var named: DocLinks.ShareNamed { DocLinks.ShareNamed(name: name, alone: alone, library: library) }
+        }
+        struct WhoCanOpen: Decodable { let doc: WorkspaceDocument; let workspace: String; let share: Share?; let said: String }
+        struct PickNotice: Decodable { let doc: WorkspaceDocument; let from: String?; let share: Share?; let notice: String? }
         struct FolderWithin: Decodable { let path: String; let inSection: Bool; let folder: String }
         let key: [Key]
         let relativePath: [Between]
@@ -239,13 +245,19 @@ final class LinksTests: XCTestCase {
     }
 
     func testTheListSaysOfADocumentWhatItDoesOnTheMac() {
-        XCTAssertFalse(Self.fixture.whoCanOpen.isEmpty)
+        XCTAssertTrue(Self.fixture.whoCanOpen.contains { $0.share?.library == true }, "the cases that name a private library were not read")
         for c in Self.fixture.whoCanOpen {
-            XCTAssertEqual(DocLinks.whoCanOpen(c.doc, workspace: c.workspace), c.said, c.doc.path)
+            XCTAssertEqual(
+                DocLinks.whoCanOpen(c.doc, workspace: c.workspace, share: c.share?.named), c.said,
+                "\(c.doc.path)\(c.share.map { ", in \($0.name)" } ?? "")"
+            )
         }
-        XCTAssertFalse(Self.fixture.pickNotice.isEmpty)
+        XCTAssertTrue(Self.fixture.pickNotice.contains { $0.share?.library == true }, "the cases that name a private library were not read")
         for c in Self.fixture.pickNotice {
-            XCTAssertEqual(DocLinks.pickNotice(c.doc, from: c.from), c.notice, "\(c.doc.path) from \(c.from ?? "Library")")
+            XCTAssertEqual(
+                DocLinks.pickNotice(c.doc, from: c.from, share: c.share?.named), c.notice,
+                "\(c.doc.path) from \(c.from ?? "Library")\(c.share.map { ", in \($0.name)" } ?? "")"
+            )
         }
         XCTAssertEqual(DocLinks.sectionName("Library/GTM/launch-plan.md"), "Library")
         XCTAssertEqual(DocLinks.sectionName("My files/todo.md"), "My files")

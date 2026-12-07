@@ -27,6 +27,9 @@ final class Shell {
     var reading: String?
     /// A row Browse should show, from *Show in Browse*.
     var revealing: String?
+    /// A private library's sheet, over whatever tab is showing: one to
+    /// make, or the people of one.
+    var library: LibrarySheet?
     /// Documents on screen: they hide the tab bar, and with it the bar above
     /// the tabs, so what was just done shows in their own bar instead.
     var documents = 0

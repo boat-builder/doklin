@@ -213,6 +213,21 @@ public struct SpaceStatus: Decodable, Equatable, Sendable, Identifiable {
     public var isShare: Bool { kind == .folder || kind == .document }
 }
 
+/// A private library left with nobody, as the superadmin is told of it: its
+/// last person was removed from the workspace. Theirs to take over until
+/// the domain erases it, thirty days after `deletedAt`. Mirrors
+/// `UnownedLibrary` (engine/src/cloud/remote.rs), `Unowned`
+/// (cloud-worker/src/wire.ts) and `CloudUnowned` (src/cloud.ts): change all
+/// four.
+public struct UnownedLibrary: Decodable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    /// Who made it, by member id.
+    public let by: String
+    public let createdAt: Int
+    public let deletedAt: Int
+}
+
 public enum PublicKind: String, Decodable, Sendable {
     case file
     case dir

@@ -165,9 +165,15 @@ extension Shell {
     /// A notification chosen — its row in the list, or the line that said
     /// it: what it is about opens as a link to it would, a document over the
     /// tab that is showing and a shared folder shown in Browse, and there
-    /// is a sentence for what is not here yet. As a Mac opens one
-    /// (`openNotification`, src/App.tsx: change both).
+    /// is a sentence for what is not here yet. A private library left with
+    /// nobody is nowhere to open: it is in Recently deleted, where the
+    /// superadmin takes it over, and that is where they are led. As a Mac
+    /// opens one (`openNotification`, src/App.tsx: change both).
     func open(_ item: CloudNotification, in workspace: Workspace, on device: String, toaster: Toaster) {
+        if item.kind == .unowned, workspace.recoversLibraries {
+            open(.history(.deleted))
+            return
+        }
         guard let path = item.path else {
             toaster.show(NotificationWords.notHere(item, on: device), tone: .info)
             return

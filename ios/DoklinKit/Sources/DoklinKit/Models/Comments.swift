@@ -165,7 +165,7 @@ public final class CommentsModel {
     /// this document are not all people who can open that one. As a Mac
     /// says it (`pickedDocInComment`, src/App.tsx: change both).
     public func notice(onPicking document: WorkspaceDocument) -> String? {
-        DocLinks.pickNotice(document, from: section)
+        DocLinks.pickNotice(document, from: section, share: document.section.flatMap { Sections.named(in: workspace.status)[$0] })
     }
 
     /* ---------- Changing ---------- */

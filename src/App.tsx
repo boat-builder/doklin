@@ -2737,8 +2737,8 @@ export default function App() {
       if (!item.read) void backend.cloud.notificationsRead(root, [item.id]).catch(() => {});
       // A private library left with nobody is nowhere to open: it is in
       // Library's list of what was deleted, where the superadmin takes it
-      // over. (The iPhone has no such list yet, and says how long it is
-      // kept: docs/private-libraries-plan.md.)
+      // over. The iPhone leads there too (`Shell.open`,
+      // ios/Doklin/NotificationsView.swift) — change both.
       if (item.kind === "unowned" && mayOn(cloudForRootRef.current, "libraries.recover")) {
         setSidebarOpen(true);
         setDeletedFor(null);
@@ -5306,6 +5306,8 @@ export default function App() {
         await shares.shareDelete(cloud.root, space.id);
         // Deleted for everyone is the one delete with no Trash behind it:
         // the way back is offered at once, and stays in Recently deleted.
+        // The iPhone says the same of a private library
+        // (`LibraryWords.deleted`, ios/DoklinKit — change both).
         pushToast("done", `“${space.name}” is deleted for everyone, and kept for 30 days.`, {
           label: "Restore",
           run: () =>
@@ -5369,6 +5371,8 @@ export default function App() {
         setUnownedToken((t) => t + 1);
       }
       setTreeRefreshToken((t) => t + 1);
+      // The iPhone's words too (`LibraryWords.takenOver`, ios/DoklinKit —
+      // change both).
       pushToast("done", `“${library.name}” is back, and you are the one person in it.`, {
         label: "Add people",
         run: () => setLibraryDialog({ kind: "people", id: library.id }),
@@ -6835,6 +6839,9 @@ export default function App() {
   // for a private library is called what the library is (`folderWithin`).
   const inSection = useCallback((rel: string) => sections !== null && placeOf(sections, rel).kind !== "nowhere", [sections]);
   const meId = cloudForRoot?.meId ?? null;
+  // The shares and the private libraries this person can open, as a
+  // sentence about a document in one names it (`Sections.named`,
+  // ios/DoklinKit — change both).
   const sharesNamed = useMemo(() => {
     const named = new Map<string, ShareNamed>();
     for (const sp of sections?.spaces ?? []) {
@@ -7907,6 +7914,7 @@ export default function App() {
               ? async (share) => {
                   await backend.shares?.shareRestore(cloudForRoot.root, share.id);
                   setTreeRefreshToken((t) => t + 1);
+                  // `DeletedShare.restored`, ios/DoklinKit — change both.
                   pushToast(
                     "done",
                     share.kind === "team"

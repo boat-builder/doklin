@@ -172,14 +172,20 @@ public enum AtList {
 
     /// What the row of `document` says, for a field on a document in
     /// `section` (nil: Library) of the workspace called `workspace`.
-    public static func words(of document: WorkspaceDocument, among section: String?, workspace: String) -> DocumentWords {
+    /// `shares` names the share or the private library a document is in
+    /// (`Sections.named`), for the sentence that says who can open it.
+    public static func words(
+        of document: WorkspaceDocument, among section: String?, workspace: String, shares: [String: DocLinks.ShareNamed] = [:]
+    ) -> DocumentWords {
         let elsewhere = document.section != section
         return DocumentWords(
             name: DocLinks.documentName(document.path),
             // In a space, its first folder is its section's: a private library's too.
             folder: DocLinks.folderWithin(document.path, inSection: document.section != nil),
             section: elsewhere ? DocLinks.sectionName(document.path) : nil,
-            who: elsewhere && document.section != nil ? DocLinks.whoCanOpen(document, workspace: workspace) : nil
+            who: elsewhere
+                ? document.section.map { DocLinks.whoCanOpen(document, workspace: workspace, share: shares[$0]) }
+                : nil
         )
     }
 }
