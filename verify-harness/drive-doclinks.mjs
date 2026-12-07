@@ -6,7 +6,7 @@
 // while the note is open relinks it, outside the undo history; the `@` list
 // picks a document, says who can open one in a narrower section, and leaves
 // typed text alone; and a copy carries the links' records to a paste into a
-// note in another folder, while the clipboard's text holds none of them.
+// note in another folder, while what other apps are given holds none of them.
 // And people (src/personNode.ts, src/docPeople.ts): a mention is a pill with
 // its person's name now, greyed for somebody removed; the list offers a
 // date, the people who can open the note, then everyone else, then
@@ -261,18 +261,23 @@ const menu = () =>
     const data = new DataTransfer();
     document.querySelector(sel).dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
     window.__copied = data;
-    return { text: data.getData("text/plain"), links: data.getData("application/x-doklin-links") };
+    return { text: data.getData("text/plain"), html: data.getData("text/html"), note: data.getData("application/x-doklin-note") };
   }, editor("q1"));
-  const carried = copied.links ? JSON.parse(copied.links) : null;
+  const carried = copied.note ? JSON.parse(copied.note) : null;
   step(
-    "a copy's text is plain markdown, with no records in it",
-    copied.text.includes("[launch-final](../GTM/launch-final.md)") && !copied.text.includes("doklin-records"),
-    JSON.stringify(copied.text),
+    "a copy holds the markdown for a note of this app, with no records in it",
+    carried?.md.includes("[launch-final](../GTM/launch-final.md)") && !carried.md.includes("doklin-records"),
+    copied.note,
   );
   step(
-    "and its links' records go beside it, with the note they came from",
+    "and its links' records beside it, with the note they came from",
     carried?.from === "Library/Roadmap/q1.md" && carried.records.some((r) => r.file === "f-launch"),
-    copied.links,
+    copied.note,
+  );
+  step(
+    "what other apps are given has the links' words and no path: it leads nowhere outside the workspace",
+    copied.text.includes("launch-final") && ![copied.text, copied.html].some((v) => /\.md|doklin-records|f-launch/.test(v)),
+    `${JSON.stringify(copied.text)} ${copied.html}`,
   );
 
   await page.click(`${editor("other")} p:last-of-type`);
@@ -636,17 +641,19 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
     const data = new DataTransfer();
     document.querySelector(sel).dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
     window.__copied = data;
-    return { text: data.getData("text/plain"), links: data.getData("application/x-doklin-links") };
+    return { text: data.getData("text/plain"), html: data.getData("text/html"), note: data.getData("application/x-doklin-note") };
   }, editor("talk"));
-  const carried = copied.links ? JSON.parse(copied.links) : null;
+  const carried = copied.note ? JSON.parse(copied.note) : null;
   step(
-    "a copy's text says @ and the names, and its people go beside it",
+    "a copy's text says @ and the names, and its people go beside the markdown for a note",
     copied.text.startsWith("End line @Zed Quill @Sam Lee @Sam Lee ") &&
-      !copied.text.includes("doklin-records") &&
-      carried?.people.some((r) => r.id === "sam lee" && r.member === "m-4") &&
+      carried?.md.startsWith("End line @Zed Quill @Sam Lee @Sam Lee ") &&
+      !carried.md.includes("doklin-records") &&
+      carried.people.some((r) => r.id === "sam lee" && r.member === "m-4") &&
       carried.people.some((r) => r.id === "zed quill" && r.member === "m-6"),
-    `${JSON.stringify(copied.text)} ${copied.links}`,
+    `${JSON.stringify(copied.text)} ${copied.note}`,
   );
+  step("and nothing of who they are goes to other apps", ![copied.text, copied.html].some((v) => /m-4|m-6|person/.test(v)), `${copied.text} ${copied.html}`);
   await page.click(`${editor("other")} p:last-of-type`);
   await page.keyboard.press("End");
   await page.evaluate((sel) => {
