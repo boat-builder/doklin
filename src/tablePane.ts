@@ -19,9 +19,13 @@
 // in, and it grows, if it grows, out of view, as a change like any other,
 // which every browser keeps the place over. The rows are asked for again
 // whenever the pane is scrolled, in the same frame, and whenever a table or
-// its pane changes size. A table shown as a sheet (tableSheetFrame.ts) is in
-// its pane for this alone (`bare`): its room and its header row are the
-// sheet's.
+// its pane changes size. No one frame draws more new rows than the pane
+// shows (`fill`): after a jump, or under a scroll faster than a pane a
+// frame, that is the rows in view, and the ones around them come in the
+// frames after, the side the pane is moving to first. Drawing all three
+// panes' worth at once made every frame of a fast scroll three times as
+// long. A table shown as a sheet (tableSheetFrame.ts) is in its pane for
+// this alone (`bare`): its room and its header row are the sheet's.
 //
 // Room. A table wider than the text's column grows evenly into the margins
 // on both sides, as far as `GUTTER` from the edges of the room the note has
@@ -48,8 +52,11 @@
 
 import { paneOf } from "./panePlace";
 
-/** The rows of a table near what its pane shows, first to last, or none. */
-export type Near = { first: number; last: number } | null;
+/** Rows of a table, first to last. */
+type Rows = { first: number; last: number };
+
+/** The rows of a table near what its pane shows, or none. */
+export type Near = Rows | null;
 
 /** What lies over a table, and there the copy of its header row: the box
  *  that sticks to the top of the pane and shows as much of the copy as the
@@ -113,6 +120,34 @@ function rowAt(rows: HTMLCollection, y: number): number {
   return low;
 }
 
+/** The rows to keep drawn now, of the ones `want`ed around the ones in
+ *  `view`: what is drawn of them already (`now`), and at `most` so many
+ *  more, the ones in view before any other (all of them, always), then
+ *  the ones the pane is moving to (`down`, or up), then the ones behind.
+ *  Drawn rows the pane has left behind altogether are not kept: none of
+ *  them is wanted, or they are no longer next to the ones that are. */
+function fill(now: Near, view: Rows, want: Rows, down: boolean, most: number): Rows {
+  let { first, last } = view;
+  let fresh = last - first + 1;
+  if (now && now.first <= last + 1 && now.last >= first - 1) {
+    fresh -= Math.max(0, Math.min(last, now.last) - Math.max(first, now.first) + 1);
+    first = Math.min(first, Math.max(now.first, want.first));
+    last = Math.max(last, Math.min(now.last, want.last));
+  }
+  let more = Math.max(0, most - fresh);
+  const ahead = () => {
+    const rows = Math.min(more, want.last - last);
+    if (rows > 0) ((last += rows), (more -= rows));
+  };
+  const behind = () => {
+    const rows = Math.min(more, first - want.first);
+    if (rows > 0) ((first -= rows), (more -= rows));
+  };
+  if (down) (ahead(), behind());
+  else (behind(), ahead());
+  return { first, last };
+}
+
 class Pane {
   private tables = new Set<TablePlace>();
   private sizes = new ResizeObserver(() => this.later(true));
@@ -123,6 +158,12 @@ class Pane {
   /** A size changed since the pane last looked, not only where it is
    *  scrolled to. */
   private resized = false;
+  /** How far the pane was scrolled when it last looked, and whether it
+   *  had moved down since the time before. */
+  private top = 0;
+  private down = true;
+  /** The most rows the pane can show at once (`sized`). */
+  private rows = 0;
 
   constructor(private el: HTMLElement) {
     el.addEventListener("scroll", this.scrolled, { passive: true });
@@ -197,7 +238,7 @@ class Pane {
     // can be.
     let line = Infinity;
     for (const [, , taken] of read) if (taken > 0 && taken < line) line = taken;
-    const rows = reach > 0 && line < Infinity ? Math.ceil(reach / line) : 0;
+    const rows = (this.rows = reach > 0 && line < Infinity ? Math.ceil(reach / line) : 0);
     for (const [table, free] of read) {
       table.fill(free);
       table.reach(rows);
@@ -213,29 +254,42 @@ class Pane {
   /** What the pane shows of each table now: the rows near it, and whether
    *  its header row is past the top. Nothing is said of rows while the
    *  ones a table has drawn still reach half a pane past both edges: a
-   *  table is not told again for every line scrolled. */
+   *  table is not told again for every line scrolled. A table told fewer
+   *  rows than are near it (`fill`) is looked at again in the next frame,
+   *  for more of them. */
   shown(): void {
     const box = this.el.getBoundingClientRect();
     const reach = this.el.clientHeight;
     if (!(reach > 0)) return;
+    const top = this.el.scrollTop;
+    if (top !== this.top) this.down = top > this.top;
+    this.top = top;
+    let short = false;
     for (const table of this.tables) {
       const rows = table.parts.body.children;
       const all = table.parts.body.getBoundingClientRect();
       table.stick(rows.length > 1 && all.top < box.top - 0.5 && all.bottom > box.top + 1);
       let near: Near = null;
       if (rows.length > 0 && all.height > 0 && all.bottom > box.top - reach && all.top < box.bottom + reach) {
-        const now = table.near;
-        if (now && now.last < rows.length) {
+        const now = table.near && table.near.last < rows.length ? table.near : null;
+        if (now) {
           const first = rowAt(rows, box.top - reach / 2);
           const last = rowAt(rows, box.bottom + reach / 2);
           if (first >= now.first && last <= now.last) continue;
         }
-        near = { first: rowAt(rows, box.top - reach), last: rowAt(rows, box.bottom + reach) };
+        const want = { first: rowAt(rows, box.top - reach), last: rowAt(rows, box.bottom + reach) };
+        const view = { first: rowAt(rows, box.top), last: rowAt(rows, box.bottom) };
+        near = fill(now, view, want, this.down, this.rows);
+        // Only a table told more rows than it had is looked at again:
+        // one that cannot be told more would be looked at for ever.
+        if (near.first === table.near?.first && near.last === table.near?.last) continue;
+        short ||= near.first !== want.first || near.last !== want.last;
       }
       if (near?.first === table.near?.first && near?.last === table.near?.last) continue;
       table.near = near;
       table.told.near(near);
     }
+    if (short) this.later(false);
   }
 }
 

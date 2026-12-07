@@ -327,10 +327,23 @@ export type DocThread = {
   ranges: ThreadRange[];
 };
 
+/** Each document's threads, as last read off it. A document never changes,
+ *  so neither do its threads: asked again (the rail asks whenever the note
+ *  changes height, which a long table does as its rows are first drawn),
+ *  the walk through every node of the note is not made again. */
+const threadsOf = new WeakMap<ProseNode, readonly DocThread[]>();
+
 // Walk the doc collecting every `critic_comment` run, grouped by thread id in
 // document order. Contiguous runs merge; runs separated by other content or
-// block boundaries stay separate ranges of the same thread.
-export function collectThreads(doc: ProseNode): DocThread[] {
+// block boundaries stay separate ranges of the same thread. The answer is
+// the document's own: read, never changed.
+export function collectThreads(doc: ProseNode): readonly DocThread[] {
+  let threads = threadsOf.get(doc);
+  if (!threads) threadsOf.set(doc, (threads = readThreads(doc)));
+  return threads;
+}
+
+function readThreads(doc: ProseNode): DocThread[] {
   const markType = doc.type.schema.marks[CRITIC_MARK];
   if (!markType) return [];
   const byId = new Map<string, DocThread>();

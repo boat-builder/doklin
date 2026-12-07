@@ -8,7 +8,10 @@
 //   node verify-harness/measure-table.mjs [ROWS] [COLS]     default 1000 12
 // PORT is the vite server's (default 1420); ENGINE=webkit measures in the
 // engine the apps have. Numbers from a Linux WebKit say little about a
-// Mac's: measure there.
+// Mac's: measure there. SHEET=1 measures the table open as a sheet instead
+// (to the sheet and back, a click, an arrow, a letter, a jump, the frames
+// of a slow and of a fast scroll). CSS='a rule' adds that rule to the page
+// first: what a rule costs is the difference between two runs.
 import { chromium, webkit } from "playwright";
 import { existsSync } from "node:fs";
 
@@ -77,6 +80,105 @@ const out = [];
 const READY = ".milkdown table tbody tr:nth-child(5)";
 out.push(`open ${Math.round(await open("/docs/third.md", READY))}`);
 await sleep(1000);
+if (process.env.CSS) await page.addStyleTag({ content: process.env.CSS });
+const wrap = ".editor-pane .editor-wrap";
+const at = (r, c) => page.locator(`.milkdown table tbody tr:nth-child(${r}) > :nth-child(${c})`);
+const jump = (end) =>
+  page.evaluate(
+    async ([w, end]) => {
+      const el = document.querySelector(w);
+      const t = performance.now();
+      el.scrollTo(0, end ? el.scrollHeight : 0);
+      await window.__drawn();
+      return Math.round(performance.now() - t);
+    },
+    [wrap, end],
+  );
+// Scrolled down every frame, by `step` px or (0) by what the pane shows:
+// how long the frames are.
+const frames = (step, count) =>
+  page.evaluate(
+    async ([w, step, count]) => {
+      const el = document.querySelector(w);
+      const by = step || el.clientHeight;
+      const gaps = [];
+      let last = performance.now();
+      for (let i = 0; i < count; i++) {
+        el.scrollTop += by;
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = performance.now();
+        gaps.push(now - last);
+        last = now;
+      }
+      gaps.sort((a, b) => a - b);
+      return `median ${Math.round(gaps[count >> 1])}, worst ${Math.round(gaps[count - 1])}, over 34 ms ${gaps.filter((g) => g > 34).length} of ${count}`;
+    },
+    [wrap, step, count],
+  );
+if (process.env.SHEET) {
+  const MOD = process.platform === "darwin" ? "Meta" : "Control";
+  // How long a key holds the page until the sheet (or the note again) is drawn twice.
+  const turn = (sheet) =>
+    page.evaluate(async (sheet) => {
+      const t = performance.now();
+      for (;;) {
+        await window.__drawn();
+        if (!!document.querySelector(".milkdown .dk-sheet") === sheet) break;
+      }
+      await window.__drawn();
+      return Math.round(performance.now() - t);
+    }, sheet);
+  await at(3, 2).click();
+  await sleep(400);
+  let turned = turn(true);
+  await page.keyboard.press(`${MOD}+Alt+Enter`);
+  out.push(`to the sheet ${await turned}`);
+  await sleep(1000);
+  await held("mousedown");
+  const clicks = [];
+  for (const r of [8, 10, 12, 9, 7, 11]) {
+    await at(r, 4).click();
+    clicks.push(...(await held("mousedown")));
+  }
+  out.push(`click ${median(clicks)}`);
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("ArrowDown");
+    await sleep(120);
+  }
+  out.push(`arrow ${median(await held("keydown"))}`);
+  await page.keyboard.press("Enter");
+  await sleep(300);
+  await held("keydown");
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("x");
+    await sleep(150);
+  }
+  const keys = await held("keydown");
+  out.push(`letter ${median(keys)} (worst ${Math.round(Math.max(...keys))})`);
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  out.push(`to the end ${await jump(true)}`);
+  await sleep(500);
+  out.push(`to the top ${await jump(false)}`);
+  await sleep(500);
+  out.push(`frames while scrolling: ${await frames(90, 180)}`);
+  await sleep(500);
+  await jump(false);
+  await sleep(500);
+  out.push(`frames, a pane each: ${await frames(0, 25)}`);
+  await sleep(500);
+  out.push(`rows kept drawn ${await page.evaluate(() => document.querySelectorAll(".dk-row-kept").length)}`);
+  await jump(false);
+  await sleep(500);
+  await at(3, 2).click();
+  await sleep(400);
+  turned = turn(false);
+  await page.keyboard.press(`${MOD}+Alt+Enter`);
+  out.push(`to the note ${await turned}`);
+  console.log(`${ENGINE} ${PORT} ${rows}x${cols} sheet: ${out.join("; ")}`);
+  await browser.close();
+  process.exit(0);
+}
 const others = await page.evaluate(() =>
   [...document.querySelectorAll("[data-tree-path]")].map((e) => e.getAttribute("data-tree-path")).filter((p) => p.endsWith(".md") && p !== "/docs/third.md"),
 );
@@ -84,7 +186,6 @@ const away = await open(others[0], ".milkdown .ProseMirror");
 await sleep(800);
 out.push(`leave ${Math.round(away)}, back ${Math.round(await open("/docs/third.md", READY))}`);
 await sleep(1000);
-const at = (r, c) => page.locator(`.milkdown table tbody tr:nth-child(${r}) > :nth-child(${c})`);
 await at(6, 3).click();
 await sleep(400);
 await held("mousedown");
@@ -120,38 +221,20 @@ for (let i = 0; i < 10; i++) {
   await sleep(120);
 }
 out.push(`arrow ${median(await held("keydown"))}`);
-const wrap = ".editor-pane .editor-wrap";
-const jump = (end) =>
-  page.evaluate(
-    async ([w, end]) => {
-      const el = document.querySelector(w);
-      const t = performance.now();
-      el.scrollTo(0, end ? el.scrollHeight : 0);
-      await window.__drawn();
-      return Math.round(performance.now() - t);
-    },
-    [wrap, end],
-  );
 out.push(`to the end ${await jump(true)}`);
 await sleep(500);
 out.push(`to the top ${await jump(false)}`);
 await sleep(500);
-// Scrolled down a little every frame for three seconds: how long the frames are.
-const smooth = await page.evaluate(async (w) => {
-  const el = document.querySelector(w);
-  const gaps = [];
-  let last = performance.now();
-  for (let i = 0; i < 180; i++) {
-    el.scrollTop += 90;
-    await new Promise((r) => requestAnimationFrame(r));
-    const now = performance.now();
-    gaps.push(now - last);
-    last = now;
-  }
-  gaps.sort((a, b) => a - b);
-  return `frames while scrolling: median ${Math.round(gaps[90])}, worst ${Math.round(gaps[179])}, over 34 ms ${gaps.filter((g) => g > 34).length} of 180`;
-}, wrap);
-out.push(smooth);
+// Scrolled down a little every frame for three seconds, then by what the
+// pane shows every frame (from the top again: rows not yet drawn).
+out.push(`frames while scrolling: ${await frames(90, 180)}`);
+await sleep(500);
+await jump(false);
+await sleep(500);
+await page.evaluate((w) => document.querySelector(w).scrollTo(0, 20000), wrap);
+await sleep(500);
+out.push(`frames, a pane each: ${await frames(0, 25)}`);
+await sleep(500);
 // Up from the end in steps with no animation: does the row in the middle move by the step?
 for (const STEP of [150, 30]) {
   await page.evaluate((w) => {

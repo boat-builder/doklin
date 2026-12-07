@@ -525,12 +525,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       const items: RailThread[] = [];
       // Orphaned meta threads (marker gone) lead the rail, pinned to the top
       // — same presentation as the html view's unresolvable anchors.
-      const docIds = new Set(collectThreads(view.state.doc).map((t) => t.id));
+      const inDoc = collectThreads(view.state.doc);
+      const docIds = new Set(inDoc.map((t) => t.id));
       for (const o of orphansRef.current?.threads ?? []) {
         if (docIds.has(o.id)) continue; // its marker is back (undo, paste)
         items.push({ id: o.id, comments: o.comments, anchorTop: 0, orphaned: true });
       }
-      for (const t of collectThreads(view.state.doc)) {
+      for (const t of inDoc) {
         let top: number;
         try {
           const coords = view.coordsAtPos(t.ranges[0].from);
