@@ -7,7 +7,9 @@ Delete this file once the pieces are built, and put what outlives it into the
 docs the way every other rule is kept.
 
 People and dates in `@` are built: [`architecture.md`](architecture.md)
-*Mentions*.
+*Mentions*. So are backlinks (*Linked from*):
+[`architecture.md`](architecture.md) *Linked from*, and which notes link to
+a document in [`cloud.md`](cloud.md) *Links*.
 
 ## What phase 1 built (v0.1.136, worker 29, D1 schema 11)
 
@@ -40,8 +42,10 @@ People and dates in `@` are built: [`architecture.md`](architecture.md)
 - **Old apps:** a move across sections on an app older than v0.1.136 gives the
   file a new id, so new apps grey the links to it.
 - **Links to a note's html version** (`framework.html` beside `framework.md`):
-  - the app treats the html file as part of the note, so a save gives such a link no record;
-  - the worker's `links` index counts the link anyway.
+  the app treats the html file as part of the note, so a save gives such a
+  link no record. It counts as a link to the note all the same (**decided**),
+  found by its path: on a device (`engine/src/links.rs`) and in the worker's
+  `links` index alike.
 
 ## Decisions that bind phase 2
 
@@ -61,32 +65,29 @@ People and dates in `@` are built: [`architecture.md`](architecture.md)
 
 ## The pieces
 
-### 1. Backlinks in the app
-
-The documents that link to this one, from the sections this person holds.
-
-- **Where they come from:**
-  - Macs and iPhones read their own notes and sidecars;
-  - a browser asks the `links` index (`GET links`, which `doklin links --to` uses).
-- **Open questions:**
-  - **Where it shows:** a section at the end of the note (as Notion does), or a panel.
-  - **The browser:** should it make the index catch up first? The index fills only when a search runs.
-  - **Links to a note's html version:** which way should they count (see *Known gaps*)?
-
-### 2. Rewriting links on rename and move
+### 1. Rewriting links on rename and move
 
 The device that renames or moves a file rewrites the links to it in the notes
 it holds, as Obsidian's "update internal links" does. Stored text then stays
 current, not just what people and agents are shown.
 
-- **Rule 4 holds:** the rewrite never reveals the new name or folder of a document in My files or in something shared.
-- **Leases:** a note another device holds a lease on is skipped.
-- **Open questions:**
-  - **Agents' moves:** does the worker rewrite too when an agent moves a file (`moveAcross`)?
-  - **Notes this device doesn't hold:** sections the mover isn't in keep stale text; their links still resolve by record.
-  - **Cost:** one rewrite can touch many notes at once.
+- **Decided: the mover re-saves each note that links to what moved**, through
+  the save's own rule (`linksToSave`, `src/docLinks.ts`), so rule 4 holds by
+  construction: the rewrite never reveals the new name or folder of a
+  document in My files or in something shared.
+- **Decided: the worker rewrites too**, for a browser's move and an agent's
+  alike (`moveWithin`, `moveAcross`, `cloud-worker/src/changes.ts`: they are
+  one code path). `doklin mv --dry-run` says how many notes it would change.
+- **Decided: a note another device holds a lease on is skipped.** Its links
+  still resolve by record, and the next save of it writes them current.
+- **Decided: each rewritten note is a version of its own in history**, and one
+  move by the worker rewrites no more than a set number of notes.
+- **Which notes link to what moved** is already answered: `cloud_linkers` on a
+  device (`engine/src/links.rs`), `linkersOf` in the worker.
+- **Notes this device doesn't hold:** sections the mover isn't in keep stale
+  text; their links still resolve by record.
 
-### 3. `[[`
+### 2. `[[`
 
 Opens the `@` list, with a "New note “…”" choice in it.
 
@@ -94,11 +95,11 @@ Opens the `@` list, with a "New note “…”" choice in it.
   - **Where the new note goes:** its folder, or Library.
   - **What it lists:** documents only, or people and dates too, as `@` does.
 
-### 4. iPhone: long-press a link to preview it
+### 3. iPhone: long-press a link to preview it
 
 A context-menu preview of the linked note.
 
 ## Order
 
-Not settled. My suggestion: backlinks and rewriting first, which make links
-more reliable, then `[[` and the iPhone's preview.
+Rewriting is next (**decided**). `[[` and the iPhone's preview were not asked
+for yet.

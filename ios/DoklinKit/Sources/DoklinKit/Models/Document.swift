@@ -44,6 +44,10 @@ public final class DocumentModel {
     public private(set) var changedUnmarked = false
     /// Made since this person last looked, and not read here until now.
     public private(set) var newToYou = false
+    /// The notes that link to this document, by name: *Linked from*.
+    public private(set) var linkedFrom: [LinkedNote] = []
+    /// How often they were asked for: only the last answer is taken.
+    private var linkersAsked = 0
 
     public init(workspace: Workspace, path: String) {
         self.workspace = workspace
@@ -161,6 +165,24 @@ public final class DocumentModel {
         guard isNote, let text else { return }
         let next = reading(text)
         if next != document { document = next }
+    }
+
+    /* ---------- Linked from ---------- */
+
+    /// Ask the engine which notes link to this document, in every section
+    /// on this iPhone (`cloud_linkers`): a link to a note's page is a link
+    /// to the note. What was listed stays when the engine can't say.
+    public func loadLinkedFrom() async {
+        guard isNote || kind == .html else { return }
+        linkersAsked += 1
+        let asked = linkersAsked
+        guard let paths: [String] = try? await Engine.shared.call(
+            "cloud_linkers", ["root": .string(workspace.root), "path": .string(workspace.files.absolute(path))]
+        ) else { return }
+        // An answer that comes after a later one was asked for is older.
+        guard asked == linkersAsked else { return }
+        let notes = LinkedFrom.notes(at: paths)
+        if notes != linkedFrom { linkedFrom = notes }
     }
 
     /* ---------- What was read ---------- */

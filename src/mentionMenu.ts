@@ -21,7 +21,7 @@ import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { dateBegun, datesFor, todayHere, type DateOffer } from "./docDates";
-import { documentName, documentsFor, pickNotice, sectionName, whoCanOpen, type WorkspaceDocument } from "./docLinks";
+import { documentName, documentsFor, folderWithin, pickNotice, sectionName, whoCanOpen, type WorkspaceDocument } from "./docLinks";
 import { cannotOpenNotice, peopleFor, sameNameNotice, type Person } from "./docPeople";
 import { insertDocumentLink, linkContextCtx, type LinkContext } from "./linkMark";
 import { insertPerson, mentionedAs } from "./personNode";
@@ -299,15 +299,6 @@ class MentionList {
     window.visualViewport?.removeEventListener("scroll", this.reposition);
     this.el.remove();
   }
-}
-
-/** A document's folder below the one at the top of the workspace: "GTM" for
- *  `Library/GTM/launch-plan.md`, "Finance" for
- *  `Shared with me/Finance/budget.md`. */
-function folderWithin(path: string): string {
-  const parts = path.split("/").slice(0, -1);
-  const skip = ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
-  return parts.slice(skip).join("/");
 }
 
 export const mentionPlugin = $prose((ctx) => {

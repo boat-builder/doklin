@@ -2125,6 +2125,22 @@ impl<R: Remote> Unit<R> {
             })
     }
 
+    /// The ids of the files of the document at `rel`: its markdown's and its
+    /// html's, as far as a manifest carries them. What a link to the
+    /// document can name (`links::same_document`).
+    pub(crate) fn document_ids(&self, rel: &str) -> Vec<String> {
+        let synced = self.state.files.iter().map(|(fid, file)| (fid, &file.path));
+        let listed = self.state.manifest.files.iter().map(|(fid, file)| (fid, &file.path));
+        let mut ids: Vec<String> = synced
+            .chain(listed)
+            .filter(|(_, path)| crate::links::same_document(path, rel))
+            .map(|(fid, _)| fid.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// Queue "publish this file or folder": validates the slug locally,
     /// checks uniqueness against the manifest — instantly, no network — and
     /// answers with the slug the page will have (barring a race another
