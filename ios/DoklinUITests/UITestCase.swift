@@ -303,13 +303,54 @@ class UITestCase: XCTestCase {
         return expect(app.webViews.textViews["Note"], "the new note's text")
     }
 
+    /* ---------- Launching ---------- */
+
+    /// Launch the app, or launch it again. Every launch in a journey is this
+    /// one, never `app.launch()`.
+    ///
+    /// XCTest gives up on a launch when it cannot take its hold on the app's
+    /// process in time ("Timed out while acquiring background assertion").
+    /// The app is running by then: it is the simulator that was slow, and a
+    /// run's first launch, on a simulator made minutes before, takes several
+    /// times what the later ones do. So that one refusal is expected here,
+    /// and the app is launched once more. Anything else a launch fails with
+    /// fails the journey there, and so does a second refusal.
+    func launch() {
+        var gaveUp = false
+        var failed = false
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        options.issueMatcher = { issue in
+            // Whatever else a launch says once XCTest has given up on it is
+            // the same refusal.
+            if issue.compactDescription.contains("Timed out while acquiring background assertion") { gaveUp = true }
+            if !gaveUp { failed = true }
+            return gaveUp
+        }
+        // A failure that is expected still ends a test that stops at its
+        // first failure, and the test passes: the journey would pass without
+        // having been made. So this one launch goes on after a failure.
+        let stops = continueAfterFailure
+        continueAfterFailure = true
+        XCTExpectFailure("XCTest gave up on a launch the simulator was slow with", options: options) {
+            app.launch()
+        }
+        continueAfterFailure = stops
+        if failed {
+            XCTFail("The app could not be launched.")
+        } else if gaveUp {
+            print("UI> ---- XCTest gave up on the launch; launching once more")
+            app.launch()
+        }
+    }
+
     /* ---------- Joining and leaving ---------- */
 
     /// Launch, take off any workspace a stopped run left behind, and join
     /// with this class's line. Ends on Browse, the workspace's tree, where
     /// what everyone has is under Library.
     func launchAndJoin() {
-        app.launch()
+        launch()
         for _ in 0..<3 where marked("workspace-menu").waitForExistence(timeout: 8) {
             removeFromThisPhone()
             _ = marked("line").waitForExistence(timeout: 10)

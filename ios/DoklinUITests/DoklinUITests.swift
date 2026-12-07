@@ -120,7 +120,7 @@ final class DoklinUITests: UITestCase {
 
         // Quit and come back: still joined, and the edit is still there.
         app.terminate()
-        app.launch()
+        launch()
         browse()
         reveal(marked("entry-Scratch"), "the workspace after a relaunch").tap()
         expect(app.staticTexts["Typed in the simulator."], "the edit after a relaunch")
