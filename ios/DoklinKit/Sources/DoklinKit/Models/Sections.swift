@@ -570,12 +570,21 @@ public enum ShareWords {
     }
 
     /// What the row of something shared says under its name: with how many
-    /// people, or that it is somebody else's, shared with this person
-    /// (`SharedMark`, src/Sidebar.tsx — change both).
-    public static func mark(_ space: SpaceStatus) -> String {
+    /// people, or that it is somebody else's, shared with this person.
+    /// Inside a private library only the people outside the library count:
+    /// its own open it shared or not, so a share with nobody else on it
+    /// says nothing (nil). Its own list is kept all the same
+    /// (`sharedMark`, src/cloud.ts — change both).
+    public static func mark(_ space: SpaceStatus, in status: CloudStatus?) -> String? {
         if !space.placed { return "Shared with you" }
-        let count = space.members.count
-        return count == 0 ? "Shared with nobody yet" : "Shared with \(count) \(count == 1 ? "person" : "people")"
+        let at = space.path.lowercased()
+        let library = (status?.spaces ?? []).first {
+            $0.kind == .team && !$0.path.isEmpty && $0.deletedAt == nil && at.hasPrefix($0.path.lowercased() + "/")
+        }
+        let count = library.map { library in space.members.filter { !library.members.contains($0) }.count } ?? space.members.count
+        let people = "\(count) \(count == 1 ? "person" : "people")"
+        if let library { return count == 0 ? nil : "Shared with \(people) outside “\(library.name)”" }
+        return count == 0 ? "Shared with nobody yet" : "Shared with \(people)"
     }
 }
 

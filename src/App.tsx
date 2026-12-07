@@ -13,8 +13,12 @@ import {
   spaceLeftText,
   LAYOUT_NOW,
   leaseFor,
+  deletedLibraries,
   libraryDirOf,
+  libraryNeedsWorker,
+  libraryOf,
   livePathsOf,
+  mayMakeLibrary,
   mayOn,
   MY_FILES_DIR,
   audienceOf,
@@ -33,6 +37,7 @@ import {
   type CloudSpace,
   type CloudSpaceLeftEvent,
   type CloudSpaceMovedEvent,
+  type CloudUnowned,
   type CloudStatus,
   type PublicPage,
 } from "./cloud";
@@ -41,6 +46,7 @@ import type { AccessTab } from "./CloudPeople";
 import PeopleDialog from "./PeopleDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
+import LibraryDialog, { type LibraryTarget } from "./LibraryDialog";
 import { LeaseBanner } from "./LeaseBanner";
 import { LinkedFrom } from "./LinkedFrom";
 import type {
@@ -1151,6 +1157,10 @@ export default function App() {
     () => cloudForWorkspace(cloudStatuses, workspaceRoot),
     [cloudStatuses, workspaceRoot],
   );
+  // The same, for what runs later and must not be made again with every
+  // status: a question asked before a move, a notification chosen.
+  const cloudForRootRef = useRef(cloudForRoot);
+  cloudForRootRef.current = cloudForRoot;
   // A domain's worker turns this app away (a release marked mandatory, once
   // the domain runs its worker): UpdateRequired covers the window until the
   // update is in.
@@ -1250,6 +1260,8 @@ export default function App() {
   // dialog, with the folder or the document it is open on.
   const [accessTab, setAccessTab] = useState<AccessTab | null>(null);
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
+  // A private library's dialog: one to make, or the people of one.
+  const [libraryDialog, setLibraryDialog] = useState<LibraryTarget | null>(null);
   // Where something shared was when this window gave it up — left it, or
   // deleted it — so its going is not told back as news (`leaveSpaceFolder`).
   const givenUpRef = useRef<Set<string>>(new Set());
@@ -1280,8 +1292,19 @@ export default function App() {
   // section of it — its folder is what `historyRoot` and `deletedFor` hold.
   const [historyRoot, setHistoryRoot] = useState<string | null>(null);
   const [deletedFiles, setDeletedFiles] = useState<DeletedFile[]>([]);
+  // The private libraries left with nobody, for the superadmin: theirs to
+  // take over from Library's list of what was deleted. Asked of the domain
+  // (`unownedToken` asks again): nothing of one is on any device.
+  const [unowned, setUnowned] = useState<CloudUnowned[]>([]);
+  const [unownedToken, setUnownedToken] = useState(0);
+  // What Library's list holds besides its own deleted files: the private
+  // libraries this person can restore, and those they can take over.
+  const goneLibraries = useMemo(() => deletedLibraries(cloudForRoot), [cloudForRoot]);
   // A document's files are one row, and one in the count.
-  const deletedCount = useMemo(() => deletedDocuments(deletedFiles).length, [deletedFiles]);
+  const deletedCount = useMemo(
+    () => deletedDocuments(deletedFiles).length + goneLibraries.length + unowned.length,
+    [deletedFiles, goneLibraries, unowned],
+  );
   const [deletedFor, setDeletedFor] = useState<string | null>(null);
   const [sectionDeleted, setSectionDeleted] = useState<DeletedIn[]>([]);
   // Every store's status — the settings surface's whole model, the same way
@@ -2468,6 +2491,17 @@ export default function App() {
       const root = sessionWorkspaceRoot;
       if (!root) return;
       if (!item.read) void backend.cloud.notificationsRead(root, [item.id]).catch(() => {});
+      // A private library left with nobody is nowhere to open: it is in
+      // Library's list of what was deleted, where the superadmin takes it
+      // over. (The iPhone has no such list yet, and says how long it is
+      // kept: docs/private-libraries-plan.md.)
+      if (item.kind === "unowned" && mayOn(cloudForRootRef.current, "libraries.recover")) {
+        setSidebarOpen(true);
+        setDeletedFor(null);
+        setSidebarMode("deleted");
+        setUnownedToken((t) => t + 1);
+        return;
+      }
       if (item.path === null) {
         pushToast("info", notificationNotHere(item, backend.device));
         return;
@@ -3188,16 +3222,43 @@ export default function App() {
   }, [deletedFor, treeRefreshToken, sharedFoldersSaid]);
   // What was shared from the section whose column is showing — or from
   // something shared inside it — and deleted for everyone, that this person
-  // can still restore.
+  // can still restore. Library holds nothing shared: its list has the
+  // private libraries instead, which sit beside it.
   const deletedShares = useMemo(() => {
-    if (!deletedFor || !cloudForRoot) return [];
+    if (!deletedFor) return goneLibraries;
+    if (!cloudForRoot) return [];
     const rel = relPathIn(cloudForRoot.root, deletedFor);
     if (rel === null) return [];
     const within = cloudForRoot.spaces
       .filter((sp) => sp.path !== "" && (sp.path.toLowerCase() === rel.toLowerCase() || sp.path.toLowerCase().startsWith(`${rel.toLowerCase()}/`)))
       .map((sp) => sp.id);
     return cloudForRoot.spaces.filter((sp) => sp.deletedAt !== null && sp.placed && sp.parent !== null && within.includes(sp.parent));
-  }, [deletedFor, cloudForRoot]);
+  }, [deletedFor, cloudForRoot, goneLibraries]);
+  // The superadmin's list is read when the workspace opens, when what they
+  // are told changes — a library left with nobody is told to them — and
+  // each time the deleted list is opened.
+  const recoversIn = mayOn(cloudForRoot, "libraries.recover") ? (cloudForRoot?.root ?? null) : null;
+  const toldLatest = cloudForRoot?.notifications.latest ?? 0;
+  const toldUnread = cloudForRoot?.notifications.unread ?? 0;
+  const deletedShowing = sidebarMode === "deleted";
+  useEffect(() => {
+    const shares = backend.shares;
+    if (!recoversIn || !shares) {
+      setUnowned([]);
+      return;
+    }
+    let live = true;
+    void shares.librariesUnowned(recoversIn).then(
+      (list) => {
+        if (live) setUnowned(list);
+      },
+      // Unreachable: what was last heard stands until it can be asked again.
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [recoversIn, toldLatest, toldUnread, deletedShowing, unownedToken]);
 
   // The stores' statuses, read when the settings surface opens. The event
   // keeps them current while it is open, and asking at boot would only race
@@ -4592,9 +4653,6 @@ export default function App() {
 
   /* ---------- Sections: who can open what ---------- */
 
-  const cloudForRootRef = useRef(cloudForRoot);
-  cloudForRootRef.current = cloudForRoot;
-
   // Asked once before anything moves between folders. Three moves change who
   // can open a thing, and say so first: one that lets more people open it;
   // one that takes something shared into Library, where it is everyone's and
@@ -4934,6 +4992,60 @@ export default function App() {
       }
     },
     [askUser, pushToast, flushPendingAutosave, flushSidecarWrite],
+  );
+
+  // *New private library…*, from the File menu, the workspace's menu or
+  // Library's heading. Where one cannot be made, the menus do not offer it;
+  // the File menu always does, so asking there says why.
+  const openNewLibrary = useCallback(() => {
+    const cloud = cloudForRootRef.current;
+    if (!cloud || !backend.shares || !backend.access) {
+      pushToast("info", "A private library is made in a workspace that syncs. Open one, or connect this folder first.");
+      return;
+    }
+    if (!mayMakeLibrary(cloud)) {
+      pushToast("info", libraryNeedsWorker(cloud));
+      return;
+    }
+    setLibraryDialog({ kind: "new" });
+  }, [pushToast]);
+  useEffect(() => backend.windows?.onNewLibrary(openNewLibrary), [openNewLibrary]);
+
+  // A private library renamed on its heading, for everyone in it: the
+  // sentence that refuses the name, or null.
+  const renameLibrary = useCallback(async (id: string, name: string): Promise<string | null> => {
+    const cloud = cloudForRootRef.current;
+    const shares = backend.shares;
+    if (!cloud || !shares) return "This workspace is not connected any more.";
+    try {
+      await shares.libraryRename(cloud.root, id, name);
+      setTreeRefreshToken((t) => t + 1);
+      return null;
+    } catch (e) {
+      return errText(e);
+    }
+  }, []);
+
+  // *Take over* on a private library left with nobody: the superadmin is
+  // its one person from now on, and whom it is for next is theirs to say.
+  const takeOverLibrary = useCallback(
+    async (library: CloudUnowned) => {
+      const cloud = cloudForRootRef.current;
+      const shares = backend.shares;
+      if (!cloud || !shares) return;
+      try {
+        await shares.libraryAdopt(cloud.root, library.id);
+      } finally {
+        // Taken or not, the list is what the domain now says.
+        setUnownedToken((t) => t + 1);
+      }
+      setTreeRefreshToken((t) => t + 1);
+      pushToast("done", `“${library.name}” is back, and you are the one person in it.`, {
+        label: "Add people",
+        run: () => setLibraryDialog({ kind: "people", id: library.id }),
+      });
+    },
+    [pushToast],
   );
 
   const deleteEntries = useCallback(
@@ -6048,6 +6160,7 @@ export default function App() {
         setPublishFolder(null);
         setAccessTab(null);
         setShareTarget(null);
+        setLibraryDialog(null);
         setHistoryRoot(null);
         setDeletedFor(null);
         forgetStoredSession(e.root);
@@ -7240,10 +7353,18 @@ export default function App() {
               ? async (share) => {
                   await backend.shares?.shareRestore(cloudForRoot.root, share.id);
                   setTreeRefreshToken((t) => t + 1);
-                  pushToast("done", `“${share.name}” is back, for everyone it was shared with.`);
+                  pushToast(
+                    "done",
+                    share.kind === "team"
+                      ? `“${share.name}” is back, for everyone in it.`
+                      : `“${share.name}” is back, for everyone it was shared with.`,
+                  );
                 }
               : undefined
           }
+          // Library's list alone: a private library sits beside it.
+          unowned={deletedFor ? [] : unowned}
+          onTakeOver={backend.shares && cloudForRoot ? takeOverLibrary : undefined}
           onBackToFiles={() => {
             setSidebarMode("files");
             setDeletedFor(null);
@@ -7313,6 +7434,17 @@ export default function App() {
           onShare={sharing && cloudForRoot ? (path, kind) => setShareTarget({ path, kind }) : undefined}
           onCopyToMine={cloudForRoot ? (path, kind) => void copyToMine(path, kind) : undefined}
           onConfirmMove={confirmMove}
+          onNewLibrary={sharing && mayMakeLibrary(cloudForRoot) ? openNewLibrary : undefined}
+          onLibraryPeople={sharing ? (id) => setLibraryDialog({ kind: "people", id }) : undefined}
+          onRenameLibrary={sharing ? renameLibrary : undefined}
+          onDeleteLibrary={
+            sharing
+              ? (id) => {
+                  const library = libraryOf(cloudForRoot, id);
+                  if (library) void deleteShare(library);
+                }
+              : undefined
+          }
           workspaces={myWorkspaces}
           onOpenWorkspace={(root) => void openWorkspace(root)}
           onJoinWorkspace={onJoinWorkspace}
@@ -7367,6 +7499,28 @@ export default function App() {
           }}
           onLeaving={(space) => givenUpRef.current.add(`${cloudForRoot.root}/${space.path}`)}
           onClose={() => setShareTarget(null)}
+        />
+      )}
+      {libraryDialog && cloudForRoot && sharing && (
+        <LibraryDialog
+          key={libraryDialog.kind === "new" ? "new" : libraryDialog.id}
+          access={sharing.access}
+          shares={sharing.shares}
+          cloud={cloudForRoot}
+          target={libraryDialog}
+          onMade={(library) => {
+            // Its list, in view: where the first note in it is made.
+            setSidebarOpen(true);
+            setSidebarMode("files");
+            setTreeRefreshToken((t) => t + 1);
+            if (library.path !== "") setRevealRequest({ path: `${cloudForRoot.root}/${library.path}`, kind: "dir" });
+          }}
+          beforeLeaving={async () => {
+            await flushPendingAutosave();
+            await flushSidecarWrite();
+          }}
+          onLeaving={(library) => givenUpRef.current.add(`${cloudForRoot.root}/${library.path}`)}
+          onClose={() => setLibraryDialog(null)}
         />
       )}
       {tagDialog?.kind === "new" && (
@@ -7656,7 +7810,11 @@ export default function App() {
               data-testid="recently-deleted-button"
               aria-pressed={sidebarMode === "deleted"}
               aria-label={`Recently deleted (${deletedCount})`}
-              title="Recently deleted — files this folder's history still holds"
+              title={
+                goneLibraries.length + unowned.length > 0
+                  ? "Recently deleted — files this folder's history still holds, and private libraries"
+                  : "Recently deleted — files this folder's history still holds"
+              }
               onClick={() => {
                 setDeletedFor(null);
                 setSidebarMode((m) => (m === "deleted" && !deletedFor ? "files" : "deleted"));

@@ -20,9 +20,13 @@
 // elsewhere taking its open tab with it; an owner taking down a page
 // published from a section they cannot open; empty space being the list it
 // is in, and each heading making in its own list; Shared with me gone while
-// it holds nothing.
+// it holds nothing; a private library made — only where the domain's worker
+// is new enough to take one — with its people added, taken out and leaving,
+// renamed on its heading, deleted and restored; what is shared in one marked
+// only for the people outside it; and one left with nobody taken over by the
+// superadmin.
 import { chromium } from "playwright";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 
 const SHOTS = new URL("./shots/", import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
@@ -933,6 +937,330 @@ step(
   listsWithout.join(", "),
 );
 await page.screenshot({ path: SHOTS + "sections-13-end.png" });
+
+/* 15 — *New private library…* is offered only where the domain's worker is
+       one that turns away every iPhone too old to show a library
+       (`LIBRARIES_FROM`): below it neither menu has it, and the Mac's File
+       menu, which always does, says why. From there on: a name and the
+       people, a name the workspace cannot give refused in a sentence, and
+       the library made, in view, with a count of its people. */
+const LIBRARIES_FROM = Number(
+  readFileSync(new URL("../cloud-worker/src/version.ts", import.meta.url), "utf8").match(/^export const LIBRARIES_FROM = (\d+);$/m)[1],
+);
+const setWorker = (version) =>
+  page.evaluate((v) => {
+    window.__cloud.workerVersion = v;
+    window.__setStatuses(window.__cloud.statuses.map((st) => ({ ...st, workerVersion: v })));
+  }, version);
+const workspaceMenu = async () => {
+  await page.locator('[title="Workspace menu"]').click();
+  await poll(async () => (await page.locator(".sidebar-menu").count()) === 1);
+  return page.locator(".sidebar-menu .sidebar-menu-item").allTextContents();
+};
+const libraryList = (name) => page.locator(`[data-testid="section-team"][data-library="${name}"]`);
+const libraryMenuOf = (name) => menuOn(libraryList(name).locator('[data-testid="section-team-toggle"]'));
+const libraryDialog = tid("library-dialog");
+await noToast();
+await setWorker(LIBRARIES_FROM - 1);
+await settle();
+const oldWorkspaceMenu = await workspaceMenu();
+await closeMenu();
+const oldLibraryMenu = await menuOn(tid("section-library-toggle"));
+await closeMenu();
+await page.evaluate(() => window.__emit("menu-new-library", "main"));
+await poll(async () => (await page.locator(".toast").count()) === 1);
+const needsWorker = (await page.locator(".toast-text").textContent()).trim();
+const noDialogYet = (await libraryDialog.count()) === 0;
+await noToast();
+await setWorker(LIBRARIES_FROM);
+await settle();
+const newLibraryMenu = await menuOn(tid("section-library-toggle"));
+await closeMenu();
+const newWorkspaceMenu = await workspaceMenu();
+await tid("sidebar-menu-new-library").click();
+await poll(async () => (await libraryDialog.count()) === 1);
+const newTitle = (await libraryDialog.locator(".modal-title").textContent()).trim();
+const newHint = (await tid("library-hint").textContent()).trim();
+const pickable = await tid("library-people").locator(".space-person-name").allTextContents();
+const emptyDisabled = await tid("library-submit").isDisabled();
+await tid("library-name").fill("Library");
+await tid("library-submit").click();
+await poll(async () => (await tid("library-error").count()) === 1);
+const reservedSaid = (await tid("library-error").textContent()).trim();
+await tid("library-name").fill("founders");
+await page.keyboard.press("Enter");
+await poll(async () => (await tid("library-error").textContent()).includes("already"));
+const takenSaid = (await tid("library-error").textContent()).trim();
+await tid("library-name").fill("Legal");
+await tid("library-pick-m-bob").check();
+await page.screenshot({ path: SHOTS + "sections-15-new-library.png" });
+await tid("library-submit").click();
+await poll(async () => (await libraryDialog.count()) === 0);
+await poll(async () => (await libraryList("Legal").count()) === 1);
+const madeCall = (await lastCall("cloud_library_new")).args;
+const legalHead = [
+  (await libraryList("Legal").locator(".sidebar-section-label").textContent()).trim(),
+  (await libraryList("Legal").locator('[data-testid="section-team-people"]').textContent()).trim(),
+  (await libraryList("Legal").locator(".tree-section-hint").textContent()).trim(),
+];
+const teamsNow = await page.locator('[data-testid="section-team"]').evaluateAll((els) => els.map((e) => e.dataset.library));
+step(
+  "New private library… is offered only on a worker new enough to take one — below it no menu has it and the File menu says why; its dialog takes a name and the people, refuses a name in the domain's sentence, and the library is made, listed by name after Library with its people counted",
+  !oldWorkspaceMenu.includes("New private library…") &&
+    !oldLibraryMenu.includes("New Private Library…") &&
+    needsWorker === "A private library needs a newer worker on notes.example.com. Update the worker from the sync panel, then make one." &&
+    noDialogYet &&
+    newLibraryMenu.includes("New Private Library…") &&
+    newWorkspaceMenu.includes("New private library…") &&
+    newTitle === "New private library" &&
+    newHint === "Only the people you pick can open it. To everyone else it does not exist." &&
+    pickable.join(",") === "Bob,Carol" &&
+    emptyDisabled &&
+    reservedSaid === "“Library” is a name Doklin uses itself. Give the library another name." &&
+    takenSaid === "You already have a private library called “founders”. Give this one another name." &&
+    madeCall.name === "Legal" &&
+    madeCall.members.join(",") === "m-bob" &&
+    legalHead.join("|") === "Legal|2|Only the 2 people in “Legal” can open what is put here." &&
+    teamsNow.join(",") === "Founders,Legal",
+  `${needsWorker} // ${reservedSaid} // ${legalHead.join(" | ")}`,
+);
+
+/* 16 — *People…* on a library's heading: who is in it, adding somebody,
+       taking somebody out — asked first — and leaving it, which takes it
+       off this Mac with nothing said of its going. Its last person does
+       not leave: the domain says why. */
+const legalMenu = await libraryMenuOf("Legal");
+await pick("People…");
+await poll(async () => (await libraryDialog.count()) === 1);
+const peopleTitle = (await libraryDialog.locator(".modal-title").textContent()).trim();
+const inLegal = async () => (await tid("library-members").locator(".space-person").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+const peopleAtFirst = [(await tid("library-count").textContent()).trim(), ...(await inLegal())];
+await tid("library-add-m-carol").click();
+await poll(async () => (await tid("library-count").textContent()).trim() === "3 people are in it");
+const everyoneIn = (await tid("library-everyone-in").textContent()).trim();
+const addedCall = (await lastCall("cloud_share_member")).args;
+await tid("library-out-m-bob").click();
+const libraryOutAsk = (await libraryDialog.locator(".cloud-inline-confirm").innerText()).replace(/\n/g, " ");
+await page.screenshot({ path: SHOTS + "sections-16-library-people.png" });
+await tid("library-out-yes-m-bob").click();
+await poll(async () => (await tid("library-count").textContent()).trim() === "2 people are in it");
+const outCall = (await lastCall("cloud_share_member")).args;
+const headCount = (await libraryList("Legal").locator('[data-testid="section-team-people"]').textContent()).trim();
+await page.keyboard.press("Escape");
+await poll(async () => (await libraryDialog.count()) === 0);
+// Alone in one: leaving is refused, in the domain's words, and it stays.
+await menuOn(tid("section-library-toggle"));
+await pick("New Private Library…");
+await poll(async () => (await libraryDialog.count()) === 1);
+await tid("library-name").fill("Solo");
+await tid("library-submit").click();
+await poll(async () => (await libraryList("Solo").count()) === 1);
+await libraryMenuOf("Solo");
+await pick("People…");
+await poll(async () => (await tid("library-count").count()) === 1);
+const soloCount = (await tid("library-count").textContent()).trim();
+await tid("library-leave").click();
+await poll(async () => (await tid("library-error").count()) === 1);
+const lastSaid = (await tid("library-error").textContent()).trim();
+const soloStays = (await libraryList("Solo").count()) === 1 && (await tid("library-leave-confirm").count()) === 0;
+await page.keyboard.press("Escape");
+await poll(async () => (await libraryDialog.count()) === 0);
+// With others in it: asked first, then it is gone from here.
+await libraryMenuOf("Legal");
+await pick("People…");
+await poll(async () => (await tid("library-leave").count()) === 1);
+await tid("library-leave").click();
+const libraryLeaveAsk = (await tid("library-leave-confirm").innerText()).replace(/\n/g, " ");
+await tid("library-leave-yes").click();
+await poll(async () => (await libraryList("Legal").count()) === 0);
+await poll(async () => (await libraryDialog.count()) === 0);
+await settle();
+const leftQuietly = (await page.locator(".toast").count()) === 0;
+step(
+  "People… on a library's heading lists who is in it; anyone in it adds somebody and takes somebody out, asked first; leaving takes it off this Mac with nothing said; its last person is told to add somebody or delete it",
+  legalMenu.includes("People…") &&
+    legalMenu.includes("Rename…") &&
+    legalMenu.includes("Legal history…") &&
+    legalMenu.includes("Recently deleted…") &&
+    legalMenu.at(-1) === "Delete library…" &&
+    peopleTitle === "People in “Legal”" &&
+    peopleAtFirst.join("|") === "2 people are in it|S Sherin YOU|B Bob Take out" &&
+    everyoneIn === "Everyone in Notes is in it already." &&
+    addedCall.memberId === "m-carol" &&
+    addedCall.add === true &&
+    libraryOutAsk.startsWith("Their devices delete their copy of it.") &&
+    outCall.memberId === "m-bob" &&
+    outCall.add === false &&
+    headCount === "2" &&
+    soloCount === "1 person is in it" &&
+    lastSaid === "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library." &&
+    soloStays &&
+    libraryLeaveAsk.startsWith("It is removed from this Mac and your other devices. The others keep theirs.") &&
+    leftQuietly,
+  `${peopleAtFirst.join(" | ")} // ${lastSaid}`,
+);
+
+/* 17 — *Rename…* on its heading: the heading is the name's input, a name
+       the workspace cannot give stays open with the reason under it, and
+       the library is renamed for everyone in it. Then *Delete library…*:
+       asked first, kept thirty days, and back from Library's list of what
+       was deleted, which counts it. */
+await libraryMenuOf("Solo");
+await pick("Rename…");
+const renameInput = libraryList("Solo").locator(".tree-create-input");
+await poll(async () => (await renameInput.count()) === 1);
+const renameStarts = await renameInput.inputValue();
+await renameInput.fill("Founders");
+await page.keyboard.press("Enter");
+await poll(async () => (await libraryList("Solo").locator(".tree-create-error").count()) === 1);
+const renameRefused = (await libraryList("Solo").locator(".tree-create-error").textContent()).trim();
+await renameInput.fill("Counsel");
+await page.keyboard.press("Enter");
+await poll(async () => (await libraryList("Counsel").count()) === 1);
+const renameCall = (await lastCall("cloud_library_rename")).args;
+const renamedHead = (await libraryList("Counsel").locator(".sidebar-section-label").textContent()).trim();
+// Something in it, so there is something to bring back.
+await libraryList("Counsel").locator('[data-testid="new-team"]').click();
+await poll(async () => (await row("/docs/Counsel/Untitled.md").count()) === 1);
+const binBefore = (await tid("recently-deleted-button").count()) === 0 ? "" : (await tid("recently-deleted-button").innerText()).trim();
+await libraryMenuOf("Counsel");
+await pick("Delete library…");
+const libraryDeleteAsk = await asked();
+await answer(true);
+await poll(async () => (await libraryList("Counsel").count()) === 0);
+await poll(async () => (await page.locator(".toast").count()) === 1);
+const deletedSaid = (await page.locator(".toast-text").textContent()).trim();
+await noToast();
+await poll(async () => (await tid("recently-deleted-button").count()) === 1);
+const binAfter = (await tid("recently-deleted-button").innerText()).trim();
+await tid("recently-deleted-button").click();
+await poll(async () => (await tid("recently-deleted").count()) === 1);
+const goneRow = page.locator('[data-testid="deleted-share"][data-library="Counsel"]');
+await poll(async () => (await goneRow.count()) === 1);
+const goneWords = (await goneRow.locator(".ws-deleted-sub").textContent()).trim();
+await page.screenshot({ path: SHOTS + "sections-17-deleted-library.png" });
+await goneRow.locator('[data-testid="deleted-share-restore"]').click();
+await poll(async () => (await page.locator(".toast").count()) === 1);
+const backSaid = (await page.locator(".toast-text").textContent()).trim();
+await noToast();
+if ((await tid("recently-deleted").count()) === 1) await page.locator('[title="Back to files"]').click();
+await poll(async () => (await libraryList("Counsel").count()) === 1);
+await poll(async () => (await row("/docs/Counsel/Untitled.md").count()) === 1);
+step(
+  "Rename… makes a library's heading its name's input, keeps a refused name open with the reason, and renames it for everyone; Delete library… asks first, keeps it thirty days in Library's Recently deleted — which counts it — and Restore brings it back with what was in it",
+  renameStarts === "Solo" &&
+    renameRefused === "You already have a private library called “Founders”. Give this one another name." &&
+    renameCall.name === "Counsel" &&
+    renamedHead === "Counsel" &&
+    libraryDeleteAsk.includes("Delete “Counsel” for everyone?") &&
+    libraryDeleteAsk.includes("It stays in Recently deleted for 30 days") &&
+    deletedSaid === "“Counsel” is deleted for everyone, and kept for 30 days." &&
+    Number(binAfter) === Number(binBefore || "0") + 1 &&
+    /^private library · deleted .+ · kept 30 more days$/.test(goneWords) &&
+    backSaid === "“Counsel” is back, for everyone in it.",
+  `${renameRefused} // ${libraryDeleteAsk.slice(0, 60)} // ${goneWords} // ${backSaid}`,
+);
+
+/* 18 — what is shared in a private library is marked only for the people
+       outside it: shared with somebody in the library it has no mark —
+       they open it anyway — and with somebody outside, the mark counts
+       them and names the library. */
+const dealsMark = () => row(`${FOUNDERS}/Deals`).locator('[data-testid="tree-shared"]');
+await menuOn(row(`${FOUNDERS}/Deals`));
+await pick("Share…");
+await poll(async () => (await tid("share-dialog").count()) === 1);
+const dealsHint = (await tid("share-hint").textContent()).trim();
+await tid("share-pick-m-carol").check();
+await tid("share-submit").click();
+await poll(async () => (await tid("share-members").count()) === 1);
+const sharedInside = (await spaces()).find((sp) => sp.path === "Founders/Deals");
+const markInside = await dealsMark().count();
+await tid("share-add-m-bob").click();
+await poll(async () => (await dealsMark().count()) === 1);
+const markOutside = [(await dealsMark().textContent()).trim(), await dealsMark().getAttribute("title")];
+await page.keyboard.press("Escape");
+await poll(async () => (await tid("share-dialog").count()) === 0);
+step(
+  "in a private library a share is marked only for the people outside it: none while only the library's own are on it, and counted and named once somebody else is",
+  dealsHint.endsWith("Everyone in “Founders” can open it already.") &&
+    sharedInside?.members.join(",") === "m-carol" &&
+    markInside === 0 &&
+    markOutside.join("|") === "1|Shared with 1 person outside “Founders”",
+  markOutside.join(" | "),
+);
+
+/* 19 — a private library left with nobody: the superadmin is told, the
+       notification leads to Library's list of what was deleted, where it
+       is kept its thirty days, and Take over makes them its one person —
+       it is back, with what was in it, and whom it is for next is one
+       click away. */
+await page.evaluate(() => {
+  const day = 86_400_000;
+  window.__cloud.unowned = [
+    {
+      id: "s-desk0000",
+      name: "Deals desk",
+      by: "m-dana",
+      createdAt: Date.now() - 40 * day,
+      deletedAt: Date.now() - 2 * day,
+      lists: { "/docs/Deals desk": ["pipeline.md"] },
+      files: [["/docs/Deals desk/pipeline.md", "# Pipeline\n"]],
+    },
+  ];
+  window.__tell([
+    {
+      id: "n-desk",
+      kind: "unowned",
+      actor: "m-dana",
+      by: "Dana",
+      text: "“Deals desk” has nobody in it now: Dana was removed",
+      name: "Deals desk",
+      path: null,
+      dir: false,
+      section: null,
+      library: true,
+      at: Date.now(),
+      read: false,
+    },
+  ]);
+});
+await noToast();
+await poll(async () => (await calls("cloud_libraries_unowned")).length > 0);
+await poll(async () => (await tid("recently-deleted-button").count()) === 1);
+const binWithUnowned = (await tid("recently-deleted-button").innerText()).trim();
+await page.locator('[aria-label^="Notifications"]').first().click();
+await poll(async () => (await tid("notification").count()) > 0);
+await tid("notification").first().click();
+await poll(async () => (await tid("recently-deleted").count()) === 1);
+const unownedRow = page.locator('[data-testid="deleted-unowned"][data-library="Deals desk"]');
+await poll(async () => (await unownedRow.count()) === 1);
+const unownedWords = (await unownedRow.locator(".ws-deleted-sub").textContent()).trim();
+const takeOverTitle = await tid("deleted-take-over").getAttribute("title");
+await page.screenshot({ path: SHOTS + "sections-19-unowned.png" });
+await tid("deleted-take-over").click();
+await poll(async () => (await page.locator(".toast").count()) === 1);
+const takenSaidToast = (await page.locator(".toast-text").textContent()).trim();
+const adoptCall = (await lastCall("cloud_library_adopt")).args;
+await poll(async () => (await unownedRow.count()) === 0);
+await page.locator(".toast-btn", { hasText: "Add people" }).click();
+await poll(async () => (await libraryDialog.count()) === 1);
+const deskPeople = [(await libraryDialog.locator(".modal-title").textContent()).trim(), (await tid("library-count").textContent()).trim()];
+await page.keyboard.press("Escape");
+await poll(async () => (await libraryDialog.count()) === 0);
+if ((await tid("recently-deleted").count()) === 1) await page.locator('[title="Back to files"]').click();
+await poll(async () => (await row("/docs/Deals desk/pipeline.md").count()) === 1);
+step(
+  "a private library left with nobody is the superadmin's to take over: its notification opens Library's Recently deleted, where it is kept its thirty days; Take over makes them its one person, brings it back, and offers to add people",
+  Number(binWithUnowned) >= 1 &&
+    unownedWords === "private library · nobody is in it · kept 28 more days" &&
+    takeOverTitle === "You become the one person in it, and it comes back with its history" &&
+    takenSaidToast === "“Deals desk” is back, and you are the one person in it." &&
+    adoptCall.id === "s-desk0000" &&
+    deskPeople.join("|") === "People in “Deals desk”|1 person is in it" &&
+    (await libraryList("Deals desk").count()) === 1,
+  `${unownedWords} // ${takenSaidToast} // ${deskPeople.join(" | ")}`,
+);
+await page.screenshot({ path: SHOTS + "sections-19-end.png" });
 
 await settle();
 const failed = results.filter((r) => !r.ok).length;

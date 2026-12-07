@@ -337,7 +337,7 @@ struct TreeRowView: View {
     /// section syncs nowhere — what is in no section at all says so once,
     /// under its group — or when a document changed.
     private func detail(share: SpaceStatus?, place: Place) -> String? {
-        if let share { return ShareWords.mark(share) }
+        if let share, let mark = ShareWords.mark(share, in: workspace.status) { return mark }
         if place == .nowhere, row.depth == 0, row.entry.path.contains("/") { return Sections.notSyncedLine(row.entry.path) }
         if case .document = row.entry, let changed = row.entry.modified {
             return changed.formatted(.relative(presentation: .named))

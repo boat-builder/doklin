@@ -52,6 +52,7 @@ import type {
   CloudSpaceLeftEvent,
   CloudSpaceMovedEvent,
   CloudStatus,
+  CloudUnowned,
   EveryPage,
 } from "./cloud";
 import type { WorkspaceDocument } from "./docLinks";
@@ -498,6 +499,14 @@ export interface CloudShares {
   libraryNew(root: string, name: string, members: string[]): Promise<CloudSpace>;
   /** Rename a private library, for everyone in it. */
   libraryRename(root: string, id: string, name: string): Promise<void>;
+  /** The private libraries left with nobody — the last person of each was
+   *  removed from the workspace — oldest first. The superadmin's to see
+   *  (`libraries.recover`); refused in a sentence to anyone else. */
+  librariesUnowned(root: string): Promise<CloudUnowned[]>;
+  /** Take one over: this person, the superadmin, becomes the one person in
+   *  it, and it is back with its history and what was shared from inside
+   *  it. */
+  libraryAdopt(root: string, id: string): Promise<void>;
 }
 
 /** A sign-in the page itself holds, where there is no copy of the workspace
@@ -664,6 +673,8 @@ export interface Windows {
   onQuit(flush: () => Promise<unknown>): Unsubscribe;
   /** The Edit menu's *Add Tag…* was chosen with this window in front. */
   onAddTag(cb: () => void): Unsubscribe;
+  /** The File menu's *New Private Library…* was. */
+  onNewLibrary(cb: () => void): Unsubscribe;
   /** The Edit menu's *Copy as Markdown* was, by the menu or its ⇧⌘C. `cb`
    *  is run as the choice is heard, which is what lets it copy. */
   onCopyAsMarkdown(cb: () => void): Unsubscribe;

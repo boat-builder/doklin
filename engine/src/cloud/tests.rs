@@ -257,6 +257,7 @@ impl Caller {
             "people.roles",
             "agents.manage",
             "people.recover",
+            "libraries.recover",
             "workspace.manage",
         ];
         let held = match self {
@@ -1269,6 +1270,56 @@ impl Remote for FakeRemote {
         }
     }
 
+    fn unowned_libraries(&self) -> impl std::future::Future<Output = RemoteResult<Vec<UnownedLibrary>>> + Send {
+        let this = self.clone();
+        async move {
+            this.superadmin_only()?;
+            let b = this.be.lock().unwrap();
+            let mut list: Vec<UnownedLibrary> = b
+                .spaces
+                .iter()
+                .filter(|(id, _)| b.unowned(id))
+                .map(|(id, sp)| UnownedLibrary {
+                    id: id.clone(),
+                    name: sp.name.clone(),
+                    by: sp.by.clone(),
+                    created_at: sp.created_at,
+                    deleted_at: sp.deleted_at.unwrap_or_default(),
+                })
+                .collect();
+            list.sort_by(|a, b| (a.deleted_at, &a.id).cmp(&(b.deleted_at, &b.id)));
+            Ok(list)
+        }
+    }
+
+    fn adopt_library(&self, id: &str) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send {
+        let this = self.clone();
+        let id = id.to_string();
+        async move {
+            let caller = this.superadmin_only()?;
+            let mut b = this.be.lock().unwrap();
+            let me = this.member_id(&b, caller);
+            if b.unowned(&id) {
+                // Theirs now, and back with what was deleted with it
+                // (`adoptTeam`, spaces.ts).
+                let when = b.spaces[&id].deleted_at;
+                b.spaces.get_mut(&id).expect("the space").members.insert(me.clone());
+                for one in b.beneath(&id) {
+                    let sp = b.spaces.get_mut(&one).expect("the space");
+                    if sp.deleted_at == when {
+                        sp.deleted_at = None;
+                    }
+                }
+                b.told.retain(|t| !(t.kind == NotificationKind::Unowned && t.space == id));
+            }
+            // Asked twice, the second is answered the library as it now is.
+            match b.spaces.get(&id) {
+                Some(sp) if sp.kind == SpaceKind::Team && sp.deleted_at.is_none() && sp.members.contains(&me) => Ok(b.entry(&id, &me)),
+                _ => Err(RemoteError::NotFound),
+            }
+        }
+    }
+
     fn rename_space(&self, id: &str, name: &str) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
         let this = self.clone();
         let (id, name) = (id.to_string(), name.to_string());
@@ -1769,7 +1820,10 @@ impl Remote for FakeRemote {
                 let sp = b.spaces.get_mut(&space).expect("the space");
                 sp.members.remove(&id);
                 if sp.members.is_empty() && sp.deleted_at.is_none() {
-                    sp.deleted_at = Some(now);
+                    // With every share beneath it, to come back with it.
+                    for one in b.beneath(&space) {
+                        b.spaces.get_mut(&one).expect("the space").deleted_at.get_or_insert(now);
+                    }
                     if let Some(superadmin) = &superadmin {
                         b.tell(superadmin, NotificationKind::Unowned, &id, &space, None);
                     }
@@ -8396,6 +8450,65 @@ async fn the_superadmin_is_told_of_a_private_library_left_with_nobody() {
     assert_eq!(row.kind, NotificationKind::Unowned);
     assert_eq!(row.text, "“Founders” has nobody in it now: Alice was removed");
     assert_eq!((row.name.as_deref(), row.path.as_deref(), row.dir, row.library), (Some("Founders"), None, false, true));
+}
+
+/// The superadmin lists the private libraries left with nobody and takes one
+/// over: they are its one person, and it is back on their device with its
+/// files and with what was shared from inside it. Nobody else is told there
+/// are any.
+#[tokio::test]
+async fn the_superadmin_takes_over_a_private_library_left_with_nobody() {
+    let be = fake_worker();
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    alice.sync().await;
+    bob.sync().await;
+    let founders = library(&mut alice, "Founders", &[]).await.id;
+    put(&alice, "Founders/terms.md", "the terms\n");
+    put(&alice, "Founders/Deals/deal.md", "a deal\n");
+    alice.sync().await;
+    let deals = alice.engine.share(&at(&alice, "Founders/Deals"), &[member_of(&bob)]).await.unwrap().id;
+    alice.sync().await;
+    assert!(ada.engine.unowned_libraries().await.unwrap().is_empty(), "none while every library has its people");
+
+    FakeRemote::new(&be, "d-owner").delete_member(&member_of(&alice)).await.unwrap();
+    ada.engine.probe_worker().await;
+    let listed = ada.engine.unowned_libraries().await.unwrap();
+    assert_eq!(listed.iter().map(|l| (l.id.as_str(), l.name.as_str())).collect::<Vec<_>>(), [(founders.as_str(), "Founders")]);
+    assert!(listed[0].deleted_at > 0, "with when it was left, which is what its thirty days count from");
+    assert_eq!(
+        bob.engine.unowned_libraries().await.unwrap_err(),
+        "Only the workspace's superadmin can take over a private library that has nobody in it."
+    );
+    assert_eq!(
+        bob.engine.adopt_library(&founders).await.unwrap_err(),
+        "Only the workspace's superadmin can take over a private library that has nobody in it."
+    );
+    bob.sync().await;
+    assert!(!at(&bob, "Shared with me/Deals").exists(), "what was shared from inside it went with it");
+
+    ada.engine.adopt_library(&founders).await.unwrap();
+    let mine = ada.status().spaces.into_iter().find(|s| s.id == founders).expect("the library, in the superadmin's status");
+    assert_eq!((mine.kind, mine.path.as_str(), mine.members.clone()), (SpaceKind::Team, "Founders", vec![ADA.to_string()]));
+    ada.sync().await;
+    ada.sync().await;
+    assert_eq!(got(&ada, "Founders/terms.md").as_deref(), Some("the terms\n"));
+    assert_eq!(got(&ada, "Founders/Deals/deal.md").as_deref(), Some("a deal\n"), "what was shared from inside it is back with it");
+    assert!(ada.status().spaces.iter().any(|s| s.id == deals && s.members == [member_of(&bob)]), "with its people");
+    bob.sync().await;
+    bob.sync().await;
+    assert_eq!(got(&bob, "Shared with me/Deals/deal.md").as_deref(), Some("a deal\n"));
+
+    // It is nobody's to take over twice, and the list and the row are gone.
+    assert!(ada.engine.unowned_libraries().await.unwrap().is_empty());
+    ada.engine.adopt_library(&founders).await.unwrap();
+    assert!(ada.engine.notifications(None).await.unwrap().items.iter().all(|row| row.kind != NotificationKind::Unowned));
+    assert_eq!(
+        ada.engine.adopt_library("s-0000dead").await.unwrap_err(),
+        "That library can't be taken over any more: somebody is in it again, or its thirty days are up."
+    );
 }
 
 /* ---------- ONE-TIME: from Private and Restricted (layout::from_library) ---------- */

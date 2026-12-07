@@ -14,9 +14,14 @@
 // section's and come back in their own folder. And something shared that
 // was deleted for everyone is listed whole, for whoever can restore it: it
 // is the domain that keeps it, thirty days, with its people and its history.
+//
+// Library's list has the private libraries too, which sit beside it: one
+// that was deleted, for the people who were in it, any of whom restores it;
+// and for the workspace's superadmin one left with nobody — its last person
+// was removed from the workspace — which they take over.
 
 import { useCallback, useMemo, useState } from "react";
-import { timeAgo, type CloudSpace } from "./cloud";
+import { timeAgo, type CloudSpace, type CloudUnowned } from "./cloud";
 import { type DeletedFile } from "./versions";
 import { backend, type Versions } from "./backend";
 import { HTML_EXT_RE, MD_EXT_RE, META_SUFFIX, stemOf } from "./metaFile";
@@ -102,15 +107,31 @@ export type DeletedIn = { root: string; files: DeletedFile[] };
  *  three). */
 const SHARE_KEPT_DAYS = 30;
 
+/** "kept 12 more days", of something deleted at `deletedAt`. */
+const keptLine = (deletedAt: number): string => {
+  const left = Math.max(1, Math.ceil(SHARE_KEPT_DAYS - (Date.now() - deletedAt) / 86_400_000));
+  return `kept ${left} more ${left === 1 ? "day" : "days"}`;
+};
+
+/** What a deleted share is, in its row. */
+const KIND_WORDS: Record<CloudSpace["kind"], string> = {
+  folder: "shared folder",
+  document: "shared document",
+  team: "private library",
+  private: "My files",
+};
+
 export default function RecentlyDeleted({
   store,
   root,
   folders,
   shares = [],
+  unowned = [],
   onBackToFiles,
   onOpen,
   onRestored,
   onRestoreShare,
+  onTakeOver,
   onError,
 }: {
   /** The version store: what this reads and restores from. Null where the
@@ -125,8 +146,12 @@ export default function RecentlyDeleted({
    *  so it is read once, not once per surface. */
   folders: DeletedIn[];
   /** What was shared from here and deleted for everyone, that this person
-   *  can still restore. */
+   *  can still restore — in Library's list, the private libraries they
+   *  were in. */
   shares?: CloudSpace[];
+  /** The private libraries left with nobody: the superadmin's to take
+   *  over, in Library's list. */
+  unowned?: CloudUnowned[];
   onBackToFiles: () => void;
   /** Show the last content, read-only, in the version preview. */
   onOpen: (file: DeletedFile, root: string) => void;
@@ -134,6 +159,8 @@ export default function RecentlyDeleted({
   onRestored: (path: string) => void;
   /** Bring a deleted share back; resolves once it is. */
   onRestoreShare?: (share: CloudSpace) => Promise<void>;
+  /** Take over a library left with nobody; resolves once it is theirs. */
+  onTakeOver?: (library: CloudUnowned) => Promise<void>;
   onError?: (message: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -155,6 +182,21 @@ export default function RecentlyDeleted({
       }
     },
     [busy, onRestoreShare, onError],
+  );
+
+  const takeOver = useCallback(
+    async (library: CloudUnowned) => {
+      if (busy || !onTakeOver) return;
+      setBusy(library.id);
+      try {
+        await onTakeOver(library);
+      } catch (e) {
+        onError?.(errText(e));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy, onTakeOver, onError],
   );
 
   // The sidecar first, as a save writes it: a note on disk always finds the
@@ -194,31 +236,56 @@ export default function RecentlyDeleted({
       </div>
 
       <div className="sidebar-body ws-deleted-body">
-        {documents.length === 0 && shares.length === 0 && (
+        {documents.length === 0 && shares.length === 0 && unowned.length === 0 && (
           <div className="sidebar-message" data-testid="deleted-empty">
             {store ? "Nothing has been deleted from this folder." : "Nothing shared from here has been deleted."}
           </div>
         )}
-        {(documents.length > 0 || shares.length > 0) && (
+        {(documents.length > 0 || shares.length > 0 || unowned.length > 0) && (
           <ul className="ws-deleted-list">
+            {unowned.map((library) => (
+              <li className="ws-deleted-row" key={library.id} data-testid="deleted-unowned" data-library={library.name}>
+                <div className="ws-deleted-name">{library.name}</div>
+                <div className="ws-deleted-sub">
+                  {["private library", "nobody is in it", keptLine(library.deletedAt)].join(" · ")}
+                </div>
+                <div className="ws-deleted-actions">
+                  <button
+                    className="modal-btn"
+                    data-testid="deleted-take-over"
+                    disabled={busy === library.id || !onTakeOver}
+                    title="You become the one person in it, and it comes back with its history"
+                    onClick={() => void takeOver(library)}
+                  >
+                    {busy === library.id ? "Taking it over…" : "Take over"}
+                  </button>
+                </div>
+              </li>
+            ))}
             {shares.map((share) => {
-              const left = Math.max(1, Math.ceil(SHARE_KEPT_DAYS - (Date.now() - (share.deletedAt ?? 0)) / 86_400_000));
+              const library = share.kind === "team";
               return (
-                <li className="ws-deleted-row" key={share.id} data-testid="deleted-share" data-share={share.id}>
+                <li
+                  className="ws-deleted-row"
+                  key={share.id}
+                  data-testid="deleted-share"
+                  data-share={share.id}
+                  data-library={library ? share.name : undefined}
+                >
                   <div className="ws-deleted-name">{share.name}</div>
                   <div className="ws-deleted-sub">
-                    {[
-                      `shared ${share.kind === "folder" ? "folder" : "document"}`,
-                      `deleted ${timeAgo(share.deletedAt ?? 0)}`,
-                      `kept ${left} more ${left === 1 ? "day" : "days"}`,
-                    ].join(" · ")}
+                    {[KIND_WORDS[share.kind], `deleted ${timeAgo(share.deletedAt ?? 0)}`, keptLine(share.deletedAt ?? 0)].join(" · ")}
                   </div>
                   <div className="ws-deleted-actions">
                     <button
                       className="modal-btn"
                       data-testid="deleted-share-restore"
                       disabled={busy === share.id || !onRestoreShare}
-                      title="It comes back for everyone it was shared with, with its history"
+                      title={
+                        library
+                          ? "It comes back for everyone in it, with its history"
+                          : "It comes back for everyone it was shared with, with its history"
+                      }
                       onClick={() => void restoreShare(share)}
                     >
                       {busy === share.id ? "Bringing it back…" : "Restore"}

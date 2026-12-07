@@ -442,6 +442,8 @@ function sharesOf(ws: Workspace, saving: Saving): CloudShares {
       return space;
     },
     libraryRename: (_root, id, name) => ws.renameShare(id, name),
+    librariesUnowned: () => ws.unownedLibraries(),
+    libraryAdopt: (_root, id) => ws.adoptLibrary(id),
   };
 }
 

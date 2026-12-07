@@ -652,6 +652,7 @@ await page.evaluate(() => {
       leases: [],
       notifications: { unread: 0, latest: 0 },
       spaces: [],
+      can: [],
     },
   ]);
 });

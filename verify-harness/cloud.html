@@ -194,7 +194,7 @@
         joinError: null,
         // What this Mac's credential may do, as the status reports it: every
         // action for the superadmin. A drive narrows it to a member's.
-        can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "workspace.manage"],
+        can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "workspace.manage"],
         // The key cloud_mint_token answers: what the setup and recovery
         // prompts carry, and what cloud_recover is asked to trade.
         token: "ab".repeat(32),
@@ -285,7 +285,7 @@
           // device row like anybody's.
           role: "superadmin",
           me: "m-owner",
-          can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "workspace.manage"],
+          can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "workspace.manage"],
           deviceId: "d-this-mac",
           // The row in `devices` that is this Mac's own credential: never
           // offered for signing out.
@@ -1241,6 +1241,121 @@
               patchStatus(args.root, { spaces: [...spaces, space] });
               return Promise.resolve(space);
             }
+            /* ----- private libraries, as the engine would keep them ----- */
+            // A library is a folder at the workspace's top under its name,
+            // with its people on it (`make_library`, `rename_library`,
+            // engine/src/cloud/engine.rs): the engine's sentences, for a
+            // name it cannot carry.
+            case "cloud_library_new":
+            case "cloud_library_rename": {
+              const sec = window.__sections;
+              const s = window.__cloud.statuses.find((st) => st.root === args.root);
+              if (!sec || !s) return Promise.reject("that workspace isn't connected");
+              const name = String(args.name).trim();
+              if (name === "" || /[/\\:]/.test(name) || name.startsWith(".")) {
+                return Promise.reject("A private library needs a name a folder can carry: no slashes or colons, and not starting with a dot.");
+              }
+              if (["library", "my files", "shared with me"].includes(name.toLowerCase())) {
+                return Promise.reject(`“${name}” is a name Doklin uses itself. Give the library another name.`);
+              }
+              const live = s.spaces.filter((sp) => sp.kind === "team" && sp.deletedAt === null);
+              if (live.some((sp) => sp.id !== args.id && sp.name.toLowerCase() === name.toLowerCase())) {
+                return Promise.reject(`You already have a private library called “${name}”. Give this one another name.`);
+              }
+              const me = window.__cloud.people.me;
+              if (cmd === "cloud_library_new") {
+                window.__cloud.spaceSeq = (window.__cloud.spaceSeq ?? 0) + 1;
+                const made = {
+                  id: `s-${String(window.__cloud.spaceSeq).padStart(8, "0")}`,
+                  kind: "team",
+                  name,
+                  path: name,
+                  by: window.__cloud.me,
+                  owner: "",
+                  parent: null,
+                  placed: true,
+                  members: [...new Set([me, ...args.members])],
+                  above: [],
+                  deletedAt: null,
+                };
+                sec.teams = [...(sec.teams ?? []), name];
+                sec.lists[`${args.root}/${name}`] = [];
+                window.__dirs.add(`${args.root}/${name}`);
+                patchStatus(args.root, { spaces: [...s.spaces, made] });
+                return Promise.resolve(made);
+              }
+              const library = live.find((sp) => sp.id === args.id);
+              if (!library) return Promise.reject("That is not there any more, or it is no longer shared with you.");
+              // Its folder takes the name, and everything in it goes along.
+              const [from, to] = [`${args.root}/${library.path}`, `${args.root}/${name}`];
+              for (const dir of Object.keys(sec.lists).filter((d) => d === from || d.startsWith(`${from}/`))) {
+                sec.lists[`${to}${dir.slice(from.length)}`] = sec.lists[dir];
+                delete sec.lists[dir];
+                window.__dirs.delete(dir);
+                window.__dirs.add(`${to}${dir.slice(from.length)}`);
+              }
+              for (const [path, c] of [...window.__fs]) {
+                if (!path.startsWith(`${from}/`)) continue;
+                window.__fs.delete(path);
+                window.__fs.set(`${to}${path.slice(from.length)}`, c);
+              }
+              sec.teams = (sec.teams ?? []).map((t) => (t === library.path ? name : t));
+              patchStatus(args.root, {
+                spaces: s.spaces.map((sp) =>
+                  sp.id === library.id
+                    ? { ...sp, name, path: name }
+                    : sp.path.startsWith(`${library.path}/`)
+                      ? { ...sp, path: `${name}${sp.path.slice(library.path.length)}` }
+                      : sp,
+                ),
+              });
+              window.__emit("cloud-space-moved", { root: args.root, moves: [{ from: library.path, to: name, dir: true }] });
+              return Promise.resolve(null);
+            }
+            // The libraries left with nobody (`__cloud.unowned`, each with
+            // the `lists` and `files` it comes back with): the superadmin's
+            // to list and to take over.
+            case "cloud_libraries_unowned":
+            case "cloud_library_adopt": {
+              const sec = window.__sections;
+              const s = window.__cloud.statuses.find((st) => st.root === args.root);
+              if (!sec || !s) return Promise.reject("that workspace isn't connected");
+              if (!window.__cloud.can.includes("libraries.recover")) {
+                return Promise.reject("Only the workspace's superadmin can take over a private library that has nobody in it.");
+              }
+              const left = (window.__cloud.unowned ??= []);
+              if (cmd === "cloud_libraries_unowned") {
+                return Promise.resolve(left.map(({ id, name, by, createdAt, deletedAt }) => ({ id, name, by, createdAt, deletedAt })));
+              }
+              const library = left.find((l) => l.id === args.id);
+              if (!library) {
+                return Promise.reject("That library can't be taken over any more: somebody is in it again, or its thirty days are up.");
+              }
+              window.__cloud.unowned = left.filter((l) => l !== library);
+              sec.teams = [...(sec.teams ?? []), library.name];
+              Object.assign(sec.lists, { [`${args.root}/${library.name}`]: [], ...(library.lists ?? {}) });
+              for (const dir of Object.keys(library.lists ?? {})) window.__dirs.add(dir);
+              window.__dirs.add(`${args.root}/${library.name}`);
+              for (const [path, c] of library.files ?? []) window.__fs.set(path, c);
+              const mine = {
+                id: library.id,
+                kind: "team",
+                name: library.name,
+                path: library.name,
+                by: library.by,
+                owner: "",
+                parent: null,
+                placed: true,
+                members: [window.__cloud.people.me],
+                above: [],
+                deletedAt: null,
+              };
+              // Its row in what the superadmin was told goes with it.
+              window.__told = window.__told.filter((n) => !(n.kind === "unowned" && n.name === library.name));
+              patchStatus(args.root, { spaces: [...s.spaces.filter((sp) => sp.id !== library.id), mine], notifications: unreadOf() });
+              window.__emit("cloud-applied", { root: args.root, paths: [library.name] });
+              return Promise.resolve(null);
+            }
             case "cloud_share_member":
             case "cloud_share_delete":
             case "cloud_share_restore": {
@@ -1251,10 +1366,13 @@
               if (!sec || !space) return Promise.reject(gone);
               const me = window.__cloud.people.me;
               const kept = (window.__cloud.keptShares ??= {});
+              const library = space.kind === "team";
               if (cmd === "cloud_share_restore") {
                 const was = kept[space.id];
                 if (space.deletedAt === null || !was) return Promise.reject("That can't be restored any more: its thirty days are up, or it was restored already.");
                 Object.assign(sec.lists, was.lists);
+                for (const dir of Object.keys(was.lists)) window.__dirs.add(dir);
+                if (library) sec.teams = [...(sec.teams ?? []), was.path];
                 for (const [path, c] of was.files) window.__fs.set(path, c);
                 if (was.file) sec.lists[was.file.dir].push(was.file.name);
                 delete kept[space.id];
@@ -1268,7 +1386,14 @@
               if (cmd === "cloud_share_member" && !args.add && space.above.includes(args.memberId)) {
                 return Promise.reject("They can open the folder this sits in, and nothing in a folder is kept from that folder's people.");
               }
-              const leaves = cmd === "cloud_share_delete" || (!args.add && args.memberId === me && !space.placed);
+              // A private library always has somebody in it (`NEVER_NOBODY`,
+              // cloud-worker/src/api.ts).
+              if (cmd === "cloud_share_member" && !args.add && library && space.members.length === 1 && space.members[0] === args.memberId) {
+                return Promise.reject(
+                  "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library.",
+                );
+              }
+              const leaves = cmd === "cloud_share_delete" || (!args.add && args.memberId === me && (!space.placed || library));
               if (leaves) {
                 // It leaves this Mac: the engine takes its copy away, and
                 // says so. Deleted, the domain keeps it thirty days.
@@ -1276,11 +1401,13 @@
                 const lists = {};
                 const files = [];
                 let file = null;
-                if (space.kind === "folder") {
+                if (space.kind === "folder" || library) {
                   for (const dir of Object.keys(sec.lists).filter((d) => d === abs || d.startsWith(`${abs}/`))) {
                     lists[dir] = sec.lists[dir];
                     delete sec.lists[dir];
+                    if (library) window.__dirs.delete(dir);
                   }
+                  if (library) sec.teams = (sec.teams ?? []).filter((t) => t !== space.path);
                   for (const [path, c] of [...window.__fs]) {
                     if (!path.startsWith(`${abs}/`)) continue;
                     files.push([path, c]);
@@ -1295,7 +1422,7 @@
                     files.push([`${dirnameOf(abs)}/${name}`, window.__fs.get(`${dirnameOf(abs)}/${name}`) ?? ""]);
                   }
                 }
-                const inside = (sp) => sp.id !== space.id && space.kind === "folder" && sp.path.startsWith(`${space.path}/`);
+                const inside = (sp) => sp.id !== space.id && (space.kind === "folder" || library) && sp.path.startsWith(`${space.path}/`);
                 const spaces =
                   cmd === "cloud_share_delete"
                     ? s.spaces.filter((sp) => !inside(sp)).map((sp) => (sp.id === space.id ? { ...sp, path: "", deletedAt: Date.now() } : sp))

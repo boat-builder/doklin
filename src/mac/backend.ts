@@ -480,6 +480,8 @@ const shares: CloudShares = {
   shareRestore: (root, id) => invoke("cloud_share_restore", { root, id }),
   libraryNew: (root, name, members) => invoke("cloud_library_new", { root, name, members }),
   libraryRename: (root, id, name) => invoke("cloud_library_rename", { root, id, name }),
+  librariesUnowned: (root) => invoke("cloud_libraries_unowned", { root }),
+  libraryAdopt: (root, id) => invoke("cloud_library_adopt", { root, id }),
 };
 
 /* ---------- Version history (src-tauri/src/versions.rs) ---------- */
@@ -565,6 +567,10 @@ const windows: Windows = {
     }),
   onCopyAsMarkdown: (cb) =>
     on<string>("menu-copy-markdown", (label) => {
+      if (label === getCurrentWindow().label) cb();
+    }),
+  onNewLibrary: (cb) =>
+    on<string>("menu-new-library", (label) => {
       if (label === getCurrentWindow().label) cb();
     }),
   startDragging: () => void getCurrentWindow().startDragging(),
