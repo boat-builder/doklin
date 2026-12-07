@@ -780,6 +780,9 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     after an update of Milkdown or prosemirror-view), without
     prosemirror-view's `.ProseMirror-hideselection *::selection`, which
     Crepe's reset outweighs and which costs that restyle.
+- A table cell is not a positioned box, but while something lies over it
+  (`styles/table.css`): WebKit gives each positioned box a layer and tests
+  every one against the blinking caret's on each change.
 - The focused pane has no editor until its tab's document is installed
   (`editorHere`, `App.tsx`): one made while the document is read would be
   made of the last note's text and thrown away.
