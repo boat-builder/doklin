@@ -1,8 +1,8 @@
 # Private libraries, what is left — the plan (not built)
 
-Not built: making and managing a private library in the apps. Delete this file once step 4 is built; the rules move to `cloud.md`, `cloud-people-agents.md`, `cloud-worker/README.md`, `ios.md` and `architecture.md` as each step lands.
+Not built: making and managing a private library in the apps. Each step below leaves this file as it is built, and the file is deleted with the last one.
 
-Built on step 1: the worker, the engine and `doklin` know a private library (a space of kind `team`), and the Mac, the browser and the iPhone show one and work inside it. No app makes one. Its rules are in [`cloud.md`](cloud.md) *Sections*, [`cloud-people-agents.md`](cloud-people-agents.md) *Spaces* and *Agents*, [`cloud-worker/README.md`](../cloud-worker/README.md) *Spaces*, [`ios.md`](ios.md) and [`architecture.md`](architecture.md). Each step below changes those, and this file loses the step.
+Every app already shows a private library and works inside one, and no app makes one. The rules of that are in [`cloud.md`](cloud.md) *Sections*, [`cloud-people-agents.md`](cloud-people-agents.md) *Spaces* and *Agents*, [`cloud-worker/README.md`](../cloud-worker/README.md) *Spaces*, [`ios.md`](ios.md) and [`architecture.md`](architecture.md). Each step changes those.
 
 ## What people get
 
@@ -10,20 +10,14 @@ A named section at the top of the tree, beside Library, with its own people: `Fo
 
 ## Decided
 
-By the user, 2026-12-05:
+By the user, 2026-12-05, as far as it shapes what is left:
 
-1. Private libraries sit beside Library: a named top-level section with its own people, owned by the workspace and by none of them.
-2. Sharing from My files stays in place. "Shared with me" is hidden while it is empty.
-3. Anyone in the workspace can make one.
-4. To people outside it, it does not exist.
-5. One left with nobody is kept 30 days, and the superadmin can take it over.
-6. It is called a "private library", and shown by its own name with a lock.
+- Anyone in the workspace can make a private library.
+- To people outside it, it does not exist.
+- One left with nobody is kept 30 days, and the superadmin can take it over.
+- It is called a "private library", and shown by its own name with a lock.
 
-Mine, not yet objected to:
-
-- Four steps, one pull request each. Step 1 was the one release every device had to take (`mandatory`); the rest are ordinary releases.
-- The superadmin's two routes are gated by an action of their own, `libraries.recover`, not `workspace.manage`: taking over a library is no part of running the domain.
-- A library left with nobody is in the superadmin's list and is never a banner on a closed phone.
+Mine, not yet objected to: three steps, one pull request each, all ordinary releases.
 
 ## Step 2: Mac and browser
 
@@ -34,8 +28,8 @@ Where a person first makes one. The Mac and the browser share these components.
 - ***People…*** reuses the Share dialog's list: add, remove, leave. The last person is told to add someone or delete the library (the worker's `409` says so already).
 - **Moves.** A library's heading is a drop target; a library itself is never dragged. A move into or out of one asks first when more people gain access (`widerAudience` words it already).
 - **Shared marks.** A folder inside a library shows as shared only when someone outside the library is on it. Its list is kept, so moving it out leaves it shared as it was.
-- **Deleted libraries** are listed in Library's *Recently deleted* for the people who can restore them (the poll lists a deleted one to its people; step 1 lists it nowhere). The superadmin also sees the ones left with nobody there (`GET /api/spaces/unowned`), with *Take over* (`POST /api/spaces/<id>/adopt`). Choosing an `unowned` notification opens that list; until then it says the library is kept 30 days (`notificationNotHere`).
-- ***New library…* is offered only when the domain's worker is new enough to take one**: name the `WORKER_VERSION` of the worker the domain was updated to after step 1's iPhone build became the minimum. A domain that has not updated cannot make one, so no phone on an old build can meet one.
+- **Deleted libraries** are listed in Library's *Recently deleted* for the people who can restore them (the poll lists a deleted one to its people; no screen lists it yet). The superadmin also sees the ones left with nobody there (`GET /api/spaces/unowned`), with *Take over* (`POST /api/spaces/<id>/adopt`). Choosing an `unowned` notification opens that list; until then it says the library is kept 30 days (`notificationNotHere`).
+- ***New library…* is offered only when the domain's worker is new enough to take one**: name the `WORKER_VERSION` of the worker the domain was updated to after the iPhone build of *Release order* became the minimum. A domain that has not updated cannot make one, so no phone on an old build can meet one.
 
 Checks: `drive-sections` and `drive-web` with two people in a library and one outside it — the outsider's tree, search, links and notifications never show it. `drive-people` covers the people list.
 
@@ -58,13 +52,13 @@ Needs a TestFlight build made by hand.
 
 ## Release order
 
-1. Step 1 is merged. Every device must have it before anybody makes a library, so a release from it on is marked mandatory: its own, by the `mandatory` label on its pull request, or the one item 3 cuts, with *mandatory* ticked. The domain keeps its old worker, so nothing changes for anybody yet.
-2. An iPhone build from `main` goes on TestFlight.
-3. The iPhone's minimum is set to that build with *Run workflow* ([release.md](release.md)), *mandatory* ticked too unless step 1's release was. That cuts a second release, and its worker is the one for the next item.
-4. The domain's worker is updated. From here an older Mac app, `doklin` or iPhone build is told to update.
-5. Steps 2, 3 and 4 merge after that as ordinary releases. Step 3 needs another TestFlight build.
+The release that taught every app to show a library is mandatory. Before step 2 merges:
 
-Step 2 is written after item 3 and names that worker's version as the oldest that may take a new library.
+1. An iPhone build from `main` goes on TestFlight.
+2. The iPhone's minimum is set to that build with *Run workflow* ([release.md](release.md)). That cuts a release, and its worker is the one for the next item.
+3. The domain's worker is updated. From here an older Mac app, `doklin` or iPhone build is told to update.
+
+Steps 2, 3 and 4 merge after that as ordinary releases. Step 2 is written after item 2 and names that worker's version as the oldest that may take a new library. Step 3 needs another TestFlight build.
 
 ## Traps
 
