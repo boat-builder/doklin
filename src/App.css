@@ -1341,11 +1341,16 @@ body,
 
 /* The first block in the document, and whatever follows a heading, sit
    flush: the column's padding is the top margin, and a heading's own
-   bottom margin is the only gap under it. Crepe's virtual cursor is an
-   element at the top of the document, so the first block is counted
-   past it. */
-.editor-wrap .milkdown .ProseMirror > :nth-child(1 of :not(.ProseMirror-widget, .prosemirror-virtual-cursor)),
-.editor-wrap .milkdown .ProseMirror > :is(h1, h2, h3, h4, h5, h6) + * {
+   bottom margin is the only gap under it. Both go by classes the editor
+   gives (src/blockClasses.ts), never by counting its children or by a
+   neighbour's tag alone: Crepe's virtual cursor is an element that comes
+   and goes at the top of the document. Each rule weighs what the one it
+   replaced weighed, so that it wins and loses against every kind of
+   block's own margin as before: the first block's class is written twice,
+   and the heading's is in :where(), with the editor named as the div it
+   is. */
+.editor-wrap .milkdown .ProseMirror > .dk-first-block.dk-first-block,
+.editor-wrap .milkdown div.ProseMirror > :where(.dk-heading) + * {
   margin-top: 0;
 }
 
@@ -1888,6 +1893,19 @@ body,
 
 .editor-wrap .milkdown .ProseMirror ::selection {
   background: var(--selection);
+}
+
+/* The drawn caret's colour is the editor's whether or not it has the keys,
+   and a caret is hidden while it has not. The cursor's own stylesheet sets
+   the colour only while the editor has them, and a variable is handed down
+   to every element: the whole note was restyled each time the editor
+   gained or lost the keys. */
+.editor-wrap .milkdown .ProseMirror {
+  --prosemirror-virtual-cursor-color: var(--crepe-color-outline);
+}
+
+.editor-wrap .milkdown .ProseMirror:not(.ProseMirror-focused) .prosemirror-virtual-cursor {
+  visibility: hidden;
 }
 
 /* Selected cells (tableCells.ts): a wash over all of them and ONE outline
@@ -4940,7 +4958,7 @@ body.tree-dragging.tree-drag-invalid * {
 
 /* A note that opens with a heading keeps part of the heading's gap, so the
    title and its first section don't read as one block. */
-.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > :nth-child(1 of :not(.ProseMirror-widget, .prosemirror-virtual-cursor)):is(h1, h2, h3, h4, h5, h6) {
+.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6) {
   margin-top: 0.6em;
 }
 
