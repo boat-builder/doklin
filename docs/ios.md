@@ -103,6 +103,7 @@
 - A card held for its menu (a view both `.draggable` and with a `.contextMenu`) starts its drag's lift too, and the lift stays unfinished while the menu is open: the UI tests never hear the app's animations end, though the app is idle, so each step waits 60 seconds and then acts without XCUITest's synchronisation, and a tap made so can be lost. `BoardUITests` holds a card for its menu once, last, and taps in it again until what the tap opens shows (`tapInCardMenu`).
 - The engine is built for Apple Silicon only. The project excludes `x86_64` from simulator builds (`EXCLUDED_ARCHS`).
 - The simulator build must stay signed-to-run-locally for the UI tests: with `CODE_SIGNING_ALLOWED=NO` the app has no Keychain, and a sign-in cannot be kept.
+- The simulator is started, and waited for, before the UI tests are built (`startSimulator`, `verify-harness/drive-ios.mjs`). One that xcodebuild starts as the tests begin is still setting itself up: the first launches of the app time out ("Failed to get background assertion for target app"), and those journeys fail before they touch the app.
 
 ## Building and checking
 

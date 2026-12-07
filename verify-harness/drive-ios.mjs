@@ -444,6 +444,22 @@ function pickSimulator() {
   throw new Error("There is no iPhone simulator this Xcode can run — add one under Xcode → Settings → Components.");
 }
 
+/** Starts the simulator and waits until it has finished starting. Left to
+ *  xcodebuild it is started as the tests begin, and one that has only just
+ *  come up is still setting itself up: the tests are slow to begin, and the
+ *  first launches of the app time out ("Failed to get background assertion
+ *  for target app"). Started here, before the tests are built, it has the
+ *  minutes of the build to settle in. */
+function startSimulator(simulator) {
+  const began = Date.now();
+  try {
+    execFileSync("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"], { stdio: ["ignore", "inherit", "inherit"], timeout: 600_000 });
+  } catch (e) {
+    throw new Error(`${simulator.name} did not start: ${e.message}`);
+  }
+  console.log(`the simulator had started after ${Math.round((Date.now() - began) / 1000)} s`);
+}
+
 async function driveApp() {
   // What a journey asks of the domain's side (ios/DoklinUITests/UITestCase.swift).
   const asks = await serveAsks();
@@ -455,6 +471,7 @@ async function driveApp() {
     ? { udid: process.env.DOKLIN_SIMULATOR, name: `the simulator ${process.env.DOKLIN_SIMULATOR}` }
     : pickSimulator();
   console.log(`driving the app on ${simulator.name}; the full log and the screenshots go to ${out}`);
+  startSimulator(simulator);
 
   const log = createWriteStream(join(out, "xcodebuild.log"));
   // What a reader of the run wants: the screens, the tests, and anything that went wrong.
