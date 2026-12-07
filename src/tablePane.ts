@@ -117,11 +117,14 @@ function rowAt(rows: HTMLCollection, y: number): number {
 
 class Pane {
   private tables = new Set<TablePlace>();
-  private sizes = new ResizeObserver(() => this.later());
+  private sizes = new ResizeObserver(() => this.later(true));
   /** The rooms watched, and how many tables each is the room of. */
   private rooms = new Map<Element, number>();
-  private scrolled = () => this.shown();
+  private scrolled = () => this.later(false);
   private frame = 0;
+  /** A size changed since the pane last looked, not only where it is
+   *  scrolled to. */
+  private resized = false;
 
   constructor(private el: HTMLElement) {
     el.addEventListener("scroll", this.scrolled, { passive: true });
@@ -163,14 +166,22 @@ class Pane {
     this.el.removeEventListener("scroll", this.scrolled);
   }
 
-  /** A size changed: looked at in the next frame, not from inside the
-   *  observer, where a change to the page is late for everything else
-   *  that watches a size. */
-  private later(): void {
+  /** A size changed, or the pane scrolled: looked at in the frame that
+   *  draws it, never from inside the event. A change to the page made
+   *  inside a size's observer is late for everything else that watches a
+   *  size. And WebKit keeps what is in view in its place when rows above
+   *  it are drawn (it moves the scroll by what they grew) only for a
+   *  layout made outside a scroll event: the correction of one made
+   *  inside it is dropped, and the note jumps by the rows' height. The
+   *  frame's callbacks run after its scroll events and before it is laid
+   *  out, so nothing is a frame late. */
+  private later(sized: boolean): void {
+    this.resized ||= sized;
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      this.sized();
+      if (this.resized) this.sized();
+      else this.shown();
     });
   }
 
@@ -178,6 +189,7 @@ class Pane {
    *  are read before any is written: the page is laid out once for the
    *  lot. */
   sized(): void {
+    this.resized = false;
     // A table moved off with its editor is another pane's now, or none's.
     for (const table of [...this.tables]) table.place(false);
     const rooms = new Map<Element, { left: number; right: number }>();

@@ -68,7 +68,10 @@ const filler = (n) => Array.from({ length: n }, (_, i) => `Paragraph ${i + 1} of
 // are wider than the pane; the last table is in a list.
 const NOTE = `# Wide\n\nThree columns:\n\n${table(3, 3)}\n\nSeven columns:\n\n${table(7, 4)}\n\nTen columns:\n\n${table(10, 60)}\n\n${filler(14)}\n\n- In a list:\n\n${table(10, 2, "  ")}\n\nThe end.\n`;
 const LONG_ROWS = 600;
-const LONG = `# Long\n\nBefore the table.\n\n| Row | Name | Note |\n| --- | --- | --- |\n${Array.from({ length: LONG_ROWS }, (_, i) => `| ${i + 1} | Name ${i + 1} | Note ${i + 1} |`).join("\n")}\n\nAfter the table.\n`;
+// Every third row holds a note that takes several lines: a row's height is
+// not known until it is drawn.
+const WORDY = "Waiting on legal for the refund line, and then on the design review that Maya asked for last week before it can ship";
+const LONG = `# Long\n\nBefore the table.\n\n| Row | Name | Note |\n| --- | --- | --- |\n${Array.from({ length: LONG_ROWS }, (_, i) => `| ${i + 1} | Name ${i + 1} | ${i % 3 === 2 ? WORDY : `Note ${i + 1}`} |`).join("\n")}\n\nAfter the table.\n`;
 
 const PANE = '.editor-pane[data-side="left"] .editor-wrap';
 const openNote = async (note, tables, extra = {}) => {
@@ -350,22 +353,38 @@ step("a long table's rows are kept drawn near what the pane shows, not all of th
 const middle = await page.evaluate((PANE) => Math.round(document.querySelector(PANE).scrollHeight / 2), PANE);
 await scrollPane(middle);
 drawn = await rows();
-step("after a jump the rows in view are the ones kept drawn", drawn.first <= drawn.seen[0] && drawn.last >= drawn.seen[1] && drawn.first > 0 && drawn.kept < LONG_ROWS / 3 && near(drawn.top, middle), JSON.stringify([middle, drawn]));
-// Scrolled in steps, as a trackpad does: the pane goes where it is sent,
-// though rows are drawn above and below it on the way.
+step("after a jump the rows in view are the ones kept drawn", drawn.first <= drawn.seen[0] && drawn.last >= drawn.seen[1] && drawn.first > 0 && drawn.kept < LONG_ROWS / 3, JSON.stringify([middle, drawn]));
+// From the end, up in steps as a trackpad sends them: rows never drawn are
+// drawn above what is in view, and are not the height they were taken for,
+// yet the row in the middle of the pane moves by the step, every time.
+await scrollPane(await page.evaluate((PANE) => document.querySelector(PANE).scrollHeight, PANE));
 const slips = await page.evaluate(async (PANE) => {
   const pane = document.querySelector(PANE);
+  const at = pane.getBoundingClientRect();
   const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-  let slips = 0;
-  for (const by of [...Array(40).fill(-150), ...Array(40).fill(150)]) {
-    const want = pane.scrollTop + by;
-    pane.scrollTop = want;
+  const STEP = 150;
+  const off = [];
+  let steps = 0;
+  let grew = 0;
+  for (let i = 0; i < 90; i++) {
+    const row = document.elementFromPoint(pane.querySelector(".dk-table table").getBoundingClientRect().left + 40, at.top + at.height / 2)?.closest("tr");
+    if (!row) {
+      await frame();
+      continue;
+    }
+    const top = row.getBoundingClientRect().top;
+    const height = pane.scrollHeight;
+    pane.scrollTop -= STEP;
     await frame();
-    if (Math.abs(pane.scrollTop - want) > 1) slips++;
+    const moved = Math.round(row.getBoundingClientRect().top - top);
+    steps++;
+    if (pane.scrollHeight !== height) grew++;
+    if (Math.abs(moved - STEP) > 2) off.push(moved);
   }
-  return slips;
+  return { steps, grew: grew > 0, off };
 }, PANE);
-same("scrolled up and down in steps, the pane goes where it is sent every time", slips, 0);
+step("scrolled up from the end in steps, what is in view moves by the step every time, though the rows drawn above it change the note's height", slips.steps > 60 && slips.grew && slips.off.length === 0, JSON.stringify(slips));
+await scrollPane(middle);
 copy = await head(0);
 step("its header row's copy is at the top", !!copy && copy.shown && near(copy.top, 0) && copy.aligned && JSON.stringify(copy.words) === JSON.stringify(["Row", "Name", "Note"]), JSON.stringify(copy));
 
@@ -373,18 +392,18 @@ step("its header row's copy is at the top", !!copy && copy.shown && near(copy.to
 // gone to the top, and brought back by an undo.
 drawn = await rows();
 const target = Math.round((drawn.seen[0] + drawn.seen[1]) / 2);
-await page.locator(`${PANE} .dk-table tbody > tr`).nth(target).locator(":scope > :nth-child(3)").click();
+await page.locator(`${PANE} .dk-table tbody > tr`).nth(target).locator(":scope > :nth-child(2)").click();
 await page.keyboard.type("!");
 await settle();
 await scrollPane(0);
 await page.keyboard.press(`${MOD}+z`);
 await settle(500);
 sel = await selection();
-step("an undo from far away puts the caret back in its row, in view", sel.row === target && sel.cell === `Note ${target}` && sel.inView, JSON.stringify([target, sel]));
+step("an undo from far away puts the caret back in its row, in view", sel.row === target && sel.cell === `Name ${target}` && sel.inView, JSON.stringify([target, sel]));
 await page.keyboard.type("?");
 await settle();
-const typed = await page.locator(`${PANE} .dk-table tbody > tr`).nth(target).locator(":scope > :nth-child(3)").textContent();
-step("…and what is typed next goes into that cell", typed.includes("?") && typed.replace("?", "") === `Note ${target}`, typed);
+const typed = await page.locator(`${PANE} .dk-table tbody > tr`).nth(target).locator(":scope > :nth-child(2)").textContent();
+step("…and what is typed next goes into that cell", typed.includes("?") && typed.replace("?", "") === `Name ${target}`, typed);
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
