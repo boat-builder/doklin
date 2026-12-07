@@ -764,7 +764,8 @@ pub fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 /// A POST that the domain answers `202` while it reads documents into its
 /// index of links, asked again for as long as that is getting somewhere:
 /// `pending` going down. `None` once two rounds running it did not — what
-/// its caller then does without the index is the caller's to say.
+/// its caller then does without the index is the caller's to say. A browser
+/// goes by the same (`onceIndexed`, src/web/saving.ts).
 fn linked(s: &Session, ctx: &Ctx, route: &str, body: &Value, said: &Cell<bool>) -> Result<Option<Value>, Failure> {
     let mut last = u64::MAX;
     let mut stalled = 0;
@@ -788,7 +789,7 @@ fn linked(s: &Session, ctx: &Ctx, route: &str, body: &Value, said: &Cell<bool>) 
 
 /// What the domain says of the links around a move, under a move's `links`
 /// and as the answer of `POST links` (`LinksAnswer`,
-/// cloud-worker/src/linkRewrite.ts — change both): the notes it wrote, the
+/// cloud-worker/src/wire.ts — change both): the notes it wrote, the
 /// notes it has yet to look at (`None`: it cannot say), where the next round
 /// starts, and the notes it left alone because somebody has them open.
 #[derive(Debug, PartialEq)]

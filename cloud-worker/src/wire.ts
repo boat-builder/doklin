@@ -186,6 +186,20 @@ export type LinkersAnswer = {
   next?: number;
 };
 
+/* ---------- The links around a move ---------- */
+
+/**
+ * What became of the links a move left stale, in one round of writing them
+ * (linkRewrite.ts): under `links` in a move's answer, and the answer of
+ * `POST links`. `rewritten`: the notes this round wrote. `left`: the notes
+ * that link to what moved and were not looked at yet — null when nobody can
+ * say, and the asker asks `POST links`. `next` is where the next round
+ * starts, while any are left. `skipped`: the notes left alone because
+ * somebody has them open, said once, by the round that starts at the start.
+ * The CLI reads the same (`Links`, cli/src/commands.rs): change both.
+ */
+export type LinksAnswer = { rewritten: number; left: number | null; next?: string; skipped?: number };
+
 /* ---------- The answers ---------- */
 
 /** One row of the directory: a person, or an agent with whose it is. `gone`

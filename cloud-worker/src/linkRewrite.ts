@@ -52,6 +52,7 @@ import { afterMove, standIn, type NotePlace } from "./movedLinks";
 import { withDb } from "./schema";
 import { catchUpOpen, linkMount, mirrorAfter, type OpenSection } from "./search";
 import { kindOf, sharedEnv, spaceEnv } from "./spaces";
+import type { LinksAnswer } from "./wire";
 import { isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { indexDocuments, relativePath, type DocumentIndex, type WorkspaceDocument } from "../../src/docLinks";
 import { emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
@@ -89,17 +90,6 @@ export type Relinker = {
   /** Their own device, whose hold on a note does not leave it alone. */
   device: string | null;
 };
-
-/**
- * What a round did. `rewritten`: the notes it wrote. `left`: the notes that
- * link to what moved and were not looked at yet — null when the index of
- * links is still being read, and nobody can say. `next` is where the next
- * round starts, while any are left. `skipped`: the notes left alone because
- * somebody has them open, said once, by the round that starts at the start.
- * The CLI reads this (`Links`, cli/src/commands.rs) and so does the
- * browser (`LinksAnswer`, src/web/saving.ts): change all three.
- */
-export type LinksAnswer = { rewritten: number; left: number | null; next?: string; skipped?: number };
 
 /** Nothing to write, and nothing left. */
 const NONE: LinksAnswer = { rewritten: 0, left: 0 };
@@ -512,14 +502,24 @@ export async function rewriteLinks(
   }
 
   // A note somebody has open — where it is, or where it was — is left alone.
-  const held = new Set(found.leases.filter((l) => l.device !== who.device).map((l) => `${l.space}/${l.path}`));
-  const isOpen = (c: Candidate): boolean => {
-    const path = around.files.get(c.space)![c.fid].path;
-    const was = wasAt(around, c.space, c.fid, path);
-    return held.has(`${c.space}/${path.toLowerCase()}`) || held.has(`${was.space}/${was.path.toLowerCase()}`);
+  // One the mover's own device has open is theirs to have written, and is
+  // written first: by the request that made the move, so the page that
+  // shows it reads it again with the move's own answer, not under what is
+  // typed into it some rounds later.
+  const leasedTo = (devices: readonly { space: string; path: string; device: string }[]): ((c: Candidate) => boolean) => {
+    const held = new Set(devices.map((l) => `${l.space}/${l.path}`));
+    return (c) => {
+      const path = around.files.get(c.space)![c.fid].path;
+      const was = wasAt(around, c.space, c.fid, path);
+      return held.has(`${c.space}/${path.toLowerCase()}`) || held.has(`${was.space}/${was.path.toLowerCase()}`);
+    };
   };
+  const isOpen = leasedTo(found.leases.filter((l) => l.device !== who.device));
+  const isOwn = leasedTo(found.leases.filter((l) => l.device === who.device));
   const todo = stale.filter((c) => !isOpen(c));
   const skipped = stale.length - todo.length;
+  const own = todo.filter(isOwn);
+  const others = todo.filter((c) => !isOwn(c));
   // From the note after the one `after` names — which may be gone since: the order says where that is.
   const order = (key: string): [number, string] => {
     const slash = key.indexOf("/");
@@ -529,10 +529,12 @@ export async function rewriteLinks(
     const [section, fid] = order(key);
     return walked.indexOf(c.space) > section || (walked.indexOf(c.space) === section && c.fid > fid);
   };
-  const rest = opts.after === undefined ? todo : todo.filter((c) => past(c, opts.after!));
+  const first = opts.after === undefined ? own : [];
+  const rest = [...first, ...(opts.after === undefined ? others : others.filter((c) => past(c, opts.after!)))];
   const answer = (rewritten: number, looked: number): LinksAnswer => {
     const left = rest.length - looked;
-    const next = looked > 0 ? keyOf(rest[looked - 1]) : opts.after;
+    // Where the next round starts is a place in the order of the others.
+    const next = looked > first.length ? keyOf(rest[looked - 1]) : opts.after;
     return {
       rewritten,
       left,
@@ -542,11 +544,14 @@ export async function rewriteLinks(
   };
   if (opts.dry || rest.length === 0) return answer(0, 0);
 
+  // In the order of `rest`, a write for each run of notes of one section.
   let rewritten = 0;
   let looked = 0;
-  for (const space of walked) {
-    const notes = rest.slice(looked).filter((c) => c.space === space).map((c) => c.fid);
-    if (notes.length === 0) continue;
+  while (looked < rest.length) {
+    const space = rest[looked].space;
+    let end = looked;
+    while (end < rest.length && rest[end].space === space) end += 1;
+    const notes = rest.slice(looked, end).map((c) => c.fid);
     // The write's own two calls, and a note's.
     if (!calls.has(2 + NOTE_CALLS)) break;
     calls.spend(2);
