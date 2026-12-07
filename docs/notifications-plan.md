@@ -8,7 +8,7 @@ Built on the Notifications list: its `notifications` table and routes, the poll'
 
 - **Request access:** a third kind in the list, "Dave asks to open “Marketing”", with **Share** and **Dismiss**.
 - **An email digest** of what is still unread after a while, through whichever email provider the workspace's admin connects. Only to addresses that are proven: an invitation that arrived by email, or a confirm link.
-- **Push to a closed app**: an iPhone's is built but for one step (*Later: push to a closed app*); a browser's is later.
+- **Push to a closed app**, what is left of it (*Later: push to a closed app*): a browser's, and on an iPhone what is read on one device clearing the others.
 
 ## Decided
 
@@ -16,11 +16,11 @@ By the user, 2026-11-26:
 
 1. A digest names who did what and to which document ("Maya mentioned you in Q3 plan"), though the names pass through the team's email provider.
 2. The digest's default is hourly.
-3. For an app that is closed, email is enough for now. Web Push for the browser and iPhone push through a relay come in the near future (*Later: push to a closed app*).
+3. For an app that is closed, email is enough for now. Web Push for the browser comes in the near future (*Later: push to a closed app*).
 
 Mine, not yet objected to:
 
-- Two releases, each useful alone: (1) Request access; (2) email. Then the two pushes.
+- Two releases, each useful alone: (1) Request access; (2) email. Then a browser's push.
 - A request goes to everyone who can open the share, since everyone on a share may add people. Whoever settles it settles it for all; the asker is told only when they are added.
 - Five email providers first: Cloudflare Email Service, Amazon SES, Loops, Resend, Postmark. Others are added when someone needs one (each is a fetch of ~30 lines). No SMTP.
 
@@ -118,11 +118,9 @@ The user's, for the near future, after the two releases. These are outlines; eac
 - Turned on from the list (*Notify me when this tab is closed*): the permission needs that click.
 - Reaches Chrome, Edge and Firefox, and Safari on a Mac in a normal tab. A phone isn't offered the browser version.
 
-**iPhone push, through a relay**, is built: the relay ([`relay/README.md`](../relay/README.md)), the worker's sign-up, sealing and send ([`cloud-worker/README.md`](../cloud-worker/README.md) *Push*), the engine's sign-up ([`cloud.md`](cloud.md) *Notifications*) and the app with its notification extension ([`ios.md`](ios.md) *Told while the app is closed*). Decided by the user on 2026-12-05: iPhone and iPad only; a closed Mac is told nothing; no command for agents. A real push cannot be tried before a build with it is on a phone and the relay has its key.
+**On an iPhone, read on one device clears the others**, a step of its own on the push that is built ([`ios.md`](ios.md) *Told while the app is closed*). The badge drops at once; a banner already shown clears only when iOS lets the app wake, which it does not promise.
 
-Left, a step of its own: **read on one device clears the others.** The badge drops at once; a banner already shown clears only when iOS lets the app wake, which it does not promise.
-
-- A Mac app that is closed: not in either. Push to a Developer ID app is unproven (Apple developer forum threads 860050, 837941, 806789 have no answer): test a signed build with a real push before building anything for it; the fallback is an app that keeps running after its last window closes.
+**A Mac app that is closed** is told nothing, the user's decision of 2026-12-05. Push to a Developer ID app is unproven (Apple developer forum threads 860050, 837941, 806789 have no answer): test a signed build with a real push before building anything for it; the fallback is an app that keeps running after its last window closes.
 
 ## Not in this plan
 
