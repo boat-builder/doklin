@@ -14,21 +14,35 @@ struct CommentStart: Identifiable {
     var composing = false
 }
 
-/// What one comment field holds: its text, and whom it picked.
+/// What one comment field holds: its text, and what it picked.
 private struct Draft {
-    var text = ""
-    /// The records the picks file, each under the name the field wrote.
+    /// Text cut back into what was picked takes `settled` back with it, so
+    /// an `@` typed where it now ends opens the list.
+    var text = "" {
+        didSet { settled = min(settled, text.utf16.count) }
+    }
+    /// The records the picks file: each person under the name the field
+    /// wrote, each document under the destination it wrote.
     var picked: [PersonRecord] = []
+    var links: [LinkRecord] = []
     /// Where what was picked last ends, in UTF-16 units: an `@` before it
-    /// is settled, and asks the list for nobody.
+    /// is settled, and asks the list for nothing.
     var settled = 0
 
     var isBlank: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
-/// What picking somebody told the author: they can't open the document
-/// (`share`: this person may share it with them), or the document already
-/// means somebody else by that name.
+/// The field being written in: the list an `@` opens is that field's.
+private enum Field: Hashable {
+    case comment
+    case reply
+}
+
+/// What the sheet tells the person: what a pick told the author (somebody
+/// who can't open the document, whom this person may share it with when
+/// `share` says who; a name the document already means somebody else by; a
+/// document not everyone who reads this one can open), or why a link in a
+/// comment opened nothing.
 private struct PickNotice: Identifiable {
     let id = UUID()
     let text: String
@@ -37,14 +51,20 @@ private struct PickNotice: Identifiable {
 
 /// The threads on a document: reading them, answering, starting one on
 /// words of the note, removing one. Everything is written to the note's
-/// files on this iPhone, and syncs from there. A comment mentions somebody
-/// as a note does: `@`, and a person chosen from the rows under the field.
+/// files on this iPhone, and syncs from there. An `@` in a comment's field
+/// is the note's own: the list it opens sits above the keyboard and
+/// narrows as more is typed, and a pick writes a date as words, a mention,
+/// or a link to a document. A comment shows its links as a note does, and
+/// a tap opens the document.
 struct CommentsView: View {
     let model: CommentsModel
     let start: CommentStart
     /// This person may write here now: their role allows it, and no other
     /// device holds the document.
     let mayComment: Bool
+    /// Open the document at a path of the workspace: where a link in a
+    /// comment leads.
+    let openDocument: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var composing: Bool
@@ -57,11 +77,13 @@ struct CommentsView: View {
     @State private var notice: PickNotice?
     /// *Share*, opened from a notice, over this sheet.
     @State private var sharing: ShareTarget?
+    @FocusState private var focus: Field?
 
-    init(model: CommentsModel, start: CommentStart, mayComment: Bool) {
+    init(model: CommentsModel, start: CommentStart, mayComment: Bool, openDocument: @escaping (String) -> Void) {
         self.model = model
         self.start = start
         self.mayComment = mayComment
+        self.openDocument = openDocument
         _composing = State(initialValue: start.composing && mayComment && start.version == .md)
         _words = State(initialValue: start.words)
     }
@@ -77,69 +99,88 @@ struct CommentsView: View {
         return [found] + all.filter { $0.id != first }
     }
 
+    /// The threads, with the list an `@` opens above the keyboard. Apart
+    /// from the sheet's bars and alerts: one chain of every modifier is
+    /// more than the compiler type-checks in reasonable time.
+    private var list: some View {
+        List {
+            if composing { composer }
+            ForEach(threads) { thread in
+                section(thread)
+            }
+        }
+        .accessibilityIdentifier("comments-list")
+        .overlay {
+            if threads.isEmpty, !composing {
+                ContentUnavailableView("No comments", systemImage: "bubble.left", description: Text(emptyWords))
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { offered }
+        // A link in a comment: its document opens, or the sheet says why
+        // it opens nothing.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let tap = NoteLink.tap(url) else { return .systemAction }
+            switch tap {
+            case .href(let href): follow(href)
+            case .closed: notice = PickNotice(text: model.closedProblem, share: nil)
+            case .thread: break
+            }
+            return .handled
+        })
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                if composing { composer }
-                ForEach(threads) { thread in
-                    section(thread)
-                }
-            }
-            .accessibilityIdentifier("comments-list")
-            .overlay {
-                if threads.isEmpty, !composing {
-                    ContentUnavailableView("No comments", systemImage: "bubble.left", description: Text(emptyWords))
-                }
-            }
-            .navigationTitle("Comments")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-                if mayStart {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            composing.toggle()
-                        } label: {
-                            Label("New comment", systemImage: "plus")
+            list
+                .navigationTitle("Comments")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                    if mayStart {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                composing.toggle()
+                            } label: {
+                                Label("New comment", systemImage: "plus")
+                            }
+                            .accessibilityIdentifier("new-comment")
                         }
-                        .accessibilityIdentifier("new-comment")
                     }
                 }
-            }
-            .confirmationDialog("Remove this thread?", isPresented: removingShown, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { remove() }
-                Button("Cancel", role: .cancel) { removing = nil }
-            } message: {
-                Text("The whole conversation goes; the words it was on stay.")
-            }
-            .alert("That did not work", isPresented: failureShown) {
-                Button("OK", role: .cancel) { failure = nil }
-            } message: {
-                Text(failure ?? "")
-            }
-            .alert("Doklin", isPresented: noticeShown, presenting: notice) { notice in
-                if let person = notice.share {
-                    Button("Share") {
-                        sharing = ShareTarget(path: model.path, isFolder: false, pick: person.id)
-                    }
-                    .accessibilityIdentifier("mention-share")
-                    Button("Not now", role: .cancel) {}
-                } else {
-                    Button("OK", role: .cancel) {}
+                .confirmationDialog("Remove this thread?", isPresented: removingShown, titleVisibility: .visible) {
+                    Button("Remove", role: .destructive) { remove() }
+                    Button("Cancel", role: .cancel) { removing = nil }
+                } message: {
+                    Text("The whole conversation goes; the words it was on stay.")
                 }
-            } message: { notice in
-                Text(notice.text)
-            }
-            .sheet(item: $sharing) { target in
-                ShareSheet(workspace: model.workspace, target: target)
-            }
-            // Somebody invited a minute ago can be mentioned: the domain is
-            // asked who is here, when what this device holds is old.
-            .task {
-                if mayComment { await model.workspace.loadDirectory(fresh: true) }
-            }
+                .alert("That did not work", isPresented: failureShown) {
+                    Button("OK", role: .cancel) { failure = nil }
+                } message: {
+                    Text(failure ?? "")
+                }
+                .alert("Doklin", isPresented: noticeShown, presenting: notice) { notice in
+                    if let person = notice.share {
+                        Button("Share") {
+                            sharing = ShareTarget(path: model.path, isFolder: false, pick: person.id)
+                        }
+                        .accessibilityIdentifier("mention-share")
+                        Button("Not now", role: .cancel) {}
+                    } else {
+                        Button("OK", role: .cancel) {}
+                    }
+                } message: { notice in
+                    Text(notice.text)
+                }
+                .sheet(item: $sharing) { target in
+                    ShareSheet(workspace: model.workspace, target: target)
+                }
+                // Somebody invited a minute ago can be mentioned: the domain is
+                // asked who is here, when what this device holds is old.
+                .task {
+                    if mayComment { await model.workspace.loadDirectory(fresh: true) }
+                }
         }
         .presentationDetents([.medium, .large])
     }
@@ -159,8 +200,8 @@ struct CommentsView: View {
                 .accessibilityIdentifier("comment-words")
             TextField("Comment", text: $comment.text, axis: .vertical)
                 .lineLimit(2...8)
+                .focused($focus, equals: .comment)
                 .accessibilityIdentifier("comment-body")
-            people(for: $comment)
             Button("Add comment") { startThread() }
                 .disabled(model.busy || words.trimmingCharacters(in: .whitespaces).isEmpty || comment.isBlank)
                 .accessibilityIdentifier("add-comment")
@@ -171,48 +212,65 @@ struct CommentsView: View {
         }
     }
 
-    /* ---------- Mentioning somebody ---------- */
+    /* ---------- The list an `@` opens ---------- */
 
-    /// The people a field offers while its text ends with an `@` and what
-    /// was typed after it: who can open the document first, the rest
-    /// marked. A tap writes the name.
-    @ViewBuilder private func people(for draft: Binding<Draft>) -> some View {
-        if let asking = Mentions.asking(in: draft.wrappedValue.text, from: draft.wrappedValue.settled) {
-            ForEach(Array(model.offered(for: asking.query).prefix(CommentsModel.offeredAtOnce)), id: \.person.id) { row in
-                Button {
-                    pick(row.person, at: asking.at, in: draft)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "at")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.text3)
-                            .accessibilityHidden(true)
-                        Text(row.person.name)
-                            .foregroundStyle(Theme.text1)
-                        if !row.opens {
-                            Spacer(minLength: 8)
-                            Text("Can’t open this")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.text3)
-                        }
-                    }
+    /// What the field being written in asks the list for, shown above the
+    /// keyboard as the note's list is: there from the moment an `@` is
+    /// typed, narrower with each character after it.
+    @ViewBuilder private var offered: some View {
+        if let field = focus {
+            let binding = field == .comment ? $comment : $reply
+            if let asking = model.asking(in: binding.wrappedValue.text, from: binding.wrappedValue.settled) {
+                AtRows(asking: asking, section: model.section, workspace: model.workspace.name) { row in
+                    pick(row, at: asking.at, in: binding)
                 }
-                .accessibilityIdentifier("mention-\(row.person.name)")
             }
         }
     }
 
-    /// Write `person` where the field's `@` is, at UTF-16 offset `at`, and
-    /// keep whom the name means for the comment's write.
-    private func pick(_ person: MentionPerson, at: Int, in draft: Binding<Draft>) {
+    /// Write what was picked where the field's `@` is, at UTF-16 offset
+    /// `at`: a date as words and with no `@` (it is text, and tells
+    /// nobody), a person as `@Name`, a document as a link to it. Whom the
+    /// name means, and the file the link means, are kept for the comment's
+    /// write.
+    private func pick(_ row: AtRow, at: Int, in draft: Binding<Draft>) {
         var next = draft.wrappedValue
-        let said = model.notice(onPicking: person, picked: next.picked)
-        next.text = String(decoding: Array(next.text.utf16)[0..<at], as: UTF16.self) + "@\(person.name) "
+        let units = Array(next.text.utf16)
+        // The text moved on since the list was drawn: nothing to write into.
+        guard at <= units.count else { return }
+        let before = String(decoding: units[0..<at], as: UTF16.self)
+        var told: PickNotice?
+        switch row {
+        case .date(let offer):
+            next.text = before + "\(offer.words) "
+        case .person(let person, _):
+            if let said = model.notice(onPicking: person, picked: next.picked) {
+                told = PickNotice(text: said.text, share: said.share ? person : nil)
+            }
+            next.text = before + "@\(person.name) "
+            let record = CommentsModel.record(of: person)
+            if !next.picked.contains(where: { $0.id == record.id }) { next.picked.append(record) }
+        case .document(let document):
+            let made = model.link(to: document)
+            next.text = before + "\(made.words) "
+            if let record = made.record {
+                next.links.removeAll { $0.id == record.id }
+                next.links.append(record)
+            }
+            if let said = model.notice(onPicking: document) { told = PickNotice(text: said, share: nil) }
+        }
         next.settled = next.text.utf16.count
-        let record = CommentsModel.record(of: person)
-        if !next.picked.contains(where: { $0.id == record.id }) { next.picked.append(record) }
         draft.wrappedValue = next
-        if let said { notice = PickNotice(text: said.text, share: said.share ? person : nil) }
+        if let told { notice = told }
+    }
+
+    /// Follow the address of a link in a comment.
+    private func follow(_ href: String) {
+        switch model.follow(href) {
+        case .open(let path)?: openDocument(path)
+        case .problem(let why)?: notice = PickNotice(text: why, share: nil)
+        case nil: break
+        }
     }
 
     /* ---------- A thread ---------- */
@@ -225,8 +283,11 @@ struct CommentsView: View {
     private func section(_ thread: CommentThread) -> some View {
         Section {
             ForEach(Array(thread.comments.enumerated()), id: \.offset) { index, entry in
-                CommentRow(entry: entry, said: model.parts(of: entry))
-                    .accessibilityElement(children: .combine)
+                let said = model.parts(of: entry)
+                CommentRow(entry: entry, said: said, from: model.path)
+                    // One thing to read, unless it links a document: then
+                    // its words are apart, and the link in them is reached.
+                    .accessibilityElement(children: CommentRow.links(said) ? .contain : .combine)
                     .accessibilityIdentifier(index == 0 ? "thread-\(thread.id)" : "reply-\(thread.id)-\(index)")
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if mayComment {
@@ -250,8 +311,8 @@ struct CommentsView: View {
                 if replyingTo == thread.id {
                     TextField("Reply", text: $reply.text, axis: .vertical)
                         .lineLimit(1...6)
+                        .focused($focus, equals: .reply)
                         .accessibilityIdentifier("reply-field")
-                    people(for: $reply)
                     Button("Send") { send(to: thread) }
                         .disabled(model.busy || reply.isBlank)
                         .accessibilityIdentifier("send-reply")
@@ -297,7 +358,7 @@ struct CommentsView: View {
     private func startThread() {
         let on = words
         let said = comment
-        run({ try await model.start(on: on, saying: said.text, picked: said.picked) }) {
+        run({ try await model.start(on: on, saying: said.text, picked: said.picked, links: said.links) }) {
             composing = false
             words = ""
             comment = Draft()
@@ -306,7 +367,7 @@ struct CommentsView: View {
 
     private func send(to thread: CommentThread) {
         let said = reply
-        run({ try await model.reply(to: thread.id, saying: said.text, picked: said.picked) }) {
+        run({ try await model.reply(to: thread.id, saying: said.text, picked: said.picked, links: said.links) }) {
             replyingTo = nil
             reply = Draft()
         }
@@ -324,10 +385,22 @@ struct CommentsView: View {
 }
 
 /// One comment of a thread: who, when, what — each mention in it a pill
-/// with its person's name now.
+/// with its person's name now, each link to a document its words, a named
+/// one's its document's name now; one whose file this person can't open is
+/// grey.
 private struct CommentRow: View {
     let entry: CommentEntry
-    let said: [MentionPart]
+    let said: [WordsPart]
+    /// The document the comment is on: where its links lead from.
+    let from: String
+
+    /// Whether what a comment says links a document.
+    static func links(_ said: [WordsPart]) -> Bool {
+        said.contains { part in
+            if case .link = part { return true }
+            return false
+        }
+    }
 
     private var runs: [InlineRun] {
         said.map { part in
@@ -338,6 +411,10 @@ private struct CommentRow: View {
                 var run = InlineRun("@" + name)
                 run.person = true
                 run.gone = gone
+                return run
+            case .link(let link):
+                var run = InlineRun(link.words)
+                if link.closed { run.closed = true } else { run.link = Words.follow(link, from: from) }
                 return run
             }
         }
@@ -359,5 +436,128 @@ private struct CommentRow: View {
                 .foregroundStyle(Theme.text1)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// The list an `@` opens, as the note's is (`AtListView`,
+/// src/atListView.ts: change both): what it offers under the names of its
+/// groups, the people who can open the document above a line and the rest
+/// below it, a document with where it is; or one line when it offers
+/// nothing. It grows with its rows, and scrolls past a few.
+private struct AtRows: View {
+    let asking: AtList.Asking
+    /// The section of the document the field is on (nil: Library), and the
+    /// workspace's name: what a document's row says of where it is goes by
+    /// them.
+    let section: String?
+    let workspace: String
+    let pick: (AtRow) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let none = asking.none {
+                        Text(none)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.text3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .accessibilityIdentifier("at-none")
+                    }
+                    ForEach(Array(asking.rows.enumerated()), id: \.offset) { index, row in
+                        lead(index, row)
+                        Button {
+                            pick(row)
+                        } label: {
+                            label(row)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(Self.identifier(row))
+                    }
+                }
+            }
+            .frame(maxHeight: 232)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .background(Theme.sheet)
+    }
+
+    /// What a test, and VoiceOver's rotor, finds a row by.
+    private static func identifier(_ row: AtRow) -> String {
+        switch row {
+        case .date(let offer): return "date-\(offer.label)"
+        case .person(let person, _): return "mention-\(person.name)"
+        case .document(let document): return "document-\(DocLinks.documentName(document.path))"
+        }
+    }
+
+    /// What stands before a row: its group's name, where a group starts,
+    /// and the line between the people who can open the document and the
+    /// rest.
+    @ViewBuilder private func lead(_ index: Int, _ row: AtRow) -> some View {
+        let before = index > 0 ? asking.rows[index - 1] : nil
+        if before?.group != row.group {
+            Text(row.group)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.text3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+        } else if case .person(_, false) = row, case .person(_, true)? = before {
+            Divider()
+                .padding(.leading, 16)
+        }
+    }
+
+    @ViewBuilder private func label(_ row: AtRow) -> some View {
+        switch row {
+        case .date(let offer):
+            line("calendar", offer.label, beside: offer.hint == offer.label ? "" : offer.hint)
+        case .person(let person, let opens):
+            line("at", person.name, beside: opens ? "" : "Can’t open this")
+        case .document(let document):
+            line("doc.text", AtList.words(of: document, among: section, workspace: workspace))
+        }
+    }
+
+    private func line(_ icon: String, _ said: AtList.DocumentWords) -> some View {
+        line(icon, said.name, beside: [said.folder, said.section ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), below: said.who)
+    }
+
+    private func line(_ icon: String, _ name: String, beside: String, below: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text3)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+                Text(name)
+                    .foregroundStyle(Theme.text1)
+                    .lineLimit(1)
+                if !beside.isEmpty {
+                    Spacer(minLength: 8)
+                    Text(beside)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text3)
+                        .lineLimit(1)
+                }
+            }
+            if let below {
+                Text(below)
+                    .font(.caption)
+                    .foregroundStyle(Theme.text3)
+                    .padding(.leading, 28)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 }

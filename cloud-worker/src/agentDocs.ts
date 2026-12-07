@@ -91,6 +91,7 @@ import type { DirectoryEntry } from "./wire";
 import { filtersOf, listedFilters, readTagList, tagsKept } from "./tagList";
 import { isHtmlPath, isMarkdownPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
+import { linksForSidecar } from "../../src/docLinks";
 import { proseOf, samePeople } from "../../src/docPeople";
 import { CRITIC_BLOCK_RE, parseSpans, stripComments } from "../../src/criticMarkup";
 import { META_SUFFIX, emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
@@ -660,9 +661,12 @@ async function writeVersion(
   const file = Object.keys(tx.files).find((fid) => tx.files[fid].path === target);
   if (file !== undefined && people.told.length > 0) value.told = { file, people: people.told };
   // The sidecar in the same write: what a note is linked by, and whom it
-  // mentions, never land apart from its text.
-  if (!sameRecords(meta.links, written.records) || !samePeople(meta.people, people.records)) {
-    const next = { ...meta, links: written.records, people: people.records };
+  // mentions, never land apart from its text. A record a comment's link
+  // goes by stays, though the text has no such link (`linksForSidecar`).
+  const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+  const links = linksForSidecar(written.records, said, meta.links, { path: target, section }, null);
+  if (!sameRecords(meta.links, links) || !samePeople(meta.people, people.records)) {
+    const next = { ...meta, links, people: people.records };
     if (metaIsEmpty(next)) {
       if (doc.meta) tx.remove(doc.meta.fid);
     } else {

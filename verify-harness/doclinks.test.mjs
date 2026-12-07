@@ -2,10 +2,13 @@
 // one to a path on disk, what deliberately doesn't resolve and what a ".."
 // may not reach; and in a workspace, the record a link to a document is
 // filed under, the path between two notes, resolving by id or by path, the
-// words a named link shows, and what a save writes; and a *Copy link* as
-// src/pageLink.ts makes and reads one; the inline links of a note's
-// markdown, as the worker finds them (cloud-worker/src/noteLinks.ts); and
-// what a move does to a note's links (cloud-worker/src/movedLinks.ts). Run:
+// words a named link shows, and what a save writes; the links a comment's
+// words write, what a pick in a comment's box writes and files, the records
+// a sidecar holds for its comments' links, and what a comment shows
+// (src/commentWords.ts); a *Copy link* as src/pageLink.ts makes and reads
+// one; the inline links of a note's markdown, as the worker finds them
+// (cloud-worker/src/noteLinks.ts); and what a move does to a note's links
+// (cloud-worker/src/movedLinks.ts). Run:
 //
 //   node verify-harness/doclinks.test.mjs
 //
@@ -49,7 +52,19 @@ const {
   whoCanOpen,
   pickNotice,
   documentsFor,
+  linksInWords,
+  wordsLink,
+  wordsRecord,
+  linksForSidecar,
 } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+// What a comment shows of its words (src/commentWords.ts).
+const wordsOut = await build({
+  configFile: false,
+  logLevel: "warn",
+  build: { write: false, target: "es2022", lib: { entry: path.join(repoRoot, "src", "commentWords.ts"), formats: ["es"], fileName: "cw" } },
+});
+const wordsChunk = (Array.isArray(wordsOut) ? wordsOut[0] : wordsOut).output.find((o) => o.type === "chunk");
+const { wordsParts, linkToFollow } = await import(`data:text/javascript,${encodeURIComponent(wordsChunk.code)}`);
 // A *Copy link* (src/pageLink.ts), which the worker's pages read too.
 const pageOut = await build({
   configFile: false,
@@ -197,6 +212,78 @@ const NOTE = "/Users/me/notes/projects/plan.md";
     assert.equal(r?.by ?? null, c.by, `resolve, by: ${c.about}`);
     assert.equal(r?.doc?.path ?? null, c.opens, `resolve, opens: ${c.about}`);
     assert.equal(r ? shownWords(c.words, r) : c.words, c.shown, `resolve, shown: ${c.about}`);
+  }
+  // A comment's words.
+  for (const c of fx.inWords) assert.deepEqual(linksInWords(c.text), c.links, `links in words: ${c.about}`);
+  for (const c of fx.wordsLink) {
+    assert.equal(wordsLink(c.from, c.doc), c.link, `the link written for ${c.doc.path}`);
+    assert.deepEqual(wordsRecord(c.from, c.doc), c.record, `the record filed for ${c.doc.path}`);
+  }
+  for (const c of fx.sidecar) {
+    assert.deepEqual(linksForSidecar(c.note, c.bodies, c.records, c.from, c.known ? index : null), c.out, `a sidecar's links: ${c.about}`);
+  }
+  // The `@` list's documents.
+  for (const c of fx.offered) assert.deepEqual(documentsFor(c.query, c.note, index, c.recent).map((d) => d.path), c.paths, `documents offered: ${c.about}`);
+  for (const c of fx.whoCanOpen) assert.equal(whoCanOpen(c.doc, c.workspace, null), c.said, `who can open ${c.doc.path}`);
+  for (const c of fx.pickNotice) assert.equal(pickNotice(c.doc, c.from), c.notice, `picking ${c.doc.path} from ${c.from}`);
+  for (const c of fx.folderWithin) assert.equal(folderWithin(c.path, c.inSection), c.folder, `the folder of ${c.path}${c.inSection ? ", in a section" : ""}`);
+}
+
+/* ---------- Links in a comment's words ---------- */
+{
+  // What is written for a pick is read back as it was meant: the whole of
+  // it one link, its words the document's name, its destination the key the
+  // record is filed under, and the path it leads to the document's.
+  const from = "Shared with me/Board/talk.md";
+  for (const name of ["plan", "my plan", "a [draft] (2)", "back\\slash", "we\\_ird <1>", "naïve 😀", "a)b(c", "]x[", "tab\there", "100%", "a#b"]) {
+    for (const folder of ["Shared with me/Board", "Library/Deep (old)/Down", "My files"]) {
+      const doc = { path: `${folder}/${name}.md`, fileId: "f-1", section: null };
+      const link = wordsLink(from, doc);
+      const read = linksInWords(`see ${link} now`);
+      assert.deepEqual(read.map((l) => [l.at, l.end, l.words]), [[4, 4 + link.length, name]], `read back whole: ${link}`);
+      // A `#` in a name is the one thing a destination can't say as it is:
+      // what follows it is not the path (the note's own links have this too).
+      if (name.includes("#")) continue;
+      assert.equal(linkKey(read[0].href), wordsRecord(from, doc).id, `its key: ${link}`);
+      assert.equal(keyTarget(linkKey(read[0].href), from), doc.path, `its document: ${link}`);
+    }
+  }
+  assert.deepEqual(linksInWords("no links here, [just] (brackets) and a ](stray)"), []);
+  assert.deepEqual(linksInWords(""), []);
+  // A sidecar's records are the same whatever order the comments say them in.
+  const index = indexDocuments([
+    { path: "Library/a.md", fileId: "f-a", section: null },
+    { path: "Library/b.md", fileId: "f-b", section: null },
+  ]);
+  const note = { path: "Library/n.md", section: null };
+  assert.deepEqual(
+    linksForSidecar([], ["[b](b.md)", "[a](a.md)"], [], note, index),
+    linksForSidecar([], ["[a](a.md) [b](b.md)"], [], note, index),
+  );
+  // A record picked in a box and not yet said by any comment goes with the
+  // next write of the text, and stays through a write that is not of it.
+  const picked = [{ id: "a.md", file: "f-a" }];
+  assert.deepEqual(linksForSidecar([], [], picked, note, index), []);
+  assert.deepEqual(linksForSidecar(null, [], picked, note, index), picked);
+}
+
+/* ---------- What a comment shows (words-fixture.json; the iPhone's port answers it too) ---------- */
+{
+  const fx = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/words-fixture.json"), "utf8"));
+  const index = indexDocuments(fx.documents);
+  for (const c of fx.cases) {
+    const people = c.people ? { records: fx.personRecords, list: fx.people } : null;
+    const links = c.links ? { from: fx.from, records: fx.linkRecords, docs: c.known ? index : null } : null;
+    const parts = wordsParts(c.text, people, links).map((part) =>
+      "link" in part ? { link: part.link, words: part.words, opens: part.doc?.path ?? null, closed: part.closed, follow: linkToFollow(fx.from, part) } : part,
+    );
+    assert.deepEqual(parts, c.parts, `a comment's words: ${c.about}`);
+  }
+  // What is followed is read back as the document's path, whatever its name holds.
+  for (const name of ["a b", "100%25", "a#b", "ä?ö", "x+y&z"]) {
+    const doc = { path: `Library/Odd/${name}.md`, fileId: "f-1", section: null };
+    const follow = linkToFollow("Library/Roadmap/q1.md", { link: "x.md", words: "x", doc, closed: false });
+    assert.equal(linkTargetPath(follow, "/w/Library/Roadmap/q1.md"), `/w/${doc.path}`, `followed: ${name}`);
   }
 }
 
@@ -421,12 +508,7 @@ const NOTE_IN = "Library/Roadmap/q1.md";
   assert.equal(sectionName("Founders/Deals/terms.md"), "Founders", "a private library goes by its folder");
   // A document's folder is said below its section's: the three fixed
   // folders by their names, a private library's when it is said to be one.
-  assert.equal(folderWithin("Library/GTM/launch-plan.md"), "GTM");
-  assert.equal(folderWithin("Shared with me/Finance/budget.md"), "Finance");
-  assert.equal(folderWithin("My files/todo.md"), "");
-  assert.equal(folderWithin("Founders/Deals/terms.md", true), "Deals", "a private library's folder is its section's");
-  assert.equal(folderWithin("Founders/terms.md", true), "");
-  assert.equal(folderWithin("Scratch/Deep/x.md"), "Scratch/Deep", "a folder in no section is all its own");
+  // The cases are the iPhone's too (links-fixture.json, `folderWithin`).
   assert.equal(pickNotice(plan, "s-board"), null, "Library opens for everyone");
   assert.equal(pickNotice(board, "s-board"), null, "its own section");
   assert.equal(pickNotice(board, "p-me"), null, "nobody else reads a note in My files");

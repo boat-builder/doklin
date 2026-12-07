@@ -1154,6 +1154,24 @@ await check("comments: a thread somebody started in the app reads back — its w
   };
 });
 
+await check("reply, comments: a link to a document in a comment is said back as what it opens, and comments lists it under the comment's own words, where it leads now", async () => {
+  const words = "As [Home](Home.md) says, not [the old one](Nope.md).";
+  const opens = [{ words: "Home", path: "Library/Home" }, { words: "the old one", closed: true }];
+  const dry = await doklin(reviewerBox, ["reply", "Library/Review", "k3m9x2", "-m", words, "--dry-run"]);
+  const said = await doklin(reviewerBox, ["reply", "Library/Review", "k3m9x2", "-m", words]);
+  const listed = (await doklin(readerBox, ["comments", "Library/Review"])).json.threads[0].comments;
+  const typed = await doklin(reviewerBox, ["comments", "Library/Review"], { tty: true });
+  const typedReply = await doklin(reviewerBox, ["reply", "Library/Review", "k3m9x2", "-m", "[Home](Home.md) again, and [gone](Nope.md).", "--dry-run"], { tty: true });
+  return {
+    "a dry run says what each would open": dry.code === 0 && dry.json.written === false && same(dry.json.links, opens),
+    "the answer says what each opens": said.code === 0 && same(said.json.links, opens),
+    "comments keeps the words, and says the same beside them": listed.length === 3 && listed[2].body === words && same(listed[2].links, opens),
+    "a comment with no link says nothing of links": listed[0].links === undefined && listed[1].links === undefined,
+    "on a terminal, under the comment": typed.out.includes('        "Home" → Library/Home\n') && typed.out.includes('        "the old one" → can\'t be opened'),
+    "…and after a reply, as sentences": typedReply.out.includes('"Home" links to Library/Home.') && typedReply.out.includes('"gone" is a link that opens nothing: no document you can open is at its path, which starts from this document\'s folder.'),
+  };
+});
+
 await check("comment: words that occur more than once, or only inside another comment, are a conflict (exit 5) that says where; words that are not there are exit 3; --dry-run starts nothing", async () => {
   const twice = await doklin(editorBox, ["comment", "Library/Drive/alpha", "--on", "The boat", "-m", "Which boat?"]);
   const absent = await doklin(editorBox, ["comment", "Library/Drive/alpha", "--on", "no such words", "-m", "?"]);

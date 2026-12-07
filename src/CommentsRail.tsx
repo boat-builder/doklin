@@ -6,20 +6,24 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import Avatar from "./Avatar";
+import { atEnded, atHolds, atNone, atOpens, atRows, type AtRow, type AtSource } from "./atList";
+import { AtListView } from "./atListView";
+import { wordsParts, type LinkPart } from "./commentWords";
 import type { CommentEntry } from "./criticMark";
-import { mentionParts, peopleFor, type Person } from "./docPeople";
-import type { PersonRecord } from "./metaFile";
+import { todayHere } from "./docDates";
+import { wordsLink, type DocumentIndex, type ShareNamed, type WorkspaceDocument } from "./docLinks";
+import type { Person } from "./docPeople";
+import type { LinkRecord, PersonRecord } from "./metaFile";
 
 // Mentions in comments (src/docPeople.ts). A comment's body keeps
 // `@Maya Chen` as its words; whom it means is one of the document's person
 // records. A body shows each mention as a pill with the person's name now,
-// and a box being typed in offers people after an `@`, as the note's own
-// list does: those who can open the document, a line, then everyone else.
+// and a box being typed in opens the `@` list the note's text does
+// (src/atList.ts): a date, then those who can open the document, a line,
+// then everyone else, then documents.
 export type RailPeople = {
   /** The workspace's people: never an agent. */
   list: Person[];
@@ -33,6 +37,37 @@ export type RailPeople = {
   onPick?: (person: Person) => void;
   /** A box opened its list: the people may have changed. */
   asked?: () => void;
+};
+
+// Links to documents in comments (`linksInWords`, src/docLinks.ts). A
+// comment's body keeps `[launch-plan](../GTM/launch-plan.md)` as its words,
+// the way a note writes a link; which file it means is one of the
+// document's link records. A body shows each link by its words, a named
+// one's its document's name now, and a click follows it. Absent where the
+// document has no place in a workspace: a link there would start nowhere.
+export type RailLinks = {
+  /** The document the comments are on, workspace-relative: what a link's
+   *  destination starts from. */
+  from: string;
+  /** Its section; null for Library. */
+  section: string | null;
+  /** The document's link records, which its comments' links go by. */
+  records: LinkRecord[];
+  /** The workspace's documents; null until they are known. */
+  docs: DocumentIndex | null;
+  /** What changed lately, latest first: the order the list offers by. */
+  recent: string[];
+  /** The workspace's name and what is shared, for what a document's row
+   *  says of who can open it. */
+  workspace: string;
+  shares?: ReadonlyMap<string, ShareNamed>;
+  /** A link was clicked: with ⌘ or Ctrl (`newTab`), or without. What shows
+   *  the rail says where its links go, as it does for the note's own. */
+  onOpen?: (link: LinkPart, newTab: boolean) => void;
+  /** A document was picked in a box: the link is to that file from now on,
+   *  and the author is told when not everyone who reads the comment can
+   *  open it. Absent where the comments are only read. */
+  onPick?: (doc: WorkspaceDocument) => void;
 };
 
 // One thread as the rail renders it. `anchorTop` is the anchor's vertical
@@ -82,6 +117,8 @@ type Props = {
   // Whom the comments can mention; omit where nobody can be (a folder that
   // doesn't sync).
   people?: RailPeople;
+  // The documents they can link; omit where the document is in no workspace.
+  links?: RailLinks;
   onActivate: (id: string) => void;
   onStartEdit: (id: string, index: number) => void;
   onCommitEdit: (id: string, index: number, body: string) => void;
@@ -165,6 +202,7 @@ export default function CommentsRail({
   onHover,
   floor,
   people,
+  links,
   onActivate,
   onStartEdit,
   onCommitEdit,
@@ -230,7 +268,7 @@ export default function CommentsRail({
           lit={t.id === hoverId}
           editing={editing && editing.id === t.id ? editing.index : null}
           selfAuthor={selfAuthor}
-          people={people}
+          people={people} links={links}
           onHover={onHover}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
@@ -254,6 +292,7 @@ function ThreadCard({
   editing,
   selfAuthor,
   people,
+  links,
   onHover,
   onActivate,
   onStartEdit,
@@ -271,6 +310,7 @@ function ThreadCard({
   editing: number | null; // index of the entry being edited, if in this card
   selfAuthor: string;
   people?: RailPeople;
+  links?: RailLinks;
   onHover?: (id: string | null) => void;
   onActivate: (id: string) => void;
   onStartEdit: (id: string, index: number) => void;
@@ -335,7 +375,7 @@ function ThreadCard({
         entry={opener}
         editing={editing === 0}
         canEdit={mine(opener)}
-        people={people}
+        people={people} links={links}
         placeholder="Comment…"
         onStartEdit={() => onStartEdit(id, 0)}
         onCommit={(body) => onCommitEdit(id, 0, body)}
@@ -351,7 +391,7 @@ function ThreadCard({
               isReply
               editing={editing === i + 1}
               canEdit={mine(r)}
-              people={people}
+              people={people} links={links}
               placeholder="Reply…"
               onStartEdit={() => onStartEdit(id, i + 1)}
               onCommit={(body) => onCommitEdit(id, i + 1, body)}
@@ -366,7 +406,7 @@ function ThreadCard({
             </div>
           )}
       {active && editing == null && (
-        <ReplyComposer inputRef={replyInputRef} people={people} onSubmit={(body) => onReply(id, body)} />
+        <ReplyComposer inputRef={replyInputRef} people={people} links={links} onSubmit={(body) => onReply(id, body)} />
       )}
     </div>
   );
@@ -378,6 +418,7 @@ function EntryRow({
   editing,
   canEdit,
   people,
+  links,
   placeholder,
   onStartEdit,
   onCommit,
@@ -390,6 +431,7 @@ function EntryRow({
   editing: boolean;
   canEdit: boolean;
   people?: RailPeople;
+  links?: RailLinks;
   placeholder: string;
   onStartEdit: () => void;
   onCommit: (body: string) => void;
@@ -436,7 +478,7 @@ function EntryRow({
         <EntryEditor
           initial={entry.body}
           placeholder={placeholder}
-          people={people}
+          people={people} links={links}
           onCommit={onCommit}
           onCancel={onCancel}
         />
@@ -445,22 +487,39 @@ function EntryRow({
         // activates the thread (bubbles to the card) rather than opening it
         // for rewriting. Editing your own words is the pencil above.
         <div className="comment-entry-body">
-          {entry.body ? <Said body={entry.body} people={people} /> : <span className="comment-entry-empty">Empty comment</span>}
+          {entry.body ? <Said body={entry.body} people={people} links={links} /> : <span className="comment-entry-empty">Empty comment</span>}
         </div>
       )}
     </div>
   );
 }
 
-// What a comment says, each mention of a person as a pill with their name
-// now (a removed person's greyed).
-function Said({ body, people }: { body: string; people?: RailPeople }) {
-  if (!people) return <>{body}</>;
+// What a comment says (src/commentWords.ts): each mention of a person as a
+// pill with their name now (a removed person's greyed), each link to a
+// document by its words, followed on a click (greyed when its file can't
+// be opened here).
+function Said({ body, people, links }: { body: string; people?: RailPeople; links?: RailLinks }) {
+  if (!people && !links) return <>{body}</>;
   return (
     <>
-      {mentionParts(body, people.records, people.list).map((part, i) =>
+      {wordsParts(body, people ? { records: people.records, list: people.list } : null, links ?? null).map((part, i) =>
         "text" in part ? (
           part.text
+        ) : "link" in part ? (
+          <a
+            key={i}
+            className={part.closed ? "comment-link doc-link-closed" : "comment-link"}
+            href={part.link}
+            // A link is followed, never the card activated or the page left.
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              links?.onOpen?.(part, e.metaKey || e.ctrlKey);
+            }}
+          >
+            {part.words}
+          </a>
         ) : (
           <span key={i} className={part.gone ? "person-pill is-gone" : "person-pill"} data-person={part.person}>
             @{part.name}
@@ -471,55 +530,57 @@ function Said({ body, people }: { body: string; people?: RailPeople }) {
   );
 }
 
-/* ---------- People in a box ---------- */
-
-/** How many people a box's list shows. */
-const BOX_ROWS = 6;
-/** Past this many characters after the `@`, it was not a pick. */
-const BOX_LONGEST = 60;
-/** What an `@` may follow to open the list (`opensAt`, src/mentionMenu.ts). */
-const BOX_OPENS_AFTER = /[\s\p{P}\p{S}]/u;
+/* ---------- The `@` list in a box ---------- */
 
 type BoxOpen = { at: number; query: string; index: number };
 
-// The people a box offers after an `@`: typed at the start, or after a
-// space or punctuation, as in the note. ↑ ↓ choose, Enter or Tab picks, a
-// click picks; Esc, or a space when nobody matches, leaves the text as
-// typed. Picking writes `@` and the person's name, and a space.
-function useMentionBox(
+// The list a box opens on an `@`: the note's own (src/atList.ts,
+// src/atListView.ts), under the box. ↑ ↓ choose, Enter or Tab picks, a
+// click picks; Esc, or a space when nothing matches, leaves the text as
+// typed. Picking somebody writes `@` and their name, and a space; a date
+// is written as words in place of the `@`, as the note writes it; a
+// document as a link to it (`wordsLink`), which is its words until the
+// comment is posted.
+function useAtBox(
   people: RailPeople | undefined,
+  links: RailLinks | undefined,
   ref: RefObject<HTMLTextAreaElement | null>,
   setDraft: (text: string) => void,
-): { changed: (el: HTMLTextAreaElement, before: string) => void; key: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean; close: () => void; list: ReactNode } {
+): { changed: (el: HTMLTextAreaElement, before: string) => void; key: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean; close: () => void } {
   const [open, setOpen] = useState<BoxOpen | null>(null);
-  const canPick = people?.onPick !== undefined;
-  const found = open && people ? peopleFor(open.query, people.list, people.readers).slice(0, BOX_ROWS) : [];
+  // Nothing is offered that a pick could not file: comments only read.
+  const source = useMemo(
+    (): AtSource => ({
+      people: people?.onPick ? people.list : null,
+      readers: people?.readers ?? null,
+      ...(links?.onPick ? { docs: { index: links.docs, from: links.from, recent: links.recent } } : {}),
+    }),
+    [people, links],
+  );
+  const found = open ? atRows(open.query, source, todayHere()) : [];
+  const none = open ? atNone(open.query, source) : null;
   const selected = open ? Math.min(open.index, Math.max(0, found.length - 1)) : 0;
 
   const changed = (el: HTMLTextAreaElement, before: string) => {
-    if (!people || !canPick) return;
     const text = el.value;
     const caret = el.selectionStart;
     if (!open) {
       const at = caret - 1;
-      const typed = text.length === before.length + 1 && text[at] === "@";
-      if (typed && (at === 0 || BOX_OPENS_AFTER.test(text[at - 1]))) {
+      if (text.length === before.length + 1 && text[at] === "@" && atOpens(text, at)) {
         setOpen({ at, query: "", index: 0 });
-        people.asked?.();
+        people?.asked?.();
       }
       return;
     }
     const query = text.slice(open.at + 1, caret);
-    const still = caret > open.at && text[open.at] === "@" && query.length <= BOX_LONGEST && !query.includes("\n") && !query.startsWith(" ");
-    // A space with nobody to pick: it was text after all.
-    const nobody = query.endsWith(" ") && peopleFor(query, people.list, people.readers).length === 0;
-    setOpen(still && !nobody ? { at: open.at, query, index: query === open.query ? open.index : 0 } : null);
+    const still = caret > open.at && text[open.at] === "@" && atHolds(query);
+    setOpen(still && !atEnded(query, atRows(query, source, todayHere())) ? { at: open.at, query, index: query === open.query ? open.index : 0 } : null);
   };
 
-  const pick = (person: Person) => {
+  const pick = (row: AtRow) => {
     const el = ref.current;
-    if (!el || !open || !people?.onPick) return;
-    const said = `@${person.name} `;
+    if (!el || !open || (row.kind === "doc" && !links)) return;
+    const said = row.kind === "date" ? `${row.offer.words} ` : row.kind === "person" ? `@${row.person.name} ` : `${wordsLink(links!.from, row.doc)} `;
     const text = el.value.slice(0, open.at) + said + el.value.slice(el.selectionStart);
     const caret = open.at + said.length;
     setOpen(null);
@@ -530,7 +591,8 @@ function useMentionBox(
     el.setSelectionRange(caret, caret);
     autoGrow(el);
     setDraft(text);
-    people.onPick(person);
+    if (row.kind === "person") people?.onPick?.(row.person);
+    else if (row.kind === "doc") links?.onPick?.(row.doc);
   };
 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -549,59 +611,41 @@ function useMentionBox(
     }
     if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
-      pick(found[selected].person);
+      pick(found[selected]);
       return true;
     }
     return false;
   };
 
-  const el = ref.current;
-  const list =
-    open && el && found.length > 0
-      ? createPortal(<BoxList box={el} found={found} selected={selected} onPick={pick} />, document.body)
-      : null;
-  return { changed, key, close: () => setOpen(null), list };
-}
-
-function BoxList({
-  box,
-  found,
-  selected,
-  onPick,
-}: {
-  box: HTMLTextAreaElement;
-  found: { person: Person; opens: boolean }[];
-  selected: number;
-  onPick: (person: Person) => void;
-}) {
-  const at = box.getBoundingClientRect();
-  return (
-    <div
-      className="doc-mention-menu for-comment"
-      role="listbox"
-      data-testid="comment-people"
-      style={{ left: Math.max(8, Math.min(at.left, window.innerWidth - 268)), top: at.bottom + 4 }}
-      // A press on a row must not take the caret out of the box.
-      onMouseDown={(e) => e.preventDefault()}
-    >
-      {found.map((row, i) => (
-        <div key={row.person.id}>
-          {i > 0 && found[i - 1].opens && !row.opens && <div className="rule" role="separator" />}
-          <div
-            className={i === selected ? "row selected" : "row"}
-            role="option"
-            aria-selected={i === selected}
-            onClick={() => onPick(row.person)}
-          >
-            <div className="line">
-              <span className="name">{row.person.name}</span>
-              {!row.opens && <span className="where">can't open this</span>}
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
+  // The list on screen is drawn from what this render found; what it hears
+  // (a click, the pointer moving) is answered by the render then current.
+  const view = useRef<AtListView | null>(null);
+  const heard = useRef({ pick, point: (_index: number) => {} });
+  useEffect(() => {
+    heard.current = { pick, point: (index) => setOpen((now) => (now && now.index !== index ? { ...now, index } : now)) };
+    const shown = open !== null && (found.length > 0 || none !== null);
+    if (!shown) {
+      view.current?.destroy();
+      view.current = null;
+      return;
+    }
+    view.current ??= new AtListView({
+      forComment: true,
+      anchor: () => ref.current?.getBoundingClientRect() ?? null,
+      pick: (row) => heard.current.pick(row),
+      point: (index) => heard.current.point(index),
+    });
+    view.current.show(found, selected, none, links ? { section: links.section, workspace: links.workspace, shares: links.shares } : null);
+  });
+  useEffect(
+    () => () => {
+      view.current?.destroy();
+      view.current = null;
+    },
+    [],
   );
+
+  return { changed, key, close: () => setOpen(null) };
 }
 
 // The textarea for writing/editing an entry. Grows with its content; Enter
@@ -610,12 +654,14 @@ function EntryEditor({
   initial,
   placeholder,
   people,
+  links,
   onCommit,
   onCancel,
 }: {
   initial: string;
   placeholder: string;
   people?: RailPeople;
+  links?: RailLinks;
   onCommit: (body: string) => void;
   onCancel: () => void;
 }) {
@@ -623,7 +669,7 @@ function EntryEditor({
   const ref = useRef<HTMLTextAreaElement>(null);
   // Esc must cancel, not also commit through the blur it causes.
   const cancelledRef = useRef(false);
-  const mention = useMentionBox(people, ref, setDraft);
+  const at = useAtBox(people, links, ref, setDraft);
 
   useEffect(() => {
     const el = ref.current;
@@ -635,53 +681,52 @@ function EntryEditor({
   }, []);
 
   return (
-    <>
-      <textarea
-        ref={ref}
-        className="comment-input"
-        rows={1}
-        value={draft}
-        placeholder={placeholder}
-        onChange={(e) => {
-          mention.changed(e.target, draft);
-          setDraft(e.target.value);
-          autoGrow(e.target);
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-        onBlur={() => {
-          mention.close();
-          if (!cancelledRef.current) onCommit(draft);
-        }}
-        onKeyDown={(e) => {
-          if (mention.key(e)) return;
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            onCommit(draft);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            cancelledRef.current = true;
-            onCancel();
-          }
-        }}
-      />
-      {mention.list}
-    </>
+    <textarea
+      ref={ref}
+      className="comment-input"
+      rows={1}
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => {
+        at.changed(e.target, draft);
+        setDraft(e.target.value);
+        autoGrow(e.target);
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onBlur={() => {
+        at.close();
+        if (!cancelledRef.current) onCommit(draft);
+      }}
+      onKeyDown={(e) => {
+        if (at.key(e)) return;
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          onCommit(draft);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancelledRef.current = true;
+          onCancel();
+        }
+      }}
+    />
   );
 }
 
 function ReplyComposer({
   inputRef,
   people,
+  links,
   onSubmit,
 }: {
   // Owned by the card so a click anywhere on it can focus the composer.
   inputRef: RefObject<HTMLTextAreaElement | null>;
   people?: RailPeople;
+  links?: RailLinks;
   onSubmit: (body: string) => void;
 }) {
   const [draft, setDraft] = useState("");
   const ref = inputRef;
-  const mention = useMentionBox(people, ref, setDraft);
+  const at = useAtBox(people, links, ref, setDraft);
 
   const post = () => {
     if (!draft.trim()) return;
@@ -703,14 +748,14 @@ function ReplyComposer({
         value={draft}
         placeholder="Reply…"
         onChange={(e) => {
-          mention.changed(e.target, draft);
+          at.changed(e.target, draft);
           setDraft(e.target.value);
           autoGrow(e.target);
         }}
         onMouseDown={(e) => e.stopPropagation()}
-        onBlur={mention.close}
+        onBlur={at.close}
         onKeyDown={(e) => {
-          if (mention.key(e)) return;
+          if (at.key(e)) return;
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             post();
@@ -720,7 +765,6 @@ function ReplyComposer({
           }
         }}
       />
-      {mention.list}
     </div>
   );
 }

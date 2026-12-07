@@ -58,8 +58,7 @@ export function uniqueNames(people: Person[]): Map<string, Person> {
  *  name it says, folded. */
 export type FoundMention = { at: number; end: number; name: string };
 
-/** What an `@` may follow: a space, punctuation or a symbol. The `@` list
- *  opens by the same rule (`opensAt`, src/mentionMenu.ts). */
+/** What an `@` may follow: a space, punctuation or a symbol. */
 const BEFORE = /[\s\p{P}\p{S}]/u;
 /** What a name may not run into. */
 const WORD = /[\p{L}\p{N}]/u;
@@ -71,15 +70,22 @@ const isGap = (ch: string) => ch === " " || ch === "\t" || ch === " ";
 /** The character at `i`, whole: both halves of a pair. */
 const charAt = (text: string, i: number): string => String.fromCodePoint(text.codePointAt(i)!);
 
-/** Whether an `@` at `at` can start a mention: at the start, or after a
- *  space, punctuation or a symbol. A backslash before it is its escape. */
+/** Whether an `@` at `at` of `text` stands apart from what is before it: at
+ *  the start, or after a space, punctuation or a symbol, never inside a
+ *  word (an email address stays one). The character before is read whole,
+ *  both halves of a pair. The `@` list opens by this rule too (`atOpens`,
+ *  src/atList.ts). */
+export function standsApart(text: string, at: number): boolean {
+  if (at <= 0) return true;
+  const low = text.charCodeAt(at - 1);
+  const paired = low >= 0xdc00 && low <= 0xdfff && at > 1;
+  return BEFORE.test(paired ? text.slice(at - 2, at) : text[at - 1]);
+}
+
+/** Whether an `@` at `at` can start a mention: one that stands apart. A
+ *  backslash before it is its escape. */
 function opensAfter(text: string, at: number): boolean {
-  let before = at - 1;
-  if (before >= 0 && text[before] === "\\") before -= 1;
-  if (before < 0) return true;
-  const low = text.charCodeAt(before);
-  const paired = low >= 0xdc00 && low <= 0xdfff && before > 0;
-  return BEFORE.test(paired ? text.slice(before - 1, before + 1) : text[before]);
+  return standsApart(text, at > 0 && text[at - 1] === "\\" ? at - 1 : at);
 }
 
 /** Where the folded `name` ends when the text says it from `from`; null

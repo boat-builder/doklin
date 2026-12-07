@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's reader (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); and what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/. Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/. Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -1498,6 +1498,1163 @@
         }
       ],
       "to": null
+    }
+  ],
+  "inWords": [
+    {
+      "about": "a link",
+      "text": "see [plan](plan.md) now",
+      "links": [
+        {
+          "at": 4,
+          "end": 19,
+          "words": "plan",
+          "href": "plan.md"
+        }
+      ]
+    },
+    {
+      "about": "two, and the text between",
+      "text": "[a](a.md) and [b](../b.md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 9,
+          "words": "a",
+          "href": "a.md"
+        },
+        {
+          "at": 14,
+          "end": 26,
+          "words": "b",
+          "href": "../b.md"
+        }
+      ]
+    },
+    {
+      "about": "a destination in angle brackets holds spaces",
+      "text": "[board plan](<../../Shared with me/Board/board-plan.md>)",
+      "links": [
+        {
+          "at": 0,
+          "end": 56,
+          "words": "board plan",
+          "href": "../../Shared with me/Board/board-plan.md"
+        }
+      ]
+    },
+    {
+      "about": "brackets in pairs in the words",
+      "text": "[a [b] c](x.md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 15,
+          "words": "a [b] c",
+          "href": "x.md"
+        }
+      ]
+    },
+    {
+      "about": "an escaped bracket in the words",
+      "text": "[a \\] b](x.md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 14,
+          "words": "a ] b",
+          "href": "x.md"
+        }
+      ]
+    },
+    {
+      "about": "parentheses in pairs in the destination",
+      "text": "[x](a(1).md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 12,
+          "words": "x",
+          "href": "a(1).md"
+        }
+      ]
+    },
+    {
+      "about": "an escaped parenthesis in the destination",
+      "text": "[x](a\\).md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 11,
+          "words": "x",
+          "href": "a).md"
+        }
+      ]
+    },
+    {
+      "about": "spaces either side of the destination",
+      "text": "[x]( a.md )",
+      "links": [
+        {
+          "at": 0,
+          "end": 11,
+          "words": "x",
+          "href": "a.md"
+        }
+      ]
+    },
+    {
+      "about": "a space in a bare destination: no link",
+      "text": "[x](a b.md)",
+      "links": []
+    },
+    {
+      "about": "a title: no link",
+      "text": "[x](a.md \"t\")",
+      "links": []
+    },
+    {
+      "about": "blank words: no link",
+      "text": "[ ](a.md)",
+      "links": []
+    },
+    {
+      "about": "no words: no link",
+      "text": "[](a.md)",
+      "links": []
+    },
+    {
+      "about": "no destination: no link",
+      "text": "[x]()",
+      "links": []
+    },
+    {
+      "about": "empty angle brackets: no link",
+      "text": "[x](<>)",
+      "links": []
+    },
+    {
+      "about": "an escaped opening bracket: no link",
+      "text": "\\[x](a.md)",
+      "links": []
+    },
+    {
+      "about": "a backslash before the escape: a link",
+      "text": "\\\\[x](a.md)",
+      "links": [
+        {
+          "at": 2,
+          "end": 11,
+          "words": "x",
+          "href": "a.md"
+        }
+      ]
+    },
+    {
+      "about": "a line break in the words: no link",
+      "text": "[x\ny](a.md)",
+      "links": []
+    },
+    {
+      "about": "a line break in the destination: no link",
+      "text": "[x](<a\nb.md>)",
+      "links": []
+    },
+    {
+      "about": "unclosed",
+      "text": "[x](a.md",
+      "links": []
+    },
+    {
+      "about": "an unbalanced parenthesis",
+      "text": "[x](a(.md)",
+      "links": []
+    },
+    {
+      "about": "a bracket with no link, then a link",
+      "text": "[note] see [x](a.md)",
+      "links": [
+        {
+          "at": 11,
+          "end": 20,
+          "words": "x",
+          "href": "a.md"
+        }
+      ]
+    },
+    {
+      "about": "an exclamation mark before it is text",
+      "text": "![x](a.md)",
+      "links": [
+        {
+          "at": 1,
+          "end": 10,
+          "words": "x",
+          "href": "a.md"
+        }
+      ]
+    },
+    {
+      "about": "a link to the web",
+      "text": "[the web](https://example.com/a_b?c=(d))",
+      "links": [
+        {
+          "at": 0,
+          "end": 40,
+          "words": "the web",
+          "href": "https://example.com/a_b?c=(d)"
+        }
+      ]
+    },
+    {
+      "about": "words past the Basic Multilingual Plane count two units each",
+      "text": "😀 [𝒜 plan](café/😀.md) ok",
+      "links": [
+        {
+          "at": 3,
+          "end": 24,
+          "words": "𝒜 plan",
+          "href": "café/😀.md"
+        }
+      ]
+    },
+    {
+      "about": "an encoded destination is kept as written",
+      "text": "[x](my%20plan.md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 17,
+          "words": "x",
+          "href": "my%20plan.md"
+        }
+      ]
+    },
+    {
+      "about": "a link in the words of another: the outer one",
+      "text": "[a [b](c.md) d](e.md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 21,
+          "words": "a [b](c.md) d",
+          "href": "e.md"
+        }
+      ]
+    },
+    {
+      "about": "a less-than sign inside angle brackets: no link",
+      "text": "[x](<a<b>)",
+      "links": []
+    },
+    {
+      "about": "an escape of a letter is no escape",
+      "text": "[a\\b](c\\d.md)",
+      "links": [
+        {
+          "at": 0,
+          "end": 13,
+          "words": "a\\b",
+          "href": "c\\d.md"
+        }
+      ]
+    },
+    {
+      "about": "nothing after the closing bracket",
+      "text": "[x]",
+      "links": []
+    },
+    {
+      "about": "a mention and a link",
+      "text": "@Maya Chen see [plan](plan.md)",
+      "links": [
+        {
+          "at": 15,
+          "end": 30,
+          "words": "plan",
+          "href": "plan.md"
+        }
+      ]
+    }
+  ],
+  "wordsLink": [
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "link": "[launch-plan-v2](../GTM/launch-plan-v2.md)",
+      "record": {
+        "id": "../GTM/launch-plan-v2.md",
+        "file": "f-launch"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "link": "[plan](plan.md)",
+      "record": {
+        "id": "plan.md",
+        "file": "f-plan"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "link": "[board-plan](<../../Shared with me/Board/board-plan.md>)",
+      "record": {
+        "id": "../../Shared with me/Board/board-plan.md",
+        "file": "f-board"
+      }
+    },
+    {
+      "from": "Shared with me/Board/talk.md",
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "link": "[todo](<../../My files/todo.md>)",
+      "record": {
+        "id": "../../My files/todo.md",
+        "file": "f-todo"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "link": "[new](new.md)",
+      "record": null
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/a [draft] (2).md",
+        "fileId": "f-odd",
+        "section": null
+      },
+      "link": "[a \\[draft\\] (2)](<a [draft] (2).md>)",
+      "record": {
+        "id": "a [draft] (2).md",
+        "file": "f-odd"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/back\\slash.md",
+        "fileId": "f-back",
+        "section": null
+      },
+      "link": "[back\\\\slash](back\\slash.md)",
+      "record": {
+        "id": "back\\slash.md",
+        "file": "f-back"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Café/naïve 😀.md",
+        "fileId": "f-cafe",
+        "section": null
+      },
+      "link": "[naïve 😀](<../Café/naïve 😀.md>)",
+      "record": {
+        "id": "../Café/naïve 😀.md",
+        "file": "f-cafe"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/100%.md",
+        "fileId": "f-pct",
+        "section": null
+      },
+      "link": "[100%](100%.md)",
+      "record": {
+        "id": "100%.md",
+        "file": "f-pct"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/page.html",
+        "fileId": "f-html",
+        "section": null
+      },
+      "link": "[page](page.html)",
+      "record": {
+        "id": "page.html",
+        "file": "f-html"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/we\\_ird <1>.md",
+        "fileId": "f-weird",
+        "section": null
+      },
+      "link": "[we\\\\_ird <1>](<we\\\\_ird \\<1\\>.md>)",
+      "record": {
+        "id": "we\\_ird <1>.md",
+        "file": "f-weird"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/under_score*star.md",
+        "fileId": "f-under",
+        "section": null
+      },
+      "link": "[under_score*star](under_score*star.md)",
+      "record": {
+        "id": "under_score*star.md",
+        "file": "f-under"
+      }
+    }
+  ],
+  "sidecar": [
+    {
+      "about": "the note's records, and one for a comment's link found by its path in Library",
+      "note": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "bodies": [
+        "see [launch](../GTM/launch-plan-v2.md)"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "../GTM/launch-plan-v2.md",
+          "file": "f-launch"
+        },
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "a record the note no longer uses goes, unless a comment uses it",
+      "note": [],
+      "bodies": [
+        "as [the plan](./plan.md) says"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-gone"
+        },
+        {
+          "id": "old.md",
+          "file": "f-old"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "plan.md",
+          "file": "f-gone"
+        }
+      ]
+    },
+    {
+      "about": "a comment's record stays under the destination it says, whatever is at that path now",
+      "note": [],
+      "bodies": [
+        "[launch-plan](../GTM/launch-plan.md)"
+      ],
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ]
+    },
+    {
+      "about": "the note's record wins a destination both use",
+      "note": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "bodies": [
+        "[plan](plan.md)"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-older"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "a write that is not of the text keeps every record",
+      "note": null,
+      "bodies": [
+        "[launch](../GTM/launch-plan-v2.md)"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "old.md",
+          "file": "f-old"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "../GTM/launch-plan-v2.md",
+          "file": "f-launch"
+        },
+        {
+          "id": "old.md",
+          "file": "f-old"
+        },
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "by its path, only into Library or the document's own section",
+      "note": [],
+      "bodies": [
+        "[todo](<../../My files/todo.md>) [board](<../../Shared with me/Board/board-plan.md>) [plan](plan.md)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "from a shared document: its own section and Library",
+      "note": [],
+      "bodies": [
+        "[board](board-plan.md) [todo](<../../My files/todo.md>) [plan](../../Library/Roadmap/plan.md)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Shared with me/Board/talk.md",
+        "section": "s-board"
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "../../Library/Roadmap/plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "board-plan.md",
+          "file": "f-board"
+        }
+      ]
+    },
+    {
+      "about": "a document with no file id yet gets no record",
+      "note": [],
+      "bodies": [
+        "[new](new.md)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": []
+    },
+    {
+      "about": "a link to the web, a path that names nothing, and one out of the workspace get none",
+      "note": [],
+      "bodies": [
+        "[w](https://example.com) [n](nothing.md) [o](../../../out.md)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": []
+    },
+    {
+      "about": "until the documents are known, only the records there are",
+      "note": [],
+      "bodies": [
+        "[plan](plan.md) [launch](../GTM/launch-plan-v2.md)"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": false,
+      "out": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "one record for a destination said twice, whatever follows its path; one in other letters is another",
+      "note": [],
+      "bodies": [
+        "[a](plan.md#top) and [b](./plan.md)",
+        "[c](Plan.md) [d](plan.md?x)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "Plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "sorted by id",
+      "note": [
+        {
+          "id": "z.md",
+          "file": "f-z"
+        },
+        {
+          "id": "a.md",
+          "file": "f-a"
+        }
+      ],
+      "bodies": [
+        "[plan](plan.md)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "a.md",
+          "file": "f-a"
+        },
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "z.md",
+          "file": "f-z"
+        }
+      ]
+    }
+  ],
+  "offered": [
+    {
+      "about": "nothing typed: the note's own folder first, then what changed lately, then the rest; never the note itself",
+      "query": "",
+      "note": "Library/Roadmap/plan.md",
+      "recent": [
+        "Library/GTM/launch-plan-v2.md"
+      ],
+      "paths": [
+        "Library/Roadmap/new.md",
+        "Library/GTM/launch-plan-v2.md",
+        "Shared with me/Board/board-plan.md",
+        "Library/moving.md",
+        "Shared with me/Board/moving.md",
+        "My files/todo.md"
+      ]
+    },
+    {
+      "about": "names that start with it, then a word that does, then names that hold it, then folders that do",
+      "query": "plan",
+      "note": "Library/Roadmap/q1.md",
+      "recent": [],
+      "paths": [
+        "Library/Roadmap/plan.md",
+        "Shared with me/Board/board-plan.md",
+        "Library/GTM/launch-plan-v2.md"
+      ]
+    },
+    {
+      "about": "within each, what changed lately first",
+      "query": "plan",
+      "note": "Library/Roadmap/q1.md",
+      "recent": [
+        "Library/GTM/launch-plan-v2.md"
+      ],
+      "paths": [
+        "Library/Roadmap/plan.md",
+        "Library/GTM/launch-plan-v2.md",
+        "Shared with me/Board/board-plan.md"
+      ]
+    },
+    {
+      "about": "in any case, its ends trimmed",
+      "query": "  MOV ",
+      "note": "Library/Roadmap/q1.md",
+      "recent": [],
+      "paths": [
+        "Library/moving.md",
+        "Shared with me/Board/moving.md"
+      ]
+    },
+    {
+      "about": "a folder's name",
+      "query": "board",
+      "note": "Library/Roadmap/q1.md",
+      "recent": [],
+      "paths": [
+        "Shared with me/Board/board-plan.md",
+        "Shared with me/Board/moving.md"
+      ]
+    },
+    {
+      "about": "nothing is called that",
+      "query": "zzz",
+      "note": "Library/Roadmap/q1.md",
+      "recent": [],
+      "paths": []
+    },
+    {
+      "about": "with no note to leave out",
+      "query": "new",
+      "note": null,
+      "recent": [],
+      "paths": [
+        "Library/Roadmap/new.md"
+      ]
+    }
+  ],
+  "whoCanOpen": [
+    {
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "workspace": "Acme",
+      "said": "Everyone in Acme can open it."
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "workspace": "Acme",
+      "said": "Everyone in Acme can open it."
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "workspace": "Acme",
+      "said": "Everyone in Acme can open it."
+    },
+    {
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "workspace": "Acme",
+      "said": "Only you can open it, on any device of yours."
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "workspace": "Acme",
+      "said": "Only the people it is shared with can open it."
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/moving.md",
+        "fileId": "f-moving",
+        "section": "s-board"
+      },
+      "workspace": "Acme",
+      "said": "Only the people it is shared with can open it."
+    },
+    {
+      "doc": {
+        "path": "Library/moving.md",
+        "fileId": "f-moving",
+        "section": null
+      },
+      "workspace": "Acme",
+      "said": "Everyone in Acme can open it."
+    }
+  ],
+  "pickNotice": [
+    {
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "from": null,
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "from": null,
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "from": null,
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "from": null,
+      "notice": "Everyone who can read this note can see “todo”, but only you can open it."
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "from": null,
+      "notice": "Everyone who can read this note can see “board-plan”, but only the people it is shared with can open it."
+    },
+    {
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "from": "s-board",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "from": "s-board",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "from": "s-board",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "from": "s-board",
+      "notice": "Everyone who can read this note can see “todo”, but only you can open it."
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "from": "s-board",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "from": "s-other",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "from": "s-other",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "from": "s-other",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "from": "s-other",
+      "notice": "Everyone who can read this note can see “todo”, but only you can open it."
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "from": "s-other",
+      "notice": "Everyone who can read this note can see “board-plan”, but only the people it is shared with can open it."
+    },
+    {
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "from": "p-me",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "from": "p-me",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "from": "p-me",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "from": "p-me",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "from": "p-me",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/GTM/launch-plan-v2.md",
+        "fileId": "f-launch",
+        "section": null
+      },
+      "from": "p-you",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/plan.md",
+        "fileId": "f-plan",
+        "section": null
+      },
+      "from": "p-you",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Library/Roadmap/new.md",
+        "fileId": null,
+        "section": null
+      },
+      "from": "p-you",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "My files/todo.md",
+        "fileId": "f-todo",
+        "section": "p-me"
+      },
+      "from": "p-you",
+      "notice": null
+    },
+    {
+      "doc": {
+        "path": "Shared with me/Board/board-plan.md",
+        "fileId": "f-board",
+        "section": "s-board"
+      },
+      "from": "p-you",
+      "notice": null
+    }
+  ],
+  "folderWithin": [
+    {
+      "path": "Library/GTM/launch-plan.md",
+      "inSection": false,
+      "folder": "GTM"
+    },
+    {
+      "path": "Library/plan.md",
+      "inSection": false,
+      "folder": ""
+    },
+    {
+      "path": "Shared with me/Finance/budget.md",
+      "inSection": false,
+      "folder": "Finance"
+    },
+    {
+      "path": "Shared with me/Finance/budget.md",
+      "inSection": true,
+      "folder": "Finance"
+    },
+    {
+      "path": "My files/todo.md",
+      "inSection": false,
+      "folder": ""
+    },
+    {
+      "path": "My files/Work/todo.md",
+      "inSection": true,
+      "folder": "Work"
+    },
+    {
+      "about": "a private library's folder is its section's",
+      "path": "Founders/Deals/terms.md",
+      "inSection": true,
+      "folder": "Deals"
+    },
+    {
+      "path": "Founders/terms.md",
+      "inSection": true,
+      "folder": ""
+    },
+    {
+      "about": "a folder in no section is all its own",
+      "path": "Scratch/Deep/x.md",
+      "inSection": false,
+      "folder": "Scratch/Deep"
     }
   ]
 }

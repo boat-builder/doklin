@@ -354,12 +354,16 @@ const ON_THE_DOMAIN = {
   },
   // The note as the seed has it (the thread started and removed, unwrapped
   // again), and the seed's thread with the reply that stayed — in the bytes a
-  // Mac writes, stamped to the second.
+  // Mac writes, stamped to the second. The reply links Scratch, picked from
+  // the list an @ opens: its words hold the link as a note writes one, and
+  // the sidecar files which file it means.
   CommentsUITests: async () => {
     const md = await textOnTheDomain("Comments.md");
     const meta = await textOnTheDomain("Comments.meta.jsonl");
-    const want =
-      /^\{"doklin":"meta","v":1\}\n\{"t":"mthread","id":"plain1","comments":\[\{"author":"Ada","at":1757000000000,"body":"Say it plainer\."\},\{"author":"[^"]+","at":\d+000,"body":"Plainer, then\."\}\]\}\n$/;
+    const link = JSON.stringify({ t: "link", id: "Scratch.md", file: fidOf("Scratch.md") });
+    const want = new RegExp(
+      String.raw`^\{"doklin":"meta","v":1\}\n${link.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\{"t":"mthread","id":"plain1","comments":\[\{"author":"Ada","at":1757000000000,"body":"Say it plainer\."\},\{"author":"[^"]+","at":\d+000,"body":"Plainer, then\. See \[Scratch\]\(Scratch\.md\)"\}\]\}\n$`,
+    );
     if (md !== SEED_FILES["Comments.md"] || !want.test(meta ?? "")) {
       console.error(`the comments the app wrote are not on the domain as a Mac would write them:\n${md}\n${meta}`);
       return false;
@@ -502,6 +506,27 @@ function pickSimulator() {
   throw new Error("There is no iPhone simulator this Xcode can run — add one under Xcode → Settings → Components.");
 }
 
+/** How long a simulator is given to start, in milliseconds: a first start on
+ *  a machine that never ran one moves its data over first. */
+const SIMULATOR_START = 10 * 60_000;
+
+/**
+ * Start the simulator, and wait until it has finished starting. Left to
+ * xcodebuild, it is started as the tests are about to run, and says it is up
+ * while iOS is still starting inside it: the first launch into that one
+ * outlasts what XCTest waits for a launch ("Timed out while acquiring
+ * background assertion"), and the first journey fails before it began. Here
+ * it is up before the tests are built, and has settled by the first launch.
+ */
+function startSimulator(simulator) {
+  try {
+    // -b: start it when it is not started; either way, wait for it.
+    execFileSync("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"], { stdio: "inherit", timeout: SIMULATOR_START });
+  } catch (e) {
+    throw new Error(`${simulator.name} did not start: ${e.message}`);
+  }
+}
+
 async function driveApp() {
   // What a journey asks of the domain's side (ios/DoklinUITests/UITestCase.swift).
   const asks = await serveAsks();
@@ -513,6 +538,7 @@ async function driveApp() {
     ? { udid: process.env.DOKLIN_SIMULATOR, name: `the simulator ${process.env.DOKLIN_SIMULATOR}` }
     : pickSimulator();
   console.log(`driving the app on ${simulator.name}; the full log and the screenshots go to ${out}`);
+  startSimulator(simulator);
 
   const log = createWriteStream(join(out, "xcodebuild.log"));
   // What a reader of the run wants: the screens, the tests, and anything that went wrong.

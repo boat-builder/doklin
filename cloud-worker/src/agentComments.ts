@@ -5,6 +5,10 @@
 //                                        {path, thread, body, dryRun?}   answer one
 //   DELETE /api/agent/comments?path=&thread=[&dry=1]
 //
+// A comment is a line of plain words in which two things are read: a
+// mention, `@` and a person's name (agentPeople.ts), and a link to a
+// document, written as a note writes one (agentLinks.ts).
+//
 // Nothing about where comments live changes for an agent: a markdown thread
 // is still a marker in the text (`{==words==}{>>#id<<}`) with its conversation
 // in the sidecar, and an html thread is still wholly in the sidecar, on words
@@ -15,6 +19,7 @@
 
 import { change, notBound, openTree, refuse, type Call } from "./agentCall";
 import { documentAt } from "./agentDocs";
+import { PersonDocs, commentLinks, commentLinksWritten, sectionOfCall, type From } from "./agentLinks";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { Refusal, newFileId, type Tx } from "./commit";
 import { Index, askedVersion, versionFlag, type Doc, type Version } from "./documents";
@@ -58,7 +63,9 @@ export type Thread = {
   tag?: string;
   /** Its place is gone — the marker was removed, or the page's file has neither its words nor its part. */
   orphaned?: true;
-  comments: { author: string; at: number; body: string }[];
+  /** Each comment as it was written; `links`, where it links documents:
+   *  what each opens now (`commentLinks`, agentLinks.ts). */
+  comments: { author: string; at: number; body: string; links?: From[] }[];
 };
 
 const entries = (comments: readonly CommentEntry[]): Thread["comments"] =>
@@ -164,8 +171,20 @@ export async function getComments(c: Call): Promise<Response> {
   };
   const meta = doc.meta ? parseEntityMeta((await text(doc.meta)) ?? "") : emptyMeta();
   const [md, html] = await Promise.all([text(doc.md), meta.hthreads.length > 0 ? text(doc.html) : Promise.resolve(null)]);
-  return json({ path: doc.stem, threads: threadsOf(md, html, meta) });
+  const threads = threadsOf(md, html, meta);
+  // A comment's words are as it was written; what its links open now is
+  // said beside them.
+  const said = threads.flatMap((t) => t.comments);
+  const links = await commentLinks(new PersonDocs(c).own(ws.manifest.files), placeOfDoc(doc), said.map((s) => s.body), meta.links);
+  said.forEach((s, i) => {
+    if (links[i].length > 0) s.links = links[i];
+  });
+  return json({ path: doc.stem, threads });
 }
+
+/** Where a document is, as its person names it: what the links of its
+ *  comments start from. Its two versions are in one folder. */
+const placeOfDoc = (doc: Doc): string => (doc.md ?? doc.html)?.file.path ?? doc.stem;
 
 /* ---------- Where a new markdown thread may sit ----------
    The iPhone places a person's comment by the same rule
@@ -317,6 +336,9 @@ export async function postComment(c: Call): Promise<Response> {
   // Read once for every attempt, and only for a comment with an `@` in it.
   let everyone: Promise<DirectoryEntry[] | null> | undefined;
   const directory = (): Promise<DirectoryEntry[] | null> => (everyone ??= listDirectory(c.env));
+  // The documents its person can open, for a comment that links one: read
+  // once for every attempt too, but for the comment's own section.
+  const person = new PersonDocs(c);
   const done = await change(c, async (tx) => {
     const doc = documentAt(new Index(tx.files), path);
     if (doc instanceof Refusal) return doc;
@@ -333,9 +355,15 @@ export async function postComment(c: Call): Promise<Response> {
     // The people the comment mentions (agentPeople.ts), told of its document.
     const people = await peopleWritten(directory, before, { md: value.md, meta: open.meta }, said);
     open.meta.people = people.records;
+    // The documents it links (agentLinks.ts).
+    const linked = await commentLinksWritten(person.own(tx.files), { path: placeOfDoc(doc), section: sectionOfCall(c) }, open.meta, said);
+    open.meta.links = linked.records;
     await saveThreads(tx, doc, value.md, open.meta);
     const file = doc.md?.fid ?? doc.html?.fid;
-    return { answer: { ...value.answer, ...people.answer }, told: file !== undefined && people.told.length > 0 ? { file, people: people.told } : null };
+    return {
+      answer: { ...value.answer, ...people.answer, ...(linked.links.length > 0 ? { links: linked.links } : {}) },
+      told: file !== undefined && people.told.length > 0 ? { file, people: people.told } : null,
+    };
   }, body.dryRun === true);
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
