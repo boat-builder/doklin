@@ -19,11 +19,12 @@
 // the manifest's it was made to. A browser that held `over` holds the
 // manifest still, with this one change in it, and asks for nothing.
 
-import { copyTo, keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath, type MoveAsk } from "./changes";
+import { acrossCalls, copyTo, keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath, type MoveAsk } from "./changes";
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
 import { Index, docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
+import { indexBeforeMove, linksAfterMove, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import { setMount } from "./mounts";
 import { tellAfter } from "./notifications";
 import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
@@ -190,8 +191,9 @@ function endOf(raw: unknown): { space: unknown; path: string } | null {
 }
 
 /** What a move or a copy names: what it is, the section it is in and the
- *  one it goes to. */
-type Placed = { ask: MoveAsk; source: Where; dest: Where };
+ *  one it goes to. `anyway`: a move that does not wait for the index of
+ *  links (`postMove`). */
+type Placed = { ask: MoveAsk; source: Where; dest: Where; anyway: boolean };
 
 async function placedOf(c: WebCall, verb: "move" | "copy"): Promise<Placed | Refusal> {
   const body = await readJsonObject(c.request);
@@ -216,25 +218,87 @@ async function placedOf(c: WebCall, verb: "move" | "copy"): Promise<Placed | Ref
   if (problem) return new Refusal(400, problem);
   // The browser shows the tree and names the place: never "into this folder".
   // And it asks again for a folder that is more than one request carries.
-  return { ask: { from: from.path, to: to.path, what: kind, into: () => false, parts: verb === "move" }, source, dest };
+  return { ask: { from: from.path, to: to.path, what: kind, into: () => false, parts: verb === "move" }, source, dest, anyway: body.anyway === true };
+}
+
+/** A person at a browser, as who has links written: their own My files is
+ *  the one written in beside Library, and the note this browser has open
+ *  is theirs to have written. */
+const relinker = (c: WebCall): Relinker => ({ by: c.auth.memberId, member: c.auth.memberId, device: c.auth.deviceId });
+
+/** A move as it was made (`kind`, `from`, `to` as `move` answers them: a
+ *  document's path without its extension), in the sections it was made in. */
+function movedOf(kind: unknown, from: unknown, to: unknown, source: Where, dest: Where): Moved {
+  const end = (section: Where, path: unknown) => ({ space: section.space, env: section.env, path: typeof path === "string" ? path : "" });
+  return { kind: kind === "folder" ? "folder" : "document", from: end(source, from), to: end(dest, to) };
 }
 
 /** A document or a folder, to exactly where the browser said: a rename, a
  *  move to another folder, or a move to another section — where a folder of
- *  more files than a request carries goes in parts (`remaining`, changes.ts). */
+ *  more files than a request carries goes in parts (`remaining`, changes.ts).
+ *  Then the links around it are written, as many as the request has calls
+ *  for (`links`, linkRewrite.ts): the browser asks `POST links` for the rest. */
 export async function postMove(c: WebCall): Promise<Response> {
   const placed = await placedOf(c, "move");
   if (placed instanceof Refusal) return refuse(placed);
-  const { ask, source, dest } = placed;
+  const { ask, source, dest, anyway } = placed;
+  // The index of links is read up before the move, and the move waits for
+  // it (`indexBeforeMove`, linkRewrite.ts): `202`, as a search's, and the
+  // browser asks again — with `anyway` once the index is getting nowhere.
+  const who = relinker(c);
+  const ready = anyway ? { spent: 0 } : await indexBeforeMove(who, source, dest);
   if (source.space !== dest.space) {
-    const moved = await moveAcross({ by: c.auth.memberId, ctx: c.ctx, origin: c.url.origin }, source, dest, ask);
-    return moved instanceof Refusal ? refuse(moved) : json(moved);
+    if ("indexing" in ready) return json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
+    // The mirrors are caught up before the answer, not after it: the links are read from them.
+    const moved = await moveAcross({ by: c.auth.memberId, ctx: undefined, origin: c.url.origin }, source, dest, ask);
+    if (moved instanceof Refusal) return refuse(moved);
+    // A folder still on its way has its links written once all of it is there.
+    if (moved.remaining !== undefined) return json(moved);
+    const links = await linksAfterMove(who, movedOf(moved.kind, moved.from, moved.to, source, dest), { spent: acrossCalls(moved.files) + ready.spent });
+    return json({ ...moved, links });
+  }
+  if ("indexing" in ready) {
+    // Not made yet — and one that would be refused is refused now, not after the wait.
+    const would = await commit(source.env, c.auth.memberId, async (tx) => moveWithin(tx, ask), { dryRun: true, at: source });
+    return would instanceof Refusal ? refuse(would) : json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
   }
   const made = await change(c, source, async (tx) => moveWithin(tx, ask));
   if (made instanceof Refusal) return refuse(made);
-  // A move changes no text, but it moves the etag the mirror is whole at.
-  await mirrorAfter({ env: source.env, ctx: c.ctx }, made);
-  return answered(made);
+  // A move changes no text, but it moves the etag the mirror is whole at:
+  // before the answer, because the links around the move are read from it.
+  await mirrorAfter({ env: source.env, ctx: undefined }, made);
+  if (!made.wrote) return answered(made);
+  const links = await linksAfterMove(who, movedOf(made.value.kind, made.value.from, made.value.to, source, source), { spent: ready.spent });
+  return answered({ ...made, value: { ...made.value, links } });
+}
+
+/**
+ * Go on writing the links around a move that was made: the body is the
+ * move's own, and `after` the last answer's `links.next`. Answers what
+ * `move` answers under `links`, to be asked again while `left` is not 0; a
+ * `202` while the index of links catches up, as a search's.
+ */
+export async function postLinks(c: WebCall): Promise<Response> {
+  const body = await readJsonObject(c.request);
+  const from = endOf(body?.from);
+  const to = endOf(body?.to);
+  const kind = body?.kind;
+  const after = body?.after;
+  if (!body || !from || !to || (kind !== "document" && kind !== "folder") || (after !== undefined && typeof after !== "string")) {
+    return json({ error: 'say what moved: {from: {space, path}, to: {space, path}, kind: "document" | "folder", after?}' }, 400);
+  }
+  const source = await sectionOf(c, from.space);
+  if (source instanceof Refusal) return refuse(source);
+  const dest = await sectionOf(c, to.space);
+  if (dest instanceof Refusal) return refuse(dest);
+  const problem = (from.path === "" ? null : pathProblem(from.path)) ?? (to.path === "" ? null : pathProblem(to.path));
+  if (problem) return json({ error: problem }, 400);
+  const stem = (path: string): string => (kind === "document" ? nameOf(path).stem : path);
+  const round = await rewriteLinks(relinker(c), movedOf(kind, stem(from.path), stem(to.path), source, dest), { after });
+  if (round === "nothing") return json({ error: `there is nothing at "${to.path}"` }, 404);
+  if (round instanceof Refusal) return refuse(round);
+  if ("indexing" in round) return json({ indexing: true, pending: round.indexing } satisfies SearchIndexing, 202);
+  return json(round);
 }
 
 /** A document or a folder again, at exactly where the browser said: beside

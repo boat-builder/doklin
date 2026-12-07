@@ -82,6 +82,10 @@ const SEARCH_READS = 44;
 type Held = Record<string, string>;
 type State = { etag: string; held: Held };
 
+/** Content a caller holds, by the key it is stored under (`blobKey`). */
+export type Known = ReadonlyMap<string, string>;
+const NOTHING_KNOWN: Known = new Map();
+
 /** One document as search sees it: keyed by its markdown file, or by its
  *  html when it has no markdown. */
 type Searchable = { text: Entry; meta: Entry | null; signature: string };
@@ -147,6 +151,16 @@ function lowerPaths(m: Manifest): Map<string, string> {
 }
 
 /**
+ * The folder a section's notes are read from, for what a link of theirs
+ * means by its path: Library and a My files are where every person has
+ * them. A share is where no path names it: where it sits is each person's
+ * own (agentPlace.ts). Whoever writes a note's links for the worker reads
+ * them from the same place (linkRewrite.ts).
+ */
+export const linkMount = (space: string): string =>
+  space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : `${SHARED_FOLDER}/\u0000`;
+
+/**
  * The files the note at `path` in `space` links to, for the `links` index.
  * A link with a record names its file; so does a *Copy link* to a page of
  * this workspace. A link without either goes by its path, under rule 3 of
@@ -165,7 +179,7 @@ function targetsOf(
   workspace: string | null,
 ): string[] {
   const records = metaText === null ? [] : parseEntityMeta(metaText).links;
-  const mount = space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : `${SHARED_FOLDER}/\u0000`;
+  const mount = linkMount(space);
   const out = new Set<string>();
   for (const link of linksIn(text)) {
     const page = pageLinkOf(link.href);
@@ -267,7 +281,9 @@ async function readStates(db: D1Database, spaces: readonly string[]): Promise<Ma
  * read what is stale, drop what is gone, and record what the rows now hold —
  * text, links and pairs alike, in one batch, so a row and the record of it never
  * disagree. Answers how many documents are still stale and how many blobs
- * this round read. `around` is asked for once, when a note is read.
+ * this round read. `around` is asked for once, when a note is read. `known`
+ * is content the caller holds, by the key it is stored under: what it has
+ * just written is mirrored without being read back.
  */
 async function catchUp(
   env: Env,
@@ -277,6 +293,7 @@ async function catchUp(
   state: State,
   maxReads: number,
   around: () => Promise<Around>,
+  known: Known = NOTHING_KNOWN,
 ): Promise<{ pending: number; reads: number }> {
   const space = spaceOf(env);
   const want = searchable(m);
@@ -302,7 +319,7 @@ async function catchUp(
     const w = item[1];
     const size = w.text.file.size + (w.meta?.file.size ?? 0);
     const tooLarge = size > MAX_MIRRORED_BYTES;
-    const cost = tooLarge ? 0 : 1 + (w.meta ? 1 : 0);
+    const cost = tooLarge ? 0 : [w.text, w.meta].filter((e) => e !== null && !known.has(blobKey(e.fid, e.file.hash))).length;
     if (round.length > 0 && (reads + cost > maxReads || bytes + (tooLarge ? 0 : size) > CATCH_UP_BYTES)) break;
     reads += cost;
     bytes += tooLarge ? 0 : size;
@@ -318,7 +335,11 @@ async function catchUp(
     if (w.text.file.size + (w.meta?.file.size ?? 0) > MAX_MIRRORED_BYTES) {
       return { fid, w, text: null as string | null, targets: [] as string[], pairs: [] as Pair[] };
     }
-    const [text, metaText] = await Promise.all([blobText(env, w.text), w.meta ? blobText(env, w.meta) : Promise.resolve(null)]);
+    const held = (e: Entry): Promise<string | null> => {
+      const have = known.get(blobKey(e.fid, e.file.hash));
+      return have === undefined ? blobText(env, e) : Promise.resolve(have);
+    };
+    const [text, metaText] = await Promise.all([held(w.text), w.meta ? held(w.meta) : Promise.resolve(null)]);
     // A blob that is not there yet is a sync still in flight: leave the row
     // stale, and the next catch-up reads it.
     if (text === null) return null;
@@ -376,9 +397,14 @@ async function catchUp(
  * After a change made through the document API: catch the mirror of the
  * section it was made in up to the manifest that change just stored — when
  * there is a mirror. Runs after the response where the runtime allows it,
- * and never fails the change it follows.
+ * and never fails the change it follows. `known` is what the change wrote,
+ * when its caller holds it (`catchUp`).
  */
-export async function mirrorAfter(c: { env: Env; ctx: ExecutionContext | undefined }, done: Committed<unknown>): Promise<void> {
+export async function mirrorAfter(
+  c: { env: Env; ctx: ExecutionContext | undefined },
+  done: Committed<unknown>,
+  known?: Known,
+): Promise<void> {
   if (!done.wrote) return;
   const work = (async (): Promise<void> => {
     const db = c.env.DB;
@@ -387,7 +413,8 @@ export async function mirrorAfter(c: { env: Env; ctx: ExecutionContext | undefin
       if ((await ensureSchema(c.env)) == null) return;
       const state = (await readStates(db, [spaceOf(c.env)])).get(spaceOf(c.env));
       if (!state) return; // nobody has searched here: there is no mirror to keep
-      await catchUp(c.env, db, done.etag, done.manifest, state, INLINE_READS, () => aroundOf(c.env, spaceOf(c.env) === "" ? done.manifest : null));
+      const around = () => aroundOf(c.env, spaceOf(c.env) === "" ? done.manifest : null);
+      await catchUp(c.env, db, done.etag, done.manifest, state, INLINE_READS, around, known);
     } catch {
       // the next search catches up instead
     }
@@ -435,10 +462,12 @@ async function caughtUp(
 
 /** Catch the mirrors of sections already open up, as a search does before
  *  it answers. `{ indexing }` when there was more to read than one request
- *  reads; `reads` is what this one read. */
+ *  reads; `reads` is what this one read. `budget` is the blobs it may read:
+ *  fewer for a request that has other calls to the bucket to make. */
 export async function catchUpOpen(
   env: Env,
   open: readonly OpenSection[],
+  budget = CATCH_UP_READS,
 ): Promise<{ reads: number; db: D1Database } | { indexing: number } | Refusal> {
   const db = env.DB;
   if (!db) return unavailable();
@@ -455,7 +484,7 @@ export async function catchUpOpen(
       for (const { section, ws } of open) {
         const state = states.get(section.space) ?? { etag: "", held: {} };
         if (state.etag === ws.etag) continue;
-        const round = await catchUp(section.env, db, ws.etag, ws.manifest, state, CATCH_UP_READS - reads, aroundOnce);
+        const round = await catchUp(section.env, db, ws.etag, ws.manifest, state, budget - reads, aroundOnce);
         pending += round.pending;
         reads += round.reads;
       }

@@ -7,7 +7,7 @@
 //   GET    /api/agent/search?q=&dir=&limit=[&where=][&after=]
 //   PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //   DELETE /api/agent/doc?path=&v=[&dry=1]
-//   POST   /api/agent/move                                 {from, to, dryRun?}
+//   POST   /api/agent/move                                 {from, to, dryRun?, anyway?}
 //
 // Every path names a document (documents.ts, `locate`) — by its stem or by a
 // version's full name — or, for a move, a folder: the CLI sends what was
@@ -43,7 +43,7 @@
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import { itemPath, takenIn, type Section, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
-import { keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath } from "./changes";
+import { acrossCalls, keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import {
   Index,
@@ -67,10 +67,11 @@ import {
   type Version,
 } from "./documents";
 import type { Env } from "./env";
-import { PersonDocs, linksWritten, sectionOfCall, shownNote } from "./agentLinks";
+import { PersonDocs, linksWritten, movedOf, relinker, sectionOfCall, shownNote } from "./agentLinks";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
+import { indexBeforeMove, linksAfterMove } from "./linkRewrite";
 import {
   ID_RE,
   LIBRARY_FOLDER,
@@ -876,6 +877,7 @@ export async function postMove(c: Call): Promise<Response> {
   const rawFrom = typeof body.from === "string" ? body.from : "";
   const rawTo = typeof body.to === "string" ? body.to : "";
   const dryRun = body.dryRun === true;
+  const anyway = body.anyway === true;
   const from = trimSlashes(rawFrom);
   const to = trimSlashes(rawTo);
   const problem = pathProblem(from) ?? pathProblem(to);
@@ -895,6 +897,13 @@ export async function postMove(c: Call): Promise<Response> {
     return json({ error: `${source.mount} is a section of this workspace, not a folder to move — move what is in it` }, 400);
   }
   const intoSection = sameName(to, dest.mount);
+  // The links around the move are written after it, from an index of links
+  // read up before it (linkRewrite.ts): while that has more to read than a
+  // request reads the answer is `202`, nothing has moved, and the asker asks
+  // again — as a search's. `anyway` moves without it: for an index that is
+  // getting nowhere, at the cost of the links only it could have told of.
+  const who = relinker(c);
+  const indexed = (dest: Section) => (anyway ? { spent: 0 } : indexBeforeMove(who, source, dest, dryRun));
 
   if (source.space !== dest.space) {
     // What is shared beneath a folder would go with it, to people who could
@@ -911,18 +920,38 @@ export async function postMove(c: Call): Promise<Response> {
       );
     }
     const into = (there: Index): boolean => rawTo.endsWith("/") || there.isFolder(to) || intoSection;
-    const moved = await moveAcross({ by: c.who.id, ctx: c.ctx, origin: c.url.origin }, source, dest, { from, to, what, into }, dryRun);
-    return moved instanceof Refusal ? refuse(moved) : json(moved);
+    const ready = await indexed(dest);
+    if ("indexing" in ready) return json({ indexing: true, pending: ready.indexing }, 202);
+    // The mirrors are caught up before the answer, not after it: the links are read from them.
+    const moved = await moveAcross({ by: c.who.id, ctx: undefined, origin: c.url.origin }, source, dest, { from, to, what, into }, dryRun);
+    if (moved instanceof Refusal) return refuse(moved);
+    const links = await linksAfterMove(who, movedOf(moved.kind, moved.from, moved.to, source, dest), {
+      dry: dryRun,
+      spent: acrossCalls(moved.files) + ready.spent,
+    });
+    return json({ ...moved, links });
   }
   // "Into it" — unless the destination is the very thing being moved, typed
   // in another case: that is a rename of its name, not a move inside itself.
   const into = (there: Index): boolean => rawTo.endsWith("/") || (!sameName(to, from) && (there.isFolder(to) || intoSection));
   const here = inSection(c, source);
-  const done = await change(here, async (tx) => moveWithin(tx, { from, to, what, into }), dryRun);
+  const move = (dry: boolean) => change(here, async (tx) => moveWithin(tx, { from, to, what, into }), dry);
+  const ready = await indexed(source);
+  if ("indexing" in ready) {
+    // Not made yet — and one that would be refused is refused now, not after the wait.
+    const would = await move(true);
+    return would instanceof Refusal ? refuse(would) : json({ indexing: true, pending: ready.indexing }, 202);
+  }
+  const done = await move(dryRun);
   if (done instanceof Refusal) return refuse(done);
-  // A move changes no text, but it moves the etag the mirror is whole at.
-  await mirrorAfter(here, done);
-  return json({ ...done.value, ...(done.wrote ? {} : { moved: false }) });
+  // A move changes no text, but it moves the etag the mirror is whole at:
+  // before the answer, because the links around the move are read from it.
+  await mirrorAfter({ env: here.env, ctx: undefined }, done);
+  const links =
+    done.wrote || dryRun
+      ? await linksAfterMove(who, movedOf(done.value.kind, done.value.from, done.value.to, source, source), { dry: dryRun, spent: ready.spent })
+      : null;
+  return json({ ...done.value, ...(links ? { links } : {}), ...(done.wrote ? {} : { moved: false }) });
 }
 
 /**

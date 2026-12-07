@@ -3422,6 +3422,8 @@ const freshWorkspace = (files, extra = {}) =>
     delete m.tags;
     for (const [p, content] of Object.entries(files)) put(p, content, extra[p] ?? {});
   });
+/** A move's `links` where no note links to what moved: none written, none left. */
+const NO_LINKS = { rewritten: 0, left: 0 };
 /** The sidecar as the app writes one: a header, then a record a line. */
 const sidecar = (...records) => [`{"doklin":"meta","v":1}`, ...records.map((r) => JSON.stringify(r))].join("\n") + "\n";
 const recordsOf = (text) =>
@@ -4350,12 +4352,12 @@ await test("documents: what a Mac would never see is refused — and so is anyth
     "one folder, one spelling",
   );
   const intoTyped = await api("/api/agent/move", { method: "POST", body: { from: "Library/Elsewhere/As Typed", to: "library/CASE/sub/" } });
-  assert.deepEqual(intoTyped.json, { kind: "document", from: "Library/Elsewhere/As Typed", to: "Library/Case/Sub/As Typed", files: 1 });
+  assert.deepEqual(intoTyped.json, { kind: "document", from: "Library/Elsewhere/As Typed", to: "Library/Case/Sub/As Typed", files: 1, links: NO_LINKS });
   const folderTyped = await api("/api/agent/move", { method: "POST", body: { from: "library/case/brand new/", to: "LIBRARY/CASE/SUB/" } });
-  assert.deepEqual(folderTyped.json, { kind: "folder", from: "Library/Case/Brand New", to: "Library/Case/Sub/Brand New", files: 1 });
+  assert.deepEqual(folderTyped.json, { kind: "folder", from: "Library/Case/Brand New", to: "Library/Case/Sub/Brand New", files: 1, links: NO_LINKS });
   // A folder's own name can still change case: nothing else is in it to say otherwise.
   const recasedFolder = await api("/api/agent/move", { method: "POST", body: { from: "Library/Case/Sub/Brand New", to: "Library/Case/Sub/BRAND NEW" } });
-  assert.deepEqual(recasedFolder.json, { kind: "folder", from: "Library/Case/Sub/Brand New", to: "Library/Case/Sub/BRAND NEW", files: 1 });
+  assert.deepEqual(recasedFolder.json, { kind: "folder", from: "Library/Case/Sub/Brand New", to: "Library/Case/Sub/BRAND NEW", files: 1, links: NO_LINKS });
   assert.deepEqual(
     pathsOf(storedManifest()).filter((p) => p.startsWith("Case/Sub/")),
     ["Case/Sub/As Typed.md", "Case/Sub/BRAND NEW/sub/Note.md", "Case/Sub/Fresh.md", "Case/Sub/Page.html", "Case/Sub/inner.md"],
@@ -4386,7 +4388,7 @@ await test("documents: a document moves and is removed whole — both versions a
   // Whatever extension was typed, the document moves.
   const moved = await move("Library/Pairs/plan.html", "Library/Archive/plan-2026");
   assert.equal(moved.status, 200);
-  assert.deepEqual(moved.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Archive/plan-2026", files: 3 });
+  assert.deepEqual(moved.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Archive/plan-2026", files: 3, links: NO_LINKS });
   const one = storedManifest();
   assert.equal(one.seq, start.seq + 1, "three files, one manifest write");
   for (const [[fid, was], suffix] of parts.map((part, i) => [part, [".md", ".html", ".meta.jsonl"][i]])) {
@@ -4402,12 +4404,12 @@ await test("documents: a document moves and is removed whole — both versions a
 
   // A destination that is a folder, or says it is one, means "into it".
   const into = await move("Library/Archive/plan-2026.md", "Library/Pairs");
-  assert.deepEqual(into.json, { kind: "document", from: "Library/Archive/plan-2026", to: "Library/Pairs/plan-2026", files: 3 });
+  assert.deepEqual(into.json, { kind: "document", from: "Library/Archive/plan-2026", to: "Library/Pairs/plan-2026", files: 3, links: NO_LINKS });
   const intoNew = await move("Library/Pairs/plan-2026", "Library/New place/");
-  assert.deepEqual(intoNew.json, { kind: "document", from: "Library/Pairs/plan-2026", to: "Library/New place/plan-2026", files: 3 });
+  assert.deepEqual(intoNew.json, { kind: "document", from: "Library/Pairs/plan-2026", to: "Library/New place/plan-2026", files: 3, links: NO_LINKS });
   // And one typed with an extension names the document, not a file.
   const named = await move("Library/New place/plan-2026", "Library/Pairs/plan.md");
-  assert.deepEqual(named.json, { kind: "document", from: "Library/New place/plan-2026", to: "Library/Pairs/plan", files: 3 });
+  assert.deepEqual(named.json, { kind: "document", from: "Library/New place/plan-2026", to: "Library/Pairs/plan", files: 3, links: NO_LINKS });
   assert.deepEqual(
     pathsOf(storedManifest()).filter((p) => p.includes("plan")),
     ["Pairs/plan.html", "Pairs/plan.md", "Pairs/plan.meta.jsonl"],
@@ -4424,15 +4426,15 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.equal(plain.status, 400, "a name that is not a document's");
   assert.match(plain.json.error, /Doklin syncs markdown and html documents only/);
   const dry = await move("Library/Pairs/plan", "Library/Elsewhere/plan", { dryRun: true });
-  assert.deepEqual(dry.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Elsewhere/plan", files: 3, moved: false });
+  assert.deepEqual(dry.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Elsewhere/plan", files: 3, links: NO_LINKS, moved: false });
   assert.equal(etagNow(), etag, "a refusal and a dry run move nothing");
 
   // A document into a folder, and a whole folder.
   const file = await move("Library/Pairs/chart", "Library/Pairs/Deep/");
-  assert.deepEqual(file.json, { kind: "document", from: "Library/Pairs/chart", to: "Library/Pairs/Deep/chart", files: 1 });
+  assert.deepEqual(file.json, { kind: "document", from: "Library/Pairs/chart", to: "Library/Pairs/Deep/chart", files: 1, links: NO_LINKS });
   const beforeFolder = storedManifest();
   const folder = await move("Library/Pairs/", "Library/Fleet");
-  assert.deepEqual(folder.json, { kind: "folder", from: "Library/Pairs", to: "Library/Fleet", files: 8 });
+  assert.deepEqual(folder.json, { kind: "folder", from: "Library/Pairs", to: "Library/Fleet", files: 8, links: NO_LINKS });
   const afterFolder = storedManifest();
   assert.equal(afterFolder.seq, beforeFolder.seq + 1, "a folder moves in one write too");
   assert.deepEqual(pathsOf(afterFolder), [
@@ -4447,7 +4449,7 @@ await test("documents: a document moves and is removed whole — both versions a
     "Other/taken.md",
   ]);
   assert.equal((await move("Library/Fleet", "Library/Fleet/Inner/")).status, 400, "a folder cannot be moved inside itself");
-  assert.deepEqual((await move("Library/Fleet/Deep", "Library/Other")).json, { kind: "folder", from: "Library/Fleet/Deep", to: "Library/Other/Deep", files: 2 }, "a folder named without its slash, into another");
+  assert.deepEqual((await move("Library/Fleet/Deep", "Library/Other")).json, { kind: "folder", from: "Library/Fleet/Deep", to: "Library/Other/Deep", files: 2, links: NO_LINKS }, "a folder named without its slash, into another");
 
   // Removing one version: the threads anchored in it go with it.
   const noHtml = await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE" });
@@ -4644,8 +4646,10 @@ await test("commit: what a change adds up to is checked the way a Mac's PUT is �
   assert.ok(/too many files/.test(over.json.error), "in the manifest check's own words");
   assert.equal(etagNow(), etag);
   assert.equal(blobKeys().length, blobs, "refused before anything was uploaded");
-  // A move adds nothing, and a removal makes room.
-  assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Full/file-0000", to: "Library/Full/renamed" } })).status, 200);
+  // A move adds nothing, and a removal makes room. (These files were never
+  // uploaded, so the index of links has nothing to read: the move is asked
+  // for without it.)
+  assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Full/file-0000", to: "Library/Full/renamed", anyway: true } })).status, 200);
   assert.equal((await api(docUrl("Library/Full/file-0001"), { method: "DELETE" })).status, 200);
   assert.equal((await api(docUrl("Library/Full/one-more"), { method: "PUT", body: "# One more\n" })).status, 201);
   assert.equal(Object.keys(storedManifest().files).length, 5000);
@@ -6532,7 +6536,7 @@ await test("sections: a move between sections writes where it goes first and lea
   // Inside one section a move is the move it always was.
   const within = await move(pat, { from: "My files/notes/tide", to: "My files/tides/noon" });
   assert.equal(within.status, 200, within.text);
-  assert.deepEqual(within.json, { kind: "document", from: "My files/notes/tide", to: "My files/tides/noon", files: 1 });
+  assert.deepEqual(within.json, { kind: "document", from: "My files/notes/tide", to: "My files/tides/noon", files: 1, links: NO_LINKS });
   assert.ok(pathsOf(spaceManifest(mine)).includes("tides/noon.md"));
 
   // My files → Library. Published first, so the address has something to keep.
@@ -6540,12 +6544,12 @@ await test("sections: a move between sections writes where it goes first and lea
   const [oldFid] = entryAt(spaceManifest(mine), "notes/idea.md");
   const dry = await move(pat, { from: "My files/notes/idea", to: "Library/Shared/", dryRun: true });
   assert.equal(dry.status, 200, dry.text);
-  assert.deepEqual(dry.json, { kind: "document", from: "My files/notes/idea", to: "Library/Shared/idea", files: 2, moved: false });
+  assert.deepEqual(dry.json, { kind: "document", from: "My files/notes/idea", to: "Library/Shared/idea", files: 2, links: NO_LINKS, moved: false });
   assert.ok(pathsOf(spaceManifest(mine)).includes("notes/idea.md") && !pathsOf(storedManifest()).includes("Shared/idea.md"), "a dry run moved nothing");
 
   const out = await move(pat, { from: "My files/notes/idea", to: "Library/Shared/" });
   assert.equal(out.status, 200, out.text);
-  assert.deepEqual(out.json, { kind: "document", from: "My files/notes/idea", to: "Library/Shared/idea", files: 2 });
+  assert.deepEqual(out.json, { kind: "document", from: "My files/notes/idea", to: "Library/Shared/idea", files: 2, links: NO_LINKS });
   const shared = storedManifest();
   assert.ok(pathsOf(shared).includes("Shared/idea.md") && pathsOf(shared).includes("Shared/idea.meta.jsonl"), "the note and its comments");
   const [newFid, landed] = entryAt(shared, "Shared/idea.md");
@@ -6590,18 +6594,18 @@ await test("sections: a move between sections writes where it goes first and lea
   await put(pat, "My files/trip/b", "# B\n");
   const folder = await move(pat, { from: "My files/trip", to: "Library/Shared/Trips/2026" });
   assert.equal(folder.status, 200, folder.text);
-  assert.deepEqual(folder.json, { kind: "folder", from: "My files/trip", to: "Library/Shared/Trips/2026", files: 2 });
+  assert.deepEqual(folder.json, { kind: "folder", from: "My files/trip", to: "Library/Shared/Trips/2026", files: 2, links: NO_LINKS });
   assert.ok(["Shared/Trips/2026/a.md", "Shared/Trips/2026/b.md"].every((x) => pathsOf(storedManifest()).includes(x)));
 
   // Library is a section like the others: its own folder means into it, at
   // the top of what the shared manifest stores, and out of it a path says where.
   const toLibrary = await move(pat, { from: "My files/tides/noon", to: "Library/" });
   assert.equal(toLibrary.status, 200, toLibrary.text);
-  assert.deepEqual(toLibrary.json, { kind: "document", from: "My files/tides/noon", to: "Library/noon", files: 1 });
+  assert.deepEqual(toLibrary.json, { kind: "document", from: "My files/tides/noon", to: "Library/noon", files: 1, links: NO_LINKS });
   const [noonFid] = entryAt(storedManifest(), "noon.md");
   assert.ok(noonFid, "stored as the shared manifest has its paths");
   const fromLibrary = await move(pat, { from: "library/NOON", to: "My files/tides/" });
-  assert.deepEqual(fromLibrary.json, { kind: "document", from: "Library/noon", to: "My files/tides/noon", files: 1 });
+  assert.deepEqual(fromLibrary.json, { kind: "document", from: "Library/noon", to: "My files/tides/noon", files: 1, links: NO_LINKS });
   assert.equal(storedManifest().tombstones[noonFid].to, mine, "the tombstone says where it went");
   const back = spaceManifest(mine);
   assert.equal(back.files[noonFid]?.path, "tides/noon.md", "back where it was, under the id it always had");
@@ -6908,13 +6912,29 @@ await test("links: an agent's write gives each link to a document its record —
     "a record for each link to a document Pat can open, whatever its section; none for one that opens nothing, the web or a heading",
   );
 
-  // Renamed and moved: a read says where each is now, for whoever can open it.
-  for (const [from, to] of [
-    ["Library/Links/goal", "Library/Other/renamed"],
-    ["My files/Deals/deal", "My files/Deals/deal-2"],
+  // Renamed and moved. The move writes the link into Library where its
+  // document went (linkRewrite.ts); the one into Deals, from a note outside
+  // it, is left as it was written. A read says where each is now, for
+  // whoever can open it.
+  for (const [from, to, links] of [
+    ["Library/Links/goal", "Library/Other/renamed", { rewritten: 1, left: 0 }],
+    ["My files/Deals/deal", "My files/Deals/deal-2", NO_LINKS],
   ]) {
-    assert.equal((await pat("/api/agent/move", { method: "POST", body: { from, to } })).status, 200);
+    const moved = await pat("/api/agent/move", { method: "POST", body: { from, to } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.deepEqual(moved.json.links, links, `${from}: ${moved.text}`);
   }
+  const stored = hub.replace("[goal](goal.md)", "[renamed](../Other/renamed.md)");
+  assert.equal(textAt("Links/hub.md"), stored, "the named link has its document's name and its path now");
+  assert.deepEqual(
+    linkRecordsOf(textAt("Links/hub.meta.jsonl")),
+    [
+      { id: "../../My files/Deals/deal.md", file: deal },
+      { id: "../../My files/mine.md", file: mine },
+      { id: "../Other/renamed.md", file: target },
+    ],
+    "and its record is under the path it is written with",
+  );
   const asPat = await pat(docUrl("Library/Links/hub"));
   assert.equal(asPat.status, 200);
   assert.equal(
@@ -6933,7 +6953,7 @@ await test("links: an agent's write gives each link to a document its record —
   );
   assert.ok(!asAlice.text.includes("deal-2"));
   assert.equal((await pat(docUrl("Library/Links/hub", "", "&clean=1"))).text, asPat.text, "--clean shows them the same");
-  assert.equal(textAt("Links/hub.md"), hub, "a read writes nothing");
+  assert.equal(textAt("Links/hub.md"), stored, "a read writes nothing");
 
   // Written back as read, with a line of its own: a link into Library comes
   // out where its document is now; one into Deals is stored as it was, so
@@ -7094,6 +7114,266 @@ await test("links: a public page follows a link with a record to its document's 
   assert.ok((await pub("/dealbrief")).text.includes('<a href="/renamedpage">renamed</a>'));
   assert.equal((await pat("/api/agent/move", { method: "POST", body: { from: "Library/Other/renamed", to: "Library/Other/final" } })).status, 200);
   assert.ok((await pub("/dealbrief")).text.includes('<a href="/renamedpage">final</a>'), "a rename in Library is on the page at once");
+});
+
+/* ---------- The document API: the links around a move ---------- */
+
+/** Run something, counting every call the worker makes to the bucket meanwhile. */
+const countingBucketCalls = async (run) => {
+  const names = ["get", "put", "head", "delete", "list"];
+  let calls = 0;
+  for (const name of names) {
+    fake[name] = (...a) => {
+      calls += 1;
+      return FakeR2.prototype[name].apply(fake, a);
+    };
+  }
+  try {
+    return { res: await run(), calls };
+  } finally {
+    for (const name of names) delete fake[name];
+  }
+};
+const agentMove = (api, from, to, extra = {}) => api("/api/agent/move", { method: "POST", body: { from, to, ...extra } });
+/** Go on writing the links around a move an agent made, as its CLI does:
+ *  `POST links` from where the last answer stopped, until none are left.
+ *  Answers how many notes were written in all, the move's own among them. */
+const linksToTheEnd = async (api, moved) => {
+  let links = moved.links;
+  let rewritten = links.rewritten;
+  for (let asked = 0; links.left !== 0; asked += 1) {
+    assert.ok(asked < 60, "the links never came to an end");
+    const body = { from: moved.from, to: moved.to, kind: moved.kind, ...(links.next === undefined ? {} : { after: links.next }) };
+    const round = await api("/api/agent/links", { method: "POST", body });
+    if (round.status === 202) continue;
+    assert.equal(round.status, 200, round.text);
+    links = round.json;
+    rewritten += links.rewritten;
+  }
+  return rewritten;
+};
+
+await test("links: a move writes the links around it — in the notes of the section the thing is in now and of its mover's own My files, by the rule a device goes by; nobody else's My files, and no link between a share and Library", async () => {
+  const [pat, alice] = [as(PAT_BOT), as(ALICE_BOT)];
+  const hers = `p-${ALICE.id.slice(2)}`;
+  for (const write of [
+    () => put(pat, "Library/Moves/mark", "# Mark\n"),
+    () => pat(docUrl("Library/Moves/mark", "html"), { method: "PUT", body: "<h1>Mark</h1>\n" }),
+    () => put(pat, "Library/Moves/Deep/near", "# Near\n"),
+  ]) {
+    const made = await write();
+    assert.equal(made.status, 201, made.text);
+  }
+  const beside = "See [mark](mark.md) and [its page](mark.html), or [the web](https://example.com/).\n";
+  const far = "Up to [the mark](../mark.md#when) and across to [near](near.md).\n";
+  for (const [api, p, text] of [
+    [pat, "Library/Moves/beside", beside],
+    [pat, "Library/Moves/Deep/far", far],
+    [pat, "My files/moves/own", "[mark](../../Library/Moves/mark.md)\n"],
+    [alice, "My files/hers", "[mark](../Library/Moves/mark.md)\n"],
+    [pat, "My files/Deals/aside", "[mark](<../../Library/Moves/mark.md>)\n"],
+  ]) {
+    const made = await put(api, p, text);
+    assert.equal(made.status, 201, `${p}: ${made.text}`);
+  }
+  // A note a Mac wrote before links had records: its link is one by its path alone.
+  await macWrite((m, putFile) => {
+    putFile("Moves/plain.md", "[mark](mark.md) and [near](Deep/near.md)\n");
+  });
+  const [mark] = entryAt(storedManifest(), "Moves/mark.md");
+  const [near] = entryAt(storedManifest(), "Moves/Deep/near.md");
+
+  // What a dry run would write: counted from the index of links, nothing read or written.
+  const etag = etagNow();
+  const dry = await agentMove(pat, "Library/Moves/mark", "Library/Moved/aim", { dryRun: true });
+  assert.equal(dry.status, 200, dry.text);
+  assert.deepEqual(dry.json, { kind: "document", from: "Library/Moves/mark", to: "Library/Moved/aim", files: 2, links: { rewritten: 0, left: 4 }, moved: false });
+  assert.equal(etagNow(), etag, "a dry run moves nothing");
+  assert.equal(textAt("Moves/beside.md"), beside, "and writes no note");
+
+  // Renamed, and moved to another folder.
+  const { res: moved, calls } = await countingBucketCalls(() => agentMove(pat, "Library/Moves/mark", "Library/Moved/aim"));
+  assert.equal(moved.status, 200, moved.text);
+  assert.deepEqual([moved.json.kind, moved.json.from, moved.json.to, moved.json.files], ["document", "Library/Moves/mark", "Library/Moved/aim", 2]);
+  assert.ok(calls <= 50, `the move and its links, within what one request may ask of the bucket: ${calls}`);
+  assert.ok(moved.json.links.rewritten > 0, "its own request writes the first of them");
+  assert.equal(await linksToTheEnd(pat, moved.json), 4, "four notes, in as many requests as they take");
+  assert.equal(
+    textAt("Moves/beside.md"),
+    "See [aim](../Moved/aim.md) and [its page](../Moved/aim.html), or [the web](https://example.com/).\n",
+    "a named link has its document's name now, words of the author's own stay, and a link to the note's page follows the note",
+  );
+  assert.deepEqual(linkRecordsOf(textAt("Moves/beside.meta.jsonl")), [{ id: "../Moved/aim.md", file: mark }], "its record is under the path it is written with");
+  assert.equal(textAt("Moves/Deep/far.md"), "Up to [the mark](../../Moved/aim.md#when) and across to [near](near.md).\n", "what comes after the # stays");
+  assert.deepEqual(linkRecordsOf(textAt("Moves/Deep/far.meta.jsonl")), [
+    { id: "../../Moved/aim.md", file: mark },
+    { id: "near.md", file: near },
+  ]);
+  assert.equal(textAt("Moves/plain.md"), "[aim](../Moved/aim.md) and [near](Deep/near.md)\n", "a link with no record, by the path it had");
+  assert.deepEqual(
+    linkRecordsOf(textAt("Moves/plain.meta.jsonl")),
+    [
+      { id: "../Moved/aim.md", file: mark },
+      { id: "Deep/near.md", file: near },
+    ],
+    "and the note has its records from now on",
+  );
+  assert.equal(spaceText(privateOf(PAT), "moves/own.md"), "[aim](../../Library/Moved/aim.md)\n", "the mover's own My files, as their Mac would write it");
+  assert.equal(spaceText(hers, "hers.md"), "[mark](../Library/Moves/mark.md)\n", "somebody else's My files is not the mover's to write in");
+  assert.equal((await alice(docUrl("My files/hers"))).text, "[aim](../Library/Moved/aim.md)\n", "her link still opens it, and a read shows her where");
+  assert.equal(spaceText(DEALS.id, "aside.md"), "[mark](<../../Library/Moves/mark.md>)\n", "a share sits where each person put it: its link into Library is left as written");
+  assert.deepEqual(
+    (await pat(linksUrl("Library/Moved/aim", "&to=1"))).json.to.map((l) => l.path),
+    ["Library/Moves/beside", "Library/Moves/Deep/far", "Library/Moves/plain", "My files/Deals/aside", "My files/moves/own"],
+    "the index of links has what was written",
+  );
+
+  // Written already, a round asked for again writes nothing.
+  const again = await pat("/api/agent/links", { method: "POST", body: { from: "Library/Moves/mark", to: "Library/Moved/aim", kind: "document" } });
+  assert.deepEqual([again.status, again.json], [200, NO_LINKS]);
+
+  // A note that moves: the links in it are written from where it is now.
+  const noteMoved = await agentMove(pat, "Library/Moves/beside", "Library/Moves/Deep/");
+  assert.deepEqual(noteMoved.json.links, { rewritten: 1, left: 0 }, noteMoved.text);
+  assert.equal(textAt("Moves/Deep/beside.md"), "See [aim](../../Moved/aim.md) and [its page](../../Moved/aim.html), or [the web](https://example.com/).\n");
+
+  // A folder: the links out of it, and the links into it; the ones inside it are as they were.
+  const folder = await agentMove(pat, "Library/Moves/Deep", "Library/Deeper");
+  assert.equal(folder.status, 200, folder.text);
+  assert.deepEqual(folder.json.links, { rewritten: 3, left: 0 }, folder.text);
+  assert.equal(textAt("Deeper/far.md"), "Up to [the mark](../Moved/aim.md#when) and across to [near](near.md).\n");
+  assert.equal(textAt("Deeper/beside.md"), "See [aim](../Moved/aim.md) and [its page](../Moved/aim.html), or [the web](https://example.com/).\n");
+  assert.equal(textAt("Moves/plain.md"), "[aim](../Moved/aim.md) and [near](../Deeper/near.md)\n");
+
+  // To the mover's My files: their own notes there are written; a note in
+  // Library keeps the link as it was written, which nobody else could follow.
+  const toMine = await agentMove(pat, "Library/Moved/aim", "My files/moves/");
+  assert.equal(toMine.status, 200, toMine.text);
+  assert.deepEqual(toMine.json.links, { rewritten: 1, left: 0 }, toMine.text);
+  assert.equal(spaceText(privateOf(PAT), "moves/own.md"), "[aim](aim.md)\n");
+  assert.equal(textAt("Deeper/far.md"), "Up to [the mark](../Moved/aim.md#when) and across to [near](near.md).\n");
+  // And back: Library's notes say where it is again, and so does the mover's own.
+  // A move between sections has made more calls of its own, so its request
+  // writes fewer notes and says where the next one starts.
+  const { res: back, calls: backCalls } = await countingBucketCalls(() => agentMove(pat, "My files/moves/aim", "Library/Moves/"));
+  assert.equal(back.status, 200, back.text);
+  assert.ok(backCalls <= 50, `within one request's calls: ${backCalls}`);
+  assert.ok(back.json.links.left > 0 && typeof back.json.links.next === "string", back.text);
+  assert.equal(await linksToTheEnd(pat, back.json), 4);
+  assert.equal(spaceText(privateOf(PAT), "moves/own.md"), "[aim](../../Library/Moves/aim.md)\n");
+  assert.equal(textAt("Deeper/far.md"), "Up to [the mark](../Moves/aim.md#when) and across to [near](near.md).\n");
+  assert.equal(textAt("Moves/plain.md"), "[aim](aim.md) and [near](../Deeper/near.md)\n");
+});
+
+await test("links: a move's request writes as many notes as it has calls for and says where the next starts — `POST links` goes on from there; a note somebody has open is left alone and counted once; the count is not known while the index of links is behind", async () => {
+  const pat = as(PAT_BOT);
+  const relink = (body) => pat("/api/agent/links", { method: "POST", body });
+  const names = Array.from({ length: 14 }, (_, i) => `n${String(i + 1).padStart(2, "0")}`);
+  assert.equal((await put(pat, "Library/Rounds/hub", "# Hub\n")).status, 201);
+  for (const name of names) {
+    const made = await put(pat, `Library/Rounds/Notes/${name}`, `# ${name}\n\nBack to [hub](../hub.md).\n`);
+    assert.equal(made.status, 201, made.text);
+  }
+  const written = () => names.filter((name) => textAt(`Rounds/Notes/${name}.md`).includes("[centre](../centre.md)")).length;
+
+  // Somebody has one of them open on a Mac.
+  db.run(
+    "INSERT INTO leases (space_id, path, device_id, member_id, device_name, until) VALUES ('', 'rounds/notes/n03.md', 'd-ghost', ?, 'Ghost', ?)",
+    ALICE.id,
+    Date.now() + 60_000,
+  );
+  const dry = await agentMove(pat, "Library/Rounds/hub", "Library/Rounds/centre", { dryRun: true });
+  assert.deepEqual(dry.json.links, { rewritten: 0, left: 13, skipped: 1 }, dry.text);
+
+  const first = await countingBucketCalls(() => agentMove(pat, "Library/Rounds/hub", "Library/Rounds/centre"));
+  assert.equal(first.res.status, 200, first.res.text);
+  assert.ok(first.calls <= 50, `the move's request: ${first.calls} calls`);
+  let links = first.res.json.links;
+  assert.equal(links.skipped, 1, "the note that is open is said once");
+  assert.ok(links.rewritten > 0 && links.left > 0 && links.rewritten + links.left === 13, first.res.text);
+  assert.equal(written(), links.rewritten);
+  const rounds = [links.rewritten];
+  while (links.left > 0) {
+    const round = await countingBucketCalls(() => relink({ from: "Library/Rounds/hub", to: "Library/Rounds/centre", kind: "document", after: links.next }));
+    assert.equal(round.res.status, 200, round.res.text);
+    assert.ok(round.calls <= 50, `a round's request: ${round.calls} calls`);
+    assert.equal(round.res.json.skipped, undefined, "said by the first round only");
+    assert.ok(round.res.json.rewritten > 0, "every round gets somewhere");
+    links = round.res.json;
+    rounds.push(links.rewritten);
+    assert.ok(rounds.length < 10);
+  }
+  assert.ok(rounds.length > 1, `more than one request: ${rounds}`);
+  assert.equal(rounds.reduce((a, b) => a + b, 0), 13);
+  assert.equal(written(), 13, "every note but the one that is open");
+  assert.equal(textAt("Rounds/Notes/n03.md"), "# n03\n\nBack to [hub](../hub.md).\n", "the open one is as it was");
+  assert.equal((await pat(docUrl("Library/Rounds/Notes/n03"))).text, "# n03\n\nBack to [centre](../centre.md).\n", "its link opens the document still, and a read shows where");
+
+  // Closed, it is written by whoever asks next.
+  db.run("DELETE FROM leases WHERE device_id = 'd-ghost'");
+  const late = await relink({ from: "Library/Rounds/hub", to: "Library/Rounds/centre", kind: "document" });
+  assert.equal(late.status, 200, late.text);
+  let last = late.json;
+  let lateWritten = last.rewritten;
+  for (let i = 0; last.left > 0 && i < 10; i += 1) {
+    last = (await relink({ from: "Library/Rounds/hub", to: "Library/Rounds/centre", kind: "document", after: last.next })).json;
+    lateWritten += last.rewritten;
+  }
+  assert.deepEqual([lateWritten, last.left], [1, 0]);
+  assert.equal(textAt("Rounds/Notes/n03.md"), "# n03\n\nBack to [centre](../centre.md).\n");
+
+  // The index of links behind: a Mac wrote notes nobody has searched since,
+  // each with a link that has no record. Read after the move, such a link
+  // would lead nowhere and nobody could say it was stale — so the move waits
+  // for the index: 202, nothing moved, asked again.
+  await macWrite((m, putFile) => {
+    for (const name of names) putFile(`Rounds/Mac/${name}.md`, `# ${name}\n\nSee [centre](../centre.md).\n`);
+  });
+  const etag = etagNow();
+  const waiting = await agentMove(pat, "Library/Rounds/centre", "Library/Rounds/middle");
+  assert.deepEqual([waiting.status, waiting.json.indexing], [202, true], waiting.text);
+  assert.equal(etagNow(), etag, "nothing has moved yet");
+  // One that would be refused is refused at once, not after the wait.
+  await macWrite((m, putFile) => {
+    putFile("Rounds/Late/also.md", "# Also\n\nSee [centre](../centre.md).\n");
+  });
+  assert.equal((await agentMove(pat, "Library/Rounds/nothing", "Library/Rounds/middle")).status, 404);
+  assert.equal((await agentMove(pat, "Library/Rounds/centre", "Library/Rounds/Notes/n01")).status, 409);
+  let behind = await agentMove(pat, "Library/Rounds/centre", "Library/Rounds/middle");
+  for (let asked = 0; behind.status === 202; asked += 1) {
+    assert.ok(asked < 10, "the index never caught up");
+    behind = await agentMove(pat, "Library/Rounds/centre", "Library/Rounds/middle");
+  }
+  assert.equal(behind.status, 200, behind.text);
+  assert.equal(await linksToTheEnd(pat, behind.json), 29, "the agent's notes and the Mac's, with a record or without");
+  assert.equal(textAt("Rounds/Mac/n14.md"), "# n14\n\nSee [middle](../middle.md).\n");
+  assert.equal(textAt("Rounds/Late/also.md"), "# Also\n\nSee [middle](../middle.md).\n");
+  assert.equal(textAt("Rounds/Notes/n01.md"), "# n01\n\nBack to [middle](../middle.md).\n");
+
+  // Asked for `anyway`, the move is made without the index: for one that is
+  // getting nowhere. The links it knows of are written, as many as the
+  // request has calls for; a link with no record in a note it had not read
+  // is one nobody can tell of any more, and stays as it was written.
+  await macWrite((m, putFile) => {
+    for (let i = 1; i <= 24; i += 1) putFile(`Rounds/Unread/u${i}.md`, `# u${i}\n\nSee [middle](../middle.md).\n`);
+  });
+  const forced = await agentMove(pat, "Library/Rounds/middle", "Library/Rounds/core", { anyway: true });
+  assert.equal(forced.status, 200, forced.text);
+  assert.deepEqual(forced.json.links, { rewritten: 0, left: null }, "made, and nobody can say yet what links to it");
+  assert.equal(await linksToTheEnd(pat, forced.json), 29, "every link the index knew of");
+  assert.equal(textAt("Rounds/Notes/n01.md"), "# n01\n\nBack to [core](../core.md).\n");
+  assert.equal(textAt("Rounds/Unread/u1.md"), "# u1\n\nSee [middle](../middle.md).\n", "by its path alone, to a path that is no more");
+
+  // What is asked for is said as `move` answered it.
+  const nothing = await relink({ from: "Library/Rounds/core", to: "Library/Rounds/nowhere", kind: "document" });
+  assert.equal(nothing.status, 404, nothing.text);
+  assert.match(nothing.json.error, /there is nothing at "Library\/Rounds\/nowhere"/);
+  assert.equal((await relink({ from: "Library/Rounds/centre", to: "Library/Rounds/middle" })).status, 400, "the kind is said");
+  assert.equal((await relink({ from: "Library/Rounds/centre", kind: "document" })).status, 400);
+  assert.equal((await relink({ from: "Rounds/centre", to: "Rounds/middle", kind: "document" })).status, 400, "a path names its section");
+  const reader = await addAgentFor(PAT.token, "Pat's reader", ["read"]);
+  const refused = await as(reader)("/api/agent/links", { method: "POST", body: { from: "Library/Rounds/centre", to: "Library/Rounds/middle", kind: "document" } });
+  assert.equal(refused.status, 403, "writing links is an edit");
 });
 
 await test("sections: an agent goes with its person — removed from the workspace, every machine of every agent of theirs is refused, and inviting them again brings none back", async () => {
