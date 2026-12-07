@@ -42,7 +42,9 @@ use super::mentions::MENTION_DOCS;
 use super::merge::conflict_copy_path;
 use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
 use super::push::{self, SharedPush};
-use super::remote::{Mentioned, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult};
+use super::remote::{
+    Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
+};
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
 use super::layout;
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
@@ -247,6 +249,19 @@ pub enum EngineCmd {
     /// Bring a deleted share back, as it was.
     RestoreShare {
         id: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// Make a private library called `name`, with this person and `members`
+    /// (member ids) in it.
+    NewLibrary {
+        name: String,
+        members: Vec<String>,
+        reply: oneshot::Sender<Result<SpaceStatus, String>>,
+    },
+    /// Rename a private library, for everyone in it.
+    RenameLibrary {
+        id: String,
+        name: String,
         reply: oneshot::Sender<Result<(), String>>,
     },
     /// *Copy link*: the section and file id of `rel` (workspace-relative),
@@ -500,6 +515,13 @@ pub struct Engine<R: Remote> {
     /// How many times the domain would not make this person a My files.
     /// After a few it is not asked again until the app restarts.
     private_refusals: u8,
+    /// A walk met a folder that says it is a section where this device
+    /// knows none: the next look at the sections asks the disk which
+    /// folders say so (`reconcile_spaces`).
+    look: bool,
+    /// The such folders the last look could do nothing about, so they are
+    /// not looked at again every pass.
+    fenced: BTreeSet<PathBuf>,
     /// Shares whose item this person moved into Library: they end. Their
     /// files leave them as a move, and then the share is erased.
     ending: HashSet<String>,
@@ -623,7 +645,7 @@ impl<R: Remote> Engine<R> {
             let marker = held.marker;
             units
                 .entry(marker.space.clone())
-                .or_insert_with(|| Self::folder_unit(&cfg, &remote, &marker.space, &marker.name, held.dir, held.rel));
+                .or_insert_with(|| Self::folder_unit(&cfg, &remote, &marker.space, &marker.name, held.dir, held.rel, marker.team));
         }
         let mut ending = HashSet::new();
         for id in space_states(&cfg) {
@@ -646,6 +668,8 @@ impl<R: Remote> Engine<R> {
             units,
             spaces: None,
             private_refusals: 0,
+            look: false,
+            fenced: BTreeSet::new(),
             ending,
             asked_about: HashSet::new(),
             absent: HashSet::new(),
@@ -705,6 +729,7 @@ impl<R: Remote> Engine<R> {
                 root,
                 prefix,
                 document: None,
+                team: false,
                 state_dir: cfg.state_dir.clone(),
                 data_dir: cfg.data_dir.clone(),
                 device_id: cfg.device_id.clone(),
@@ -718,8 +743,9 @@ impl<R: Remote> Engine<R> {
         cfg.state_dir.join("spaces").join(id)
     }
 
-    /// The unit of a folder that is a section: My files, or a shared folder.
-    fn folder_unit(cfg: &EngineConfig, remote: &Arc<R>, id: &str, name: &str, dir: PathBuf, rel: String) -> Unit<R> {
+    /// The unit of a folder that is a section: My files, a private library
+    /// (`team`), or a shared folder.
+    fn folder_unit(cfg: &EngineConfig, remote: &Arc<R>, id: &str, name: &str, dir: PathBuf, rel: String, team: bool) -> Unit<R> {
         Unit::new(
             UnitConfig {
                 id: id.to_string(),
@@ -727,6 +753,7 @@ impl<R: Remote> Engine<R> {
                 root: dir,
                 prefix: rel,
                 document: None,
+                team,
                 state_dir: Self::space_state_dir(cfg, id),
                 data_dir: cfg.data_dir.clone(),
                 device_id: cfg.device_id.clone(),
@@ -745,6 +772,7 @@ impl<R: Remote> Engine<R> {
                 root: cfg.root.join(&place.dir),
                 prefix: place.dir.clone(),
                 document: Some(DocName { local: place.local.clone(), stored: place.stored.clone() }),
+                team: false,
                 state_dir: Self::space_state_dir(cfg, id),
                 data_dir: cfg.data_dir.clone(),
                 device_id: cfg.device_id.clone(),
@@ -842,8 +870,8 @@ impl<R: Remote> Engine<R> {
     /// spells it: the most specific one — a shared document's before the
     /// folder it sits in, a shared folder's before the section around it.
     /// None for a path that is no section's: the workspace's root, anything
-    /// at its top that is not one of the three folders, `Shared with me`
-    /// itself and a file loose in it.
+    /// at its top that is not one of the three folders or a private
+    /// library's, `Shared with me` itself and a file loose in it.
     fn place(&self, ws_rel: &str) -> Option<(String, String)> {
         self.units
             .values()
@@ -865,6 +893,17 @@ impl<R: Remote> Engine<R> {
     /// Say what of each unit's folder is its own: everything but the shares
     /// that sit inside it. Then tell whoever else walks a section (the
     /// versioners) where each is.
+    /// What each section looks like, with no request made. A unit with no
+    /// folder has nothing to say until it has one again — but one whose
+    /// share is ending says that every file of it has left.
+    fn survey_all(&self) -> BTreeMap<String, Survey> {
+        self.units
+            .values()
+            .filter(|u| !u.gone && (u.root.is_dir() || self.ending.contains(&u.id)))
+            .map(|u| (u.id.clone(), u.survey()))
+            .collect()
+    }
+
     fn set_reaches(&mut self) {
         let mut holes: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
         for unit in self.units.values() {
@@ -884,7 +923,7 @@ impl<R: Remote> Engine<R> {
             let (mut dirs, mut docs) = holes.remove(&unit.id).unwrap_or_default();
             dirs.sort();
             docs.sort();
-            unit.reach = Reach { dirs, docs, only: None };
+            unit.reach = Reach { dirs, docs, only: None, ws_id: self.cfg.ws_id.clone() };
         }
         let sections: Vec<SectionAt> = self
             .units
@@ -931,6 +970,8 @@ impl<R: Remote> Engine<R> {
             format!("Everyone in {} can open it.", self.cfg.name)
         } else if id.starts_with("p-") || alone {
             "Only you can open it, on any device of yours.".to_string()
+        } else if listed.map(|s| s.kind).unwrap_or_else(|| unit.kind()) == SpaceKind::Team {
+            format!("Only the people in “{}” can open it.", listed.map(|s| s.name.as_str()).unwrap_or(&unit.name))
         } else {
             format!("Only the people “{}” is shared with can open it.", listed.map(|s| s.name.as_str()).unwrap_or(&unit.name))
         };
@@ -1009,7 +1050,8 @@ impl<R: Remote> Engine<R> {
 
     /* ----- notifications ----- */
 
-    /// A section in words: `Library`, `My files`, or what a share is called.
+    /// A section in words: `Library`, `My files`, or what a private library
+    /// or a share is called.
     /// None for one this device holds nothing of and no poll has listed.
     fn section_name(&self, id: &str) -> Option<String> {
         if id == LIBRARY {
@@ -1026,14 +1068,25 @@ impl<R: Remote> Engine<R> {
     /// ids alone, with what it is about named as this device has it now —
     /// off the synced state and the folders, asking the domain nothing, as a
     /// link is followed (`follow`). Something shared is its share, wherever
-    /// that sits here; a mention is its document, in whichever section it is
-    /// now. What is not here yet has no path, and a document no name: the
-    /// row says its section until a pass has brought it. None for a kind
-    /// this app does not know. A browser names one the same way (`named`,
+    /// that sits here — a private library its folder; a mention is its
+    /// document, in whichever section it is now. What is not here yet has
+    /// no path, and a document no name: the row says its section until a
+    /// pass has brought it. A private library left with nobody is not here
+    /// at all, and is named by the row itself. None for a kind this app
+    /// does not know. A browser names one the same way (`named`,
     /// src/web/workspace.ts): change both.
     pub(crate) fn named(&self, row: &NotificationRecord) -> Option<Notification> {
         let kind = row.kind()?;
+        let library = self
+            .spaces
+            .iter()
+            .flatten()
+            .find(|s| s.id == row.space)
+            .map(|s| s.kind)
+            .or_else(|| self.units.get(&row.space).map(|unit| unit.kind()))
+            == Some(SpaceKind::Team);
         let (name, path, dir) = match kind {
+            NotificationKind::Unowned => (row.name.clone(), None, false),
             NotificationKind::Shared => {
                 let at = self.units.get(&row.space).and_then(|unit| match unit.is_document() {
                     true => unit.document_file().map(|file| (file, false)),
@@ -1051,7 +1104,10 @@ impl<R: Remote> Engine<R> {
         let by = self.name_of(&row.actor);
         let section = self.section_name(&row.space);
         let text = match (kind, &name, &section) {
+            (NotificationKind::Shared, Some(name), _) if library => format!("{by} added you to “{name}”"),
             (NotificationKind::Shared, Some(name), _) => format!("{by} shared “{name}” with you"),
+            (NotificationKind::Unowned, Some(name), _) => format!("“{name}” has nobody in it now: {by} was removed"),
+            (NotificationKind::Unowned, None, _) => format!("A private library has nobody in it now: {by} was removed"),
             (NotificationKind::Shared, None, _) => format!("{by} shared something with you"),
             (NotificationKind::Mention, Some(name), _) => format!("{by} mentioned you in “{name}”"),
             (NotificationKind::Mention, None, Some(section)) => format!("{by} mentioned you in a document in {section}"),
@@ -1067,6 +1123,7 @@ impl<R: Remote> Engine<R> {
             path,
             dir,
             section,
+            library: library || kind == NotificationKind::Unowned,
             at: row.at,
             read: row.read,
         })
@@ -1305,7 +1362,7 @@ impl<R: Remote> Engine<R> {
                     by: entry.map(|s| self.name_of(&s.by)).unwrap_or_default(),
                     owner: entry.map(|s| s.owner.clone()).unwrap_or_default(),
                     parent: entry.and_then(|s| s.parent.clone()),
-                    placed: entry.is_some_and(|s| s.kind == SpaceKind::Private || s.parent.is_some()),
+                    placed: entry.is_some_and(SpaceEntry::placed),
                     members: entry.map(|s| s.members.clone()).unwrap_or_default(),
                     above: entry.map(|s| s.above.clone()).unwrap_or_default(),
                     deleted_at: None,
@@ -1321,7 +1378,7 @@ impl<R: Remote> Engine<R> {
                 by: self.name_of(&s.by),
                 owner: s.owner.clone(),
                 parent: s.parent.clone(),
-                placed: s.parent.is_some(),
+                placed: s.placed(),
                 members: s.members.clone(),
                 above: s.above.clone(),
                 deleted_at: s.deleted_at,
@@ -1569,7 +1626,7 @@ impl<R: Remote> Engine<R> {
         // or gone — is found again, or made whole again, before the section
         // around it could read its files as its own, or as deleted. So is a
         // shared document: followed by its content, or brought back.
-        if self.units.values().any(|u| self.misplaced(u)) {
+        if self.look || self.units.values().any(|u| self.misplaced(u)) {
             self.reconcile_spaces().await;
         }
         self.follow_documents();
@@ -1579,12 +1636,27 @@ impl<R: Remote> Engine<R> {
         // have something to push, and which files changed section. A unit
         // with no folder has nothing to say until it has one again — but one
         // whose share is ending says that every file of it has left.
-        let surveys: BTreeMap<String, Survey> = self
-            .units
-            .values()
-            .filter(|u| !u.gone && (u.root.is_dir() || self.ending.contains(&u.id)))
-            .map(|u| (u.id.clone(), u.survey()))
-            .collect();
+        let mut surveys = self.survey_all();
+        // A folder that says it is a section, somewhere this device knows
+        // none: moved there by hand, or a copy of one. No walk read it. The
+        // folders are looked at once the domain has said which sections
+        // there are: it goes home, or — a copy, or a section this person is
+        // not in — it stops saying so and is an ordinary folder.
+        let fenced = |surveys: &BTreeMap<String, Survey>| -> BTreeSet<PathBuf> {
+            surveys.values().flat_map(|s| s.fenced.iter().cloned()).collect()
+        };
+        if self.spaces.is_some() {
+            let met = fenced(&surveys);
+            if met.is_subset(&self.fenced) {
+                self.fenced = met;
+            } else {
+                self.look = true;
+                self.reconcile_spaces().await;
+                self.set_reaches();
+                surveys = self.survey_all();
+                self.fenced = fenced(&surveys);
+            }
+        }
         let said = self.said_between();
         let moves = pair_moves(&surveys, &said);
         self.carry_pages(&moves);
@@ -2130,7 +2202,7 @@ impl<R: Remote> Engine<R> {
     /// its sync state, its local history.
     fn drop_unit(&mut self, id: &str, how: Leaving, changed: &mut SpacesChanged) {
         let Some(unit) = self.units.remove(id) else { return };
-        let (name, path) = (unit.name.clone(), unit.item());
+        let (name, path, library) = (unit.name.clone(), unit.item(), unit.kind() == SpaceKind::Team);
         let trash = |path: &Path| how == Leaving::Trash && self.cfg.trash.as_ref().is_some_and(|trash| trash(path));
         let gone = match &unit.reach.only {
             Some(doc) => {
@@ -2154,7 +2226,10 @@ impl<R: Remote> Engine<R> {
         self.ending.remove(id);
         changed.removed.push(id.to_string());
         if gone {
-            self.events.emit_json(EV_SPACE_LEFT, json!({ "root": self.root_key(), "name": name, "path": path }));
+            self.events.emit_json(
+                EV_SPACE_LEFT,
+                json!({ "root": self.root_key(), "name": name, "path": path, "library": library }),
+            );
         }
     }
 
@@ -2249,7 +2324,10 @@ impl<R: Remote> Engine<R> {
 
         // The folders that say they are spaces: asked of the disk only when
         // some folder is not where its unit has it, or has no unit yet.
-        let walk = order.iter().any(|s| s.kind != SpaceKind::Document && self.units.get(&s.id).is_none_or(|u| self.misplaced(u)));
+        // …or a walk met a folder that says it is one where none is known.
+        let walk = self.look
+            || order.iter().any(|s| s.kind != SpaceKind::Document && self.units.get(&s.id).is_none_or(|u| self.misplaced(u)));
+        self.look = false;
         let held: Vec<space::Held> = if walk { space::held(&root, &ws_id) } else { Vec::new() };
 
         for at in 0..order.len() {
@@ -2258,7 +2336,7 @@ impl<R: Remote> Engine<R> {
             let was = self.units.get(&entry.id).map(Self::item_at);
             match entry.kind {
                 SpaceKind::Private => self.place_private(&entry, &held),
-                SpaceKind::Folder => {
+                SpaceKind::Team | SpaceKind::Folder => {
                     if let Some(name) = self.place_folder(&entry, &held).await {
                         order[at].name = name;
                     }
@@ -2275,6 +2353,13 @@ impl<R: Remote> Engine<R> {
             if let Some(placed) = order.iter().find(|o| o.id == entry.id) {
                 entry.name = placed.name.clone();
             }
+        }
+        // A folder that says it is a section this person cannot open, and
+        // that this device holds as none: copied in by hand. It is an
+        // ordinary folder, and says so from now on — the section around it
+        // syncs it as its own, where a walk would otherwise pass it by.
+        for stray in held.iter().filter(|h| !live.contains(&h.marker.space) && !self.units.contains_key(&h.marker.space)) {
+            space::remove_space_marker(&stray.dir);
         }
 
         self.spaces = Some(list);
@@ -2293,8 +2378,20 @@ impl<R: Remote> Engine<R> {
         if self.units.get(&entry.id).is_some_and(|u| !self.misplaced(u)) {
             return;
         }
-        let marker = SpaceMarker { ws_id: self.cfg.ws_id.clone(), space: entry.id.clone(), name: entry.name.clone(), dir: String::new() };
-        let found = held.iter().find(|h| h.marker.space == entry.id && h.dir.parent() == Some(root.as_path()));
+        let marker = SpaceMarker {
+            ws_id: self.cfg.ws_id.clone(),
+            space: entry.id.clone(),
+            name: entry.name.clone(),
+            dir: String::new(),
+            team: false,
+        };
+        // One of the three folders only: a folder at the top under another
+        // name is not My files, whatever its marker says.
+        let found = held.iter().find(|h| {
+            h.marker.space == entry.id
+                && h.dir.parent() == Some(root.as_path())
+                && h.dir.file_name().is_some_and(|name| space::section_dir(&name.to_string_lossy()).is_some())
+        });
         let dir = match found {
             Some(folder) => folder.dir.clone(),
             None => {
@@ -2317,7 +2414,7 @@ impl<R: Remote> Engine<R> {
                 unit.gone = false;
             }
             None => {
-                let unit = Self::folder_unit(&self.cfg, &self.remote, &entry.id, &entry.name, dir, rel);
+                let unit = Self::folder_unit(&self.cfg, &self.remote, &entry.id, &entry.name, dir, rel, false);
                 self.units.insert(entry.id.clone(), unit);
             }
         }
@@ -2325,10 +2422,14 @@ impl<R: Remote> Engine<R> {
 
     /// Where a share's item belongs on this Mac: the folder it sits in, and
     /// that folder as the section it sits in spells it (`Mount::dir`) — None
-    /// for one this person cannot place, which sits under `Shared with me`.
+    /// for one this person cannot place, which sits under `Shared with me`,
+    /// and for a private library, which sits at the top of the workspace.
     /// `said` is what the domain's manifest says, before anything this Mac
     /// has queued.
     fn home_of(&self, entry: &SpaceEntry) -> (PathBuf, Option<Agreed>) {
+        if entry.kind == SpaceKind::Team {
+            return (self.cfg.root.clone(), None);
+        }
         let parent = entry.parent.as_ref().and_then(|p| self.units.get(p)).filter(|p| !p.is_document());
         match parent {
             Some(parent) => {
@@ -2355,10 +2456,17 @@ impl<R: Remote> Engine<R> {
         (self.section_of_dir(dir).map(|u| u.id.as_str()) == Some(parent)).then_some(rel)
     }
 
-    /// A shared folder: found where it sits, moved there, adopted where its
-    /// item already is, or made. Answers its name when this Mac changed it.
+    /// A shared folder or a private library: found where it sits, moved
+    /// there, adopted where its item already is, or made. Answers its name
+    /// when this Mac changed it.
+    ///
+    /// A private library's folder is at the top of the workspace, under the
+    /// first of its names nothing there has — never one of the names Doklin
+    /// has there itself. Found anywhere else, it is moved back before any
+    /// walk reads it as part of where it was dropped.
     async fn place_folder(&mut self, entry: &SpaceEntry, held: &[space::Held]) -> Option<String> {
         let root = self.cfg.root.clone();
+        let team = entry.kind == SpaceKind::Team;
         let owner = self.owner_name(entry);
         let (home, agreed) = self.home_of(entry);
         let mut marker = SpaceMarker {
@@ -2366,11 +2474,12 @@ impl<R: Remote> Engine<R> {
             space: entry.id.clone(),
             name: entry.name.clone(),
             dir: agreed.as_ref().map(|a| a.dir.clone()).unwrap_or_default(),
+            team,
         };
         let free = |home: &Path, skip: Option<&Path>| {
             home.join(space::free_name(&entry.name, &owner, |name| {
                 let at = home.join(name);
-                Some(at.as_path()) != skip && space::name_taken(home, name, false)
+                (team && space::reserved_top(name)) || (Some(at.as_path()) != skip && space::name_taken(home, name, false))
             }))
         };
         // Where this Mac has it: its unit, when that still is the folder —
@@ -2418,11 +2527,32 @@ impl<R: Remote> Engine<R> {
                             dir = to;
                         }
                     }
+                } else if team && space::reserved_top(&actual) {
+                    // Renamed here to a name that is Doklin's own at the
+                    // top: no library is called that, so its folder takes
+                    // its own name back.
+                    let to = free(dir.parent().unwrap_or(&home), Some(&dir));
+                    if std::fs::rename(&dir, &to).is_ok() {
+                        dir = to;
+                    }
                 } else if !space::names_item(&actual, &entry.name, &owner) && space::valid_item_name(&actual) {
                     // Renamed here: that is its new name, for everyone.
-                    if self.remote.rename_space(&entry.id, &actual).await.is_ok() {
-                        marker.name = actual.clone();
-                        renamed = Some(actual);
+                    match self.remote.rename_space(&entry.id, &actual).await {
+                        Ok(()) => {
+                            marker.name = actual.clone();
+                            renamed = Some(actual);
+                        }
+                        // A name the domain will not give a library — another
+                        // of this person's is called that: the folder takes
+                        // its own name back, rather than ask again at every
+                        // poll.
+                        Err(RemoteError::Other(_)) if team => {
+                            let to = free(dir.parent().unwrap_or(&home), Some(&dir));
+                            if std::fs::rename(&dir, &to).is_ok() {
+                                dir = to;
+                            }
+                        }
+                        Err(_) => {}
                     }
                 }
                 if space::read_space_marker(&dir).as_ref() != Some(&marker) {
@@ -2468,10 +2598,11 @@ impl<R: Remote> Engine<R> {
                 unit.root = dir;
                 unit.prefix = rel;
                 unit.name = name;
+                unit.team = team;
                 unit.gone = false;
             }
             None => {
-                let unit = Self::folder_unit(&self.cfg, &self.remote, &entry.id, &name, dir, rel);
+                let unit = Self::folder_unit(&self.cfg, &self.remote, &entry.id, &name, dir, rel, team);
                 self.units.insert(entry.id.clone(), unit);
             }
         }
@@ -2972,7 +3103,7 @@ impl<R: Remote> Engine<R> {
             return Err(self.not_caught_up());
         }
         let root = self.cfg.root.clone();
-        let not_shareable = || "Only a folder or a document in My files, or in a folder shared with you, can be shared. Nothing in Library is shared separately: it is everyone's.".to_string();
+        let not_shareable = || "Only a folder or a document in My files, in a private library, or in a folder shared with you, can be shared. Nothing in Library is shared separately: it is everyone's.".to_string();
         let folder = space::is_real_dir(path);
         let Some(ws_rel) = rel_path(&root, path) else { return Err(not_shareable()) };
         if !folder && !crate::is_document(&ws_rel) {
@@ -2981,8 +3112,12 @@ impl<R: Remote> Engine<R> {
         self.set_reaches();
         let Some((at, rel)) = self.place(&ws_rel) else { return Err(not_shareable()) };
         let around = self.units.get(&at).ok_or_else(not_shareable)?;
-        // Shared already: its people grow.
-        let own_item = if folder { rel.is_empty() && around.kind() == SpaceKind::Folder } else { around.is_document() };
+        // Shared already, or a private library's own folder: its people grow.
+        let own_item = if folder {
+            rel.is_empty() && matches!(around.kind(), SpaceKind::Folder | SpaceKind::Team)
+        } else {
+            around.is_document()
+        };
         if own_item {
             for member in members {
                 self.change_share_member(&at, member, true).await?;
@@ -3089,7 +3224,9 @@ impl<R: Remote> Engine<R> {
     /// longer lists it.
     pub(crate) async fn delete_share(&mut self, id: &str) -> Result<(), String> {
         let entry = self.spaces.iter().flatten().find(|s| s.id == id).cloned();
-        if entry.as_ref().is_some_and(|s| s.parent.is_none()) {
+        // A private library is its people's to delete; a share only its
+        // section's people's.
+        if entry.as_ref().is_some_and(|s| s.parent.is_none() && s.kind != SpaceKind::Team) {
             return Err(self.describe_space(RemoteError::Forbidden));
         }
         let kept = loop {
@@ -3139,6 +3276,70 @@ impl<R: Remote> Engine<R> {
         list.retain(|s| s.id != id);
         list.push(back);
         // What was deleted with it is listed again by the next poll.
+        self.reconcile_spaces().await;
+        self.refresh_status();
+        Ok(())
+    }
+
+    /* ----- private libraries ----- */
+
+    /// A name a private library can carry, or the sentence that says why
+    /// not — the domain's own (`libraryName`, cloud-worker/src/api.ts:
+    /// change both), said here before anything is asked of it.
+    fn library_name(name: &str) -> Result<String, String> {
+        let name = name.trim();
+        if !space::valid_item_name(name) {
+            return Err("A private library needs a name a folder can carry: no slashes or colons, and not starting with a dot.".to_string());
+        }
+        if space::reserved_top(name) {
+            return Err(format!("“{}” is a name Doklin uses itself. Give the library another name.", name));
+        }
+        // Its folder is at the top of the workspace under this name, and no
+        // walk enters a folder called this.
+        if crate::is_hidden_or_ignored(name) {
+            return Err(format!("Doklin does not sync a folder called “{}”. Give the library another name.", name));
+        }
+        Ok(name.to_string())
+    }
+
+    /// Make a private library: a section at the top of the workspace, with
+    /// this person and `members` in it. Its folder is here at once; the
+    /// other people's devices get theirs by their next poll.
+    pub(crate) async fn make_library(&mut self, name: &str, members: &[String]) -> Result<SpaceStatus, String> {
+        if self.spaces.is_none() {
+            return Err(self.not_caught_up());
+        }
+        let mut ask = NewLibrary { id: share_id(), name: Self::library_name(name)?, members: members.to_vec() };
+        let mut made = self.remote.create_library(&ask).await;
+        // An id somebody else's device minted too: another.
+        for _ in 0..2 {
+            if !matches!(made, Err(RemoteError::IdTaken)) {
+                break;
+            }
+            ask.id = share_id();
+            made = self.remote.create_library(&ask).await;
+        }
+        let made = made.map_err(|e| self.describe_space(e))?;
+        let id = made.id.clone();
+        let list = self.spaces.get_or_insert_with(Vec::new);
+        list.retain(|s| s.id != id);
+        list.push(made);
+        self.reconcile_spaces().await;
+        self.refresh_status();
+        self.status_of(&id).ok_or_else(|| "The library is made, and will show in a moment.".to_string())
+    }
+
+    /// Rename a private library, for everyone in it: its folder here takes
+    /// the name now, and everyone else's at their next poll.
+    pub(crate) async fn rename_library(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let name = Self::library_name(name)?;
+        if !self.spaces.iter().flatten().any(|s| s.id == id && s.kind == SpaceKind::Team && !s.deleted()) {
+            return Err(self.describe_space(RemoteError::NotFound));
+        }
+        self.remote.rename_space(id, &name).await.map_err(|e| self.describe_space(e))?;
+        if let Some(entry) = self.spaces.iter_mut().flatten().find(|s| s.id == id) {
+            entry.name = name;
+        }
         self.reconcile_spaces().await;
         self.refresh_status();
         Ok(())
@@ -3883,6 +4084,12 @@ impl<R: Remote> Engine<R> {
                         let restored = self.restore_share(&id).await;
                         cycle_now = restored.is_ok();
                         let _ = reply.send(restored);
+                    }
+                    Some(EngineCmd::NewLibrary { name, members, reply }) => {
+                        let _ = reply.send(self.make_library(&name, &members).await);
+                    }
+                    Some(EngineCmd::RenameLibrary { id, name, reply }) => {
+                        let _ = reply.send(self.rename_library(&id, &name).await);
                     }
                     Some(EngineCmd::LinkTo { rel, reply }) => {
                         let linked = if !crate::is_document(&rel) {

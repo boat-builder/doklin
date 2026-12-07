@@ -1749,6 +1749,27 @@ pub async fn cloud_share_restore(core: &Arc<Core>, root: String, id: String) -> 
     ask(tx, |reply| EngineCmd::RestoreShare { id, reply }).await
 }
 
+/// Make a private library called `name`, with this person and `members`
+/// (member ids) in it: a section at the top of the workspace, beside
+/// Library, that only its people can open. Answers it as the status lists
+/// it. Its people, deleting it and bringing it back are the share commands',
+/// which go by id.
+pub async fn cloud_library_new(
+    core: &Arc<Core>,
+    root: String,
+    name: String,
+    members: Vec<String>,
+) -> Result<SpaceStatus, String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::NewLibrary { name, members, reply }).await
+}
+
+/// Rename a private library, for everyone in it.
+pub async fn cloud_library_rename(core: &Arc<Core>, root: String, id: String, name: String) -> Result<(), String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::RenameLibrary { id, name, reply }).await
+}
+
 /* ---------- Every public address ---------- */
 
 /// Every public address on the workspace's domain (an owner's to read),

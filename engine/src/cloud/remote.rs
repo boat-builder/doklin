@@ -107,10 +107,14 @@ pub struct Person {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NotificationKind {
-    /// Something was shared with them.
+    /// Something was shared with them, or they were added to a private
+    /// library.
     Shared,
     /// They were mentioned in a document.
     Mention,
+    /// A private library was left with nobody: said to the superadmin, who
+    /// can take it over.
+    Unowned,
 }
 
 /// One notification as the worker tells it: ids, and no name of anything
@@ -131,6 +135,10 @@ pub struct NotificationRecord {
     /// A mention's document, by its file's id.
     #[serde(default)]
     pub file: Option<String>,
+    /// An `unowned` one's library, by name: its reader cannot open it, so
+    /// nothing this device holds names it.
+    #[serde(default)]
+    pub name: Option<String>,
     pub at: u64,
     #[serde(default)]
     pub read: bool,
@@ -374,6 +382,17 @@ pub struct NewShare {
     pub members: Vec<String>,
 }
 
+/// What a private library is made from (`POST /api/spaces`, `kind: "team"`).
+/// It sits in no section, so it is its name and its people.
+#[derive(Clone, Debug)]
+pub struct NewLibrary {
+    /// Minted by this device: the same id again is the same library.
+    pub id: String,
+    pub name: String,
+    /// The people in it beside its maker, by member id.
+    pub members: Vec<String>,
+}
+
 /// `DELETE /api/spaces/<id>`: a share that held something is kept, to be
 /// restored; one that held nothing is erased, in rounds — repeat while
 /// `remaining`.
@@ -546,7 +565,12 @@ pub trait Remote: Send + Sync + 'static {
     /// them: they open it because they open the section it sits in.
     fn create_space(&self, share: &NewShare) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send;
 
-    /// `PATCH /api/spaces/<id> {name}`: rename a shared folder, for everyone.
+    /// `POST /api/spaces`, `kind: "team"`: make a private library, with its
+    /// maker and the people named in it.
+    fn create_library(&self, library: &NewLibrary) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send;
+
+    /// `PATCH /api/spaces/<id> {name}`: rename a shared folder or a private
+    /// library, for everyone.
     fn rename_space(&self, id: &str, name: &str) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
 
     /// `PATCH /api/spaces/<id> {parent, dir}`: the share sits in another
@@ -1186,6 +1210,16 @@ impl Remote for HttpRemote {
             "dir": share.dir,
             "was": share.was,
             "members": share.members,
+        });
+        async move { read_space_value(self.post_json("spaces", &body).await?) }
+    }
+
+    fn create_library(&self, library: &NewLibrary) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send {
+        let body = json!({
+            "id": library.id,
+            "kind": SpaceKind::Team,
+            "name": library.name,
+            "members": library.members,
         });
         async move { read_space_value(self.post_json("spaces", &body).await?) }
     }

@@ -197,11 +197,12 @@ struct FakeSpace {
     name: String,
     by: String,
     created_at: u64,
-    /// The section it sits in: None for a My files.
+    /// The section it sits in: None for a My files and a private library.
     parent: Option<String>,
     /// When it was deleted, while it can still be restored.
     deleted_at: Option<u64>,
-    /// The people it is shared with — a My files holds its one.
+    /// The people it is shared with — a My files holds its one, a private
+    /// library the people in it.
     members: BTreeSet<String>,
     section: Section,
 }
@@ -291,7 +292,14 @@ impl FakeWorker {
         let mut rows: Vec<&Told> = self
             .told
             .iter()
-            .filter(|t| t.member == person && (t.space.is_empty() || self.opens(&t.space, person)))
+            .filter(|t| {
+                t.member == person
+                    && match t.kind {
+                        // While the library still has nobody (`UNOWNED_SQL`, spaces.ts).
+                        NotificationKind::Unowned => self.unowned(&t.space),
+                        _ => t.space.is_empty() || self.opens(&t.space, person),
+                    }
+            })
             .collect();
         rows.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
         rows
@@ -328,6 +336,41 @@ impl FakeWorker {
         self.chain(id).iter().skip(1).any(|at| self.spaces.get(at).is_some_and(|sp| sp.members.contains(person)))
     }
 
+    /// Whether `person` may delete, restore and move the space `id`: whoever
+    /// opens the section it sits in — and a private library's own people,
+    /// which sits in none (`placed`, spaces.ts).
+    fn manages(&self, id: &str, person: &str) -> bool {
+        match self.spaces.get(id) {
+            Some(sp) if sp.kind == SpaceKind::Team => sp.members.contains(person),
+            _ => self.places(id, person),
+        }
+    }
+
+    /// A private library left with nobody: deleted, and nobody's to restore
+    /// but the superadmin's to take over.
+    fn unowned(&self, id: &str) -> bool {
+        self.spaces.get(id).is_some_and(|sp| sp.kind == SpaceKind::Team && sp.deleted_at.is_some() && sp.members.is_empty())
+    }
+
+    /// Why a private library cannot be called `name` by `person`, as the
+    /// worker says it (api.ts): a name Doklin has at the top itself, or one
+    /// another of this person's libraries has.
+    fn library_name_refused(&self, id: &str, name: &str, person: &str) -> Option<RemoteError> {
+        if space::reserved_top(name) {
+            return Some(RemoteError::Other(format!("“{}” is a name Doklin uses itself. Give the library another name.", name)));
+        }
+        let named = self.spaces.iter().any(|(other, sp)| {
+            other != id
+                && sp.kind == SpaceKind::Team
+                && sp.deleted_at.is_none()
+                && sp.members.contains(person)
+                && sp.name.eq_ignore_ascii_case(name)
+        });
+        named.then(|| {
+            RemoteError::Other(format!("You already have a private library called “{}”. Give this one another name.", name))
+        })
+    }
+
     /// One space as `person` is told of it (`toSpace`, spaces.ts).
     fn entry(&self, id: &str, person: &str) -> SpaceEntry {
         let sp = &self.spaces[id];
@@ -356,13 +399,14 @@ impl FakeWorker {
     }
 
     /// What a poll lists for `person`: every space they can open, and the
-    /// deleted shares they can restore — the ones that sat in a section
-    /// they can open.
+    /// deleted ones they can restore — the shares that sat in a section
+    /// they can open, and the private libraries they are in.
     fn listed(&self, person: &str) -> Vec<SpaceEntry> {
         self.spaces
             .iter()
             .filter(|(id, sp)| match sp.deleted_at {
                 None => self.opens(id, person),
+                Some(_) if sp.kind == SpaceKind::Team => sp.members.contains(person),
                 Some(_) => sp.parent.as_ref().is_some_and(|p| self.opens(p, person)),
             })
             .map(|(id, _)| self.entry(id, person))
@@ -810,6 +854,9 @@ impl Remote for FakeRemote {
                         actor: t.actor.clone(),
                         space: t.space.clone(),
                         file: t.file.clone(),
+                        name: (t.kind == NotificationKind::Unowned)
+                            .then(|| b.spaces.get(&t.space).map(|sp| sp.name.clone()))
+                            .flatten(),
                         at: t.at,
                         read: t.read,
                     })
@@ -1002,6 +1049,54 @@ impl Remote for FakeRemote {
         }
     }
 
+    fn create_library(&self, library: &NewLibrary) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send {
+        let this = self.clone();
+        let library = library.clone();
+        async move {
+            let caller = this.ready()?;
+            let mut b = this.be.lock().unwrap();
+            let me = this.member_id(&b, caller);
+            if library.members.iter().any(|id| !b.members.values().any(|m| &m.id == id)) {
+                return Err(RemoteError::Other("only people in this workspace can be added".into()));
+            }
+            if let Some(refused) = b.library_name_refused(&library.id, &library.name, &me) {
+                return Err(refused);
+            }
+            let people: BTreeSet<String> = library.members.iter().filter(|m| **m != me).cloned().collect();
+            let on_it: BTreeSet<String> = b.spaces.get(&library.id).map(|sp| sp.members.clone()).unwrap_or_default();
+            match b.spaces.get_mut(&library.id) {
+                // The same id from its maker again is the same library.
+                Some(there) if there.by == me && there.kind == SpaceKind::Team && there.deleted_at.is_none() => {
+                    there.members.extend(people.iter().cloned());
+                }
+                Some(_) => return Err(RemoteError::IdTaken),
+                None => {
+                    let mut members = people.clone();
+                    members.insert(me.clone());
+                    let space = FakeSpace {
+                        kind: SpaceKind::Team,
+                        name: library.name.clone(),
+                        by: me.clone(),
+                        created_at: now_ms(),
+                        parent: None,
+                        deleted_at: None,
+                        members,
+                        section: Section {
+                            manifest: Manifest { name: library.name.clone(), ..Default::default() },
+                            etag: 1,
+                            ..Default::default()
+                        },
+                    };
+                    b.spaces.insert(library.id.clone(), space);
+                }
+            }
+            for person in people.iter().filter(|m| !on_it.contains(*m)) {
+                b.tell(person, NotificationKind::Shared, &me, &library.id, None);
+            }
+            Ok(b.entry(&library.id, &me))
+        }
+    }
+
     fn move_space(
         &self,
         id: &str,
@@ -1016,6 +1111,11 @@ impl Remote for FakeRemote {
             let me = this.member_id(&b, caller);
             if !b.opens(&id, &me) {
                 return Err(RemoteError::NotFound);
+            }
+            if b.spaces[&id].kind == SpaceKind::Team {
+                return Err(RemoteError::Other(
+                    "A private library sits at the top of the workspace, beside Library: it is not moved into a folder.".into(),
+                ));
             }
             if !b.places(&id, &me) {
                 return Err(RemoteError::Forbidden);
@@ -1088,6 +1188,11 @@ impl Remote for FakeRemote {
                     RemoteError::NotFound
                 });
             }
+            if b.spaces[&id].kind == SpaceKind::Team && b.spaces[&id].members.len() == 1 {
+                return Err(RemoteError::Other(
+                    "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library.".into(),
+                ));
+            }
             b.spaces.get_mut(&id).expect("the space").members.remove(&member);
             // Shared with them again, they are told again.
             b.told.retain(|t| !(t.kind == NotificationKind::Shared && t.space == id && t.member == member));
@@ -1105,7 +1210,7 @@ impl Remote for FakeRemote {
             if !b.opens(&id, &me) || b.spaces[&id].kind == SpaceKind::Private {
                 return Err(RemoteError::NotFound);
             }
-            if !b.places(&id, &me) {
+            if !b.manages(&id, &me) {
                 return Err(RemoteError::Forbidden);
             }
             let beneath = b.beneath(&id);
@@ -1144,11 +1249,16 @@ impl Remote for FakeRemote {
             let caller = this.ready()?;
             let mut b = this.be.lock().unwrap();
             let me = this.member_id(&b, caller);
-            let at = b.spaces.get(&id).and_then(|sp| Some((sp.deleted_at?, sp.parent.clone()?)));
-            let Some((when, parent)) = at.filter(|(_, parent)| b.opens(parent, &me)) else {
+            // By whoever can open the section it sat in; a private library by
+            // any of its people.
+            let at = b.spaces.get(&id).and_then(|sp| Some((sp.deleted_at?, sp.kind, sp.parent.clone(), sp.members.contains(&me))));
+            let may = |(_, kind, parent, on_it): &(u64, SpaceKind, Option<String>, bool)| match kind {
+                SpaceKind::Team => *on_it,
+                _ => parent.as_ref().is_some_and(|parent| b.opens(parent, &me)),
+            };
+            let Some((when, ..)) = at.filter(may) else {
                 return Err(RemoteError::NotFound);
             };
-            let _ = parent;
             for one in b.beneath(&id) {
                 let sp = b.spaces.get_mut(&one).expect("the space");
                 if sp.deleted_at == Some(when) {
@@ -1166,8 +1276,13 @@ impl Remote for FakeRemote {
             let caller = this.ready()?;
             let mut b = this.be.lock().unwrap();
             let me = this.member_id(&b, caller);
-            if !b.opens(&id, &me) || b.spaces[&id].kind != SpaceKind::Folder {
+            if !b.opens(&id, &me) || !matches!(b.spaces[&id].kind, SpaceKind::Folder | SpaceKind::Team) {
                 return Err(RemoteError::NotFound);
+            }
+            if b.spaces[&id].kind == SpaceKind::Team {
+                if let Some(refused) = b.library_name_refused(&id, &name, &me) {
+                    return Err(refused);
+                }
             }
             b.spaces.get_mut(&id).expect("the space").name = name;
             Ok(())
@@ -1639,6 +1754,27 @@ impl Remote for FakeRemote {
                 b.gone.insert(member.id, member.name);
             }
             b.told.retain(|t| t.member != id);
+            // A private library they were the last person in has nobody now:
+            // deleted with them, and the superadmin is told (`emptiedBy`,
+            // spaces.ts).
+            let now = now_ms();
+            let teams: Vec<String> = b
+                .spaces
+                .iter()
+                .filter(|(_, sp)| sp.kind == SpaceKind::Team && sp.members.contains(&id))
+                .map(|(space, _)| space.clone())
+                .collect();
+            let superadmin = b.superadmin.clone();
+            for space in teams {
+                let sp = b.spaces.get_mut(&space).expect("the space");
+                sp.members.remove(&id);
+                if sp.members.is_empty() && sp.deleted_at.is_none() {
+                    sp.deleted_at = Some(now);
+                    if let Some(superadmin) = &superadmin {
+                        b.tell(superadmin, NotificationKind::Unowned, &id, &space, None);
+                    }
+                }
+            }
             Ok(())
         }
     }
@@ -7358,6 +7494,7 @@ async fn a_deleted_share_is_gone_for_everyone_and_restored_whole() {
     bob.engine.poll_for_test().await;
     assert!(!bob.abs("Shared with me/Finance").exists());
     assert_eq!(bob.events.of(EV_SPACE_LEFT).len(), 3, "each time something left his Mac, he was told");
+    assert!(bob.events.of(EV_SPACE_LEFT).iter().all(|e| e["library"].as_bool() == Some(false)), "and that it was something shared");
     // Its owner is not taken off: hers it is through the folder it sits in.
     let stays = alice.engine.change_share_member(&finance, &member_of(&alice), false).await.unwrap_err();
     assert!(stays.contains("nothing in a folder is kept from that folder's people"), "{stays}");
@@ -7864,6 +8001,387 @@ async fn a_share_moved_to_another_section_offline_goes_back() {
     assert_eq!(carol.read("Shared with me/Team/Plan.md"), None, "and Carol opens neither");
 }
 
+/* ---------- Private libraries ---------- */
+
+/// A file of the workspace by its path there. A private library's folder is
+/// at the top, where `Device::ws` reads a first segment as one of Library's.
+fn at(d: &Device, rel: &str) -> PathBuf {
+    d.root.path().join(rel)
+}
+
+fn put(d: &Device, rel: &str, text: &str) {
+    let abs = at(d, rel);
+    std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
+    std::fs::write(abs, text).unwrap();
+}
+
+fn got(d: &Device, rel: &str) -> Option<String> {
+    std::fs::read_to_string(at(d, rel)).ok()
+}
+
+/// The same device again, from the folder and the state it left, speaking
+/// as the person it was (`restart` is the superadmin's first device).
+fn restart_as(d: Device, be: &SharedWorker) -> Device {
+    let me = member_of(&d);
+    let name = d.engine.device_name_for_test().to_string();
+    let token = be.lock().unwrap().tokens.iter().find(|(_, held)| held.member_id == me).map(|(token, _)| token.clone());
+    let Device { root, _state, data, .. } = d;
+    device_in(&name, be, root, _state, data, &token.expect("the token they redeemed"))
+}
+
+async fn library(d: &mut Device, name: &str, with: &[&Device]) -> SpaceStatus {
+    let members: Vec<String> = with.iter().map(|m| member_of(m)).collect();
+    d.engine.make_library(name, &members).await.unwrap_or_else(|e| panic!("making {name}: {e}"))
+}
+
+/// A private library is a section at the top of the workspace, beside
+/// Library: a folder under its own name that syncs between its people's
+/// devices and reaches nobody else's. Something in it is shared further as
+/// something in My files is.
+#[tokio::test]
+async fn a_private_library_is_a_folder_at_the_top_that_only_its_people_receive() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    let mut carol = person(&be, "Carol").await;
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.sync().await;
+    }
+
+    let made = library(&mut alice, "Founders", &[&bob]).await;
+    assert_eq!(
+        (made.kind, made.path.as_str(), made.name.as_str(), made.parent.clone(), made.placed),
+        (SpaceKind::Team, "Founders", "Founders", None, true),
+        "its people place it: they rename, delete and restore it"
+    );
+    assert_eq!(made.members.len(), 2, "its maker is one of its people");
+    let founders = made.id.clone();
+    let marker = space::read_space_marker(&at(&alice, "Founders")).expect("its folder is here at once, and says what it is");
+    assert!(marker.team && marker.space == founders && marker.dir.is_empty());
+
+    put(&alice, "Founders/Deals/terms.md", "the terms\n");
+    alice.cycle().await;
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["Deals/terms.md"], "its files are its own section's");
+    assert!(paths(&manifest_of(&be)).is_empty(), "nothing of it is Library's");
+    assert!(paths(&manifest_in(&be, &private_of(&alice))).is_empty(), "nor My files'");
+
+    // Bob: at the top, under its name — and he is told he was added.
+    bob.sync().await;
+    assert_eq!(got(&bob, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"));
+    let his = space_of(&bob, &founders);
+    assert_eq!((his.path.as_str(), his.parent.clone(), his.placed), ("Founders", None, true));
+    let page = bob.engine.notifications(None).await.unwrap();
+    assert_eq!(page.items[0].text, "Alice added you to “Founders”");
+    assert_eq!((page.items[0].path.as_deref(), page.items[0].dir, page.items[0].library), (Some("Founders"), true, true));
+    put(&bob, "Founders/Deals/terms.md", "the terms, by Bob\n");
+    bob.cycle().await;
+    alice.sync().await;
+    assert_eq!(got(&alice, "Founders/Deals/terms.md").as_deref(), Some("the terms, by Bob\n"), "everyone in it edits it");
+
+    // Carol: nothing, and no word of it.
+    carol.sync().await;
+    assert!(!at(&carol, "Founders").exists());
+    assert!(carol.status().spaces.iter().all(|s| s.kind == SpaceKind::Private));
+
+    // A link to a note in it says who can open it, and leads each of them to it.
+    let link = alice.engine.linked("Founders/Deals/terms.md").unwrap();
+    assert_eq!(link.space.as_deref(), Some(founders.as_str()));
+    assert_eq!(link.who, "Only the people in “Founders” can open it.");
+    assert_eq!(bob.engine.follow(link.space.as_deref(), &link.file).as_deref(), Some("Founders/Deals/terms.md"));
+    assert_eq!(carol.engine.follow(link.space.as_deref(), &link.file), None);
+
+    // A folder in it is shared with somebody outside it, as one in My files
+    // is: it stays where it is for the library's people.
+    let deals = alice.engine.share(&at(&alice, "Founders/Deals"), &[member_of(&carol)]).await.unwrap();
+    assert_eq!((deals.kind, deals.path.as_str(), deals.parent.as_deref()), (SpaceKind::Folder, "Founders/Deals", Some(founders.as_str())));
+    alice.cycle().await;
+    assert_eq!(mounts_in(&be, &founders)[&deals.id].dir, "", "the library says where it sits");
+    assert_eq!(paths(&manifest_in(&be, &deals.id)), ["terms.md"]);
+    bob.sync().await;
+    bob.sync().await;
+    assert_eq!(got(&bob, "Founders/Deals/terms.md").as_deref(), Some("the terms, by Bob\n"), "in place for him");
+    assert_eq!(space_of(&bob, &deals.id).path, "Founders/Deals");
+    carol.sync().await;
+    assert_eq!(carol.read("Shared with me/Deals/terms.md").as_deref(), Some("the terms, by Bob\n"));
+    assert!(!at(&carol, "Founders").exists(), "and the library is still not hers");
+    // Share on the library's own folder is its people growing, as on
+    // something shared already; nothing in Library is shared at all.
+    let same = alice.engine.share(&at(&alice, "Founders"), &[member_of(&carol)]).await.unwrap();
+    assert_eq!((same.id.as_str(), same.kind, same.members.len()), (founders.as_str(), SpaceKind::Team, 3));
+    carol.sync().await;
+    assert_eq!(got(&carol, "Founders/Deals/terms.md").as_deref(), Some("the terms, by Bob\n"), "in place for her too, now");
+    assert!(!carol.abs("Shared with me/Deals").exists(), "where it was while she was outside the library");
+}
+
+/// A private library is called what its people call it: none of the names
+/// Doklin has at the top of a workspace, and no folder a walk never enters.
+/// Renamed by any of them, its folder follows on every device — and so it
+/// does when the folder is renamed by hand.
+#[tokio::test]
+async fn a_private_library_is_named_by_its_people_and_its_folder_follows() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    alice.sync().await;
+    bob.sync().await;
+    for name in ["Library", "my files", "Shared with me", "private", "Restricted"] {
+        let refused = alice.engine.make_library(name, &[]).await.unwrap_err();
+        assert_eq!(refused, format!("“{name}” is a name Doklin uses itself. Give the library another name."));
+    }
+    for name in ["", "a/b", ".hidden"] {
+        let refused = alice.engine.make_library(name, &[]).await.unwrap_err();
+        assert!(refused.starts_with("A private library needs a name a folder can carry"), "{refused}");
+    }
+    let refused = alice.engine.make_library("node_modules", &[]).await.unwrap_err();
+    assert_eq!(refused, "Doklin does not sync a folder called “node_modules”. Give the library another name.");
+    assert!(alice.status().spaces.iter().all(|s| s.kind == SpaceKind::Private), "and nothing was made");
+
+    let founders = library(&mut alice, "Founders", &[&bob]).await.id;
+    put(&alice, "Founders/plan.md", "the plan\n");
+    alice.cycle().await;
+    let twice = alice.engine.make_library("founders", &[]).await.unwrap_err();
+    assert_eq!(twice, "You already have a private library called “founders”. Give this one another name.");
+
+    // A folder of that name is already at the top of Bob's, and is not it:
+    // the library takes the next name there, and the folder stays his own.
+    put(&bob, "Founders/mine.md", "a folder Bob made himself\n");
+    bob.sync().await;
+    assert_eq!(got(&bob, "Founders 2/plan.md").as_deref(), Some("the plan\n"));
+    assert_eq!(space_of(&bob, &founders).path, "Founders 2");
+    assert_eq!(space_of(&bob, &founders).name, "Founders", "a name on this device, not a rename");
+    assert_eq!(got(&bob, "Founders/mine.md").as_deref(), Some("a folder Bob made himself\n"));
+    assert!(space::read_space_marker(&at(&bob, "Founders")).is_none());
+    bob.sync().await;
+    assert_eq!(be.lock().unwrap().spaces[&founders].name, "Founders");
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["plan.md"], "and nothing of his folder went anywhere");
+
+    // Renamed by one of its people: for everyone.
+    bob.engine.rename_library(&founders, "Partners").await.unwrap();
+    assert_eq!(got(&bob, "Partners/plan.md").as_deref(), Some("the plan\n"), "here at once");
+    assert!(!at(&bob, "Founders 2").exists());
+    alice.engine.poll_for_test().await;
+    assert_eq!(got(&alice, "Partners/plan.md").as_deref(), Some("the plan\n"));
+    assert!(!at(&alice, "Founders").exists());
+    assert_eq!(space_of(&alice, &founders).name, "Partners");
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["plan.md"], "a name, and no file moved");
+    let refused = bob.engine.rename_library(&founders, "Library").await.unwrap_err();
+    assert!(refused.contains("is a name Doklin uses itself"), "{refused}");
+
+    // Renamed by hand: that is its new name, for everyone.
+    std::fs::rename(at(&alice, "Partners"), at(&alice, "Board")).unwrap();
+    alice.sync().await;
+    assert_eq!(be.lock().unwrap().spaces[&founders].name, "Board");
+    bob.engine.poll_for_test().await;
+    assert_eq!(got(&bob, "Board/plan.md").as_deref(), Some("the plan\n"));
+    // …unless it is a name no library carries: the folder takes its own back.
+    std::fs::rename(at(&alice, "Board"), at(&alice, "Private")).unwrap();
+    alice.sync().await;
+    assert_eq!(got(&alice, "Board/plan.md").as_deref(), Some("the plan\n"));
+    assert!(!at(&alice, "Private").exists());
+    assert_eq!(be.lock().unwrap().spaces[&founders].name, "Board");
+}
+
+/// A private library's folder belongs at the top of the workspace. Moved by
+/// hand — into Library, where everyone would otherwise receive it — it goes
+/// back before any of it is read as part of where it was dropped, whether
+/// the device was running or not, and whether or not the domain could be
+/// asked. Deleted by hand, it comes back whole.
+#[tokio::test]
+async fn a_private_library_moved_or_deleted_by_hand_comes_back() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    alice.sync().await;
+    bob.sync().await;
+    let founders = library(&mut alice, "Founders", &[&bob]).await.id;
+    put(&alice, "Founders/Deals/terms.md", "the terms\n");
+    alice.sync().await;
+    bob.sync().await;
+
+    // Dragged into Library while the app runs.
+    std::fs::rename(at(&alice, "Founders"), at(&alice, "Library/Founders")).unwrap();
+    alice.sync().await;
+    assert_eq!(got(&alice, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"), "back at the top");
+    assert!(!at(&alice, "Library/Founders").exists());
+    assert!(paths(&manifest_of(&be)).is_empty(), "and Library was handed nothing");
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["Deals/terms.md"]);
+    assert!(manifest_in(&be, &founders).tombstones.is_empty(), "nor was anything of it deleted");
+
+    // Dragged into My files while the app is closed and the domain away: a
+    // device that starts knows it by its folder's own word.
+    std::fs::rename(at(&alice, "Founders"), at(&alice, "My files/Founders")).unwrap();
+    be.lock().unwrap().offline = true;
+    let mut alice = restart_as(alice, &be);
+    let _ = alice.engine.cycle().await;
+    be.lock().unwrap().offline = false;
+    alice.sync().await;
+    alice.sync().await;
+    assert_eq!(got(&alice, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"));
+    assert!(!at(&alice, "My files/Founders").exists());
+    assert!(paths(&manifest_in(&be, &private_of(&alice))).is_empty(), "My files was handed nothing");
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["Deals/terms.md"]);
+
+    // Deleted by hand: it comes back whole, and nobody else sees a thing.
+    std::fs::remove_dir_all(at(&alice, "Founders")).unwrap();
+    alice.sync().await;
+    alice.sync().await;
+    assert_eq!(got(&alice, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"));
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["Deals/terms.md"]);
+    assert!(manifest_in(&be, &founders).tombstones.is_empty());
+    bob.sync().await;
+    assert_eq!(got(&bob, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"));
+}
+
+/// Somebody taken off a private library loses their copy of it; the last
+/// person in one cannot leave. Deleted by any of its people it is gone from
+/// every device and kept to be restored, by any of them.
+#[tokio::test]
+async fn a_private_library_leaves_a_device_with_its_person_and_is_deleted_and_restored_by_its_people() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    let mut carol = person(&be, "Carol").await;
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.sync().await;
+    }
+    let founders = library(&mut alice, "Founders", &[&bob, &carol]).await.id;
+    put(&alice, "Founders/plan.md", "the plan\n");
+    alice.sync().await;
+    bob.sync().await;
+    carol.sync().await;
+    assert_eq!(got(&carol, "Founders/plan.md").as_deref(), Some("the plan\n"));
+
+    // Taken off by one of its people: her copy goes.
+    bob.engine.change_share_member(&founders, &member_of(&carol), false).await.unwrap();
+    carol.engine.poll_for_test().await;
+    assert!(!at(&carol, "Founders").exists(), "gone from her device");
+    assert!(carol.status().spaces.iter().all(|s| s.id != founders));
+    let told = carol.events.of(EV_SPACE_LEFT);
+    assert_eq!(told.len(), 1, "and she is told");
+    assert_eq!(
+        (told[0]["name"].as_str(), told[0]["path"].as_str(), told[0]["library"].as_bool()),
+        (Some("Founders"), Some("Founders"), Some(true)),
+        "that it was a private library, which she is no longer in",
+    );
+    // Leaving is the same, done by oneself.
+    bob.engine.change_share_member(&founders, &member_of(&bob), false).await.unwrap();
+    assert!(!at(&bob, "Founders").exists());
+    // The last person cannot: a library always has somebody in it.
+    let stays = alice.engine.change_share_member(&founders, &member_of(&alice), false).await.unwrap_err();
+    assert!(stays.contains("its last person cannot leave"), "{stays}");
+    assert_eq!(got(&alice, "Founders/plan.md").as_deref(), Some("the plan\n"));
+
+    // Deleted by any of its people, for all of them; kept, and restored by any.
+    alice.engine.change_share_member(&founders, &member_of(&bob), true).await.unwrap();
+    bob.sync().await;
+    assert_eq!(got(&bob, "Founders/plan.md").as_deref(), Some("the plan\n"));
+    bob.engine.delete_share(&founders).await.unwrap();
+    assert!(!at(&bob, "Founders").exists());
+    let gone = space_of(&bob, &founders);
+    assert!(gone.deleted_at.is_some() && gone.path.is_empty() && gone.placed, "listed as something he can restore: {gone:?}");
+    alice.engine.poll_for_test().await;
+    assert!(!at(&alice, "Founders").exists(), "gone from hers too");
+    assert!(space_of(&alice, &founders).deleted_at.is_some());
+    carol.engine.poll_for_test().await;
+    assert!(carol.status().spaces.iter().all(|s| s.id != founders), "nobody outside it hears of it, deleted or not");
+    assert!(carol.engine.restore_share(&founders).await.is_err());
+    alice.engine.restore_share(&founders).await.unwrap();
+    alice.cycle().await;
+    assert_eq!(got(&alice, "Founders/plan.md").as_deref(), Some("the plan\n"), "back at the top, whole");
+    bob.sync().await;
+    assert_eq!(got(&bob, "Founders/plan.md").as_deref(), Some("the plan\n"));
+}
+
+/// A folder that says it is a section is never read as part of the section
+/// it was dropped into: its own word is enough, before any list of sections
+/// has arrived. Once the domain has said which sections there are, a copy —
+/// of a library this person is in, or of one they are not — stops saying so
+/// and is an ordinary folder of where it was put.
+#[tokio::test]
+async fn a_folder_that_says_it_is_a_section_is_not_read_as_part_of_another() {
+    // The walk itself, with no list of sections at all.
+    let root = tempfile::tempdir().unwrap();
+    let marker = space::SpaceMarker { ws_id: "w-1".into(), space: "s-0000aaaa".into(), name: "Founders".into(), dir: String::new(), team: true };
+    for rel in ["notes.md", "Founders/terms.md", "Deep/Founders copy/terms.md", "Other/.doklin/x.md"] {
+        let abs = root.path().join(rel);
+        std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
+        std::fs::write(abs, "text\n").unwrap();
+    }
+    space::write_space_marker(&root.path().join("Founders"), &marker).unwrap();
+    space::write_space_marker(&root.path().join("Deep/Founders copy"), &marker).unwrap();
+    let this = Reach { ws_id: "w-1".into(), ..Reach::default() };
+    let seen = super::scan::scan_section(root.path(), &this).unwrap();
+    assert_eq!(seen.files.keys().collect::<Vec<_>>(), ["notes.md"]);
+    assert_eq!(seen.fenced, [root.path().join("Deep/Founders copy"), root.path().join("Founders")]);
+    for other in [Reach { ws_id: "w-2".into(), ..Reach::default() }, Reach::default()] {
+        let seen = super::scan::scan_section(root.path(), &other).unwrap();
+        assert_eq!(seen.files.len(), 3, "another workspace's marker, or a walk that goes by none, fences nothing");
+        assert!(seen.fenced.is_empty());
+    }
+
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut carol = person(&be, "Carol").await;
+    alice.sync().await;
+    carol.sync().await;
+    let founders = library(&mut alice, "Founders", &[]).await.id;
+    put(&alice, "Founders/terms.md", "the terms\n");
+    alice.sync().await;
+    let copy = |from: &Path, to: &Path| {
+        std::fs::create_dir_all(to.join(".doklin")).unwrap();
+        std::fs::copy(from.join(".doklin/space.json"), to.join(".doklin/space.json")).unwrap();
+        std::fs::copy(from.join("terms.md"), to.join("terms.md")).unwrap();
+    };
+
+    // A copy made by one of its people, marker and all: the library is the
+    // folder at the top, and the copy an ordinary folder of Library's.
+    copy(&at(&alice, "Founders"), &at(&alice, "Library/Founders copy"));
+    alice.sync().await;
+    assert!(space::read_space_marker(&at(&alice, "Library/Founders copy")).is_none(), "the copy stops saying it is the library");
+    assert!(space::read_space_marker(&at(&alice, "Founders")).is_some_and(|m| m.space == founders));
+    assert_eq!(paths(&manifest_of(&be)), ["Founders copy/terms.md"], "and syncs as what it is: files somebody put in Library");
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["terms.md"]);
+
+    // The same folder handed to somebody who is not in it, and dropped into
+    // her My files while her device has not heard from the domain: nothing
+    // of it is read. Once it has, it is a folder of hers like any other.
+    be.lock().unwrap().offline = true;
+    let mut carol = restart_as(carol, &be);
+    copy(&at(&alice, "Founders"), &at(&carol, "My files/Founders"));
+    let _ = carol.engine.cycle().await;
+    assert!(space::read_space_marker(&at(&carol, "My files/Founders")).is_some(), "untouched until the domain has said what it is");
+    be.lock().unwrap().offline = false;
+    carol.sync().await;
+    carol.sync().await;
+    assert!(space::read_space_marker(&at(&carol, "My files/Founders")).is_none());
+    assert_eq!(paths(&manifest_in(&be, &private_of(&carol))), ["Founders/terms.md"]);
+    assert!(carol.status().spaces.iter().all(|s| s.kind == SpaceKind::Private), "and she is in no library for it");
+    assert_eq!(paths(&manifest_in(&be, &founders)), ["terms.md"], "which is as it was");
+}
+
+/// A private library whose last person is removed from the workspace has
+/// nobody: the superadmin is told, in a row that names it — nothing of it
+/// is on their device to name it by.
+#[tokio::test]
+async fn the_superadmin_is_told_of_a_private_library_left_with_nobody() {
+    let be = fake_worker();
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let mut alice = person(&be, "Alice").await;
+    alice.sync().await;
+    let founders = library(&mut alice, "Founders", &[]).await.id;
+    ada.engine.poll_for_test().await;
+    assert!(ada.status().spaces.iter().all(|s| s.id != founders), "not the superadmin's to see while it has its people");
+
+    FakeRemote::new(&be, "d-owner").delete_member(&member_of(&alice)).await.unwrap();
+    ada.engine.probe_worker().await;
+    let page = ada.engine.notifications(None).await.unwrap();
+    let row = &page.items[0];
+    assert_eq!(row.kind, NotificationKind::Unowned);
+    assert_eq!(row.text, "“Founders” has nobody in it now: Alice was removed");
+    assert_eq!((row.name.as_deref(), row.path.as_deref(), row.dir, row.library), (Some("Founders"), None, false, true));
+}
+
 /* ---------- ONE-TIME: from Private and Restricted (layout::from_library) ---------- */
 //
 // To be deleted with `layout::from_library`.
@@ -8335,7 +8853,7 @@ async fn each_sections_history_is_mirrored_into_its_own_store() {
 #[test]
 fn a_space_is_a_folder_that_says_so_and_is_only_deleted_while_it_does() {
     let root = tempfile::tempdir().unwrap();
-    let marker = |space: &str, name: &str| space::SpaceMarker { ws_id: "w-1".into(), space: space.into(), name: name.into(), dir: String::new() };
+    let marker = |space: &str, name: &str| space::SpaceMarker { team: false, ws_id: "w-1".into(), space: space.into(), name: name.into(), dir: String::new() };
     for dir in ["My files/Work/Finance/Inner", "Shared with me/Budget", "Shared with me/.hidden", "Library/Dragged", "Elsewhere/Copy"] {
         std::fs::create_dir_all(root.path().join(dir)).unwrap();
     }
@@ -8380,10 +8898,10 @@ fn a_space_is_a_folder_that_says_so_and_is_only_deleted_while_it_does() {
     assert_eq!(space::split_name("v1.2.md"), ("v1.2", ".md"));
 
     // What a section is of a folder: not what is another's inside it; a document, its own files alone.
-    let reach = Reach { dirs: vec!["Work/Finance".into()], docs: vec!["Work/Plan".into()], only: None };
+    let reach = Reach { dirs: vec!["Work/Finance".into()], docs: vec!["Work/Plan".into()], only: None, ws_id: String::new() };
     assert!(reach.holds("Work/other.md") && reach.holds("Work/Planning.md") && reach.holds("Work"));
     assert!(!reach.holds("Work/Finance") && !reach.holds("work/finance/q1.md") && !reach.holds("Work/Plan.md") && !reach.holds("Work/plan.META.jsonl"));
-    let boards = Reach { dirs: Vec::new(), docs: vec!["Work/boards".into()], only: None };
+    let boards = Reach { dirs: Vec::new(), docs: vec!["Work/boards".into()], only: None, ws_id: String::new() };
     assert!(!boards.holds("Work/boards.md") && boards.holds("Work/boards.json"), "a document called boards leaves its folder's board");
     let doc = Reach::document("Plan (Dave)", "Plan");
     assert!(doc.holds("Plan.md") && !doc.holds("Planning.md") && !doc.holds("Sub/Plan.md"));
