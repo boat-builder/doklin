@@ -26,6 +26,7 @@ The same on the phone and the tablet, in the Mac's words.
 - *New library…* and the heading's menu in the tree (`BrowseView`): *People…*, *Rename…*, *Delete library…*. *New library…* is offered by the Mac's rule (`mayMakeLibrary`, `src/cloud.ts`: the domain's worker is at least `LIBRARIES_FROM`), and its one line is the Mac's (`NEW_LIBRARY_HINT`, `src/LibraryDialog.tsx`).
 - The people sheet, built on `ShareSheet.swift`, in the words of the Mac's `LibraryDialog`. The last person is told to add someone or delete the library in the worker's own sentence.
 - The move prompts, deleted libraries in *Recently deleted*, and *Take over* for the superadmin (`cloud_libraries_unowned`, `cloud_library_adopt`). Choosing an `unowned` notification opens that list, as the Mac's `openNotification` does; until then the iPhone says how long the library is kept (`NotificationWords.notHere`).
+- The editor's page is told of the share or the private library a document is in, so the sentences that say who can open one name a library as the Mac's do (`whoCanOpen` and `pickNotice`, `Links.swift` ⇄ `src/docLinks.ts`). Until then the iPhone's `@` list, in a note and in a comment's field, says "only the people it is shared with" of a document in a library.
 - The People journey of the UI tests gains a library.
 
 Needs a TestFlight build made by hand.
