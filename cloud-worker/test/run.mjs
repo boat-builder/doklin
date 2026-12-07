@@ -2631,8 +2631,11 @@ await test("notifications: a device says whom a document it synced newly mention
     (await notified(...jo)).notifications.map((n) => `${n.actor} ${n.file}`).sort(),
     [`${ALICE.id} f-doc00001`, `${ALICE.id} f-doc00002`, `${sherin} f-doc00001`].sort(),
   );
-  // Once it is read, the next mention is news again.
+  // Once it is read, the next mention is news again. The rows before it are
+  // made older first: requests this near can read the same millisecond, and
+  // rows of one millisecond are in no order a person would call newest.
   assert.deepEqual((await markRead(JO.token, { all: true }, "d-jo")).json, { unread: 0 });
+  db.run("UPDATE notifications SET at = at - 60000");
   await mention(MEMBER, [{ space: "", file: "f-doc00001", people: [JO.member.id] }]);
   const after = await notified(...jo);
   assert.deepEqual([after.notifications.length, after.unread], [4, 1]);
@@ -9345,6 +9348,43 @@ await test("push: somebody added to a private library is told so by its name, at
     assert.equal(asked.length, 2, "nothing was done for them, and the library is kept thirty days");
     assert.equal((await call("/api/push", { method: "DELETE", token: phone.token, device: "d-sherinphone" })).status, 204);
   });
+  db.run("DELETE FROM notifications");
+});
+
+await test("push: a request tells of the rows it wrote and of no others — two requests of one person's in the same millisecond send nothing twice", async () => {
+  db.run("DELETE FROM notifications");
+  const [maya, bo] = [MAYA.member.id, BO.member.id];
+  // A clock that stands still: what two requests read on a fast machine.
+  const clock = Date.now;
+  const stopped = clock();
+  Date.now = () => stopped;
+  try {
+    await withRelay(() => undefined, async (asked) => {
+      const made = await library(MEMBER, { name: "Stopwatch", members: [maya] });
+      assert.equal(made.status, 201, made.text);
+      const space = made.json.space;
+      assert.deepEqual(asked.map((a) => a.pushes.map((p) => p.to)), [[MAYA_PHONE.address]]);
+
+      // Bo is added, and then it is made again under its id, which writes nothing.
+      assert.equal((await call(`/api/spaces/${space.id}/members/${bo}`, { method: "PUT", token: MEMBER })).status, 200);
+      assert.deepEqual(asked[1].pushes.map((p) => p.to), [BO_PHONE.address]);
+      assert.equal((await library(MEMBER, { id: space.id, name: "Stopwatch", members: [maya, bo] })).status, 201);
+      assert.equal((await call(`/api/spaces/${space.id}/members/${bo}`, { method: "PUT", token: MEMBER })).status, 200);
+      assert.equal(asked.length, 2, "Bo's row was written once, and sent once");
+
+      // A mention of Maya then is the mention alone, not her being added again.
+      await mention(MEMBER, [{ space: space.id, file: "f-stop0001", people: [maya] }]);
+      assert.deepEqual(asked[2].pushes.map((p) => [p.to, p.kind]), [[MAYA_PHONE.address, "mention"]]);
+      // Said again while it is unread, its row moves and is told again: that row, and only it.
+      await mention(MEMBER, [{ space: space.id, file: "f-stop0001", people: [maya] }]);
+      assert.deepEqual(asked[3].pushes.map((p) => [p.id, p.kind]), [[asked[2].pushes[0].id, "mention"]]);
+      assert.equal(asked.length, 4);
+      assert.equal(db.value("SELECT COUNT(DISTINCT at) FROM notifications"), 1, "every row here reads the one millisecond");
+      assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: MEMBER })).status, 200);
+    });
+  } finally {
+    Date.now = clock;
+  }
   db.run("DELETE FROM notifications");
 });
 

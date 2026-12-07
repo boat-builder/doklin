@@ -18,6 +18,10 @@ import { DatabaseSync } from "node:sqlite";
 export const reads = (sql) =>
   /^\s*SELECT/i.test(sql) || (/^\s*WITH/i.test(sql) && !/\b(INSERT INTO|UPDATE|DELETE FROM)\b/i.test(sql));
 
+/** Whether a statement that writes answers the rows it wrote (`RETURNING`):
+ *  D1 answers those in a batch too, one row for each it changed. */
+const returns = (sql) => !reads(sql) && /\bRETURNING\b/i.test(sql);
+
 class FakeD1Statement {
   constructor(db, sql, params) {
     this.db = db;
@@ -57,7 +61,7 @@ class FakeD1Statement {
 
   async all() {
     const results = this.#rows();
-    return { success: true, results, meta: this.#meta(null) };
+    return { success: true, results, meta: this.#meta(returns(this.sql) ? { changes: results.length } : null) };
   }
 }
 
@@ -90,7 +94,7 @@ export class FakeD1 {
       try {
         const out = [];
         for (const statement of statements) {
-          out.push(await (reads(statement.sql) ? statement.all() : statement.run()));
+          out.push(await (reads(statement.sql) || returns(statement.sql) ? statement.all() : statement.run()));
         }
         this.db.exec("COMMIT");
         return out;

@@ -58,9 +58,10 @@ const MOST_TOLD = 200;
  *  many characters, a workspace's name and the ids always fit in. */
 const MOST_TEXT = 300;
 
-/** Rows just written: whose they are, who did it, and when — the `at` every
- *  one of them carries. */
-export type Told = { actor: string; at: number; people: readonly string[] };
+/** Rows just written: who did it, and which, by the ids the statements that
+ *  wrote them answered (`idsOf`, schema.ts). Never by when: two requests of
+ *  one person's can read the same millisecond. */
+export type Told = { actor: string; ids: readonly string[] };
 
 /**
  * What a phone unseals: the row, the words for it, and what its banner and
@@ -203,8 +204,8 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
 /* ---------- Telling ---------- */
 
 /** A row just written, once for each device of its person's that signed up
- *  and is still signed in. Binds the people as ?1, the time as ?2 and who
- *  did it as ?3. Only what somebody did for its person — shared something
+ *  and is still signed in. Binds the rows' ids as ?1. Only what somebody did
+ *  for its person — shared something
  *  with them, added them to a private library, mentioned them: a private
  *  library left with nobody (`unowned`) waits in the superadmin's list, and
  *  is no banner. */
@@ -214,7 +215,7 @@ SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.at,
   FROM notifications n
   JOIN push_devices d ON d.member_id = n.member_id
   JOIN tokens t ON t.member_id = d.member_id AND t.id = d.token_id
- WHERE n.member_id IN (SELECT value FROM json_each(?1)) AND n.at = ?2 AND n.actor = ?3 AND n.read_at IS NULL
+ WHERE n.id IN (SELECT value FROM json_each(?1)) AND n.read_at IS NULL
    AND n.kind IN ('shared', 'mention')
  ORDER BY n.id, d.token_id LIMIT ${MOST_TOLD}`;
 
@@ -248,7 +249,7 @@ type Found = {
 async function found(db: D1Database, told: Told): Promise<Found | null> {
   const [setting, devices] = await db.batch([
     db.prepare("SELECT value FROM settings WHERE key = 'push'"),
-    db.prepare(TOLD_SQL).bind(JSON.stringify(told.people), told.at, told.actor),
+    db.prepare(TOLD_SQL).bind(JSON.stringify(told.ids)),
   ]);
   if ((setting?.results?.[0] as { value?: unknown } | undefined)?.value === "off") return null;
   const rows = (devices?.results ?? []) as ToldRow[];
@@ -276,8 +277,8 @@ const clipped = (text: string): string => {
 };
 
 /**
- * Tell the phones of the people `told` names what was just written for
- * them. Each row is worded as the apps word it (`named`,
+ * Tell the phones of whoever the rows `told` names were written for. Each
+ * row is worded as the apps word it (`named`,
  * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share or a
  * private library by its name, a mention by its document's as its section's
  * manifest has it now —
@@ -288,7 +289,7 @@ const clipped = (text: string): string => {
  * in the list.
  */
 export async function pushTold(env: Env, told: Told): Promise<void> {
-  if (told.people.length === 0) return;
+  if (told.ids.length === 0) return;
   try {
     // Whichever section the write was in, this is the workspace's.
     const root = sharedEnv(env);
@@ -367,7 +368,7 @@ async function forget(root: Env, gone: ReadonlySet<string>, devices: ReadonlyMap
  * the runtime allows it, and never fails the request it follows.
  */
 export async function pushAfter(c: { env: Env; ctx: ExecutionContext | undefined }, told: Told): Promise<void> {
-  if (told.people.length === 0) return;
+  if (told.ids.length === 0) return;
   const work = pushTold(c.env, told);
   if (c.ctx) c.ctx.waitUntil(work);
   else await work;
