@@ -1,28 +1,27 @@
-// A pane's tables drawn a row at a time (tableFit.ts), held steady on screen.
+// A pane's tables drawn a row at a time (tableFit.ts): which rows are drawn.
 //
-// A row the browser has not drawn yet is taken to be as tall as it was when
-// last drawn, or one line. When it is drawn it may turn out taller, and
-// everything under it moves down by the difference. Scrolling up through a
-// long table, that is every wrapped row coming into view above what is on
-// screen. A browser keeps what is on screen in place when something above
-// it changes size (scroll anchoring), but WebKit does not when the change
-// is a row it now draws: there the page ran away under the wheel, up to
-// half as far again as it was scrolled.
+// A row out of view is left to the browser to skip, and taken to be as tall
+// as it was when last drawn, or one line. Left to itself the browser draws
+// a row when it comes into view, and in WebKit that is too late twice over.
+// The row is blank for a frame as it comes in. And when it turns out taller
+// than it was taken to be, everything under it moves down: a browser keeps
+// what is on screen in place when something above it changes size (scroll
+// anchoring), but WebKit does not when the change is a row it has just
+// decided to draw. Scrolling up through a long table, the page ran away
+// under the wheel, up to half as far again as it was scrolled. (Putting
+// the scroll right from script is no way out: a scroll set while WebKit is
+// animating one stops the animation.)
 //
-// So while a table is at a pane's top edge the pane's tables keep the place
-// themselves, in every engine alike, and the browser is told not to
-// (`overflow-anchor`): two keeping one place would move it twice. One thing
-// is held: the first row that reaches under the pane's top edge, by where
-// it ends; or, with no table at the edge, the end of the table nearest
-// above it, whose last rows are near enough to be drawn. Where that lies in
-// what the pane scrolls does not change by scrolling. When it does change,
-// something above it changed size, and the pane is scrolled by as much. It
-// is asked whenever the pane is scrolled and whenever a table or its note
-// changes size, before any of it is painted.
-//
-// It is a row's end that is held and not its start: the row that grows is
-// most often that very row, drawn as its first line comes into view, and
-// what it grows by belongs above the edge with the rest of it.
+// So a table says itself which of its rows are near what its pane shows:
+// those within a pane's height above and below. They are drawn whether in
+// view or not (`ROW_KEPT`, set by tableFit's plugin), so a row is drawn
+// before it comes in, and it grows, if it grows, out of view, as a change
+// like any other, which every browser keeps the place over. The rows are
+// asked for again whenever the pane is scrolled, in the same frame, and
+// whenever a table or its pane changes size.
+
+/** The rows of a table near what its pane shows, first to last, or none. */
+export type Near = { first: number; last: number } | null;
 
 /** The nearest box above an element that scrolls up and down. */
 function scrollerOf(el: Element): HTMLElement | null {
@@ -33,111 +32,85 @@ function scrollerOf(el: Element): HTMLElement | null {
   return null;
 }
 
+/** The first of `rows` that ends under `y`, and the last that starts above
+ *  it: where a line across the pane falls among them. */
+function rowAt(rows: HTMLCollection, y: number): number {
+  let low = 0;
+  let high = rows.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom > y) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
 class Pane {
-  /** Each table's rows, and the note they are in. */
-  private tables = new Map<HTMLElement, Element | null>();
-  private watched = new Map<Element, number>();
-  /** What is held in place, a row or all of a table's rows, and where in
-   *  what the pane scrolls it ended. */
-  private held: { el: Element; y: number } | null = null;
-  private sizes = new ResizeObserver(() => this.settle());
-  private scrolled = () => this.settle();
+  private tables = new Set<TableSteady>();
+  private sizes = new ResizeObserver(() => this.later());
+  private scrolled = () => this.place();
+  private frame = 0;
 
   constructor(private el: HTMLElement) {
     el.addEventListener("scroll", this.scrolled, { passive: true });
+    this.sizes.observe(el);
   }
 
   get empty(): boolean {
     return this.tables.size === 0;
   }
 
-  add(body: HTMLElement): void {
-    if (this.tables.has(body)) return;
-    const note = body.closest(".ProseMirror");
-    this.tables.set(body, note);
-    for (const el of note ? [body, note] : [body]) {
-      const count = this.watched.get(el) ?? 0;
-      if (count === 0) this.sizes.observe(el);
-      this.watched.set(el, count + 1);
-    }
+  add(table: TableSteady): void {
+    this.tables.add(table);
+    this.sizes.observe(table.body);
   }
 
-  remove(body: HTMLElement): void {
-    if (!this.tables.has(body)) return;
-    const note = this.tables.get(body);
-    this.tables.delete(body);
-    for (const el of note ? [body, note] : [body]) {
-      const count = (this.watched.get(el) ?? 1) - 1;
-      if (count === 0) {
-        this.sizes.unobserve(el);
-        this.watched.delete(el);
-      } else this.watched.set(el, count);
-    }
-    if (this.held && (this.held.el === body || this.held.el.parentElement === body)) this.hold(null);
+  remove(table: TableSteady): void {
+    this.tables.delete(table);
+    this.sizes.unobserve(table.body);
   }
 
   close(): void {
-    this.hold(null);
+    cancelAnimationFrame(this.frame);
     this.sizes.disconnect();
     this.el.removeEventListener("scroll", this.scrolled);
   }
 
-  /** Nothing is held until the pane is asked again: what it shows was laid
-   *  out another way (a sheet shown, or put away). */
-  forget(): void {
-    this.hold(null);
+  /** A size changed: asked in the next frame, not from inside the
+   *  observer, where a change to the page is late for everything else
+   *  that watches a size. */
+  private later(): void {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.place();
+    });
   }
 
-  private hold(held: { el: Element; y: number } | null): void {
-    // The browser keeps the place only while the tables do not.
-    if (!held !== !this.held) this.el.style.overflowAnchor = held ? "none" : "";
-    this.held = held;
-  }
-
-  /** Where an element ends in what the pane scrolls. */
-  private end(el: Element, top: number): number {
-    return el.getBoundingClientRect().bottom - top + this.el.scrollTop;
-  }
-
-  /** What is at the pane's top edge now. */
-  private note(): void {
-    const top = this.el.getBoundingClientRect().top;
-    const near = top - this.el.clientHeight;
-    let above: { el: Element; bottom: number } | null = null;
-    for (const body of this.tables.keys()) {
-      const box = body.getBoundingClientRect();
-      // All of it under the edge: nothing of it can push what is on screen.
-      if (box.top >= top || box.height === 0) continue;
-      if (box.bottom <= top) {
-        if (box.bottom > near && (!above || box.bottom > above.bottom)) above = { el: body, bottom: box.bottom };
-        continue;
+  /** Each table's rows near what the pane shows now. Nothing is said
+   *  while the rows a table has drawn still reach half a pane past both
+   *  edges: a table is not told again for every line scrolled. */
+  place(): void {
+    const box = this.el.getBoundingClientRect();
+    const reach = this.el.clientHeight;
+    if (!(reach > 0)) return;
+    for (const table of this.tables) {
+      const rows = table.body.children;
+      const all = table.body.getBoundingClientRect();
+      let near: Near = null;
+      if (rows.length > 0 && all.height > 0 && all.bottom > box.top - reach && all.top < box.bottom + reach) {
+        const now = table.near;
+        if (now && now.last < rows.length) {
+          const first = rowAt(rows, box.top - reach / 2);
+          const last = rowAt(rows, box.bottom + reach / 2);
+          if (first >= now.first && last <= now.last) continue;
+        }
+        near = { first: rowAt(rows, box.top - reach), last: rowAt(rows, box.bottom + reach) };
       }
-      const rows = body.children;
-      let low = 0;
-      let high = rows.length - 1;
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if (rows[mid].getBoundingClientRect().bottom > top) high = mid;
-        else low = mid + 1;
-      }
-      const row = rows[low];
-      if (row) {
-        this.hold({ el: row, y: this.end(row, top) });
-        return;
-      }
+      if (near?.first === table.near?.first && near?.last === table.near?.last) continue;
+      table.near = near;
+      table.say(near);
     }
-    this.hold(above && { el: above.el, y: above.bottom - top + this.el.scrollTop });
-  }
-
-  /** What was held is put back where it was, and the pane asked again. */
-  private settle(): void {
-    const held = this.held;
-    if (held?.el.isConnected) {
-      const moved = this.end(held.el, this.el.getBoundingClientRect().top) - held.y;
-      (window as unknown as { __st: unknown[] }).__st?.push(["settle", Math.round(moved), Math.round(this.el.scrollTop), held.el.parentElement ? [...held.el.parentElement.children].indexOf(held.el) : -1]);
-      if (Math.abs(moved) >= 1) this.el.scrollTop += moved;
-    } else (window as unknown as { __st: unknown[] }).__st?.push(["settle with nothing held", this.tables.size]);
-    this.note();
   }
 }
 
@@ -146,39 +119,51 @@ const panes = new WeakMap<HTMLElement, Pane>();
 /** One table's place among its pane's. */
 export class TableSteady {
   private at: HTMLElement | null = null;
+  /** The rows last said to be near. */
+  near: Near = null;
 
-  /** The table's block, and its rows. The pane is looked for from the
-   *  block up: inside it the table has a scroller of its own, sideways. */
+  /** The table's block and its rows; `say` takes the rows that are near
+   *  whenever they are others. The pane is looked for from the block up:
+   *  inside it the table has a scroller of its own, sideways. */
   constructor(
     private block: HTMLElement,
-    private body: HTMLElement,
+    readonly body: HTMLElement,
+    readonly say: (near: Near) => void,
   ) {}
 
   /** The pane the table is in now: an editor is made off its page, and can
-   *  be moved from one pane to another with its tables. Asked at every fit. */
-  join(): void {
-    if (this.at?.contains(this.body)) return;
+   *  be moved from one pane to another with its tables. */
+  private join(): Pane | null {
+    if (this.at?.contains(this.block)) return panes.get(this.at) ?? null;
     this.leave();
     const el = this.block.isConnected ? scrollerOf(this.block) : null;
-    if (!el) return;
+    if (!el) return null;
     let pane = panes.get(el);
     if (!pane) panes.set(el, (pane = new Pane(el)));
-    pane.add(this.body);
+    pane.add(this);
     this.at = el;
+    return pane;
   }
 
+  /** The table is no pane's any more (it is gone, or drawn another way):
+   *  none of its rows are near. */
   leave(): void {
     if (!this.at) return;
     const pane = panes.get(this.at);
-    pane?.remove(this.body);
+    pane?.remove(this);
     if (pane?.empty) {
       pane.close();
       panes.delete(this.at);
     }
     this.at = null;
+    if (!this.near) return;
+    this.near = null;
+    this.say(null);
   }
 
-  forget(): void {
-    if (this.at) panes.get(this.at)?.forget();
+  /** The table's rows changed, or how they are laid out: the pane looks
+   *  again now, before anything is painted. */
+  place(): void {
+    this.join()?.place();
   }
 }

@@ -34,10 +34,10 @@
 // an error.
 
 import type { Node } from "@milkdown/kit/prose/model";
-import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { savedWidths } from "./tableSheet";
-import { TableSteady } from "./tableSteady";
+import { TableSteady, type Near } from "./tableSteady";
 
 /** The least a column with no width of its own is drawn. Also what
  *  prosemirror-tables' resizing takes such a column to be (tableResize.ts
@@ -130,8 +130,14 @@ export class TableDrawing {
   private columns: MutationObserver;
   private steady: TableSteady;
 
+  /** How many rows the table had when the pane was last asked which of
+   *  them are near. */
+  private rows = -1;
+  private gone = false;
+
   constructor(
     private view: EditorView,
+    private getPos: () => number | undefined,
     private block: HTMLElement,
     table: HTMLTableElement,
     private colgroup: HTMLElement,
@@ -153,7 +159,7 @@ export class TableDrawing {
     // on the column's own element, and nowhere else until the drag ends.
     this.columns = new MutationObserver(() => this.draw());
     this.columns.observe(colgroup, { attributes: true, attributeFilter: ["style"], childList: true, subtree: true });
-    this.steady = new TableSteady(block, body);
+    this.steady = new TableSteady(block, body, (near) => this.near(near));
     this.wait();
   }
 
@@ -165,6 +171,7 @@ export class TableDrawing {
 
   destroy(): void {
     cancelAnimationFrame(this.frame);
+    this.gone = true;
     this.steady.leave();
     this.columns.disconnect();
     looks.unobserve(this.probe);
@@ -178,8 +185,28 @@ export class TableDrawing {
     if (aside === this.aside) return;
     this.aside = aside;
     this.drawn = "";
-    this.steady.forget();
-    if (!aside) this.fit();
+    this.rows = -1;
+    // A sheet's rows are all one height, and it has a pane of its own.
+    if (aside) this.steady.leave();
+    else this.fit();
+  }
+
+  /** The rows near what the pane shows, for the plugin to keep drawn. */
+  private near(near: Near): void {
+    // A table that is gone has no place to say them for: the plugin drops
+    // its rows with the table.
+    if (this.gone) return;
+    let pos: number | undefined;
+    try {
+      pos = this.getPos();
+    } catch {
+      return;
+    }
+    if (pos === undefined) return;
+    let said = nearSaid.get(this.view);
+    if (!said) nearSaid.set(this.view, (said = new Map()));
+    said.set(pos, near);
+    tellNear(this.view);
   }
 
   /** The page's word on how wide the probe is: a "0" in a cell's font, with
@@ -231,8 +258,13 @@ export class TableDrawing {
    *  drawn. Reads the page only for cells that are more than plain text
    *  and were not asked about before. */
   fit(): void {
-    this.steady.join();
     if (this.aside) return;
+    // A table with more rows or fewer, or laid out another way: which of
+    // them are near is asked again, now.
+    if (this.rows !== this.node.childCount) {
+      this.rows = this.node.childCount;
+      this.steady.place();
+    }
     const table = this.node;
     const saved = savedWidths(table);
     const open = new Map<number, number>();
@@ -314,43 +346,100 @@ export class TableDrawing {
   }
 }
 
-/** The class of a row an end of the selection is in: a row the browser
- *  never leaves undrawn (App.css). WebKit puts a caret set in a row it has
- *  not drawn yet at the next place it has drawn, after the table: the row
- *  moved, the row an undo brought back, the row a search went to. The row
- *  is marked in the same update that puts the selection in it. */
+/** The class of a row the browser never leaves undrawn (App.css): a row
+ *  near what the pane shows (tableSteady.ts), and a row an end of the
+ *  selection is in. WebKit puts a caret set in a row it has not drawn yet
+ *  at the next place it has drawn, after the table: the row moved, the row
+ *  an undo brought back, the row a search went to. That row is marked in
+ *  the same update that puts the selection in it. */
 export const ROW_KEPT = "dk-row-kept";
 
-type Kept = { rows: number[]; set: DecorationSet };
+/** The rows kept drawn: the ones the selection ends in (where each
+ *  starts), and each table's rows near what its pane shows (by where the
+ *  table starts; tableSteady.ts says which). */
+type Kept = { held: number[]; near: Map<number, { first: number; last: number }>; set: DecorationSet };
 
-function keptRows(state: EditorState, prev: Kept | null, changed: boolean): Kept {
-  const rows: number[] = [];
+const fitKey = new PluginKey<Kept>("doklin-table-fit");
+/** What the tables of an editor said is near, not yet told to its plugin. */
+const nearSaid = new WeakMap<EditorView, Map<number, Near>>();
+const telling = new WeakSet<EditorView>();
+
+/** Tells the plugin, once whatever runs now has returned: a table says
+ *  its rows from inside an update of the editor too, which is no place to
+ *  start another. Still before anything is painted, and once for all the
+ *  tables that said theirs meanwhile. */
+function tellNear(view: EditorView): void {
+  if (telling.has(view)) return;
+  telling.add(view);
+  queueMicrotask(() => {
+    telling.delete(view);
+    const said = nearSaid.get(view);
+    nearSaid.delete(view);
+    if (said && said.size > 0 && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(fitKey, said));
+  });
+}
+
+function kept(state: EditorState, prev: Kept | null, tr: Transaction | null): Kept {
+  const held: number[] = [];
   for (const $pos of [state.selection.$anchor, state.selection.$head])
     for (let depth = $pos.depth; depth > 0; depth--)
       if ($pos.node(depth).type.spec.tableRole === "row") {
         const at = $pos.before(depth);
-        if (!rows.includes(at)) rows.push(at);
+        if (!held.includes(at)) held.push(at);
         break;
       }
-  if (prev && !changed && rows.length === prev.rows.length && rows.every((at, i) => at === prev.rows[i])) return prev;
-  if (rows.length === 0) return { rows, set: DecorationSet.empty };
-  const marks = rows.map((at) => Decoration.node(at, at + (state.doc.nodeAt(at)?.nodeSize ?? 0), { class: ROW_KEPT }));
-  return { rows, set: DecorationSet.create(state.doc, marks) };
+  let near = prev?.near ?? new Map<number, { first: number; last: number }>();
+  const said = tr?.getMeta(fitKey) as Map<number, Near> | undefined;
+  if ((tr?.docChanged && near.size > 0) || said) {
+    const next = new Map<number, { first: number; last: number }>();
+    for (const [pos, rows] of near) {
+      // A table is known by where it starts: followed through the change,
+      // and dropped with the table (what comes after a table that is gone
+      // may be another).
+      const to = tr?.docChanged ? tr.mapping.mapResult(pos) : null;
+      if (to?.deletedAfter) continue;
+      const at = to ? to.pos : pos;
+      if (state.doc.nodeAt(at)?.type.spec.tableRole === "table") next.set(at, rows);
+    }
+    for (const [pos, rows] of said ?? [])
+      if (rows) next.set(pos, rows);
+      else next.delete(pos);
+    near = next;
+  }
+  if (prev && !tr?.docChanged && near === prev.near && held.length === prev.held.length && held.every((at, i) => at === prev.held[i])) return prev;
+  const marks: Decoration[] = [];
+  const marked = new Set<number>();
+  const mark = (at: number, size: number) => {
+    if (marked.has(at)) return;
+    marked.add(at);
+    marks.push(Decoration.node(at, at + size, { class: ROW_KEPT }));
+  };
+  for (const [pos, rows] of near) {
+    const table = state.doc.nodeAt(pos);
+    if (!table) continue;
+    let at = pos + 1;
+    for (let row = 0; row < table.childCount && row <= rows.last; row++) {
+      const size = table.child(row).nodeSize;
+      if (row >= rows.first) mark(at, size);
+      at += size;
+    }
+  }
+  for (const at of held) mark(at, state.doc.nodeAt(at)?.nodeSize ?? 0);
+  return { held, near, set: marks.length > 0 ? DecorationSet.create(state.doc, marks) : DecorationSet.empty };
 }
 
 /** Fits the tables that changed, once the page is in step with the
- *  document and before any of it is painted, and keeps the rows the
- *  selection ends in drawn. */
+ *  document and before any of it is painted, and keeps drawn the rows the
+ *  selection ends in and the rows near what the pane shows. */
 export function tableFitPlugin(): Plugin<Kept> {
-  const key = new PluginKey<Kept>("doklin-table-fit");
   return new Plugin<Kept>({
-    key,
+    key: fitKey,
     state: {
-      init: (_, state) => keptRows(state, null, true),
-      apply: (tr, prev, _old, state) => (tr.docChanged || tr.selectionSet ? keptRows(state, prev, tr.docChanged) : prev),
+      init: (_, state) => kept(state, null, null),
+      apply: (tr, prev, _old, state) => (tr.docChanged || tr.selectionSet || tr.getMeta(fitKey) ? kept(state, prev, tr) : prev),
     },
     props: {
-      decorations: (state) => key.getState(state)?.set,
+      decorations: (state) => fitKey.getState(state)?.set,
     },
     view: (view) => {
       const fit = () => {

@@ -64,12 +64,12 @@ class ResizableTableNodeView extends TableNodeView {
   private colgroup: HTMLTableColElement;
   private drawing: TableDrawing;
 
-  constructor(node: Node, view: EditorView) {
+  constructor(node: Node, view: EditorView, getPos: () => number | undefined) {
     super(node);
     this.colgroup = document.createElement("colgroup");
     this.table.insertBefore(this.colgroup, this.contentDOM);
     updateColumnsOnResize(node, this.colgroup, this.table, COLUMN_MIN);
-    this.drawing = new TableDrawing(view, this.dom, this.table, this.colgroup, this.contentDOM, node);
+    this.drawing = new TableDrawing(view, getPos, this.dom, this.table, this.colgroup, this.contentDOM, node);
   }
 
   override update(node: Node): boolean {
@@ -89,7 +89,7 @@ class ResizableTableNodeView extends TableNodeView {
 
 export const resizableTableView = $view(
   tableSchema.node,
-  () => (node: Node, view: EditorView) => new ResizableTableNodeView(node, view)
+  () => (node: Node, view: EditorView, getPos: () => number | undefined) => new ResizableTableNodeView(node, view, getPos)
 );
 
 // ---------- Read-only views ----------
