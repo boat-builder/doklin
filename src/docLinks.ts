@@ -220,12 +220,16 @@ export function sectionName(path: string): string {
   return top === "Shared with me" && next ? documentName(next) : top;
 }
 
-/** A document's folder below the one at the top of the workspace: "GTM" for
- *  `Library/GTM/launch-plan.md`, "Finance" for
- *  `Shared with me/Finance/budget.md`. */
-export function folderWithin(path: string): string {
+/** A document's folder below its section's folder at the top of the
+ *  workspace: "GTM" for `Library/GTM/launch-plan.md`, "Finance" for
+ *  `Shared with me/Finance/budget.md`, "Deals" for `Founders/Deals/terms.md`
+ *  in the private library Founders. A private library's folder goes by the
+ *  library's name, which no path says, so the caller says when the document
+ *  is in a section (`inSection`): only the three fixed folders are known by
+ *  their names. */
+export function folderWithin(path: string, inSection = false): string {
   const parts = path.split("/").slice(0, -1);
-  const skip = ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
+  const skip = inSection || ["Library", "My files", "Shared with me"].includes(parts[0]) ? 1 : 0;
   return parts.slice(skip).join("/");
 }
 

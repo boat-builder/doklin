@@ -9165,18 +9165,40 @@ await test("web: who links to a document — the notes of every section the pers
   // The document's name without an extension is the same document.
   assert.deepEqual((await linkers("backlinks/Plan")).json, found.json);
 
-  // Somebody else is not told of a note in his My files.
+  // A private library he is in is a section of his: a note in it that
+  // links here is listed for him, by its record or — the library being at
+  // the top of the workspace, as My files is — by its path into Library.
+  const founders = "s-b1c4117e";
+  const made = await browser("/api/spaces", { method: "POST", cookie: WEB, body: { id: founders, kind: "team", name: "Backlink founders" } });
+  assert.equal(made.status, 201, made.text);
+  const deal = await put("Deals/Deal.md", note("[plan](../../Library/backlinks/Plan.md)\n"), `&space=${founders}`);
+  const terms = await put("Terms.md", {
+    ...note("See [the plan](Elsewhere/Plan.md).\n"),
+    meta: { text: `{"doklin":"meta","v":1}\n{"t":"link","id":"Elsewhere/Plan.md","file":"${plan.json.md.fid}"}\n`, ifRev: null },
+  }, `&space=${founders}`);
+  assert.deepEqual([deal.status, terms.status], [200, 200], deal.text + terms.text);
+  const inLibrary = (await linkers("backlinks/Plan.md")).json.to.filter((l) => l.space === founders);
+  assert.deepEqual(
+    inLibrary.map((l) => l.fid).sort(),
+    [deal.json.md.fid, terms.json.md.fid].sort(),
+    "the notes of his private library that link here, by path and by record",
+  );
+
+  // Somebody else is not told of a note in his My files, nor of one in a
+  // private library she is not in: to her there is no such library.
   const alice = await codeFor("WEB00000000000000006", MEMBER);
   const hers = cookieOf(await browser("/api/web/session", { method: "POST", body: { code: alice, deviceId: "d-alice-links", deviceName: "Firefox" } }));
   const asAlice = await linkers("backlinks/Plan.md", "", { cookie: hers, device: "d-alice-links" });
   assert.deepEqual(asAlice.json.to.map((l) => l.fid), [filed.json.md.fid, beside.json.md.fid]);
   assert.equal((await linkers("Mine.md", `&space=${space}`, { cookie: hers, device: "d-alice-links" })).status, 404, "nor is his My files hers to ask about");
+  assert.equal((await linkers("Terms.md", `&space=${founders}`, { cookie: hers, device: "d-alice-links" })).status, 404, "nor his private library");
   assert.equal((await browser("/api/auth/session", { method: "DELETE", cookie: hers })).status, 204);
 
   assert.equal((await linkers("backlinks/Nothing.md")).status, 404);
   assert.equal((await browser("/api/web/links?path=backlinks/Plan.md")).status, 401, "no cookie, nobody");
   assert.equal((await browser("/api/web/folder?path=backlinks", { method: "DELETE", cookie: WEB })).status, 200);
   assert.equal((await browser(`/api/web/doc?path=Mine.md&space=${space}`, { method: "DELETE", cookie: WEB })).status, 200);
+  assert.equal((await browser(`/api/spaces/${founders}`, { method: "DELETE", cookie: WEB })).status, 200);
 });
 
 await test("web: a search narrows by tags — tag=name:value or a name alone, with text or none, and then every such note is listed", async () => {

@@ -195,7 +195,8 @@ class MentionList {
       } else {
         const doc = found.doc;
         name.textContent = documentName(doc.path);
-        where.textContent = folderWithin(doc.path);
+        // In a space, its first folder is its section's: a private library's too.
+        where.textContent = folderWithin(doc.path, doc.section !== null);
         if (links.note && doc.section !== links.note.section) {
           const section = line.appendChild(document.createElement("span"));
           section.className = "section";

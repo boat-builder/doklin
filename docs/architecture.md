@@ -335,7 +335,10 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   browser and on the iPhone ([ios.md](ios.md)): by name, each with its
   folder, and its section when that is another than the document's. No
   notes, no list. Which notes link to a document is one rule on every
-  surface ([cloud.md](cloud.md) *Links*).
+  surface ([cloud.md](cloud.md) *Links*). A folder is said below its
+  section's (`folderWithin`): a private library's goes by the library's
+  name, so the caller says when a document is in a section (`inSection`
+  here, `doc.section` in the `@` list).
 - `Documents.linkers(root, path)` answers them, workspace-relative as
   `documents` lists paths: the Mac off the notes on disk (`cloud_linkers`),
   a browser from the worker's index (`GET /api/web/links`, with search's

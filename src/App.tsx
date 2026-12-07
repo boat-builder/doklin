@@ -6270,6 +6270,10 @@ export default function App() {
     const spaces = JSON.parse(spacesSaid) as CloudSpace[] | null;
     return spaces && { spaces };
   }, [spacesSaid]);
+  // Whether the note at a workspace-relative path is in a section, where
+  // the workspace has them: its first folder is then that section's, which
+  // for a private library is called what the library is (`folderWithin`).
+  const inSection = useCallback((rel: string) => sections !== null && placeOf(sections, rel).kind !== "nowhere", [sections]);
   const meId = cloudForRoot?.meId ?? null;
   const sharesNamed = useMemo(() => {
     const named = new Map<string, ShareNamed>();
@@ -6940,6 +6944,7 @@ export default function App() {
               root={workspaceRoot!}
               path={paneTab!.path}
               sections={syncsHere}
+              inSection={inSection}
               refreshToken={treeRefreshToken}
               bar={showHtmlHere}
               onOpen={(path, newTab) => followLinker(path, side, newTab)}

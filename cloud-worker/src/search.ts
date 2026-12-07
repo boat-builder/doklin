@@ -153,10 +153,14 @@ function lowerPaths(m: Manifest): Map<string, string> {
  * what a save writes (`linksToSave`, src/docLinks.ts): only into the note's
  * own section or into Library, never from outside into a My files or
  * something shared. Where a share is is each person's own (agentPlace.ts),
- * so a path that names one, the note's own included, is not followed.
+ * so a path that names one, the note's own included, is not followed. A
+ * private library (`top`) is at the top of the workspace on every device,
+ * as Library and a My files are, under a name of its own that a path cannot
+ * be held to.
  */
 function targetsOf(
   space: string,
+  top: boolean,
   path: string,
   text: string,
   metaText: string | null,
@@ -165,7 +169,8 @@ function targetsOf(
   workspace: string | null,
 ): string[] {
   const records = metaText === null ? [] : parseEntityMeta(metaText).links;
-  const mount = space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : `${SHARED_FOLDER}/\u0000`;
+  const mount =
+    space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : top ? "\u0000" : `${SHARED_FOLDER}/\u0000`;
   const out = new Set<string>();
   for (const link of linksIn(text)) {
     const page = pageLinkOf(link.href);
@@ -279,6 +284,9 @@ async function catchUp(
   around: () => Promise<Around>,
 ): Promise<{ pending: number; reads: number }> {
   const space = spaceOf(env);
+  // Whether the space is a private library is the route's to say, which
+  // opened it (`spaceEnv`): an id alone does not tell one from a share.
+  const top = env.SPACE?.kind === "team";
   const want = searchable(m);
   const stale = [...want].filter(([fid, w]) => state.held[fid] !== w.signature);
   const dead = Object.keys(state.held).filter((fid) => !want.has(fid));
@@ -324,7 +332,7 @@ async function catchUp(
     if (text === null) return null;
     const path = w.text.file.path;
     const md = isMarkdownPath(path);
-    const targets = md ? targetsOf(space, path, text, metaText, own, library, context.workspace) : [];
+    const targets = md ? targetsOf(space, top, path, text, metaText, own, library, context.workspace) : [];
     return { fid, w, text: folded(path, text, metaText), targets, pairs: md ? pairsOf(text) : [] };
   });
 

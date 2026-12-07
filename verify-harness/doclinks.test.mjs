@@ -43,6 +43,7 @@ const {
   recordsLine,
   splitLinkRecords,
   sectionOf,
+  folderWithin,
   sectionName,
   whoCanOpen,
   pickNotice,
@@ -382,6 +383,14 @@ const NOTE_IN = "Library/Roadmap/q1.md";
     "a note in a private library, linked from Library",
   );
   assert.equal(sectionName("Founders/Deals/terms.md"), "Founders", "a private library goes by its folder");
+  // A document's folder is said below its section's: the three fixed
+  // folders by their names, a private library's when it is said to be one.
+  assert.equal(folderWithin("Library/GTM/launch-plan.md"), "GTM");
+  assert.equal(folderWithin("Shared with me/Finance/budget.md"), "Finance");
+  assert.equal(folderWithin("My files/todo.md"), "");
+  assert.equal(folderWithin("Founders/Deals/terms.md", true), "Deals", "a private library's folder is its section's");
+  assert.equal(folderWithin("Founders/terms.md", true), "");
+  assert.equal(folderWithin("Scratch/Deep/x.md"), "Scratch/Deep", "a folder in no section is all its own");
   assert.equal(pickNotice(plan, "s-board"), null, "Library opens for everyone");
   assert.equal(pickNotice(board, "s-board"), null, "its own section");
   assert.equal(pickNotice(board, "p-me"), null, "nobody else reads a note in My files");

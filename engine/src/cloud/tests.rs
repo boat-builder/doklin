@@ -8090,6 +8090,22 @@ async fn a_private_library_is_a_folder_at_the_top_that_only_its_people_receive()
     assert_eq!(bob.engine.follow(link.space.as_deref(), &link.file).as_deref(), Some("Founders/Deals/terms.md"));
     assert_eq!(carol.engine.follow(link.space.as_deref(), &link.file), None);
 
+    // *Linked from* reads a library as it reads any section: a note in it
+    // that links into Library is listed on its people's devices, by its
+    // path under the library's folder. Carol's device holds no such note.
+    put(&alice, "Library/handbook.md", "# Handbook\n");
+    put(&alice, "Founders/notes.md", "See [the handbook](../Library/handbook.md).\n");
+    alice.sync().await;
+    bob.sync().await;
+    carol.sync().await;
+    let linked_from = |d: &Device| {
+        let asked = d.engine.linkers_ask("Library/handbook.md").expect("a document of Library");
+        crate::links::linkers(&crate::links::Cache::default(), &d.root.path().to_string_lossy(), &asked)
+    };
+    assert_eq!(linked_from(&alice), ["Founders/notes.md"]);
+    assert_eq!(linked_from(&bob), ["Founders/notes.md"]);
+    assert_eq!(linked_from(&carol), Vec::<String>::new(), "nobody outside a library is told what in it links where");
+
     // A folder in it is shared with somebody outside it, as one in My files
     // is: it stays where it is for the library's people.
     let deals = alice.engine.share(&at(&alice, "Founders/Deals"), &[member_of(&carol)]).await.unwrap();
