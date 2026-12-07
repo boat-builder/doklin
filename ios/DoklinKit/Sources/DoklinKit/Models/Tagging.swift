@@ -183,13 +183,14 @@ extension Workspace {
             ? [[TagFilter(name: from, value: nil)]]
             : edit.renames.map { [TagFilter(name: from, value: $0.from)] }
         let files = self.files
+        let status = self.status
         var tried = Set<String>()
         var failed: [String] = []
         var wrote: [String] = []
         var changed = 0
         for filters in queries {
             let found = await Task.detached(priority: .userInitiated) {
-                files.search("", in: files.sectionFolders(), tags: filters)
+                files.search("", in: files.sectionFolders(in: status), tags: filters)
             }.value
             for result in found where tried.insert(result.path.lowercased()).inserted {
                 let (problem, written) = rewriting(result.path) { text in

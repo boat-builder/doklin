@@ -262,8 +262,8 @@ final class TreeTests: XCTestCase {
         let workspace = Workspaces(remembered: defaults).workspace(root.path)
         let tree = TreeModel(workspace: workspace, defaults: defaults)
         tree.load()
-        // The three headings as the Mac's sidebar has them, each its
-        // folder's insides; what is in none after them.
+        // The headings as the Mac's sidebar has them, each its folder's
+        // insides; what is in none after them.
         XCTAssertEqual(tree.groups.map(\.section), [.library, .mine, .shared, .nowhere])
         XCTAssertEqual(tree.groups.map(\.folder), ["Library", "My files", "Shared with me", ""])
         XCTAssertEqual(tree.groups[0].rows.map(\.entry.path), ["Library/Product", "Library/Team", "Library/welcome.md"])
@@ -288,20 +288,21 @@ final class TreeTests: XCTestCase {
         XCTAssertTrue(again.groups[0].rows.contains { $0.entry.path == "Library/Product/Plans/beta.md" })
     }
 
-    func testTheThreeHeadingsAreThereEvenWhenTheirFoldersAreNotAndStraysOnlyWhenThereAreAny() async throws {
+    func testLibraryAndMyFilesAreThereEvenWhenTheirFoldersAreNotSharedWithMeAndStraysOnlyWhenThereAreAny() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("doklin-tree-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("my files"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "tree-\(UUID().uuidString)"))
         let tree = TreeModel(workspace: Workspaces(remembered: defaults).workspace(root.path), defaults: defaults)
         tree.load()
-        XCTAssertEqual(tree.groups.map(\.section), [.library, .mine, .shared])
-        XCTAssertEqual(tree.groups.map(\.folder), ["Library", "my files", "Shared with me"], "a folder as the disk spells it, else as doklin does")
-        XCTAssertEqual(tree.groups.map(\.rows), [[], [], []])
-        XCTAssertEqual(tree.groups.map(\.section.emptyHint), [
+        // Shared with me is listed only while it holds something, as in the
+        // Mac's sidebar.
+        XCTAssertEqual(tree.groups.map(\.section), [.library, .mine])
+        XCTAssertEqual(tree.groups.map(\.folder), ["Library", "my files"], "a folder as the disk spells it, else as doklin does")
+        XCTAssertEqual(tree.groups.map(\.rows), [[], []])
+        XCTAssertEqual(tree.groups.map(\.emptyHint), [
             "No documents yet. Make one with the plus above.",
             "Only you can open what you put here, until you share it.",
-            "What other people share with you shows here.",
         ])
     }
 
