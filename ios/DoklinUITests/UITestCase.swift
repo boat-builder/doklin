@@ -83,6 +83,19 @@ class UITestCase: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
     }
 
+    /// Swipe a row for a button under it, and wait for the button. On CI a
+    /// swipe has moved nothing (the row never left its place); a person
+    /// swipes again, and so does this. A row already open stays open under
+    /// another swipe: no row here takes a full swipe as its button.
+    @discardableResult
+    func swipe(_ row: XCUIElement, for button: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        for _ in 0..<3 {
+            row.swipeLeft()
+            if button.waitForExistence(timeout: 5) { return button }
+        }
+        return expect(button, what, timeout: 5, file: file, line: line)
+    }
+
     /// Scroll a list until something in it is on screen, clear of the bars:
     /// the navigation bar over its top, and the tab bar and the bar over it
     /// along the bottom edge. A row half under a bar counts as hittable,

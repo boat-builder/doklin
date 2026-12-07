@@ -60,14 +60,12 @@ final class CommentsUITests: UITestCase {
         record("a thread, answered")
 
         // The reply deleted: the thread stays.
-        expect(marked("reply-\(id)-1"), "the reply").swipeLeft()
-        expect(app.buttons["Delete reply"], "Delete reply on the reply").tap()
+        swipe(expect(marked("reply-\(id)-1"), "the reply"), for: app.buttons["Delete reply"], "Delete reply on the reply").tap()
         XCTAssertTrue(text(containing: "And a reply.").waitForNonExistence(timeout: 15), "the deleted reply is still listed")
         expect(text(containing: "From the phone."), "the thread, still there")
 
         // Removed: the conversation goes, the words stay.
-        expect(marked("thread-\(id)"), "the new thread's first comment").swipeLeft()
-        expect(app.buttons["Remove"], "Remove on the thread").tap()
+        swipe(expect(marked("thread-\(id)"), "the new thread's first comment"), for: app.buttons["Remove"], "Remove on the thread").tap()
         expect(text(containing: "The whole conversation goes"), "the confirmation")
         app.buttons["Remove"].firstMatch.tap()
         XCTAssertTrue(text(containing: "On “more after it”").waitForNonExistence(timeout: 15), "the removed thread is still listed")
