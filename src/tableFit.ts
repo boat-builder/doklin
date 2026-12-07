@@ -234,10 +234,15 @@ export class TableDrawing {
     if (pos === undefined || !row || column < 0 || column >= row.childCount) return;
     let cell = pos + 2;
     for (let i = 0; i < column; i++) cell += row.child(i).nodeSize;
+    // The focus first: an editor without it leaves the page's selection
+    // where it is, and then scrolls to nothing.
+    this.view.focus();
     const state = this.view.state;
     const end = state.doc.resolve(cell + row.child(column).nodeSize - 1);
     this.view.dispatch(state.tr.setSelection(Selection.near(end, -1)).scrollIntoView());
-    this.view.focus();
+    // A note that cannot be edited takes no focus: its cell is shown all
+    // the same.
+    if (!this.view.editable) this.body.firstElementChild?.children[column]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   /** The rows near what the pane shows, for the plugin to keep drawn. */
@@ -267,7 +272,11 @@ export class TableDrawing {
     if (this.aside || !(inline > 0)) return;
     const look = this.look;
     const stale = !look || Math.abs(inline - (textWidth(look.font, "0") + look.around)) > 0.5;
-    if (!stale && !this.guessed) return;
+    if (!stale && !this.guessed) {
+      // Put on a page as it was drawn: only its pane is new.
+      this.place.place(false);
+      return;
+    }
     if (stale && look) {
       texts.delete(look.font);
       this.known.delete(look.key);
@@ -312,12 +321,20 @@ export class TableDrawing {
       this.headed = false;
       this.place.header();
     }
-    // A table with more rows or fewer, or laid out another way: which of
-    // them are near is asked again, now.
-    if (this.rows !== this.node.childCount) {
-      this.rows = this.node.childCount;
-      this.place.place();
-    }
+    if (this.widths()) this.draw();
+    // Last, so that a pane that looks at the table now sees its columns as
+    // they will be painted: the page is laid out for it there and then. A
+    // table with more rows or fewer, or laid out another way, is looked
+    // at again.
+    const rows = this.node.childCount;
+    this.place.place(rows !== this.rows);
+    this.rows = rows;
+  }
+
+  /** The widths of the columns that have none of their own, into
+   *  `fitted`. False where the table is not on a page yet: the probe says
+   *  when it is. */
+  private widths(): boolean {
     const table = this.node;
     const saved = savedWidths(table);
     const open = new Map<number, number>();
@@ -326,8 +343,7 @@ export class TableDrawing {
     });
     if (open.size > 0) {
       const look = (this.look ??= this.read());
-      // Not on a page yet: the probe says when it is.
-      if (!look) return;
+      if (!look) return false;
       let known = this.known.get(look.key);
       if (!known) this.known.set(look.key, (known = new WeakMap()));
       const ask: { cell: Node; col: number; row: number; at: number }[] = [];
@@ -376,7 +392,7 @@ export class TableDrawing {
       }
     }
     this.fitted = saved.map((_, col) => (open.has(col) ? Math.max(COLUMN_MIN, Math.ceil(open.get(col) as number)) : 0));
-    this.draw();
+    return true;
   }
 
   /** The list as it stands: the width a column's own element says (a saved

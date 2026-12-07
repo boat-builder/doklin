@@ -178,6 +178,8 @@ class Pane {
    *  are read before any is written: the page is laid out once for the
    *  lot. */
   sized(): void {
+    // A table moved off with its editor is another pane's now, or none's.
+    for (const table of [...this.tables]) table.place(false);
     const rooms = new Map<Element, { left: number; right: number }>();
     const read = [...this.tables].map((table) => [table, table.measure(rooms)] as const);
     for (const [table, free] of read) table.fill(free);
@@ -234,7 +236,13 @@ export class TablePlace {
   private stale = true;
   private stuck = false;
   private held = false;
-  private along = () => this.edges();
+  /** How far the table is scrolled sideways, as its scroller last said:
+   *  asking the scroller has the page laid out there and then. */
+  private across = 0;
+  private along = () => {
+    this.across = this.parts.scroller.scrollLeft;
+    this.edges();
+  };
 
   /** A table's pieces, the editor's element (a table that is a block of
    *  the note is its child, and the note's room is the box around it), and
@@ -289,10 +297,13 @@ export class TablePlace {
     this.over?.remove();
   }
 
-  /** The table's rows changed, or how they are laid out: the pane looks
-   *  again now, before anything is painted. */
-  place(): void {
-    this.join()?.sized();
+  /** The table's pane, found if the table had none or is in another now.
+   *  The pane looks again now, before anything is painted, when the table
+   *  is new to it or `changed`: its rows, or how they are laid out. */
+  place(changed: boolean): void {
+    const was = this.at;
+    const pane = this.join();
+    if (pane && (changed || this.at !== was)) pane.sized();
   }
 
   /** The table is this wide now, all of it. */
@@ -385,7 +396,7 @@ export class TablePlace {
   /** The edges more of the table lies past, and the header's copy moved
    *  along with the table. */
   private edges(): void {
-    const at = this.seen > 0 ? this.parts.scroller.scrollLeft : 0;
+    const at = this.seen > 0 ? this.across : 0;
     const before = at > 0.5;
     const after = this.seen > 0 && this.wide - at > this.seen + 0.5;
     if (before || after || this.over) {
