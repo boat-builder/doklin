@@ -725,6 +725,10 @@ public final class Workspace: Identifiable {
     /// them (`cloud_documents`): what links to documents are resolved
     /// against.
     public private(set) var documents = DocumentIndex([])
+    /// The same once the engine has listed them, nil before: whatever asks
+    /// is on a document, which is one of them, so a list with none in it is
+    /// one not heard yet.
+    public var knownDocuments: DocumentIndex? { documents.documents.isEmpty ? nil : documents }
     /// The workspace's people, then its agents, as the engine last listed
     /// them (`cloud_directory`): whom a mention can mean, and by what name.
     public private(set) var directory: [DirectoryPerson] = []

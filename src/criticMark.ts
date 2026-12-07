@@ -123,7 +123,9 @@ export const criticCommentSchema = $markSchema(CRITIC_MARK, () => ({
 //   parse — split text nodes matching the CriticMarkup pattern into
 //     `criticComment` mdast nodes, unify runs that share a thread id (first
 //     run's entries win), resolve bare `{>>#id<<}` refs onto their thread,
-//     and unwrap refs whose thread is gone.
+//     and unwrap refs whose thread is gone. What a comment says is taken
+//     out of the markdown before the parser reads it (`shieldComments`):
+//     nothing in a comment is markdown.
 // Must be a normal `function` (not an arrow) so `this` is the unified processor.
 export const criticRemark = $remark("criticComment", () => {
   return function (this: any) {
@@ -144,12 +146,87 @@ export const criticRemark = $remark("criticComment", () => {
         },
       },
     });
+    // Every parse goes through here: a note read in, one replaced, a paste.
+    const parse = this.parser as (((doc: string, file: unknown) => any) & { shielded?: true }) | undefined;
+    if (parse && !parse.shielded) {
+      const plain = (anchor: string) => isPlainText(parse(`{==${anchor}==}`, undefined));
+      const shielded = (doc: string, file: unknown) => parse(shieldComments(String(doc), plain), file);
+      shielded.shielded = true as const;
+      this.parser = shielded;
+    }
     return (tree: any) => {
       splitCriticTextNodes(tree);
       resolveThreadRefs(tree);
+      unshieldTree(tree);
     };
   };
 });
+
+/* ---------- Nothing in a comment is markdown ---------- */
+//
+// In the editor's markdown a thread's entries sit inline, `{>>…<<}`, in the
+// paragraph of their anchor, and a comment is found where the whole of it
+// is one run of text. A comment that says a web address, an email address,
+// `*this*` or a link would be cut up by the markdown parser before it was
+// found, and lost. So before the parser reads a note, what each span says
+// is written as a shield: a private-use character, the words in hex, the
+// character again. Nothing in that is markdown. The tree pass reads the
+// words back for the comments it finds, and puts every other shield back
+// as the words it stood for (in code, where a comment is only text).
+//
+// Shielded only where it can be a comment: after an anchor that is plain
+// words (anything else in an anchor already keeps a comment from being
+// found, and is left for markdown as it always was), and never across a
+// blank line, which ends a paragraph.
+
+const SHIELD = "\u{E001}";
+const SHIELDED_RE = /\u{E001}((?:[0-9a-f]{4})*)\u{E001}/gu;
+const SPAN_SAID_RE = /\{>>([\s\S]*?)<<\}/g;
+const BLANK_LINE_RE = /\n[ \t]*\n/;
+
+const toHex = (text: string): string => {
+  let hex = "";
+  for (let i = 0; i < text.length; i += 1) hex += text.charCodeAt(i).toString(16).padStart(4, "0");
+  return hex;
+};
+
+const fromHex = (hex: string): string => {
+  let text = "";
+  for (let i = 0; i < hex.length; i += 4) text += String.fromCharCode(parseInt(hex.slice(i, i + 4), 16));
+  return text;
+};
+
+/** Markdown with what each comment says shielded from the parser. `plain`:
+ *  whether an anchor is plain words, one run of text. */
+export function shieldComments(md: string, plain: (anchor: string) => boolean): string {
+  if (!md.includes("{>>")) return md;
+  return md.replace(new RegExp(CRITIC_BLOCK_RE.source, "g"), (whole: string, anchor: string, spans: string) => {
+    if (whole.includes(SHIELD) || BLANK_LINE_RE.test(whole) || !plain(anchor)) return whole;
+    return `{==${anchor}==}${spans.replace(SPAN_SAID_RE, (_span, said: string) => `{>>${SHIELD}${toHex(said)}${SHIELD}<<}`)}`;
+  });
+}
+
+/** Text with every shield in it back as the words it stood for. */
+export const unshield = (text: string): string =>
+  text.includes(SHIELD) ? text.replace(SHIELDED_RE, (_shield, hex: string) => fromHex(hex)) : text;
+
+/** Whether a parsed anchor is one paragraph of one run of text. */
+function isPlainText(tree: any): boolean {
+  const blocks = tree?.children;
+  if (!Array.isArray(blocks) || blocks.length !== 1 || blocks[0].type !== "paragraph") return false;
+  const runs = blocks[0].children;
+  return Array.isArray(runs) && runs.length === 1 && runs[0].type === "text";
+}
+
+/** Every shield no comment took, back as its words: in code, in html, in a
+ *  link's address, in text that is no comment after all. */
+function unshieldTree(node: any): void {
+  if (!node || typeof node !== "object") return;
+  for (const key of Object.keys(node)) {
+    if (key !== "type" && typeof node[key] === "string") node[key] = unshield(node[key]);
+  }
+  if (Array.isArray(node.children)) for (const child of node.children) unshieldTree(child);
+}
 
 // Walk the mdast tree and split every `text` node whose value contains the
 // CriticMarkup pattern into [text, criticComment, text, …]. Hand-rolled
@@ -177,7 +254,7 @@ function splitCriticText(value: string): any[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(value)) !== null) {
     if (m.index > last) out.push({ type: "text", value: value.slice(last, m.index) });
-    const parsed = parseSpans(m[2]);
+    const parsed = parseSpans(unshield(m[2]));
     const node: any = {
       type: "criticComment",
       children: [{ type: "text", value: m[1] }],

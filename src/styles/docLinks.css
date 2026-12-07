@@ -11,6 +11,27 @@
   cursor: default;
 }
 
+/* A link to a document in a comment's words (src/CommentsRail.tsx): a link
+   as the note's own are, no underline until hovered. One whose file can't be
+   opened here is greyed as the note's is, and still says so when clicked. */
+.comment-link {
+  color: var(--link);
+  cursor: pointer;
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+.comment-link:hover {
+  text-decoration-line: underline;
+}
+
+.comment-link.doc-link-closed {
+  color: var(--text-3);
+  text-decoration-color: var(--border-strong);
+  cursor: default;
+}
+
 /* A mention of a person: a pill with their name, one unit in the text. In
    a comment's body too (src/CommentsRail.tsx). The iPhone's reader draws it
    by these two rules (`InlineText.attributed`, ios/Doklin/MarkdownView.swift:

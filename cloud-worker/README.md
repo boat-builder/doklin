@@ -385,7 +385,9 @@ GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -pa
     -version, -html-behind: 1; values percent-encoded. clean=1 strips markers; info=1 → JSON
     row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
-GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body}]}]}
+GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
+    links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
+    `links`'s from: [{words, path} | {words, closed: true}]
 GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
     document by its stem; a file that moved to another section is followed there. 404 for every
     page this agent cannot open, alike
@@ -424,7 +426,8 @@ POST   move {from, to, dryRun?}  document/folder; to ending in /, or a section's
 comment:
 POST   comments {path, on, body, v?} → 201 {path, thread, version, on, line?|tag?}
        {path, thread, body} → 200 {path, thread, version, comments}
-       each with mentions?, newMentions?, notMentions? of the comment's body, as a write's
+       each with mentions?, newMentions?, notMentions? of the comment's body, as a write's,
+       and links? of it, as GET comments answers them
 DELETE comments?path=&thread= → {path, thread, version, removed}
 publish:
 PUT    pages {path, slug?, title?, desc?}  document or folder/; a section's own folder is the
