@@ -122,6 +122,8 @@ public final class Workspaces {
     /// asking for a new line. Held in memory only.
     @ObservationIgnored private var bought: (endpoint: String, code: String, redeemed: Redeemed)?
     @ObservationIgnored private var starting = false
+    /// Those waiting for the engine's first answer (`answered`).
+    @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
     /// What is shared that this person is giving up here — leaving it, or
     /// deleting it for everyone — as `<root>/<path>` lowercased: when one
     /// goes, that is no news to them.
@@ -189,7 +191,7 @@ public final class Workspaces {
             try Engine.shared.start(setup)
         } catch {
             failure = (error as? DoklinError)?.message ?? error.localizedDescription
-            ready = true
+            isReady()
             return
         }
         Task {
@@ -198,9 +200,24 @@ public final class Workspaces {
             await followLayoutMoved()
             // Every connected workspace has a history of its own here.
             try? await Engine.shared.run("versions_reconcile")
-            ready = true
+            isReady()
             await focus()
         }
+    }
+
+    /// The engine has answered, or could not start: whoever waited goes on.
+    private func isReady() {
+        ready = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+
+    /// Returns once the engine has answered for the first time (`ready`):
+    /// at once when it has, and otherwise when it does. What launched the
+    /// app — a link, a banner — waits here for the model it is shown in.
+    private func answered() async {
+        if ready { return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 
     /// Ask the engine for its whole model again.
@@ -295,9 +312,7 @@ public final class Workspaces {
     /// why not — which never tells a deleted page from one in a folder this
     /// person is not in: a link is an address, never access.
     public func follow(_ url: URL) async {
-        for _ in 0..<100 where !ready {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
+        await answered()
         let target: PageLinkTarget
         do {
             target = try await Engine.shared.call("cloud_link_target", ["url": .string(url.absoluteString)])
@@ -716,9 +731,7 @@ public final class Workspaces {
     /// domain is asked now for what the banner is about, rather than at the
     /// next poll.
     public func chose(notification id: String?, ws: String?) async {
-        for _ in 0..<100 where !ready {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
+        await answered()
         guard let ws, let status = statuses.first(where: { $0.wsId == ws }) else { return }
         try? await Engine.shared.run("cloud_pushed", ["ws": .string(ws)])
         guard let id else {
