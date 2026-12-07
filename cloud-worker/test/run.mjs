@@ -9020,6 +9020,125 @@ await test("web: who links to a document — the notes of every section the pers
   assert.equal((await browser(`/api/web/doc?path=Mine.md&space=${space}`, { method: "DELETE", cookie: WEB })).status, 200);
 });
 
+await test("web: a move writes the links around it and says how many are left — `POST links` goes on; a note this browser has open is written and one another device has open is not; while the index of links reads up the move is not made; a folder carried to another section in parts has its links written once all of it is there", async () => {
+  const space = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
+  const put = (path, text, extra = "", meta = null) =>
+    browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, {
+      method: "PUT",
+      cookie: WEB,
+      body: { md: { text, ifRev: null }, ...(meta === null ? {} : { meta: { text: meta, ifRev: null } }) },
+    });
+  const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
+  const relink = (body) => browser("/api/web/links", { method: "POST", cookie: WEB, body });
+  /** As the browser does it (`carry`, src/web/saving.ts): the move asked for
+   *  again while the index reads up or a folder is still on its way, then its
+   *  links to the end. Answers the last move's answer and what was written. */
+  const carried = async (ask) => {
+    let moved = await move(ask);
+    let parts = 1;
+    for (; moved.status === 202 || (moved.status === 200 && moved.json.remaining); parts += 1) {
+      assert.ok(parts < 40, "the move never came to an end");
+      moved = await move(ask);
+    }
+    assert.equal(moved.status, 200, moved.text);
+    let links = moved.json.links;
+    let rewritten = links.rewritten;
+    let skipped = links.skipped ?? 0;
+    for (let asked = 0; links.left !== 0; asked += 1) {
+      assert.ok(asked < 60, "the links never came to an end");
+      const round = await relink({ ...ask, ...(links.next === undefined ? {} : { after: links.next }) });
+      if (round.status === 202) continue;
+      assert.equal(round.status, 200, round.text);
+      links = round.json;
+      rewritten += links.rewritten;
+      skipped += links.skipped ?? 0;
+    }
+    return { moved, parts, rewritten, skipped };
+  };
+  const text = async (path, at = "") => {
+    const m = at === "" ? await sharedManifest() : spaceManifest(at);
+    const [fid, file] = fileAt(m, path);
+    return fid ? fake.store.get(`${at === "" ? "" : `spaces/${at}/`}blobs/${fid}/${file.hash}`).bytes.toString("utf8") : undefined;
+  };
+
+  for (const [path, body, extra] of [
+    ["relink/Plan.md", "# Plan\n", ""],
+    ["relink/Beside.md", "See [Plan](Plan.md).\n", ""],
+    ["relink/Open.md", "Open here: [the plan](Plan.md).\n", ""],
+    ["relink/Held.md", "Held there: [the plan](Plan.md).\n", ""],
+    ["Mine.md", "[see](../Library/relink/Plan.md)\n", `&space=${space}`],
+  ]) {
+    const made = await put(path, body, extra);
+    assert.equal(made.status, 200, `${path}: ${made.text}`);
+  }
+  const lease = (path, device) =>
+    db.run("INSERT OR REPLACE INTO leases (space_id, path, device_id, member_id, device_name, until) VALUES ('', ?, ?, ?, 'A device', ?)", path, device, ALICE.id, Date.now() + 60_000);
+  lease("relink/open.md", BROWSER_DEVICE);
+  lease("relink/held.md", "d-ghost");
+
+  const renamed = await carried({ from: { space: "", path: "relink/Plan.md" }, to: { space: "", path: "relink/Goal.md" }, kind: "document" });
+  assert.deepEqual([renamed.moved.json.kind, renamed.moved.json.from, renamed.moved.json.to], ["document", "relink/Plan", "relink/Goal"]);
+  assert.ok(renamed.moved.json.etag && renamed.moved.json.over, "the move is answered as any change: the manifest it made and the one it was made to");
+  assert.deepEqual([renamed.rewritten, renamed.skipped], [3, 1]);
+  assert.equal(await text("relink/Beside.md"), "See [Goal](Goal.md).\n", "a link by the document's name has its name now");
+  assert.equal(await text("relink/Open.md"), "Open here: [the plan](Goal.md).\n", "what this browser has open is its own to have written");
+  assert.equal(await text("relink/Held.md"), "Held there: [the plan](Plan.md).\n", "what another device has open is left alone");
+  assert.equal(await text("Mine.md", space), "[see](../Library/relink/Goal.md)\n", "the person's own My files");
+  assert.notEqual((await sharedManifest()).seq, 0);
+  const etagAfter = (await call("/api/manifest", { token: OWNER })).headers.get("x-manifest-etag");
+  assert.notEqual(etagAfter, renamed.moved.json.etag, "the notes were written after the move, in a write of their own");
+
+  // The index of links behind: the move waits for it, and nothing moves meanwhile.
+  await macWrite((m, putFile) => {
+    for (let i = 1; i <= 12; i += 1) putFile(`relink/Mac/m${i}.md`, `# m${i}\n\nSee [Goal](../Goal.md).\n`);
+  });
+  const before = (await sharedManifest()).seq;
+  const ask = { from: { space: "", path: "relink/Goal.md" }, to: { space: "", path: "relink/Aim.md" }, kind: "document" };
+  const waiting = await move(ask);
+  assert.deepEqual([waiting.status, waiting.json.indexing], [202, true], waiting.text);
+  assert.equal((await sharedManifest()).seq, before, "not moved yet");
+  assert.equal((await move({ ...ask, to: { space: "", path: "relink/Beside.md" } })).status, 409, "a name that is taken is refused at once");
+  const again = await carried(ask);
+  assert.deepEqual([again.rewritten, again.skipped], [15, 1], "the three and the Mac's twelve");
+  assert.equal(await text("relink/Mac/m12.md"), "# m12\n\nSee [Aim](../Aim.md).\n");
+  // Asked for anyway, it is made at once.
+  await macWrite((m, putFile) => {
+    for (let i = 1; i <= 12; i += 1) putFile(`relink/Unread/u${i}.md`, `# u${i}\n`);
+  });
+  const anyway = await move({ from: { space: "", path: "relink/Aim.md" }, to: { space: "", path: "relink/Goal.md" }, kind: "document", anyway: true });
+  assert.equal(anyway.status, 200, anyway.text);
+  assert.ok("links" in anyway.json);
+  db.run("DELETE FROM leases WHERE path LIKE 'relink/%'");
+
+  // A folder is not moved onto another: after a move, what is under where it went is what moved.
+  assert.equal((await put("relink/Other/Else.md", "# Else\n")).status, 200);
+  const onto = await move({ from: { space: "", path: "relink/Mac" }, to: { space: "", path: "relink/Other" }, kind: "folder" });
+  assert.equal(onto.status, 409, onto.text);
+  assert.match(onto.json.error, /there is already a folder at "relink\/Other"/);
+
+  // A folder of more files than a request carries, from My files to
+  // Library: in parts, and its links once all of it is there — the ones out
+  // of it, and the ones into it from the person's own My files.
+  for (let i = 1; i <= 10; i += 1) {
+    const n = String(i).padStart(2, "0");
+    const made = await put(`Trip/day${n}.md`, `# Day ${n}\n\nBack to [see](../Mine.md), on to [day01](day01.md).\n`, `&space=${space}`, SIDECAR(`t${n}`, "Packed?"));
+    assert.equal(made.status, 200, made.text);
+  }
+  assert.equal((await put("Index.md", "[first](Trip/day01.md)\n", `&space=${space}`)).status, 200);
+  const trip = await carried({ from: { space, path: "Trip" }, to: { space: "", path: "relink/Trip" }, kind: "folder" });
+  assert.ok(trip.parts > 1, "twenty files are more than one request carries");
+  assert.equal(await text("Index.md", space), "[first](../Library/relink/Trip/day01.md)\n", "into it, from where it was");
+  assert.equal(await text("relink/Trip/day02.md"), "# Day 02\n\nBack to [see](../Mine.md), on to [day01](day01.md).\n", "a link into My files is nobody else's to follow, and stays as written; one inside the folder is as it was");
+  assert.ok(trip.rewritten >= 1, `${trip.rewritten}`);
+
+  const nothing = await relink({ from: { space: "", path: "relink/Nope.md" }, to: { space: "", path: "relink/Nowhere.md" }, kind: "document" });
+  assert.equal(nothing.status, 404, nothing.text);
+  assert.equal((await relink({ from: { space: "", path: "relink/Goal.md" }, kind: "document" })).status, 400);
+  assert.equal((await browser("/api/web/links", { method: "POST", body: ask })).status, 401, "no cookie, nobody");
+  assert.equal((await browser("/api/web/folder?path=relink", { method: "DELETE", cookie: WEB })).status, 200);
+  for (const path of ["Mine.md", "Index.md"]) assert.equal((await browser(`/api/web/doc?path=${path}&space=${space}`, { method: "DELETE", cookie: WEB })).status, 200);
+});
+
 await test("web: a search narrows by tags — tag=name:value or a name alone, with text or none, and then every such note is listed", async () => {
   const put = (path, text) =>
     browser(`/api/web/doc?path=${encodeURIComponent(path)}`, { method: "PUT", cookie: WEB, body: { md: { text, ifRev: null } } });

@@ -41,7 +41,10 @@
 //
 // The same catch-up keeps the `links` index: for each note it reads, the
 // files it links to (`targetsOf`), so "which documents link to this one" is
-// one query too (`linkersOf`, for `doklin links --to`). And the `tags`
+// one query too (`linkersOf`, for `doklin links --to`). A move the worker
+// makes asks it which notes to write (linkRewrite.ts), and has it read up
+// first: a link with no record is in it by the path it had when its note
+// was read, which a move makes a path to nowhere. And the `tags`
 // index: each note's frontmatter pairs (`pairsOf`), so a search or a listing
 // narrows by `status:Doing` in one query (`taggedIn`, `pairsIn`).
 

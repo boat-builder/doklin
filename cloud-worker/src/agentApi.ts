@@ -30,7 +30,8 @@
 //              GET    /api/agent/tags
 //   edit       PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //              DELETE /api/agent/doc?path=&v=[&dry=1]
-//              POST   /api/agent/move               {from, to, dryRun?}
+//              POST   /api/agent/move               {from, to, dryRun?, anyway?}: 202 while the index of
+//                                                   links is read up first, nothing moved (linkRewrite.ts)
 //              POST   /api/agent/links              {from, to, kind, after?}: the links around a move
 //                                                   that was made, from where its answer left off
 //              POST   /api/agent/tag                {path, set: {<tag>: value | null}, dryRun?}
