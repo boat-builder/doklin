@@ -15,7 +15,7 @@ public enum LoadPhase: Equatable, Sendable {
 @MainActor
 public struct FolderModel {
     public let workspace: Workspace
-    /// `""` is the workspace's own folder, which holds the three folders.
+    /// `""` is the workspace's own folder, which holds the sections' folders.
     public let dir: String
 
     public init(workspace: Workspace, dir: String) {
@@ -60,19 +60,21 @@ public struct FolderModel {
         switch workspace.place(of: dir) {
         case .library: return "Everyone in \(workspace.name) will see it."
         case .mine: return "Only you will see it."
+        case .team(let space): return "Everyone in “\(space.name)” will see it."
         case .share(let space): return "Everyone who can open “\(space.name)” will see it."
         case .nowhere: return nil
         }
     }
 
-    /// Nothing is made at the top of the workspace, which holds the three
-    /// folders, or straight under Shared with me: nobody would have shared it.
+    /// Nothing is made at the top of the workspace, which holds the
+    /// sections' folders, or straight under Shared with me: nobody would
+    /// have shared it.
     public var canHoldNotes: Bool { !dir.isEmpty && dir.lowercased() != TreeModel.sharedFolder.lowercased() }
 
-    /// Library, My files and Shared with me themselves are never renamed,
-    /// moved, removed or shared.
+    /// Library, My files, Shared with me and a private library's own
+    /// folder are never renamed, moved, removed or shared like a row.
     public func isSection(_ entry: FolderEntry) -> Bool {
         guard case .folder(let path) = entry else { return false }
-        return TreeModel.isSectionFolder(path)
+        return workspace.isSectionFolder(path)
     }
 }

@@ -7,12 +7,14 @@ import XCTest
 
 final class NotificationsTests: XCTestCase {
     private func notification(
-        _ kind: NotificationKind, name: String? = "Plan", section: String? = "Library", at: Int = 1_000_000, read: Bool = false
+        _ kind: NotificationKind, name: String? = "Plan", section: String? = "Library", library: Bool = false, at: Int = 1_000_000,
+        read: Bool = false
     ) throws -> CloudNotification {
         let text = kind == .shared ? "Maya shared “\(name ?? "something")” with you" : "Maya mentioned you in “\(name ?? "a document")”"
         let fields: [String: Any?] = [
             "id": "n-\(kind.rawValue)-\(at)", "kind": kind.rawValue, "actor": "m-maya", "by": "Maya", "text": text, "name": name,
-            "path": name.map { "Library/\($0).md" }, "dir": kind == .shared, "section": section, "at": at, "read": read,
+            "path": kind == .unowned ? nil : name.map { "Library/\($0).md" }, "dir": kind == .shared, "section": section,
+            "library": library, "at": at, "read": read,
         ]
         let data = try JSONSerialization.data(withJSONObject: fields.mapValues { $0 ?? NSNull() })
         return try JSONDecoder().decode(CloudNotification.self, from: data)
@@ -33,6 +35,14 @@ final class NotificationsTests: XCTestCase {
             "what was shared is under Shared with me, whatever it is called"
         )
         XCTAssertEqual(NotificationWords.sub(try notification(.mention, section: nil), now: 1_000_000), "just now", "a section not heard of yet")
+        XCTAssertEqual(
+            NotificationWords.sub(try notification(.shared, name: "Founders", section: "Founders", library: true), now: 1_000_000),
+            "Private library · just now", "added to a private library"
+        )
+        XCTAssertEqual(
+            NotificationWords.sub(try notification(.unowned, name: "Board", section: nil, library: true), now: 1_000_000),
+            "Private library · just now", "one left with nobody"
+        )
     }
 
     func testABannerSaysOneAsItsSentenceAndMoreAsACount() throws {
@@ -52,6 +62,15 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(
             NotificationWords.notHere(try notification(.mention, name: nil), on: "iPad"),
             "That isn't on this iPad yet. It opens once sync has brought it."
+        )
+        // A private library left with nobody is opened by nobody.
+        XCTAssertEqual(
+            NotificationWords.notHere(try notification(.unowned, name: "Board", section: nil, library: true), on: "iPhone"),
+            "“Board” has nobody in it now. It is kept for 30 days, then erased."
+        )
+        XCTAssertEqual(
+            NotificationWords.notHere(try notification(.unowned, name: nil, section: nil, library: true), on: "iPhone"),
+            "That private library has nobody in it now. It is kept for 30 days, then erased."
         )
     }
 }

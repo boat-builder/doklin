@@ -143,14 +143,15 @@ final class PeopleTests: XCTestCase {
     /// well; `Solo`, shared with nobody yet. Shared with her by Dee: the
     /// folder `Budget` (and with Cy), and the document `Memo`. Deleted, to
     /// be restored: `Old`, which was hers to place, and `Theirs`, which was
-    /// not.
-    private func status() throws -> CloudStatus {
+    /// not. And the private library `Founders`, which she, Bea and Eve are
+    /// in, with its folder `Deals` shared with Dee as well.
+    private func status(root: String = "/w") throws -> CloudStatus {
         func space(_ id: String, _ kind: String, _ name: String, _ path: String, by: String = "Ada", owner: String = "m-ada",
                    parent: String?, members: [String], above: [String], deletedAt: Int? = nil) -> String {
             let list = { (ids: [String]) in ids.map { "\"\($0)\"" }.joined(separator: ",") }
             return """
             {"id":"\(id)","kind":"\(kind)","name":"\(name)","path":"\(path)","by":"\(by)","owner":"\(owner)",
-             "parent":\(parent.map { "\"\($0)\"" } ?? "null"),"placed":\(kind == "private" || parent != nil),
+             "parent":\(parent.map { "\"\($0)\"" } ?? "null"),"placed":\(kind == "private" || kind == "team" || parent != nil),
              "members":[\(list(members))],"above":[\(list(above))],"deletedAt":\(deletedAt.map(String.init) ?? "null")}
             """
         }
@@ -163,9 +164,11 @@ final class PeopleTests: XCTestCase {
             space("s-memo", "document", "Memo", "Shared with me/Memo", by: "Dee", owner: "m-dee", parent: nil, members: ["m-ada"], above: ["m-dee"]),
             space("s-old", "folder", "Old", "", parent: "p-ada", members: ["m-cy"], above: ["m-ada"], deletedAt: 1_000_000 - 3 * day),
             space("s-theirs", "folder", "Theirs", "", by: "Dee", owner: "m-dee", parent: nil, members: ["m-ada"], above: ["m-dee"], deletedAt: 1_000_000 - day),
+            space("s-found", "team", "Founders", "Founders", by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea", "m-eve"], above: []),
+            space("s-deals", "folder", "Deals", "Founders/Deals", owner: "", parent: "s-found", members: ["m-dee"], above: ["m-ada", "m-bea", "m-eve"]),
         ]
         return try decode(CloudStatus.self, """
-        {"root":"/w","domain":"notes.example.com","endpoint":"https://notes.example.com","wsId":"ws-1","name":"Acme",
+        {"root":"\(root)","domain":"notes.example.com","endpoint":"https://notes.example.com","wsId":"ws-1","name":"Acme",
          "phase":"idle","lastSyncMs":null,"error":null,"pendingDeletes":0,"pendingAdds":0,
          "usage":{"mode":"normal","cause":null,"today":0,"fleetToday":null,"cap":null,"plan":null,"resumesAt":null,"waiting":0,"liftable":false,"lifted":false},
          "me":"Ada","meId":"m-ada","can":[],
@@ -228,6 +231,120 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(Sections.documentStem("a/Plan.meta.jsonl"), "a/Plan")
         XCTAssertEqual(Sections.documentStem("a.b/Plan"), "a.b/Plan")
         XCTAssertEqual(Sections.documentStem("a/.hidden"), "a/.hidden")
+    }
+
+    /// A private library is a section under its own name: a place of its
+    /// own, a path an agent takes, the people in it, and what a move into it
+    /// asks — in the Mac's words (`placeOf`, `agentPath`, `widerAudience`,
+    /// src/cloud.ts; `teamHint`, `peopleLine`, src/Sidebar.tsx).
+    @MainActor
+    func testAPrivateLibraryIsASectionUnderItsOwnName() throws {
+        let status = try status()
+        let space = { (id: String) in status.spaces.first { $0.id == id }! }
+        let place = { (path: String) in Sections.place(of: path, in: status) }
+        XCTAssertEqual(place("Founders/cap-table.md"), .team(space("s-found")))
+        XCTAssertEqual(place("founders"), .team(space("s-found")), "its own folder, whatever its case")
+        XCTAssertEqual(place("Founders/Deals/terms.md"), .share(space("s-deals")), "what is shared from inside it")
+        XCTAssertEqual(place("Foundersx/a.md"), .nowhere, "only begins like it")
+        XCTAssertEqual(Sections.library(at: "FOUNDERS", in: status)?.id, "s-found")
+        XCTAssertNil(Sections.library(at: "Founders/Deals", in: status))
+        XCTAssertNil(Sections.library(at: "My files", in: status))
+        XCTAssertEqual(Sections.libraries(in: status).map(\.id), ["s-found"])
+        XCTAssertNil(Sections.share(at: "Founders", isFolder: true, in: status), "a library is nobody's share")
+        XCTAssertEqual([space("s-deals").isShare, space("s-found").isShare, space("p-ada").isShare], [true, false, false])
+
+        // By its name for an agent, as `doklin` lists it.
+        XCTAssertEqual(Sections.agentPath("founders/Deals/terms.md", isFolder: false, in: status), "Founders/Deals/terms")
+        XCTAssertEqual(Sections.agentPath("Founders/Board", isFolder: true, in: status), "Founders/Board/")
+
+        // Who can open what is in it, and what a move asks first.
+        let line = { (path: String) in Sections.audience(Sections.place(of: path, in: status), in: status) }
+        XCTAssertEqual(line("Founders/cap-table.md"), "You and 2 others")
+        XCTAssertEqual(line("Founders/Deals/terms.md"), "You and 3 others", "its people, and whom the folder is shared with")
+        let wider = { (from: String, to: String) in
+            Sections.wider(in: status, from: Sections.place(of: from, in: status), to: Sections.place(of: to, in: status))
+        }
+        XCTAssertEqual(wider("My files/a.md", "Founders"), "All 3 people in “Founders”")
+        XCTAssertEqual(wider("My files/Work/Finance/a.md", "Founders/Board"), "All 3 people in “Founders”")
+        XCTAssertNil(wider("Founders/a.md", "Founders/Board"), "within one library")
+        XCTAssertNil(wider("Founders/Deals/a.md", "Founders"), "its people have it already")
+        XCTAssertEqual(wider("Founders/a.md", "Founders/Deals"), "All 4 people who can open “Deals”")
+        XCTAssertEqual(wider("Founders/a.md", "Library"), "Everyone in Acme")
+        XCTAssertNil(wider("Founders/a.md", "My files"), "narrowing")
+        XCTAssertEqual(
+            Sections.moveQuestion(note("My files/a.md"), into: "Founders", in: status),
+            ShareQuestion(title: "Move “a” to “Founders”?", body: "All 3 people in “Founders” will be able to open it.", button: "Move")
+        )
+
+        // What its screens say.
+        XCTAssertEqual(
+            ShareWords.unsharedHint(around: .team(space("s-found"))),
+            "It stays where it is. The people you pick find it under Shared with me, and can read it, edit it and share it with others."
+                + " Everyone in “Founders” can open it already."
+        )
+        XCTAssertEqual(ShareWords.libraryPeople(1), "A private library. Only you are in it.")
+        XCTAssertEqual(ShareWords.libraryPeople(3), "A private library. 3 people are in it.")
+        XCTAssertEqual(ShareWords.libraryHint("Founders", people: 1), "Only you can open what you put in “Founders”, until you add people to it.")
+        XCTAssertEqual(ShareWords.libraryHint("Founders", people: 3), "Only the 3 people in “Founders” can open what is put here.")
+
+        // Its folder is a heading: never a row to rename, move, remove or
+        // share, and somewhere things are made and moved to.
+        let workspace = try workspace()
+        let top = FolderModel(workspace: workspace, dir: "")
+        let inIt = FolderModel(workspace: workspace, dir: "Founders")
+        XCTAssertTrue(workspace.isSectionFolder("founders"))
+        XCTAssertFalse(workspace.isSectionFolder("Founders/Deals"))
+        XCTAssertTrue(top.isSection(.folder("Founders")))
+        XCTAssertFalse(top.movable(.folder("Founders")))
+        XCTAssertFalse(workspace.shareable(ShareTarget(path: "Founders", isFolder: true)))
+        XCTAssertTrue(workspace.shareable(ShareTarget(path: "Founders/Board", isFolder: true)), "what is in it is shared where it is")
+        XCTAssertTrue(workspace.shareable(ShareTarget(path: "Founders/cap-table.md", isFolder: false)))
+        XCTAssertEqual(inIt.whoSeesNew, "Everyone in “Founders” will see it.")
+        XCTAssertTrue(inIt.canHoldNotes)
+        XCTAssertTrue(inIt.movable(note("Founders/cap-table.md")))
+        XCTAssertTrue(FolderModel(workspace: workspace, dir: "My files").takes(.folder("My files/Work"), in: "Founders"))
+        XCTAssertEqual(workspace.audience(of: "Founders/cap-table.md"), "You and 2 others")
+        XCTAssertFalse(DeletedShare.listed(in: status).contains { $0.id == "s-found" })
+    }
+
+    /// The tree lists a private library under its own heading, after
+    /// Library and before My files, with its people's count — and its
+    /// folder is no stray. Shared with me is listed only while it holds
+    /// something.
+    @MainActor
+    func testTheTreeListsAPrivateLibraryUnderItsOwnHeading() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("doklin-library-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        for path in ["Library/welcome.md", "Founders/cap-table.md", "Founders/Deals/terms.md", "My files/diary.md", "Scratch/loose.md"] {
+            let url = root.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("# x\n".utf8).write(to: url)
+        }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)"))
+        let device = Workspaces(remembered: defaults)
+        device.take([try status(root: root.path)])
+        let workspace = device.workspace(root.path)
+        let tree = TreeModel(workspace: workspace, defaults: defaults)
+        tree.load()
+        XCTAssertEqual(tree.groups.map(\.section), [.library, .team("s-found"), .mine, .nowhere])
+        XCTAssertEqual(tree.groups.map(\.folder), ["Library", "Founders", "My files", ""])
+        XCTAssertEqual(tree.groups[1].name, "Founders")
+        XCTAssertEqual(tree.groups[1].people, 3)
+        XCTAssertEqual(tree.groups[1].rows.map(\.entry.path), ["Founders/Deals", "Founders/cap-table.md"])
+        XCTAssertEqual(tree.groups[3].rows.map(\.entry.path), ["Scratch"], "its folder is not in no section")
+        XCTAssertEqual(tree.groups[1].emptyHint, "Only the 3 people in “Founders” can open what is put here.")
+        XCTAssertEqual(tree.groups[0].emptyHint, "No documents yet. Make one with the plus above.")
+
+        // Its own folder is a heading: what shows it is the first row under it.
+        XCTAssertEqual(tree.row(showing: "Founders"), "founders/deals")
+        XCTAssertEqual(tree.row(showing: "Founders/cap-table.md"), "founders/cap-table.md")
+        tree.toggle("Founders/Deals")
+        XCTAssertEqual(tree.groups[1].rows.map(\.entry.path), ["Founders/Deals", "Founders/Deals/terms.md", "Founders/cap-table.md"])
+
+        // Search looks in it; what is in no section is never searched.
+        XCTAssertEqual(workspace.files.sectionFolders(in: workspace.status), ["Founders", "Library", "My files"])
+        XCTAssertEqual(workspace.files.sectionFolders(), ["Library", "My files"], "without the status, only the three by name")
     }
 
     /// The Mac's `agentPath` (src/cloud.ts), held to what drive-sections
@@ -563,7 +680,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertTrue(mine.movable(.folder("My files/Work/Finance")), "what she shares is hers to move")
         XCTAssertFalse(mine.copiesToMyFiles(.folder("My files/Work/Finance")))
         XCTAssertTrue(mine.movable(note("My files/Work/a.md")))
-        XCTAssertFalse(FolderModel(workspace: workspace, dir: "").movable(.folder("My files")), "the three folders stay where they are")
+        XCTAssertFalse(FolderModel(workspace: workspace, dir: "").movable(.folder("My files")), "the sections' folders stay where they are")
         XCTAssertTrue(FolderModel(workspace: workspace, dir: "").isSection(.folder("shared with me")))
 
         // Where a move can go: a folder of a section, never straight under Shared with me.

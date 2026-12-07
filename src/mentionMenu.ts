@@ -106,7 +106,7 @@ function pick(view: EditorView, open: Open, row: Row, ctx: LinkContext) {
   }
   insertDocumentLink(view, open.at, to, row.doc, ctx);
   view.dispatch(view.state.tr.setMeta(mentionKey, { close: true }));
-  const notice = ctx.note ? pickNotice(row.doc, ctx.note.section) : null;
+  const notice = ctx.note ? pickNotice(row.doc, ctx.note.section, ctx.shares?.get(row.doc.section ?? "") ?? null) : null;
   if (notice) ctx.notify(notice);
 }
 
@@ -195,7 +195,8 @@ class MentionList {
       } else {
         const doc = found.doc;
         name.textContent = documentName(doc.path);
-        where.textContent = folderWithin(doc.path);
+        // In a space, its first folder is its section's: a private library's too.
+        where.textContent = folderWithin(doc.path, doc.section !== null);
         if (links.note && doc.section !== links.note.section) {
           const section = line.appendChild(document.createElement("span"));
           section.className = "section";

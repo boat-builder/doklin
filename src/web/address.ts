@@ -28,7 +28,9 @@ export function linkTo(ws: Workspace, path: string): CloudPageLink | null {
     ? `Everyone in ${ws.name} can open it.`
     : space.kind === "private" || alone
       ? "Only you can open it, on any device of yours."
-      : `Only the people “${space.name}” is shared with can open it.`;
+      : space.kind === "team"
+        ? `Only the people in “${space.name}” can open it.`
+        : `Only the people “${space.name}” is shared with can open it.`;
   return { url, who };
 }
 

@@ -35,9 +35,8 @@ import { notificationText } from "./notificationWords";
 import { withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceStore } from "./spaces";
 import { unreadFrom, unreadStatement } from "./unread";
-import type { NotificationKind } from "./wire";
 import { basename, openWorkspace } from "./workspace";
-import { ADDRESS_RE, KEY_ID_LENGTH, KEY_ID_RE, MOST, fits, type Environment, type Push, type Result } from "../../relay/src/apns";
+import { ADDRESS_RE, KEY_ID_LENGTH, KEY_ID_RE, MOST, fits, type Environment, type Kind, type Push, type Result } from "../../relay/src/apns";
 
 /** Doklin's relay: the one address this worker ever sends to. */
 export const RELAY = "https://push.doklin.cc/v1/push";
@@ -70,7 +69,7 @@ export type Sealed = {
   /** The workspace's id, and its name: the banner's title. */
   ws: string;
   title: string;
-  kind: NotificationKind;
+  kind: Kind;
   /** What it is about, as the row says it: the section ("" the shared
    *  workspace) and, for a mention, the document's file. */
   space: string;
@@ -172,7 +171,10 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
 
 /** A row just written, once for each device of its person's that signed up
  *  and is still signed in. Binds the people as ?1, the time as ?2 and who
- *  did it as ?3. */
+ *  did it as ?3. Only what somebody did for its person — shared something
+ *  with them, added them to a private library, mentioned them: a private
+ *  library left with nobody (`unowned`) waits in the superadmin's list, and
+ *  is no banner. */
 const TOLD_SQL = `
 SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.at,
        d.token_id, d.address, d.env, d.key, d.key_id
@@ -180,6 +182,7 @@ SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.at,
   JOIN push_devices d ON d.member_id = n.member_id
   JOIN tokens t ON t.member_id = d.member_id AND t.id = d.token_id
  WHERE n.member_id IN (SELECT value FROM json_each(?1)) AND n.at = ?2 AND n.actor = ?3 AND n.read_at IS NULL
+   AND n.kind IN ('shared', 'mention')
  ORDER BY n.id, d.token_id LIMIT ${MOST_TOLD}`;
 
 type ToldRow = {
@@ -242,8 +245,9 @@ const clipped = (text: string): string => {
 /**
  * Tell the phones of the people `told` names what was just written for
  * them. Each row is worded as the apps word it (`named`,
- * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share by its
- * name, a mention by its document's as its section's manifest has it now —
+ * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share or a
+ * private library by its name, a mention by its document's as its section's
+ * manifest has it now —
  * of `MAX_SECTIONS_READ` sections at most, and by its section's past that.
  * An address the relay says is no longer the app's is forgotten.
  *
@@ -280,8 +284,9 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
     const pushes: Push[] = [];
     const devices = new Map<string, string>();
     for (const row of said.rows) {
-      const kind: NotificationKind = row.kind === "mention" ? "mention" : "shared";
+      const kind: Kind = row.kind === "mention" ? "mention" : "shared";
       const section = sectionName(row.space_id);
+      const library = said.spaces.get(row.space_id)?.kind === "team";
       const name = kind === "shared" ? section : row.file_id ? await documentName(row.space_id, row.file_id) : null;
       const sealed = await seal(row.key, {
         v: 1,
@@ -291,7 +296,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
         kind,
         space: row.space_id,
         ...(row.file_id ? { file: row.file_id } : {}),
-        text: clipped(notificationText(kind, said.by, name, section)),
+        text: clipped(notificationText(kind, said.by, name, section, library)),
         at: Number(row.at),
         unread: said.unread.get(row.member_id) ?? 0,
       });

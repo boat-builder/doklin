@@ -138,6 +138,8 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   elsewhere. A path is the workspace's name as a root, then where the Mac
   app would put the same file (`settle`): `/<Name>/Library/…`
   (`LIBRARY_FOLDER`, `cloud-worker/src/layout.ts`), `/<Name>/My files/…`,
+  a private library under its own name, as a device numbers two of one
+  name (`/<Name>/Founders/…`, `/<Name>/Founders 2/…`),
   and something shared where it sits — in the folder its parent's manifest
   names, or under `/<Name>/Shared with me/` for somebody who cannot open
   that parent. A shared document's files are in the folder it sits in,
@@ -333,7 +335,10 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   browser and on the iPhone ([ios.md](ios.md)): by name, each with its
   folder, and its section when that is another than the document's. No
   notes, no list. Which notes link to a document is one rule on every
-  surface ([cloud.md](cloud.md) *Links*).
+  surface ([cloud.md](cloud.md) *Links*). A folder is said below its
+  section's (`folderWithin`): a private library's goes by the library's
+  name, so the caller says when a document is in a section (`inSection`
+  here, `doc.section` in the `@` list).
 - `Documents.linkers(root, path)` answers them, workspace-relative as
   `documents` lists paths: the Mac off the notes on disk (`cloud_linkers`),
   a browser from the worker's index (`GET /api/web/links`, with search's
@@ -512,7 +517,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   (a reveal, a card's menu, a drag hovering). What is in it is on the board;
   something shown from inside it shows on its row, and a card's *Rename…*
   selects its note's title. A folder that stops being a board opens.
-- **A list's heading is never a board** (Library, My files, Shared with me);
+- **A list's heading is never a board** (Library, a private library, My
+  files, Shared with me);
   a shared folder's top is a folder row, and can be.
 - **Renaming a tag rewrites every board grouped by it**, after the notes and
   before the old name leaves the list. An html-only document has no tags, so
@@ -641,7 +647,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   *Mark all as read*.
 - **`openNotification` (`src/App.tsx`) is the one way a notification
   opens**, from a row, a toast or a banner: a document in its tab, a shared
-  folder shown in the tree, and a sentence for what is not here yet. It
+  folder or a private library shown in the tree, and a sentence for what
+  has nowhere to open: something not here yet, and a private library left
+  with nobody, which says how long it is kept (`notificationNotHere`,
+  `src/cloud.ts` ⇄ `NotificationWords.notHere`: **change both**). It
   marks the row read. The list stays in the sidebar beside a document its row opened.
 - **A row, a toast and a banner say one sentence**, the engine's (`text`):
   nothing here words a notification.

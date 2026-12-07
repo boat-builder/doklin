@@ -129,8 +129,12 @@ public final class SearchModel {
         }
         phase = .loading
         let files = workspace.files
-        // The sections, never what is in none at the top of the workspace.
-        let found = await Task.detached(priority: .userInitiated) { files.search(query, in: files.sectionFolders(), tags: tags) }.value
+        let status = workspace.status
+        // The sections, a private library's among them, never what is in
+        // none at the top of the workspace.
+        let found = await Task.detached(priority: .userInitiated) {
+            files.search(query, in: files.sectionFolders(in: status), tags: tags)
+        }.value
         guard ticket == asked else { return }
         self.query = query
         self.tags = tags

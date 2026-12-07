@@ -92,7 +92,7 @@ let seq = 0;
 const NOW = Date.now();
 const told = (over) => {
   seq += 1;
-  return { id: `n-${seq}`, kind: "mention", actor: "m-carol", by: "Carol", name: null, path: null, dir: false, section: null, at: NOW - 3_600_000 + seq * 1000, read: false, ...over };
+  return { id: `n-${seq}`, kind: "mention", actor: "m-carol", by: "Carol", name: null, path: null, dir: false, section: null, library: false, at: NOW - 3_600_000 + seq * 1000, read: false, ...over };
 };
 
 /* 0 — a folder that is not connected has nobody to tell it anything. */
@@ -289,6 +289,46 @@ step(
   offered === "Open" && (await lastCall("cloud_notifications_read")).args.ids[0] === launch.id && (await toasts()).length === 0,
 );
 
+/* 9b — added to a private library: Open shows its list in the tree, folded
+        away or not, and its row in the list says what it is. */
+const founders = page.locator('[data-testid="section-team"][data-library="Founders"]');
+await founders.locator('[data-testid="section-team-toggle"]').click();
+await poll(async () => (await row("/docs/Founders/cap-table.md").count()) === 0);
+const added = told({ kind: "shared", text: "Carol added you to “Founders”", name: "Founders", path: "Founders", dir: true, section: "Founders", library: true });
+await tell([added], true);
+await poll(async () => (await toasts()).includes(added.text));
+await page.locator(".toast", { hasText: added.text }).locator(".toast-btn").click();
+await poll(async () => (await row("/docs/Founders/cap-table.md").count()) === 1);
+await poll(async () => (await unread()) === 0);
+const unfolded = (await founders.locator('[data-testid="section-team-toggle"]').getAttribute("aria-expanded")) === "true";
+await openList();
+const addedRow = (await rows()).find((r) => r.text === added.text);
+await backToFiles();
+step(
+  "somebody added to a private library is told so: Open shows its list in the tree, and its row says it is a private library",
+  unfolded && addedRow?.sub.startsWith("Private library · ") && addedRow.read && addedRow.kind === "shared" && (await toasts()).length === 0,
+  addedRow?.sub,
+);
+
+/* 9c — a private library left with nobody, told to the superadmin: there
+        is nowhere to open it, so Open says how long it is kept. */
+const nobody = told({ kind: "unowned", text: "“Deals” has nobody in it now: Carol was removed", name: "Deals", library: true });
+await tell([nobody], true);
+await poll(async () => (await toasts()).includes(nobody.text));
+await page.locator(".toast", { hasText: nobody.text }).locator(".toast-btn").click();
+const kept = "“Deals” has nobody in it now. It is kept for 30 days, then erased.";
+await poll(async () => (await toasts()).includes(kept));
+await poll(async () => (await unread()) === 0);
+await openList();
+const nobodyRow = (await rows()).find((r) => r.text === nobody.text);
+await backToFiles();
+step(
+  "a private library left with nobody opens nothing: Open says how long it is kept, and its row is read",
+  nobodyRow?.sub.startsWith("Private library · ") && nobodyRow.read && nobodyRow.kind === "unowned" && (await lastCall("cloud_notifications_read")).args.ids[0] === nobody.id,
+  `${nobodyRow?.sub} | ${(await toasts()).join(" | ")}`,
+);
+await noToast();
+
 const fading = told({ text: "Carol mentioned you in “third”", name: "third", path: "Library/third.md", section: "Library" });
 await tell([fading], true);
 await poll(async () => (await toasts()).includes(fading.text));
@@ -309,7 +349,7 @@ await poll(async () => (await toasts()).includes("4 new notifications"));
 const one = (await toasts()).length === 1;
 await page.locator(".toast", { hasText: "4 new notifications" }).locator(".toast-btn").click();
 await poll(async () => (await tid("notifications").count()) === 1);
-await poll(async () => (await rows()).length === 6);
+await poll(async () => (await rows()).length === 8);
 step("more than three at once are one toast, and Show opens the list", one && (await rows()).filter((r) => r.dot).length === 5);
 await backToFiles();
 await tell([told({ text: "Carol mentioned you in “quiet”", name: "quiet", section: "Library" })], false);

@@ -228,11 +228,17 @@ pub struct Unread {
     pub latest: u64,
 }
 
-/// `Private` a person's My files; `Folder` and `Document` something shared.
+/// `Private` a person's My files; `Team` a private library, a few people's
+/// as Library is everyone's; `Folder` and `Document` something shared
+/// (`SpaceKind`, cloud-worker/src/wire.ts; `CloudSpace`, src/cloud.ts;
+/// `SpaceKind`, the iPhone's Payloads.swift: change all four). A kind this
+/// build does not know fails the poll's decode, so a new one reaches every
+/// app in a release everybody must take before any domain lists it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpaceKind {
     Private,
+    Team,
     Folder,
     Document,
 }
@@ -244,8 +250,8 @@ pub enum SpaceKind {
 pub struct SpaceEntry {
     pub id: String,
     pub kind: SpaceKind,
-    /// A shared folder's name, or a shared document's as its manifest last
-    /// spelled it.
+    /// A private library's name or a shared folder's, or a shared document's
+    /// as its manifest last spelled it.
     #[serde(default)]
     pub name: String,
     /// Who made it, by member id.
@@ -256,31 +262,46 @@ pub struct SpaceEntry {
     /// Its manifest's etag, as the domain last noted it.
     #[serde(default)]
     pub etag: String,
-    /// The section it sits in: None for a My files — and for a share this
-    /// person cannot place, because they cannot open the section it sits in.
+    /// The section it sits in: None for a My files and for a private
+    /// library, which sit in none — and for a share this person cannot
+    /// place, because they cannot open the section it sits in.
     #[serde(default)]
     pub parent: Option<String>,
     /// Whose My files it is in, in the end: what tells two shares of one
-    /// name apart.
+    /// name apart. Empty for a private library and for what sits in one.
     #[serde(default)]
     pub owner: String,
-    /// The people it is shared with, by member id.
+    /// The people it is shared with, by member id — a private library's own
+    /// people.
     #[serde(default)]
     pub members: Vec<String>,
     /// Everyone else who can open it, because they can open the section it
     /// sits in: its owner is one.
     #[serde(default)]
     pub above: Vec<String>,
-    /// When it was deleted, for a share that can still be restored: there is
+    /// When it was deleted, for one that can still be restored: there is
     /// nothing of it to sync, and only who can restore it is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<u64>,
 }
 
 impl SpaceEntry {
-    /// Something shared, as against a person's My files.
+    /// Something shared, as against a person's My files and a private
+    /// library, which are sections in their own right.
     pub fn is_share(&self) -> bool {
-        self.kind != SpaceKind::Private
+        matches!(self.kind, SpaceKind::Folder | SpaceKind::Document)
+    }
+
+    /// A section that sits in none: a My files, or a private library.
+    pub fn is_root(&self) -> bool {
+        matches!(self.kind, SpaceKind::Private | SpaceKind::Team)
+    }
+
+    /// Whether the person told of it is one of those who delete and restore
+    /// it: they can open the section it sits in — or it sits in none, and
+    /// is its own people's (`placed`, cloud-worker/src/spaces.ts).
+    pub fn placed(&self) -> bool {
+        self.is_root() || self.parent.is_some()
     }
 
     /// Deleted, and still there to restore.

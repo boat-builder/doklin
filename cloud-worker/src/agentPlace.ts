@@ -1,27 +1,31 @@
 // Where an agent's path is.
 //
 // An agent sees what its person sees, under the names on that person's disk,
-// and every path it types starts with one of three folders:
+// and every path it types starts with one of these folders:
 //
 //   Library/…           everyone in the workspace
 //   My files/…          its person's own
+//   <a library's name>/…  a private library its person is in: only its people
 //   Shared with me/…    what others shared with its person, each under its own name
 //
 // A path is literal. Nothing but its segments says where it is, and no
-// setting changes what a path means. A path that starts with none of the
-// three is in no section, and is refused with a sentence that says which to
-// use: nothing reaches everyone by being left unsaid. The workspace itself
-// (`""`) is the three side by side, a place to list and search and nothing
-// else, and so is `Shared with me`.
+// setting changes what a path means. A path that starts with none of them
+// is in no section, and is refused with a sentence that says which to use:
+// nothing reaches everyone by being left unsaid. A first folder is matched
+// against the three fixed names before any private library's, and no
+// private library carries one of those (`RESERVED_TOPS`, layout.ts). The
+// workspace itself (`""`) is the sections side by side, a place to list and
+// search and nothing else, and so is `Shared with me`.
 //
 // Sections are a tree (spaces.ts): something shared is a section of its own,
-// and sits where its item is. For its owner that is inside My files, or
-// inside another shared folder — `My files/Work/Plans` — in the folder the
-// parent section's manifest says (`mounts`). For somebody it is shared with,
-// who cannot open that folder, it is at the top of `Shared with me`. So a
-// path is answered in the deepest section that holds it: `My files/Work/Plan`
-// reaches a shared document where it sits, with that section's part of the
-// bucket and its manifest mounted there (mount.ts).
+// and sits where its item is. For somebody who can open the section it sits
+// in, that is inside My files, a private library or another shared folder —
+// `My files/Work/Plans` — in the folder the parent section's manifest says
+// (`mounts`). For somebody it is shared with, who cannot open that folder,
+// it is at the top of `Shared with me`. So a path is answered in the deepest
+// section that holds it: `My files/Work/Plan` reaches a shared document
+// where it sits, with that section's part of the bucket and its manifest
+// mounted there (mount.ts).
 //
 // Whether the agent's person can open a section is asked on every request, of
 // the rows their own token is asked of: something shared with them, taken
@@ -30,16 +34,18 @@
 //
 // A share is called what a Mac calls it (`candidates`,
 // engine/src/cloud/space.rs — change both): its name; its name and its
-// owner's when that name is taken where it sits; then a number. A Mac gives
-// the names out in the order shares reach it and the worker in the order
-// they were made, so of two with one name a Mac may have the other one
-// first — `doklin ls "Shared with me"` says what each is called here.
+// owner's when that name is taken where it sits; then a number. A private
+// library is nobody's, so the second of one name gets the number. A Mac
+// gives the names out in the order shares reach it and the worker in the
+// order they were made, so of two with one name a Mac may have the other one
+// first — `doklin ls "Shared with me"` says what each is called here, and
+// `doklin ls` what each private library is.
 
 import type { Auth } from "./auth";
 import { Refusal } from "./commit";
 import type { Env } from "./env";
 import { pathProblem } from "./documents";
-import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MY_FILES_FOLDER, SHARED_FOLDER } from "./layout";
+import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER } from "./layout";
 import type { Manifest } from "./manifest";
 import { listDirectory } from "./members";
 import { splitName } from "./mount";
@@ -60,14 +66,24 @@ export type Shared = {
   shown: string;
 };
 
-/** A section, and which kind it is. `mount` is the folder its paths are
- *  under, as its person names them: `Library`, `My files`, a shared folder's
- *  own `My files/Work/Plans`, and for a shared document the folder it is in. */
+/** A section, and which kind it is: `shared` is Library, `team` a private
+ *  library. `mount` is the folder its paths are under, as its person names
+ *  them: `Library`, `My files`, a private library's `Founders`, a shared
+ *  folder's own `My files/Work/Plans`, and for a shared document the folder
+ *  it is in. */
 export type Section = Where & {
-  kind: "shared" | "private" | "folder" | "document";
+  kind: "shared" | "private" | "team" | "folder" | "document";
   /** For something shared. */
   share?: Shared;
+  /** For a private library: its people, by member id. */
+  people?: readonly string[];
 };
+
+/** A section's line in the workspace's own listing: the folder every path in
+ *  it starts with, and who can open it. `library` is everyone's, `private`
+ *  the agent's person's alone, `team` a private library — `people` names who
+ *  is in it — and `shared` the folder of what others shared with the person. */
+export type SectionRow = { path: string; kind: "library" | "private" | "team" | "shared"; people?: string[] };
 
 /** The path of a share's item: a folder, or a document without its extension. */
 export const itemPath = (s: Shared): string => `${s.dir}/${s.shown}`;
@@ -140,8 +156,15 @@ export function shownNames(
 
 const noDatabase = (): Refusal => new Refusal(503, "this domain's database is not answering — try again in a moment");
 
-/** What a path that names a heading and nothing in it is told. */
-const HEADINGS = `${LIBRARY_FOLDER}/… (everyone), "${MY_FILES_FOLDER}/…" (only your person) or "${SHARED_FOLDER}/<name>/…" (what others shared with them)`;
+/** The folders a path can start with, as a sentence's list of choices:
+ *  `inside` is what follows each, `teams` the person's private libraries by
+ *  the names they go by, and `shared` what the last one holds. */
+const choices = (inside: string, teams: readonly string[], shared: string): string =>
+  [
+    `${LIBRARY_FOLDER}/${inside} (everyone)`,
+    `"${MY_FILES_FOLDER}/${inside}" (only your person)`,
+    ...teams.map((name) => `"${name}/${inside}" (a private library: only its people)`),
+  ].join(", ") + ` or "${SHARED_FOLDER}/<name>/…" (${shared})`;
 
 /** What the folders of an older Doklin are called now. */
 const RENAMED: Record<string, string> = {
@@ -155,6 +178,7 @@ export class Places {
   private listed: Promise<Section[] | null> | undefined;
   private rows: Promise<Space[] | null> | undefined;
   private names: Promise<Map<string, string>> | undefined;
+  private tops: Promise<Section[] | null> | undefined;
   private readonly opened = new Map<string, Promise<Workspace | null>>();
 
   constructor(
@@ -192,9 +216,31 @@ export class Places {
     return (await this.names).get(id) ?? "";
   };
 
-  /** Library, then My files and what is shared from it, then what is shared
-   *  with the person — each kind by the folder it is at. Null when the
-   *  database cannot say. */
+  /** The person's private libraries, each at the folder it goes by: its
+   *  name, and a number after it for the second of one name. Read from the
+   *  rows alone. Null when the database cannot say. */
+  private teams(): Promise<Section[] | null> {
+    this.tops ??= (async () => {
+      const rows = await this.spaces();
+      if (rows === null) return null;
+      const teams = rows.filter((r) => r.kind === "team");
+      const names = shownNames(teams, { folders: new Set(RESERVED_TOPS), documents: new Set() }, () => "");
+      return teams.map(
+        (t): Section => ({
+          space: t.id,
+          kind: "team",
+          mount: names.get(t.id) ?? t.name,
+          env: spaceEnv(this.shared.env, t),
+          people: t.members,
+        }),
+      );
+    })();
+    return this.tops;
+  }
+
+  /** Library, then My files, the private libraries, what is shared from
+   *  those, then what is shared with the person — each kind by the folder it
+   *  is at. Null when the database cannot say. */
   all(): Promise<Section[] | null> {
     this.listed ??= this.list();
     return this.listed;
@@ -208,9 +254,12 @@ export class Places {
     if (!mine) return null;
     const own: Section = { space: mine.id, kind: "private", mount: MY_FILES_FOLDER, env: spaceEnv(env, mine) };
 
+    const teams = await this.teams();
+    if (teams === null) return null;
+
     const kids = new Map<string | null, Space[]>();
     for (const r of rows) {
-      if (r.kind === "private") continue;
+      if (r.kind === "private" || r.kind === "team") continue;
       kids.set(r.parent, [...(kids.get(r.parent) ?? []), r]);
     }
     // The owners' names are read only where one is needed: a name taken twice.
@@ -251,6 +300,7 @@ export class Places {
       }
     };
     await place(own);
+    for (const team of teams) await place(team);
     const tops = kids.get(null) ?? [];
     const names = await named(tops, { folders: new Set(), documents: new Set() });
     for (const s of tops) {
@@ -262,7 +312,7 @@ export class Places {
       itemPath(a.share!).localeCompare(itemPath(b.share!), undefined, { sensitivity: "base" }) || (a.space < b.space ? -1 : 1);
     const mineFirst = (s: Section): number => (under(s.share!.dir, MY_FILES_FOLDER) || same(s.share!.dir, MY_FILES_FOLDER) ? 0 : 1);
     shares.sort((a, b) => mineFirst(a) - mineFirst(b) || byPath(a, b));
-    return [this.shared, own, ...shares];
+    return [this.shared, own, ...teams, ...shares];
   }
 
   /** The deepest of `all` that holds `path`. `folder`: the path names a
@@ -315,11 +365,23 @@ export class Places {
       return this.deepest(all.filter((s) => s.kind !== "shared"), trimmed, folder) ?? noDatabase();
     }
     if (top !== SHARED_FOLDER.toLowerCase()) {
-      return new Refusal(
-        400,
-        RENAMED[top] ??
-          `${trimmed} is in no section. Say which: ${LIBRARY_FOLDER}/${trimmed} (everyone), "${MY_FILES_FOLDER}/${trimmed}" (only your person) or "${SHARED_FOLDER}/<name>/…" (something shared with them).`,
-      );
+      const teams = await this.teams();
+      if (teams === null) return noDatabase();
+      const team = teams.find((t) => same(t.mount, segs[0]));
+      if (!team) {
+        return new Refusal(
+          400,
+          RENAMED[top] ??
+            `${trimmed} is in no section. Say which: ${choices(trimmed, teams.map((t) => t.mount), "something shared with them")}.`,
+        );
+      }
+      // The rows alone, again, when nothing is shared from it.
+      const rows = await this.spaces();
+      if (rows === null) return noDatabase();
+      if (!rows.some((r) => r.parent === team.space)) return team;
+      const all = await this.all();
+      if (all === null) return noDatabase();
+      return this.deepest(all.filter((s) => s.kind !== "shared"), trimmed, folder) ?? noDatabase();
     }
     if (segs.length === 1) return "shared";
     const all = await this.all();
@@ -338,20 +400,46 @@ export class Places {
   async of(path: string, folder = false): Promise<Section | Refusal> {
     const at = await this.at(path, folder);
     if (at === "workspace") {
-      return new Refusal(400, `name a document or a folder, starting with where it is: ${HEADINGS}`);
+      const teams = await this.teams();
+      if (teams === null) return noDatabase();
+      return new Refusal(
+        400,
+        `name a document or a folder, starting with where it is: ${choices("…", teams.map((t) => t.mount), "what others shared with them")}`,
+      );
     }
     return at === "shared"
       ? new Refusal(400, `"${SHARED_FOLDER}" holds what others shared and nothing else — name something inside one of them`)
       : at;
   }
 
-  /** The folders every path starts with, for this person: `Shared with me`
-   *  only once something is. Null when the database cannot say. */
+  /** The folders every path starts with, for this person, in the order the
+   *  app lists them: Library, their private libraries by name, My files,
+   *  and `Shared with me` only once something is. Null when the database
+   *  cannot say. */
   async headings(): Promise<string[] | null> {
+    const sections = await this.sections(false);
+    return sections === null ? null : sections.map((s) => s.path);
+  }
+
+  /** The workspace's own listing: each section the person has, in the order
+   *  of `headings`, and — unless `named` is false — a private library's
+   *  people by name. Null when the database cannot say. */
+  async sections(named = true): Promise<SectionRow[] | null> {
     const rows = await this.spaces();
-    if (rows === null) return null;
-    const shared = rows.some((r) => r.kind !== "private" && r.parent === null);
-    return [LIBRARY_FOLDER, MY_FILES_FOLDER, ...(shared ? [SHARED_FOLDER] : [])];
+    const teams = await this.teams();
+    if (rows === null || teams === null) return null;
+    const out: SectionRow[] = [{ path: LIBRARY_FOLDER, kind: "library" }];
+    for (const team of [...teams].sort((a, b) => a.mount.localeCompare(b.mount, undefined, { sensitivity: "base" }))) {
+      if (!named) {
+        out.push({ path: team.mount, kind: "team" });
+        continue;
+      }
+      const people = await Promise.all((team.people ?? []).map(this.ownerName));
+      out.push({ path: team.mount, kind: "team", people: people.filter(Boolean).sort((a, b) => a.localeCompare(b)) });
+    }
+    out.push({ path: MY_FILES_FOLDER, kind: "private" });
+    if (rows.some((r) => r.kind !== "private" && r.kind !== "team" && r.parent === null)) out.push({ path: SHARED_FOLDER, kind: "shared" });
+    return out;
   }
 
   /** The agent's person's own sign-in, for a change that is theirs to make

@@ -10,6 +10,7 @@ import {
   agentPath,
   documentStem,
   fromLibraryLayout,
+  isShare,
   pageUrl,
   placeOf,
   publishedByPath,
@@ -247,11 +248,17 @@ const readShowAll = () => {
   }
 };
 
-// The three lists of a connected workspace: what everyone has, what is this
-// person's own, and what others shared with them. A folder that is not
-// connected is one list, `library`'s.
-type SectionId = "library" | "mine" | "shared";
-const SECTION_IDS: readonly string[] = ["library", "mine", "shared"] satisfies SectionId[];
+// The lists of a connected workspace: what everyone has, each private
+// library this person is in — by its section's id — what is this person's
+// own, and what others shared with them. A folder that is not connected is
+// one list, `library`'s.
+type SectionId = "library" | "mine" | "shared" | `team:${string}`;
+const FIXED_SECTIONS: readonly string[] = ["library", "mine", "shared"];
+const isSectionId = (s: string): s is SectionId => FIXED_SECTIONS.includes(s) || s.startsWith("team:");
+
+// A private library as its list is drawn: its section, its folder, and how
+// many people are in it.
+type TeamList = { id: `team:${string}`; name: string; dir: string; people: number; children: TreeNode[] };
 
 // Why a row syncs nowhere, on its "not synced" mark (`Sections.notSyncedLine`
 // on the iPhone, ios/DoklinKit — change both).
@@ -283,7 +290,7 @@ const readAllTreeViews = (): Record<string, StoredTreeView> => {
       const { open, folded } = v as { open?: unknown; folded?: unknown };
       out[root] = {
         open: strings(open),
-        folded: strings(folded).filter((s): s is SectionId => SECTION_IDS.includes(s)),
+        folded: strings(folded).filter(isSectionId),
       };
     }
     return out;
@@ -537,21 +544,34 @@ export default function Sidebar({
 
   /* ---------- Sections ---------- */
 
-  // A connected workspace draws three lists instead of one: Library, what
-  // everyone has; My files, this person's own — where what they share stays;
-  // and Shared with me, what others shared with them. On disk they are the
-  // folders `Library`, `My files` and `Shared with me` at the top, found
-  // however the disk spells them; here they are headings, and those folders
-  // have no row of their own. Anything else at the top is in no section —
-  // only Finder or an agent puts it there — and is listed after them, while
-  // there is any. A folder that is not connected is one list, of everything
-  // in it: its `libraryDir` is the folder itself.
+  // A connected workspace draws several lists instead of one: Library, what
+  // everyone has; a list for each private library this person is in, which
+  // only its people have; My files, this person's own — where what they
+  // share stays; and Shared with me, what others shared with them, while
+  // there is any. On disk they are the folders `Library`, `My files` and
+  // `Shared with me` at the top, found however the disk spells them, and
+  // each private library's own folder beside those; here they are headings,
+  // and those folders have no row of their own. Anything else at the top is
+  // in no section — only Finder or an agent puts it there — and is listed
+  // after them, while there is any. A folder that is not connected is one
+  // list, of everything in it: its `libraryDir` is the folder itself.
   const sectioned = cloud != null;
+  // The private libraries, as the status last listed them: the same value
+  // until one of them changed, where the status is a new one with every
+  // pass. By name, as a person looks for one — the iPhone's tree lists them
+  // in the same order (`Sections.libraries`, ios/DoklinKit): change both.
+  const teamsSaid = JSON.stringify(
+    (cloud?.spaces ?? [])
+      .filter((sp) => sp.kind === "team" && sp.path !== "" && sp.deletedAt === null)
+      .map((sp) => ({ id: sp.id, name: sp.name, path: sp.path, people: sp.members.length }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || (a.id < b.id ? -1 : 1)),
+  );
   const layout = useMemo(() => {
     if (!tree || tree.kind !== "dir") return null;
     if (!sectioned) {
       return {
         library: tree.children,
+        teams: [] as TeamList[],
         mine: [],
         shared: [],
         strays: [],
@@ -567,16 +587,33 @@ export default function Sidebar({
     const library = top(LIBRARY_DIR);
     const mine = top(MY_FILES_DIR);
     const shared = top(SHARED_DIR);
+    const said = JSON.parse(teamsSaid) as { id: string; name: string; path: string; people: number }[];
+    // A library whose folder the tree has not read yet is listed all the
+    // same, with nothing in it so far.
+    const sections = new Set<TreeNode | null>([library, mine, shared]);
+    const teams = said.map((team): TeamList => {
+      const node = top(team.path);
+      sections.add(node);
+      return {
+        id: `team:${team.id}`,
+        name: team.name,
+        dir: node?.path ?? `${root}/${team.path}`,
+        people: team.people,
+        children: node?.children ?? [],
+      };
+    });
     return {
       library: library?.children ?? [],
+      teams,
       mine: mine?.children ?? [],
       shared: shared?.children ?? [],
-      strays: tree.children.filter((c) => c !== library && c !== mine && c !== shared && !c.name.startsWith(".")),
+      strays: tree.children.filter((c) => !sections.has(c) && !c.name.startsWith(".")),
       libraryDir: library?.path ?? `${root}/${LIBRARY_DIR}`,
       mineDir: mine?.path ?? `${root}/${MY_FILES_DIR}`,
       sharedDir: shared?.path ?? `${root}/${SHARED_DIR}`,
     };
-  }, [tree, sectioned, root]);
+  }, [tree, sectioned, root, teamsSaid]);
+  const teams = layout?.teams;
   const libraryDir = layout?.libraryDir ?? (sectioned ? `${root}/${LIBRARY_DIR}` : root);
   const mineDir = layout?.mineDir ?? `${root}/${MY_FILES_DIR}`;
   const sharedDir = layout?.sharedDir ?? `${root}/${SHARED_DIR}`;
@@ -584,7 +621,7 @@ export default function Sidebar({
   const shares = useMemo(() => {
     const out = new Map<string, CloudSpace>();
     for (const sp of cloud?.spaces ?? []) {
-      if (sp.kind !== "private" && sp.path !== "") {
+      if (isShare(sp) && sp.path !== "") {
         out.set(shareKey(`${root}/${sp.path}`, sp.kind === "folder" ? "dir" : "file"), sp);
       }
     }
@@ -604,9 +641,9 @@ export default function Sidebar({
       if (!sectioned || within(libraryDir)) return "library";
       if (within(mineDir)) return "mine";
       if (within(sharedDir)) return "shared";
-      return null;
+      return teams?.find((team) => within(team.dir))?.id ?? null;
     },
-    [sectioned, libraryDir, mineDir, sharedDir],
+    [sectioned, libraryDir, mineDir, sharedDir, teams],
   );
   const toggleSection = useCallback((id: SectionId) => {
     setFolded((prev) => {
@@ -639,17 +676,18 @@ export default function Sidebar({
     const { path, kind } = reveal;
     if (!path.startsWith(`${root}/`)) return;
     // A section's own folder has no row to open.
-    openFolders(
-      foldersDownTo(root, kind === "dir" ? path : dirname(path)).filter(
-        (dir) => !(sectioned && [libraryDir, mineDir, sharedDir].includes(dir)),
-      ),
-    );
+    const headings = sectioned ? [libraryDir, mineDir, sharedDir, ...(teams ?? []).map((team) => team.dir)] : [];
+    openFolders(foldersDownTo(root, kind === "dir" ? path : dirname(path)).filter((dir) => !headings.includes(dir)));
     unfoldSectionOf(path);
     setScrollTarget(boardOf(path) ?? path);
-  }, [reveal, tree, root, sectioned, libraryDir, mineDir, sharedDir, openFolders, boardOf, unfoldSectionOf, onRevealTaken]);
+  }, [reveal, tree, root, sectioned, libraryDir, mineDir, sharedDir, teams, openFolders, boardOf, unfoldSectionOf, onRevealTaken]);
   useEffect(() => {
     if (!scrollTarget) return;
-    const row = document.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(scrollTarget)}"]`);
+    // Its row — or, for a private library's own folder, the heading it is.
+    const at = CSS.escape(scrollTarget);
+    const row =
+      document.querySelector<HTMLElement>(`[data-tree-path="${at}"]`) ??
+      document.querySelector<HTMLElement>(`[data-testid="section-team"][data-section-dir="${at}"]`);
     if (!row) return; // not drawn yet: this runs again as the tree changes
     setScrollTarget(null);
     row.scrollIntoView({ block: "nearest" });
@@ -669,6 +707,7 @@ export default function Sidebar({
     };
     if (layout) {
       if (!folded.has("library")) walk(layout.library);
+      for (const team of layout.teams) if (!folded.has(team.id)) walk(team.children);
       if (!folded.has("mine")) walk(layout.mine);
       if (!folded.has("shared")) walk(layout.shared);
       walk(layout.strays);
@@ -1133,13 +1172,13 @@ export default function Sidebar({
       setCtxMenu(null);
       setMenuOpen(false);
       setPendingRename(null); // one inline input at a time
-      openFolders(
-        foldersDownTo(root, parentDir).filter((d) => d !== libraryDir && d !== mineDir && d !== sharedDir),
-      );
+      // A list's own folder has no row to open.
+      const lists = new Set([libraryDir, mineDir, sharedDir, ...(teams ?? []).map((team) => team.dir)]);
+      openFolders(foldersDownTo(root, parentDir).filter((d) => !lists.has(d)));
       unfoldSectionOf(parentDir);
       return parentDir;
     },
-    [root, sectioned, libraryDir, mineDir, sharedDir, openFolders, unfoldSectionOf],
+    [root, sectioned, libraryDir, mineDir, sharedDir, teams, openFolders, unfoldSectionOf],
   );
 
   // New Folder: its name row, at the top of the folder. A board shows no
@@ -1330,6 +1369,8 @@ export default function Sidebar({
   const showCreateInLibrary = pendingCreate?.parentDir === libraryDir;
   const libraryFolded = sectioned && folded.has("library");
   const showCreateInMine = sectioned && pendingCreate?.parentDir === mineDir;
+  // The private library whose list a heading or its empty space names.
+  const teamOf = useCallback((section: string | null | undefined) => teams?.find((team) => team.id === section) ?? null, [teams]);
 
   const ctxItems: ContextMenuItem[] = useMemo(() => {
     if (!ctxMenu) return [];
@@ -1408,7 +1449,7 @@ export default function Sidebar({
     if (sectioned && (target.kind === "file" || target.kind === "dir") && target.openable !== false) {
       const { path, kind } = target;
       const place = path.startsWith(`${root}/`) ? placeOf(cloud, path.slice(root.length + 1)).kind : "nowhere";
-      if (onShare && (place === "mine" || place === "share")) {
+      if (onShare && (place === "mine" || place === "team" || place === "share")) {
         items.push({ label: "Share…", onClick: () => onShare(path, kind) });
       }
       if (onCopyToMine && target.space?.placed === false && hasMine) {
@@ -1422,13 +1463,15 @@ export default function Sidebar({
     const libraryTarget = sectioned
       ? target.kind === "section" && target.section === "library"
       : target.kind === "root";
-    const ownHistory = target.space?.kind === "folder" || (target.kind === "section" && target.section === "mine");
+    // …and so has a private library, asked for on its heading.
+    const team = target.kind === "section" ? teamOf(target.section) : null;
+    const ownHistory = target.space?.kind === "folder" || (target.kind === "section" && (target.section === "mine" || team !== null));
     if (libraryTarget && onWorkspaceHistory) {
       items.push({ label: sectioned ? "Library history…" : "Folder history…", onClick: () => onWorkspaceHistory() });
     }
     if (ownHistory && onWorkspaceHistory) {
       items.push({
-        label: target.space ? "Folder history…" : "My files history…",
+        label: target.space ? "Folder history…" : team ? `${team.name} history…` : "My files history…",
         onClick: () => onWorkspaceHistory(target.path),
       });
     }
@@ -1533,6 +1576,7 @@ export default function Sidebar({
     onCopyAgentPath,
     onShare,
     onCopyToMine,
+    teamOf,
     boardDirs,
     boardOf,
     onShowAsBoard,
@@ -1658,13 +1702,16 @@ export default function Sidebar({
           e.preventDefault();
           onSelect([]);
           const list = sectioned ? sectionAt(e.clientY)?.dataset.section : null;
+          const team = teamOf(list);
           const target: MenuTarget | null = !sectioned
             ? { path: root, kind: "root" }
             : list === "library"
               ? { path: libraryDir, kind: "section", section: "library" }
               : list === "mine" && hasMine
                 ? { path: mineDir, kind: "section", section: "mine" }
-                : null;
+                : team
+                  ? { path: team.dir, kind: "section", section: team.id }
+                  : null;
           setCtxMenu(target && { x: e.clientX, y: e.clientY, target });
         }}
       >
@@ -1717,6 +1764,66 @@ export default function Sidebar({
         </div>
         {!error && layout && sectioned && (
           <>
+            {/* Each private library this person is in: a list of its own,
+                which only its people have. Notes and folders are made, moved
+                and deleted in it as in My files. */}
+            {layout.teams.map((team) => {
+              const creating = pendingCreate?.parentDir === team.dir;
+              return (
+                <div
+                  key={team.id}
+                  className={`tree-section ${dropDir === team.dir ? "is-drop-section" : ""}`}
+                  data-section={team.id}
+                  data-section-dir={team.dir}
+                  data-testid="section-team"
+                  data-library={team.name}
+                >
+                  <SectionHead
+                    icon={<LockIcon />}
+                    label={team.name}
+                    people={team.people}
+                    folded={folded.has(team.id)}
+                    count={team.children.length}
+                    onToggle={() => toggleSection(team.id)}
+                    testid="team"
+                  >
+                    <button
+                      className="sidebar-section-btn"
+                      data-testid="new-team-folder"
+                      onClick={() => startNewFolder(createDirIn(team.dir))}
+                      title={`New folder in ${team.name}`}
+                      aria-label={`New folder in ${team.name}`}
+                    >
+                      <NewFolderIcon />
+                    </button>
+                    <button
+                      className="sidebar-section-btn"
+                      data-testid="new-team"
+                      onClick={() => void newDocument(createDirIn(team.dir))}
+                      title={`New note in ${team.name}`}
+                      aria-label={`New note in ${team.name}`}
+                    >
+                      <PlusIcon />
+                    </button>
+                  </SectionHead>
+                  {!folded.has(team.id) && (
+                    <>
+                      {/* The iPhone's words too (`ShareWords.libraryHint`,
+                          ios/DoklinKit) — change both. */}
+                      {team.children.length === 0 && !creating && (
+                        <div className="sidebar-message tree-section-hint">{teamHint(team.name, team.people)}</div>
+                      )}
+                      {(team.children.length > 0 || creating) && (
+                        <ul className="tree" role="tree">
+                          {creating && createRow}
+                          {team.children.map((child) => renderItem(child, team.dir, null))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
             <div
               className={`tree-section ${hasMine && dropDir === mineDir ? "is-drop-section" : ""}`}
               data-section="mine"
@@ -1771,29 +1878,29 @@ export default function Sidebar({
                 </>
               )}
             </div>
-            {/* What others shared with this person. Nothing is made or
+            {/* What others shared with this person, while there is any: a
+                list that holds nothing has no heading. Nothing is made or
                 dropped here; what is here and shared by nobody stays on this
                 Mac. */}
-            <div className="tree-section" data-section="shared" data-section-dir="" data-testid="section-shared">
-              <SectionHead
-                icon={<SharedIcon />}
-                label="Shared with me"
-                folded={folded.has("shared")}
-                count={layout.shared.length}
-                onToggle={() => toggleSection("shared")}
-                testid="shared"
-              />
-              {!folded.has("shared") &&
-                (layout.shared.length === 0 ? (
-                  <div className="sidebar-message tree-section-hint">What other people share with you shows here.</div>
-                ) : (
+            {layout.shared.length > 0 && (
+              <div className="tree-section" data-section="shared" data-section-dir="" data-testid="section-shared">
+                <SectionHead
+                  icon={<SharedIcon />}
+                  label="Shared with me"
+                  folded={folded.has("shared")}
+                  count={layout.shared.length}
+                  onToggle={() => toggleSection("shared")}
+                  testid="shared"
+                />
+                {!folded.has("shared") && (
                   <ul className="tree" role="tree">
                     {layout.shared.map((child) =>
                       renderItem(child, sharedDir, child.kind === "file" && child.supported === false ? null : shareOf(child) ? null : UNSHARED_LINE),
                     )}
                   </ul>
-                ))}
-            </div>
+                )}
+              </div>
+            )}
             {/* What Finder or an agent put at the workspace's top: in no
                 section, so it stays on this Mac. Nothing is dropped here. */}
             {layout.strays.length > 0 && (
@@ -2109,6 +2216,7 @@ function SidebarHeader({
 function SectionHead({
   icon,
   label,
+  people,
   folded,
   count,
   onToggle,
@@ -2117,6 +2225,8 @@ function SectionHead({
 }: {
   icon: React.ReactNode;
   label: string;
+  // For a private library: how many people are in it.
+  people?: number;
   folded: boolean;
   // The rows at the top of the list, shown while it is folded.
   count: number;
@@ -2128,6 +2238,12 @@ function SectionHead({
     <>
       {icon}
       <span className="sidebar-section-label">{label}</span>
+      {people !== undefined && (
+        <span className="tree-section-people" data-testid={`section-${testid}-people`} title={peopleLine(people)}>
+          <PeopleIcon />
+          {people}
+        </span>
+      )}
     </>
   );
   return (
@@ -2776,8 +2892,60 @@ function FolderIcon() {
   );
 }
 
-// The lists' icons: Library (books on a shelf), the people you choose, you,
-// and what is in no section.
+// Who a private library is for, in words: its heading's count says so, and
+// its empty list. The iPhone's words too (`ShareWords.libraryPeople` and
+// `ShareWords.libraryHint`, ios/DoklinKit) — change both.
+const peopleLine = (people: number): string =>
+  people <= 1 ? "A private library. Only you are in it." : `A private library. ${people} people are in it.`;
+const teamHint = (name: string, people: number): string =>
+  people <= 1
+    ? `Only you can open what you put in “${name}”, until you add people to it.`
+    : `Only the ${people} people in “${name}” can open what is put here.`;
+
+// The lists' icons: Library (books on a shelf), a private library (a lock),
+// the people you choose, you, and what is in no section.
+function LockIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      data-testid="section-lock"
+    >
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </svg>
+  );
+}
+
+// The mark before a private library's count of people.
+function PeopleIcon() {
+  return (
+    <svg
+      width="11"
+      height="11"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <circle cx="17.5" cy="9" r="2.5" />
+      <path d="M17.5 14.5a4.5 4.5 0 0 1 4 5" />
+    </svg>
+  );
+}
+
 function LibraryIcon() {
   return (
     <svg
