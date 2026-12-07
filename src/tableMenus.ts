@@ -22,6 +22,7 @@ import {
   sortRows,
   type Alignment,
 } from "./tableCommands";
+import { sheetHost, sheetShown, toggleSheet } from "./tableSheet";
 
 /** Something a menu does. Its name is what a host that is not this page
  *  asks for it by, and never changes with its words. */
@@ -92,6 +93,14 @@ export function rowMenu(state: EditorState): RowMenu | null {
       { name: "delete", label: lines.bottom - lines.top > 1 ? "Delete rows" : "Delete row", command: deleteRows, danger: true },
     ],
   };
+}
+
+/** The table as a sheet, or from its sheet back to the note; null where
+ *  the view opens no sheets (tableSheet.ts). */
+export function sheetAction(state: EditorState): TableAction | null {
+  const shown = sheetShown(state);
+  if (!shown && !sheetHost(state)?.open()) return null;
+  return { name: "sheet", label: shown ? "Show in the note" : "Open as a sheet", command: toggleSheet };
 }
 
 /** Taking the whole table out of the note. */

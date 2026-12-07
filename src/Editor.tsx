@@ -103,6 +103,7 @@ import "./styles/crepe.css";
 import "@milkdown/crepe/theme/frame.css";
 import "./styles/docLinks.css";
 import "./styles/table.css";
+import "./styles/sheet.css";
 
 /* ---------- Code block lifetime ----------
    Crepe's code-block node view lazy-mounts CodeMirror when a block comes

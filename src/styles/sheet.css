@@ -1,0 +1,433 @@
+/* A table as a sheet (tableSheet.ts, tableSheetFrame.ts), on the Mac, in a
+   browser and on an iPad alike: the note's own editor showing one of its
+   tables and nothing else. The editor says so with classes: `dk-sheet-on`
+   on ProseMirror's element, `dk-sheet` on the table's block, `dk-sheet-open`
+   on the one cell that shows all it holds. The frame (the strip, the row
+   numbers) is made by tableSheetFrame.ts beside ProseMirror's element,
+   which it marks `is-sheet` on Crepe's element, and writes the columns'
+   widths on the table's block.
+
+   What is inside the editor hangs on `dk-sheet-on`, which is there in the
+   same change that shows the sheet, so the table is never laid out once as
+   the note's and then as the sheet's; and a rule here counts for more than
+   the note's rule for the same thing, wherever each editor writes its own.
+   The frame's pieces hang on `is-sheet`.
+
+   A sheet's text is 13px in rows 25px high, one line a cell, and is not
+   part of document zoom.
+
+   The pane a sheet is in scrolls both ways. Making it do so is each
+   editor's own: App.css on the Mac and in a browser, ios-editor/editor.css
+   on an iPad. Neither that nor anything here asks the page with :has()
+   whether a sheet is shown: a rule that did would have every cell styled
+   again each time a row's number is made or put away, which is on every
+   scroll. */
+.milkdown {
+  --dk-sheet-gutter: 40px;
+  --dk-sheet-strip: 14px;
+  --dk-sheet-row: 25px;
+  --dk-sheet-on: color-mix(in srgb, var(--accent) 18%, var(--canvas));
+}
+
+/* The editor is as wide as its table. */
+.milkdown.is-sheet {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* The note's own measure, margins, room for comments and size of text are
+   not a sheet's, whichever of the note's rules set them. */
+.milkdown .ProseMirror.dk-sheet-on {
+  width: max-content !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  margin: 0 0 0 var(--dk-sheet-gutter) !important;
+  padding: 0 56px 96px 0 !important;
+  font-size: 13px !important;
+  line-height: 18px !important;
+}
+
+/* Everything of the note but the table: out of the page. */
+.milkdown .ProseMirror.dk-sheet-on > :not(.dk-sheet):not(.dk-sheet-around) {
+  display: none !important;
+}
+
+/* A table inside something (a quote, a list item, a callout): what it is
+   inside is marked (`dk-sheet-around`) and keeps no box of its own, nor
+   does anything between that and the table; the rest of it is out of the
+   page. Only such a table has these rules looked at at all. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-around,
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-around :has(.dk-sheet) {
+  display: contents !important;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-around :not(.dk-sheet, .dk-sheet *, .dk-sheet-around, :has(.dk-sheet)) {
+  display: none !important;
+}
+
+/* The handle Crepe puts beside a block. */
+.milkdown.is-sheet > .milkdown-block-handle {
+  display: none !important;
+}
+
+/* A sheet's table is drawn as the note's is, a row at a time (the rules for
+   `.dk-table`, far above): what is here is what a sheet does its own way.
+   The widths are the frame's, written on the table's block where the
+   note's were: how wide the table is, and its columns. Nothing of the
+   note's room for a table stands. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet {
+  margin: 0;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet :is(.dk-table-room, .dk-table-scroller, .dk-table-frame) {
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-table-over {
+  display: none;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet table {
+  width: 100% !important;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* The strip and the row numbers are the table's top and left rules. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tbody {
+  border: 0;
+}
+
+/* A row is as tall as the sheet says, drawn or not: the height the note
+   last drew it at is not kept, and the note keeps none of the sheet's. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr {
+  height: var(--dk-sheet-row);
+  contain-intrinsic-block-size: var(--dk-sheet-row);
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet th,
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet td {
+  height: var(--dk-sheet-row);
+  padding: 3px 8px;
+  background: var(--sheet);
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet th {
+  background: var(--table-head);
+}
+
+/* One line a cell, cut at the column's edge. The line is the sheet's own
+   height, not the note's: a row that wraps to one line is as tall as a row
+   that does not wrap. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet th p,
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet td p {
+  height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* The header row and the first column stay in view. Cells that stay lie
+   over the wash of selected ones passing under them, and the header row
+   over the first cells of the rows passing under it.
+
+   A row that is drawn is no layer of its own here. What a row is cut off
+   at its box by (`contain`, far above) also has it painted as one piece,
+   its stuck first cell with it, and a browser that moves stuck boxes
+   without asking the page (Chromium) then needs a layer for every stuck
+   cell and another for the rest of each row after it: two a row, and a
+   frame of scrolling three times as long. Left out of that, the rows'
+   cells are painted together and their first cells over them. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr.dk-row-kept {
+  contain: none;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr > :first-child {
+  position: sticky;
+  left: var(--dk-sheet-gutter);
+  z-index: 3;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr:first-child {
+  position: sticky;
+  top: var(--dk-sheet-strip);
+  z-index: 4;
+  contain: none;
+  content-visibility: visible;
+}
+
+.milkdown.is-scrolled-right .ProseMirror.dk-sheet-on .dk-sheet tr > :first-child {
+  box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.22);
+}
+
+.milkdown.is-scrolled-down .ProseMirror.dk-sheet-on .dk-sheet tr:first-child {
+  box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.22);
+}
+
+/* The cell that shows all it holds: the one selected alone, or typed in.
+   It keeps its column's width and lies over the rows under it; its row is
+   the one row that is not cut off at its box. Where it is scrolled under
+   the first column it is cut off at that column's edge (the frame says how
+   far that is, to the cell itself: `--dk-sheet-under` on it). */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr.dk-sheet-open-row {
+  position: relative;
+  z-index: 2;
+  contain: none;
+  content-visibility: visible;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr:first-child.dk-sheet-open-row {
+  position: sticky;
+  z-index: 4;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-open {
+  position: relative;
+  z-index: 2;
+  align-self: start;
+  height: auto;
+  min-height: var(--dk-sheet-row);
+  clip-path: inset(-24px -24px -24px var(--dk-sheet-under, -24px));
+}
+
+.milkdown.has-tall-cell .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-open {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr > .dk-sheet-open:first-child {
+  z-index: 3;
+  clip-path: none;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-open p {
+  height: auto;
+  min-height: 18px;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Typed in: the outline a selected cell has, around the caret's. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-typing::after {
+  content: "";
+  position: absolute;
+  inset: 0 -1px -1px -1px;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr > .dk-sheet-typing:first-child::after {
+  left: 0;
+}
+
+/* Wrap: every cell shows all it holds, and a row is as tall as its tallest. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-wrap tr {
+  height: auto;
+  min-height: var(--dk-sheet-row);
+  contain-intrinsic-block-size: auto var(--dk-sheet-row);
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-wrap th,
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-wrap td {
+  height: auto;
+  min-height: var(--dk-sheet-row);
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-wrap th p,
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-wrap td p {
+  height: auto;
+  min-height: 18px;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-wrap .dk-sheet-open {
+  clip-path: none;
+}
+
+/* The frame. The strip is stuck to the top of the pane and the row numbers
+   to its left; the corner where they meet is stuck both ways and covers the
+   numbers passing under the header row. */
+.milkdown.is-sheet > .sheet-strip {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  height: var(--dk-sheet-strip);
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--table-rule);
+  background: var(--canvas);
+}
+
+.milkdown.is-sheet .sheet-strip button,
+.milkdown.is-sheet .sheet-gutter button {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid var(--table-rule);
+  border-radius: 0;
+  background: var(--canvas);
+  color: var(--text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.milkdown.is-sheet .sheet-corner {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  width: var(--dk-sheet-gutter);
+  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
+  border-width: 0 1px 1px 0 !important;
+}
+
+.milkdown.is-sheet .sheet-column {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  height: var(--dk-sheet-strip);
+}
+
+/* The first column's piece stays with its column. */
+.milkdown.is-sheet .sheet-column:first-of-type {
+  position: sticky;
+  left: var(--dk-sheet-gutter);
+  z-index: 2;
+  flex: none;
+}
+
+.milkdown.is-sheet .sheet-piece {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-width: 0 1px 1px 0 !important;
+  cursor: grab !important;
+}
+
+.milkdown.is-sheet .sheet-piece svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.milkdown.is-sheet .sheet-piece:hover svg,
+.milkdown.is-sheet .sheet-piece.is-selected svg {
+  opacity: 1;
+}
+
+.milkdown.is-sheet .sheet-piece:hover,
+.milkdown.is-sheet .sheet-number:hover,
+.milkdown.is-sheet .sheet-corner:hover {
+  background: color-mix(in srgb, var(--text-1) 7%, var(--canvas));
+  color: var(--text-1);
+}
+
+.milkdown.is-sheet .sheet-piece.is-on,
+.milkdown.is-sheet .sheet-number.is-on {
+  background: var(--dk-sheet-on);
+  color: var(--text-1);
+}
+
+.milkdown.is-sheet .sheet-piece.is-selected,
+.milkdown.is-sheet .sheet-number.is-selected,
+.milkdown.is-sheet .sheet-corner.is-selected {
+  background: var(--accent);
+  color: var(--on-fill);
+}
+
+/* A column's right edge, in the strip and down the header row: dragged to
+   resize the column, double-clicked to fit it. */
+.milkdown.is-sheet .sheet-edge {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 1;
+  width: 9px;
+  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
+  cursor: col-resize;
+}
+
+.milkdown.is-sheet .sheet-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+}
+
+.milkdown.is-sheet .sheet-edge:hover::after,
+.milkdown.is-sheet .sheet-edge.is-dragged::after {
+  opacity: 1;
+}
+
+.milkdown.is-sheet.is-resizing-column, 
+.milkdown.is-sheet.is-resizing-column * {
+  cursor: col-resize !important;
+}
+
+.milkdown.is-sheet > .sheet-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  width: var(--dk-sheet-gutter);
+  height: 0;
+}
+
+.milkdown.is-sheet .sheet-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border-right: 1px solid var(--table-rule);
+  background: var(--canvas);
+}
+
+.milkdown.is-sheet .sheet-number {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-width: 0 1px 1px 0 !important;
+  font-size: 11px !important;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The pane's right edge says more columns lie that way. */
+.milkdown.is-sheet > .sheet-more {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  width: var(--dk-sheet-port-width, 100%);
+  height: 0;
+  pointer-events: none;
+}
+
+.milkdown.is-sheet > .sheet-more::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: var(--dk-sheet-port-height, 0);
+  background: linear-gradient(to left, color-mix(in srgb, var(--text-1) 12%, transparent), transparent);
+  opacity: 0;
+}
+
+.milkdown.is-sheet.has-more-right > .sheet-more::after {
+  opacity: 1;
+}

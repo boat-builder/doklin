@@ -19,8 +19,8 @@
 // - The sheet's layout, as classes: on the editor while one is shown, on
 //   the table (and on what the table is inside, where it is in a quote or
 //   a list), and on the one cell that shows all it holds. The styles are
-//   App.css's. The row numbers, the strip across the top and what they do
-//   are the frame's (tableSheetFrame.ts), a layer over the editor.
+//   styles/sheet.css's. The row numbers, the strip across the top and what
+//   they do are the frame's (tableSheetFrame.ts), a layer over the editor.
 // - A sheet's manners with the pointer (a click selects a cell, a second
 //   one types in it) and the rule that the selection stays in the table.
 //   Its keys are with the table's other keys (tableCells.ts), which ask
@@ -48,7 +48,7 @@ import {
 } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround, columnResizingPluginKey } from "@milkdown/kit/prose/tables";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
-import { holdSelection } from "./panePlace";
+import { holdSelection, paneOf, portOf } from "./panePlace";
 import { cellPosition, selectedLines, setColumnWidths, typingCell } from "./tableCommands";
 import { tablesOf, type TableIdentity } from "./tableWidths";
 
@@ -558,10 +558,10 @@ function scrollToCell(view: EditorView): boolean {
   const selection = state.selection;
   const $cell = selection instanceof CellSelection ? selection.$headCell : typingCell(selection);
   const cell = $cell ? view.nodeDOM($cell.pos) : null;
-  const scroller = view.dom.closest<HTMLElement>(".editor-wrap");
+  const scroller = paneOf(view.dom);
   if (!$cell || !(cell instanceof HTMLElement) || !scroller) return true;
   const at = cell.getBoundingClientRect();
-  const port = scroller.getBoundingClientRect();
+  const port = portOf(scroller);
   const fixed = covered.get(view)?.() ?? { top: 0, left: 0 };
   const map = TableMap.get($cell.node(-1));
   const where = map.findCell($cell.pos - $cell.start(-1));
@@ -569,8 +569,8 @@ function scrollToCell(view: EditorView): boolean {
   // is: a cell of theirs is scrolled to along the other way only.
   const top = port.top + fixed.top;
   const left = port.left + fixed.left;
-  const right = port.left + scroller.clientWidth;
-  const bottom = port.top + scroller.clientHeight;
+  const right = port.left + port.width;
+  const bottom = port.top + port.height;
   let dx = 0;
   let dy = 0;
   if (where.top > 0) {
@@ -602,8 +602,8 @@ export function goToCell(view: EditorView, pos: number): boolean {
 
 /* ---------- The plugin ---------- */
 
-/** The host of the editor a state is of; null where no sheets are kept
- *  (the iPhone's editor). */
+/** The host of the editor a state is of; null where the editor was set up
+ *  with none. */
 export const sheetHost = (state: EditorState): SheetHost | null =>
   (sheetKey.get(state)?.spec as { host?: SheetHost } | undefined)?.host ?? null;
 

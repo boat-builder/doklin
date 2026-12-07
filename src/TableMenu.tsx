@@ -16,8 +16,7 @@ import { keys } from "./keys";
 import { tableAs } from "./tableClipboard";
 import { insertColumn, insertRow, clearCells, deleteColumns, deleteRows, selectedLines } from "./tableCommands";
 import type { TableMenuAsk } from "./tableGrips";
-import { columnMenu, deleteTableAction, rowMenu, type TableAction } from "./tableMenus";
-import { sheetHost, sheetShown, toggleSheet } from "./tableSheet";
+import { columnMenu, deleteTableAction, rowMenu, sheetAction, type TableAction } from "./tableMenus";
 
 /** The three lines each way of aligning a column is drawn as. */
 const ALIGN_LINES = { left: "M2 3.5h10M2 7h6M2 10.5h8", center: "M2 3.5h10M4 7h6M3 10.5h8", right: "M2 3.5h10M6 7h6M4 10.5h8" };
@@ -123,8 +122,7 @@ export default function TableMenu({
     // does) and the editor reads that a moment after the menu is drawn.
     const nothing = !(state.selection instanceof CellSelection) && (document.getSelection()?.isCollapsed ?? true);
     // Only where this view shows sheets at all.
-    const inSheet = sheetShown(state);
-    const sheets = inSheet || !!sheetHost(state)?.open();
+    const sheet = sheetAction(state);
     groups = [
       [
         { label: "Cut", keys: keys("⌘X"), disabled: nothing, onClick: clip("cut") },
@@ -151,9 +149,7 @@ export default function TableMenu({
             { label: "CSV", onClick: copyAs("csv") },
           ],
         },
-        ...(sheets
-          ? [{ label: inSheet ? "Show in the note" : "Open as a sheet", keys: keys("⌥⌘↩"), disabled: !toggleSheet(state), onClick: run(toggleSheet) }]
-          : []),
+        ...(sheet ? [{ label: sheet.label, keys: keys("⌥⌘↩"), disabled: !sheet.command(state), onClick: run(sheet.command) }] : []),
         action(deleteTableAction),
       ],
     ];

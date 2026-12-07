@@ -87,6 +87,28 @@ export function shownIn(pane: HTMLElement): { top: number; bottom: number } {
   return { top: box.top, bottom: box.bottom };
 }
 
+/** What a pane shows, in the window: where that starts, and how big it
+ *  is without the pane's own scroll bars. */
+export function portOf(pane: HTMLElement): { top: number; left: number; width: number; height: number } {
+  const box = isPage(pane) ? { top: 0, left: 0 } : pane.getBoundingClientRect();
+  return { top: box.top, left: box.left, width: pane.clientWidth, height: pane.clientHeight };
+}
+
+/** Says when a pane shows more or less than it did, and once to begin
+ *  with, as an observer of its size does. The page's own box is as tall as
+ *  what is in it: how much of it the window shows is the window's to say.
+ *  Answers how to stop. */
+export function watchPort(pane: HTMLElement, changed: () => void): () => void {
+  const observer = new ResizeObserver(changed);
+  observer.observe(pane);
+  const page = isPage(pane) ? pane.ownerDocument.defaultView : null;
+  page?.addEventListener("resize", changed);
+  return () => {
+    observer.disconnect();
+    page?.removeEventListener("resize", changed);
+  };
+}
+
 /** Something a pane does over several frames: ended by the reader's own
  *  scroll, by whoever scrolls the pane next (`release`), or by itself
  *  (the function returned). `ended` undoes what it set up. */
