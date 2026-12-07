@@ -52,6 +52,9 @@ public enum LibraryWords {
         ShareQuestion(title: "Take \(person) out of “\(name)”?", body: ShareWords.stopping, button: "Take out")
     }
 
+    /// The button that leaves one.
+    public static let leave = "Leave this library"
+
     /// What leaving one asks first (`ShareWords.leaving`).
     public static func leaving(_ name: String) -> ShareQuestion {
         ShareQuestion(title: "Leave “\(name)”?", body: ShareWords.leaving, button: "Leave")

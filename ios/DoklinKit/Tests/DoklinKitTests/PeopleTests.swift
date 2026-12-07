@@ -361,6 +361,7 @@ final class PeopleTests: XCTestCase {
             LibraryWords.takingOut("Bea", of: "Founders"),
             ShareQuestion(title: "Take Bea out of “Founders”?", body: "Their devices delete their copy of it.", button: "Take out")
         )
+        XCTAssertEqual(LibraryWords.leave, "Leave this library")
         XCTAssertEqual(
             LibraryWords.leaving("Founders"),
             ShareQuestion(
