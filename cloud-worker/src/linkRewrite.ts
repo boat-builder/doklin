@@ -302,7 +302,9 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
     const was = wasAt(here, space, fid, file.path);
     const before: NotePlace = { path: placed(was.space, was.path, around.tops), section: was.space || null };
     const after: NotePlace = { path: placed(space, file.path, around.tops), section: space || null };
-    const next = afterMove({ before, after }, { text, records: meta.links }, { before: docs(was.space, "before"), after: docs(space, "after") });
+    // What its comments say: a link in one keeps its record (movedLinks.ts).
+    const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+    const next = afterMove({ before, after }, { text, records: meta.links, said }, { before: docs(was.space, "before"), after: docs(space, "after") });
     if (!next) continue;
 
     if (next.text !== text) {

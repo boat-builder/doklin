@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use super::written::is_js_space;
 
 /// What JavaScript's `trim` takes off.
-fn js_trim(s: &str) -> &str {
+pub(super) fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_space)
 }
 

@@ -19,6 +19,9 @@
 //! - `rule.rs`: a link's key, where a key leads, the path between two
 //!   notes, and what a save writes (src/docLinks.ts; `key`, `target`,
 //!   `relativePath`);
+//! - `words.rs`: the links a comment's words write, and the link records a
+//!   sidecar is to hold with them (`linksInWords`, `linksForSidecar`,
+//!   src/docLinks.ts; `inWords`, `sidecar`);
 //! - `moved.rs`: what a move does to a note's links (`afterMove`,
 //!   cloud-worker/src/movedLinks.ts; `moved`).
 //!
@@ -28,6 +31,7 @@
 
 pub(crate) mod moved;
 pub(crate) mod rule;
+pub(crate) mod words;
 pub(crate) mod written;
 
 use std::collections::{BTreeMap, HashMap};

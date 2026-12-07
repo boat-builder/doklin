@@ -7720,6 +7720,67 @@ await test("links: a private library is beside Library — a move in it writes i
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", room.id), 0);
 });
 
+await test("links: a move keeps the record a comment's link goes by — the text's link is written where its document is now, the comment's words stay as written, and its link opens the document still, through a rename and a move of the note itself", async () => {
+  const pat = as(PAT_BOT);
+  for (const [p, text] of [
+    ["Library/Kept/aim", "# Aim\n"],
+    ["Library/Kept/ref", "# Ref\n"],
+    ["Library/Kept/note", "# Note\n\nWe sail from the harbour, towards [aim](aim.md).\n"],
+  ]) {
+    const made = await put(pat, p, text);
+    assert.equal(made.status, 201, `${p}: ${made.text}`);
+  }
+  const [aim] = entryAt(storedManifest(), "Kept/aim.md");
+  const [ref] = entryAt(storedManifest(), "Kept/ref.md");
+  const words = "Is [aim](aim.md) still right? See [ref](ref.md).";
+  const said = await pat("/api/agent/comments", { method: "POST", body: { path: "Library/Kept/note", on: "the harbour", body: words } });
+  assert.equal(said.status, 201, said.text);
+  assert.deepEqual(linkRecordsOf(textAt("Kept/note.meta.jsonl")), [
+    { id: "aim.md", file: aim },
+    { id: "ref.md", file: ref },
+  ]);
+  const read = async (path) => (await pat(`/api/agent/comments?path=${encodeURIComponent(path)}`)).json.threads[0].comments.map((c) => [c.body, c.links]);
+
+  // What the text and the comment both link is renamed.
+  const renamed = await agentMove(pat, "Library/Kept/aim", "Library/Kept/goal");
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.equal(await linksToTheEnd(pat, renamed.json), 1);
+  assert.ok(textAt("Kept/note.md").endsWith("towards [goal](goal.md).\n"), textAt("Kept/note.md"));
+  assert.deepEqual(
+    linkRecordsOf(textAt("Kept/note.meta.jsonl")),
+    [
+      { id: "aim.md", file: aim },
+      { id: "goal.md", file: aim },
+      { id: "ref.md", file: ref },
+    ],
+    "the text's record is under its new address, and the comment's stays under the one it says",
+  );
+  assert.deepEqual(await read("Library/Kept/note"), [
+    [
+      words,
+      [
+        { words: "goal", path: "Library/Kept/goal" },
+        { words: "ref", path: "Library/Kept/ref" },
+      ],
+    ],
+  ]);
+
+  // The note itself moves: its text is written from its new place, and its
+  // comment's links are found by the records they had.
+  const noteMoved = await agentMove(pat, "Library/Kept/note", "Library/Kept/Deep/note");
+  assert.deepEqual(noteMoved.json.links, { rewritten: 1, left: 0 }, noteMoved.text);
+  assert.ok(textAt("Kept/Deep/note.md").endsWith("towards [goal](../goal.md).\n"), textAt("Kept/Deep/note.md"));
+  assert.deepEqual(linkRecordsOf(textAt("Kept/Deep/note.meta.jsonl")), [
+    { id: "../goal.md", file: aim },
+    { id: "aim.md", file: aim },
+    { id: "ref.md", file: ref },
+  ]);
+  assert.deepEqual((await read("Library/Kept/Deep/note"))[0][1], [
+    { words: "goal", path: "Library/Kept/goal" },
+    { words: "ref", path: "Library/Kept/ref" },
+  ]);
+});
+
 await test("links: a move's request writes as many notes as it has calls for and says where the next starts — `POST links` goes on from there; a note somebody has open is left alone and counted once; the count is not known while the index of links is behind", async () => {
   const pat = as(PAT_BOT);
   const relink = (body) => pat("/api/agent/links", { method: "POST", body });

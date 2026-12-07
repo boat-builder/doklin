@@ -13,6 +13,13 @@
 //! The note itself may be what moved: its own links are written from its new
 //! place by the same two saves.
 //!
+//! A comment on the note links a document too, and its words are never
+//! written again: what keeps its link working is its record, under the
+//! destination it says. So each of the two saves files the sidecar's records
+//! as a save does (`links_for_sidecar`, words.rs): the ones the text uses,
+//! and one for each link in a comment, the one there is or, where there is
+//! none, by its path as it led at that save.
+//!
 //! A document with no file id (in a folder that doesn't sync, a file no
 //! manifest carries yet, a note's html version, which has none of its own to
 //! the apps: `documents_of`) is given a stand-in by the walk (`stand_in`), so
@@ -25,6 +32,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::rule::{folder_of, is_markdown, key_target, label_of, link_key, links_to_save, markdown_destination, Doc, Docs, Link, Place};
+use super::words::links_for_sidecar;
 use super::written::links_in;
 use super::{notes, walk, Cache, Section};
 use crate::cloud::manifest::lease_key;
@@ -49,31 +57,30 @@ pub struct Moved {
     pub records: Vec<(String, String)>,
 }
 
-/// The note that was at `before` and is at `after`, with the text and the
-/// records it is stored with, after a move that took the documents of
-/// `docs_before` to where `docs_after` has them. None where the move changes
-/// neither its text nor its records.
-pub fn after_move(
-    before: Place,
-    after: Place,
-    text: &str,
-    records: &[(String, String)],
-    docs_before: &Docs,
-    docs_after: &Docs,
-) -> Option<Moved> {
+/// What a note is stored with: its text, the link records of its sidecar,
+/// each (the key, the file), and the words of each comment on it.
+#[derive(Clone, Copy)]
+pub struct Stored<'a> {
+    pub text: &'a str,
+    pub records: &'a [(String, String)],
+    pub said: &'a [String],
+}
+
+/// The note that was at `before` and is at `after`, as it is `stored`, after
+/// a move that took the documents of `docs_before` to where `docs_after` has
+/// them. None where the move changes neither its text nor its records.
+pub fn after_move(before: Place, after: Place, stored: Stored, docs_before: &Docs, docs_after: &Docs) -> Option<Moved> {
+    let Stored { text, records, said } = stored;
     let links = links_in(text);
     let keys: Vec<Option<String>> = links.iter().map(|link| link_key(&link.href)).collect();
-    if keys.iter().all(Option::is_none) {
-        return None;
-    }
     let written: Vec<Link> = links.iter().map(|l| Link { href: l.href.clone(), words: l.words.clone() }).collect();
     let then = links_to_save(before, &written, records, docs_before);
     let now = links_to_save(after, &then.links, &then.records, docs_after);
     let file_of: HashMap<&str, &str> = now.records.iter().map(|(key, file)| (key.as_str(), file.as_str())).collect();
 
-    // Each change to the text, and the records the note uses after it.
+    // Each change to the text, and the records the text uses after it.
     let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut used: Vec<(String, String)> = Vec::new();
     for ((link, out_link), key_written) in links.iter().zip(&now.links).zip(&keys) {
         let key_now = link_key(&out_link.href);
         let file = key_now.as_deref().and_then(|key| file_of.get(key));
@@ -88,11 +95,15 @@ pub fn after_move(
         // A link that could not be placed stays as written, under its key.
         let key = if link.at.is_some() { key_now.as_ref() } else { key_written.as_ref() };
         if let (Some(file), Some(key)) = (file.filter(|file| !is_stand_in(file)), key) {
-            if !out.iter().any(|(held, _)| held == key) {
-                out.push((key.clone(), file.to_string()));
+            if !used.iter().any(|(held, _)| held == key) {
+                used.push((key.clone(), file.to_string()));
             }
         }
     }
+    // The comments' links, by the same two saves.
+    let first = links_for_sidecar(Some(&then.records), said, records, before, Some(docs_before));
+    let mut out = links_for_sidecar(Some(&used), said, &first, after, Some(docs_after));
+    out.retain(|(_, file)| !is_stand_in(file));
     let mut moved = text.to_string();
     edits.sort_by(|a, b| b.0.start.cmp(&a.0.start));
     for (at, with) in edits {
@@ -243,7 +254,9 @@ fn rewrite_note(file: &Path, places: (Place, Place), docs: (&Docs, &Docs), touch
     let meta_at = file.with_file_name(sidecar::sidecar_of(&name));
     let meta = std::fs::read_to_string(&meta_at).ok();
     let records = meta.as_deref().map(sidecar::links_of).unwrap_or_default();
-    let Some(moved) = after_move(places.0, places.1, &text, &records, docs.0, docs.1) else { return Ok(false) };
+    let said = meta.as_deref().map(sidecar::said_of).unwrap_or_default();
+    let stored = Stored { text: &text, records: &records, said: &said };
+    let Some(moved) = after_move(places.0, places.1, stored, docs.0, docs.1) else { return Ok(false) };
     let next = sidecar::with_links(meta.as_deref(), &moved.records).filter(|next| Some(next.as_str()) != meta.as_deref());
     // Saved while this read it: that save stands.
     if stat_pair(file) != seen {
@@ -399,6 +412,52 @@ mod tests {
     }
 
     #[test]
+    fn a_move_keeps_the_record_a_comments_link_goes_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "Library/GTM/launch-plan.md", "# Launch\n");
+        write(root, "Library/Roadmap/risks.md", "# Risks\n");
+        // Its text links the plan, and so does a comment on it; another
+        // comment links the risks, which no record names yet.
+        write(root, "Library/Roadmap/q1.md", "[launch-plan](../GTM/launch-plan.md)\n");
+        let said = [
+            r#"{"author":"m-ada","at":1,"body":"As [launch-plan](../GTM/launch-plan.md) says."}"#,
+            r#"{"author":"m-bo","at":2,"body":"And [risks](risks.md)?"}"#,
+        ];
+        let thread = format!(r#"{{"t":"mthread","id":"c1","comments":[{}]}}"#, said.join(","));
+        let beside = |records: &[(&str, &str)]| format!("{}{thread}\n", meta(records));
+        write(root, "Library/Roadmap/q1.meta.jsonl", &beside(&[("../GTM/launch-plan.md", "f-launch")]));
+        let ids = [("Library/GTM/launch-plan.md", "f-launch"), ("Library/Roadmap/risks.md", "f-risks"), ("Library/Roadmap/q1.md", "f-q1")];
+
+        // The plan renamed: the text says its new name, and the comment,
+        // whose words stay, still finds it by the record under what it says.
+        let ask = moved(root, &ids, &[("Library/GTM/launch-plan.md", "Library/GTM/launch.md")]);
+        let did = rewrite(&Cache::default(), "/ws", &ask, &|_| {});
+        assert_eq!(did.written, ["Library/Roadmap/q1.md"]);
+        assert_eq!(read(root, "Library/Roadmap/q1.md"), "[launch](../GTM/launch.md)\n");
+        assert_eq!(
+            read(root, "Library/Roadmap/q1.meta.jsonl"),
+            beside(&[("../GTM/launch-plan.md", "f-launch"), ("../GTM/launch.md", "f-launch"), ("risks.md", "f-risks")]),
+            "the comment's record stays, the text's is under the new address, and the other comment's link got its own"
+        );
+
+        // The note itself moved: the comments' records are as they were.
+        let ids = [("Library/GTM/launch.md", "f-launch"), ("Library/Roadmap/risks.md", "f-risks"), ("Library/Roadmap/q1.md", "f-q1")];
+        let ask = moved(
+            root,
+            &ids,
+            &[("Library/Roadmap/q1.md", "Library/Archive/2026/q1.md"), ("Library/Roadmap/q1.meta.jsonl", "Library/Archive/2026/q1.meta.jsonl")],
+        );
+        let did = rewrite(&Cache::default(), "/ws", &ask, &|_| {});
+        assert_eq!(did.written, ["Library/Archive/2026/q1.md"]);
+        assert_eq!(read(root, "Library/Archive/2026/q1.md"), "[launch](../../GTM/launch.md)\n");
+        assert_eq!(
+            read(root, "Library/Archive/2026/q1.meta.jsonl"),
+            beside(&[("../../GTM/launch.md", "f-launch"), ("../GTM/launch-plan.md", "f-launch"), ("risks.md", "f-risks")])
+        );
+    }
+
+    #[test]
     fn a_move_never_says_where_a_document_went_to_people_who_cannot_open_it() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -447,7 +506,7 @@ mod tests {
     #[test]
     fn a_move_writes_a_notes_links_as_the_worker_writes_them() {
         let cases = fixture()["moved"].as_array().expect("moved").clone();
-        assert!(cases.len() >= 24, "the cases were not read");
+        assert!(cases.len() >= 30, "the cases were not read");
         for case in cases {
             let about = &case["about"];
             let text_of = |v: &serde_json::Value| v.as_str().map(str::to_string);
@@ -472,11 +531,12 @@ mod tests {
                 )
             };
             let (was, is) = (placed(&case["note"], false), placed(&case["note"], true));
+            // The words of each comment on the note, where a case has any.
+            let said: Vec<String> = case["said"].as_array().map(|said| said.iter().map(|body| text_of(body).unwrap()).collect()).unwrap_or_default();
             let got = after_move(
                 Place { path: &was.0, section: was.1.as_deref() },
                 Place { path: &is.0, section: is.1.as_deref() },
-                case["md"].as_str().unwrap(),
-                &records_of(&case["records"]),
+                Stored { text: case["md"].as_str().unwrap(), records: &records_of(&case["records"]), said: &said },
                 &docs(false),
                 &docs(true),
             );

@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/. Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; `said` is the words of each comment on the note, where it has any; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen, with no share named), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/ (`key`, `target`, `relativePath`, `written`, `moved`, `inWords`, `sidecar`). Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -1029,12 +1029,12 @@
         "text": "[launch-plan](launch-plan.md) and [ideas](ideas.md)\n",
         "records": [
           {
-            "id": "launch-plan.md",
-            "file": "f-launch"
-          },
-          {
             "id": "ideas.md",
             "file": "f-ideas"
+          },
+          {
+            "id": "launch-plan.md",
+            "file": "f-launch"
           }
         ]
       }
@@ -1148,12 +1148,12 @@
         "text": "Ünïcödé 😀 [April 😀](<April 😀.md>) and [日本語](../日本語/ノート.md)\n",
         "records": [
           {
-            "id": "April 😀.md",
-            "file": "f-march"
-          },
-          {
             "id": "../日本語/ノート.md",
             "file": "f-jp"
+          },
+          {
+            "id": "April 😀.md",
+            "file": "f-march"
           }
         ]
       }
@@ -1272,12 +1272,12 @@
         "text": "[plan](plan.md) and [launch](../GTM/launch.md)\n",
         "records": [
           {
-            "id": "plan.md",
-            "file": "f-plan"
-          },
-          {
             "id": "../GTM/launch.md",
             "file": "f-launch"
+          },
+          {
+            "id": "plan.md",
+            "file": "f-plan"
           }
         ]
       }
@@ -1498,6 +1498,237 @@
         }
       ],
       "to": null
+    },
+    {
+      "about": "a comment's link keeps its record, under the destination the comment says, while the text's link to the same document is written with its new name",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "See [launch-plan](../GTM/launch-plan.md).\n",
+      "said": [
+        "as [launch-plan](../GTM/launch-plan.md) says",
+        "no link in this one"
+      ],
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "See [launch](../GTM/launch.md).\n",
+        "records": [
+          {
+            "id": "../GTM/launch-plan.md",
+            "file": "f-launch"
+          },
+          {
+            "id": "../GTM/launch.md",
+            "file": "f-launch"
+          }
+        ]
+      }
+    },
+    {
+      "about": "the note moved: the record of a comment's link stays as it is, though the text's are written from the note's new place",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/2026/q1.md",
+          "section": null
+        }
+      },
+      "md": "[plan](plan.md)\n",
+      "said": [
+        "[risks](risks.md) first"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        },
+        {
+          "id": "risks.md",
+          "file": "f-risks"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        },
+        {
+          "fileId": "f-risks",
+          "section": null,
+          "path": "Library/Roadmap/risks.md"
+        }
+      ],
+      "to": {
+        "text": "[plan](../../Roadmap/plan.md)\n",
+        "records": [
+          {
+            "id": "../../Roadmap/plan.md",
+            "file": "f-plan"
+          },
+          {
+            "id": "risks.md",
+            "file": "f-risks"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a comment's link with no record gets one by its path as it led before the move, as a link of the text does",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/q1.md",
+          "section": null
+        }
+      },
+      "md": "[plan](plan.md)\n",
+      "said": [
+        "[risks](risks.md)"
+      ],
+      "records": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md"
+        },
+        {
+          "fileId": "f-risks",
+          "section": null,
+          "path": "Library/Roadmap/risks.md"
+        }
+      ],
+      "to": {
+        "text": "[plan](../Roadmap/plan.md)\n",
+        "records": [
+          {
+            "id": "../Roadmap/plan.md",
+            "file": "f-plan"
+          },
+          {
+            "id": "risks.md",
+            "file": "f-risks"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a note with no link in its text: its comment's link gets its record when what it leads to is renamed, and the text is as it was",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "Nothing here links.\n",
+      "said": [
+        "see [plan](plan.md)"
+      ],
+      "records": [],
+      "docs": [
+        {
+          "fileId": "f-plan",
+          "section": null,
+          "path": "Library/Roadmap/plan.md",
+          "to": {
+            "path": "Library/Roadmap/2027 plan.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "Nothing here links.\n",
+        "records": [
+          {
+            "id": "plan.md",
+            "file": "f-plan"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a comment's link that has its record is no reason to write a note: its words are never written again",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "Nothing here links.\n",
+      "said": [
+        "see [risks](risks.md)"
+      ],
+      "records": [
+        {
+          "id": "risks.md",
+          "file": "f-risks"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-risks",
+          "section": null,
+          "path": "Library/Roadmap/risks.md",
+          "to": {
+            "path": "Library/Roadmap/hazards.md",
+            "section": null
+          }
+        }
+      ],
+      "to": null
+    },
+    {
+      "about": "a comment's link to a document with no file id has nothing to follow it by: no record is written with a stand-in",
+      "note": {
+        "path": "notes/todo.md",
+        "section": null
+      },
+      "md": "[plan](plan.md)\n",
+      "said": [
+        "[plan](plan.md) and [the idea](ideas/idea.md)"
+      ],
+      "records": [],
+      "docs": [
+        {
+          "fileId": "\u0000notes/plan.md",
+          "section": null,
+          "path": "notes/plan.md",
+          "to": {
+            "path": "notes/archive/plan-2026.md",
+            "section": null
+          }
+        },
+        {
+          "fileId": "\u0000notes/ideas/idea.md",
+          "section": null,
+          "path": "notes/ideas/idea.md"
+        }
+      ],
+      "to": {
+        "text": "[plan-2026](archive/plan-2026.md)\n",
+        "records": []
+      }
     }
   ],
   "inWords": [

@@ -188,7 +188,7 @@ const NOTE = "/Users/me/notes/projects/plan.md";
     const marked = links.flatMap((l, i) => (l.at ? [{ at: l.at.label, text: `L${i}` }, { at: l.at.dest, text: `D${i}` }] : []));
     assert.equal(replaced(c.md, marked), c.placed, `linksIn, where each is: ${c.about}`);
   }
-  assert.ok(fx.moved.length >= 24, "the cases of a move were not read");
+  assert.ok(fx.moved.length >= 30, "the cases of a move were not read");
   for (const c of fx.moved) {
     const places = (when) =>
       indexDocuments(
@@ -197,7 +197,7 @@ const NOTE = "/Users/me/notes/projects/plan.md";
     const here = { path: c.note.path, section: c.note.section };
     const got = afterMove(
       { before: here, after: c.note.to ?? here },
-      { text: c.md, records: c.records },
+      { text: c.md, records: c.records, said: c.said ?? [] },
       { before: places("before"), after: places("after") },
     );
     assert.deepEqual(got, c.to === null ? null : { text: c.to.text, records: c.to.records }, `afterMove: ${c.about}`);

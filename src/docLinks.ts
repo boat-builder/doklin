@@ -18,6 +18,9 @@
 // `wordsLink`, `wordsRecord`, `opensForReaders` and `linksForSidecar`; and
 // the `@` list of a comment's field offers documents with `documentsFor`,
 // `sectionName`, `folderWithin`, `whoCanOpen` and `pickNotice`. Change both.
+// The engine has its own port of what it writes a note's links by after a
+// move (engine/src/links/), `linksInWords` and `linksForSidecar` among it,
+// held to the same cases: change both there too.
 
 import type { LinkRecord, PersonRecord } from "./metaFile";
 
@@ -362,9 +365,10 @@ export function shownLink(from: string, link: { href: string; words: string }, d
 // is one of its document's (`linksForSidecar`), as a mention's is.
 //
 // The iPhone ports `linksInWords`, `wordsLink`, `wordsRecord` and `linksForSidecar`
-// (ios/DoklinKit/…/Markdown/Links.swift), held to the same cases
-// (verify-harness/links-fixture.json): change both. The worker runs this
-// module itself (`agentLinks.ts`).
+// (ios/DoklinKit/…/Markdown/Links.swift), and the engine `linksInWords` and
+// `linksForSidecar` (engine/src/links/words.rs), held to the same cases
+// (verify-harness/links-fixture.json): change all three. The worker runs
+// this module itself (`agentLinks.ts`, `movedLinks.ts`).
 
 /** A link found in a comment's words: where its `[` is and where it ends,
  *  in UTF-16 units, and its words and destination with markdown's

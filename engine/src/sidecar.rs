@@ -122,6 +122,13 @@ struct Meta {
     foreign: Vec<Foreign>,
 }
 
+impl Meta {
+    /// The words of every comment: a markdown thread's, then an html one's.
+    fn said(&self) -> Vec<String> {
+        self.mthreads.iter().chain(&self.hthreads).flat_map(|t| t.comments.iter().map(|e| e.body.clone())).collect()
+    }
+}
+
 /// A number as JavaScript writes one (`Number.prototype.toString`): the
 /// shortest digits that read back as it, plainly from 1e-6 to 1e21 and with
 /// an exponent outside that.
@@ -298,14 +305,15 @@ pub(crate) fn links_of(raw: &str) -> Vec<(String, String)> {
 /// of a document's mentions reads beside its markdown (cloud/mentions.rs).
 pub(crate) fn mentions_of(raw: &str) -> (Vec<(String, String)>, Vec<String>) {
     let meta = parse(raw);
-    let records = meta.people.into_iter().map(|p| (p.id, p.member)).collect();
-    let bodies = meta
-        .mthreads
-        .into_iter()
-        .chain(meta.hthreads)
-        .flat_map(|t| t.comments.into_iter().map(|e| e.body))
-        .collect();
-    (records, bodies)
+    let bodies = meta.said();
+    (meta.people.into_iter().map(|p| (p.id, p.member)).collect(), bodies)
+}
+
+/// What a sidecar holds of its document's comments: the words of each. A
+/// comment links a document as a note does, and what a move writes beside a
+/// note keeps the record each such link goes by (links/moved.rs).
+pub(crate) fn said_of(raw: &str) -> Vec<String> {
+    parse(raw).said()
 }
 
 /// `text` with each `\\uXXXX` escape of a surrogate made U+FFFD's.

@@ -20,13 +20,20 @@
 // The note itself may be what moved: then the path its links are written
 // from is what changed.
 //
+// A comment on the note links a document too (`linksInWords`,
+// src/docLinks.ts), and its words are never written again: what keeps its
+// link working is its record, under the destination it says. So each of the
+// two saves files the sidecar's records as a save does (`linksForSidecar`):
+// the ones the text uses, and one for each link in a comment, the one there
+// is or, where there is none, by its path as it led at that save.
+//
 // A document with no file id (in a folder that does not sync, a file no
 // manifest carries yet, a note's html version, which has none of its own to
 // the apps: `documentsOf`) is given a stand-in by whoever walks the notes
 // (`standIn`), so that a link by its path follows it through the move. A
 // stand-in is the walk's own: no record is written with one.
 
-import { linkKey, linksToSave, markdownDestination, type DocumentIndex, type NoteLink } from "../../src/docLinks";
+import { linkKey, linksForSidecar, linksToSave, markdownDestination, type DocumentIndex, type NoteLink } from "../../src/docLinks";
 import type { LinkRecord } from "../../src/metaFile";
 import { labelOf, linksIn, replaced } from "./noteLinks";
 
@@ -42,27 +49,26 @@ const isStandIn = (file: string): boolean => file.startsWith("\u0000");
 /**
  * A note's text and the records its sidecar is to hold, once something
  * moved: the note (`note.before` is not `note.after`), documents it links
- * to (`docs.before` is not `docs.after`), or both. Null when the move
- * changes neither.
+ * to (`docs.before` is not `docs.after`), or both. `stored.said` is the
+ * words of each comment on it. Null when the move changes neither.
  *
  * A link the text cannot be changed at (`WrittenLink.at` null) stays as
  * written, and its record stays under the destination it is written with.
  */
 export function afterMove(
   note: { before: NotePlace; after: NotePlace },
-  stored: { text: string; records: readonly LinkRecord[] },
+  stored: { text: string; records: readonly LinkRecord[]; said: readonly string[] },
   docs: { before: DocumentIndex; after: DocumentIndex },
 ): { text: string; records: LinkRecord[] } | null {
   const links = linksIn(stored.text);
   const keys = links.map((l) => linkKey(l.href));
-  if (keys.every((k) => k === null)) return null;
   const written: NoteLink[] = links.map((l) => ({ href: l.href, words: l.words }));
   const then = linksToSave(note.before, written, [...stored.records], docs.before);
   const now = linksToSave(note.after, then.links, then.records, docs.after);
 
   const fileOf = new Map(now.records.map((r) => [r.id, r.file]));
   const edits: { at: [number, number]; text: string }[] = [];
-  const records: LinkRecord[] = [];
+  const used: LinkRecord[] = [];
   links.forEach((l, i) => {
     const out = now.links[i];
     const file = fileOf.get(linkKey(out.href) ?? "");
@@ -71,8 +77,12 @@ export function afterMove(
       if (out.words !== l.words) edits.push({ at: l.at.label, text: labelOf(out.words) });
     }
     const key = l.at ? linkKey(out.href) : keys[i];
-    if (file !== undefined && !isStandIn(file) && key !== null && !records.some((r) => r.id === key)) records.push({ id: key, file });
+    if (file !== undefined && !isStandIn(file) && key !== null && !used.some((r) => r.id === key)) used.push({ id: key, file });
   });
+  // The comments' links, by the same two saves.
+  const said = [...stored.said];
+  const first = linksForSidecar(then.records, said, [...stored.records], note.before, docs.before);
+  const records = linksForSidecar(used, said, first, note.after, docs.after).filter((r) => !isStandIn(r.file));
 
   // A record the note no longer uses goes with the next write, as in any
   // save; alone it is no reason for one.
