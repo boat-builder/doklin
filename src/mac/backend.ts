@@ -452,6 +452,7 @@ const sync: CloudSync = {
 const domain: CloudDomain = {
   checkWorker: (root) => invoke("cloud_check_worker", { root }),
   setPlan: (root, plan) => invoke("cloud_set_plan", { root, plan }),
+  setWorkspacePush: (root, on) => invoke("cloud_set_workspace_push", { root, on }),
   wipe: (root) => invoke("cloud_wipe", { root }),
 };
 

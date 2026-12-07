@@ -56,13 +56,19 @@ final class BoardUITests: UITestCase {
         expect(app.navigationBars["Sprint"], "the board, from its row")
 
         // Held and dragged onto the next column, which shows at the board's
-        // edge. Held a moment and moved, as a person drags; held still
-        // longer, the card gives its menu instead. A slower simulator lifts
-        // it later: held a little longer each time, until it moves. Let go
-        // just inside the column, short of the edge: held at the edge, the
-        // board turns a column, and on a slow simulator the hold outlasted
-        // the turn and the card was let go past the column.
-        for hold in [0.5, 0.8, 1.1, 1.5] {
+        // edge. Held a moment and moved, as a person drags: the card lifts
+        // at about half a second, and moved just then it is carried. On CI
+        // that is the simulator's to lose, and it loses in half its runs.
+        // Held longer the card gives its menu, and a card moved from under
+        // an open menu is carried too, its menu closing; one moved while
+        // the menu is still opening stays where it is (0.8 and 1.1 seconds
+        // never carried one, and 1.5 did not on a simulator that opened the
+        // menu as late as that). So after the first try the card is held
+        // until its menu is surely open, longer each time. Let go just
+        // inside the column, short of the edge: held at the edge, the board
+        // turns a column, and on a slow simulator the hold outlasted the
+        // turn and the card was let go past the column.
+        for hold in [0.5, 1.5, 2.5, 3.5] {
             // Moved before it lifts, the drag can be a swipe back (iOS 26.2
             // on CI), and the board closes; a try let go off every column
             // leaves the board turned away from the card. Opened again, the
@@ -83,8 +89,8 @@ final class BoardUITests: UITestCase {
                 thenHoldForDuration: 0.2
             )
             if card("Write the docs", in: "Doing").waitForExistence(timeout: 8) { break }
-            // Its menu, when it was held too still: shut with a tap on the
-            // title, made again while the menu stays (`tapInCardMenu`).
+            // Its menu, when the card stayed under it: shut with a tap on
+            // the title, made again while the menu stays (`tapInCardMenu`).
             for _ in 0..<3 where app.buttons["Move to"].exists {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap()
                 _ = app.buttons["Move to"].waitForNonExistence(timeout: 5)

@@ -507,6 +507,7 @@
         presence: [],
         leases: [],
         notifications: unreadOf(),
+        push: { on: true, signedUp: false },
         spaces: [],
       });
 
@@ -775,6 +776,9 @@
               }
               return Promise.resolve(null);
             }
+            case "cloud_set_workspace_push":
+              patchStatus(args.root, { push: { on: args.on, signedUp: false } });
+              return Promise.resolve(null);
             case "cloud_check_worker":
               patchStatus(args.root, { phase: "idle", workerVersion: window.__cloud.workerVersion, error: null });
               return Promise.resolve(null);

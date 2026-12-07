@@ -48,7 +48,7 @@
 // printed). DOKLIN_ONLY=<class> runs one class; DOKLIN_SIMULATOR=<udid>
 // picks the simulator rather than the newest iPhone.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { createWriteStream, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
@@ -237,6 +237,28 @@ async function sharedWithSherin(name) {
   return `shared ${name}`;
 }
 
+/** The notification `id` as the workspace's worker handed it to the relay
+ *  (serve-worker.mjs stands in for it) for the device Apple reaches at `to`:
+ *  which of Apple's services it named, and what was sealed, opened as that
+ *  device opens it — with the key its `secret` (hex) makes for this workspace
+ *  (verify-harness/push-fixture.json). A worker sends after it has answered,
+ *  so it is waited for. */
+async function pushedTo(to, id, secret) {
+  let found;
+  await eventually(async () => {
+    const handed = await (await fetch(`${WORKER}/__relay`)).json();
+    found = handed.find((push) => push.to === to && push.id === id);
+    return found !== undefined;
+  });
+  if (!found) throw new Error(`the relay was handed no notification ${id} for ${to}`);
+  const key = hkdfSync("sha256", Buffer.from(secret, "hex"), Buffer.alloc(0), `doklin-push-1:${found.key}`, 32);
+  const bytes = Buffer.from(found.sealed, "base64");
+  const opening = createDecipheriv("aes-256-gcm", Buffer.from(key), bytes.subarray(0, 12));
+  opening.setAuthTag(bytes.subarray(bytes.length - 16));
+  const opened = JSON.parse(Buffer.concat([opening.update(bytes.subarray(12, bytes.length - 16)), opening.final()]).toString("utf8"));
+  return JSON.stringify({ env: found.env, kind: found.kind, opened });
+}
+
 /** The private libraries Cy made, by name: their ids. */
 const libraries = new Map();
 
@@ -423,7 +445,10 @@ async function eventually(check) {
  *    /inLibrary?name=<name>&path=<rel>  whether that library holds a document at `path` on the domain.
  *    /outOfLibrary?name=<name>          Sherin taken out of that library by the person who made it.
  *    /deleted?name=<name>  a folder Sherin shares deleted for everyone on another device of hers.
- *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document. */
+ *    /mentioned?path=<rel> whether Cy was told that Sherin mentioned them in a document.
+ *    /pushed?to=<address>&id=<notification>&secret=<hex>
+ *                          what the workspace's worker handed the relay for a phone whose app is
+ *                          closed, opened as that phone opens it. */
 async function serveAsks() {
   const server = createHttpServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -436,6 +461,7 @@ async function serveAsks() {
       "/outOfLibrary": () => outOfLibrary(url.searchParams.get("name") ?? ""),
       "/deleted": () => deletedElsewhere(url.searchParams.get("name") ?? ""),
       "/mentioned": () => cyWasMentioned(url.searchParams.get("path") ?? ""),
+      "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),
     };
     const asked = asks[url.pathname]?.() ?? Promise.reject(new Error(`nothing at ${url.pathname}`));
     asked.then(
@@ -502,6 +528,27 @@ function pickSimulator() {
   throw new Error("There is no iPhone simulator this Xcode can run — add one under Xcode → Settings → Components.");
 }
 
+/** How long a simulator is given to start, in milliseconds: a first start on
+ *  a machine that never ran one moves its data over first. */
+const SIMULATOR_START = 10 * 60_000;
+
+/**
+ * Start the simulator, and wait until it has finished starting. Left to
+ * xcodebuild, it is started as the tests are about to run, and says it is up
+ * while iOS is still starting inside it: the first launch into that one
+ * outlasts what XCTest waits for a launch ("Timed out while acquiring
+ * background assertion"), and the first journey fails before it began. Here
+ * it is up before the tests are built, and has settled by the first launch.
+ */
+function startSimulator(simulator) {
+  try {
+    // -b: start it when it is not started; either way, wait for it.
+    execFileSync("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"], { stdio: "inherit", timeout: SIMULATOR_START });
+  } catch (e) {
+    throw new Error(`${simulator.name} did not start: ${e.message}`);
+  }
+}
+
 async function driveApp() {
   // What a journey asks of the domain's side (ios/DoklinUITests/UITestCase.swift).
   const asks = await serveAsks();
@@ -513,6 +560,7 @@ async function driveApp() {
     ? { udid: process.env.DOKLIN_SIMULATOR, name: `the simulator ${process.env.DOKLIN_SIMULATOR}` }
     : pickSimulator();
   console.log(`driving the app on ${simulator.name}; the full log and the screenshots go to ${out}`);
+  startSimulator(simulator);
 
   const log = createWriteStream(join(out, "xcodebuild.log"));
   // What a reader of the run wants: the screens, the tests, and anything that went wrong.

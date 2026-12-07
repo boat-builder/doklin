@@ -170,6 +170,7 @@ struct SettingsView: View {
     @Binding var path: [Route]
 
     @Environment(Workspaces.self) private var device
+    @Environment(Alerts.self) private var alerts
     @State private var confirmingLeave = false
     /// What has not synced would go with the copy: asked once more.
     @State private var confirmingUnsynced = false
@@ -179,6 +180,9 @@ struct SettingsView: View {
     @State private var question: Question?
     /// *Show banners*, as the engine last said: nil until it has.
     @State private var banners: Bool?
+    /// The workspace's switch for phones as just set here, until the status
+    /// says so too.
+    @State private var telling: Bool?
 
     var body: some View {
         List {
@@ -191,8 +195,13 @@ struct SettingsView: View {
                     }
                 }
                 plan
+                tellsPhones
             } header: {
                 Text(workspace.domain)
+            } footer: {
+                if let status = workspace.status, let on = status.push.on {
+                    Text(PushWords.hint(on: on, manages: status.can.contains("workspace.manage"), superadmin: status.superadmin))
+                }
             }
             Section {
                 row("Tags", "tag", .tags, count: workspace.tagList.count)
@@ -209,6 +218,7 @@ struct SettingsView: View {
                         Label("Show banners", systemImage: "bell.badge")
                     }
                     .accessibilityIdentifier("settings-banners")
+                    whileClosed(banners: banners)
                 } header: {
                     Text("Notifications")
                 } footer: {
@@ -242,6 +252,7 @@ struct SettingsView: View {
         .navigationTitle(workspace.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { banners = await device.banners() }
+        .onChange(of: workspace.status?.push.on) { _, _ in telling = nil }
         .sheet(isPresented: $publishingLibrary) {
             PublishView(workspace: workspace, path: TreeModel.libraryFolder, kind: .dir) { path.append(.publishedPages) }
         }
@@ -329,6 +340,72 @@ struct SettingsView: View {
                     Label("Cloudflare plan", systemImage: "cloud")
                 }
             }
+        }
+    }
+
+    /// Whether the workspace tells phones whose app is closed: the
+    /// superadmin's switch, for everybody in it; everybody else reads it.
+    /// Not there while its worker has none.
+    @ViewBuilder private var tellsPhones: some View {
+        if let status = workspace.status, let on = status.push.on {
+            if status.can.contains("workspace.manage") {
+                Toggle(isOn: Binding(get: { telling ?? on }, set: { tell(phones: $0) })) {
+                    Label(PushWords.label, systemImage: "iphone.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("settings-push")
+            } else {
+                LabeledContent {
+                    Text(on ? "On" : "Off")
+                } label: {
+                    Label(PushWords.label, systemImage: "iphone.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("settings-push")
+            }
+        }
+    }
+
+    private func tell(phones on: Bool) {
+        telling = on
+        Task {
+            do {
+                try await workspace.setWorkspacePush(on)
+            } catch {
+                telling = nil
+                failure = (error as? DoklinError)?.message ?? error.localizedDescription
+            }
+        }
+    }
+
+    /// Where this device stands while the app is closed, in a sentence, with
+    /// the one thing its person can do about it: have iOS ask, or go to
+    /// iOS's Settings to take a no back.
+    @ViewBuilder private func whileClosed(banners: Bool) -> some View {
+        if let status = workspace.status,
+           let state = PushState.of(status, banners: banners, permission: alerts.permission, problem: alerts.problem)
+        {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(PushWords.stateLabel, systemImage: "bell.and.waves.left.and.right")
+                Text(
+                    PushWords.state(
+                        state, device: device.kind, domain: status.domain, manages: status.can.contains("workspace.manage"),
+                        superadmin: status.superadmin
+                    )
+                )
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+                .accessibilityIdentifier("settings-push-state")
+                if state == .unasked {
+                    Button(PushWords.ask(tells: true)) {
+                        Task { await alerts.ask() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("settings-push-ask")
+                } else if state == .off {
+                    Button(PushWords.settings) { alerts.openSettings() }
+                        .font(.footnote.weight(.semibold))
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 

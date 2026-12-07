@@ -226,6 +226,11 @@ pub(crate) async fn cloud_set_plan(app: AppHandle, root: String, plan: String) -
     cloud::cloud_set_plan(&core(&app)?, root, plan).await
 }
 
+#[tauri::command]
+pub(crate) async fn cloud_set_workspace_push(app: AppHandle, root: String, on: bool) -> Result<(), String> {
+    cloud::cloud_set_workspace_push(&core(&app)?, root, on).await
+}
+
 /// A window gained focus or lost it — not a command: the window's own event
 /// calls this (lib.rs), and the registry says which folder it shows. What a
 /// workspace's engine polls by.
