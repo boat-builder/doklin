@@ -7831,6 +7831,12 @@ button.published-row-name:hover {
   white-space: nowrap;
 }
 
+/* What was shared, and a private library: the line ends with how long it is
+   kept, so it is never cut short. */
+.ws-deleted-sub.is-whole {
+  white-space: normal;
+}
+
 .ws-deleted-actions {
   display: flex;
   gap: 6px;

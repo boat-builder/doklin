@@ -37,6 +37,7 @@ import type {
   NotificationsAnswer,
   PollAnswer,
   Space,
+  Unowned,
   Unread,
 } from "../../cloud-worker/src/wire";
 import type { DocumentChange, TreeNode, WatchedDocument } from "../backend";
@@ -1427,6 +1428,22 @@ export class Workspace {
     await this.aboutSpace(
       ask("POST", `/api/spaces/${encodeURIComponent(id)}/restore`),
       "That can't be restored any more: its thirty days are up, or it was restored already.",
+    );
+    await this.asked();
+  }
+
+  /** The private libraries left with nobody, oldest first: the
+   *  superadmin's to ask, and refused to anyone else. */
+  async unownedLibraries(): Promise<Unowned[]> {
+    return (await askJson<{ libraries: Unowned[] }>("GET", "/api/spaces/unowned")).libraries;
+  }
+
+  /** Take one over: this person, the superadmin, is its one person from
+   *  now on, and it is back with what was shared from inside it. */
+  async adoptLibrary(id: string): Promise<void> {
+    await this.aboutSpace(
+      ask("POST", `/api/spaces/${encodeURIComponent(id)}/adopt`),
+      "That library can't be taken over any more: somebody is in it again, or its thirty days are up.",
     );
     await this.asked();
   }

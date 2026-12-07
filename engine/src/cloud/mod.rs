@@ -82,7 +82,7 @@ use config::{
 use engine::{Engine, EngineCmd, EngineConfig, Exit, PublishRequest, SpacesChanged, Trash};
 use manifest::{clean_name, PublicKind};
 use push::{Push, PushDevice, SharedPush};
-use remote::{HttpRemote, Remote as _};
+use remote::{HttpRemote, Remote as _, UnownedLibrary};
 use scan::{rel_path, write_json};
 use tags::{TagDef, TagOp};
 use status::{
@@ -1867,6 +1867,22 @@ pub async fn cloud_library_new(
 pub async fn cloud_library_rename(core: &Arc<Core>, root: String, id: String, name: String) -> Result<(), String> {
     let tx = engine_of(core, &root)?;
     ask(tx, |reply| EngineCmd::RenameLibrary { id, name, reply }).await
+}
+
+/// The private libraries left with nobody — the last person of each was
+/// removed from the workspace — oldest first: the superadmin's to see, and
+/// refused in a sentence to anyone else. The domain keeps each thirty days.
+pub async fn cloud_libraries_unowned(core: &Arc<Core>, root: String) -> Result<Vec<UnownedLibrary>, String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::UnownedLibraries { reply }).await
+}
+
+/// Take over one of them: this person, the superadmin, becomes the one
+/// person in it, and it is back with its history and what was shared from
+/// inside it.
+pub async fn cloud_library_adopt(core: &Arc<Core>, root: String, id: String) -> Result<(), String> {
+    let tx = engine_of(core, &root)?;
+    ask(tx, |reply| EngineCmd::AdoptLibrary { id, reply }).await
 }
 
 /* ---------- Every public address ---------- */

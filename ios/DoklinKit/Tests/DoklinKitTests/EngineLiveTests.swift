@@ -421,7 +421,7 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertNil(budget.parent, "where, this person is not told")
         XCTAssertEqual(budget.members, [people.me])
         XCTAssertEqual(workspace.audience(of: theirNote), "You and 1 other")
-        XCTAssertEqual(ShareWords.mark(budget), "Shared with you")
+        XCTAssertEqual(ShareWords.mark(budget, in: workspace.status), "Shared with you")
 
         // She is told: a line says so as it comes, the Notifications tab
         // and the icon count it, and its row leads to the folder and is

@@ -5,7 +5,7 @@
 // Mirrored by engine/src/cloud/status.rs and the iPhone's Payloads.swift —
 // change all three.
 
-import { COMPATIBILITY_DATE, WORKER_VERSION } from "virtual:cloud-worker-version";
+import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
 import type { Person } from "./docPeople";
 import { HTML_EXT_RE, META_SUFFIX } from "./metaFile";
 import type { TagDef } from "./tags";
@@ -339,6 +339,20 @@ export type CloudSpace = {
   above: string[];
   /** When it was deleted (ms), for one that can still be restored. */
   deletedAt: number | null;
+};
+
+/** A private library left with nobody, as the superadmin is told of it: its
+ *  last person was removed from the workspace. Theirs to take over until the
+ *  domain erases it, thirty days after `deletedAt`. Mirrors `Unowned`
+ *  (cloud-worker/src/wire.ts) and `UnownedLibrary`
+ *  (engine/src/cloud/remote.rs): change all three. */
+export type CloudUnowned = {
+  id: string;
+  name: string;
+  /** Who made it, by member id. */
+  by: string;
+  createdAt: number;
+  deletedAt: number;
 };
 
 export type CloudWorkspaceRecord = {
@@ -795,6 +809,59 @@ export function widerAudience(cloud: CloudStatus, from: Place, to: Place): strin
   if (to.kind === "team") return `${people} in “${to.space.name}”`;
   return `${people} who can open “${to.kind === "share" ? to.space.name : ""}”`;
 }
+
+/** What the row of something shared says of it: with how many people, or
+ *  that it is somebody else's, shared with this person. `count` is the
+ *  number its mark shows, null where it shows none.
+ *
+ *  Inside a private library only the people outside the library count: the
+ *  library's own open it shared or not, so a share with nobody else on it
+ *  has no mark there (null). Its own list is kept all the same, and moved
+ *  out of the library it is shared as it was. The iPhone says the line under
+ *  the row's name (`ShareWords.mark`, ios/DoklinKit) — change both. */
+export function sharedMark(cloud: Pick<CloudStatus, "spaces"> | null, share: CloudSpace): { line: string; count: number | null } | null {
+  if (!share.placed) return { line: "Shared with you", count: null };
+  const at = share.path.toLowerCase();
+  const library = cloud?.spaces.find(
+    (s) => s.kind === "team" && s.path !== "" && s.deletedAt === null && at.startsWith(`${s.path.toLowerCase()}/`),
+  );
+  const n = library ? share.members.filter((m) => !library.members.includes(m)).length : share.members.length;
+  if (library) {
+    return n === 0 ? null : { line: `Shared with ${n} ${n === 1 ? "person" : "people"} outside “${library.name}”`, count: n };
+  }
+  return n === 0
+    ? { line: "Shared with nobody yet", count: null }
+    : { line: `Shared with ${n} ${n === 1 ? "person" : "people"}`, count: n };
+}
+
+/* ---------- Private libraries ---------- */
+
+/** Whether *New library…* is offered here: the domain's worker is one that
+ *  turns away every iPhone build too old to show a library
+ *  (`LIBRARIES_FROM`, cloud-worker/src/version.ts). Not before the domain
+ *  has said which worker it runs. */
+export function mayMakeLibrary(cloud: CloudStatus | null): boolean {
+  return !!cloud && cloud.workerVersion != null && cloud.workerVersion >= LIBRARIES_FROM;
+}
+
+/** What asking for a new library says where none can be made yet. */
+export const libraryNeedsWorker = (cloud: CloudStatus): string =>
+  cloud.workerVersion == null
+    ? `${cloud.domain} has not answered yet, so a private library cannot be made. Try again in a moment.`
+    : `A private library needs a newer worker on ${cloud.domain}. Update the worker from the sync panel, then make one.`;
+
+/** A private library this person is in, live: what its heading's menu and
+ *  its People dialog are about. */
+export const libraryOf = (cloud: Pick<CloudStatus, "spaces"> | null, id: string): CloudSpace | null =>
+  cloud?.spaces.find((s) => s.id === id && s.kind === "team" && s.deletedAt === null) ?? null;
+
+/** The private libraries this person was in that were deleted and can still
+ *  be restored, the most recently deleted first: any of a library's people
+ *  restores it. */
+export const deletedLibraries = (cloud: Pick<CloudStatus, "spaces"> | null): CloudSpace[] =>
+  (cloud?.spaces ?? [])
+    .filter((s) => s.kind === "team" && s.deletedAt !== null)
+    .sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
 
 /** Whether a role may do `action`, from an answer that states what it may —
  *  the People view's. The one question asked before a button is drawn. */

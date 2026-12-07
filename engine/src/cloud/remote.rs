@@ -408,6 +408,26 @@ pub struct DeleteRound {
     pub remaining: bool,
 }
 
+/// A private library left with nobody, as the superadmin is told of it
+/// (`GET /api/spaces/unowned`): theirs to take over until the sweep erases
+/// it, thirty days after `deleted_at`. Mirrors `Unowned`
+/// (cloud-worker/src/wire.ts) and `CloudUnowned` (src/cloud.ts): change all
+/// three.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnownedLibrary {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Who made it, by member id.
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub deleted_at: u64,
+}
+
 /* ---------- Errors ---------- */
 
 #[derive(Debug)]
@@ -607,6 +627,16 @@ pub trait Remote: Send + Sync + 'static {
 
     /// `POST /api/spaces/<id>/restore`: a deleted share back, as it was.
     fn restore_space(&self, id: &str) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send;
+
+    /// `GET /api/spaces/unowned`: the private libraries left with nobody,
+    /// oldest first. The superadmin's to ask; `Forbidden` to anyone else.
+    fn unowned_libraries(&self) -> impl std::future::Future<Output = RemoteResult<Vec<UnownedLibrary>>> + Send;
+
+    /// `POST /api/spaces/<id>/adopt`: the superadmin becomes the one person
+    /// of a private library that has nobody, and it is restored with what
+    /// was shared from inside it. `NotFound` for one that has people again,
+    /// or that the sweep has erased.
+    fn adopt_library(&self, id: &str) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send;
     fn fetch_manifest(
         &self,
         since: Option<&str>,
@@ -1264,6 +1294,24 @@ impl Remote for HttpRemote {
 
     fn restore_space(&self, id: &str) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send {
         let tail = format!("spaces/{}/restore", id);
+        async move { read_space_value(self.post_json(&tail, &json!({})).await?) }
+    }
+
+    fn unowned_libraries(&self) -> impl std::future::Future<Output = RemoteResult<Vec<UnownedLibrary>>> + Send {
+        #[derive(Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            libraries: Vec<UnownedLibrary>,
+        }
+        async move {
+            let res = self.auth(self.client.get(self.url("spaces/unowned"))).send().await.map_err(transport_err)?;
+            let res = expect_status(res).await?;
+            Ok(res.json::<Answer>().await.map_err(transport_err)?.libraries)
+        }
+    }
+
+    fn adopt_library(&self, id: &str) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send {
+        let tail = format!("spaces/{}/adopt", id);
         async move { read_space_value(self.post_json(&tail, &json!({})).await?) }
     }
 
