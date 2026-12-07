@@ -125,6 +125,8 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_library_rename" => {
             json(cloud::cloud_library_rename(core, a.get("root")?, a.get("id")?, a.get("name")?).await?)
         }
+        "cloud_libraries_unowned" => json(cloud::cloud_libraries_unowned(core, a.get("root")?).await?),
+        "cloud_library_adopt" => json(cloud::cloud_library_adopt(core, a.get("root")?, a.get("id")?).await?),
         "cloud_link" => json(cloud::cloud_link(core, a.get("path")?).await?),
         "cloud_follow_link" => json(cloud::cloud_follow_link(core, a.get("url")?).await?),
         "cloud_link_target" => json(cloud::cloud_link_target(core, a.get("url")?)?),

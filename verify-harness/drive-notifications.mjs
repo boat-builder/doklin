@@ -311,21 +311,47 @@ step(
 );
 
 /* 9c — a private library left with nobody, told to the superadmin: there
-        is nowhere to open it, so Open says how long it is kept. */
+        is nowhere to open it, so Open shows Library's list of what was
+        deleted, where it is kept and taken over. Somebody who may not take
+        one over is told how long it is kept. */
+await page.evaluate(() => {
+  window.__cloud.unowned = [{ id: "s-dea15000", name: "Deals", by: "Carol", createdAt: Date.now() - 40 * 86_400_000, deletedAt: Date.now() - 3_600_000 }];
+});
 const nobody = told({ kind: "unowned", text: "“Deals” has nobody in it now: Carol was removed", name: "Deals", library: true });
 await tell([nobody], true);
 await poll(async () => (await toasts()).includes(nobody.text));
 await page.locator(".toast", { hasText: nobody.text }).locator(".toast-btn").click();
-const kept = "“Deals” has nobody in it now. It is kept for 30 days, then erased.";
-await poll(async () => (await toasts()).includes(kept));
+await poll(async () => (await tid("recently-deleted").count()) === 1);
+await poll(async () => (await tid("deleted-unowned").count()) === 1);
+const nobodyKept = (await tid("deleted-unowned").innerText()).replace(/\s+/g, " ").trim();
 await poll(async () => (await unread()) === 0);
+const nobodyRead = (await lastCall("cloud_notifications_read")).args.ids[0] === nobody.id;
+await backToFiles();
+const setCan = (can) =>
+  page.evaluate((c) => {
+    window.__cloud.can = c;
+    window.__setStatuses(window.__cloud.statuses.map((st) => ({ ...st, can: c })));
+  }, can);
+const canAll = await page.evaluate(() => window.__cloud.can);
+await setCan(canAll.filter((c) => c !== "libraries.recover"));
 await openList();
 const nobodyRow = (await rows()).find((r) => r.text === nobody.text);
+await page.locator('[data-testid="notification"]', { hasText: nobody.text }).click();
+const kept = "“Deals” has nobody in it now. It is kept for 30 days, then erased.";
+await poll(async () => (await toasts()).includes(kept));
+const stayedInFiles = (await tid("recently-deleted").count()) === 0;
 await backToFiles();
+await setCan(canAll);
 step(
-  "a private library left with nobody opens nothing: Open says how long it is kept, and its row is read",
-  nobodyRow?.sub.startsWith("Private library · ") && nobodyRow.read && nobodyRow.kind === "unowned" && (await lastCall("cloud_notifications_read")).args.ids[0] === nobody.id,
-  `${nobodyRow?.sub} | ${(await toasts()).join(" | ")}`,
+  "a private library left with nobody opens Library's Recently deleted for the superadmin, where it is kept and taken over, and its row is read; somebody who may not take it over is told how long it is kept",
+  nobodyKept.startsWith("Deals private library · nobody is in it · kept 30 more days") &&
+    nobodyKept.endsWith("Take over") &&
+    nobodyRead &&
+    nobodyRow?.sub.startsWith("Private library · ") &&
+    nobodyRow.read &&
+    nobodyRow.kind === "unowned" &&
+    stayedInFiles,
+  `${nobodyKept} | ${nobodyRow?.sub} | ${(await toasts()).join(" | ")}`,
 );
 await noToast();
 

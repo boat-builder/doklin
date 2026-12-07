@@ -14,6 +14,7 @@ import {
   pageUrl,
   placeOf,
   publishedByPath,
+  sharedMark,
   toLibraryLayout,
   unreadLabel,
   type CloudSpace,
@@ -54,7 +55,9 @@ type PendingCreate = { parentDir: string };
 // An in-progress inline rename: the row at `path` is replaced by a name input.
 // `openable: false` (an unsupported file in show-all mode) keeps the row's own
 // extension out of the document-extension rules — its name is edited whole.
-type PendingRename = { path: string; kind: "file" | "dir"; openable?: boolean };
+// `library`: the private library whose heading is the input, by its id: it
+// is renamed for everyone in it, where a row's rename moves a file.
+type PendingRename = { path: string; kind: "file" | "dir"; openable?: boolean; library?: string };
 
 // A context-menu invocation: where it was opened and what it targets. "root"
 // is a right-click on the empty space of a folder that is not connected (its
@@ -180,6 +183,15 @@ type Props = {
   // it is. Where a move would let more people see something, this is where
   // the user is told.
   onConfirmMove?: (entries: SidebarSelection[], toDir: string) => Promise<boolean>;
+  // Private libraries (a connected workspace). *New library…*: the dialog
+  // that makes one, offered where one can be made. And on a library's own
+  // heading, by its id: who is in it, a new name for everyone in it — which
+  // resolves as `onMovePath` does, to the sentence that refuses the name or
+  // null — and deleting it for all of them, asked first.
+  onNewLibrary?: () => void;
+  onLibraryPeople?: (id: string) => void;
+  onRenameLibrary?: (id: string, name: string) => Promise<string | null>;
+  onDeleteLibrary?: (id: string) => void;
   // The workspaces this Mac belongs to — the
   // menu lists them, so switching is one click — and the two things the menu
   // does with them: open one, and join another with an invite.
@@ -421,6 +433,10 @@ export default function Sidebar({
   onShare,
   onCopyToMine,
   onConfirmMove,
+  onNewLibrary,
+  onLibraryPeople,
+  onRenameLibrary,
+  onDeleteLibrary,
   workspaces,
   onOpenWorkspace,
   onJoinWorkspace,
@@ -631,6 +647,15 @@ export default function Sidebar({
     (entry: { path: string; kind: "file" | "dir" }) => shares.get(shareKey(entry.path, entry.kind)) ?? null,
     [shares],
   );
+  // The mark each of those rows carries, where it carries one.
+  const shareMarks = useMemo(() => {
+    const out = new Map<string, ShareMark>();
+    for (const [key, sp] of shares) {
+      const mark = sharedMark(cloud ?? null, sp);
+      if (mark) out.set(key, mark);
+    }
+    return out;
+  }, [shares, cloud]);
   const hasMine = (cloud?.spaces ?? []).some((sp) => sp.kind === "private");
 
   // Which list a path is in; null for one in no section, whose list does not
@@ -1288,6 +1313,15 @@ export default function Sidebar({
       if (!name) return "A name is required.";
       if (/[/\\:]/.test(name)) return "Names can't contain /, \\ or :";
       if (name.startsWith(".")) return "Names can't start with a dot.";
+      // A private library is renamed for everyone in it, by the domain: its
+      // folder here follows, under whatever name this device can give it.
+      if (pr.library !== undefined) {
+        const called = teams?.find((team) => team.id === `team:${pr.library}`)?.name;
+        const err = name === called || !onRenameLibrary ? null : await onRenameLibrary(pr.library, name);
+        if (err) return err;
+        setPendingRename(null);
+        return null;
+      }
       const oldName = basename(pr.path);
       let newName = name;
       // Unsupported files show (and rename) their full name, extension
@@ -1308,7 +1342,7 @@ export default function Sidebar({
       onSelect([{ path: to, kind: pr.kind }]);
       return null;
     },
-    [pendingRename, onMovePath, onSelect],
+    [pendingRename, onMovePath, onSelect, teams, onRenameLibrary],
   );
 
   const cancelRename = useCallback(() => setPendingRename(null), []);
@@ -1412,6 +1446,16 @@ export default function Sidebar({
         onClick: () => onRevealInFinder(target.kind === "root" ? root : target.path),
       });
     }
+    // A private library's own heading: who is in it, and its name. Its
+    // history and its deleted files follow with the other sections'.
+    const library = target.kind === "section" ? teamOf(target.section) : null;
+    const libraryId = library?.id.slice("team:".length);
+    if (library && libraryId !== undefined) {
+      if (onLibraryPeople) items.push({ label: "People…", onClick: () => onLibraryPeople(libraryId) });
+      if (onRenameLibrary) {
+        items.push({ label: "Rename…", onClick: () => startRename({ path: library.dir, kind: "dir", library: libraryId }) });
+      }
+    }
     // A file in one of the workspace's sections has a link of its own: it
     // opens in Doklin for whoever can see it, wherever it is clicked. One in
     // no section has none.
@@ -1464,7 +1508,7 @@ export default function Sidebar({
       ? target.kind === "section" && target.section === "library"
       : target.kind === "root";
     // …and so has a private library, asked for on its heading.
-    const team = target.kind === "section" ? teamOf(target.section) : null;
+    const team = library;
     const ownHistory = target.space?.kind === "folder" || (target.kind === "section" && (target.section === "mine" || team !== null));
     if (libraryTarget && onWorkspaceHistory) {
       items.push({ label: sectioned ? "Library history…" : "Folder history…", onClick: () => onWorkspaceHistory() });
@@ -1477,6 +1521,11 @@ export default function Sidebar({
     }
     if (libraryTarget && onRecentlyDeleted && deletedCount > 0) {
       items.push({ label: `Recently deleted (${deletedCount})`, onClick: () => onRecentlyDeleted() });
+    }
+    // A private library is made beside Library, so Library's heading is
+    // where one is asked for.
+    if (libraryTarget && sectioned && onNewLibrary) {
+      items.push({ label: "New Private Library…", onClick: () => onNewLibrary() });
     }
     if (ownHistory && onRecentlyDeleted) {
       items.push({ label: "Recently deleted…", onClick: () => onRecentlyDeleted(target.path) });
@@ -1545,6 +1594,9 @@ export default function Sidebar({
         onClick: () => onDelete([{ path: target.path, kind }]),
       });
     }
+    if (libraryId !== undefined && onDeleteLibrary) {
+      items.push({ label: "Delete library…", danger: true, onClick: () => onDeleteLibrary(libraryId) });
+    }
     return items;
   }, [
     ctxMenu,
@@ -1576,6 +1628,10 @@ export default function Sidebar({
     onCopyAgentPath,
     onShare,
     onCopyToMine,
+    onNewLibrary,
+    onLibraryPeople,
+    onRenameLibrary,
+    onDeleteLibrary,
     teamOf,
     boardDirs,
     boardOf,
@@ -1640,6 +1696,7 @@ export default function Sidebar({
       presence={presenceByPath}
       published={publishedByAbs}
       shares={shares}
+      shareMarks={shareMarks}
       loose={loose}
       synced={sectioned}
       onToggle={toggleOpen}
@@ -1683,6 +1740,7 @@ export default function Sidebar({
         onOpenPeople={onOpenPeople}
         onOpenDevices={onOpenDevices}
         onOpenAgents={onOpenAgents}
+        onNewLibrary={sectioned ? onNewLibrary : undefined}
         unread={cloud?.notifications.unread ?? 0}
         onOpenNotifications={onOpenNotifications}
       />
@@ -1778,34 +1836,47 @@ export default function Sidebar({
                   data-testid="section-team"
                   data-library={team.name}
                 >
-                  <SectionHead
-                    icon={<LockIcon />}
-                    label={team.name}
-                    people={team.people}
-                    folded={folded.has(team.id)}
-                    count={team.children.length}
-                    onToggle={() => toggleSection(team.id)}
-                    testid="team"
-                  >
-                    <button
-                      className="sidebar-section-btn"
-                      data-testid="new-team-folder"
-                      onClick={() => startNewFolder(createDirIn(team.dir))}
-                      title={`New folder in ${team.name}`}
-                      aria-label={`New folder in ${team.name}`}
+                  {pendingRename?.library !== undefined && team.id === `team:${pendingRename.library}` ? (
+                    <NameRow
+                      depth={0}
+                      icon={<LockIcon />}
+                      placeholder="Library name"
+                      ariaLabel={`Rename ${team.name}`}
+                      initialValue={team.name}
+                      asListItem={false}
+                      onCommit={commitRename}
+                      onCancel={cancelRename}
+                    />
+                  ) : (
+                    <SectionHead
+                      icon={<LockIcon />}
+                      label={team.name}
+                      people={team.people}
+                      folded={folded.has(team.id)}
+                      count={team.children.length}
+                      onToggle={() => toggleSection(team.id)}
+                      testid="team"
                     >
-                      <NewFolderIcon />
-                    </button>
-                    <button
-                      className="sidebar-section-btn"
-                      data-testid="new-team"
-                      onClick={() => void newDocument(createDirIn(team.dir))}
-                      title={`New note in ${team.name}`}
-                      aria-label={`New note in ${team.name}`}
-                    >
-                      <PlusIcon />
-                    </button>
-                  </SectionHead>
+                      <button
+                        className="sidebar-section-btn"
+                        data-testid="new-team-folder"
+                        onClick={() => startNewFolder(createDirIn(team.dir))}
+                        title={`New folder in ${team.name}`}
+                        aria-label={`New folder in ${team.name}`}
+                      >
+                        <NewFolderIcon />
+                      </button>
+                      <button
+                        className="sidebar-section-btn"
+                        data-testid="new-team"
+                        onClick={() => void newDocument(createDirIn(team.dir))}
+                        title={`New note in ${team.name}`}
+                        aria-label={`New note in ${team.name}`}
+                      >
+                        <PlusIcon />
+                      </button>
+                    </SectionHead>
+                  )}
                   {!folded.has(team.id) && (
                     <>
                       {/* The iPhone's words too (`ShareWords.libraryHint`,
@@ -1969,6 +2040,7 @@ function SidebarHeader({
   onOpenPeople,
   onOpenDevices,
   onOpenAgents,
+  onNewLibrary,
   unread,
   onOpenNotifications,
 }: {
@@ -1993,6 +2065,7 @@ function SidebarHeader({
   onOpenPeople?: () => void;
   onOpenDevices?: () => void;
   onOpenAgents?: () => void;
+  onNewLibrary?: () => void;
   /** How many notifications are unread, and the way to their list. */
   unread: number;
   onOpenNotifications?: () => void;
@@ -2106,7 +2179,21 @@ function SidebarHeader({
                 Agents…
               </button>
             )}
-            {(onOpenPeople || onOpenAgents) && <div className="sidebar-menu-sep" role="separator" />}
+            {/* A section of its own for a few of them, beside Library. */}
+            {onNewLibrary && (
+              <button
+                role="menuitem"
+                className="sidebar-menu-item"
+                data-testid="sidebar-menu-new-library"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onNewLibrary();
+                }}
+              >
+                New private library…
+              </button>
+            )}
+            {(onOpenPeople || onOpenAgents || onNewLibrary) && <div className="sidebar-menu-sep" role="separator" />}
             {onOpenFolder && (
               <button
                 role="menuitem"
@@ -2291,6 +2378,7 @@ function TreeItem({
   presence,
   published,
   shares,
+  shareMarks,
   loose = null,
   synced,
   onToggle,
@@ -2329,6 +2417,9 @@ function TreeItem({
   // What is shared, by its row (`shareKey`): such a row says so, and one
   // shared with this person is not dragged away.
   shares: Map<string, CloudSpace>;
+  // The mark each such row shows, by the same key: none for a share inside
+  // a private library that nobody outside it is on.
+  shareMarks: Map<string, ShareMark>;
   // Why the row at this level is in no section, so syncs nowhere; null when
   // it is in one.
   loose?: string | null;
@@ -2381,6 +2472,7 @@ function TreeItem({
     const editors = presence.get(node.path);
     const page = published.get(node.path);
     const share = openable ? (shares.get(shareKey(node.path, "file")) ?? null) : null;
+    const shareMark = openable ? shareMarks.get(shareKey(node.path, "file")) : undefined;
     return (
       <li role="treeitem" aria-selected={active || isSelected}>
         <button
@@ -2415,7 +2507,7 @@ function TreeItem({
             {active && currentTitle ? currentTitle : openable ? stripDocExt(node.name) : node.name}
           </span>
           {loose && <NowhereMark line={loose} />}
-          {share && <SharedMark share={share} />}
+          {shareMark && <SharedMark mark={shareMark} />}
           {page?.kind === "file" && (
             <span className="tree-published" title={`Published at /${page.slug}`} data-testid="tree-published" />
           )}
@@ -2434,6 +2526,7 @@ function TreeItem({
   }
 
   const share = shares.get(shareKey(node.path, "dir")) ?? null;
+  const shareMark = shareMarks.get(shareKey(node.path, "dir"));
   // A board's folder never opens: what is in it is on its board.
   const isOpen = !node.board && openDirs.has(node.path);
   const active = node.board && node.path === currentPath;
@@ -2486,7 +2579,7 @@ function TreeItem({
           )}
           <span className="tree-label tree-dir-label">{node.name}</span>
           {loose && <NowhereMark line={loose} />}
-          {share && <SharedMark share={share} />}
+          {shareMark && <SharedMark mark={shareMark} />}
           {published.get(node.path)?.kind === "dir" && (
             <span
               className="tree-published"
@@ -2528,6 +2621,7 @@ function TreeItem({
               presence={presence}
               published={published}
               shares={shares}
+              shareMarks={shareMarks}
               synced={synced}
               onToggle={onToggle}
               onOpenFile={onOpenFile}
@@ -2546,20 +2640,13 @@ function TreeItem({
   );
 }
 
-// The mark on the row of something shared: with how many people, or that
-// it is somebody else's, shared with this person. The iPhone says the line
-// under the row's name (`ShareWords.mark`, ios/DoklinKit) — change both.
-function SharedMark({ share }: { share: CloudSpace }) {
-  const n = share.members.length;
-  const line = !share.placed
-    ? "Shared with you"
-    : n === 0
-      ? "Shared with nobody yet"
-      : `Shared with ${n} ${n === 1 ? "person" : "people"}`;
+// The mark on the row of something shared (`sharedMark`, src/cloud.ts).
+type ShareMark = { line: string; count: number | null };
+function SharedMark({ mark }: { mark: ShareMark }) {
   return (
-    <span className="tree-shared" data-testid="tree-shared" title={line} aria-label={line}>
+    <span className="tree-shared" data-testid="tree-shared" title={mark.line} aria-label={mark.line}>
       <SharedIcon />
-      {share.placed && n > 0 ? n : null}
+      {mark.count}
     </span>
   );
 }

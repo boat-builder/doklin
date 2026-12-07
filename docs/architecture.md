@@ -706,9 +706,11 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - **`openNotification` (`src/App.tsx`) is the one way a notification
   opens**, from a row, a toast or a banner: a document in its tab, a shared
   folder or a private library shown in the tree, and a sentence for what
-  has nowhere to open: something not here yet, and a private library left
-  with nobody, which says how long it is kept (`notificationNotHere`,
-  `src/cloud.ts` ⇄ `NotificationWords.notHere`: **change both**). It
+  has nowhere to open: something not here yet (`notificationNotHere`,
+  `src/cloud.ts` ⇄ `NotificationWords.notHere`: **change both**). A private
+  library left with nobody opens Library's *Recently deleted*, where
+  whoever may take it over does (`libraries.recover`); anybody else, and
+  the iPhone, is told by that sentence how long it is kept. It
   marks the row read. The list stays in the sidebar beside a document its row opened.
 - **A row, a toast and a banner say one sentence**, the engine's (`text`):
   nothing here words a notification.

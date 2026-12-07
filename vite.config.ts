@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
-// The worker's version integer and the runtime date wrangler.toml pins,
+// The worker's version integer, the oldest one a private library is made
+// on, and the runtime date wrangler.toml pins,
 // parsed out of cloud-worker/src/version.ts and served to the app as
 // `virtual:cloud-worker-version`. Parsed,
 // never mirrored — the same rule src-tauri/build.rs follows for the Rust
@@ -38,6 +39,7 @@ function cloudWorkerVersion() {
       return [
         `export const WORKER_VERSION = ${constant(src, "WORKER_VERSION", "int")};`,
         `export const MANIFEST_VERSION = ${constant(src, "MANIFEST_VERSION", "int")};`,
+        `export const LIBRARIES_FROM = ${constant(src, "LIBRARIES_FROM", "int")};`,
         `export const COMPATIBILITY_DATE = ${constant(src, "COMPATIBILITY_DATE", "string")};`,
         "",
       ].join("\n");
