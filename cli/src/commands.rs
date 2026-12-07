@@ -960,6 +960,13 @@ fn links_words(links: &Links, dry: bool) -> String {
     out
 }
 
+/// Who can bring back what `rm` removed. Nothing in the domain does: a
+/// removed file is restored from a device's version history (Recently
+/// deleted, `DELETED_WINDOW_MS` in engine/src/versions/workspace.rs) or from
+/// the Trash a Mac's sync moved it to. `doklin help rm` says the same.
+pub(crate) const RESTORE: &str = "doklin cannot bring it back. A person can, in the Doklin app: Recently deleted lists it for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash.";
+const RESTORE_DRY: &str = "Removing it cannot be undone from here: only a person can restore it, in the Doklin app (doklin help rm).";
+
 pub fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin rm <doc>")?;
     args.at_most(1)?;
@@ -972,7 +979,14 @@ pub fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if ctx.dry_run {
         query.push(("dry", "1"));
     }
-    let v = s.client.send("DELETE", "doc", &query, &[], None)?.json()?;
+    let mut v = s.client.send("DELETE", "doc", &query, &[], None)?.json()?;
+    // What was removed is nothing this command line reads again; who can
+    // bring it back is said here, to an agent as much as to a person.
+    if !ctx.dry_run {
+        if let Some(row) = v.as_object_mut() {
+            row.insert("restore".to_string(), Value::String(RESTORE.to_string()));
+        }
+    }
     ctx.answer(&v, || {
         let verb = if ctx.dry_run { "Would remove" } else { "Removed" };
         let mut out = if let Some(version) = version {
@@ -991,9 +1005,8 @@ pub fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
                 still.join(", ")
             ));
         }
-        if !ctx.dry_run {
-            out.push_str("\nA Mac that syncs this workspace keeps a copy in its Trash and its version history.");
-        }
+        out.push('\n');
+        out.push_str(if ctx.dry_run { RESTORE_DRY } else { RESTORE });
         out
     });
     Ok(())
