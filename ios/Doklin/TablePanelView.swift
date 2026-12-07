@@ -153,6 +153,7 @@ struct TablePanelView: View {
         "move-up": "arrow.up",
         "move-down": "arrow.down",
         "fit": "arrow.left.and.right",
+        "sheet": "tablecells",
         "align-left": "text.alignleft",
         "align-center": "text.aligncenter",
         "align-right": "text.alignright",

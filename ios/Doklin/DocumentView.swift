@@ -229,6 +229,11 @@ struct DocumentView: View {
             VStack(spacing: 0) {
                 if let session {
                     editingBanners(session)
+                    // A table open as a sheet (an iPad with a keyboard):
+                    // its bar is over it.
+                    if session.phase == .editing, let sheet = EditorPage.shared.sheet {
+                        SheetBarView(sheet: sheet, note: model.title, readOnly: session.lease != nil || session.changedElsewhere)
+                    }
                 } else if let lease = model.lease {
                     NoticeBar(text: LeaseWords.line(lease))
                 }

@@ -45,6 +45,13 @@ final class EditorPage: NSObject {
     /// A table's panel, up in the keyboard's place for as long as the page
     /// says it is (src/ios-editor/tableBar.ts).
     private(set) var tablePanel: TablePanel?
+    /// A table of the note open as a sheet, for as long as the page shows
+    /// one (src/ios-editor/sheet.ts): what the bar over it says.
+    private(set) var sheet: SheetShown?
+    /// Whether a sheet shows all a cell holds, on as many lines as it
+    /// takes: one choice for every sheet on this device, kept on it.
+    private(set) var sheetWrap = UserDefaults.standard.bool(forKey: EditorPage.wrapKey)
+    private static let wrapKey = "sheetWrap"
 
     /// What the page says, to the editing that has it now.
     @ObservationIgnored var heard: ((Said) -> Void)?
@@ -53,6 +60,8 @@ final class EditorPage: NSObject {
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private let relay = Relay()
     @ObservationIgnored private let server = EditorFiles()
+    /// A table opens as a sheet on an iPad with a keyboard.
+    @ObservationIgnored private let keyboard = AttachedKeyboard()
 
     enum Said {
         case loaded(EditorText)
@@ -91,6 +100,7 @@ final class EditorPage: NSObject {
         #endif
         made = view
         server.page = self
+        keyboard.changed = { [weak self] in self?.tellSheets() }
         // Nothing the page asks for leaves this iPhone.
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "doklin-editor-offline",
@@ -111,6 +121,8 @@ final class EditorPage: NSObject {
             ready = true
             table = nil
             tablePanel = nil
+            sheet = nil
+            tellSheets()
             view.dropInputAccessory()
             waiting.forEach { $0.resume() }
             waiting = []
@@ -139,6 +151,8 @@ final class EditorPage: NSObject {
             // the panel is gone.
             if panel != nil, tablePanel == nil { blur() }
             tablePanel = panel
+        case "sheet":
+            sheet = EditorSaid.read(SheetShown.self, from: message["sheet"])
         default:
             break
         }
@@ -169,6 +183,7 @@ final class EditorPage: NSObject {
         self.files = files
         table = nil
         tablePanel = nil
+        sheet = nil
         let folders = DocLinks.directory(of: path).split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
         let base = "/doc/" + folders.map { $0 + "/" }.joined()
         let nothing: Any = NSNull()
@@ -283,6 +298,33 @@ final class EditorPage: NSObject {
         guard tablePanel != nil else { return }
         tablePanel = nil
         Task { _ = await run("window.doklin.tablePanelClosed()") }
+    }
+
+    /// What this device says of sheets, said to the page: whether it opens
+    /// a table as one, and whether one shows all a cell holds. Said when
+    /// the page is ready, and again when either changes.
+    private func tellSheets() {
+        guard ready else { return }
+        let set: [String: Any] = ["on": keyboard.attached, "wrap": sheetWrap]
+        Task { _ = await run("window.doklin.sheets(set)", ["set": set]) }
+    }
+
+    /// The sheet bar's Wrap.
+    func wrapSheets(_ on: Bool) {
+        guard on != sheetWrap else { return }
+        sheetWrap = on
+        UserDefaults.standard.set(on, forKey: Self.wrapKey)
+        tellSheets()
+    }
+
+    /// The sheet bar's way back: the note, at the sheet's table.
+    func sheetLeave() {
+        Task { _ = await run("window.doklin.sheetLeave()") }
+    }
+
+    /// The sheet bar's Fit columns: each as wide as what it holds.
+    func sheetFit() {
+        Task { _ = await run("window.doklin.sheetFit()") }
     }
 
     /// The selection menu's *Copy as Markdown*: the page puts the selected
