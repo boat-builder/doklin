@@ -39,6 +39,12 @@ final class EditorPage: NSObject {
     /// Words of the note are selected: what the selection menu's *Copy as
     /// Markdown* is offered for.
     @ObservationIgnored fileprivate var selected = false
+    /// Where in a table the selection is: the bar holds a table's keys
+    /// while it is in one.
+    private(set) var table: TableAt?
+    /// A table's panel, up in the keyboard's place for as long as the page
+    /// says it is (src/ios-editor/tableBar.ts).
+    private(set) var tablePanel: TablePanel?
 
     /// What the page says, to the editing that has it now.
     @ObservationIgnored var heard: ((Said) -> Void)?
@@ -103,6 +109,8 @@ final class EditorPage: NSObject {
         switch kind {
         case "ready":
             ready = true
+            table = nil
+            tablePanel = nil
             view.dropInputAccessory()
             waiting.forEach { $0.resume() }
             waiting = []
@@ -122,6 +130,15 @@ final class EditorPage: NSObject {
             marks = Set(message["marks"] as? [String] ?? [])
             block = message["block"] as? String ?? "text"
             selected = message["selected"] as? Bool ?? false
+            let at = EditorSaid.read(TableAt.self, from: message["table"])
+            if at != table { table = at }
+        case "tablePanel":
+            let panel = EditorSaid.read(TablePanel.self, from: message["panel"])
+            // It comes up in the keyboard's place: the keyboard goes. A tap
+            // in the note brings the keyboard back, and the page then says
+            // the panel is gone.
+            if panel != nil, tablePanel == nil { blur() }
+            tablePanel = panel
         default:
             break
         }
@@ -150,6 +167,8 @@ final class EditorPage: NSObject {
     ) async {
         await whenReady()
         self.files = files
+        table = nil
+        tablePanel = nil
         let folders = DocLinks.directory(of: path).split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
         let base = "/doc/" + folders.map { $0 + "/" }.joined()
         let nothing: Any = NSNull()
@@ -235,6 +254,35 @@ final class EditorPage: NSObject {
 
     func editable(_ on: Bool) {
         Task { _ = await run("window.doklin.editable(on)", ["on": on]) }
+    }
+
+    /// The table's panel shows another of its parts: the page selects what
+    /// that part is about, and sends the panel as it is then.
+    func tablePanel(show part: TablePanel.Part) {
+        Task { _ = await run("window.doklin.tablePanel(part)", ["part": part.rawValue]) }
+    }
+
+    /// An entry of the table's panel, run on the note. A copy is the
+    /// table as text, which the page hands back for the clipboard: true
+    /// when something was copied.
+    func tableRun(_ part: TablePanel.Part, _ name: String) async -> Bool {
+        let arguments = ["part": part.rawValue, "name": name]
+        guard let text = await run("return window.doklin.tableRun(part, name)", arguments) as? String else { return false }
+        UIPasteboard.general.string = text
+        return true
+    }
+
+    /// The keyboard, back in the panel's place: the note takes the keys,
+    /// with the caret in the cell the panel was about.
+    func focus() {
+        Task { _ = await run("window.doklin.focus()") }
+    }
+
+    /// Editing is over: a panel that is up goes with it.
+    func closeTablePanel() {
+        guard tablePanel != nil else { return }
+        tablePanel = nil
+        Task { _ = await run("window.doklin.tablePanelClosed()") }
     }
 
     /// The selection menu's *Copy as Markdown*: the page puts the selected
@@ -414,11 +462,13 @@ struct EditorSurface: UIViewRepresentable {
 }
 
 /// What the editor would write: the note's markdown, and the records its
-/// sidecar is to hold for the text's links and for the people it mentions.
+/// sidecar is to hold for the text's links, for the people it mentions and
+/// for the widths of its tables' columns.
 struct EditorText: Equatable {
     var markdown: String
     var links: [LinkRecord]
     var people: [PersonRecord]
+    var tables: [TableCols]
 
     init(_ message: [String: Any]) {
         markdown = message["markdown"] as? String ?? ""
@@ -430,6 +480,7 @@ struct EditorText: Equatable {
         }
         links = pairs("links").map { LinkRecord(id: JSString($0.0), file: JSString($0.1)) }
         people = pairs("people").map { PersonRecord(id: JSString($0.0), member: JSString($0.1)) }
+        tables = EditorSaid.tables(message["tables"])
     }
 }
 
@@ -630,7 +681,7 @@ final class NoteEditing {
         defer { saving = false }
         written = typed
         do {
-            try await model.save(typed.markdown, links: typed.links, people: typed.people, over: saved)
+            try await model.save(typed.markdown, links: typed.links, people: typed.people, tables: typed.tables, over: saved)
             saved = typed.markdown
             return true
         } catch is DocumentModel.ChangedElsewhere {
@@ -734,6 +785,7 @@ final class NoteEditing {
         await renaming?.value
         pending?.cancel()
         guard await save() else { return false }
+        EditorPage.shared.closeTablePanel()
         EditorPage.shared.blur()
         await model.editing(false)
         EditorPage.shared.heard = nil
@@ -748,6 +800,7 @@ final class NoteEditing {
         await renaming?.value
         pending?.cancel()
         await save()
+        EditorPage.shared.closeTablePanel()
         await model.editing(false)
         EditorPage.shared.heard = nil
     }
@@ -756,7 +809,10 @@ final class NoteEditing {
 /* ---------- The bar over the keyboard ---------- */
 
 /// What can be done to the words while editing: the marks, lists and to-dos,
-/// undo — and *Aa*, which turns the block into another kind.
+/// undo — and *Aa*, which turns the block into another kind. In a table it
+/// holds the table's keys instead: the cell before and the cell after, a
+/// line break in the cell, a row under this one and a column right of it,
+/// and *More*, which brings the table's panel up in the keyboard's place.
 struct EditorBar: View {
     @Binding var turning: Bool
 
@@ -764,21 +820,10 @@ struct EditorBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            tool("textformat", "Turn into", on: turning) {
-                turning.toggle()
-                if turning { page.blur() }
-            }
-            .accessibilityIdentifier("turn-into")
-            tool("bold", "Bold", on: page.marks.contains("strong")) { page.command("bold") }
-            tool("italic", "Italic", on: page.marks.contains("emphasis")) { page.command("italic") }
-            tool("list.bullet", "List", on: page.block == "bullet") { page.command("bullet") }
-            tool("checklist", "To-do", on: page.block == "todo") { page.command("todo") }
-            Spacer(minLength: 4)
-            tool("arrow.uturn.backward", "Undo", on: false) { page.command("undo") }
-            tool("arrow.uturn.forward", "Redo", on: false) { page.command("redo") }
-            tool("keyboard.chevron.compact.down", "Hide keyboard", on: false) {
-                turning = false
-                page.blur()
+            if page.table != nil || page.tablePanel != nil {
+                tableKeys
+            } else {
+                textKeys
             }
         }
         .padding(.horizontal, 8)
@@ -786,10 +831,60 @@ struct EditorBar: View {
         .glassEffect(.regular, in: Capsule())
     }
 
-    private func tool(_ symbol: String, _ label: String, on: Bool, run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+    @ViewBuilder private var textKeys: some View {
+        tool("textformat", "Turn into", on: turning) {
+            turning.toggle()
+            if turning { page.blur() }
+        }
+        .accessibilityIdentifier("turn-into")
+        tool("bold", "Bold", on: page.marks.contains("strong")) { page.command("bold") }
+        tool("italic", "Italic", on: page.marks.contains("emphasis")) { page.command("italic") }
+        tool("list.bullet", "List", on: page.block == "bullet") { page.command("bullet") }
+        tool("checklist", "To-do", on: page.block == "todo") { page.command("todo") }
+        Spacer(minLength: 4)
+        tool("arrow.uturn.backward", "Undo") { page.command("undo") }
+        tool("arrow.uturn.forward", "Redo") { page.command("redo") }
+        tool("keyboard.chevron.compact.down", "Hide keyboard") {
+            turning = false
+            page.blur()
+        }
+    }
+
+    /// Every key but *More* and *Undo* is one of the keyboard's: pressed
+    /// with the panel up, the page puts the panel away and takes the keys.
+    @ViewBuilder private var tableKeys: some View {
+        tool("chevron.left", "Previous cell") { page.command("tablePrevious") }
+            .accessibilityIdentifier("table-previous")
+        tool("chevron.right", "Next cell") { page.command("tableNext") }
+            .accessibilityIdentifier("table-next")
+        tool("arrow.turn.down.left", "Line break") { page.command("tableBreak") }
+            .accessibilityIdentifier("table-break")
+        key("Add row") { page.command("tableAddRow") } icon: { InsertGlyph(side: .below) }
+            .accessibilityIdentifier("table-add-row")
+        key("Add column") { page.command("tableAddColumn") } icon: { InsertGlyph(side: .right) }
+            .accessibilityIdentifier("table-add-column")
+        tool("ellipsis", "More", on: page.tablePanel != nil) { page.command("tableMore") }
+            .accessibilityIdentifier("table-more")
+        Spacer(minLength: 4)
+        tool("arrow.uturn.backward", "Undo") { page.command("undo") }
+        if page.tablePanel != nil {
+            tool("keyboard", "Show keyboard") { page.focus() }
+                .accessibilityIdentifier("show-keyboard")
+        } else {
+            tool("keyboard.chevron.compact.down", "Hide keyboard") { page.blur() }
+        }
+    }
+
+    private func tool(_ symbol: String, _ label: String, on: Bool = false, run: @escaping () -> Void) -> some View {
+        key(label, on: on, run: run) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
+        }
+    }
+
+    private func key<Icon: View>(_ label: String, on: Bool = false, run: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
+        Button(action: run) {
+            icon()
                 .frame(width: 38, height: 34)
                 .foregroundStyle(on ? Theme.accent : Theme.text1)
                 .background(on ? Theme.accentWash : Color.clear, in: RoundedRectangle(cornerRadius: 9))
@@ -800,7 +895,8 @@ struct EditorBar: View {
     }
 }
 
-/// *Aa*: the block as another kind, and the marks, in place of the keyboard.
+/// *Aa*: the block as another kind, the marks, and a table put in under
+/// the block, in place of the keyboard.
 struct TurnIntoPanel: View {
     let done: () -> Void
 
@@ -841,6 +937,27 @@ struct TurnIntoPanel: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(page.block == kind.0 ? .isSelected : [])
                 }
+            }
+            Text("Insert")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.text2)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                Button {
+                    page.command("table")
+                    done()
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: "tablecells")
+                            .font(.title3)
+                        Text("Table")
+                            .font(.caption)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .foregroundStyle(Theme.text1)
+                    .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("insert-table")
             }
             HStack(spacing: 8) {
                 mark("bold", "B", "strong", "Bold")

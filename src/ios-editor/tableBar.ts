@@ -72,13 +72,19 @@ export type PanelPart = "column" | "row" | "table";
 export type PanelEntry = { name: string; label: string; enabled: boolean; danger: boolean };
 export type PanelAlign = { name: string; label: string; chosen: boolean };
 
-/** The panel, as the app is sent it (change both sides: `TablePanelModel`,
- *  ios/DoklinKit). */
+/** The panel, as the app is sent it (change both sides: `TablePanel`,
+ *  ios/DoklinKit TableEditing.swift): the part shown, what it is about in
+ *  words, and what it holds in the groups the app draws, each empty where
+ *  the part has none. `change` is what makes, copies and moves its lines;
+ *  `copy` answers the table as text. */
 export type TablePanel = {
   shown: PanelPart;
-  column: { title: string; change: PanelEntry[]; sort: PanelEntry[]; align: PanelAlign[]; remove: PanelEntry[] };
-  row: { title: string; change: PanelEntry[]; remove: PanelEntry[] };
-  table: { title: string; copy: PanelEntry[]; remove: PanelEntry[] };
+  title: string;
+  change: PanelEntry[];
+  sort: PanelEntry[];
+  align: PanelAlign[];
+  copy: PanelEntry[];
+  remove: PanelEntry[];
 };
 
 type About = { row: number; col: number };
@@ -185,22 +191,27 @@ export class TablePanelSession {
     if (!column || !row) return;
     const { row: r, col: c } = this.about;
     const header = said(lines, 0, c);
-    const panel: TablePanel = {
-      shown: this.shown,
-      column: {
-        title: header ? `${header} column` : `Column ${c + 1}`,
-        change: [...column.change, column.fit].map(entry),
-        sort: column.sort.map(entry),
-        align: column.align.map((it) => ({ name: `align-${it.to}`, label: it.label, chosen: it.chosen })),
-        remove: column.remove.map(entry),
-      },
-      row: { title: r === 0 ? "Header row" : `Row ${r}`, change: row.change.map(entry), remove: row.remove.map(entry) },
-      table: {
-        title: `Table of ${count(lines.height - 1, "row")} and ${count(lines.width, "column")}`,
-        copy: COPIES.map(({ name, label }) => ({ name, label, enabled: true, danger: false })),
-        remove: [entry(deleteTableAction)],
-      },
-    };
+    const none = { change: [], sort: [], align: [], copy: [], remove: [] };
+    const panel: TablePanel =
+      this.shown === "column"
+        ? {
+            ...none,
+            shown: "column",
+            title: header ? `${header} column` : `Column ${c + 1}`,
+            change: [...column.change, column.fit].map(entry),
+            sort: column.sort.map(entry),
+            align: column.align.map((it) => ({ name: `align-${it.to}`, label: it.label, chosen: it.chosen })),
+            remove: column.remove.map(entry),
+          }
+        : this.shown === "row"
+          ? { ...none, shown: "row", title: r === 0 ? "Header row" : `Row ${r}`, change: row.change.map(entry), remove: row.remove.map(entry) }
+          : {
+              ...none,
+              shown: "table",
+              title: `Table of ${count(lines.height - 1, "row")} and ${count(lines.width, "column")}`,
+              copy: COPIES.map(({ name, label }) => ({ name, label, enabled: true, danger: false })),
+              remove: [entry(deleteTableAction)],
+            };
     const text = JSON.stringify(panel);
     if (text === this.sent) return;
     this.sent = text;
@@ -213,9 +224,10 @@ export class TablePanelSession {
   run(part: PanelPart, name: string): string | null {
     const state = this.view.state;
     const lines = selectedLines(state);
-    if (!lines) return null;
+    if (!lines || !this.shown) return null;
     const copy = part === "table" ? COPIES.find((it) => it.name === name) : undefined;
     if (copy) return tableAs(this.ctx, lines.table, copy.format);
+    if (!this.view.editable) return null;
     const column = part === "column" ? columnMenu(state) : null;
     const row = part === "row" ? rowMenu(state) : null;
     const commands: { name: string; command: Command }[] = column

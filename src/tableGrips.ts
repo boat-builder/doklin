@@ -175,8 +175,10 @@ class TableTools {
   update(view: EditorView, prevDoc: unknown) {
     this.view = view;
     // A menu is about the note as it was; a finger's panel is about the
-    // selection, and stays for as long as that is in a table.
-    if (this.menuOpen && (this.touch ? !selectedLines(view.state) : prevDoc !== view.state.doc)) this.ask(null);
+    // selection, and stays for as long as that is in a table. Neither
+    // outlasts the note being its reader's to change.
+    const overtaken = this.touch ? !selectedLines(view.state) : prevDoc !== view.state.doc;
+    if (this.menuOpen && (overtaken || !view.editable)) this.ask(null);
     // A sheet's columns have their widths before the change is painted.
     this.sheet.sync(view);
     this.schedule();

@@ -49,10 +49,17 @@ public struct HtmlThread: Equatable, Sendable {
     public var comments: [CommentEntry]
 }
 
-/// A table's column widths, kept for the Mac; the phone only carries them.
-struct TableCols: Equatable, Sendable {
-    var id: JSString
-    var cols: [Double]
+/// The widths of a table's columns, in points, a column at a place: 0 is a
+/// column with no width of its own, as wide as what it holds. `id` says
+/// which table of the note they are (`TableWidths.id`).
+public struct TableCols: Equatable, Sendable {
+    public var id: JSString
+    public var cols: [Double]
+
+    public init(id: JSString, cols: [Double]) {
+        self.id = id
+        self.cols = cols
+    }
 }
 
 /// The file a link to another document means: `id` is the link's
@@ -89,7 +96,7 @@ struct ForeignRecord: Equatable, Sendable {
 public struct EntityMeta: Equatable, Sendable {
     public var mthreads: [MdThread] = []
     public var hthreads: [HtmlThread] = []
-    var tcols: [TableCols] = []
+    public var tcols: [TableCols] = []
     public var links: [LinkRecord] = []
     public var people: [PersonRecord] = []
     var foreign: [ForeignRecord] = []
@@ -372,20 +379,28 @@ public enum MetaFile {
     /// the record it has, else by a name exactly one person of `directory`
     /// has (`Mentions.forSidecar`). A record nothing uses goes with the
     /// second write.
+    ///
+    /// `tables` are the widths of the columns of the text's tables, every
+    /// table that has any: the editor says all of them with every change,
+    /// so a table whose header was renamed takes its widths along and one
+    /// that is gone leaves none behind.
     public static func withRecords(
-        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], directory: [MentionPerson],
+        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], tables: [TableCols], directory: [MentionPerson],
         from path: String, section: String?, documents: DocumentIndex?
     ) -> (whileWriting: String?, then: String?) {
         let meta = onDisk.map(parse) ?? EntityMeta()
-        if onDisk == nil, links.isEmpty, people.isEmpty { return (nil, nil) }
+        if onDisk == nil, links.isEmpty, people.isEmpty, tables.isEmpty { return (nil, nil) }
         var next = meta
         next.links = DocLinks.forSidecar(note: links, bodies: meta.bodies, records: meta.links, from: path, section: section, documents: documents)
         next.people = Mentions.forSidecar(note: people, bodies: meta.bodies, records: meta.people, people: directory)
+        next.tcols = tables
         var both = next
         let kept = Set(next.links.map(\.id))
         both.links += meta.links.filter { !kept.contains($0.id) }
         let named = Set(next.people.map(\.id))
         both.people += meta.people.filter { !named.contains($0.id) }
+        let sized = Set(next.tcols.map(\.id))
+        both.tcols += meta.tcols.filter { !sized.contains($0.id) }
         let during = serialize(both)
         let after = serialize(next)
         return (during == onDisk ? nil : during, after == during ? nil : after)

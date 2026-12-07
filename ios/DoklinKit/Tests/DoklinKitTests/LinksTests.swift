@@ -325,8 +325,10 @@ final class LinksTests: XCTestCase {
 
         """
         let note = "Library/Roadmap/q1.md"
+        let widths = [TableCols(id: "x", cols: [100])]
         let (during, then) = MetaFile.withRecords(
-            disk, links: [LinkRecord(id: "b.md", file: "f-b")], people: [], directory: [], from: note, section: nil, documents: nil
+            disk, links: [LinkRecord(id: "b.md", file: "f-b")], people: [], tables: widths, directory: [], from: note, section: nil,
+            documents: nil
         )
         let first = MetaFile.parse(during ?? "")
         let last = MetaFile.parse(then ?? "")
@@ -336,14 +338,49 @@ final class LinksTests: XCTestCase {
 
         // Nothing changes: nothing is written.
         let same = MetaFile.withRecords(
-            disk, links: [LinkRecord(id: "a.md", file: "f-a")], people: [], directory: [], from: note, section: nil, documents: nil
+            disk, links: [LinkRecord(id: "a.md", file: "f-a")], people: [], tables: widths, directory: [], from: note, section: nil,
+            documents: nil
         )
         XCTAssertNil(same.whileWriting)
         XCTAssertNil(same.then)
         // No sidecar and no records: none is made.
-        let none = MetaFile.withRecords(nil, links: [], people: [], directory: [], from: note, section: nil, documents: nil)
+        let none = MetaFile.withRecords(nil, links: [], people: [], tables: [], directory: [], from: note, section: nil, documents: nil)
         XCTAssertNil(none.whileWriting)
         XCTAssertNil(none.then)
+    }
+
+    /// The widths of a note's tables are the editor's to say, all of them
+    /// with every save: a table whose header was renamed has another id and
+    /// takes its widths along, a column fitted to what it holds has none,
+    /// and a table with no width left has no record.
+    func testASaveWritesTheWidthsOfTheTextsTables() {
+        let disk = """
+        {"doklin":"meta","v":1}
+        {"t":"link","id":"a.md","file":"f-a"}
+        {"t":"tcols","id":"gone","cols":[90,0]}
+        {"t":"tcols","id":"x","cols":[100,0,150]}
+
+        """
+        let note = "Library/Roadmap/q1.md"
+        let links = [LinkRecord(id: "a.md", file: "f-a")]
+        let renamed = MetaFile.withRecords(
+            disk, links: links, people: [], tables: [TableCols(id: "y", cols: [100, 0, 0])], directory: [], from: note, section: nil,
+            documents: nil
+        )
+        XCTAssertEqual(
+            Set(MetaFile.parse(renamed.whileWriting ?? "").tcols.map(\.id.string)), ["gone", "x", "y"],
+            "while the text is written, the widths of both texts' tables"
+        )
+        XCTAssertEqual(MetaFile.parse(renamed.then ?? "").tcols, [TableCols(id: "y", cols: [100, 0, 0])])
+        XCTAssertEqual(MetaFile.parse(renamed.then ?? "").links, links, "everything else in it is kept")
+
+        // A note with no sidecar gets one for its first width, in one write.
+        let first = MetaFile.withRecords(
+            nil, links: [], people: [], tables: [TableCols(id: "x", cols: [240, 0])], directory: [], from: note, section: nil,
+            documents: nil
+        )
+        XCTAssertEqual(first.whileWriting, "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"tcols\",\"id\":\"x\",\"cols\":[240,0]}\n")
+        XCTAssertNil(first.then)
     }
 
     /// A save of the text keeps the records its comments' links go by: the
@@ -356,7 +393,7 @@ final class LinksTests: XCTestCase {
             return meta
         }())
         let plan = MetaFile.withRecords(
-            onDisk, links: [LinkRecord(id: "new.md", file: "f-new")], people: [], directory: [],
+            onDisk, links: [LinkRecord(id: "new.md", file: "f-new")], people: [], tables: [], directory: [],
             from: "Library/Roadmap/q1.md", section: nil, documents: DocumentIndex(Self.fixture.documents)
         )
         XCTAssertEqual(

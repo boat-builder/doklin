@@ -610,6 +610,14 @@ struct DocumentView: View {
             if turning {
                 TurnIntoPanel { turning = false }
                     .transition(.move(edge: .bottom))
+            } else if let panel = EditorPage.shared.tablePanel {
+                // A table's panel is where the keyboard was, under the bar.
+                VStack(spacing: 6) {
+                    EditorBar(turning: $turning)
+                        .padding(.horizontal, 12)
+                    TablePanelView(panel: panel)
+                }
+                .transition(.move(edge: .bottom))
             } else {
                 EditorBar(turning: $turning)
                     .padding(.horizontal, 12)

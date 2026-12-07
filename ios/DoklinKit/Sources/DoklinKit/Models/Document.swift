@@ -238,12 +238,15 @@ public final class DocumentModel {
     /// `links` and `people`, from the editor, are the records its sidecar
     /// is to hold for the text's links and its mentions (nil: the records
     /// are not this save's); the ones its comments use stay with them
-    /// (`MetaFile.withRecords`). The sidecar is written first,
+    /// (`MetaFile.withRecords`). `tables`, from the editor too, are the
+    /// widths of its tables' columns. The sidecar is written first,
     /// with the records of the text there now as well, then the text, then
     /// the sidecar with only the new records: whatever stops a save halfway
     /// leaves every link of the text on disk its record. If the sidecar
     /// can't be written, neither is the text.
-    public func save(_ source: String, links: [LinkRecord]? = nil, people: [PersonRecord] = [], over expected: String) async throws {
+    public func save(
+        _ source: String, links: [LinkRecord]? = nil, people: [PersonRecord] = [], tables: [TableCols] = [], over expected: String
+    ) async throws {
         guard isNote else { throw DoklinError("Only a note's markdown can be edited here.") }
         guard exists else {
             throw DoklinError("\(title) was not saved: it is no longer on this iPhone — moved or removed on another device, or its folder left.")
@@ -255,7 +258,7 @@ public final class DocumentModel {
         if let links {
             // A sidecar that is there but can't be read is never written over.
             plan = MetaFile.withRecords(
-                workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links: links, people: people,
+                workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links: links, people: people, tables: tables,
                 directory: workspace.mentionable, from: path, section: workspace.section(of: path), documents: workspace.knownDocuments
             )
         }

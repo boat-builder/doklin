@@ -568,7 +568,9 @@ function command(name: string) {
   const ctx = crepe.editor.ctx;
   const commands = ctx.get(commandsCtx);
   const v = view();
-  if (v && name.startsWith("table")) {
+  // A note that is another device's to change takes no key of the bar.
+  if (!v?.editable) return;
+  if (name.startsWith("table")) {
     // More asks for the panel, which is up in the keyboard's place. Every
     // other key of a table is one of the keyboard's: with a panel up, it is
     // pressed from the cell the panel was about, and the keyboard is back.

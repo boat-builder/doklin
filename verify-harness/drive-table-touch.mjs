@@ -9,8 +9,14 @@
 // in the app (the page loses the keys). Needs the repo-root vite dev
 // server (port 1420, or PORT). ENGINE=webkit runs it in the engine the
 // iPhone has; the default is Chromium.
+//
+// What the page says of a table is what the app reads
+// (ios/DoklinKit: TableEditing.swift, whose tests read
+// table-bridge-fixture.json): three things it says here are held to that
+// file. FIXTURE=write writes the file from what the page says instead,
+// after a change to both sides.
 import { chromium, webkit } from "playwright";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const results = [];
 const step = (name, ok, detail = "") => {
@@ -18,6 +24,15 @@ const step = (name, ok, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail && !ok ? " — " + detail : ""}`);
 };
 const same = (name, got, want) => step(name, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+
+const FIXTURE = new URL("./table-bridge-fixture.json", import.meta.url);
+const WRITE_FIXTURE = process.env.FIXTURE === "write";
+const fixture = WRITE_FIXTURE ? {} : JSON.parse(readFileSync(FIXTURE, "utf8"));
+/** A thing the page said, held to what the app's side is tested with. */
+const bridge = (key, got) => {
+  if (WRITE_FIXTURE) fixture[key] = got;
+  else same(`the app's side reads what the page says here (table-bridge-fixture.json, ${key})`, got, fixture[key]);
+};
 
 const WEBKIT = process.env.ENGINE === "webkit";
 const RUNNER_CHROMIUM = "/opt/pw-browsers/chromium";
@@ -205,6 +220,7 @@ same("a cell is set as the reader sets one", [look.padding, look.size], ["8px 12
 await cell(3, 2).tap();
 let said = await selection();
 same("a tap in a cell: the app is told where in the table the caret is", said.table, { row: 2, column: 1, rows: 4, columns: 5 });
+bridge("at", said.table);
 look = await page.evaluate(
   ([columnGrip, rowGrip]) => {
     const table = document.querySelector(".milkdown .dk-table table").getBoundingClientRect();
@@ -274,10 +290,11 @@ await tapGrip("column");
 let shown = await panel();
 step(
   "one press of a column's grip selects the column and asks for its panel",
-  shown?.shown === "column" && shown.column.title === "Status column" && (await selected()).cells === 4 && JSON.stringify((await selected()).columns) === "[2]",
-  JSON.stringify([shown?.shown, shown?.column.title, await selected()]),
+  shown?.shown === "column" && shown.title === "Status column" && (await selected()).cells === 4 && JSON.stringify((await selected()).columns) === "[2]",
+  JSON.stringify([shown?.shown, shown?.title, await selected()]),
 );
-same("the panel holds what the Mac's column menu holds", [names(shown.column.change), names(shown.column.sort), names(shown.column.align), names(shown.column.remove)], [
+bridge("panel", shown);
+same("the panel holds what the Mac's column menu holds", [names(shown.change), names(shown.sort), names(shown.align), names(shown.remove)], [
   ["insert-left", "insert-right", "duplicate", "move-left", "move-right", "fit"],
   ["sort-up", "sort-down"],
   ["align-left", "align-center", "align-right"],
@@ -285,7 +302,7 @@ same("the panel holds what the Mac's column menu holds", [names(shown.column.cha
 ]);
 same(
   "what can do nothing is said to be so: a column with no width of its own is as wide as what it holds already",
-  shown.column.change.filter((it) => !it.enabled).map((it) => it.name),
+  shown.change.filter((it) => !it.enabled).map((it) => it.name),
   ["fit"],
 );
 step("the panel is in the keyboard's place: the note has not the keys, and the grip stays, shown as selected", !(await hasKeys()) && (await page.locator(`${GRIP.column}.is-selected`).count()) === 1);
@@ -293,10 +310,10 @@ let sent = await count("tablePanel");
 await run("column", "move-right");
 same("an entry is run on the column: moved right", (await grid())[0], ["Task", "Owner", "Due", "Status", "Notes"]);
 shown = await panel();
-step("the panel stays, and is about the column where it is now", shown?.shown === "column" && shown.column.title === "Status column" && JSON.stringify((await selected()).columns) === "[3]", JSON.stringify([shown?.column.title, await selected()]));
+step("the panel stays, and is about the column where it is now", shown?.shown === "column" && shown.title === "Status column" && JSON.stringify((await selected()).columns) === "[3]", JSON.stringify([shown?.title, await selected()]));
 await run("column", "align-right");
 shown = await panel();
-same("an alignment chosen is the one shown as chosen", shown.column.align.filter((it) => it.chosen).map((it) => it.name), ["align-right"]);
+same("an alignment chosen is the one shown as chosen", shown.align.filter((it) => it.chosen).map((it) => it.name), ["align-right"]);
 step("the app is sent the panel again when what it holds changes, and only then", (await count("tablePanel")) === sent + 1, `${sent} then ${await count("tablePanel")}`);
 await run("column", "sort-up");
 same("Sort A to Z sorts the rows by the column", await column(3), ["Status", "At risk", "Drafting", "In review"]);
@@ -312,10 +329,10 @@ await page.evaluate(() => window.doklin.tablePanel("row"));
 shown = await panel();
 step(
   "the panel's Row part: the row of the cell it was opened from is selected",
-  shown?.shown === "row" && shown.row.title === "Row 2" && JSON.stringify((await selected()).rows) === "[2]" && (await selected()).cells === 5,
-  JSON.stringify([shown?.row.title, await selected()]),
+  shown?.shown === "row" && shown.title === "Row 2" && JSON.stringify((await selected()).rows) === "[2]" && (await selected()).cells === 5,
+  JSON.stringify([shown?.title, await selected()]),
 );
-same("it holds what the Mac's row menu holds", [names(shown.row.change), names(shown.row.remove)], [
+same("it holds what the Mac's row menu holds", [names(shown.change), names(shown.remove)], [
   ["insert-above", "insert-below", "duplicate", "move-up", "move-down"],
   ["clear", "delete"],
 ]);
@@ -326,7 +343,7 @@ same("Delete row takes it out", await column(0), ["Task", "Pricing page copy", "
 
 await page.evaluate(() => window.doklin.tablePanel("table"));
 shown = await panel();
-step("the panel's Table part says what the table is", shown?.shown === "table" && shown.table.title === "Table of 3 rows and 5 columns" && names(shown.table.copy).join() === "copy-markdown,copy-csv" && names(shown.table.remove).join() === "delete-table", JSON.stringify(shown?.table));
+step("the panel's Table part says what the table is", shown?.shown === "table" && shown.title === "Table of 3 rows and 5 columns" && names(shown.copy).join() === "copy-markdown,copy-csv" && names(shown.remove).join() === "delete-table", JSON.stringify(shown));
 text = await run("table", "copy-csv");
 step("a copy is handed to the app as its text", typeof text === "string" && text.startsWith("Task,Owner,Due,Status,Notes\n"), String(text));
 text = await run("table", "copy-markdown");
@@ -345,7 +362,7 @@ await cell(2, 1).tap();
 await sleep(150);
 await command("tableMore");
 shown = await panel();
-step("More asks for the panel of the caret's cell, at its column", shown?.shown === "column" && shown.column.title === "Task column" && JSON.stringify((await selected()).columns) === "[0]", JSON.stringify([shown?.shown, shown?.column.title, await selected()]));
+step("More asks for the panel of the caret's cell, at its column", shown?.shown === "column" && shown.title === "Task column" && JSON.stringify((await selected()).columns) === "[0]", JSON.stringify([shown?.shown, shown?.title, await selected()]));
 await cell(3, 2).tap();
 await sleep(250);
 shown = await panel();
@@ -353,7 +370,7 @@ step("a tap in the note takes the keys back: the panel goes", shown === null && 
 
 await tapGrip("row");
 shown = await panel();
-step("one press of a row's grip selects the row and asks for its panel", shown?.shown === "row" && shown.row.title === "Row 2" && JSON.stringify((await selected()).rows) === "[2]", JSON.stringify([shown?.shown, shown?.row.title, await selected()]));
+step("one press of a row's grip selects the row and asks for its panel", shown?.shown === "row" && shown.title === "Row 2" && JSON.stringify((await selected()).rows) === "[2]", JSON.stringify([shown?.shown, shown?.title, await selected()]));
 await page.evaluate(() => window.doklin.tablePanelClosed());
 await sleep(200);
 step("put away by the app, the panel's grips go with it", (await page.locator(".table-grip:not([hidden])").count()) === 0 && (await count("tablePanel")) > 0);
@@ -408,8 +425,8 @@ await sleep(200);
 shown = await panel();
 step(
   "a grip dragged with the panel up moves its row and brings no keyboard: the panel stays, about the row where it is now",
-  shown?.shown === "row" && shown.row.title === "Row 3" && !(await hasKeys()) && JSON.stringify(await column(0)) === JSON.stringify(["Task", "Onboarding emails", "Billing migration", "Pricing page copy"]),
-  JSON.stringify([shown?.shown, shown?.row.title, await hasKeys(), await column(0)]),
+  shown?.shown === "row" && shown.title === "Row 3" && !(await hasKeys()) && JSON.stringify(await column(0)) === JSON.stringify(["Task", "Onboarding emails", "Billing migration", "Pricing page copy"]),
+  JSON.stringify([shown?.shown, shown?.title, await hasKeys(), await column(0)]),
 );
 await page.evaluate(() => window.doklin.focus());
 await sleep(150);
@@ -451,6 +468,7 @@ const widths = () =>
 let wide = await widths();
 step("columns are as wide as the note was saved with, and the others as wide as what they hold", wide[0] === 240 && wide[2] === 150 && wide[1] < 150, JSON.stringify(wide));
 same("what a write holds says the widths", (await written()).tables, [{ id, cols: [240, 0, 150, 0, 0] }]);
+bridge("tables", (await written()).tables);
 same("so does the baseline the app measures a save from", (await last("loaded")).tables, [{ id, cols: [240, 0, 150, 0, 0] }]);
 await cell(1, 2).tap();
 await sleep(150);
@@ -463,7 +481,7 @@ await cell(2, 1).tap();
 await sleep(150);
 await tapGrip("column");
 shown = await panel();
-step("Fit to content is offered for a column with a width of its own", shown?.column.change.find((it) => it.name === "fit")?.enabled === true, JSON.stringify(shown?.column.change));
+step("Fit to content is offered for a column with a width of its own", shown?.change.find((it) => it.name === "fit")?.enabled === true, JSON.stringify(shown?.change));
 const changes = await count("changed");
 await run("column", "fit");
 await sleep(700);
@@ -474,6 +492,38 @@ step(
   wide[0] < 240 && JSON.stringify(now[0]?.cols) === "[0,0,150,0,0]" && (await count("changed")) > changes && JSON.stringify((await last("changed")).tables) === JSON.stringify(now),
   JSON.stringify([wide, now]),
 );
+
+/* ---------- A note another device holds ---------- */
+
+await open(PLAN);
+await cell(3, 3).tap();
+await sleep(150);
+await tapGrip("column");
+shown = await panel();
+before = (await written()).markdown;
+await page.evaluate(() => window.doklin.editable(false));
+await sleep(200);
+shown = await panel();
+step("a note that is no longer this phone's to change puts its panel away", shown === null, JSON.stringify(shown));
+await command("tableAddRow");
+await command("tableAddColumn");
+await command("bullet");
+await run("column", "delete");
+same("no key of the bar and no entry of a panel changes it", (await written()).markdown, before);
+sent = await count("tablePanel");
+await cell(3, 3).tap();
+await sleep(150);
+await command("tableMore");
+step(
+  "it shows no grip, and More asks for no panel",
+  (await page.locator(".table-grip:not([hidden])").count()) === 0 && (await count("tablePanel")) === sent,
+  `${await page.locator(".table-grip:not([hidden])").count()} grips; ${sent} then ${await count("tablePanel")}`,
+);
+await page.evaluate(() => window.doklin.editable(true));
+await cell(3, 3).tap();
+await sleep(150);
+await command("tableAddRow");
+step("its own again, the bar's keys work", (await grid()).length === 5, JSON.stringify(await grid()));
 
 /* ---------- A long table: the page is its pane ---------- */
 
@@ -502,6 +552,7 @@ step("and a copy of the header row stays at the top of the page", look.stuck && 
 
 await context.close();
 await browser.close();
+if (WRITE_FIXTURE) writeFileSync(FIXTURE, JSON.stringify(fixture, null, 2) + "\n");
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 process.exit(failed.length ? 1 : 0);

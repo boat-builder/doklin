@@ -216,8 +216,8 @@ final class MentionsTests: XCTestCase {
         // once the text is down, Bo's stays for the comment.
         let note = "Library/Roadmap/q1.md"
         let plan = MetaFile.withRecords(
-            onDisk, links: [], people: [PersonRecord(id: "maya chen", member: "m-1")], directory: directory, from: note, section: nil,
-            documents: nil
+            onDisk, links: [], people: [PersonRecord(id: "maya chen", member: "m-1")], tables: [], directory: directory, from: note,
+            section: nil, documents: nil
         )
         XCTAssertEqual(
             people(in: plan.whileWriting),
@@ -231,14 +231,15 @@ final class MentionsTests: XCTestCase {
         XCTAssertEqual(MetaFile.parse(plan.then ?? "").mthreads.count, 1, "everything else in it is kept")
         // A note with no sidecar gets one for its first mention, in one write.
         let first = MetaFile.withRecords(
-            nil, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], directory: directory, from: note, section: nil, documents: nil
+            nil, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], tables: [], directory: directory, from: note, section: nil,
+            documents: nil
         )
         XCTAssertEqual(first.whileWriting, "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"person\",\"id\":\"bo li\",\"member\":\"m-2\"}\n")
         XCTAssertNil(first.then)
         // The same records again: nothing is written.
         let same = MetaFile.withRecords(
-            first.whileWriting, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], directory: directory, from: note, section: nil,
-            documents: nil
+            first.whileWriting, links: [], people: [PersonRecord(id: "bo li", member: "m-2")], tables: [], directory: directory, from: note,
+            section: nil, documents: nil
         )
         XCTAssertNil(same.whileWriting)
         XCTAssertNil(same.then)
