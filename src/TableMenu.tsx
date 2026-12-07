@@ -2,6 +2,8 @@
 // from a right-click. tableGrips.ts asks for one, having left the selection
 // on what the menu is about; every entry runs a command of tableCommands.ts
 // on that selection, and an entry that can do nothing there is greyed out.
+// The cell's menu also opens the table as a sheet (tableSheet.ts), and in
+// a sheet goes back to the table in the note.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { Command } from "@milkdown/kit/prose/state";
@@ -26,6 +28,7 @@ import {
   type Alignment,
 } from "./tableCommands";
 import type { TableMenuAsk } from "./tableGrips";
+import { sheetHost, sheetShown, toggleSheet } from "./tableSheet";
 
 const ALIGNMENTS: { to: Alignment; label: string; lines: string }[] = [
   { to: "left", label: "Align left", lines: "M2 3.5h10M2 7h6M2 10.5h8" },
@@ -81,7 +84,7 @@ export default function TableMenu({
   if (!lines) return null;
 
   const run = (command: Command) => () => {
-    command(view.state, view.dispatch);
+    command(view.state, view.dispatch, view);
     view.focus();
   };
   const entry = (label: string, command: Command, danger = false): ContextMenuItem => ({
@@ -144,6 +147,9 @@ export default function TableMenu({
     // one asked: a right-click may have selected the word under it (WebKit
     // does) and the editor reads that a moment after the menu is drawn.
     const nothing = !(state.selection instanceof CellSelection) && (document.getSelection()?.isCollapsed ?? true);
+    // Only where this view shows sheets at all.
+    const inSheet = sheetShown(state);
+    const sheets = inSheet || !!sheetHost(state)?.open();
     groups = [
       [
         { label: "Cut", keys: keys("⌘X"), disabled: nothing, onClick: clip("cut") },
@@ -170,6 +176,9 @@ export default function TableMenu({
             { label: "CSV", onClick: copyAs("csv") },
           ],
         },
+        ...(sheets
+          ? [{ label: inSheet ? "Show in the note" : "Open as a sheet", keys: keys("⌥⌘↩"), disabled: !toggleSheet(state), onClick: run(toggleSheet) }]
+          : []),
         entry("Delete table", removeTable, true),
       ],
     ];
