@@ -6,9 +6,11 @@
 // (src/flowchart/). It runs in the reader's browser and not on the worker: a
 // layout costs more processor time than one request may spend there.
 //
-// It is the only script a public page runs: the page's policy names this
-// one address (cloud-worker/src/public.ts) and refuses every script written
-// into a page. So whatever a page needs done in the browser is done here.
+// It is one of the two scripts a public page runs (tables-entry.ts is the
+// other): the page's policy names their addresses
+// (cloud-worker/src/public.ts) and refuses every script written into a
+// page. So whatever a page needs done in the browser is done in a module
+// here, on the pages that need it.
 // Browser code: typechecked with the app, never bundled into it.
 import { FRAME, layoutFlowchart, sceneSvg } from "../../src/flowchart/index";
 
