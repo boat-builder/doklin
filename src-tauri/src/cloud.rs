@@ -319,6 +319,21 @@ pub(crate) async fn cloud_share_restore(app: AppHandle, root: String, id: String
 }
 
 #[tauri::command]
+pub(crate) async fn cloud_library_new(
+    app: AppHandle,
+    root: String,
+    name: String,
+    members: Vec<String>,
+) -> Result<SpaceStatus, String> {
+    cloud::cloud_library_new(&core(&app)?, root, name, members).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_library_rename(app: AppHandle, root: String, id: String, name: String) -> Result<(), String> {
+    cloud::cloud_library_rename(&core(&app)?, root, id, name).await
+}
+
+#[tauri::command]
 pub(crate) async fn cloud_pages(app: AppHandle, root: String) -> Result<EveryPages, String> {
     cloud::cloud_pages(&core(&app)?, root).await
 }

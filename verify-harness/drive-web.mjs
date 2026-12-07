@@ -82,7 +82,11 @@
 //     rest is, and finishes at the next answer; one that carries nothing
 //     leaves no share behind;
 //   - what is shared with somebody is left by them, and a share is deleted
-//     for everyone, kept, and restored.
+//     for everyone, kept, and restored;
+//   - Shared with me is listed only while it holds something;
+//   - a private library made on the domain is a list of its own after
+//     Library for the people in it and nobody else: a note is made in it,
+//     and somebody added to it is told and has it.
 //
 // And tags (the `tags` group), which the worker's index answers in a browser:
 //
@@ -1403,6 +1407,9 @@ function signedIn(browser, trouble) {
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } });
     await context.addInitScript(() => {
       if (!navigator.clipboard) Object.defineProperty(navigator, "clipboard", { value: {}, configurable: true });
+      navigator.clipboard.write = async (items) => {
+        for (const item of items) window.__copied = await (await item.getType("text/plain")).text();
+      };
       navigator.clipboard.writeText = async (text) => {
         window.__copied = text;
       };
@@ -1748,11 +1755,13 @@ async function driveSharing(name) {
   await fo.signIn(`doklin-invite ${ORIGIN} dkln-${code.slice(0, 5)}-${code.slice(5, 10)}-${code.slice(10, 15)}-${code.slice(15)}`);
   const them = (await (await owner("/api/auth/members")).json()).members.find((m) => m.email === EMAIL);
 
-  /* 0 — the three lists, and nothing of the old ones */
-  const headings = await boss.page.locator(".sidebar-body > .tree-section .sidebar-section-label").allInnerTexts();
+  /* 0 — the lists, and nothing of the old ones: Library and My files, and
+         no Shared with me while nobody has shared anything with them */
+  const lists = async (who) => (await who.page.locator(".sidebar-body > .tree-section .sidebar-section-label").allInnerTexts()).map((h) => h.trim());
+  const headings = await lists(boss);
   say(
-    "the tree is Library, My files and Shared with me",
-    headings.map((h) => h.trim()).join("|") === "Library|My files|Shared with me" && (await there(boss, `${MINE}/${PLANS}`)),
+    "the tree is Library and My files, and Shared with me is not listed while it holds nothing",
+    headings.join("|") === "Library|My files" && (await there(boss, `${MINE}/${PLANS}`)),
     headings.join(" | "),
   );
 
@@ -2227,6 +2236,85 @@ async function driveSharing(name) {
       (await spacesNow()).find((s) => s.id === plans.id)?.deletedAt === undefined &&
       (await there(fo, `${SHARED}/${PLANS}`)),
     deletedRow,
+  );
+
+  /* 9 — a private library: a section of its own beside Library, made on the
+         domain for the people in it and nobody else. Its people find it
+         after Library under its own name, with a lock and how many they
+         are; a note made from its heading is the library's own; somebody
+         added to it is addedTold, and has it from then on. */
+  const FOUNDERS = `Founders ${name}`;
+  const lib = (who) => who.page.locator(`[data-testid="section-team"][data-library="${FOUNDERS}"]`);
+  const peopleIn = async (who) => (await lib(who).locator('[data-testid="section-team-people"]').innerText()).trim();
+  const libraryId = `s-${sha(`${FOUNDERS} ${Date.now()}`).slice(0, 8)}`;
+  const libraryMade = await owner("/api/spaces", { method: "POST", json: { id: libraryId, kind: "team", name: FOUNDERS, members: [] } });
+  await again(boss);
+  await again(fo);
+  const libraryListed = await lib(boss).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const bossLists = await lists(boss);
+  const emptyHint = libraryListed ? (await lib(boss).locator(".tree-section-hint").innerText()).trim() : "";
+  say(
+    "a private library is a list of its own after Library in the browser of somebody in it — its name, a lock, how many people — and is in nobody else's",
+    libraryMade.status === 201 &&
+      libraryListed &&
+      bossLists.join("|") === `Library|${FOUNDERS}|My files` &&
+      (await lib(boss).locator('[data-testid="section-lock"]').count()) === 1 &&
+      (await peopleIn(boss)) === "1" &&
+      emptyHint === `Only you can open what you put in “${FOUNDERS}”, until you add people to it.` &&
+      (await row(boss, FOUNDERS).count()) === 0 &&
+      (await lib(fo).count()) === 0 &&
+      (await lists(fo)).join("|") === "Library|My files|Shared with me",
+    `${bossLists.join(" | ")} // ${emptyHint}`,
+  );
+  await lib(boss).locator('[data-testid="new-team"]').click();
+  await row(boss, `${FOUNDERS}/Untitled.md`).waitFor({ timeout: 15_000 });
+  await boss.page.keyboard.type("Cap table");
+  await boss.page.keyboard.press("Enter");
+  const CAP = `${FOUNDERS}/Cap table.md`;
+  const libraryNamed = await there(boss, CAP, 15_000);
+  await boss.page.keyboard.type("For the founders.");
+  const libraryStored = await until(async () => (await filesOf(libraryId)).join() === "Cap table.md", 20_000);
+  const aloneChip = await boss.text("share-chip");
+  await pick(boss, CAP, "Copy path");
+  const agentPath = await until(async () => (await boss.copied()) === `${FOUNDERS}/Cap table`, 10_000);
+  say(
+    "its heading makes a note in it: the library's own file, which only its people can open, libraryNamed for an agent by the library",
+    libraryNamed && libraryStored && aloneChip === "Only you" && agentPath && !(await filesOf(mine)).includes("Cap table.md"),
+    `${aloneChip} // ${await boss.copied()}`,
+  );
+  const ADDED = `added you to “${FOUNDERS}”`;
+  const addedTo = await owner(`/api/spaces/${libraryId}/members/${them.id}`, { method: "PUT" });
+  await again(fo);
+  await again(boss);
+  const foHas = await lib(fo).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const foLists = await lists(fo);
+  await row(fo, CAP).click();
+  const foReads = await editorHas(fo, "For the founders.");
+  const foChip = await fo.text("share-chip");
+  await fo.at("bell").click();
+  const addedRow = fo.at("notification").filter({ hasText: ADDED }).first();
+  const addedTold = await addedRow.waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const addedSaid = addedTold ? (await addedRow.innerText()).replace(/\s+/g, " ").trim() : "";
+  await fo.page.locator('[title="Back to files"]').click();
+  await pick(boss, CAP, "Copy link");
+  const linkSaid = await boss.page
+    .locator(".toast-text", { hasText: `Only the people in “${FOUNDERS}” can open it.` })
+    .waitFor({ timeout: 15_000 })
+    .then(() => true, () => false);
+  say(
+    "somebody added to a private library has it after Library in their own browser, reads what is in it, and is told so; its link says only the people in it can open it",
+    addedTo.status === 200 &&
+      foHas &&
+      foLists.join("|") === `Library|${FOUNDERS}|My files|Shared with me` &&
+      foReads &&
+      foChip === "You and 1 other" &&
+      (await peopleIn(fo)) === "2" &&
+      (await peopleIn(boss)) === "2" &&
+      addedSaid.includes(ADDED) &&
+      addedSaid.includes("Private library · ") &&
+      linkSaid &&
+      String(await boss.copied()).includes(`&s=${libraryId}&`),
+    `${foLists.join(" | ")} // ${addedSaid}`,
   );
   say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
 

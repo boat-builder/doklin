@@ -1,11 +1,12 @@
 // Drives a workspace in sections in Chromium (cloud.html?sections boots the
 // REAL <App/> connected to a scripted engine whose workspace has a My files
 // with a folder shared from it, a folder and a document somebody else
-// shared, and things in no section). What this proves: where a document is
-// and who it is shared with decide who can open it, and every way of
-// changing that says so first.
+// shared, a private library, and things in no section). What this proves:
+// where a document is and who it is shared with decide who can open it, and
+// every way of changing that says so first.
 //
-// The walk: the three lists and what is not a row in them; what is shared
+// The walk: the three lists and what is not a row in them; a private
+// library, a list of its own after Library; what is shared
 // marked as shared, and what nobody shared marked as not synced; what is at
 // the workspace's top, in no section; Library's heading with its history and
 // publishing; new notes landing in Library; a folder in Library called what
@@ -18,7 +19,8 @@
 // into Library; a share taken away elsewhere saying so, and one moved
 // elsewhere taking its open tab with it; an owner taking down a page
 // published from a section they cannot open; empty space being the list it
-// is in, and each heading making in its own list.
+// is in, and each heading making in its own list; Shared with me gone while
+// it holds nothing.
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
@@ -207,6 +209,39 @@ step(
   headings.join(" | "),
 );
 
+/* 1b — a private library is a list of its own after Library, under its own
+       name with a lock: only the people in it have it, and its heading says
+       how many they are. On disk it is a folder at the workspace's top,
+       beside the three; here it is that heading and no row. What is in it
+       is marked neither shared nor unsynced, and the button above a note
+       there says who can open it. */
+const FOUNDERS = "/docs/Founders";
+const founders = page.locator('[data-testid="section-team"][data-library="Founders"]');
+const foundersPeople = founders.locator('[data-testid="section-team-people"]');
+const foundersHead = [
+  (await founders.locator(".sidebar-section-label").textContent()).trim(),
+  (await foundersPeople.textContent()).trim(),
+  await foundersPeople.getAttribute("title"),
+  await founders.locator('[data-testid="section-team-toggle"]').getAttribute("title"),
+];
+const inFounders = await founders.locator("[data-tree-path]").evaluateAll((els) => els.map((e) => e.dataset.treePath).sort());
+await row(`${FOUNDERS}/cap-table.md`).click();
+await poll(async () => (await page.locator(".tab.is-active .tab-label").textContent()) === "cap-table");
+await poll(async () => (await tid("share-chip").count()) === 1);
+const foundersChip = (await tid("share-chip").textContent()).trim();
+step(
+  "a private library is a list of its own after Library — its name, a lock and how many people are in it — and its folder is that heading, not a row; a note in it says who can open it, and nothing there is marked shared or not synced",
+  foundersHead.join("|") === "Founders|2|A private library. 2 people are in it.|Hide Founders" &&
+    (await founders.locator('[data-testid="section-lock"]').count()) === 1 &&
+    (await page.locator('[data-testid="section-lock"]').count()) === 1 &&
+    inFounders.join(",") === `${FOUNDERS}/Deals,${FOUNDERS}/cap-table.md` &&
+    (await row(FOUNDERS).count()) === 0 &&
+    foundersChip === "You and 1 other" &&
+    (await founders.locator('[data-testid="tree-shared"]').count()) === 0 &&
+    (await founders.locator('[data-testid="tree-nowhere"]').count()) === 0,
+  `${foundersHead.join(" | ")} // ${foundersChip}`,
+);
+
 /* 2 — what is shared says so on its row, where it is: a folder this person
       shares, with how many people; what was shared with them. What sits
       under Shared with me and nobody shared goes nowhere, and says that. */
@@ -231,8 +266,9 @@ step(
 await page.screenshot({ path: SHOTS + "sections-01-sidebar.png" });
 
 /* 2b — what Finder or an agent put at the workspace's top is in no section:
-       listed after the three lists, every row marked not synced and saying
-       why, with no link, no way to share it and no Live chip. */
+       listed after the lists, every row marked not synced and saying why,
+       with no link, no way to share it and no Live chip. A private
+       library's folder is at the top too, and is not one of them. */
 const sectionOrder = await page
   .locator(".sidebar-body > .tree-section")
   .evaluateAll((els) => els.map((e) => e.dataset.testid));
@@ -251,8 +287,8 @@ await row("/docs/Library/notes.md").click();
 await poll(async () => (await page.locator(".tab.is-active .tab-label").textContent()) === "notes");
 await poll(async () => (await tid("live-chip").count()) === 1);
 step(
-  "in no section: what is at the workspace's top is listed after the three lists, each row not synced and saying why — no Copy link, no Share…, no chips above it",
-  sectionOrder.join(",") === "section-library,section-mine,section-shared,section-strays" &&
+  "in no section: what is at the workspace's top and is no private library's folder is listed after the lists, each row not synced and saying why — no Copy link, no Share…, no chips above it",
+  sectionOrder.join(",") === "section-library,section-team,section-mine,section-shared,section-strays" &&
     (await tid("section-strays").locator(".sidebar-section-label").textContent()).trim() === "In no section" &&
     strayRows.join(",") === "/docs/Scratch,/docs/todo.md" &&
     (await todoMark.getAttribute("title")) === "In no section, so it stays on this Mac — move it into Library or My files" &&
@@ -389,24 +425,36 @@ const libraryLink = await copied("/docs/Library/notes.md", "Copy link");
 const financeLink = await copied(`${MINE}/Finance/budget.md`, "Copy link");
 const journalLink = await copied(`${MINE}/journal.md`, "Copy link");
 const roadmapLink = await copied(`${SHARED}/Roadmap.md`, "Copy link");
+const foundersLink = await copied(`${FOUNDERS}/cap-table.md`, "Copy link");
 const strayMenu = await menuOn(row(`${SHARED}/stray.md`));
 await closeMenu();
 const paths = [];
-for (const p of ["/docs/Library/notes.md", `${MINE}/Finance/budget.md`, `${MINE}/Finance`, `${SHARED}/Board`, `${SHARED}/Roadmap.md`]) {
+for (const p of [
+  "/docs/Library/notes.md",
+  `${MINE}/Finance/budget.md`,
+  `${MINE}/Finance`,
+  `${SHARED}/Board`,
+  `${SHARED}/Roadmap.md`,
+  `${FOUNDERS}/cap-table.md`,
+  `${FOUNDERS}/Deals`,
+]) {
   paths.push((await copied(p, "Copy path")).clip);
 }
 step(
-  "Copy link says who can open it — everyone, the people a folder or a document is shared with, only you; Copy path names it as doklin does, in the new sections; what nobody shared has neither",
+  "Copy link says who can open it — everyone, the people a folder or a document is shared with, the people in a private library, only you; Copy path names it as doklin does, a private library by its name; what nobody shared has neither",
   libraryLink.toast.includes("Link copied. Everyone in Notes can open it.") &&
     financeLink.clip.includes("&s=s-finance0&") &&
     financeLink.toast.includes("Only the people “Finance” is shared with can open it.") &&
     journalLink.toast.includes("Only you can open it") &&
     roadmapLink.clip.includes("&s=s-roadmap0&") &&
     roadmapLink.toast.includes("Only the people “Roadmap” is shared with can open it.") &&
+    foundersLink.clip.includes("&s=s-founders&") &&
+    foundersLink.toast.includes("Only the people in “Founders” can open it.") &&
     !strayMenu.includes("Copy link") &&
     !strayMenu.includes("Copy path") &&
-    paths.join("|") === "Library/notes|My files/Finance/budget|My files/Finance/|Shared with me/Board/|Shared with me/Roadmap",
-  `${paths.join(" · ")} // ${financeLink.toast}`,
+    paths.join("|") ===
+      "Library/notes|My files/Finance/budget|My files/Finance/|Shared with me/Board/|Shared with me/Roadmap|Founders/cap-table|Founders/Deals/",
+  `${paths.join(" · ")} // ${financeLink.toast} // ${foundersLink.toast}`,
 );
 
 /* 3b — a tab's right-click menu copies the same link and path as its row;
@@ -635,6 +683,10 @@ const movesBefore = (await moves()).length;
 await drag(row(`${MINE}/journal.md`), row(`${MINE}/Finance`));
 const intoShareAsk = await asked();
 await answer(false);
+// Into a private library: the people in it gain it, and are named by it.
+await drag(row(`${MINE}/journal.md`), founders.locator(".sidebar-section-label"));
+const intoFoundersAsk = await asked();
+await answer(false);
 const cancelledMoved = (await moves()).length - movesBefore;
 await drag(row(`${MINE}/journal.md`), row("/docs/Library/other.md"));
 const intoLibraryAsk = await asked();
@@ -647,10 +699,19 @@ const narrowedQuietly = (await tid("question-prompt").count()) === 0;
 // Out of a shared folder into My files: fewer people too.
 await drag(row(`${MINE}/Finance/budget.md`), tid("section-mine").locator(".sidebar-section-label"));
 await poll(async () => (await row(`${MINE}/budget.md`).count()) === 1);
+// Inside a private library the same people have it wherever it is, and out
+// of one into My files fewer do: neither asks.
+await openFolder(`${FOUNDERS}/Deals`);
+await drag(row(`${FOUNDERS}/cap-table.md`), row(`${FOUNDERS}/Deals`));
+await poll(async () => (await row(`${FOUNDERS}/Deals/cap-table.md`).count()) === 1);
+await drag(row(`${FOUNDERS}/Deals/terms.md`), tid("section-mine").locator(".sidebar-section-label"));
+await poll(async () => (await row(`${MINE}/terms.md`).count()) === 1);
 step(
-  "moving a note where more people can open it asks first, naming them; Cancel moves nothing; narrowing who can open it asks nothing",
+  "moving a note where more people can open it asks first, naming them — the people a folder is shared with, the people in a private library; Cancel moves nothing; narrowing who can open it asks nothing, nor does a move inside a private library",
   intoShareAsk.includes("Move “journal” to “Finance”?") &&
     intoShareAsk.includes("Both people who can open “Finance” will be able to open it.") &&
+    intoFoundersAsk.includes("Move “journal” to “Founders”?") &&
+    intoFoundersAsk.includes("Both people in “Founders” will be able to open it.") &&
     cancelledMoved === 0 &&
     intoLibraryAsk.includes("Move “journal” to Library?") &&
     intoLibraryAsk.includes("Everyone in Notes will be able to open it.") &&
@@ -711,7 +772,7 @@ await page.evaluate(() => {
   sec.lists["/docs/Shared with me"].splice(sec.lists["/docs/Shared with me"].indexOf("Roadmap.md"), 1);
   const s = window.__cloud.statuses[0];
   window.__setStatuses([{ ...s, spaces: s.spaces.filter((sp) => sp.id !== "s-roadmap0") }]);
-  window.__emit("cloud-space-left", { root: "/docs", name: "Roadmap", path: "Shared with me/Roadmap" });
+  window.__emit("cloud-space-left", { root: "/docs", name: "Roadmap", path: "Shared with me/Roadmap", library: false });
 });
 await poll(async () => (await page.locator(".toast").count()) === 1);
 const goneToast = (await page.locator(".toast").textContent()).trim();
@@ -800,6 +861,76 @@ step(
     madeDirs.includes(`${MINE}/Ideas`) &&
     (await tid("section-shared").locator(".sidebar-section-btn").count()) === 0,
   `${inMine.slice(0, 4).join(" · ")} // ${sharedRowMenu.join(" · ")}`,
+);
+
+/* 13b — a private library is made in as My files is: its empty space makes
+        things there and has the library's own history, its heading makes a
+        folder and a note in it, and a row in it is cut, renamed, deleted
+        and shared like one of your own. */
+const foundersBox = await founders.boundingBox();
+const inTeam = await menuAt(bodyBox.x + 1, foundersBox.y + foundersBox.height - 6);
+const teamRowMenu = await menuOn(row(`${FOUNDERS}/Deals`));
+await closeMenu();
+await row("/docs/Library/notes.md").click();
+await founders.locator('[data-testid="new-team-folder"]').click();
+const teamFromLibrary =
+  (await founders.locator(".tree-create-input").count()) === 1 &&
+  (await tid("section-library").locator(".tree-create-input").count()) === 0;
+await page.keyboard.type("Board papers");
+await page.keyboard.press("Enter");
+await poll(async () => (await row(`${FOUNDERS}/Board papers`).count()) === 1);
+await founders.locator('[data-testid="new-team"]').click();
+await poll(async () => (await row(`${FOUNDERS}/Board papers/Untitled.md`).count()) === 1);
+step(
+  "a private library's empty space makes things in it and has its own history; its heading makes a folder and a note in it; a folder in it has Share…, Cut, Rename… and Delete",
+  inTeam.includes("New Document") &&
+    inTeam.includes("New Folder…") &&
+    inTeam.includes("Founders history…") &&
+    inTeam.includes("Recently deleted…") &&
+    !inTeam.includes("Library history…") &&
+    !inTeam.includes("My files history…") &&
+    ["New Document", "Share…", "Cut", "Rename…", "Delete"].every((item) => teamRowMenu.includes(item)) &&
+    !teamRowMenu.includes("Leave…") &&
+    (await founders.locator('[data-testid="new-team-folder"]').getAttribute("title")) === "New folder in Founders" &&
+    (await founders.locator('[data-testid="new-team"]').getAttribute("title")) === "New note in Founders" &&
+    teamFromLibrary &&
+    (await page.evaluate(() => window.__madeDirs ?? [])).includes(`${FOUNDERS}/Board papers`),
+  `${inTeam.join(" · ")} // ${teamRowMenu.join(" · ")}`,
+);
+
+/* 14 — Shared with me is a list only while it holds something: with the
+       last thing shared with this person gone, its heading goes too, and
+       it is back with the next thing somebody shares. */
+await page.evaluate(() => {
+  const sec = window.__sections;
+  for (const dir of Object.keys(sec.lists)) if (dir.startsWith("/docs/Shared with me/")) delete sec.lists[dir];
+  sec.lists["/docs/Shared with me"] = [];
+  const s = window.__cloud.statuses[0];
+  window.__setStatuses([{ ...s, spaces: s.spaces.filter((sp) => !sp.path.startsWith("Shared with me/")) }]);
+  window.__emit("cloud-applied", { root: "/docs", paths: ["Shared with me"] });
+});
+await poll(async () => (await tid("section-shared").count()) === 0);
+const listsWithout = await page.locator(".sidebar-body > .tree-section").evaluateAll((els) => els.map((e) => e.dataset.testid));
+const wordsWithout = await page.locator('aside[aria-label="File browser"] .sidebar-body').innerText();
+await page.screenshot({ path: SHOTS + "sections-14-no-shared.png" });
+await page.evaluate(() => {
+  const sec = window.__sections;
+  sec.lists["/docs/Shared with me/Offsite"] = ["agenda.md"];
+  window.__dirs.add("/docs/Shared with me/Offsite");
+  window.__fs.set("/docs/Shared with me/Offsite/agenda.md", "# Agenda\n");
+  const s = window.__cloud.statuses[0];
+  const offsite = { id: "s-offsite0", kind: "folder", name: "Offsite", path: "Shared with me/Offsite", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [window.__cloud.people.me], above: ["m-carol"], deletedAt: null };
+  window.__setStatuses([{ ...s, spaces: [...s.spaces, offsite] }]);
+  window.__emit("cloud-applied", { root: "/docs", paths: ["Shared with me/Offsite/agenda.md"] });
+});
+await poll(async () => (await row(`${SHARED}/Offsite`).count()) === 1);
+step(
+  "Shared with me is a list only while it holds something: gone with the last thing shared with you, back with the next",
+  listsWithout.join(",") === "section-library,section-team,section-mine,section-strays" &&
+    !wordsWithout.includes("Shared with me") &&
+    (await tid("section-shared").locator(".sidebar-section-label").textContent()).trim() === "Shared with me" &&
+    (await tid("section-shared").locator(`[data-tree-path="${SHARED}/Offsite"]`).count()) === 1,
+  listsWithout.join(", "),
 );
 await page.screenshot({ path: SHOTS + "sections-13-end.png" });
 

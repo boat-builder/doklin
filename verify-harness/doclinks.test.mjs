@@ -337,6 +337,16 @@ const NOTE_IN = "Library/Roadmap/q1.md";
   assert.equal(whoCanOpen(board, "Acme", { name: "Board", alone: false }), "Only the people “Board” is shared with can open it.");
   assert.equal(whoCanOpen(board, "Acme", { name: "Board", alone: true }), "Only you can open it, on any device of yours.", "shared with nobody yet");
   assert.equal(whoCanOpen(board, "Acme", null), "Only the people it is shared with can open it.", "an app that cannot name it");
+  assert.equal(
+    whoCanOpen(board, "Acme", { name: "Founders", alone: false, library: true }),
+    "Only the people in “Founders” can open it.",
+    "a private library has people in it",
+  );
+  assert.equal(
+    whoCanOpen(board, "Acme", { name: "Founders", alone: true, library: true }),
+    "Only you can open it, on any device of yours.",
+    "a private library nobody else is in yet",
+  );
   assert.equal(whoCanOpen(todo, "Acme", null), "Only you can open it, on any device of yours.");
   assert.equal(whoCanOpen(plan, "Acme", null), "Everyone in Acme can open it.");
   assert.equal(
@@ -344,6 +354,12 @@ const NOTE_IN = "Library/Roadmap/q1.md";
     "Everyone who can read this note can see “board-plan”, but only the people it is shared with can open it.",
   );
   assert.equal(pickNotice(todo, null), "Everyone who can read this note can see “todo”, but only you can open it.");
+  assert.equal(
+    pickNotice(board, null, { name: "Founders", alone: false, library: true }),
+    "Everyone who can read this note can see “board-plan”, but only the people in “Founders” can open it.",
+    "a note in a private library, linked from Library",
+  );
+  assert.equal(sectionName("Founders/Deals/terms.md"), "Founders", "a private library goes by its folder");
   assert.equal(pickNotice(plan, "s-board"), null, "Library opens for everyone");
   assert.equal(pickNotice(board, "s-board"), null, "its own section");
   assert.equal(pickNotice(board, "p-me"), null, "nobody else reads a note in My files");

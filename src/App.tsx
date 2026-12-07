@@ -7,7 +7,10 @@ import {
   cloudNeedsAttention,
   documentStem,
   fromLibraryLayout,
+  isShare,
+  notificationNotHere,
   sectionIdOf,
+  spaceLeftText,
   LAYOUT_NOW,
   leaseFor,
   libraryDirOf,
@@ -2465,10 +2468,7 @@ export default function App() {
       if (!root) return;
       if (!item.read) void backend.cloud.notificationsRead(root, [item.id]).catch(() => {});
       if (item.path === null) {
-        pushToast(
-          "info",
-          `${item.name === null ? "That" : `“${item.name}”`} isn't on this ${backend.device} yet. It opens once sync has brought it.`,
-        );
+        pushToast("info", notificationNotHere(item, backend.device));
         return;
       }
       const at = `${root}/${item.path}`;
@@ -4604,7 +4604,7 @@ export default function App() {
       const ending =
         to.kind === "library"
           ? cloud.spaces
-              .filter((sp) => sp.kind !== "private" && sp.path !== "")
+              .filter((sp) => isShare(sp) && sp.path !== "")
               .filter((sp) =>
                 entries.some((en) => {
                   const rel = relPathIn(cloud.root, en.path);
@@ -4922,7 +4922,7 @@ export default function App() {
         const held =
           rel === null || en.kind !== "dir" || !cloud
             ? []
-            : cloud.spaces.filter((sp) => sp.kind !== "private" && sp.path.toLowerCase().startsWith(`${rel.toLowerCase()}/`));
+            : cloud.spaces.filter((sp) => isShare(sp) && sp.path.toLowerCase().startsWith(`${rel.toLowerCase()}/`));
         // The outermost of them: what is shared from inside one goes with it.
         const outermost = held.filter((sp) => !held.some((o) => o !== sp && sp.path.toLowerCase().startsWith(`${o.path.toLowerCase()}/`)));
         let kept = false;
@@ -6031,8 +6031,9 @@ export default function App() {
     },
     [closeGoneTabs, selectSidebarEntries],
   );
-  // Something shared left this device: it is no longer shared with this
-  // person, or it was deleted — the engine has already removed its copy.
+  // Something shared left this device, or a private library did: it is no
+  // longer this person's to open, or it was deleted — the engine has already
+  // removed its copy.
   // The tabs of what was in it close; and unless giving it up was done
   // here, a line says why it is gone. `e.path` is a folder, or a document
   // without its extension.
@@ -6047,10 +6048,7 @@ export default function App() {
       setDeletedFor((d) => (d && under(d) ? null : d));
       setTreeRefreshToken((t) => t + 1);
       if (!mine) {
-        pushToast(
-          "info",
-          `“${e.name}” is no longer on this ${backend.device} — it is no longer shared with you, or it was deleted.`,
-        );
+        pushToast("info", spaceLeftText(e, backend.device));
       }
     },
     [closeGoneTabs, pushToast],
@@ -6245,7 +6243,11 @@ export default function App() {
     const named = new Map<string, ShareNamed>();
     for (const sp of sections?.spaces ?? []) {
       if (sp.kind === "private") continue;
-      named.set(sp.id, { name: sp.name, alone: [...sp.members, ...sp.above].every((person) => person === meId) });
+      named.set(sp.id, {
+        name: sp.name,
+        alone: [...sp.members, ...sp.above].every((person) => person === meId),
+        library: sp.kind === "team",
+      });
     }
     return named;
   }, [sections, meId]);

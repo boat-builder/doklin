@@ -1,13 +1,14 @@
 // The Share button above a document: who can open it, in a few words, and
-// the way into the Share dialog. Shown for a document in My files or in
-// something shared — where sharing is done. A document in Library is
-// everyone's already, and one in no section syncs nowhere: neither has one.
+// the way into the Share dialog. Shown for a document in My files, in a
+// private library or in something shared — where sharing is done. A
+// document in Library is everyone's already, and one in no section syncs
+// nowhere: neither has one.
 
 import { audienceLine, placeOf, type CloudStatus } from "./cloud";
 
 export default function ShareChip({ cloud, rel, onShare }: { cloud: CloudStatus; rel: string; onShare: () => void }) {
   const place = placeOf(cloud, rel);
-  if (place.kind !== "mine" && place.kind !== "share") return null;
+  if (place.kind === "library" || place.kind === "nowhere") return null;
   const who = audienceLine(cloud, place);
   const alone = place.kind === "mine";
   return (

@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   documentStem,
+  isShare,
   placeOf,
   relPathIn,
   shareAt,
@@ -157,7 +158,7 @@ export default function ShareDialog({
     () =>
       isDir
         ? cloud.spaces
-            .filter((s) => s.kind !== "private" && s.path.toLowerCase().startsWith(`${rel.toLowerCase()}/`))
+            .filter((s) => isShare(s) && s.path.toLowerCase().startsWith(`${rel.toLowerCase()}/`))
             .map((s) => s.name)
         : [],
     [cloud.spaces, rel, isDir],
@@ -202,6 +203,7 @@ export default function ShareDialog({
               It stays where it is. The people you pick find it under Shared with me, and can read it, edit it and
               share it with others.
               {around.kind === "share" && ` Everyone who can open “${around.space.name}” can open it already.`}
+              {around.kind === "team" && ` Everyone in “${around.space.name}” can open it already.`}
             </p>
             {inside.length > 0 && (
               <p className="cloud-hint" data-testid="share-inside">
