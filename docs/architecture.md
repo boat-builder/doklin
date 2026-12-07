@@ -329,6 +329,36 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   the browser has an entry of the app's that way, so the two never drift
   apart by a step.
 
+## A rename and the links to it (`Documents.relink`)
+
+- `movePath` lands what is typed, moves, then asks `Documents.relink(root,
+  from, to, kind)` and does not wait for it: every link opens its document
+  by its record meanwhile. The Mac has the engine write the notes on disk
+  (`cloud_links_moved`, [cloud.md](cloud.md) *Links*) and says once which
+  could not be written. In a browser the worker writes them, with the move
+  and in the requests `Saving.relink` makes after it
+  (`cloud-worker/README.md`, *The links around a move*), and `relink`
+  resolves at once.
+- **A browser sends everything that waits before it asks for a move**
+  (`Saving.carry`), not only what waits for the thing that moves: the worker
+  writes each note over the text it has, and a save still waiting for a
+  note it wrote would be merged with that line by line, an overlap when the
+  typing is on a link's line.
+- **A browser's move waits for the worker's index of links**: asked for
+  with `wait: true` (`202 {indexing, pending}`, nothing moved), again while
+  `pending` goes down, and without `wait` once two rounds running it did
+  not, so a move never waits for ever (`onceIndexed`, `src/web/saving.ts`;
+  the CLI's `linked`: **change both**).
+- **The note on screen is written under its editor, and that is no change
+  to it.** When its file changes somewhere else the app asks the editor
+  whether what is there reads in as the text it last saved, each link
+  compared by its file and not by how it is written (`readsAs`,
+  `src/linkMark.ts`). Then the file is taken as the one typed over: nothing
+  is read in again, no conflict is raised, and what is typed since stays
+  unsaved text. That holds before the editor has heard of the move and
+  after. A link with no file (a folder that doesn't sync) is compared as
+  written, so there the note is read again, as for any other change.
+
 ## Linked from (`src/LinkedFrom.tsx`)
 
 - The notes that link to a document are listed at its end, on the Mac, in a
@@ -748,13 +778,21 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   somebody else's file: the host says the engine's sentence.
 - Links to documents (`src/linkMark.ts`): Crepe's link mark carries one more
   attribute, `doklin` (the file id, and what the link was read and shown
-  as). The note's records and its place in the workspace must be in the
-  editor's ctx before Crepe parses (`linkRecords`, `personRecords`,
-  `links`), and a change of
+  as). **Every link the editor holds that opens a document holds its
+  file**: one with a record by the record, one without by the document its
+  path leads to (`fileByPath`, the save's rule 3), when it is read in,
+  typed, pasted, or a document comes to be there (`linkBindPlugin`). Held
+  by its path alone, a link loses its document at the next rename and the
+  note is saved without its record. The note's records and its place in the
+  workspace must be in the editor's ctx before Crepe parses (`linkRecords`,
+  `personRecords`, `links`), and a change of
   `links` relinks in place, outside the undo history. A relink is not an
   edit: the editor reports the text as it stood through `onChange`, then the
   relinked text through `onRelinked`, which the host takes as its baseline
-  only when nothing was unsaved. The mark's `toDOM` writes no id into the
+  only when nothing was unsaved. Trap: what the editor writes for a link
+  goes by `links`, so "as it stood" is said before the editor takes the new
+  one (the iPhone's `follow`, `src/ios-editor/main.ts`, the same). The
+  mark's `toDOM` writes no id into the
   page, and nothing on a clipboard holds the records line (*the clipboard*,
   next).
 - The clipboard (`src/clipboard.ts`): a copy, a cut and a drag out of the

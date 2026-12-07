@@ -193,7 +193,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "mv",
         usage: "doklin mv <from> <to>",
-        about: "Move or rename a document (both versions and its comments) or a folder. A destination that is a folder or a section means into it. Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
+        about: "Move or rename a document (both versions and its comments) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many (links.rewritten), and --dry-run in how many it would be (links.left). Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::mv,
     },

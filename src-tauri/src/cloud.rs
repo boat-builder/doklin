@@ -12,6 +12,7 @@ use doklin_engine::cloud::status::{
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
 };
 use doklin_engine::cloud::tags::TagDef;
+use doklin_engine::links::Rewritten;
 use tauri::{AppHandle, Manager};
 
 use crate::engine::{core, try_core};
@@ -379,6 +380,14 @@ pub(crate) async fn cloud_documents(app: AppHandle, root: String) -> Result<Opti
 #[tauri::command]
 pub(crate) async fn cloud_linkers(app: AppHandle, root: String, path: String) -> Result<Vec<String>, String> {
     cloud::cloud_linkers(&core(&app)?, root, path).await
+}
+
+/// The app moved documents or folders within the folder open at `root`:
+/// write the links the moves left stale, in the notes this Mac holds. It
+/// answers the notes written and the ones that could not be.
+#[tauri::command]
+pub(crate) async fn cloud_links_moved(app: AppHandle, root: String, moves: Vec<cloud::Moved>) -> Result<Rewritten, String> {
+    cloud::cloud_links_moved(&core(&app)?, root, moves).await
 }
 
 /// One page of what this person was told, newest first.

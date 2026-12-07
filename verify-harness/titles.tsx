@@ -142,6 +142,7 @@ const documents: Documents = {
       .map((p) => ({ path: p.slice(root.length + 1), fileId: null, section: null })),
   // Nothing here reads who links to a document.
   linkers: async () => [],
+  relink: async () => [],
   onLinksSaved: () => () => {},
   tree: async (root) => treeOf(root),
   async create(path, kind) {

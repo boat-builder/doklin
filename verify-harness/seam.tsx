@@ -91,6 +91,7 @@ const documents: Documents = {
     [...docs.keys()].sort().map((path) => ({ path: path.slice(root.length + 1), fileId: null, section: null })),
   // Nothing here reads who links to a document.
   linkers: async () => [],
+  relink: async () => [],
   onLinksSaved: () => () => {},
   tree: async (root) => ({
     kind: "dir",

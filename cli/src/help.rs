@@ -552,9 +552,10 @@ What matters here
     not public — publishing is. A rename or a move keeps the link.
   · Inside a document, link to another one with an ordinary markdown link and
     the path from this document's folder: [plan](../Projects/plan.md). It keeps
-    working when that document is renamed or moved. doklin links <doc> lists
-    what a document links to, and what links to it. A comment links a
-    document the same way (doklin help comments).
+    working when that document is renamed or moved: a move writes the new path
+    into the notes that link to it. doklin links <doc> lists what a document
+    links to, and what links to it. A comment links a document the same way
+    (doklin help comments).
   · Set a document's tags with doklin tag <doc> status=Done, to a value that
     doklin tags lists. Never invent one: ask your person, and add it with
     doklin tags add only when they agree (doklin help tags).

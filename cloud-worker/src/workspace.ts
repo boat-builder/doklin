@@ -88,6 +88,15 @@ function readManifest(v: unknown): Manifest {
     }
     manifest.public = map;
   }
+  // Of what was removed, only what left for another section: where a file
+  // went is looked for there (`find`, agentDocs.ts), and what moved between
+  // two sections is known by it afterwards (linkRewrite.ts).
+  if (isObject(v.tombstones)) {
+    for (const [fid, t] of Object.entries(v.tombstones)) {
+      if (!isObject(t) || !validPath(t.path) || typeof t.to !== "string") continue;
+      manifest.tombstones![fid] = { path: t.path, rev: num(t.rev), ts: num(t.ts), by: typeof t.by === "string" ? t.by : "", to: t.to };
+    }
+  }
   // Checked whole on the way in (manifest.ts): a list that reads at all is
   // the workspace's.
   if (Array.isArray(v.tags) && v.tags.every(isTag)) manifest.tags = v.tags;

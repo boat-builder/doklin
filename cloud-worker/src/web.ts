@@ -38,12 +38,25 @@
 //   DELETE /api/web/doc?space=&path=[&v=md|html]   the document, or one version of two
 //   DELETE /api/web/folder?space=&path=            everything under a folder
 //   POST   /api/web/move               {from: {space, path}, to: {space, path}, kind: "document" |
-//                                      "folder"}: to exactly `to`, in the same section or another.
+//                                      "folder", wait?}: to exactly `to`, in the same section or
+//                                      another; a folder never onto another in its section (409).
 //                                      A folder of more than 16 files goes to another section in
 //                                      parts: the answer says `remaining` (files still where they
 //                                      were) and the same request is made again until it does not.
 //                                      `to.path` "" is the top of another section, for a folder:
-//                                      what was in it becomes what is in the section
+//                                      what was in it becomes what is in the section.
+//                                      With `wait`, 202 {indexing, pending}: nothing has moved,
+//                                      the index of links is being read up first (linkRewrite.ts)
+//                                      — asked again, or without `wait` when `pending` stops
+//                                      going down.
+//                                      The answer's `links` is {rewritten, left, next?, skipped?}:
+//                                      the notes whose links to what moved were written where it
+//                                      is now, and how many are yet to be looked at. `left` null:
+//                                      nobody can say, and `POST links` is asked
+//   POST   /api/web/links              the move's body, and `after` (the last `links.next`): go
+//                                      on writing the links around a move that was made. Answers
+//                                      what `links` is above, asked again while `left` is not 0;
+//                                      202 {indexing, pending} while the index catches up
 //   POST   /api/web/copy               the same body: the document or the folder again, at `to`,
 //                                      every file of it a new one. 16 files at most
 //   PUT    /api/web/mount?space=&id=   {dir, was?} → {etag, over}: where the share `id` sits in
@@ -121,7 +134,7 @@ import { ID_RE, normalizeCode } from "./layout";
 import { redeemInvite } from "./members";
 import type { WebCall } from "./webCall";
 import { deleteBoard, getTags, putBoard } from "./webBoards";
-import { deleteDoc, deleteFolder, getLinks, getSearch, postCopy, postMove, putDoc, putMount } from "./webDocs";
+import { deleteDoc, deleteFolder, getLinks, getSearch, postCopy, postLinks, postMove, putDoc, putMount } from "./webDocs";
 import { deletePage, putHome, putPage } from "./webPages";
 import { deleteTags, putTags } from "./webTags";
 
@@ -221,7 +234,7 @@ const ROUTES: Record<string, Partial<Record<string, Handler>>> = {
   mount: { PUT: putMount },
   board: { PUT: putBoard, DELETE: deleteBoard },
   search: { GET: getSearch },
-  links: { GET: getLinks },
+  links: { GET: getLinks, POST: postLinks },
   pages: { PUT: putPage, DELETE: deletePage },
   home: { PUT: putHome },
   tags: { GET: getTags, PUT: putTags, DELETE: deleteTags },

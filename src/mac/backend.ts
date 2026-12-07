@@ -211,6 +211,9 @@ function changesAt(file: string): DocumentChange[] {
   return out;
 }
 
+/** Who is told that a document on screen changed (`Documents.onChange`). */
+const changed = new Set<(change: DocumentChange) => void>();
+
 /** Who is told that a note's text was written here (`Documents.onLinksSaved`). */
 const linksSaved = new Set<(path: string) => void>();
 /** A note's text is on disk, where `cloud_linkers` reads it. A check here
@@ -287,6 +290,28 @@ const documents: Documents = {
     return carryParts(from, to, kind, (a, b) => invoke("move_path", { from: a, to: b }));
   },
 
+  async relink(root, from, to, kind) {
+    const moves = [{ from, to }];
+    // A note's html version went with it (`carryParts`): a move of its own.
+    if (kind === "file" && MD_EXT_RE.test(from) && MD_EXT_RE.test(to)) {
+      const [was, is] = [htmlSiblingOf(from), htmlSiblingOf(to)];
+      const sameFile = is.toLowerCase() === was.toLowerCase();
+      if (is !== was && (await present(is)) && (sameFile || !(await present(was)))) moves.push({ from: was, to: is });
+    }
+    const did = await invoke<{ written: string[]; failed: string[] } | null>("cloud_links_moved", { root, moves });
+    // The watcher may not have been looking at a note yet when it was
+    // written: what is on screen hears of it here, and a second time is the
+    // same read.
+    for (const rel of did?.written ?? []) {
+      const path = `${root}/${rel}`;
+      for (const file of [path, metaFileOf(path)]) {
+        for (const change of changesAt(file)) for (const cb of changed) cb(change);
+      }
+      wrote(path);
+    }
+    return (did?.failed ?? []).map((rel) => `${root}/${rel}`);
+  },
+
   async copy(from, to, kind) {
     await invoke("copy_path", { from, to });
     return carryParts(from, to, kind, (a, b) => invoke("copy_path", { from: a, to: b }));
@@ -356,10 +381,16 @@ const documents: Documents = {
     if (files.length === 0) await invoke("unwatch_file");
     else await invoke("watch_file", { path: files[0], extras: files.slice(1) });
   },
-  onChange: (cb) =>
-    on<{ path: string }>("file-externally-changed", (e) => {
+  onChange: (cb) => {
+    changed.add(cb);
+    const un = on<{ path: string }>("file-externally-changed", (e) => {
       for (const change of changesAt(e.path)) cb(change);
-    }),
+    });
+    return () => {
+      changed.delete(cb);
+      un();
+    };
+  },
 
   // What the search lists is capped far past what a screen holds
   // (`MAX_SEARCH_FILES`, lib.rs), and it does not count what it left out.

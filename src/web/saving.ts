@@ -28,9 +28,16 @@
 // for the worker to carry between sections at once, which it moves in parts
 // and this page asks for until none is left. Sharing a folder is that move,
 // to the top of the share just made for it.
+//
+// A move leaves links that say the old place. The worker writes them where
+// things are now, in the notes that link to what moved: as many as the
+// move's own request has calls for, and the rest in requests this page
+// makes once the move is done (`relink`). Everything waiting here is sent
+// before the move for that: the worker writes each note over the text it
+// has.
 
 import type { ManifestFile } from "../../cloud-worker/src/manifest";
-import type { Space } from "../../cloud-worker/src/wire";
+import type { LinksAnswer, SearchIndexing, Space } from "../../cloud-worker/src/wire";
 import { documentStem, type CloudSpace } from "../cloud";
 import { countsOf, newlyMentioned } from "../docPeople";
 import {
@@ -104,9 +111,33 @@ class Carried extends Error {}
  *  "" the section's own top. */
 type Place = { space: string; path: string };
 
-/** What `POST /api/web/move` answers: the files it moved, and, of a folder
- *  it is moving between sections in parts, how many it has yet to. */
-type MovedAnswer = { files: number; remaining?: number };
+/** What `POST /api/web/move` answers: the files it moved, of a folder it
+ *  is moving between sections in parts how many it has yet to, and — once
+ *  all of it is where it goes — what became of the links around it. */
+type MovedAnswer = { files: number; remaining?: number; links?: LinksAnswer };
+
+/** What moved, as the worker is told of it. */
+type MoveBody = { from: Place; to: Place; kind: "folder" | "document" };
+
+/**
+ * A POST the worker answers `202` while it reads its index of links up
+ * (`indexBeforeMove`, cloud-worker/src/linkRewrite.ts), asked again for as
+ * long as that is getting somewhere: `pending` going down. Null once two
+ * rounds running it did not — what is then done without the index is the
+ * caller's to say. The CLI goes by the same (`linked`, cli/src/commands.rs).
+ */
+async function onceIndexed<T>(path: string, body: unknown): Promise<T | null> {
+  let last = Infinity;
+  let stalled = 0;
+  for (;;) {
+    const res = await ask("POST", path, { body });
+    if (res.status !== 202) return (await res.json()) as T;
+    const { pending } = (await res.json()) as SearchIndexing;
+    stalled = pending < last ? 0 : stalled + 1;
+    last = pending;
+    if (stalled >= 2) return null;
+  }
+}
 
 /** A stored copy, as far as a save needs to know it. */
 type Copy = { fid: string; rev: number; hash: string };
@@ -201,6 +232,8 @@ export class Saving {
   private readonly sent = new Map<string, number>();
   /** Bytes of requests under way that outlive the page. */
   private aloft = 0;
+  /** The links around the last move, being written (`relink`). */
+  private relinking: Promise<void> = Promise.resolve();
   /** This tab, to the others of its browser; and whether what waits is
    *  kept in the browser's storage (it is where tabs can tell each other
    *  apart). */
@@ -929,12 +962,29 @@ export class Saving {
       return;
     }
     await this.land(under);
-    const body = { from: a, to: b, kind: kind === "dir" ? "folder" : "document" };
+    // The worker writes the notes that link to what moves (`relink`), each
+    // over the text it has: so what waits for any other document goes
+    // first as well, and no note is written without what was last typed in
+    // it. One that cannot go now does not hold the move up: its save is
+    // merged with what the worker wrote, like one changed anywhere else.
+    for (const path of [...this.docs.keys()]) if (!under(path)) await this.land((p) => p === path).catch(() => {});
+    // The links around the move before this one are written first: its
+    // rounds name where that one went, which this one may change.
+    await this.relinking;
+    const body: MoveBody = { from: a, to: b, kind: kind === "dir" ? "folder" : "document" };
     let moved = 0;
+    let links: LinksAnswer | undefined;
+    // The worker reads its index of links up before it moves anything, so
+    // that every link to what moves is known — for a move that says it
+    // waits (`wait`, cloud-worker/src/webDocs.ts). When the index gets
+    // nowhere the move is asked for without it: a move never waits for ever.
+    let wait = true;
     for (let left = 1; left > 0; ) {
       let part: MovedAnswer;
       try {
-        part = await askJson<MovedAnswer>("POST", "/api/web/move", { body });
+        const made: MovedAnswer | null = wait ? await onceIndexed<MovedAnswer>("/api/web/move", { ...body, wait }) : null;
+        wait &&= made !== null;
+        part = made ?? (await askJson<MovedAnswer>("POST", "/api/web/move", { body }));
       } catch (e) {
         if (moved === 0) throw e;
         await this.ws.reread([a.space, b.space]).catch(() => {});
@@ -942,6 +992,7 @@ export class Saving {
       }
       moved += part.files;
       left = part.remaining ?? 0;
+      links = part.links;
     }
     // What is held follows the document: a text read before the move is
     // the same text after it.
@@ -955,6 +1006,35 @@ export class Saving {
     if (kind === "dir") this.ws.movedFolder(from, to);
     else if (MD_EXT_RE.test(from)) this.held.delete(htmlSiblingOf(from));
     await this.ws.reread([a.space, b.space]);
+    this.relinking = this.relink(body, links);
+  }
+
+  /**
+   * Have the links around a move that was made written to the end. The
+   * worker writes as many notes as one request has calls for and says where
+   * the next starts (`LinksAnswer`), so it is asked again from there until
+   * none are left. The move does not wait for this: it is made, and a note
+   * not reached yet still opens what moved, by its links' records. The
+   * sections written in are then read again, so a note on screen shows what
+   * was written in it. Never rejects.
+   */
+  private async relink(body: MoveBody, first: LinksAnswer | undefined): Promise<void> {
+    let links = first;
+    let wrote = (links?.rewritten ?? 0) > 0;
+    try {
+      while (links && links.left !== 0) {
+        const after = links.next === undefined ? {} : { after: links.next };
+        const round: LinksAnswer | null = await onceIndexed<LinksAnswer>("/api/web/links", { ...body, ...after });
+        // No answer, or one that starts where it was asked to: it is not asked again.
+        if (!round || (round.left !== 0 && round.next === links.next)) break;
+        wrote ||= round.rewritten > 0;
+        links = round;
+      }
+    } catch {
+      // The move was made. What was not written is, by the next save of its note.
+    }
+    // Where the thing is now, and beside Library the person's own My files (`walkedBy`, linkRewrite.ts).
+    if (wrote) await this.ws.reread([body.to.space, ...(body.to.space === "" ? this.ws.mine() : [])]).catch(() => {});
   }
 
   /**
