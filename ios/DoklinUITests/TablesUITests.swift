@@ -51,20 +51,20 @@ final class TablesUITests: UITestCase {
         XCTAssertTrue(quarter.exists && quarter.isHittable, "the note, still open after its table is pulled to the right")
         XCTAssertFalse(end.exists && end.isHittable, "the wide table's last column, gone by again")
 
-        let fullScreen = try XCTUnwrap(
-            app.buttons.matching(identifier: "table-full-screen").allElementsBoundByIndex.last { $0.isHittable },
-            "the full screen button on the table in view"
-        )
+        let fullScreen = try XCTUnwrap(inFront(app.buttons.matching(identifier: "table-full-screen")), "the full screen button on the table in view")
         fullScreen.tap()
         expect(marked("table-close"), "the table on a screen of its own")
-        let shown = expect(marked("table-screen"), "the table, there")
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         expect(marked("table-close"), "Close, with the iPhone on its side")
-        let head = expect(shown.staticTexts["Quarter"], "the header row on the table's own screen")
+        // The note is under this screen: what is in front is what can be touched.
+        let head = try XCTUnwrap(
+            inFront(app.staticTexts.matching(NSPredicate(format: "label == %@", "Quarter"))), "the header row on the table's own screen"
+        )
+        let rows = try XCTUnwrap(inFront(app.scrollViews.matching(identifier: "table-rows")), "the rows on the table's own screen")
         let before = head.frame.width
         record("a table on a screen of its own, the iPhone on its side")
-        shown.pinch(withScale: 1.6, velocity: 1.5)
+        rows.pinch(withScale: 1.6, velocity: 1.5)
         XCTAssertGreaterThan(head.frame.width, before + 1, "the table, larger after a pinch")
         record("a table on a screen of its own, pinched larger")
         XCUIDevice.shared.orientation = .portrait
@@ -142,6 +142,13 @@ final class TablesUITests: UITestCase {
     /// Move what the screen shows by a finger's drag from its lower middle,
     /// with no fling after it: what is under the finger ends where the
     /// finger does.
+    /// Of the elements a query finds, the one in front: the last that can
+    /// be touched.
+    private func inFront(_ query: XCUIElementQuery) -> XCUIElement? {
+        _ = query.firstMatch.waitForExistence(timeout: 10)
+        return query.allElementsBoundByIndex.last { $0.isHittable }
+    }
+
     /// The note pulled by a finger that stops before it lifts: it stays
     /// where it was let go.
     private func drag(by offset: CGVector) {

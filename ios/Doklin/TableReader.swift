@@ -31,33 +31,26 @@ extension EnvironmentValues {
     /// The widths set for the columns of the note's tables, each by its
     /// table's block (`DocumentModel.tableWidths`).
     @Entry var tableWidths: [Int: [Double]] = [:]
-    /// The scroller a note is read in (`readerScroller`): how big it is, and
-    /// how far down it the bars over it reach.
-    @Entry var readerRoom = ReaderRoom()
+    /// How big the scroller a note is read in is (`readerScroller`).
+    @Entry var readerRoom = CGSize.zero
     /// How wide the note's text is set (`MarkdownView`).
     @Entry var readerColumn: CGFloat = 0
     /// The note's name, for a table on a screen of its own.
     @Entry var readerTitle: String?
 }
 
-struct ReaderRoom: Equatable {
-    var size = CGSize.zero
-    var top: CGFloat = 0
-}
-
 extension View {
     /// On the scroller a note is read in, its text set in the middle of it:
-    /// tells the note's tables how much room there is around the text, and
-    /// where the scroller's top is clear of the bars over it.
+    /// tells the note's tables how much room there is around the text.
     func readerScroller() -> some View { modifier(ReaderScroller()) }
 }
 
 private struct ReaderScroller: ViewModifier {
-    @State private var room = ReaderRoom()
+    @State private var room = CGSize.zero
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: ReaderRoom.self) { ReaderRoom(size: $0.size, top: $0.safeAreaInsets.top) } action: { room = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
             .environment(\.readerRoom, room)
     }
 }
@@ -884,7 +877,6 @@ final class TableScreenView: UIView {
     init() {
         super.init(frame: .zero)
         backgroundColor = Ink.sheet
-        accessibilityIdentifier = "table-screen"
         for grid in [rows, header] {
             grid.alone = true
             grid.maximumZoomScale = 2.5
@@ -1075,7 +1067,7 @@ struct TableBlockView: View {
     var body: some View {
         // Before the note's text has a width there is nothing to fit to.
         if column > 0 {
-            let side = grows ? max(0, (room.size.width - column) / 2) : 0
+            let side = grows ? max(0, (room.width - column) / 2) : 0
             let free = (left: max(0, side - TableBlockView.clearLeft), right: side)
             let layout = drawing.layout(table, saved: saved[id], look: .note(typeSize), most: column + free.left + free.right)
             let grown = TableFit.growth(
@@ -1101,7 +1093,6 @@ struct TableBlockView: View {
     private func grids(_ layout: TableLayout, shown: CGFloat?) -> some View {
         let marks = drawing.marks(self.marks, table: id)
         let rowTops = layout.rowTops
-        let top = room.top
         let limit = layout.bodyHeight
         let runsOff = shown.map { layout.width > $0 + 0.5 } ?? false
         let touch = TableTouch(follow: { openURL($0) }, menu: { menu(row: $0, column: $1, fromScreen: false) })
@@ -1116,16 +1107,16 @@ struct TableBlockView: View {
                         .overlay(alignment: .bottom) { TableBlockView.headShadow.offset(y: TableBlockView.shadowReach) }
                         .allowsHitTesting(false)
                         .visualEffect { shade, proxy in
-                            shade.opacity(TableBlockView.held(proxy, top: top, limit: limit) > 0.5 ? 1 : 0)
+                            shade.opacity(TableBlockView.held(proxy, limit: limit) > 0.5 ? 1 : 0)
                         }
                 }
                 .overlay(alignment: .trailing) {
-                    if runsOff || layout.headHeight + layout.bodyHeight > room.size.height {
+                    if runsOff || layout.headHeight + layout.bodyHeight > room.height {
                         screenButton.padding(.trailing, 2)
                     }
                 }
                 .visualEffect { header, proxy in
-                    header.offset(y: TableBlockView.held(proxy, top: top, limit: limit))
+                    header.offset(y: TableBlockView.held(proxy, limit: limit))
                 }
                 .zIndex(1)
             TableStrip(
@@ -1153,10 +1144,11 @@ struct TableBlockView: View {
     }
 
     /// How far below its own place the header row is drawn: none while its
-    /// place shows; as far as keeps it under the scroller's bars while the
-    /// table's rows go by; never past the table's last row.
-    private nonisolated static func held(_ proxy: GeometryProxy, top: CGFloat, limit: CGFloat) -> CGFloat {
-        min(max(0, top - proxy.frame(in: .scrollView(axis: .vertical)).minY), max(0, limit))
+    /// place shows; as far as keeps it at the scroller's top while the
+    /// table's rows go by; never past the table's last row. The scroller's
+    /// own measure starts under the bars over it.
+    private nonisolated static func held(_ proxy: GeometryProxy, limit: CGFloat) -> CGFloat {
+        min(max(0, -proxy.frame(in: .scrollView(axis: .vertical)).minY), max(0, limit))
     }
 
     /// How far under the header row its shadow reaches, and the shadow: as
