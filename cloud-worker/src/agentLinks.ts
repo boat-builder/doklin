@@ -295,16 +295,19 @@ const blobText = async (env: Env, e: Entry): Promise<string | null> => {
 };
 
 /** Each link of a document's markdown to another document, in order, each
- *  said once. */
+ *  said once: its text's, then its comments' (`linksInWords`), which link a
+ *  document as the text does and go by the same records. */
 async function linksFrom(c: Call, doc: Doc, files: Record<string, ManifestFile>): Promise<From[] | Refusal> {
   if (!doc.md) return [];
   const [text, metaText] = await Promise.all([blobText(c.env, doc.md), doc.meta ? blobText(c.env, doc.meta) : Promise.resolve(null)]);
   if (text === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
-  const filed = new Map(parseEntityMeta(metaText ?? "").links.map((r) => [r.id, r.file]));
+  const meta = parseEntityMeta(metaText ?? "");
+  const filed = new Map(meta.links.map((r) => [r.id, r.file]));
+  const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
   const host = c.url.host.toLowerCase();
   let workspace: Promise<string | null> | undefined;
   const asks: Ask[] = [];
-  for (const link of linksIn(text)) {
+  for (const link of [...linksIn(text), ...said.flatMap(linksInWords)]) {
     const page = pageLinkOf(link.href);
     if (page) {
       if (page.domain !== host) continue;
