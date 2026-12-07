@@ -310,15 +310,23 @@ function summaryOf(state: EditorState): SheetSummary | null {
   let count = 0;
   let numbers = 0;
   let sum = 0;
-  selection.forEachCell((cell) => {
-    const text = cell.textContent.trim();
-    if (!text) return;
-    count++;
-    const n = cellNumber(text);
-    if (n === null) return;
-    numbers++;
-    sum += n;
-  });
+  // Row by row: the selection's own walk looks every cell up from the
+  // table's first row, which at a thousand rows is a million steps.
+  const table = selection.$anchorCell.node(-1);
+  const start = selection.$anchorCell.start(-1);
+  const rect = TableMap.get(table).rectBetween(selection.$anchorCell.pos - start, selection.$headCell.pos - start);
+  for (let r = rect.top; r < rect.bottom; r++) {
+    const row = table.child(r);
+    for (let c = rect.left; c < Math.min(rect.right, row.childCount); c++) {
+      const text = row.child(c).textContent.trim();
+      if (!text) continue;
+      count++;
+      const n = cellNumber(text);
+      if (n === null) continue;
+      numbers++;
+      sum += n;
+    }
+  }
   return { count, numbers, sum, average: numbers > 0 ? sum / numbers : 0 };
 }
 

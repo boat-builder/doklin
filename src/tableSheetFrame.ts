@@ -432,8 +432,10 @@ export class SheetFrame {
     if (!sheet) return;
     const map = TableMap.get(sheet.table);
     const selection = CellSelection.create(view.state.doc, sheet.start + map.map[0], sheet.start + map.map[map.map.length - 1]);
-    view.dispatch(view.state.tr.setSelection(selection));
+    // The keys first: focusing lays the page out, and before the cells are
+    // marked there is nothing new to lay out.
     focusSheet(view);
+    view.dispatch(view.state.tr.setSelection(selection));
   }
 
   private resize(col: number, down: PointerEvent) {

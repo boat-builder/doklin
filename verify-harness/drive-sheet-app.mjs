@@ -46,13 +46,14 @@ const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
 // The note: a heading, a 40-row table under "Tasks", and a small one under
 // "People", with enough around them that the note scrolls.
+const WEEKS = ["W1", "W2", "W3", "W4", "W5", "W6", "W7"];
 const tasks = Array.from(
   { length: 40 },
   (_, r) =>
-    `| Task number ${r + 1} | ${["Maya", "Jonas", "Priya", "Sam"][r % 4]} | ${["In review", "Drafting", "At risk", "Done"][r % 4]} | ${(r % 6) + 1} | ${r % 9 === 2 ? "Blocked on the invoice export. Sam is asking the bank for a test file." : ""} |`,
+    `| Task number ${r + 1} | ${["Maya", "Jonas", "Priya", "Sam"][r % 4]} | ${["In review", "Drafting", "At risk", "Done"][r % 4]} | ${(r % 6) + 1} | ${r % 9 === 2 ? "Blocked on the invoice export. Sam is asking the bank for a test file." : ""} |${WEEKS.map((_, w) => ` ${(r + w) % 3 ? "" : "x"} |`).join("")}`,
 ).join("\n");
 const filler = (n) => Array.from({ length: n }, (_, i) => `Paragraph ${i + 1} of the plan, long enough to take a line of its own on the page.`).join("\n\n");
-const NOTE = `# Launch plan\n\n${filler(12)}\n\n## Tasks\n\n| Task | Owner | Status | Days | Notes |\n| --- | --- | --- | --- | --- |\n${tasks}\n\nBelow the table.\n\n## People\n\n| Name | Role |\n| --- | --- |\n| Ada | Engineer |\n| Grace | Admiral |\n\nThe end.\n`;
+const NOTE = `# Launch plan\n\n${filler(12)}\n\n## Tasks\n\n| Task | Owner | Status | Days | Notes |${WEEKS.map((w) => ` ${w} |`).join("")}\n|${" --- |".repeat(5 + WEEKS.length)}\n${tasks}\n\nBelow the table.\n\n## People\n\n| Name | Role |\n| --- | --- |\n| Ada | Engineer |\n| Grace | Admiral |\n\nThe end.\n`;
 
 await page.goto(`http://localhost:${process.env.PORT ?? 1420}/verify-harness/split.html`);
 await poll(async () => (await page.locator(".milkdown .ProseMirror").count()) === 1);
@@ -86,11 +87,12 @@ await wrap().evaluate((el) => el.scrollTo(0, 300));
 await sleep(200);
 await noteTable(0).locator("tbody tr:nth-child(3) > :nth-child(2)").hover();
 await sleep(250);
+const noteAt = await scroll();
 await page.locator(".table-open").click();
 await poll(() => shown());
 await sleep(300);
 same("the sheet has a tab of its own right after its note's, and it is the one lit", await tabs(), ["notes", "other", "third", "sheet:Tasks*"]);
-same("its bar says where the table is and how big it is", await bar(), "third Tasks 40 rows · 5 columns Wrap Fit columns");
+same("its bar says where the table is and how big it is", await bar(), "third Tasks 40 rows · 12 columns Wrap Fit columns");
 step(
   "the note's title, tags and the switch to its page are not a sheet's",
   (await page.locator(".doc-title").count()) === 0 && (await page.locator(".view-toggle").count()) === 0,
@@ -102,25 +104,30 @@ await page.screenshot({ path: SHOTS + "sheet-app.png" });
 await cell(3, 2).click();
 await page.keyboard.type("Zofia");
 await page.keyboard.press("Enter");
-await poll(async () => (await file()).includes("| Task number 2 | Zofia |"), 8000);
+await poll(async () => /\| Task number 2 +\| Zofia +\|/.test(await file()), 8000);
 step("what is typed in the sheet is saved in the note's file", true);
 
 /* ---------- Each view is left where it was ---------- */
 
 await wrap().evaluate((el) => el.scrollTo(60, 420));
 await sleep(200);
+const sheetAt = await scroll();
+step("the sheet scrolls both ways in its pane", sheetAt[0] === 60 && sheetAt[1] > 300, JSON.stringify(sheetAt));
 await page.locator(".tab:not(.is-sheet) .tab-main", { hasText: "third" }).click();
 await poll(async () => !(await shown()));
 await sleep(300);
-same("the note's tab shows the note again, where it was left, and the sheet's tab stays", [await tabs(), await scroll()], [["notes", "other", "third*", "sheet:Tasks"], [0, 300]]);
+same("the note's tab shows the note again, where it was left, and the sheet's tab stays", [await tabs(), await scroll()], [["notes", "other", "third*", "sheet:Tasks"], noteAt]);
 step("with its title back", (await page.locator(".doc-title").count()) === 1);
 await page.locator(".tab.is-sheet .tab-main", { hasText: "Tasks" }).click();
 await poll(() => shown());
 await sleep(300);
-same("and the sheet's tab the sheet, where it was left", await scroll(), [60, 420]);
+same("and the sheet's tab the sheet, where it was left", await scroll(), sheetAt);
 await page.keyboard.press("ArrowDown");
 await sleep(150);
 step("the keys are the sheet's as soon as its tab is clicked", (await selected()).length === 1 && (await selected())[0][0] === 5, JSON.stringify(await selected()));
+// The key brought its cell into view, so the sheet is somewhere else now.
+const keyAt = await scroll();
+step("and the key brings its cell into view", keyAt[1] < sheetAt[1], JSON.stringify(keyAt));
 
 // Another note and back: the sheet is what its note comes back showing.
 await page.locator(".tab-main", { hasText: "other" }).click();
@@ -128,8 +135,8 @@ await poll(async () => (await page.locator(".ProseMirror h1").first().textConten
 same("another note in front: the sheet's tab is still its note's neighbour", await tabs(), ["notes", "other*", "third", "sheet:Tasks"]);
 await page.locator(".tab.is-sheet .tab-main", { hasText: "Tasks" }).click();
 await poll(() => shown());
-await poll(async () => (await scroll())[1] === 420, 4000).catch(() => {});
-same("from another note the sheet's tab brings the sheet back, where it was left", [await tabs(), await scroll()], [["notes", "other", "third", "sheet:Tasks*"], [60, 420]]);
+await sleep(400);
+same("from another note the sheet's tab brings the sheet back, where it was left", [await tabs(), await scroll()], [["notes", "other", "third", "sheet:Tasks*"], keyAt]);
 
 /* ---------- The bar ---------- */
 
@@ -169,7 +176,7 @@ const back = await page.evaluate(() => {
   const at = el?.getBoundingClientRect();
   return { cell: el?.textContent ?? null, inView: !!at && at.top >= port.top && at.bottom <= port.bottom };
 });
-same("the note's name in the bar goes back to the table, on the cell that was selected", back, { cell: "Drafting", inView: true });
+same("the note's name in the bar goes back to the table, on the cell that was selected", back, { cell: "In review", inView: true });
 
 /* ---------- Keys ---------- */
 
