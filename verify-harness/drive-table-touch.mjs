@@ -437,6 +437,28 @@ await type("last");
 rows = await grid();
 same("the bar under the table adds a row at its end, with the caret in it", [rows.length, rows[4][0]], [5, "last"]);
 
+// The header row is set heavier than the rows under it: a column is as
+// wide as its header as the header is drawn.
+await open("| Customer satisfaction | N | Monthly **recurring** revenue |\n| --- | --- | --- |\n| 4 | 1 | 2 |\n");
+look = await page.evaluate(() => {
+  const rows = [...document.querySelectorAll(".milkdown .dk-table tr")];
+  const head = rows[0].children[0];
+  const words = document.createRange();
+  words.selectNodeContents(head.querySelector("p"));
+  return {
+    weight: getComputedStyle(head.querySelector("p")).fontWeight,
+    heights: rows.map((row) => row.getBoundingClientRect().height),
+    // What the words take, and what the cell leaves them.
+    words: words.getBoundingClientRect().width,
+    room: head.querySelector("p").getBoundingClientRect().width,
+  };
+});
+step(
+  "a column is as wide as its header set heavier: the header row is one line",
+  look.weight === "600" && look.heights.every((height) => height === 38) && look.words <= look.room + 0.5,
+  JSON.stringify(look),
+);
+
 /* ---------- A new table ---------- */
 
 await open("First.\n\nSecond.\n");

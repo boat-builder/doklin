@@ -37,7 +37,7 @@ import type { Node, ResolvedPos } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { holdSelection, paneOf } from "./panePlace";
-import { TABLE_CELL_COPY, TablePlace, cellCopy, type Near, type TableParts } from "./tablePane";
+import { TABLE_CELL_COPY, TABLE_HEAD_COPY, TablePlace, cellCopy, type Near, type TableParts } from "./tablePane";
 import { savedWidths } from "./tableSheet";
 
 /** The least a column with no width of its own is drawn. Also what
@@ -49,11 +49,12 @@ export const COLUMN_MIN = 100;
  *  `cellCopy`, tablePane.ts). */
 export const TABLE_MEASURE = "dk-table-measure";
 
-/** How a cell of one table is set: the font its text is in, what its
- *  padding and rules add to what it holds, and the most it is across, all
- *  of that counted, before it wraps. Read from the cell kept for it, so every number is the
- *  stylesheet's. */
-type Look = { key: string; font: string; around: number; most: number; spaced: boolean };
+/** How a cell of one table is set: the font its text is in (`head`: the
+ *  text of a cell of the header row, which an editor may set heavier), what
+ *  its padding and rules add to what it holds, and the most it is across,
+ *  all of that counted, before it wraps. Read from the cells kept for it,
+ *  so every number is the stylesheet's. */
+type Look = { key: string; font: string; head: string; around: number; most: number; spaced: boolean };
 
 let canvas: CanvasRenderingContext2D | null = null;
 // A string's width by font: tables say the same things over and over.
@@ -115,6 +116,8 @@ export const drawingOf = (block: Element | null): TableDrawing | null => (block 
 export class TableDrawing {
   private measure = document.createElement("div");
   private probe = document.createElement("div");
+  /** The same of a cell of the header row. */
+  private headProbe = document.createElement("div");
   private look: Look | null = null;
   /** A cell's width with nothing in its way, by how cells are set and then
    *  by the cell. A sheet sets cells another way: what the note measured
@@ -160,7 +163,9 @@ export class TableDrawing {
     this.measure.setAttribute("aria-hidden", "true");
     this.probe.className = TABLE_CELL_COPY;
     this.probe.appendChild(document.createElement("p")).textContent = "0";
-    this.measure.append(this.probe);
+    this.headProbe.className = `${TABLE_CELL_COPY} ${TABLE_HEAD_COPY}`;
+    this.headProbe.appendChild(document.createElement("p")).textContent = "0";
+    this.measure.append(this.probe, this.headProbe);
     // In the table, where a cell's font is set, and after its rows.
     table.append(this.measure);
     drawings.set(block, this);
@@ -290,6 +295,7 @@ export class TableDrawing {
     }
     if (stale && look) {
       texts.delete(look.font);
+      texts.delete(look.head);
       this.known.delete(look.key);
     }
     if (stale) this.look = null;
@@ -315,12 +321,14 @@ export class TableDrawing {
     const text = getComputedStyle(this.probe.firstElementChild as Element);
     if (!text.fontSize || !text.fontFamily) return null;
     const px = (value: string) => parseFloat(value) || 0;
-    const font = `${text.fontStyle} ${text.fontWeight} ${text.fontSize} ${text.fontFamily}`;
+    const fontOf = (set: CSSStyleDeclaration) => `${set.fontStyle} ${set.fontWeight} ${set.fontSize} ${set.fontFamily}`;
+    const font = fontOf(text);
+    const head = fontOf(getComputedStyle(this.headProbe.firstElementChild as Element));
     const around = px(cell.paddingLeft) + px(cell.paddingRight) + px(cell.borderLeftWidth) + px(cell.borderRightWidth);
     const most = px(cell.maxWidth) || Infinity;
     // Letters the page spaces apart are the page's to measure.
     const spaced = px(text.letterSpacing) !== 0 || px(text.wordSpacing) !== 0;
-    return { key: `${font}|${around}|${most}|${spaced}`, font, around, most, spaced };
+    return { key: `${font}|${head}|${around}|${most}|${spaced}`, font, head, around, most, spaced };
   }
 
   /** The widths of the columns that have none of their own, and the list
@@ -372,8 +380,9 @@ export class TableDrawing {
             if (width === undefined) {
               const lines = look.spaced ? null : plainLines(cell);
               if (lines) {
+                const font = cell.type.name === "table_header" ? look.head : look.font;
                 let longest = 0;
-                for (const line of lines) longest = Math.max(longest, textWidth(look.font, line));
+                for (const line of lines) longest = Math.max(longest, textWidth(font, line));
                 width = Math.min(longest + look.around, look.most);
                 known.set(cell, width);
               } else ask.push({ cell, col, row: r, at: c });
@@ -398,11 +407,12 @@ export class TableDrawing {
           if (width > 0) known.set(cell, width);
           else {
             this.guessed = true;
-            width = Math.min(textWidth(look.font, cell.textContent) + look.around, look.most);
+            const font = cell.type.name === "table_header" ? look.head : look.font;
+            width = Math.min(textWidth(font, cell.textContent) + look.around, look.most);
           }
           if (width > (open.get(col) as number)) open.set(col, width);
         });
-        this.measure.replaceChildren(this.probe);
+        this.measure.replaceChildren(this.probe, this.headProbe);
       }
     }
     this.fitted = saved.map((_, col) => (open.has(col) ? Math.max(COLUMN_MIN, Math.ceil(open.get(col) as number)) : 0));

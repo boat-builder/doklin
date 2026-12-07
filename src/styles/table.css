@@ -107,7 +107,7 @@
 }
 
 .milkdown .ProseMirror .dk-table th,
-.milkdown .ProseMirror .dk-table .dk-table-head-row > .dk-table-cell {
+.milkdown .ProseMirror .dk-table .dk-table-cell-head {
   background: var(--table-head);
   font-weight: inherit;
   text-align: left;

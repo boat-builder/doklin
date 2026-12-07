@@ -67,6 +67,10 @@ export const TABLE_HEAD = "dk-table-head";
 export const TABLE_HEAD_ROW = "dk-table-head-row";
 /** A copy of a cell, set as a cell is (App.css). */
 export const TABLE_CELL_COPY = "dk-table-cell";
+/** A copy of a cell of the header row, set as one of those is wherever the
+ *  copy stands: in the row kept at the top of the pane, or among the copies
+ *  measured (tableFit.ts). */
+export const TABLE_HEAD_COPY = "dk-table-cell-head";
 
 /** The least a grown table keeps clear of each edge of the note's room,
  *  where its editor's styles say no other (`--dk-table-clear-left` and
@@ -78,7 +82,7 @@ const GUTTER = 24;
  *  somewhere the cell itself is not. */
 export function cellCopy(cell: Element): HTMLElement {
   const copy = document.createElement("div");
-  copy.className = TABLE_CELL_COPY;
+  copy.className = cell.nodeName === "TH" ? `${TABLE_CELL_COPY} ${TABLE_HEAD_COPY}` : TABLE_CELL_COPY;
   for (const child of cell.childNodes) copy.append(child.cloneNode(true));
   return copy;
 }

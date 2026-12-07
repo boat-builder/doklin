@@ -293,7 +293,7 @@ body {
 }
 
 .milkdown .ProseMirror .dk-table th,
-.milkdown .ProseMirror .dk-table .dk-table-head-row > .dk-table-cell {
+.milkdown .ProseMirror .dk-table .dk-table-cell-head {
   font-weight: 600;
 }
 
