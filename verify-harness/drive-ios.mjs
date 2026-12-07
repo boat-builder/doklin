@@ -466,6 +466,27 @@ function pickSimulator() {
   throw new Error("There is no iPhone simulator this Xcode can run — add one under Xcode → Settings → Components.");
 }
 
+/** How long a simulator is given to start, in milliseconds: a first start on
+ *  a machine that never ran one moves its data over first. */
+const SIMULATOR_START = 10 * 60_000;
+
+/**
+ * Start the simulator, and wait until it has finished starting. Left to
+ * xcodebuild, it is started as the tests are about to run, and says it is up
+ * while iOS is still starting inside it: the first launch into that one
+ * outlasts what XCTest waits for a launch ("Timed out while acquiring
+ * background assertion"), and the first journey fails before it began. Here
+ * it is up before the tests are built, and has settled by the first launch.
+ */
+function startSimulator(simulator) {
+  try {
+    // -b: start it when it is not started; either way, wait for it.
+    execFileSync("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"], { stdio: "inherit", timeout: SIMULATOR_START });
+  } catch (e) {
+    throw new Error(`${simulator.name} did not start: ${e.message}`);
+  }
+}
+
 async function driveApp() {
   // What a journey asks of the domain's side (ios/DoklinUITests/UITestCase.swift).
   const asks = await serveAsks();
@@ -477,6 +498,7 @@ async function driveApp() {
     ? { udid: process.env.DOKLIN_SIMULATOR, name: `the simulator ${process.env.DOKLIN_SIMULATOR}` }
     : pickSimulator();
   console.log(`driving the app on ${simulator.name}; the full log and the screenshots go to ${out}`);
+  startSimulator(simulator);
 
   const log = createWriteStream(join(out, "xcodebuild.log"));
   // What a reader of the run wants: the screens, the tests, and anything that went wrong.
