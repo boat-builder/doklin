@@ -754,7 +754,7 @@ export type Linker = { space: string; fid: string; path: string };
  * one document — from the `links` index, caught up first, in the order of
  * the paths their caller names them by. A document gone since is none, and
  * so is the one whose files `targets` are. A device says the same of the
- * notes it holds (`linkers`, engine/src/links.rs): change both.
+ * notes it holds (`linkers`, engine/src/links/mod.rs): change both.
  */
 export async function linkersOf(
   env: Env,
