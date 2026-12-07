@@ -6,7 +6,7 @@ import UIKit
 @main
 struct DoklinApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var device = Workspaces(shared: PushShared())
+    @State private var device = Workspaces(shared: PushShared(), banners: ShownBanners())
     @State private var alerts = Alerts.shared
     @Environment(\.scenePhase) private var scenePhase
 

@@ -11,7 +11,8 @@
 // whole workspace locally — what everyone has in `Library/` — sync a change
 // up, make and rename the workspace's tags, share from My files, take what is
 // shared with this person, be told of it — in the app, and through the relay
-// as a phone whose app is closed is — mention somebody, and leave.
+// as a phone whose app is closed is — have what she reads on another device
+// take its banner down here, mention somebody, and leave.
 
 import XCTest
 #if canImport(FoundationNetworking)
@@ -73,6 +74,14 @@ final class EngineLiveTests: XCTestCase {
         let opened: Pushed
     }
 
+    /// The same, for word of what is left unread after a read on another
+    /// device (`readElsewhere`, verify-harness/drive-ios.mjs).
+    private struct HandedRead: Decodable {
+        let env: String
+        let kind: String
+        let opened: PushedRead
+    }
+
     /// Wait until `met` says so, asking the engine for its model again
     /// each time and syncing now and then.
     private func eventually(_ device: Workspaces, _ root: String, _ what: String, within seconds: Double = 60, _ met: () -> Bool) async throws {
@@ -100,7 +109,9 @@ final class EngineLiveTests: XCTestCase {
         let data = container.appendingPathComponent("Library/Application Support/Doklin")
         let keychain = MemorySecretStore()
         let remembered = try XCTUnwrap(UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)"))
-        let device = Workspaces(remembered: remembered)
+        // The banners iOS would still be showing: this test's own.
+        let banners = Banners()
+        let device = Workspaces(remembered: remembered, banners: banners)
         device.start(EngineSetup(
             secrets: keychain,
             dataDirectory: data,
@@ -457,6 +468,57 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(tapped?.path, sharedRow.path)
         let unknown = await workspace.notification("n-0000000000000000")
         XCTAssertNil(unknown)
+
+        // Cy mentions her in his note: a second banner, were the app
+        // closed. Both are up, with one of another workspace's, one written
+        // later than anything she has read, and one that does not say when
+        // it was written.
+        try await ask("mentions?name=Budget")
+        try await eventually(device, root, "Cy's mention, counted") { workspace.status?.notifications.unread == unread + 1 }
+        await told.load()
+        let mentionRow = try XCTUnwrap(told.items?.first { $0.kind == .mention && !$0.read }, "\(String(describing: told.items))")
+        XCTAssertEqual(mentionRow.text, "Cy mentioned you in “Numbers”")
+        let wsId = try XCTUnwrap(workspace.status?.wsId)
+        let ofShare = PushInfo.Named(id: sharedRow.id, ws: wsId, at: Double(sharedRow.at))
+        let ofMention = PushInfo.Named(id: mentionRow.id, ws: wsId, at: Double(mentionRow.at))
+        let up = [
+            PushBanner(key: "share", named: ofShare),
+            PushBanner(key: "mention", named: ofMention),
+            PushBanner(key: "elsewhere", named: PushInfo.Named(id: mentionRow.id, ws: "w-another", at: Double(mentionRow.at))),
+            PushBanner(key: "later", named: PushInfo.Named(id: "n-00000000000000ff", ws: wsId, at: Double(mentionRow.at) + 3_600_000)),
+            PushBanner(key: "unplaced", named: PushInfo.Named(id: "n-00000000000000fe", ws: wsId)),
+        ]
+        banners.put(up)
+
+        // She reads the mention on her Mac. This iPhone is sent word of what
+        // she has left, sealed for it, as what shows nothing: the share, and
+        // not what she read.
+        let word = try JSONDecoder().decode(
+            HandedRead.self, from: try await ask("read?id=\(mentionRow.id)&to=\(address)&secret=\(hex)")
+        )
+        XCTAssertEqual(word.env, "sandbox")
+        XCTAssertEqual(word.kind, "read")
+        XCTAssertEqual(word.opened.v, Pushed.format)
+        XCTAssertEqual(word.opened.ws, wsId)
+        XCTAssertEqual(word.opened.unread, unread)
+        XCTAssertTrue(word.opened.left.contains(sharedRow.id) && !word.opened.left.contains(mentionRow.id), "\(word.opened.left)")
+        XCTAssertEqual(word.opened.left.count, unread)
+        XCTAssertNil(word.opened.since)
+        XCTAssertGreaterThanOrEqual(word.opened.at, Double(mentionRow.at), "by the clock a notification is written by")
+        XCTAssertTrue(word.opened.read.covers(ofMention))
+        XCTAssertFalse(word.opened.read.covers(ofShare))
+        // Whether or not Apple brings that word, the banner comes down once
+        // this device's own poll says her count moved: it asks the list.
+        try await eventually(device, root, "the banner of what she read on her Mac, down") {
+            banners.up.map(\.key) == ["share", "elsewhere", "later", "unplaced"]
+        }
+        XCTAssertEqual(banners.takenDown, [["mention"]])
+        XCTAssertEqual(workspace.status?.notifications.unread, unread)
+        // And by the word alone, as the app takes it when Apple does.
+        banners.put(up)
+        await banners.clear(word.opened.read)
+        XCTAssertEqual(banners.up.map(\.key), ["share", "elsewhere", "later", "unplaced"])
+        banners.put([])
 
         // The superadmin turns it off for everybody, and on again: every
         // app can then say why a phone is not told.

@@ -11,7 +11,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 47;
+export const WORKER_VERSION = 51;
 
 // The manifest schema this worker understands.
 // A PUT carrying any other version is a 426 in both directions, with a
@@ -31,7 +31,7 @@ export const MANIFEST_VERSION = 6;
 // each declaration on one line in exactly this shape: release.yml rewrites
 // them with /^export const MINIMUM_(APP|IOS) = "([^"]+)";$/m and reads them.
 export const MINIMUM_APP = "0.1.177";
-export const MINIMUM_IOS = "0.1.0+9";
+export const MINIMUM_IOS = "0.1.0+12";
 
 // The first worker whose MINIMUM_IOS is an iPhone build that shows a private
 // library. An app offers *New Private Library…* only on a domain whose worker is at
@@ -40,7 +40,7 @@ export const MINIMUM_IOS = "0.1.0+9";
 // builds. Keep the declaration on one line in exactly this shape: the app's
 // build parses it with /^export const LIBRARIES_FROM = (\d+);$/m
 // (vite.config.ts).
-export const LIBRARIES_FROM = 47;
+export const LIBRARIES_FROM = 50;
 
 // The Workers runtime compatibility date wrangler.toml pins — the app writes
 // that file verbatim into the setup prompt, so this is its one source.

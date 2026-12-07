@@ -364,8 +364,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - The notes that link to a document are listed at its end, on the Mac, in a
   browser and on the iPhone ([ios.md](ios.md)): by name, each with its
   folder, and its section when that is another than the document's. No
-  notes, no list. Which notes link to a document is one rule on every
-  surface ([cloud.md](cloud.md) *Links*). A folder is said below its
+  notes, no list. A link in a comment on a note counts as one in its text.
+  Which notes link to a document is one rule on every surface
+  ([cloud.md](cloud.md) *Links*). A folder is said below its
   section's (`folderWithin`): a private library's goes by the library's
   name, so the caller says when a document is in a section (`inSection`
   here, `doc.section` in the `@` list).
@@ -379,10 +380,10 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - The list is asked for when its document is shown, when the tree is read
   again (`treeRefreshToken`: a sync applied, a move) and when
   `Documents.onLinksSaved` says another note saved here may link somewhere
-  else. A Mac says so of every write of a note's text. A browser says so
-  only of a send that carried the note's sidecar: every link the editor
-  saves to a document has a record, so no other send changes who links to
-  what, and asking costs a request. A note's own save never asks.
+  else. A Mac says so of every write of a note's text or its sidecar. A
+  browser says so only of a send that carried the note's sidecar: every
+  link the editor or a comment saves to a document has a record, so no
+  other send changes who links to what, and asking costs a request. A note's own save never asks.
 - A row opens its note as a link to it does (`followLinker`, which shares
   `followTo` with `followLink`). One whose note is gone opens nothing, and
   the list is read again.

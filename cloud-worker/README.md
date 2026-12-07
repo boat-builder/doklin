@@ -186,7 +186,7 @@ GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|ment
      space, file?, name?, at, read}], unread, next?}: the caller's, newest first, 50 a page;
      `next` is the `before` of the page after; 400 a `before` that is no `next`
 POST /api/notifications/read  {ids: [id]} (≤ 100) | {all: true} → {unread}; another person's id
-     marks nothing
+     marks nothing. Where it marked any, the caller's other phones are told what is left (*Push*)
 POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} → 202 {}: the
      documents the caller's device just synced a new mention in (≤ 20, `MENTION_DOCS`,
      src/docPeople.ts; `space` "" = the shared workspace); 400 anything else. Of `people`, what is
@@ -237,9 +237,11 @@ DELETE /api/push  → 204: no longer, however often it is said
   relay answers `gone` for its address.
 - **Every `shared` and `mention` row written is sent to its reader's signed-up devices**
   (`pushAfter`, after the response): by `mentions`, a browser's save, an agent's write, and
-  each route that puts somebody on a share or in a private library. Found again by
-  `(member_id, at, actor)`, so a route that writes rows passes `pushAfter` the `at` it wrote
-  them with. 200 device rows a telling at most; a row read before it is sent is not sent.
+  each route that puts somebody on a share or in a private library. Found again by their
+  ids: a statement that writes them ends `RETURNING id`, and its route passes `pushAfter`
+  what that answered (`idsOf`). Never by when they were written: two requests of one
+  person's can read the same millisecond, and the later would send the earlier's row again.
+  200 device rows a telling at most; a row read before it is sent is not sent.
   An `unowned` row is never sent: it waits in the superadmin's list, and the relay has a line
   for the two kinds alone.
 - **Best effort, never queued, never the request's failure.** What is not sent is in the
@@ -256,13 +258,26 @@ DELETE /api/push  → 204: no longer, however often it is said
   `Engine::named`, **change both**; 300 characters at most),
   `unread` the reader's count as the poll says it, this row counted. A field is added,
   never changed.
+- **A read tells the reader's other devices what is left** (`readAfter`, after a
+  `POST /api/notifications/read` that marked anything): every signed-up device of theirs
+  but the one that asked is sent `kind: "read"`, `id: "read-<keyId>"`, and `sealed` the same
+  way of `{v: 1, kind: "read", ws, at, unread, left, since?}`. `at` is when it was worked
+  out, by the clock a row's `at` is by; `left` the ids still unread, newest first,
+  `UNREAD_MOST` at most; `since` the `at` of the oldest of those, only where there may be
+  more. What is left, never what was read: Apple hands a sleeping app the newest of these
+  alone, late and in no promised order, so each is the whole of it. A phone takes down its
+  banners of this workspace's that are not in `left` and were written no later than `at`
+  (and after `since`), and counts `unread` unless something written after `at` has said the
+  count. Shows nothing on the phone ([relay/README.md](../relay/README.md)); the same
+  switch, the same best effort.
 - The device's `key` is HKDF-SHA256 of a secret it keeps, no salt, info
   `doklin-push-1:<keyId>`, 32 bytes (`engine/src/cloud/push.rs`): a key for each workspace,
   which no workspace can turn into another's. `verify-harness/push-fixture.json` is one
-  secret, key, sealed notification and payload; the worker's tests, the engine's and the
-  iPhone's (`PushSeal`, `ios/DoklinKit/Sources/DoklinPush/`) read it: **change all three**.
-  A phone reads `v`, `id`, `ws`, `title`, `text` and `unread`, and shows nothing of a `v`
-  it does not know.
+  secret, key, sealed notification and payload, and one sealed `read`; the worker's tests,
+  the engine's and the iPhone's (`PushSeal`, `ios/DoklinKit/Sources/DoklinPush/`) read it:
+  **change all three**. A phone reads `v`, `id`, `ws`, `title`, `text`, `at` and `unread`
+  of a notification and every field of a `read` but `kind`, and does nothing with a `v` it
+  does not know.
 - A mention's document is named from its section's manifest as it is when the row is sent,
   `MAX_SECTIONS_READ` sections a telling; past that, and for a file no manifest has, the
   sentence names the section.

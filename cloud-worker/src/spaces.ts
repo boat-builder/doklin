@@ -45,7 +45,7 @@ import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { MANIFEST_KEY, MY_FILES_FOLDER, spacePrefix } from "./layout";
 import { emptyManifest, type Manifest } from "./manifest";
-import { withDb } from "./schema";
+import { idsOf, withDb } from "./schema";
 import type { Space, SpaceKind, Unowned } from "./wire";
 import { META_SUFFIX } from "../../src/metaFile";
 
@@ -348,6 +348,9 @@ async function peopleHere(db: D1Database, ids: readonly string[]): Promise<Set<s
  * share yet. It goes in the batch that puts them on it, ahead of their rows,
  * so nobody is told twice of one share and nobody is told of one they are
  * not on. `people` leaves out whoever could open it already.
+ *
+ * It answers the ids of the rows it wrote, which is how whoever sends them
+ * on to a phone knows them (`toldIn`, and `pushAfter` in push.ts).
  */
 const tellShared = (db: D1Database, me: string, share: string, people: readonly string[], now: number): D1PreparedStatement[] =>
   people.length === 0
@@ -359,10 +362,20 @@ const tellShared = (db: D1Database, me: string, share: string, people: readonly 
              SELECT m.id, 'shared', ?2, ?3, ?4
                FROM json_each(?1) j JOIN members m ON m.id = j.value
               WHERE m.disabled = 0
-                AND NOT EXISTS (SELECT 1 FROM space_members x WHERE x.member_id = m.id AND x.space_id = ?3)`,
+                AND NOT EXISTS (SELECT 1 FROM space_members x WHERE x.member_id = m.id AND x.space_id = ?3)
+             RETURNING id`,
           )
           .bind(JSON.stringify(people), me, share, now),
       ];
+
+/** The rows `tell` (what `tellShared` gave) wrote in the batch it ran in,
+ *  by their ids: `answers` are that batch's, one for each of `batch`. */
+const toldIn = (batch: readonly D1PreparedStatement[], answers: readonly D1Result[], tell: readonly D1PreparedStatement[]): string[] =>
+  tell.flatMap((statement) => idsOf(answers[batch.indexOf(statement)]));
+
+/** A share or a private library as it now is, and the rows that told the
+ *  people newly on it, by their ids. */
+export type Shared = { space: Space; told: string[] };
 
 /** What a share is made from. The device that makes it mints `id`. */
 export type ShareAsk = {
@@ -389,16 +402,15 @@ export type ShareAsk = {
  * the id is anybody else's, or was this person's for something else.
  *
  * Each person it is now shared with is told so, but the ones who could open
- * it already because they can open the section it sits in: in a row that
- * carries `now`, which is how whoever sends it on to a phone finds it
- * (`pushAfter`, push.ts).
+ * it already because they can open the section it sits in. `told` is those
+ * rows.
  */
 export async function createSpace(
   env: Env,
   auth: Auth,
   ask: ShareAsk,
   now = Date.now(),
-): Promise<Space | { unknown: string[] } | "taken" | null> {
+): Promise<Shared | { unknown: string[] } | "taken" | null> {
   return withDb(env, async (db) => {
     const me = auth.memberId;
     const wanted = [...new Set(ask.people)].filter((id) => id !== me);
@@ -407,8 +419,9 @@ export async function createSpace(
     if (unknown.length > 0) return { unknown };
 
     const opens = new Set([...ask.parent.members, ...ask.parent.above]);
+    const tell = tellShared(db, me, ask.id, wanted.filter((id) => !opens.has(id)), now);
     const people = [
-      ...tellShared(db, me, ask.id, wanted.filter((id) => !opens.has(id)), now),
+      ...tell,
       ...wanted.map((person) =>
         db
           .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
@@ -419,25 +432,26 @@ export async function createSpace(
       .prepare("SELECT kind, parent, created_by, deleted_at FROM spaces WHERE id = ?")
       .bind(ask.id)
       .first<{ kind: string; parent: string | null; created_by: string; deleted_at: number | null }>();
+    let batch = people;
     if (there) {
       const same = there.created_by === me && there.kind === ask.kind && there.parent === ask.parent.id && there.deleted_at === null;
       if (!same) return "taken" as const;
       await ask.first?.();
-      if (wanted.length > 0) await db.batch(people);
     } else {
       await ask.first?.();
       const etag = await makeManifest(env, ask.id, ask.name);
       if (etag === null) throw new Error("the bucket refused the manifest");
-      await db.batch([
+      batch = [
         db
           .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, ?, ?)")
           .bind(ask.id, ask.kind, ask.name, me, now, etag, ask.parent.id),
         ...people,
-      ]);
+      ];
     }
+    const told = batch.length > 0 ? toldIn(batch, await db.batch(batch), tell) : [];
     const made = await readSpace(db, auth, ask.id);
     if (!made) throw new Error("the space did not land");
-    return made;
+    return { space: made, told };
   });
 }
 
@@ -469,14 +483,14 @@ export type TeamAsk = { id: string; name: string; people: readonly string[] };
  * added, while its maker is still on it. "taken" when the id is anybody
  * else's, or is something else.
  *
- * Everyone but its maker is told they were added, in rows that carry `now`.
+ * Everyone but its maker is told they were added: `told` is those rows.
  */
 export async function createTeam(
   env: Env,
   auth: Auth,
   ask: TeamAsk,
   now = Date.now(),
-): Promise<Space | { unknown: string[] } | "taken" | "named" | null> {
+): Promise<Shared | { unknown: string[] } | "taken" | "named" | null> {
   return withDb(env, async (db) => {
     const me = auth.memberId;
     const wanted = [...new Set(ask.people)].filter((id) => id !== me);
@@ -488,7 +502,8 @@ export async function createTeam(
       db
         .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
         .bind(person, ask.id, me, now);
-    const people = [...tellShared(db, me, ask.id, wanted, now), ...wanted.map(on)];
+    const tell = tellShared(db, me, ask.id, wanted, now);
+    const people = [...tell, ...wanted.map(on)];
     const there = await db
       .prepare(
         `SELECT s.kind, s.deleted_at,
@@ -497,25 +512,26 @@ export async function createTeam(
       )
       .bind(ask.id, me)
       .first<{ kind: string; deleted_at: number | null; mine: number }>();
+    let batch = people;
     if (there) {
       if (there.kind !== "team" || there.deleted_at !== null || !there.mine) return "taken" as const;
-      if (people.length > 0) await db.batch(people);
     } else {
       if (await db.prepare("SELECT 1 AS there FROM spaces WHERE id = ?").bind(ask.id).first()) return "taken" as const;
       if (await namedAlready(db, me, ask.name, ask.id)) return "named" as const;
       const etag = await makeManifest(env, ask.id, ask.name);
       if (etag === null) throw new Error("the bucket refused the manifest");
-      await db.batch([
+      batch = [
         db
           .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'team', ?, ?, ?, ?)")
           .bind(ask.id, ask.name, me, now, etag),
         on(me),
         ...people,
-      ]);
+      ];
     }
+    const told = batch.length > 0 ? toldIn(batch, await db.batch(batch), tell) : [];
     const made = await readSpace(db, auth, ask.id);
     if (!made) throw new Error("the space did not land");
-    return made;
+    return { space: made, told };
   });
 }
 
@@ -565,8 +581,9 @@ export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): 
 
 /**
  * Share something with one more person, who is told so unless they could
- * open it already, in a row that carries `at`. "missing" when that id is not
- * a person here; adding someone already on it changes nothing.
+ * open it already: `told` is that row, or nothing. "missing" when that id is
+ * not a person here; adding someone already on it changes nothing, and tells
+ * nobody.
  */
 export async function addToSpace(
   env: Env,
@@ -574,10 +591,11 @@ export async function addToSpace(
   space: Space,
   person: string,
   at = Date.now(),
-): Promise<Space | "missing" | null> {
+): Promise<Shared | "missing" | null> {
   return withDb(env, async (db) => {
-    await db.batch([
-      ...tellShared(db, auth.memberId, space.id, space.above.includes(person) ? [] : [person], at),
+    const tell = tellShared(db, auth.memberId, space.id, space.above.includes(person) ? [] : [person], at);
+    const batch = [
+      ...tell,
       // `SELECT … FROM members` is the check: no row for a person who is not here.
       db
         .prepare(
@@ -585,9 +603,10 @@ export async function addToSpace(
            SELECT id, ?2, ?3, ?4 FROM members WHERE id = ?1 AND disabled = 0`,
         )
         .bind(person, space.id, auth.memberId, at),
-    ]);
+    ];
+    const told = toldIn(batch, await db.batch(batch), tell);
     const now = await readSpace(db, auth, space.id);
-    return now && now.members.includes(person) ? now : ("missing" as const);
+    return now && now.members.includes(person) ? { space: now, told } : ("missing" as const);
   });
 }
 

@@ -214,10 +214,11 @@ function changesAt(file: string): DocumentChange[] {
 /** Who is told that a document on screen changed (`Documents.onChange`). */
 const changed = new Set<(change: DocumentChange) => void>();
 
-/** Who is told that a note's text was written here (`Documents.onLinksSaved`). */
+/** Who is told that a note's links were written here (`Documents.onLinksSaved`). */
 const linksSaved = new Set<(path: string) => void>();
-/** A note's text is on disk, where `cloud_linkers` reads it. A check here
- *  costs no request, so every write of a note says so, whatever it changed. */
+/** A note's text or its sidecar is on disk, where `cloud_linkers` reads its
+ *  links, its comments' among them. A check here costs no request, so every
+ *  write of a note says so, whatever it changed. */
 const wrote = (path: string) => {
   if (MD_EXT_RE.test(path)) for (const cb of linksSaved) cb(path);
 };
@@ -249,6 +250,7 @@ const documents: Documents = {
     const sidecar = metaFileOf(path);
     if (text === undefined) {
       await write(sidecar, meta, null);
+      wrote(path);
       return { rev: null };
     }
     const meanwhile = sidecarWhileWriting(await readMeta(path), meta);

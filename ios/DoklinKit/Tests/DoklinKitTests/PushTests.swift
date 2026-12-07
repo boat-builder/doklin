@@ -3,8 +3,9 @@
 // the engine are held to, verify-harness/push-fixture.json), which of
 // Apple's services a build is on, where a workspace stands for this device
 // and the words for it, what the app and its notification extension tell
-// each other, and each notification said once. The sign-up itself, and what
-// a worker then hands the relay, are driven against a worker in
+// each other, each notification said once, and which banners come down once
+// what they are of is read. The sign-up itself, what a worker then hands the
+// relay, and a read on another device are driven against a worker in
 // EngineLiveTests.
 
 import XCTest
@@ -22,6 +23,29 @@ private func suite() throws -> UserDefaults {
     try XCTUnwrap(UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)"))
 }
 
+/// The banners a test says are up, in place of iOS's.
+@MainActor
+final class Banners: PushBanners {
+    private(set) var up: [PushBanner]
+    /// Each time some were taken down: their keys.
+    private(set) var takenDown: [[String]] = []
+
+    init(_ up: [PushBanner] = []) {
+        self.up = up
+    }
+
+    func put(_ banners: [PushBanner]) {
+        up = banners
+    }
+
+    func shown() async -> [PushBanner] { up }
+
+    func takeDown(_ keys: [String]) async {
+        takenDown.append(keys)
+        up.removeAll { keys.contains($0.key) }
+    }
+}
+
 final class PushTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Payload: Decodable {
@@ -33,11 +57,26 @@ final class PushTests: XCTestCase {
             let unread: Int
         }
 
+        struct Read: Decodable {
+            struct Payload: Decodable {
+                let v: Int
+                let ws: String
+                let at: Double
+                let unread: Int
+                let left: [String]
+                let since: Double
+            }
+
+            let sealed: String
+            let payload: Payload
+        }
+
         let secret: String
         let keyId: String
         let key: String
         let sealed: String
         let payload: Payload
+        let read: Read
     }
 
     private func fixture() throws -> Fixture {
@@ -87,9 +126,116 @@ final class PushTests: XCTestCase {
     }
 
     func testWhatAppleHandsOverNamesTheNotificationOnceTheExtensionHasOpenedIt() {
-        let named = PushInfo.named([PushInfo.sealed: "x", PushInfo.key: "y", PushInfo.id: "n-1", PushInfo.ws: "w-1"])
-        XCTAssertEqual(named?.id, "n-1")
-        XCTAssertEqual(named?.ws, "w-1")
+        let written: [AnyHashable: Any] = [
+            PushInfo.sealed: "x", PushInfo.key: "y", PushInfo.id: "n-1", PushInfo.ws: "w-1", PushInfo.at: 1_782_900_000_000.0,
+        ]
+        XCTAssertEqual(PushInfo.named(written), PushInfo.Named(id: "n-1", ws: "w-1", at: 1_782_900_000_000))
+        // As iOS hands a number back.
+        var bridged = written
+        bridged[PushInfo.at] = NSNumber(value: 1_782_900_000_000.0)
+        XCTAssertEqual(PushInfo.named(bridged)?.at, 1_782_900_000_000)
+        // One that did not say when it was written is still named.
+        XCTAssertEqual(PushInfo.named([PushInfo.id: "n-1", PushInfo.ws: "w-1"]), PushInfo.Named(id: "n-1", ws: "w-1"))
+        XCTAssertNil(PushInfo.named([PushInfo.sealed: "x", PushInfo.key: "y"]), "what does not open names nothing")
+    }
+
+    /// Word of what is left unread after a read somewhere else, as the
+    /// worker seals it: the same example the worker's tests open.
+    func testWordOfAReadOpensUnderThisDevicesKeyAsWhatIsLeftUnread() throws {
+        #if canImport(CryptoKit)
+        let fixture = try fixture()
+        let secret = try XCTUnwrap(Data(base64Encoded: fixture.secret))
+        let word = try XCTUnwrap(PushSeal.openRead(fixture.read.sealed, keyId: fixture.keyId, secret: secret))
+        XCTAssertEqual(word.v, fixture.read.payload.v)
+        XCTAssertEqual(word.ws, fixture.read.payload.ws)
+        XCTAssertEqual(word.at, fixture.read.payload.at)
+        XCTAssertEqual(word.unread, fixture.read.payload.unread)
+        XCTAssertEqual(word.left, fixture.read.payload.left)
+        XCTAssertEqual(word.since, fixture.read.payload.since)
+        XCTAssertEqual(word.read, PushRead(ws: word.ws, left: Set(word.left), since: word.since, upTo: word.at))
+
+        // Neither opens as the other: they are told apart by what they hold.
+        XCTAssertNil(PushSeal.open(fixture.read.sealed, keyId: fixture.keyId, secret: secret))
+        XCTAssertNil(PushSeal.openRead(fixture.sealed, keyId: fixture.keyId, secret: secret))
+        XCTAssertNil(PushSeal.openRead(fixture.read.sealed, keyId: "00000000000000ff", secret: secret))
+        // A format this build does not know says nothing.
+        let key = PushSeal.key(secret: secret, keyId: fixture.keyId)
+        let newer = Data(#"{"v":2,"kind":"read","ws":"w-1","at":5,"unread":0,"left":[]}"#.utf8)
+        let sealed = try XCTUnwrap(try AES.GCM.seal(newer, using: key).combined).base64EncodedString()
+        XCTAssertNil(PushSeal.openRead(sealed, keyId: fixture.keyId, secret: secret))
+        #else
+        throw XCTSkip("CryptoKit is Apple's: the app's check on a Mac runs this (ios.yml)")
+        #endif
+    }
+
+    /// The fixture's word, as it is written: what the worker's own test
+    /// opens (cloud-worker/test/run.mjs), read here without CryptoKit.
+    func testWordOfAReadIsReadByTheNamesTheWorkerWritesItIn() throws {
+        let example = try XCTUnwrap(
+            (try JSONSerialization.jsonObject(
+                with: Data(contentsOf: repository.appendingPathComponent("verify-harness/push-fixture.json"))
+            ) as? [String: Any])?["read"] as? [String: Any]
+        )
+        let payload = try JSONSerialization.data(withJSONObject: try XCTUnwrap(example["payload"]))
+        let word = try JSONDecoder().decode(PushedRead.self, from: payload)
+        XCTAssertEqual(word.v, Pushed.format)
+        XCTAssertEqual(word.ws, "w-5eed0001")
+        XCTAssertEqual(word.at, 1_782_900_060_000)
+        XCTAssertEqual(word.unread, 2)
+        XCTAssertEqual(word.left, ["n-0123456789abcdef", "n-00000000000000aa"])
+        XCTAssertEqual(word.since, 1_782_899_000_000)
+        // Where `left` is every unread one, it says no `since`.
+        let whole = try JSONDecoder().decode(PushedRead.self, from: Data(#"{"v":1,"kind":"read","ws":"w-1","at":9,"unread":0,"left":[]}"#.utf8))
+        XCTAssertEqual(whole.read, PushRead(ws: "w-1", left: [], upTo: 9))
+    }
+
+    @MainActor
+    func testTheBannersOfWhatWasReadComeDownAndNoOthers() async {
+        func banner(_ id: String, ws: String = "w-1", at: Double? = 100) -> PushBanner {
+            PushBanner(key: "\(ws)/\(id)", named: PushInfo.Named(id: id, ws: ws, at: at))
+        }
+        // Everything of w-1's up to when the word was worked out, but what
+        // is left unread.
+        let read = PushRead(ws: "w-1", left: ["n-2"], upTo: 200)
+        XCTAssertTrue(read.covers(banner("n-1").named))
+        XCTAssertFalse(read.covers(banner("n-2").named), "still unread")
+        XCTAssertFalse(read.covers(banner("n-1", ws: "w-2").named), "another workspace's")
+        XCTAssertTrue(read.covers(banner("n-3", at: 200).named))
+        XCTAssertFalse(read.covers(banner("n-3", at: 201).named), "written after the word: whoever said it did not know of it")
+        XCTAssertFalse(read.covers(banner("n-4", at: nil).named), "one that cannot be placed stays")
+        // More unread than the word lists: only what was written after the
+        // oldest it lists is known to be read.
+        let cut = PushRead(ws: "w-1", left: ["n-2"], since: 50, upTo: 200)
+        XCTAssertTrue(cut.covers(banner("n-1", at: 51).named))
+        XCTAssertFalse(cut.covers(banner("n-1", at: 50).named))
+        XCTAssertFalse(cut.covers(banner("n-1", at: 10).named))
+
+        let shown = Banners([
+            banner("n-1"), banner("n-2"), banner("n-1", ws: "w-2"), banner("n-3", at: 201), banner("n-4", at: nil), banner("n-5", at: 7),
+        ])
+        await shown.clear(read)
+        XCTAssertEqual(shown.up.map(\.key), ["w-1/n-2", "w-2/n-1", "w-1/n-3", "w-1/n-4"])
+        XCTAssertEqual(shown.takenDown, [["w-1/n-1", "w-1/n-5"]], "in one go")
+        await shown.clear(read)
+        XCTAssertEqual(shown.takenDown.count, 1, "nothing to take down asks iOS nothing")
+    }
+
+    func testAPageOfTheListSaysWhichBannersComeDown() throws {
+        func row(_ id: String, at: Int, read: Bool) throws -> CloudNotification {
+            try JSONDecoder().decode(CloudNotification.self, from: Data("""
+            {"id":"\(id)","kind":"mention","actor":"m-1","by":"Maya","text":"Maya mentioned you","name":null,"path":null,
+             "dir":false,"section":null,"library":false,"at":\(at),"read":\(read)}
+            """.utf8))
+        }
+        let rows = [try row("n-3", at: 300, read: false), try row("n-2", at: 200, read: true), try row("n-1", at: 100, read: true)]
+        // The whole list: everything up to its newest row but what it shows unread.
+        let whole = PushRead(ws: "w-1", newest: CloudNotifications(items: rows, unread: 1, next: nil))
+        XCTAssertEqual(whole, PushRead(ws: "w-1", left: ["n-3"], upTo: 300))
+        // There are older rows: what was written when its last was, or
+        // before, is not this page's to say.
+        let first = PushRead(ws: "w-1", newest: CloudNotifications(items: rows, unread: 1, next: "100.n-1"))
+        XCTAssertEqual(first, PushRead(ws: "w-1", left: ["n-3"], since: 100, upTo: 300))
+        XCTAssertNil(PushRead(ws: "w-1", newest: CloudNotifications(items: [], unread: 0, next: nil)), "no rows say nothing")
     }
 
     func testABuildSaysWhichOfApplesServicesGaveItsAddress() {
@@ -201,16 +347,27 @@ final class PushTests: XCTestCase {
 
         // Unread: the icon says every workspace's, added up.
         XCTAssertEqual(shared.unread, 0)
-        shared.setUnread(3, for: "w-1")
-        shared.setUnread(4, for: "w-2")
+        XCTAssertTrue(shared.setUnread(3, for: "w-1", at: 1_000))
+        XCTAssertTrue(shared.setUnread(4, for: "w-2", at: 1_000))
         XCTAssertEqual(shared.unread, 7)
-        shared.setUnread(5, for: "w-1")
+        XCTAssertTrue(shared.setUnread(5, for: "w-1", at: 2_000))
         XCTAssertEqual(shared.unread, 9, "a workspace's newest count takes the place of its last")
+        // Apple hands them over in no promised order: what was written
+        // before the one that last said the count says nothing new.
+        XCTAssertFalse(shared.setUnread(0, for: "w-1", at: 1_500), "word of a read, from before the notification after it")
+        XCTAssertEqual(shared.unread, 9)
+        XCTAssertTrue(shared.setUnread(4, for: "w-1", at: 2_000), "the same moment is taken as it comes")
+        XCTAssertTrue(shared.setUnread(5, for: "w-1", at: nil), "and so is what does not say when")
+        XCTAssertFalse(shared.setUnread(1, for: "w-1", at: 1_999))
+        XCTAssertEqual(shared.unread, 9)
         // The app knows better once it has asked: these, and no others.
         shared.keep(unread: ["w-1": 0, "w-3": 2])
         XCTAssertEqual(shared.unread, 2, "w-2 is no longer on this device")
-        shared.setUnread(-4, for: "w-3")
+        XCTAssertTrue(shared.setUnread(6, for: "w-2", at: 500), "and what last counted there is forgotten with it")
+        shared.keep(unread: ["w-1": 0, "w-3": 2])
+        XCTAssertTrue(shared.setUnread(-4, for: "w-3", at: nil))
         XCTAssertEqual(shared.unread, 0)
+        XCTAssertFalse(shared.setUnread(3, for: "w-1", at: 1_999), "what the app asked does not make old word new")
         XCTAssertTrue(shared.said("n-3"), "one does not touch the other")
     }
 
