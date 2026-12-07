@@ -45,6 +45,16 @@ extension Workspace {
         Sections.place(of: path, in: status)
     }
 
+    /// The id of the section a path is in, as a document's `section` names
+    /// it (`WorkspaceDocument`): nil for Library, and for a path in no
+    /// section. The Mac's `sectionIdOf` (src/cloud.ts).
+    public func section(of path: String) -> String? {
+        switch place(of: path) {
+        case .mine(let space), .team(let space), .share(let space): return space.id
+        case .library, .nowhere: return nil
+        }
+    }
+
     public func space(id: String) -> SpaceStatus? {
         status?.spaces.first { $0.id == id }
     }

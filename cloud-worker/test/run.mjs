@@ -7348,6 +7348,123 @@ await test("links: what a document links to and what links to it — as its agen
   assert.ok(db.value("SELECT COUNT(*) FROM links WHERE target = ?", entryAt(storedManifest(), "Other/renamed.md")[0]) >= 2);
 });
 
+await test("links: a comment links a document as a note does — an agent's comment gets each link its record by its path, a read of the comments says what each opens now, as its person can open it, and a write of the text keeps the records comments go by", async () => {
+  const [pat, alice] = [as(PAT_BOT), as(ALICE_BOT)];
+  for (const [p, text] of [
+    ["Library/Said/aim", "# Aim\n"],
+    ["Library/Said/note", "# Note\n\nWe sail from the harbour, towards [aim](aim.md).\n"],
+    ["Library/Said/ref", "# Ref\n"],
+    ["My files/Deals/terms", "# Terms\n"],
+    ["My files/own", "# Own\n"],
+  ]) {
+    const made = await put(pat, p, text);
+    assert.equal(made.status, 201, `${p}: ${made.text}`);
+  }
+  const [aim] = entryAt(storedManifest(), "Said/aim.md");
+  const [ref] = entryAt(storedManifest(), "Said/ref.md");
+  const [terms] = entryAt(spaceManifest(DEALS.id), "terms.md");
+  const [own] = entryAt(spaceManifest(privateOf(PAT)), "own.md");
+  const say = (api, body) => api("/api/agent/comments", { method: "POST", body: { path: "Library/Said/note", ...body } });
+  const read = async (api) => (await api("/api/agent/comments?path=Library%2FSaid%2Fnote")).json.threads;
+
+  // A dry run says what each link would open, and writes nothing.
+  const words = "See [ref](ref.md), [the terms](<../../My files/Deals/terms.md>), [own](<../../My files/own.md>), [the web](https://example.com/) and [nowhere](gone.md).";
+  const opens = [
+    { words: "ref", path: "Library/Said/ref" },
+    { words: "the terms", path: "My files/Deals/terms" },
+    { words: "own", path: "My files/own" },
+    { words: "nowhere", closed: true },
+  ];
+  const before = etagNow();
+  const dry = await say(pat, { on: "the harbour", body: words, dryRun: true });
+  assert.deepEqual([dry.status, dry.json.written, dry.json.links], [200, false, opens], dry.text);
+  assert.equal(etagNow(), before);
+
+  const said = await say(pat, { on: "the harbour", body: words });
+  assert.equal(said.status, 201, said.text);
+  assert.deepEqual(said.json.links, opens, "each link to a document, as doklin names it; one that opens nothing is closed; the web is no link of these");
+  const stored = () => recordsOf(textAt("Said/note.meta.jsonl"));
+  assert.equal(stored().find((r) => r.t === "mthread").comments[0].body, words, "the comment is stored as it was written");
+  assert.deepEqual(
+    linkRecordsOf(textAt("Said/note.meta.jsonl")),
+    [
+      { id: "../../My files/Deals/terms.md", file: terms },
+      { id: "../../My files/own.md", file: own },
+      { id: "aim.md", file: aim },
+      { id: "ref.md", file: ref },
+    ],
+    "a record for each, by its path as Pat names it, in any section; the note's own stays",
+  );
+
+  // Renamed and moved: the comment's words stay, and a read says where each
+  // link leads now, for whoever can open it.
+  for (const [from, to] of [
+    ["Library/Said/ref", "Library/Elsewhere/reference"],
+    ["My files/Deals/terms", "My files/Deals/terms-2"],
+  ]) {
+    assert.equal((await pat("/api/agent/move", { method: "POST", body: { from, to } })).status, 200);
+  }
+  const [thread] = await read(pat);
+  assert.deepEqual(thread.comments.map((c) => [c.body, c.links]), [
+    [
+      words,
+      [
+        { words: "reference", path: "Library/Elsewhere/reference" },
+        { words: "the terms", path: "My files/Deals/terms-2" },
+        { words: "own", path: "My files/own" },
+        { words: "nowhere", closed: true },
+      ],
+    ],
+  ]);
+  assert.deepEqual(
+    (await read(alice))[0].comments[0].links,
+    [
+      { words: "reference", path: "Library/Elsewhere/reference" },
+      { words: "the terms", closed: true },
+      { words: "own", closed: true },
+      { words: "nowhere", closed: true },
+    ],
+    "a section Alice is not in, somebody's My files and a file never made: one answer",
+  );
+
+  // A reply that links by the words a comment already has goes by its record;
+  // one with no link says nothing of links, and the records stay.
+  const again = await say(alice, { thread: thread.id, body: "Is [ref](ref.md) the one? And [mine](<../../My files/own.md>)?" });
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(again.json.links, [{ words: "reference", path: "Library/Elsewhere/reference" }, { words: "mine", closed: true }], "by the record there is: never another file that now has that path, nor Alice's own My files");
+  const plain = await say(pat, { thread: thread.id, body: "Yes." });
+  assert.deepEqual([plain.status, plain.json.links], [200, undefined]);
+  assert.equal(linkRecordsOf(textAt("Said/note.meta.jsonl")).length, 4);
+  assert.deepEqual((await read(pat))[0].comments.map((c) => (c.links ?? []).length), [4, 2, 0]);
+
+  // A write of the text keeps the records its comments go by, and drops the
+  // one its own link no longer uses.
+  const shown = await pat(docUrl("Library/Said/note"));
+  const rewritten = await pat(docUrl("Library/Said/note"), {
+    method: "PUT",
+    body: shown.text.replace(", towards [aim](aim.md)", ""),
+    headers: { "if-rev": shown.headers.get("x-doklin-rev") },
+  });
+  assert.equal(rewritten.status, 200, rewritten.text);
+  assert.deepEqual(linkRecordsOf(textAt("Said/note.meta.jsonl")), [
+    { id: "../../My files/Deals/terms.md", file: terms },
+    { id: "../../My files/own.md", file: own },
+    { id: "ref.md", file: ref },
+  ]);
+  assert.equal((await read(pat))[0].comments[0].links.length, 4, "and they still open what they did");
+
+  // What links to a document is what a note's text links: a comment's link is not counted.
+  assert.deepEqual((await pat(linksUrl("Library/Elsewhere/reference", "&to=1"))).json.to, []);
+  assert.deepEqual((await pat(linksUrl("Library/Said/note", "&from=1"))).json.from, []);
+
+  // On an html page a comment's link starts from the page's folder too.
+  assert.equal((await pat(docUrl("Library/Said/page", "html"), { method: "PUT", body: "<h1>Sightings</h1><p>None yet.</p>" })).status, 201);
+  const onPage = await pat("/api/agent/comments", { method: "POST", body: { path: "Library/Said/page", on: "Sightings", body: "As [aim](aim.md) says." } });
+  assert.equal(onPage.status, 201, onPage.text);
+  assert.deepEqual(onPage.json.links, [{ words: "aim", path: "Library/Said/aim" }]);
+  assert.deepEqual(linkRecordsOf(textAt("Said/page.meta.jsonl")), [{ id: "aim.md", file: aim }]);
+});
+
 await test("links: a public page follows a link with a record to its document's page, a named one by its name now; a Copy link of this workspace too; anything else is its words", async () => {
   const pat = as(PAT_BOT);
   const ws = JSON.parse(fake.store.get("workspace.json").bytes.toString("utf8")).id;

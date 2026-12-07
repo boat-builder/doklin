@@ -181,7 +181,7 @@ struct VersionView: View {
             if workspace.files.exists(path) {
                 route.append(.document(path))
             } else {
-                failure = "\(DocLinks.name(of: path)) is not in this workspace."
+                failure = LinkProblem.notHere(path)
             }
         case .heading(let fragment):
             let wanted = DocLinks.slug(fragment)
@@ -191,7 +191,7 @@ struct VersionView: View {
         case .external(let address):
             if let url = URL(string: address) { openInSystem(url) }
         case .nowhere:
-            failure = "That link leads outside this workspace."
+            failure = LinkProblem.outside
         }
     }
 

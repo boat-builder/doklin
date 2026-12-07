@@ -5,7 +5,10 @@
 // And links from a note to other documents, held to the cases the Mac's are
 // (verify-harness/links-fixture.json, which verify-harness/doclinks.test.mjs
 // checks the TypeScript against): the key a link's record is filed under,
-// the path between two notes, and what a link opens and shows. And how the
+// the path between two notes, and what a link opens and shows; the links a
+// comment's words write, what a pick in a comment's field writes and
+// files, and the records a sidecar holds with its comments' links; the
+// documents the `@` list offers, with what it says of them; and how the
 // notes that link to a document are listed (`LinkedFrom`).
 
 import XCTest
@@ -19,7 +22,7 @@ final class LinksTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Key: Decodable { let href: String; let key: String? }
         struct Between: Decodable { let from: String; let to: String; let path: String }
-        struct Record: Decodable { let id: String; let file: String }
+        struct Record: Decodable, Equatable { let id: String; let file: String }
         struct Resolve: Decodable {
             let about: String
             let note: String
@@ -30,10 +33,34 @@ final class LinksTests: XCTestCase {
             let opens: String?
             let shown: String
         }
+        struct Found: Decodable, Equatable { let at: Int; let end: Int; let words: String; let href: String }
+        struct InWords: Decodable { let about: String; let text: String; let links: [Found] }
+        struct Pick: Decodable { let from: String; let doc: WorkspaceDocument; let link: String; let record: Record? }
+        struct From: Decodable { let path: String; let section: String? }
+        struct Sidecar: Decodable {
+            let about: String
+            let note: [Record]?
+            let bodies: [String]
+            let records: [Record]
+            let from: From
+            let known: Bool
+            let out: [Record]
+        }
+        struct Offered: Decodable { let about: String; let query: String; let note: String?; let recent: [String]; let paths: [String] }
+        struct WhoCanOpen: Decodable { let doc: WorkspaceDocument; let workspace: String; let said: String }
+        struct PickNotice: Decodable { let doc: WorkspaceDocument; let from: String?; let notice: String? }
+        struct FolderWithin: Decodable { let path: String; let inSection: Bool; let folder: String }
         let key: [Key]
         let relativePath: [Between]
         let documents: [WorkspaceDocument]
         let resolve: [Resolve]
+        let inWords: [InWords]
+        let wordsLink: [Pick]
+        let sidecar: [Sidecar]
+        let offered: [Offered]
+        let whoCanOpen: [WhoCanOpen]
+        let pickNotice: [PickNotice]
+        let folderWithin: [FolderWithin]
     }
 
     private static let fixture: Fixture = {
@@ -49,6 +76,10 @@ final class LinksTests: XCTestCase {
 
     private func records(_ list: [Fixture.Record]) -> [LinkRecord] {
         list.map { LinkRecord(id: JSString($0.id), file: JSString($0.file)) }
+    }
+
+    private func said(_ list: [LinkRecord]) -> [Fixture.Record] {
+        list.map { Fixture.Record(id: $0.id.string, file: $0.file.string) }
     }
 
     func testALinksRecordIsFiledUnderItsDestinationAsTheMacFilesIt() {
@@ -122,6 +153,111 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(none, MarkdownDocument.parse(source), "no records: the note as written")
     }
 
+    /* ---------- Links in a comment's words ---------- */
+
+    func testACommentsWordsWriteTheLinksTheyDoOnTheMac() {
+        XCTAssertFalse(Self.fixture.inWords.isEmpty)
+        for c in Self.fixture.inWords {
+            let found = DocLinks.links(inWords: c.text).map { Fixture.Found(at: $0.at, end: $0.end, words: $0.words, href: $0.href) }
+            XCTAssertEqual(found, c.links, c.about)
+        }
+    }
+
+    func testAPickInACommentsFieldWritesAndFilesWhatItDoesOnTheMac() {
+        XCTAssertFalse(Self.fixture.wordsLink.isEmpty)
+        for c in Self.fixture.wordsLink {
+            let link = DocLinks.wordsLink(from: c.from, to: c.doc)
+            XCTAssertEqual(link, c.link, c.doc.path)
+            XCTAssertEqual(DocLinks.wordsRecord(from: c.from, to: c.doc).map { said([$0]) } ?? [], c.record.map { [$0] } ?? [], c.doc.path)
+            // What is written is read back as it was meant: the whole of it
+            // one link, its words the document's name, its destination the
+            // one the record is filed under.
+            let read = DocLinks.links(inWords: link)
+            XCTAssertEqual(read.count, 1, link)
+            XCTAssertEqual(read.first?.at, 0, link)
+            XCTAssertEqual(read.first?.end, link.utf16.count, link)
+            XCTAssertEqual(read.first?.words, DocLinks.documentName(c.doc.path), link)
+            if let record = c.record { XCTAssertEqual(read.first.flatMap { DocLinks.key(of: $0.href) }, record.id, link) }
+        }
+    }
+
+    func testASidecarHoldsItsCommentsLinksAsTheMacs() {
+        XCTAssertFalse(Self.fixture.sidecar.isEmpty)
+        let index = DocumentIndex(Self.fixture.documents)
+        for c in Self.fixture.sidecar {
+            let out = DocLinks.forSidecar(
+                note: c.note.map(records), bodies: c.bodies, records: records(c.records), from: c.from.path, section: c.from.section,
+                documents: c.known ? index : nil
+            )
+            XCTAssertEqual(said(out), c.out, c.about)
+        }
+    }
+
+    /// A comment written here files the documents it links: by the pick
+    /// that made the link, else by its path where everyone who reads the
+    /// note can open what is there.
+    func testACommentFilesTheDocumentsItLinks() throws {
+        let index = DocumentIndex(Self.fixture.documents)
+        let note = "Library/Roadmap/q1.md"
+        var document = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil, html: nil)
+        try document.start(
+            on: "Ship the boat", body: "see [plan](plan.md) and [todo](<../../My files/todo.md>)", author: "Sherin", at: 5000, id: "t1"
+        )
+        // The plan is in Library, found by its path. The list is in My
+        // files, where a path may be anybody's: only the pick says whose.
+        // A pick whose link the words no longer write files nothing.
+        let picked = [LinkRecord(id: "../../My files/todo.md", file: "f-todo"), LinkRecord(id: "old.md", file: "f-old")]
+        document.fileLinks(picked: picked, from: note, section: nil, documents: index)
+        XCTAssertEqual(said(document.meta.links), [.init(id: "../../My files/todo.md", file: "f-todo"), .init(id: "plan.md", file: "f-plan")])
+        XCTAssertEqual(said(MetaFile.parse(document.metaText(fileExists: false) ?? "").links), said(document.meta.links))
+        // With no pick, the list alone gets no record; with none of the
+        // workspace's documents known, nothing is looked up.
+        var unpicked = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil, html: nil)
+        try unpicked.start(on: "Ship the boat", body: "see [plan](plan.md) and [todo](<../../My files/todo.md>)", author: "Sherin", at: 5000, id: "t1")
+        unpicked.fileLinks(picked: [], from: note, section: nil, documents: nil)
+        XCTAssertEqual(said(unpicked.meta.links), [])
+        unpicked.fileLinks(picked: [], from: note, section: nil, documents: index)
+        XCTAssertEqual(said(unpicked.meta.links), [.init(id: "plan.md", file: "f-plan")])
+        // A reply that links nothing new leaves the records as they are; a
+        // pick of a destination that has a record takes its place.
+        try document.reply(to: "t1", body: "thanks", author: "Sherin", at: 6000)
+        document.fileLinks(picked: [], from: note, section: nil, documents: index)
+        XCTAssertEqual(said(document.meta.links), [.init(id: "../../My files/todo.md", file: "f-todo"), .init(id: "plan.md", file: "f-plan")])
+        try document.reply(to: "t1", body: "the new [plan](plan.md)", author: "Sherin", at: 7000)
+        document.fileLinks(picked: [LinkRecord(id: "plan.md", file: "f-new")], from: note, section: nil, documents: index)
+        XCTAssertEqual(said(document.meta.links), [.init(id: "../../My files/todo.md", file: "f-todo"), .init(id: "plan.md", file: "f-new")])
+    }
+
+    /* ---------- The documents the `@` list offers ---------- */
+
+    func testTheListOffersTheDocumentsItDoesOnTheMac() {
+        XCTAssertFalse(Self.fixture.offered.isEmpty)
+        let index = DocumentIndex(Self.fixture.documents)
+        for c in Self.fixture.offered {
+            XCTAssertEqual(DocLinks.offered(for: c.query, note: c.note, in: index, recent: c.recent).map(\.path), c.paths, c.about)
+        }
+    }
+
+    func testTheListSaysOfADocumentWhatItDoesOnTheMac() {
+        XCTAssertFalse(Self.fixture.whoCanOpen.isEmpty)
+        for c in Self.fixture.whoCanOpen {
+            XCTAssertEqual(DocLinks.whoCanOpen(c.doc, workspace: c.workspace), c.said, c.doc.path)
+        }
+        XCTAssertFalse(Self.fixture.pickNotice.isEmpty)
+        for c in Self.fixture.pickNotice {
+            XCTAssertEqual(DocLinks.pickNotice(c.doc, from: c.from), c.notice, "\(c.doc.path) from \(c.from ?? "Library")")
+        }
+        XCTAssertEqual(DocLinks.sectionName("Library/GTM/launch-plan.md"), "Library")
+        XCTAssertEqual(DocLinks.sectionName("My files/todo.md"), "My files")
+        XCTAssertEqual(DocLinks.sectionName("Shared with me/Board/board-plan.md"), "Board")
+        XCTAssertEqual(DocLinks.sectionName("Shared with me/Budget.md"), "Budget", "a document shared on its own")
+        XCTAssertEqual(DocLinks.sectionName("Founders/Deals/terms.md"), "Founders", "a private library goes by its folder")
+        XCTAssertFalse(Self.fixture.folderWithin.isEmpty)
+        for c in Self.fixture.folderWithin {
+            XCTAssertEqual(DocLinks.folderWithin(c.path, inSection: c.inSection), c.folder, "\(c.path)\(c.inSection ? ", in a section" : "")")
+        }
+    }
+
     func testALinkToAPageIsTheAppsOwn() throws {
         let sent = "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=f-9c8b7a6d5e4f"
         XCTAssertTrue(Workspaces.isPageLink(try url(sent)))
@@ -176,7 +312,10 @@ final class LinksTests: XCTestCase {
         {"t":"tcols","id":"x","cols":[100]}
 
         """
-        let (during, then) = MetaFile.withRecords(disk, links: [LinkRecord(id: "b.md", file: "f-b")], people: [], directory: [])
+        let note = "Library/Roadmap/q1.md"
+        let (during, then) = MetaFile.withRecords(
+            disk, links: [LinkRecord(id: "b.md", file: "f-b")], people: [], directory: [], from: note, section: nil, documents: nil
+        )
         let first = MetaFile.parse(during ?? "")
         let last = MetaFile.parse(then ?? "")
         XCTAssertEqual(Set(first.links.map(\.id.string)), ["a.md", "b.md"])
@@ -184,12 +323,38 @@ final class LinksTests: XCTestCase {
         XCTAssertTrue((then ?? "").contains(#"{"t":"tcols","id":"x","cols":[100]}"#))
 
         // Nothing changes: nothing is written.
-        let same = MetaFile.withRecords(disk, links: [LinkRecord(id: "a.md", file: "f-a")], people: [], directory: [])
+        let same = MetaFile.withRecords(
+            disk, links: [LinkRecord(id: "a.md", file: "f-a")], people: [], directory: [], from: note, section: nil, documents: nil
+        )
         XCTAssertNil(same.whileWriting)
         XCTAssertNil(same.then)
         // No sidecar and no records: none is made.
-        let none = MetaFile.withRecords(nil, links: [], people: [], directory: [])
+        let none = MetaFile.withRecords(nil, links: [], people: [], directory: [], from: note, section: nil, documents: nil)
         XCTAssertNil(none.whileWriting)
         XCTAssertNil(none.then)
+    }
+
+    /// A save of the text keeps the records its comments' links go by: the
+    /// text no longer links the plan, a comment still does.
+    func testASaveKeepsTheRecordsItsCommentsUse() {
+        let onDisk = MetaFile.serialize({
+            var meta = EntityMeta()
+            meta.mthreads = [MdThread(id: "t1", comments: [CommentEntry(author: "Sherin", at: 1000, body: "as [the plan](./plan.md) says")])]
+            meta.links = [LinkRecord(id: "plan.md", file: "f-renamed"), LinkRecord(id: "old.md", file: "f-old")]
+            return meta
+        }())
+        let plan = MetaFile.withRecords(
+            onDisk, links: [LinkRecord(id: "new.md", file: "f-new")], people: [], directory: [],
+            from: "Library/Roadmap/q1.md", section: nil, documents: DocumentIndex(Self.fixture.documents)
+        )
+        XCTAssertEqual(
+            said(MetaFile.parse(plan.whileWriting ?? "").links),
+            [.init(id: "new.md", file: "f-new"), .init(id: "old.md", file: "f-old"), .init(id: "plan.md", file: "f-renamed")],
+            "while the text is written, the records of both texts"
+        )
+        XCTAssertEqual(
+            said(MetaFile.parse(plan.then ?? "").links), [.init(id: "new.md", file: "f-new"), .init(id: "plan.md", file: "f-renamed")],
+            "then the ones the new text and the comments use: the comment's by the record it had, not by what is at its path now"
+        )
     }
 }

@@ -17,6 +17,9 @@ public final class CommentsModel {
     /// Whom the document's mentions mean, from its sidecar: what a
     /// comment's pills are drawn by.
     public private(set) var records: [PersonRecord] = []
+    /// The files the document's links mean, from its sidecar: what a
+    /// comment's links go by.
+    public private(set) var links: [LinkRecord] = []
     /// A change is being written.
     public private(set) var busy = false
 
@@ -59,25 +62,73 @@ public final class CommentsModel {
         let document = try? read().document
         threads = document?.threads ?? []
         records = document?.meta.people ?? []
+        links = document?.meta.links ?? []
     }
 
-    /* ---------- People ---------- */
+    /* ---------- What a comment shows ---------- */
 
-    /// What a comment says, as its mentions show: each with its person's
-    /// name now. The comment keeps the words it was written with.
-    public func parts(of entry: CommentEntry) -> [MentionPart] {
-        Mentions.parts(of: entry.body.string, records: records, people: workspace.mentionable)
+    /// What a comment says, as it shows: each mention with its person's
+    /// name now, each link to a document with where its file is now. The
+    /// comment keeps the words it was written with.
+    public func parts(of entry: CommentEntry) -> [WordsPart] {
+        Words.parts(
+            of: entry.body.string,
+            people: Words.People(records: records, list: workspace.mentionable),
+            links: Words.Links(from: path, records: links, documents: workspace.knownDocuments)
+        )
     }
 
-    /// The people a field offers for what was typed after an `@`: who can
-    /// open the document first.
-    public func offered(for query: String) -> [(person: MentionPerson, opens: Bool)] {
-        Mentions.offered(for: query, people: workspace.mentionable, readers: workspace.readers(of: path))
+    /// Where a tap on a comment's link leads.
+    public enum Followed: Equatable, Sendable {
+        /// The document at this path opens.
+        case open(String)
+        /// It opens nothing, and this says why.
+        case problem(String)
     }
 
-    /// How many people a field's list shows at once (`BOX_ROWS`,
-    /// src/CommentsRail.tsx).
-    public static let offeredAtOnce = 6
+    /// Follow the address of a comment's link (`Words.follow`), written
+    /// from this document. Nil for what is no path to a document, which no
+    /// such link is.
+    public func follow(_ href: String) -> Followed? {
+        switch DocLinks.target(of: href, from: path) {
+        case .document(let to):
+            return workspace.files.exists(to) ? .open(to) : .problem(LinkProblem.notHere(to))
+        case .nowhere:
+            return .problem(LinkProblem.outside)
+        case .heading, .external:
+            return nil
+        }
+    }
+
+    /// What a tap on a link whose file this person can't open says.
+    public var closedProblem: String { LinkProblem.closed(in: workspace.name) }
+
+    /* ---------- The list `@` opens ---------- */
+
+    /// The section the document is in, as a document's `section` names
+    /// it: nil for Library.
+    public var section: String? { workspace.section(of: path) }
+
+    /// What the list offers a field from: the workspace's people, unless
+    /// the document is in no section, where nobody is there to mention; who
+    /// can open the document; and the workspace's documents, once they are
+    /// known.
+    public var source: AtSource {
+        let nobody = workspace.status == nil || workspace.place(of: path) == .nowhere
+        return AtSource(
+            people: nobody ? nil : workspace.mentionable,
+            readers: workspace.readers(of: path),
+            documents: AtSource.Documents(
+                index: workspace.knownDocuments, from: path, recent: workspace.recent?.files.map(\.path) ?? []
+            )
+        )
+    }
+
+    /// What a field's text is asking the list for; nil when the list is
+    /// not up. `settled`: where what was picked already ends.
+    public func asking(in text: String, from settled: Int) -> AtList.Asking? {
+        AtList.asking(in: text, from: settled, source: source, today: Dates.today())
+    }
 
     /// What picking `person` in a field tells the author, when it tells
     /// them anything: the document, or the field (`picked`), already means
@@ -103,18 +154,34 @@ public final class CommentsModel {
         PersonRecord(id: JSString(Mentions.fold(person.name)), member: JSString(person.id))
     }
 
+    /// What picking `document` in a field writes, and the record it files
+    /// so that the link is to that file whatever is at its path later (nil
+    /// for a document never synced, which its path finds).
+    public func link(to document: WorkspaceDocument) -> (words: String, record: LinkRecord?) {
+        (DocLinks.wordsLink(from: path, to: document), DocLinks.wordsRecord(from: path, to: document))
+    }
+
+    /// What picking `document` tells the author, when the people who read
+    /// this document are not all people who can open that one. As a Mac
+    /// says it (`pickedDocInComment`, src/App.tsx: change both).
+    public func notice(onPicking document: WorkspaceDocument) -> String? {
+        DocLinks.pickNotice(document, from: section)
+    }
+
     /* ---------- Changing ---------- */
 
     /// Start a thread on `words` of the note. `picked`: the people chosen
-    /// from the field's list, each to be filed under the name it wrote.
-    public func start(on words: String, saying body: String, picked: [PersonRecord] = []) async throws {
-        try await change(picked: picked) { document, author, now, random in
+    /// from the field's list, each to be filed under the name it wrote;
+    /// `links`: the documents chosen there, each under the destination it
+    /// wrote.
+    public func start(on words: String, saying body: String, picked: [PersonRecord] = [], links: [LinkRecord] = []) async throws {
+        try await change(picked: picked, links: links) { document, author, now, random in
             try document.start(on: words, body: body, author: author, at: now, id: document.freshId(using: &random))
         }
     }
 
-    public func reply(to id: String, saying body: String, picked: [PersonRecord] = []) async throws {
-        try await change(picked: picked) { document, author, now, _ in
+    public func reply(to id: String, saying body: String, picked: [PersonRecord] = [], links: [LinkRecord] = []) async throws {
+        try await change(picked: picked, links: links) { document, author, now, _ in
             try document.reply(to: id, body: body, author: author, at: now)
         }
     }
@@ -136,7 +203,8 @@ public final class CommentsModel {
     }
 
     private func change(
-        picked: [PersonRecord] = [], _ edit: (inout DocumentComments, String, Double, inout SystemRandomNumberGenerator) throws -> Void
+        picked: [PersonRecord] = [], links: [LinkRecord] = [],
+        _ edit: (inout DocumentComments, String, Double, inout SystemRandomNumberGenerator) throws -> Void
     ) async throws {
         busy = true
         defer { busy = false }
@@ -149,8 +217,10 @@ public final class CommentsModel {
         } catch let refusal as CommentRefusal {
             throw DoklinError(refusal.message)
         }
-        // Whom the comments mention goes into the sidecar with them.
+        // Whom the comments mention, and the documents they link, go into
+        // the sidecar with them.
         document.filePeople(picked: picked, directory: workspace.mentionable)
+        document.fileLinks(picked: links, from: path, section: section, documents: workspace.knownDocuments)
         // Only what changed is written: a file written for nothing is one
         // more change for every other device to take.
         var changed: [String] = []

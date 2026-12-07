@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -36,6 +37,7 @@ import { insertTable } from "./tableCommands";
 import { TABLE_MENU_EVENT, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
 import TableMenu from "./TableMenu";
 import { keys } from "./keys";
+import { linkToFollow } from "./commentWords";
 import { linkOpenPlugin, openInBrowserTab, type LinkOpener } from "./linkOpen";
 import {
   configureLinkMark,
@@ -67,7 +69,7 @@ import {
   refreshThreadBodies,
   type CommentEntry,
 } from "./criticMark";
-import CommentsRail, { type RailThread, type EditTarget, type RailPeople } from "./CommentsRail";
+import CommentsRail, { type RailThread, type EditTarget, type RailLinks, type RailPeople } from "./CommentsRail";
 import DocOutline from "./DocOutline";
 import CalloutPicker from "./CalloutPicker";
 import {
@@ -210,6 +212,9 @@ type Props = {
   // Whom a comment can mention (CommentsRail), read live. Omit where nobody
   // can be mentioned.
   railPeople?: RailPeople;
+  // The documents a comment can link, and what its links go by
+  // (CommentsRail), read live. Omit where the note is in no workspace.
+  railLinks?: RailLinks;
   // The editor showed its links anew for a change of `links` (a rename
   // while the note is open): its markdown now. Not an edit: the host takes
   // it as its baseline when nothing was unsaved before. The host's copy is
@@ -336,6 +341,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     linkRecords,
     personRecords,
     railPeople,
+    railLinks,
     onRelinked,
     onLeaveTop,
     onNotice,
@@ -404,6 +410,16 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onTableWidthsRef.current = onTableWidths;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
+  // A comment's links go where the note's own do.
+  const railLinksOpen = useMemo(
+    (): RailLinks | undefined =>
+      railLinks && {
+        ...railLinks,
+        onOpen: (link, newTab) =>
+          (onOpenLinkRef.current ?? openInBrowserTab)(linkToFollow(railLinks.from, link), { closed: link.closed, newTab }),
+      },
+    [railLinks],
+  );
   const linksRef = useRef(links ?? NO_LINKS);
   const onRelinkedRef = useRef(onRelinked);
   onRelinkedRef.current = onRelinked;
@@ -1017,6 +1033,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           editing={editing}
           selfAuthor={commentAuthor}
           people={railPeople}
+          links={railLinksOpen}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
           onCommitEdit={onCommitEdit}
