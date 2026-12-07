@@ -2443,7 +2443,20 @@ body,
 }
 
 /* The header row and the first column stay in view. Cells that stay lie
-   over the wash of selected ones passing under them. */
+   over the wash of selected ones passing under them, and the header row
+   over the first cells of the rows passing under it.
+
+   A row that is drawn is no layer of its own here. What a row is cut off
+   at its box by (`contain`, far above) also has it painted as one piece,
+   its stuck first cell with it, and a browser that moves stuck boxes
+   without asking the page (Chromium) then needs a layer for every stuck
+   cell and another for the rest of each row after it: two a row, and a
+   frame of scrolling three times as long. Left out of that, the rows'
+   cells are painted together and their first cells over them. */
+.editor-wrap .milkdown .dk-sheet tr.dk-row-kept {
+  contain: none;
+}
+
 .editor-wrap .milkdown .dk-sheet tr > :first-child {
   position: sticky;
   left: var(--dk-sheet-gutter);
@@ -2453,7 +2466,7 @@ body,
 .editor-wrap .milkdown .dk-sheet tr:first-child {
   position: sticky;
   top: var(--dk-sheet-strip);
-  z-index: 3;
+  z-index: 4;
   contain: none;
   content-visibility: visible;
 }
@@ -2480,7 +2493,7 @@ body,
 
 .editor-wrap .milkdown .dk-sheet tr:first-child.dk-sheet-open-row {
   position: sticky;
-  z-index: 3;
+  z-index: 4;
 }
 
 .editor-wrap .milkdown .dk-sheet .dk-sheet-open {
@@ -2554,7 +2567,7 @@ body,
 .editor-wrap .milkdown > .sheet-strip {
   position: sticky;
   top: 0;
-  z-index: 5;
+  z-index: 6;
   display: flex;
   height: var(--dk-sheet-strip);
   box-sizing: border-box;
@@ -2679,7 +2692,7 @@ body,
 .editor-wrap .milkdown > .sheet-gutter {
   position: sticky;
   left: 0;
-  z-index: 4;
+  z-index: 5;
   width: var(--dk-sheet-gutter);
   height: 0;
 }
@@ -2710,7 +2723,7 @@ body,
   position: sticky;
   top: 0;
   left: 0;
-  z-index: 4;
+  z-index: 5;
   width: var(--dk-sheet-port-width, 100%);
   height: 0;
   pointer-events: none;

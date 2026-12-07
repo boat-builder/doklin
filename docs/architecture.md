@@ -984,11 +984,36 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     copy, so what is typed there is typed in the note. Its tab is a view of
     the note, not a tab of the document machinery: nothing is loaded,
     watched or saved for it, and the active tab stays the note's.
-  - A sheet's rows are boxes of their own that the browser skips while out
-    of view. Nothing may make it lay out the whole table: no `:has()` at
+  - A table is drawn a row at a time, in the note and as a sheet
+    (`src/tableFit.ts`): every row is a grid box of its own that the
+    browser skips while out of view, and all of them take their columns
+    from one list of widths on the table's block. The widths are said,
+    never found by laying the table out: a column with a width is that
+    wide, one with none as wide as what it holds, measured once a cell.
+    Nothing may make the browser lay out the whole table: no `:has()` at
     the pane's or the editor's level (every key slowed down in a big
     table), and no walk with `table.nodeAt` or `forEachCell`, which are
     O(rows²) in a big table; walk the rows.
+  - Which rows are drawn is said too (`dk-row-kept`, a decoration;
+    `src/tablePane.ts`): the ones within a pane's height of what the pane
+    shows. Left to the browser a row is drawn a frame late in WebKit, and
+    one that turns out taller than it was taken to be moves the page under
+    the reader. No frame draws more new rows than the pane shows (`fill`).
+  - A scroll listener only asks for a frame; what it has to do to the page
+    it does there. WebKit keeps no place (scroll anchoring) over a layout
+    made while a scroll event is handled, a microtask of it included.
+  - A place in a note is kept by what is there (`src/panePlace.ts`), never
+    as a `scrollTop`: every distance down a note with rows not yet drawn is
+    a guess until they are.
+  - What lies over a table (the copy of its header row, the shadow where
+    more lies sideways) is beside it, in `TABLE_OVER`, never in it. The
+    header row itself cannot stick in the note: it is in the table's
+    sideways scroller. In a sheet the pane scrolls both ways, so the row
+    and the first column stick themselves.
+  - A row drawn in a sheet is cut off at nothing (`contain: none`). A row
+    that is, is painted as a piece of its own, and Chromium then makes a
+    layer of every stuck first cell and another of the rest of each row
+    after it: a frame of scrolling took three times as long.
   - A read-only view showing a sheet takes keys through `handleDOMEvents`
     (a view that cannot be changed runs no `handleKeyDown`) and the focus
     through `focusSheet` (`tabindex`). An editable one is always given
@@ -1007,7 +1032,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     `verify-harness/drive-table-tools.mjs` (grips, menus, sorting, the keys
     for rows) hold all of it, in Chromium and with `ENGINE=webkit`;
     `drive-sheet.mjs` the sheet in an editor, with its times at 12,000
-    cells, and `drive-sheet-app.mjs` the sheet in the app.
+    cells, `drive-sheet-app.mjs` the sheet in the app, and
+    `drive-table-wide.mjs` a wide or long table in the note. None runs in
+    CI. `measure-table.mjs` times a big table in the note or as a sheet
+    (`SHEET=1`), and with a style rule added (`CSS=`).
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*
   source, never both, driven by `:focus-within` plus the `.dk-figure-editing`

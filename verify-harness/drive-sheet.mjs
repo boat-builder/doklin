@@ -191,7 +191,18 @@ const stuck = await page.evaluate((rows) => {
   const firstInView = all.find((tr) => tr.getBoundingClientRect().bottom > head.bottom + 2);
   const cellLeft = firstInView.children[0].getBoundingClientRect().left;
   const shownNumbers = [...document.querySelectorAll(".sheet-number")].map((el) => Number(el.textContent));
+  // What is on top where one thing passes under another: the corner cell,
+  // the header row past it, and the first cell of a row in view.
+  const top = (x, y) => document.elementFromPoint(x, y)?.closest("td, th");
+  const corner = all[0].children[0].getBoundingClientRect();
+  const below = all[all.indexOf(firstInView) + 2];
   return {
+    over: [
+      top(corner.left + 10, corner.top + 10) === all[0].children[0],
+      top(corner.right + 60, corner.top + 10)?.parentElement === all[0],
+      top(cellLeft + 10, below.getBoundingClientRect().top + 10) === below.children[0],
+    ],
+    contain: getComputedStyle(below).contain,
     strip: Math.round(strip.top - wrap.top),
     head: Math.round(head.top - strip.bottom),
     firstColumn: Math.round(cellLeft - wrap.left),
@@ -203,6 +214,9 @@ const stuck = await page.evaluate((rows) => {
 }, SHEET);
 same("scrolled: the strip and the header row stay at the top", [stuck.strip, stuck.head], [0, 0]);
 same("scrolled: the first column and its piece of the strip stay beside the row numbers", [stuck.firstColumn, stuck.firstPiece], [40, 40]);
+same("scrolled: the header row lies over the rows that pass under it, its first cell over theirs, and a row's first cell over its others", stuck.over, [true, true, true]);
+// (A row that is one costs Chromium two layers under its stuck first cell.)
+same("scrolled: a row in view is not a piece of the page painted by itself", stuck.contain, "none");
 step("scrolled: the rows in view are the ones numbered", stuck.row > 10 && stuck.numbered, JSON.stringify(stuck));
 step("scrolled: the frame says which way there is more", /is-scrolled-down/.test(stuck.classes) && /is-scrolled-right/.test(stuck.classes), stuck.classes);
 await page.screenshot({ path: SHOTS + "sheet-scrolled.png" });
@@ -361,6 +375,34 @@ const long = await page.evaluate((rows) => {
 }, ROWS);
 step("the selected cell shows all it holds, over the rows under it, and no row moves", long.cell > 40 && long.row === 25 && long.nextTop === 25, JSON.stringify(long));
 await page.screenshot({ path: SHOTS + "sheet-long-cell.png" });
+// Scrolled sideways until it lies partly under the first column, it hangs
+// over the cells of the row under it and under that row's first cell. (In
+// a narrower window: this one shows nearly all of the sheet.)
+await page.setViewportSize({ width: 760, height: 800 });
+await sleep(300);
+const hangs = await (async () => {
+  const far = await page.evaluate((rows) => {
+    const el = document.querySelector(`${rows} > .dk-sheet-open`);
+    return el.getBoundingClientRect().left - el.parentElement.firstElementChild.getBoundingClientRect().right;
+  }, ROWS);
+  await page.evaluate((by) => document.querySelector(".editor-wrap").scrollBy(by, 0), far + 30);
+  await sleep(250);
+  return page.evaluate((rows) => {
+    const el = document.querySelector(`${rows} > .dk-sheet-open`);
+    const under = el.parentElement.nextElementSibling;
+    const edge = under.firstElementChild.getBoundingClientRect().right;
+    const y = under.getBoundingClientRect().top + 12;
+    return {
+      under: Math.round(edge - el.getBoundingClientRect().left),
+      hangs: el.getBoundingClientRect().bottom > y,
+      first: under.firstElementChild.contains(document.elementFromPoint(edge - 6, y)),
+      cell: el.contains(document.elementFromPoint(edge + 6, y)),
+    };
+  }, ROWS);
+})();
+same("scrolled under the first column, it hangs under the first cell of the row below and over that row's other cells", hangs, { under: 30, hangs: true, first: true, cell: true });
+await page.setViewportSize({ width: 1280, height: 800 });
+await sleep(300);
 // Scrolled sideways until it lies partly under the first column, the cell is
 // cut off there: the first column stays whole, and is still what a click finds.
 const cutOff = () =>
