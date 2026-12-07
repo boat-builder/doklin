@@ -13,7 +13,8 @@
 // What it holds: the key. What it keeps: the token made from it (signer.ts)
 // and nothing else — no list of devices, of workspaces or of what was sent,
 // and nothing here is logged. What it sees of a notification: the device's
-// address, which kind it is, and bytes it has no key to.
+// address, which kind it is (or that it is word of something read), and
+// bytes it has no key to.
 //
 // Anybody may ask: a workspace is its admin's own worker, on a domain this
 // relay has never heard of, so there is nobody to tell apart. An address is

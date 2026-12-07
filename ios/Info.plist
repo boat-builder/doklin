@@ -7,6 +7,13 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- Word that this person read a notification somewhere else comes as
+	     one that shows nothing and wakes the app (Alerts.heard): iOS brings
+	     those only to an app that asks for them here. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<!-- The scheme the page at doklin.cc/open hands a link to a page on as
 	     (engine/src/cloud/link.rs SCHEME, src-tauri/Info.plist,
 	     site/public/open.html: change all of them). -->

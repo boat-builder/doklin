@@ -7,7 +7,8 @@ import UserNotifications
 /// This device's side of being told while the app is closed: what its
 /// person has told iOS, the address Apple gives the app, and what iOS hands
 /// the app of a notification, which is that one came while the app was in
-/// front, or that its banner was chosen.
+/// front, that its banner was chosen, or that its person read some
+/// somewhere else.
 ///
 /// iOS asks about notifications once, and only when the person taps to be
 /// asked (the top of the Notifications list, or Settings), never by itself.
@@ -35,7 +36,7 @@ final class Alerts {
     /// The app has asked Apple for its address since it started.
     @ObservationIgnored private var registering = false
     /// A banner chosen before the app's models were up: what launched it.
-    @ObservationIgnored private var waiting: (id: String, ws: String)?
+    @ObservationIgnored private var waiting: PushInfo.Named?
 
     private var center: UNUserNotificationCenter { .current() }
 
@@ -166,6 +167,43 @@ final class Alerts {
         }
         Task { await device.chose(notification: named.id, ws: named.ws) }
     }
+
+    /// Word came, as what shows nothing, of what this person has left
+    /// unread now that they read some somewhere else: the banners of the
+    /// rest come down, and the icon counts again. iOS brings it when it
+    /// chooses and wakes the app for it, which may be all of the app that
+    /// is running: nothing here waits for the engine. False when what came
+    /// is not that, or does not open.
+    func heard(_ userInfo: [AnyHashable: Any]) async -> Bool {
+        guard let sealed = userInfo[PushInfo.sealed] as? String, let keyId = userInfo[PushInfo.key] as? String,
+              let secret = try? PushSecret.read(), let word = PushSeal.openRead(sealed, keyId: keyId, secret: secret)
+        else { return false }
+        // Not when something written later has said the count already.
+        if let shared = PushShared(), shared.setUnread(word.unread, for: word.ws, at: word.at) {
+            await show(shared.unread)
+        }
+        await ShownBanners().clear(word.read)
+        await device?.readElsewhere(ws: word.ws)
+        return true
+    }
+}
+
+/// The banners iOS still shows of this app's notifications, as its
+/// Notification Centre has them.
+struct ShownBanners: PushBanners {
+    func shown() async -> [PushBanner] {
+        await withCheckedContinuation { said in
+            UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+                said.resume(returning: delivered.compactMap { one in
+                    PushInfo.named(one.request.content.userInfo).map { PushBanner(key: one.request.identifier, named: $0) }
+                })
+            }
+        }
+    }
+
+    func takeDown(_ keys: [String]) async {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: keys)
+    }
 }
 
 extension PushEnvironment {
@@ -198,6 +236,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Alerts.shared.unregistered(error.localizedDescription)
+    }
+
+    /// What shows nothing came (`UIBackgroundModes`, Info.plist): word of
+    /// what was read somewhere else. iOS gives the app some seconds for it.
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        await Alerts.shared.heard(userInfo) ? .newData : .noData
     }
 
     /// One came while the app was in front: the app says it in its own

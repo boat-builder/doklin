@@ -31,13 +31,16 @@ final class NotificationService: UNNotificationServiceExtension {
         // A workspace's notifications are one stack.
         content.threadIdentifier = pushed.ws
         // Which one this is, for the app: a tap opens what it is about.
+        // And when it was written: what is read somewhere else later takes
+        // this banner down by it (`PushRead`).
         content.userInfo[PushInfo.id] = pushed.id
         content.userInfo[PushInfo.ws] = pushed.ws
+        if let at = pushed.at { content.userInfo[PushInfo.at] = at }
         if let shared = PushShared() {
             // The app does not say this one again when it next asks its
             // domain, and the icon counts every workspace on the device.
             shared.say(pushed.id)
-            shared.setUnread(pushed.unread, for: pushed.ws)
+            shared.setUnread(pushed.unread, for: pushed.ws, at: pushed.at)
             content.badge = NSNumber(value: shared.unread)
         } else {
             content.badge = NSNumber(value: pushed.unread)
