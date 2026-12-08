@@ -858,6 +858,19 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   character again; the tree pass reads them back, and puts back any shield
   no comment took (in code, where a comment is only text). Anything new
   that parses the editor's markdown must go through the same parser.
+- **A comment's marker holds words and nothing else** (`criticRemark`'s
+  writer, `src/criticMark.ts`), since a comment is found only where
+  `{==anchor==}` is one run of plain text. Milkdown hands the writer a
+  thread's mark around bold or a link (it merges the runs either side of
+  `**`), around code or a picture, and around a lone space it has emptied
+  (it writes a mark's edge spaces outside it). Written as it stands, any of
+  these is a marker the parser cannot find, and the whole thread shows in
+  the note as text. So the comment goes inside every part with words in
+  it, each run of words is a marker of its own (the id joins them again),
+  and anything else, spaces alone included, is written bare. A new comment
+  is put on the words of a selection only (`createThread`): none on code or
+  a picture, and none at all when a selection has no words.
+  `verify-harness/drive-meta.mjs` holds it.
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
 - Nothing that comes and goes as somebody types may restyle the whole note:

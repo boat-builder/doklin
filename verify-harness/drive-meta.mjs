@@ -3,8 +3,9 @@
 // feeding the editor full CriticMarkup, opening writing nothing, a reply
 // saving as a meta-only write (markdown byte-identical), reload persistence,
 // a comment whose words would be markdown staying a comment,
-// orphan surfacing, deletions updating both files, and a save that stops
-// between its two writes.
+// orphan surfacing, deletions updating both files, a save that stops
+// between its two writes, and a comment on words across bold, links and
+// code written so that it reads back as one thread.
 import { chromium } from "playwright";
 
 import { existsSync, mkdirSync } from "node:fs";
@@ -197,6 +198,78 @@ await poll(async () => {
   return md !== undefined && !md.includes("{>>#m1meta") && m !== undefined && !m.includes("m1meta");
 });
 step("thread delete scrubs marker from md and record from meta", true);
+
+// 10. A comment on words across bold, a space, a link, `foo**bar**baz` and
+//     code is written as a marker around each run of words and nothing
+//     else, so it is one thread again when the note is read, and none of it
+//     shows in the note.
+const MIXED = "**PR:** [#1409](https://example.com/pull/1409) foo**bar**baz `code` end";
+await page.evaluate((mixed) => {
+  sessionStorage.setItem(
+    "harness-fs",
+    JSON.stringify([
+      ["/docs/notes.md", `# Notes\n\n${mixed}\n\nA closing paragraph.\n`],
+      ["/docs/other.md", `# Other\n`],
+    ]),
+  );
+}, MIXED);
+await page.reload();
+await poll(async () => (await page.locator(".ProseMirror p").count()) >= 2);
+// Select the paragraph's words: from its first text to its last, or only
+// the code in it.
+const selectIn = (which) =>
+  page.evaluate((which) => {
+    const p = document.querySelector(".ProseMirror p");
+    const texts = [];
+    const walk = document.createTreeWalker(which === "code" ? p.querySelector("code") : p, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) texts.push(walk.currentNode);
+    const range = document.createRange();
+    range.setStart(texts[0], 0);
+    range.setEnd(texts[texts.length - 1], texts[texts.length - 1].length);
+    p.closest(".ProseMirror").focus();
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }, which);
+const commentButton = page.locator(".milkdown-toolbar .toolbar-item").last();
+await selectIn("code");
+await page.mouse.up();
+await poll(async () => commentButton.isVisible());
+await commentButton.click();
+await page.waitForTimeout(300);
+step("Comment on code alone starts no thread: a comment is on words", (await page.locator(".comment-card").count()) === 0);
+await selectIn("all");
+await page.mouse.up();
+await poll(async () => commentButton.isVisible());
+await commentButton.click();
+await poll(async () => (await page.locator(".comment-card.is-active textarea").count()) === 1);
+await page.keyboard.type("on words across marks");
+await page.keyboard.press("Enter");
+await poll(async () => (await fsGet("/docs/notes.meta.jsonl"))?.includes("on words across marks"));
+await poll(async () => (await fsGet("/docs/notes.md")).includes("{==end==}"));
+{
+  const line = (await fsGet("/docs/notes.md")).split("\n")[2];
+  const id = /\{>>#([a-z0-9]+)<<\}/.exec(line)?.[1];
+  const m = (w) => `{==${w}==}{>>#${id}<<}`;
+  const expected = `**${m("PR:")}** [${m("#1409")}](https://example.com/pull/1409) ${m("foo")}**${m("bar")}**${m("baz")} \`code\` ${m("end")}`;
+  step("each run of a comment's words is a marker of its own, and nothing else is in one", line === expected, line);
+}
+await persistFs();
+await page.reload();
+await poll(async () => (await page.locator(".comment-card").count()) >= 1);
+await page.waitForTimeout(400);
+{
+  const shown = await page.locator(".ProseMirror p").first().innerText();
+  const anchors = await page.locator(".ProseMirror p").first().locator(".critic-anchor").allInnerTexts();
+  const cards = await page.locator(".comment-card").allTextContents();
+  step(
+    "read again, it is one thread on those words, and none of it shows in the note",
+    shown === "PR: #1409 foobarbaz code end" &&
+      JSON.stringify(anchors) === JSON.stringify(["PR:", "#1409", "foo", "bar", "baz", "end"]) &&
+      cards.length === 1 &&
+      cards[0].includes("on words across marks"),
+    `${JSON.stringify(shown)} ${JSON.stringify(anchors)} ${cards.length}`,
+  );
+}
 
 await browser.close();
 const failed = results.filter((r) => !r.ok);

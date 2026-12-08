@@ -19,7 +19,7 @@
 // that survives edits elsewhere in the document (positions don't).
 
 import { $markSchema, $remark } from "@milkdown/kit/utils";
-import { Fragment, type Node as ProseNode } from "@milkdown/kit/prose/model";
+import { Fragment, type MarkType, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import type { EditorState } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
@@ -31,6 +31,7 @@ import {
   sanitizeBody,
   type CommentEntry,
 } from "./criticMarkup";
+import { MD_PERSON, PERSON_NODE } from "./personNode";
 
 export const CRITIC_MARK = "critic_comment";
 
@@ -115,7 +116,8 @@ export const criticCommentSchema = $markSchema(CRITIC_MARK, () => ({
 
 // One unified/remark plugin doing both directions:
 //   stringify — render a `criticComment` mdast node as `{==anchor==}` plus
-//     its full thread spans. Every run of a multi-block thread writes the
+//     its full thread spans, around words only (*A marker holds words*,
+//     below). Every run of a multi-block thread writes the
 //     thread in full: the serializer is deliberately stateless (milkdown
 //     reuses serializer state across runs and may evaluate a node more than
 //     once, so any "already written" bookkeeping here mis-fires), and the
@@ -135,6 +137,16 @@ export const criticRemark = $remark("criticComment", () => {
     toMarkdownExtensions.push({
       handlers: {
         criticComment(node: any, _parent: any, state: any, info: any) {
+          const children: any[] = node.children ?? [];
+          // Bold, a link, code or a picture in the run: the comment goes
+          // inside every part with words in it, and on nothing else.
+          if (!children.every(isWords)) {
+            return state.containerPhrasing({ ...node, children: onWords(node, children) }, info);
+          }
+          // Spaces alone, or nothing: Milkdown writes a mark's edge spaces
+          // outside it, so a run that was a space between bold and a link
+          // has nothing left. No words, no marker.
+          if (!children.some(saysWords)) return state.containerPhrasing(node, info);
           const inner = state.containerPhrasing(node, {
             ...info,
             before: "{==",
@@ -161,6 +173,46 @@ export const criticRemark = $remark("criticComment", () => {
     };
   };
 });
+
+/* ---------- A marker holds words ---------- */
+//
+// A comment is found where `{==anchor==}` is one run of plain text, so a
+// marker may hold words and nothing else. Milkdown builds the markdown tree
+// with a thread's mark wherever the editor had it: inside bold or a link,
+// but also around them (two runs either side of `**` are merged into one
+// across it), around code, a picture or a line break, and around a lone
+// space it has emptied. Written as it stands, such a run is a marker the
+// parser cannot find, and the whole thread shows in the note as text. So
+// the writer takes the comment inside every part that has words in it and
+// leaves the rest bare: each run of words gets a marker of its own, and the
+// thread's id joins them into one thread when the note is read.
+
+/** What the parser reads back as plain words: text, and a mention, which
+ *  is written `@` and a name. */
+const isWords = (node: any): boolean => node.type === "text" || node.type === MD_PERSON;
+
+/** Whether a part says something: a mention, or text that is not spaces. */
+const saysWords = (node: any): boolean => node.type === MD_PERSON || /\S/.test(node.value ?? "");
+
+/** `children`, with `comment` around each run of words in them only. */
+function onWords(comment: any, children: any[]): any[] {
+  const out: any[] = [];
+  let words: any[] = [];
+  const close = () => {
+    if (words.length > 0) out.push({ ...comment, children: words });
+    words = [];
+  };
+  for (const child of children) {
+    if (isWords(child)) {
+      words.push(child);
+      continue;
+    }
+    close();
+    out.push(Array.isArray(child.children) ? { ...child, children: onWords(comment, child.children) } : child);
+  }
+  close();
+  return out;
+}
 
 /* ---------- Nothing in a comment is markdown ---------- */
 //
@@ -399,16 +451,42 @@ function setThreadComments(view: EditorView, id: string, comments: CommentEntry[
   view.dispatch(tr);
 }
 
-// Wrap the current selection in a new thread whose opening entry is an empty
-// draft by `author` (the card opens for typing; an abandoned draft is
-// discarded on commit). No-op on an empty selection. Returns the new id.
+/** The words between `from` and `to`, where a comment can be: text that is
+ *  not code, and mentions. A comment on code or a picture would not be kept
+ *  (*A marker holds words*, above). */
+function wordsBetween(doc: ProseNode, from: number, to: number, mt: MarkType): { ranges: ThreadRange[]; said: boolean } {
+  const ranges: ThreadRange[] = [];
+  let said = false;
+  doc.nodesBetween(from, to, (node, pos, parent) => {
+    if (!node.isInline) return true;
+    const words = node.isText ? !node.marks.some((m) => m.type.spec.code) : node.type.name === PERSON_NODE;
+    if (!words || !parent?.type.allowsMarkType(mt)) return false;
+    const range = { from: Math.max(from, pos), to: Math.min(to, pos + node.nodeSize) };
+    said ||= !node.isText || /\S/.test((node.text ?? "").slice(range.from - pos, range.to - pos));
+    const last = ranges[ranges.length - 1];
+    if (last && last.to === range.from) last.to = range.to;
+    else ranges.push(range);
+    return false;
+  });
+  return { ranges, said };
+}
+
+// Put a new thread on the words of the current selection, its opening
+// entry an empty draft by `author` (the card opens for typing; an abandoned
+// draft is discarded on commit). Null, and nothing done, when the selection
+// has no words: it is empty, spaces, code or a picture. Returns the new id.
 export function createThread(view: EditorView, author: string): string | null {
   const { from, to, empty } = view.state.selection;
   if (empty) return null;
+  const mt = markTypeOf(view);
+  const words = wordsBetween(view.state.doc, from, to, mt);
+  if (!words.said) return null;
   const id = newThreadId();
   const entry: CommentEntry = { author: sanitizeAuthor(author), at: Date.now(), body: "" };
-  const mt = markTypeOf(view);
-  view.dispatch(view.state.tr.addMark(from, to, mt.create({ id, comments: [entry] })));
+  const mark = mt.create({ id, comments: [entry] });
+  const tr = view.state.tr;
+  for (const r of words.ranges) tr.addMark(r.from, r.to, mark);
+  view.dispatch(tr);
   return id;
 }
 
