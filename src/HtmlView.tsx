@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { createPortal } from "react-dom";
 import { pressedOutside } from "./dismiss";
 import { backend } from "./backend";
 import { isAppShortcut, type AppShortcut } from "./keys";
@@ -157,6 +157,14 @@ type Offered = { anchor: HtmlAnchor; box: Box; label: PartLabel | null };
 
 const MARKER = 20; // a part's marker, square
 
+/** Where a page's cards stand, said on its view: down a column beside the
+ *  page (`has-margin`), or over it with their markers in a lane at the
+ *  view's edge (`has-lane`, commentsRoom.ts). */
+function placeHtmlCards(view: HTMLElement, shown: boolean, over: boolean) {
+  view.classList.toggle("has-margin", shown && !over);
+  view.classList.toggle("has-lane", shown && over);
+}
+
 const KIND_WORDS: Record<PartKind, string> = {
   block: "Part",
   section: "Section",
@@ -274,16 +282,22 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
 
   const shown = commentsEnabled && commentsVisible;
 
-  // Whether the cards lie over the page (commentsRoom.ts), said in the frame
-  // the pane's size or the zoom changed, so the page is never one frame
-  // squeezed nor the cards one frame over it.
+  // Whether the cards lie over the page (commentsRoom.ts), said on the view
+  // in the frame the pane's size or the zoom changed, so the page is never
+  // one frame squeezed (`placeHtmlCards`). The cards follow when React next
+  // renders; until then the ones drawn for the other place are not shown
+  // (App.css). Never rendered in the observer's callback: see Editor.tsx.
   const viewRef = useRef<HTMLDivElement | null>(null);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const [over, setOver] = useState(false);
+  const showCardsRef = useRef(false);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const room = watchCardsRoom(view, (beside) => flushSync(() => setOver(!beside)));
+    const room = watchCardsRoom(view, (beside) => {
+      placeHtmlCards(view, showCardsRef.current, !beside);
+      setOver(!beside);
+    });
     setOver(!room.beside);
     return room.stop;
   }, []);
@@ -757,6 +771,10 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   const outlined = litPlace && !litPlace.hidden ? (litPlace.part ?? (painted ? null : (litPlace.words ?? null))) : null;
 
   const showCards = shown && threads.length > 0;
+  showCardsRef.current = showCards;
+  useLayoutEffect(() => {
+    if (viewRef.current) placeHtmlCards(viewRef.current, showCards, over);
+  }, [showCards, over]);
 
   // The card over the page put away (CommentsRail's `over`): what was
   // written in it has been kept or let go by its box's blur. A press in the
@@ -806,7 +824,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   );
 
   return (
-    <div ref={viewRef} className={`html-view ${showCards ? (over ? "has-lane" : "has-margin") : ""}`}>
+    <div ref={viewRef} className="html-view">
       <div ref={frameBoxRef} className="html-frame-box">
         {/* The rendition is arbitrary generated markup: render it isolated in a
             sandboxed frame (scripts run under an opaque origin — no access to

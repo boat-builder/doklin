@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import { Crepe } from "@milkdown/crepe";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { commandsCtx, editorViewCtx, EditorStatus } from "@milkdown/kit/core";
@@ -944,9 +943,14 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         contentObserverRef.current = observer;
         wrapRef.current = view.dom.closest(".editor-wrap") as HTMLElement | null;
         wrapRef.current?.classList.toggle("comments-off", !visibleRef.current);
-        // The room for the cards: said on the pane before it is painted,
-        // and to the rail in the same frame, so the text is never one frame
-        // squeezed nor the cards one frame over it.
+        // The room for the cards: said on the pane before it is painted, so
+        // the text is never one frame squeezed. The rail follows when React
+        // next renders (a frame later); until then the rail drawn for the
+        // other place is not shown (App.css). Never rendered here and now:
+        // this is an observer's callback, and a render forced in it would
+        // bring every update the app has waiting (the split's divider one
+        // step further), a change the page cannot deliver this round
+        // (commentsRoom.ts).
         const wrap = wrapRef.current;
         if (wrap) {
           stopRoomRef.current?.();
@@ -954,7 +958,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
             cardsOverRef.current = !beside;
             const v = viewRef.current;
             placeCards(wrap, countRef.current > 0 && visibleRef.current, !!v && showsSheet(v.state), !beside);
-            flushSync(() => setCardsOver(!beside));
+            setCardsOver(!beside);
             recompute();
           });
           stopRoomRef.current = room.stop;

@@ -4710,6 +4710,17 @@ body.tree-dragging.tree-drag-invalid * {
   width: min(276px, calc(100% - var(--comments-lane) - 8px));
 }
 
+/* The frame a pane crosses that line, the pane says where the cards stand
+   at once and the cards follow when React next renders them: until then,
+   cards drawn for the other place are not shown, never one frame over the
+   text or beside an empty lane. */
+.editor-wrap.has-comment-lane > .comments-rail:not(.is-over),
+.editor-wrap.has-comments > .comments-rail.is-over,
+.html-view.has-lane > .html-comments-margin,
+.html-view.has-margin > .html-comments-over {
+  visibility: hidden;
+}
+
 /* A thread's marker: the speech bubble a part of an html page has. */
 .comment-marker {
   position: absolute;

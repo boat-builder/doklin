@@ -19,6 +19,13 @@
 // the note again whenever the pane changes size (tablePane.ts). The pane's
 // own box is measured, its scrollbar included, so a scrollbar that comes and
 // goes with the change it makes cannot turn the answer back.
+//
+// `said` is called from a ResizeObserver's callback, while the page answers
+// its observers: it may set the pane's classes, but must not have React
+// render there and then (`flushSync`). That renders every update the app
+// has waiting too (the split's divider one drag step further), and a pane
+// that changes size in the middle of the page's answer is one the page
+// cannot tell its observers about that round: a ResizeObserver loop error.
 
 /** The least of the measure the text keeps beside the cards' column: about
  *  45 characters, where a line still reads. */

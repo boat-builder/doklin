@@ -132,6 +132,28 @@ const settle = async (ms = 300) => {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.waitForTimeout(ms);
 };
+/** From now on, what the left pane shows in each frame it changes size in,
+ *  read as the page answers its size observers: after the app's own, which
+ *  were made first, and before React renders the cards anew. */
+const watchFrames = () =>
+  pane().evaluate((wrap) => {
+    window.__stopFrames?.();
+    const frames = (window.__frames = []);
+    const sizes = new ResizeObserver(() => {
+      const rail = wrap.querySelector(":scope > .comments-rail");
+      frames.push({
+        lane: wrap.classList.contains("has-comment-lane"),
+        beside: wrap.classList.contains("has-comments"),
+        over: !!rail?.classList.contains("is-over"),
+        shown: !!rail && getComputedStyle(rail).visibility !== "hidden",
+      });
+    });
+    sizes.observe(wrap, { box: "border-box" });
+    window.__stopFrames = () => sizes.disconnect();
+  });
+const framesSeen = () => page.evaluate(() => (window.__stopFrames(), window.__frames));
+/** Each frame shows the cards where the pane says they stand, or none. */
+const inPlace = (frames) => frames.every((f) => !f.shown || f.lane === f.over);
 const marker = (n) => pane().locator(".comment-marker").nth(n);
 const cards = () => pane().locator(".comment-card");
 const words = (text) => pane().locator(".ProseMirror .critic-anchor", { hasText: text });
@@ -148,9 +170,12 @@ step(
 
 /* ---------- Half a window: over the text ---------- */
 
+await watchFrames();
 await page.locator(".split-toggle").click();
 await poll(async () => (await page.locator(".editor-pane").count()) === 2);
 await settle(500);
+let frames = await framesSeen();
+step("the frame the pane narrows, no card stands where it no longer belongs", frames.some((f) => f.lane) && inPlace(frames), JSON.stringify(frames));
 at = await look();
 step(
   "split: the note's text keeps the column it has with no comments, and no column takes the pane",
@@ -248,11 +273,14 @@ await poll(async () => (await cards().count()) === 0);
 await page.setViewportSize({ width: 1600, height: 800 });
 await settle(300);
 const divider = await page.locator(".split-divider").boundingBox();
+await watchFrames();
 await page.mouse.move(divider.x + divider.width / 2, divider.y + 200);
 await page.mouse.down();
 await page.mouse.move(divider.x + 400, divider.y + 200, { steps: 12 });
 await page.mouse.up();
 await settle(400);
+frames = await framesSeen();
+step("the frame the pane widens past the line, no card stands where it no longer belongs", frames.some((f) => f.beside) && inPlace(frames), JSON.stringify(frames));
 at = await look();
 step(
   "the pane widened past the room the column needs: the cards stand beside the text again",

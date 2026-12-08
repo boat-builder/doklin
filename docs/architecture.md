@@ -1259,14 +1259,17 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   scrollbar the change brings or takes cannot turn it back) and the zoom,
   asked again as either changes, never as anything is typed. Not a
   container query: that has WebKit style the whole note again on every
-  resize (`tablePane.ts`). The note's classes are set in the same frame
-  (`placeCards`), and the rail and the html view render with `flushSync`,
-  so the text is never a frame squeezed nor the cards a frame over it.
-  That render happens while the page answers its size observers, so every
-  observer stops watching a node as it leaves the page (`CommentsRail`'s
-  one ref per card): a node that left and is still watched reports 0×0 in
-  a round the page cannot deliver, and the page reports a ResizeObserver
-  loop error.
+  resize (`tablePane.ts`). The pane's classes are set in the same frame
+  (`placeCards`, `placeHtmlCards`), so the text is never a frame squeezed;
+  the cards follow when React next renders, and till then cards drawn for
+  the other place are hidden (App.css).
+- **Nothing in a ResizeObserver's callback has React render (`flushSync`)**:
+  it renders every update the app has waiting (a split's divider one step
+  further), and a box that changes size mid-answer, at or above the depth
+  the page just answered, cannot be delivered that round: the page reports
+  a ResizeObserver loop error. Likewise every observer stops watching a
+  node as it leaves the page (`CommentsRail`'s one ref per card): a node
+  that left and is still watched reports 0×0.
 - The lane is outside the note's room, as the column is: a wide table stops
   short of it.
 - The card over a document is a layer (`useDismiss`): its close button, Esc
