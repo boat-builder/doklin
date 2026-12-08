@@ -19,9 +19,9 @@
 // The widths are the frame's to say because rows are boxes of their own:
 // every row takes its columns from one list of widths, which the frame
 // writes on the table's block as that block's own `grid-template-columns`
-// and the rows take by name (`inherit`, App.css). A width saved for the
-// note is drawn at the sheet's scale; a column with none is as wide as its
-// cells need, measured once when the sheet is shown.
+// and the rows take by name (`inherit`, styles/sheet.css). A width saved
+// for the note is drawn at the sheet's scale; a column with none is as
+// wide as its cells need, measured once when the sheet is shown.
 //
 // Nothing the frame measures is a custom property on anything above the
 // rows. One there is handed down to every cell, and WebKit styles all of
@@ -47,6 +47,7 @@ import {
   sheetOf,
 } from "./tableSheet";
 import { drawingOf } from "./tableFit";
+import { paneOf, portOf, scrollOf, watchPort } from "./panePlace";
 
 type Axis = "row" | "column";
 /** A grip as tableGrips.ts keeps one: the frame says which line it is. */
@@ -179,9 +180,10 @@ export class SheetFrame {
   private live: { col: number; width: number } | null = null;
   private head = 0;
   private scrolled = 0;
-  /** How much of the sheet the pane shows: the edge that says more columns
-   *  lie to the right is as tall and as far along as that. */
-  private port = new ResizeObserver(() => this.sized());
+  /** Ends the watch on how much of the sheet the pane shows: the edge that
+   *  says more columns lie to the right is as tall and as far along as
+   *  that. */
+  private unwatch: (() => void) | null = null;
 
   constructor(
     private view: EditorView,
@@ -219,9 +221,13 @@ export class SheetFrame {
       host?.insertBefore(this.gutter, view.dom);
       host?.insertBefore(this.strip, this.gutter);
       host?.insertBefore(this.more, this.strip);
-      this.scroller = view.dom.closest<HTMLElement>(".editor-wrap");
-      this.scroller?.addEventListener("scroll", this.onScroll, { passive: true });
-      if (this.scroller) this.port.observe(this.scroller);
+      // The pane the note is in: the Mac's own box for it, the page itself
+      // on an iPad.
+      this.scroller = paneOf(view.dom);
+      if (this.scroller) {
+        scrollOf(this.scroller).addEventListener("scroll", this.onScroll, { passive: true });
+        this.unwatch = watchPort(this.scroller, () => this.sized());
+      }
     }
     if (this.shown !== sheet.id) {
       this.shown = sheet.id;
@@ -274,7 +280,7 @@ export class SheetFrame {
     let left = 0;
     this.pieces.forEach(({ column }, col) => {
       // The first column's piece is stuck beside the row numbers, as its
-      // cells are (App.css); the others are placed along the strip.
+      // cells are (styles/sheet.css); the others are placed along the strip.
       column.style.left = col === 0 ? "" : `calc(var(--dk-sheet-gutter) + ${left}px)`;
       column.style.width = `${this.widths[col]}px`;
       left += this.widths[col];
@@ -293,9 +299,9 @@ export class SheetFrame {
   private sized() {
     const scroller = this.scroller;
     if (!scroller || !this.host) return;
-    const { clientWidth, clientHeight } = scroller;
-    this.more.style.setProperty("--dk-sheet-port-width", `${clientWidth}px`);
-    this.more.style.setProperty("--dk-sheet-port-height", `${clientHeight}px`);
+    const { width, height } = portOf(scroller);
+    this.more.style.setProperty("--dk-sheet-port-width", `${width}px`);
+    this.more.style.setProperty("--dk-sheet-port-height", `${height}px`);
     this.onScroll();
   }
 
@@ -314,9 +320,9 @@ export class SheetFrame {
 
     // The rows in view: the first whose bottom is under the header row, to
     // the last whose top is above the scroller's bottom.
-    const port = scroller.getBoundingClientRect();
+    const port = portOf(scroller);
     const top = port.top + this.strip.offsetHeight + head;
-    const bottom = port.top + scroller.clientHeight;
+    const bottom = port.top + port.height;
     let low = 1;
     let high = rows.length;
     while (low < high) {
@@ -423,8 +429,9 @@ export class SheetFrame {
 
   private leave() {
     if (!this.host) return;
-    this.scroller?.removeEventListener("scroll", this.onScroll);
-    this.port.disconnect();
+    if (this.scroller) scrollOf(this.scroller).removeEventListener("scroll", this.onScroll);
+    this.unwatch?.();
+    this.unwatch = null;
     this.more.remove();
     this.strip.remove();
     this.gutter.remove();

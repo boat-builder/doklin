@@ -1,13 +1,14 @@
 /* A table in the editor (src/tables.ts), on the Mac, in a browser and on
-   the iPhone alike: what its frame needs wherever it is drawn. How a table
-   looks on the Mac and in a browser is in App.css; on the iPhone, in
-   ios-editor/editor.css. */
+   the iPhone alike: what a table is wherever it is drawn. How one is set
+   (the size of its text, the room in a cell, the measure a cell wraps at,
+   the room around the table) is each editor's own: App.css on the Mac and
+   in a browser, ios-editor/editor.css on the iPhone. */
 
 /* prosemirror-tables' own: a cell is the box its selection wash and its
    resize handle are placed in. */
 @import "@milkdown/kit/prose/tables/style/tables.css";
 
-.milkdown .dk-table {
+.milkdown .ProseMirror .dk-table {
   display: block;
 }
 
@@ -31,4 +32,396 @@
    the cells says all there is to say. */
 .milkdown .ProseMirror .dk-table .selectedCell ::selection {
   background: transparent;
+}
+
+/* ---------- Drawn a row at a time (tableFit.ts) ----------
+   Every row is a box of its own, a grid with the columns' set widths, so
+   nothing typed in one row moves another, and a row out of view is left to
+   the browser to skip (content-visibility): a table of thousands of cells
+   costs what the rows on screen cost. The widths are written on the
+   table's block as that block's own `grid-template-columns`, which says
+   nothing of a block and which everything down to the rows takes by name.
+   A custom property there would be handed to every cell, and WebKit styles
+   each of them again when one changes; a property taken by name restyles
+   the rows alone.
+
+   A column with no width of its own is as wide as what it holds, up to the
+   measure a cell wraps at: that is asked of a copy of the cell
+   (`.dk-table-measure`), never of the cell in its row, which is as wide as
+   its column. */
+.milkdown .ProseMirror .dk-table-room {
+  position: relative;
+}
+
+.milkdown .ProseMirror .dk-table :is(.dk-table-room, .dk-table-scroller, .dk-table-frame, table, tbody, tr, .dk-table-over, .dk-table-head, .dk-table-head-row) {
+  grid-template-columns: inherit;
+}
+
+/* prosemirror-tables' resizing sets a width and a least width on the table
+   for a table it would draw itself: here the rows say how wide it is. */
+.milkdown .ProseMirror .dk-table table {
+  display: block;
+  width: max-content !important;
+  min-width: 0 !important;
+  max-width: none;
+  margin: 0;
+  /* The stock css cuts a table off at its box: a sheet's header row and
+     first column are stuck to the pane, not to the table. */
+  overflow: visible;
+}
+
+.milkdown .ProseMirror .dk-table colgroup {
+  display: none;
+}
+
+/* The rules: one at each cell's right and bottom, and the table's own at
+   its top and left, so every cell is set alike. */
+.milkdown .ProseMirror .dk-table tbody {
+  display: block;
+  border: 0 solid var(--table-rule);
+  border-width: 1px 0 0 1px;
+}
+
+/* Every row is a box of its own, left to the browser to skip while it is
+   out of view. How high a row not yet drawn is taken to be is the
+   editor's to say, with the size of its text (`contain-intrinsic-block-size`). */
+.milkdown .ProseMirror .dk-table tr {
+  display: grid;
+  contain: layout paint style;
+  content-visibility: auto;
+}
+
+/* A row an end of the selection is in is always drawn (tableFit.ts). */
+.milkdown .ProseMirror .dk-table tr.dk-row-kept {
+  content-visibility: visible;
+}
+
+/* A cell: how much room it leaves around what it holds is the editor's. */
+.milkdown .ProseMirror .dk-table th,
+.milkdown .ProseMirror .dk-table td,
+.milkdown .ProseMirror .dk-table .dk-table-cell {
+  display: block;
+  min-width: 0;
+  border: 0 solid var(--table-rule);
+  border-width: 0 1px 1px 0;
+}
+
+.milkdown .ProseMirror .dk-table th,
+.milkdown .ProseMirror .dk-table .dk-table-cell-head {
+  background: var(--table-head);
+  font-weight: inherit;
+  text-align: left;
+}
+
+.milkdown .ProseMirror .dk-table th p,
+.milkdown .ProseMirror .dk-table td p,
+.milkdown .ProseMirror .dk-table .dk-table-cell p {
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What lies over a table (tablePane.ts): a shadow on each edge more of the
+   table is past, and a copy of the header row that stays at the top of the
+   pane while the table's rows go by. As tall as the table and as wide as
+   its room. Nothing of it is in the pointer's way but the copy while it
+   shows. */
+.milkdown .ProseMirror .dk-table-over {
+  position: absolute;
+  inset: var(--dk-table-above) 0 var(--dk-table-under);
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.milkdown .ProseMirror .dk-table-over::before,
+.milkdown .ProseMirror .dk-table-over::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.milkdown .ProseMirror .dk-table-over::before {
+  left: 0;
+  background: linear-gradient(to right, var(--table-more), transparent);
+}
+
+.milkdown .ProseMirror .dk-table-over::after {
+  right: 0;
+  background: linear-gradient(to left, var(--table-more), transparent);
+}
+
+.milkdown .ProseMirror .dk-table-over.more-before::before,
+.milkdown .ProseMirror .dk-table-over.more-after::after {
+  opacity: 1;
+}
+
+/* The box sticks, by the page's own layout, and cuts the copied row off at
+   the room's sides; the row in it is moved sideways with the table. The
+   box is the one thing here that is cut off: a box that cuts off what is
+   in it, above one that sticks, is what WebKit would stick it to. */
+.milkdown .ProseMirror .dk-table-head {
+  position: sticky;
+  top: 0;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: clip;
+  visibility: hidden;
+  background: var(--sheet);
+  box-shadow: 0 6px 8px -6px var(--table-head-shadow);
+  cursor: default;
+}
+
+.milkdown .ProseMirror .dk-table-over.is-stuck .dk-table-head {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.milkdown .ProseMirror .dk-table-head-row {
+  display: grid;
+  width: max-content;
+  border: 0 solid var(--table-rule);
+  border-width: 1px 0 0 1px;
+}
+
+/* Copies of cells, each as wide as it wants to be up to the measure a
+   cell wraps at. Never seen, and in nothing's way. */
+.milkdown .ProseMirror .dk-table .dk-table-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.milkdown .ProseMirror .dk-table .dk-table-measure > .dk-table-cell {
+  flex: none;
+  box-sizing: border-box;
+  width: max-content;
+}
+
+/* Selected cells (tableCells.ts): a wash over all of them and ONE outline
+   around them. The cell the selection started in stays clear: it is the one
+   typing goes to. prosemirror-tables' stock css lays an ::after over every
+   selected cell; the edge classes say which of its sides are the
+   selection's own. A row is cut off at its own box, so the layer runs over
+   the rules at a cell's left, right and bottom, and stays inside its top. */
+.milkdown .ProseMirror .dk-table .selectedCell::after {
+  inset: 0 -1px -1px -1px;
+  border: 0 solid var(--accent);
+  background: var(--accent-wash);
+  opacity: 1;
+}
+
+.milkdown .ProseMirror .dk-table tr > .selectedCell:first-child::after {
+  left: 0;
+}
+
+.milkdown .ProseMirror .dk-table .selectedCell.selected-first::after {
+  background: transparent;
+}
+
+.milkdown .ProseMirror .dk-table .selectedCell.selected-top::after {
+  border-top-width: 2px;
+}
+
+.milkdown .ProseMirror .dk-table .selectedCell.selected-right::after {
+  border-right-width: 2px;
+}
+
+.milkdown .ProseMirror .dk-table .selectedCell.selected-bottom::after {
+  border-bottom-width: 2px;
+}
+
+.milkdown .ProseMirror .dk-table .selectedCell.selected-left::after {
+  border-left-width: 2px;
+}
+
+/* Table column drag-resize (tableResize.ts). prosemirror-tables' stock css
+   (styles/table.css brings it in) provides the handle box and col-resize
+   cursor; this restyles its hardcoded #adf to the app accent. */
+.milkdown .ProseMirror .column-resize-handle {
+  background: var(--accent);
+  width: 3px;
+  right: -2px;
+}
+
+/* A table wider than the room it has scrolls within itself: the note
+   never scrolls sideways. Nothing of a table lies outside its scroller to
+   be cut off: the grips and the bars are a layer over the editor (below). */
+.milkdown .ProseMirror .dk-table-scroller {
+  overflow-x: auto;
+}
+
+/* A table selected whole, as a block (from its handle in the margin): a
+   line around the table. Crepe's wash for a selected block, and the
+   browser's own highlight, show through the cells in stripes. */
+.milkdown .ProseMirror .dk-table.ProseMirror-selectednode {
+  background: none;
+}
+
+.milkdown .ProseMirror .dk-table.ProseMirror-selectednode::selection,
+.milkdown .ProseMirror .dk-table.ProseMirror-selectednode ::selection {
+  background: transparent;
+}
+
+.milkdown .ProseMirror .dk-table.ProseMirror-selectednode table {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* A table's grips, bars and drop line (tableGrips.ts): one layer at the
+   editor's corner, each piece placed from where its cells are. A grip is
+   centred on the point it is given: a column's on the table's top edge, a
+   row's on its left edge. */
+.milkdown .table-tools {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 3;
+}
+
+.milkdown .table-tools > * {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.milkdown .table-tools > [hidden] {
+  display: none;
+}
+
+.milkdown .table-tools svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.milkdown .table-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text-2);
+  box-shadow: var(--shadow-card);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+}
+
+.milkdown .table-grip.is-column {
+  width: 28px;
+  height: 16px;
+}
+
+.milkdown .table-grip.is-row {
+  width: 16px;
+  height: 28px;
+}
+
+.milkdown .table-grip svg {
+  stroke-width: 2.2;
+}
+
+.milkdown .table-grip:hover {
+  background: color-mix(in srgb, var(--text-1) 6%, var(--raised));
+  color: var(--text-1);
+}
+
+.milkdown .table-grip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-fill);
+}
+
+.milkdown .table-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.milkdown .table-add.is-column {
+  width: 16px;
+}
+
+.milkdown .table-add.is-row {
+  height: 16px;
+}
+
+.milkdown .table-add svg {
+  stroke-width: 1.4;
+}
+
+.milkdown .table-add:hover {
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+/* Where a dragged row or column would land. */
+.milkdown .table-drop {
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.milkdown .table-drop.is-column {
+  width: 2px;
+  transform: translateX(-1px);
+}
+
+.milkdown .table-drop.is-row {
+  height: 2px;
+  transform: translateY(-1px);
+}
+
+.milkdown.is-moving-line,
+.milkdown.is-moving-line * {
+  cursor: grabbing !important;
+}
+
+/* The button at a table's top right corner that opens it as a sheet
+   (tableGrips.ts): there while the pointer is on the table or the caret is
+   in it. */
+.milkdown .table-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+
+.milkdown .table-open svg {
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.milkdown .table-open:hover {
+  background: color-mix(in srgb, var(--text-1) 6%, var(--raised));
 }

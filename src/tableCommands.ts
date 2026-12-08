@@ -174,13 +174,14 @@ function put(state: EditorState, dispatch: Dispatch, lines: Lines, rows: Node[],
 
 /* ---------- Widths ---------- */
 
-/** Columns of the table at `pos` given widths, in the note's pixels: one
- *  step whatever the number of cells, with the selection left where it is.
+/** Columns of the table at `pos` given widths, in the note's pixels, or
+ *  none (null: such a column is as wide as what it holds): one step
+ *  whatever the number of cells, with the selection left where it is.
  *  (prosemirror-tables keeps a column's width on every cell of it, and a
  *  change made cell by cell is a step for each: for every column of a long
  *  table, half a second.) False when nothing changes. */
 export const setColumnWidths =
-  (pos: number, widths: Map<number, number>): Command =>
+  (pos: number, widths: Map<number, number | null>): Command =>
   (state, dispatch) => {
     const lines = tableLines(state.doc, pos);
     if (!lines) return false;
@@ -190,9 +191,9 @@ export const setColumnWidths =
       const cells = children(row).map((cell, col) => {
         const width = widths.get(col);
         const was = cell.attrs.colwidth as number[] | null | undefined;
-        if (width === undefined || (was && was[0] === width)) return cell;
+        if (width === undefined || (width === null ? !was : was && was[0] === width)) return cell;
         touched = true;
-        return cell.type.create({ ...cell.attrs, colwidth: [width] }, cell.content, cell.marks);
+        return cell.type.create({ ...cell.attrs, colwidth: width === null ? null : [width] }, cell.content, cell.marks);
       });
       if (!touched) return row;
       changed = true;
@@ -207,6 +208,16 @@ export const setColumnWidths =
     }
     return true;
   };
+
+/** The columns selected, each as wide as what it holds again: the width a
+ *  border was dragged to is dropped. False when none of them has one. */
+export const fitColumns: Command = (state, dispatch) => {
+  const lines = selectedLines(state);
+  if (!lines) return false;
+  const none = new Map<number, null>();
+  for (let col = lines.left; col < lines.right; col++) none.set(col, null);
+  return setColumnWidths(lines.start - 1, none)(state, dispatch);
+};
 
 /* ---------- A new table ---------- */
 

@@ -90,7 +90,6 @@ import {
   mirrorKey,
   readStoredSheetWrap,
   setSheetSummary,
-  sheetLabel,
   sheetScrollKey,
   sheetShownAt,
   tabOfKey,
@@ -100,6 +99,7 @@ import {
   type Sheet,
   type SheetsShown,
 } from "./sheets";
+import { sheetLabel } from "./sheetWords";
 import { START, placeIn, release, showPlace, type PanePlace } from "./panePlace";
 import type { SheetReport, SheetTable } from "./tableSheet";
 import type { ContextMenuItem } from "./ContextMenu";

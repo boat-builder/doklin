@@ -164,7 +164,7 @@ final class HistoryUITests: UITestCase {
         expect(marked("entry-Comments"), "the note, back in its folder")
         record("back in the folder")
 
-        removeFromThisPhone()
+        removeFromThisDevice()
         expect(marked("line"), "the first screen after removing the workspace")
     }
 }

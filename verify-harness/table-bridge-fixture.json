@@ -1,0 +1,113 @@
+{
+  "at": {
+    "row": 2,
+    "column": 1,
+    "rows": 4,
+    "columns": 5
+  },
+  "panel": {
+    "change": [
+      {
+        "name": "insert-left",
+        "label": "Insert left",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "insert-right",
+        "label": "Insert right",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "duplicate",
+        "label": "Duplicate",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "move-left",
+        "label": "Move left",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "move-right",
+        "label": "Move right",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "fit",
+        "label": "Fit to content",
+        "enabled": false,
+        "danger": false
+      }
+    ],
+    "sort": [
+      {
+        "name": "sort-up",
+        "label": "Sort A to Z",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "sort-down",
+        "label": "Sort Z to A",
+        "enabled": true,
+        "danger": false
+      }
+    ],
+    "align": [
+      {
+        "name": "align-left",
+        "label": "Align left",
+        "chosen": true
+      },
+      {
+        "name": "align-center",
+        "label": "Align centre",
+        "chosen": false
+      },
+      {
+        "name": "align-right",
+        "label": "Align right",
+        "chosen": false
+      }
+    ],
+    "copy": [],
+    "remove": [
+      {
+        "name": "clear",
+        "label": "Clear contents",
+        "enabled": true,
+        "danger": false
+      },
+      {
+        "name": "delete",
+        "label": "Delete column",
+        "enabled": true,
+        "danger": true
+      }
+    ],
+    "shown": "column",
+    "title": "Status column"
+  },
+  "tables": [
+    {
+      "id": "1i5t6dl9",
+      "cols": [
+        240,
+        0,
+        150,
+        0,
+        0
+      ]
+    }
+  ],
+  "sheet": {
+    "label": "Launch tasks",
+    "size": "60 rows · 12 columns",
+    "summary": "Count 2 · Sum 5 · Average 2.5"
+  }
+}

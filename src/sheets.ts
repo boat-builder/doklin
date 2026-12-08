@@ -29,15 +29,6 @@ export type Sheet = {
   columns: number;
 };
 
-/** What a sheet's tab and its bar call it. */
-export const sheetLabel = (sheet: Pick<Sheet, "heading">): string => sheet.heading || "Table";
-
-const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
-
-/** "40 rows · 12 columns": the rows under the header. */
-export const sheetSize = (sheet: Pick<Sheet, "rows" | "columns">): string =>
-  `${count(sheet.rows, "row")} · ${count(sheet.columns, "column")}`;
-
 /* ---------- Which view an editor shows ----------
    An editor is known by the key its note's scroll is kept under: its tab's
    id, or `mirror:<tab id>` for the read-only second view of the note in a
@@ -133,13 +124,6 @@ const subscribe = (listener: () => void) => {
  *  not several cells selected. */
 export const useSheetSummary = (noteKey: string): SheetSummary | null =>
   useSyncExternalStore(subscribe, () => summaries.get(noteKey) ?? null);
-
-const number = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-
-/** "Count 6 · Sum 17 · Average 2.83": the cells that hold something, and
- *  what the numbers among them come to. */
-export const summaryText = (summary: SheetSummary): string =>
-  `Count ${number(summary.count)}${summary.numbers > 0 ? ` · Sum ${number(summary.sum)} · Average ${number(summary.average)}` : ""}`;
 
 /* ---------- Wrap ---------- */
 

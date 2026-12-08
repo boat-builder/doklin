@@ -4,7 +4,8 @@
 // when the note no longer holds the table.
 
 import { keys } from "./keys";
-import { sheetLabel, sheetSize, summaryText, useSheetSummary, type Sheet } from "./sheets";
+import { sheetLabel, sheetSize, summaryText } from "./sheetWords";
+import { useSheetSummary, type Sheet } from "./sheets";
 
 type Props = {
   sheet: Sheet;

@@ -286,9 +286,9 @@ struct DocumentPeek: View {
                 HTMLView(html: (try? workspace.files.text(path)) ?? "")
             } else if let text = try? workspace.files.text(path) {
                 let document = MarkdownDocument.parse(text)
-                ScrollView {
+                ReaderScroll {
                     MarkdownView(document: document, file: path, workspace: workspace)
-                        .padding(20)
+                        .padding(.vertical, 20)
                         .environment(\.readerMarks, ReaderMarks(find: find.map { Find.occurrences(of: $0, in: document) }))
                 }
                 .background(Theme.sheet)

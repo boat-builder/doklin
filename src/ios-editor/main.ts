@@ -36,7 +36,26 @@
 //                     could not be; null when it is)
 //                   window.doklin.command(name)    bold, italic, strike, code,
 //                     text, heading1…3, bullet, ordered, todo, quote,
-//                     codeBlock, indent, outdent, undo, redo
+//                     codeBlock, indent, outdent, undo, redo; table (a new
+//                     one); and in a table (./tableBar.ts) tablePrevious,
+//                     tableNext, tableBreak, tableAddRow, tableAddColumn,
+//                     tableMore (asks for the panel)
+//                   window.doklin.tablePanel(part)  the panel shows this
+//                     part now: column, row, table
+//                   window.doklin.tableRun(part, name)  an entry of the
+//                     panel; answers the text of a copy, for the app to
+//                     put on the clipboard, else null
+//                   window.doklin.tablePanelClosed()  the app put it away
+//                   window.doklin.sheets({on, wrap})  whether this device
+//                     opens a table as a sheet (./sheet.ts: an iPad with a
+//                     keyboard), and whether a sheet shows all a cell
+//                     holds: the app keeps the second, for every sheet
+//                   window.doklin.sheetLeave()     from the sheet shown,
+//                     back to its table in the note
+//                   window.doklin.sheetFit()       its columns, each as
+//                     wide as what it holds
+//                   window.doklin.focus()          the keyboard, please:
+//                     the note takes the keys
 //                   window.doklin.markdown()       what a write now would hold
 //                   window.doklin.editable(on)     off while another device holds it
 //                   window.doklin.blur()
@@ -44,17 +63,24 @@
 //                     as Markdown* (src/clipboard.ts): the selected words as
 //                     their source, on the clipboard
 //   page → native   {kind: "ready"} once, {kind: "loaded", markdown, links,
-//                   people} (the baseline: the note as the editor would
-//                   write it), {kind: "changed", markdown, links, people},
-//                   {kind: "relinked", markdown, links, people} (its links
-//                   shown anew: not an edit), {kind: "selection", marks,
-//                   block, selected} (`selected`: words of the note are
-//                   selected), {kind: "notice", message, share} (`share`: the
+//                   people, tables} (the baseline: the note as the editor
+//                   would write it), {kind: "changed", markdown, links,
+//                   people, tables}, {kind: "relinked", markdown, links,
+//                   people, tables} (its links shown anew: not an edit), {kind: "selection", marks,
+//                   block, selected, table} (`selected`: words of the note
+//                   are selected; `table`: where in a table the selection
+//                   is, `{row, column, rows, columns}`, else null),
+//                   {kind: "tablePanel", panel} (a table's panel as it is
+//                   now, `TablePanel` in ./tableBar.ts; null: it goes),
+//                   {kind: "sheet", sheet} (the sheet shown as it is now,
+//                   `SheetShown` in ./sheet.ts; null: the note is shown
+//                   again), {kind: "notice", message, share} (`share`: the
 //                   member id of somebody just mentioned who cannot open
 //                   the note, else null), {kind: "failed", message}, {kind: "title",
 //                   title, left} (make it the name; `left`: the title was
 //                   left that way)
-// `links` are the records the note's sidecar is to hold, `[id, file]` each.
+// `links` are the records the note's sidecar is to hold, `[id, file]` each;
+// `tables` the widths of its tables' columns, `{id, cols}` each.
 
 import { Crepe } from "@milkdown/crepe";
 import { commandsCtx, editorViewCtx } from "@milkdown/kit/core";
@@ -74,7 +100,8 @@ import {
 } from "@milkdown/kit/preset/commonmark";
 import { toggleStrikethroughCommand } from "@milkdown/kit/preset/gfm";
 import { redoCommand, undoCommand } from "@milkdown/kit/plugin/history";
-import { Selection, TextSelection } from "@milkdown/kit/prose/state";
+import { Plugin, Selection, TextSelection } from "@milkdown/kit/prose/state";
+import { $prose } from "@milkdown/kit/utils";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
   FLOWCHART_PREVIEW_WAITING,
@@ -106,9 +133,14 @@ import {
 } from "../linkMark";
 import { mentionPlugin } from "../mentionMenu";
 import { setUpTables } from "../tables";
+import { focusSheet } from "../tableSheet";
+import { readTableWidths, type TableCols } from "../tableWidths";
 import { firstBlockPlugin } from "../blockClasses";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
+import { TablePanelSession, tableAt, tableCommand, type PanelPart, type TableAt, type TablePanel } from "./tableBar";
+import { SheetSession, type SheetShown, type SheetsSet } from "./sheet";
+import { insertTable } from "../tableCommands";
 import { noteTags, type TagDef } from "../tags";
 
 // Crepe's common stylesheet, as scripts/editor-styles.mjs takes it.
@@ -117,6 +149,7 @@ import "@milkdown/crepe/theme/frame.css";
 import "../styles/tokens.css";
 import "../styles/docLinks.css";
 import "../styles/table.css";
+import "../styles/sheet.css";
 import "./editor.css";
 
 // As on the Mac (src/Editor.tsx): a code block's editor, once mounted, stays.
@@ -159,16 +192,19 @@ export type Load = {
   tags: TagDef[];
 };
 
-/** The note as a write would hold it, and its sidecar's link records and
- *  the person records its text uses. */
-type Written = { markdown: string; links: [string, string][]; people: [string, string][] };
+/** The note as a write would hold it, and what its sidecar is to hold for
+ *  it: the link records and the person records its text uses, and the
+ *  widths of its tables' columns (src/tableWidths.ts). */
+type Written = { markdown: string; links: [string, string][]; people: [string, string][]; tables: TableCols[] };
 
 type Message =
   | { kind: "ready" }
   | ({ kind: "loaded" } & Written)
   | ({ kind: "changed" } & Written)
   | ({ kind: "relinked" } & Written)
-  | { kind: "selection"; marks: string[]; block: string; selected: boolean }
+  | { kind: "selection"; marks: string[]; block: string; selected: boolean; table: TableAt | null }
+  | { kind: "tablePanel"; panel: TablePanel | null }
+  | { kind: "sheet"; sheet: SheetShown | null }
   | { kind: "notice"; message: string; share: string | null }
   | { kind: "failed"; message: string }
   | { kind: "title"; title: string; left: boolean };
@@ -183,6 +219,13 @@ function post(message: Message) {
 }
 
 let crepe: Crepe | null = null;
+/** A table's panel, for the editor there is now (./tableBar.ts). */
+let panel: TablePanelSession | null = null;
+/** Tells the panel of every change to the editor's state. */
+const panelFollows = $prose(() => new Plugin({ view: () => ({ update: (v) => panel?.update(v) }) }));
+/** A table of the note shown as a sheet, where the app says this device
+ *  opens one (./sheet.ts). */
+const sheets = new SheetSession(view, (sheet) => post({ kind: "sheet", sheet }));
 /** The frontmatter block as the file has it: put back on every write. */
 let head = "";
 /** The workspace's tag list, for the chips under the title. */
@@ -234,11 +277,19 @@ function showTags() {
  *  the people it mentions. */
 function toDisk(editorMarkdown: string): Written {
   const { md, records, people } = splitLinkRecords(editorMarkdown);
+  const v = view();
   return {
     markdown: head + (keepInline ? md : extractMarkdown(md).md),
     links: records.map((r) => [r.id, r.file]),
     people: people.map((r) => [r.id, r.member]),
+    tables: v ? readTableWidths(v.state.doc) : [],
   };
+}
+
+/** A table's widths changed and nothing else may have (a column fitted to
+ *  what it holds, a border dragged): a write holds something else now. */
+function widthsChanged() {
+  if (crepe) post({ kind: "changed", ...toDisk(crepe.getMarkdown()) });
 }
 
 /** The note's context at `note` among `documents`; whom it can mention and
@@ -280,9 +331,12 @@ function view(): EditorView | null {
 async function load(input: Load): Promise<void> {
   try {
     if (crepe) {
+      panel?.destroy();
+      panel = null;
       await crepe.destroy();
       crepe = null;
     }
+    sheets.reset();
     const root = document.getElementById("editor");
     if (!root) throw new Error("the page has no editor");
     root.replaceChildren();
@@ -359,7 +413,15 @@ async function load(input: Load): Promise<void> {
     });
     // As on the Mac: typing in a table and selecting its cells, after the
     // links' clipboard rules (src/tables.ts).
-    setUpTables(editor.editor);
+    setUpTables(editor.editor, {
+      // The widths the note was saved with on a Mac, drawn here and handed
+      // back with every write (`tables`): a header renamed here takes its
+      // table's widths along.
+      widths: { initial: meta?.tcols ?? [], sink: () => widthsChanged },
+      grips: "touch",
+      sheets: sheets.host,
+    });
+    editor.editor.use(panelFollows);
     editor.editor.use(firstBlockPlugin);
     // Last, so the menus and the editor's own keys have them first.
     editor.editor.use(leaveTopPlugin(() => () => title.focus(false)));
@@ -389,6 +451,7 @@ async function load(input: Load): Promise<void> {
       // Named, so it is told apart from the title above it.
       v.dom.setAttribute("aria-label", "Note");
       v.dom.addEventListener(CALLOUT_PICK_EVENT, (e) => openPicker(v, (e as CustomEvent<CalloutPickDetail>).detail));
+      panel = new TablePanelSession(editor.editor.ctx, v, (now) => post({ kind: "tablePanel", panel: now }));
       if (input.naming) {
         title.focus(true);
       } else {
@@ -453,7 +516,7 @@ function report() {
     }
     // Words selected in the title above are not the note's.
     const selected = !selection.empty && v.dom.contains(document.activeElement);
-    post({ kind: "selection", marks: [...marks], block: blockAt(v), selected });
+    post({ kind: "selection", marks: [...marks], block: blockAt(v), selected, table: tableAt(v.state) });
   });
 }
 
@@ -524,6 +587,23 @@ function command(name: string) {
   if (!crepe) return;
   const ctx = crepe.editor.ctx;
   const commands = ctx.get(commandsCtx);
+  const v = view();
+  // A note that is another device's to change takes no key of the bar.
+  if (!v?.editable) return;
+  if (name.startsWith("table")) {
+    // More asks for the panel, which is up in the keyboard's place. Every
+    // other key of a table is one of the keyboard's: with a panel up, it is
+    // pressed from the cell the panel was about, and the keyboard is back.
+    if (name === "tableMore") tableCommand(ctx, v, name);
+    else {
+      panel?.toKeys();
+      if (name === "table") insertTable()(v.state, v.dispatch);
+      else tableCommand(ctx, v, name);
+      v.focus();
+    }
+    report();
+    return;
+  }
   switch (name) {
     case "bold":
       commands.call(toggleStrongCommand.key);
@@ -573,7 +653,9 @@ function command(name: string) {
       commands.call(redoCommand.key);
       break;
   }
-  view()?.focus();
+  // A panel up keeps the keyboard's place: Undo there undoes what the
+  // panel did, and the panel stays.
+  if (!panel?.up) view()?.focus();
   report();
 }
 
@@ -680,7 +762,14 @@ declare global {
       markdown: () => Written | null;
       editable: (on: boolean) => void;
       blur: () => void;
+      focus: () => void;
       copyAsMarkdown: () => Promise<void>;
+      tablePanel: (part: PanelPart) => void;
+      tableRun: (part: PanelPart, name: string) => string | null;
+      tablePanelClosed: () => void;
+      sheets: (set: SheetsSet) => void;
+      sheetLeave: () => void;
+      sheetFit: () => void;
     };
   }
 }
@@ -702,6 +791,17 @@ window.doklin = {
     title.editable(on);
   },
   blur: () => (document.activeElement as HTMLElement | null)?.blur(),
+  focus: () => {
+    panel?.toKeys();
+    const v = view();
+    if (v) focusSheet(v);
+  },
+  tablePanel: (part) => panel?.show(part),
+  tableRun: (part, name) => panel?.run(part, name) ?? null,
+  tablePanelClosed: () => panel?.closed(),
+  sheets: (set) => sheets.say(set),
+  sheetLeave: () => sheets.leave(),
+  sheetFit: () => sheets.fit(),
   copyAsMarkdown: async () => {
     const v = view();
     if (!crepe || !v) return;

@@ -23,6 +23,16 @@
 // layer is placed again whenever a cell may have moved: the state changed,
 // the pointer reached another cell, a table scrolled or changed size.
 //
+// Under a finger (the iPhone's editor) the same grips have a finger's
+// manners: one press of a grip selects its line and asks for its menu, a
+// grip is dragged from further before it is a drag, the pointer's own pair
+// never shows, and there is no bar at the table's right edge (the bar over
+// the keyboard adds a column). A menu there is a panel that stays while
+// what it holds is done, one thing after another: a change to the note
+// does not put it away, the selection leaving the table does, and so does
+// the note taking the keys again. While it is up the grips stay, though
+// the note has not the keys.
+//
 // The menus are the host's to draw (TableMenu.tsx). This asks for one with
 // a TABLE_MENU_EVENT on the editor's element (its detail says which, and
 // where), and with a null detail says an open one has been overtaken: the
@@ -62,8 +72,10 @@ const GAP = 6;
 // How far outside a table the pointer still counts as over it: the bars and
 // the grips are there, and reaching one must not put it away.
 const REACH = 28;
-// How far a pressed grip is moved before it is a drag.
+// How far a pressed grip is moved before it is a drag: by a pointer, and by
+// a finger, which is never still.
 const DRAG_PX = 4;
+const DRAG_PX_TOUCH = 10;
 
 const DOTS: Record<Axis, string> = {
   column:
@@ -127,8 +139,12 @@ class TableTools {
   private watched: Element[] = [];
   private sizes = new ResizeObserver(() => this.schedule());
 
-  constructor(private view: EditorView) {
-    this.layer.className = "table-tools";
+  constructor(
+    private view: EditorView,
+    /** Under a finger. */
+    private touch: boolean,
+  ) {
+    this.layer.className = touch ? "table-tools is-touch" : "table-tools";
     this.dropLine.className = "table-drop";
     this.dropLine.hidden = true;
     for (const grip of this.grips) this.layer.append(this.wire(grip).el);
@@ -158,7 +174,11 @@ class TableTools {
 
   update(view: EditorView, prevDoc: unknown) {
     this.view = view;
-    if (this.menuOpen && prevDoc !== view.state.doc) this.ask(null);
+    // A menu is about the note as it was; a finger's panel is about the
+    // selection, and stays for as long as that is in a table. Neither
+    // outlasts the note being its reader's to change.
+    const overtaken = this.touch ? !selectedLines(view.state) : prevDoc !== view.state.doc;
+    if (this.menuOpen && (overtaken || !view.editable)) this.ask(null);
     // A sheet's columns have their widths before the change is painted.
     this.sheet.sync(view);
     this.schedule();
@@ -193,6 +213,8 @@ class TableTools {
     this.closed = { grip: this.menuGrip, at: performance.now() };
     this.menuOpen = false;
     this.menuGrip = null;
+    // A finger's grips were there for the panel.
+    if (this.touch) this.schedule();
   };
 
   private menuFor(grip: Grip) {
@@ -242,9 +264,9 @@ class TableTools {
 
   /* ---------- Grips: select, menu, drag ---------- */
 
-  private run(command: ReturnType<typeof appendRow>) {
+  private run(command: ReturnType<typeof appendRow>, keys = true) {
     command(this.view.state, this.view.dispatch);
-    this.view.focus();
+    if (keys) this.view.focus();
   }
 
   /** Whether a line is one of whole rows or whole columns now selected. */
@@ -270,7 +292,25 @@ class TableTools {
     const selection =
       axis === "row" ? CellSelection.rowSelection($at(from), $at(line.index)) : CellSelection.colSelection($at(from), $at(line.index));
     this.view.dispatch(state.tr.setSelection(selection));
-    focusSheet(this.view);
+    // A finger on a grip never brings the keyboard up.
+    if (!this.touch || this.view.hasFocus()) focusSheet(this.view);
+  }
+
+  /** The note has the keys again: a finger's panel gives way to the
+   *  keyboard. */
+  focused() {
+    if (this.touch && this.menuOpen) this.ask(null);
+    this.schedule();
+  }
+
+  /** The menu of the cell the selection is in, asked for by something that
+   *  is no press in the table (the iPhone's bar: More). False outside a
+   *  table. */
+  cellMenuHere(): boolean {
+    if (!this.view.editable || !selectedLines(this.view.state)) return false;
+    this.ask({ kind: "cell", x: 0, y: 0 });
+    this.schedule();
+    return true;
   }
 
   private press(grip: Grip, down: PointerEvent) {
@@ -288,7 +328,8 @@ class TableTools {
       if (!this.drag) {
         // The header row stays where it is.
         if (!editable || (axis === "row" && line.index === 0)) return;
-        if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_PX) return;
+        const far = down.pointerType === "touch" ? DRAG_PX_TOUCH : DRAG_PX;
+        if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < far) return;
         this.select(axis, line, false);
         this.drag = { axis, line, to: line.index };
         this.host?.classList.add("is-moving-line");
@@ -305,13 +346,15 @@ class TableTools {
       this.dropLine.hidden = true;
       this.host?.classList.remove("is-moving-line");
       this.schedule();
-      if (drag && drop) this.run(moveLine(line.pos, axis, line.index, drag.to));
+      // A finger on a grip never brings the keyboard up.
+      if (drag && drop) this.run(moveLine(line.pos, axis, line.index, drag.to), !this.touch);
       return drag !== null;
     };
     const up = (event: PointerEvent) => {
       if (done(true)) return;
-      if (!this.selects(axis, line)) this.select(axis, line, event.shiftKey);
-      else if (!closedIt && editable) this.menuFor(grip);
+      const selected = this.selects(axis, line);
+      if (!selected) this.select(axis, line, event.shiftKey);
+      if ((selected || this.touch) && !closedIt && editable) this.menuFor(grip);
     };
     const cancel = () => void done(false);
     const escape = (event: KeyboardEvent) => {
@@ -431,7 +474,8 @@ class TableTools {
     const inSheet = sheetShown(state);
     if (inSheet) this.sheet.place();
     // The caret's grips show while the caret does: the editor has the focus.
-    const lines = view.editable && view.hasFocus() ? selectedLines(state) : null;
+    // A finger's panel is up in the keyboard's place, and they stay.
+    const lines = view.editable && (view.hasFocus() || (this.touch && this.menuOpen)) ? selectedLines(state) : null;
     const cells = state.selection instanceof CellSelection ? state.selection : null;
     const columns = !!cells && cells.isColSelection() && !cells.isRowSelection();
     const rows = !!cells && cells.isRowSelection() && !cells.isColSelection();
@@ -491,7 +535,7 @@ class TableTools {
       watched.push(frame.element);
       const { table, shown, origin } = frame;
       // The column bar is at the table's end: it shows when the end does.
-      if (table.right <= shown.right + 1) {
+      if (!this.touch && table.right <= shown.right + 1) {
         this.addColumn.hidden = false;
         Object.assign(this.addColumn.style, {
           left: `${table.right + GAP - origin.left}px`,
@@ -539,33 +583,51 @@ class TableTools {
   }
 }
 
-export const tableGrips = $prose(() => {
-  let tools: TableTools | null = null;
-  return new Plugin({
-    key: new PluginKey("doklin-table-grips"),
-    view: (view) => {
-      const made = (tools = new TableTools(view));
-      return {
-        update: (next, prev) => made.update(next, prev.doc),
-        destroy: () => {
-          made.destroy();
-          if (tools === made) tools = null;
-        },
-      };
-    },
-    props: {
-      handleDOMEvents: {
-        keydown: (_view, event) => tools?.key(event) ?? false,
-        contextmenu: (_view, event) => tools?.cellMenu(event) ?? false,
-        focus: () => {
-          tools?.schedule();
-          return false;
-        },
-        blur: () => {
-          tools?.schedule();
-          return false;
+const made = new WeakMap<EditorView, TableTools>();
+
+/** The menu of the cell the selection is in, asked of an editor's grips:
+ *  false where it has none, or the selection is in no table. */
+export const askCellMenu = (view: EditorView): boolean => made.get(view)?.cellMenuHere() ?? false;
+
+/** The host's word that the note has the keys again, where no focus event
+ *  need say so (the iPhone's keyboard asked back: the page may have had
+ *  the focus all along). */
+export const tableKeysBack = (view: EditorView): void => made.get(view)?.focused();
+
+const grips = (touch: boolean) =>
+  $prose(() => {
+    let tools: TableTools | null = null;
+    return new Plugin({
+      key: new PluginKey("doklin-table-grips"),
+      view: (view) => {
+        const mine = (tools = new TableTools(view, touch));
+        made.set(view, mine);
+        return {
+          update: (next, prev) => mine.update(next, prev.doc),
+          destroy: () => {
+            mine.destroy();
+            made.delete(view);
+            if (tools === mine) tools = null;
+          },
+        };
+      },
+      props: {
+        handleDOMEvents: {
+          keydown: (_view, event) => tools?.key(event) ?? false,
+          contextmenu: (_view, event) => tools?.cellMenu(event) ?? false,
+          focus: () => {
+            tools?.focused();
+            return false;
+          },
+          blur: () => {
+            tools?.schedule();
+            return false;
+          },
         },
       },
-    },
+    });
   });
-});
+
+/** A table's grips, for a pointer and for a finger. */
+export const tableGrips = grips(false);
+export const touchTableGrips = grips(true);

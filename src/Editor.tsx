@@ -103,6 +103,7 @@ import "./styles/crepe.css";
 import "@milkdown/crepe/theme/frame.css";
 import "./styles/docLinks.css";
 import "./styles/table.css";
+import "./styles/sheet.css";
 
 /* ---------- Code block lifetime ----------
    Crepe's code-block node view lazy-mounts CodeMirror when a block comes
@@ -715,7 +716,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // ownership of the document.
     setUpTables(crepe.editor, {
       widths: { initial: tableWidths ?? [], sink: () => onTableWidthsRef.current ?? null },
-      grips: true,
+      grips: "pointer",
       slashMenu: true,
       sheets: {
         asked: () => sheetsRef.current?.asked ?? NO_SHEETS,

@@ -916,8 +916,19 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     (`insertTable`). The node view (`TableNodeView`; `tableResize.ts` extends
     it with the column widths) holds the rows and nothing else, as
     `.dk-table` around `.dk-table-scroller`. What a table needs in every
-    editor to work at all is `src/styles/table.css`, which each editor's
-    entry imports; how it looks is each editor's own sheet.
+    editor to work at all is `src/styles/table.css`, and a sheet
+    `src/styles/sheet.css`, which each editor's entry imports; how a table
+    looks is each editor's own stylesheet (`App.css`,
+    `src/ios-editor/editor.css`). The shared files come first in a bundle:
+    a rule of theirs that must win over an editor's outweighs it, and never
+    counts on coming later.
+  - What a table's menus hold is one list (`src/tableMenus.ts`): the Mac's
+    menus and the iPhone's panel (`src/ios-editor/tableBar.ts`) both draw
+    it, so neither has an entry the other lacks.
+  - The pane a note scrolls in is asked of `src/panePlace.ts` (`paneOf`,
+    `portOf`, `watchPort`): `.editor-wrap` on the Mac and in a browser, the
+    page itself in the iPhone's web view. Nothing of a table or a sheet
+    looks for `.editor-wrap`.
   - `setUpTables` removes the GFM preset's `keepTableAlignPlugin`, which
     walks every cell of every table after every change. So nothing puts a
     column's alignment right afterwards: whatever makes or moves a cell
@@ -984,6 +995,17 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     copy, so what is typed there is typed in the note. Its tab is a view of
     the note, not a tab of the document machinery: nothing is loaded,
     watched or saved for it, and the active tab stays the note's.
+  - Whether an editor opens sheets is its host's word (`SheetHost.open`,
+    null for no), held by no state of the editor. A host that changes it
+    (an iPad as a keyboard is attached or taken away,
+    `src/ios-editor/sheet.ts`) gives the editor a transaction, or what
+    offers a sheet (the table's button, its menu) still shows the old
+    answer.
+  - A sheet's rules for what is in the editor hang on
+    `.ProseMirror.dk-sheet-on`, the plugin's own attribute, there in the
+    same change as the sheet. `is-sheet` on `.milkdown` is set by the frame
+    a moment later in that change: a rule for the table hung on it lets
+    the table be laid out once as the note's, whole.
   - A table is drawn a row at a time, in the note and as a sheet
     (`src/tableFit.ts`): every row is a grid box of its own that the
     browser skips while out of view, and all of them take their columns
@@ -1032,9 +1054,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     `verify-harness/drive-table-tools.mjs` (grips, menus, sorting, the keys
     for rows) hold all of it, in Chromium and with `ENGINE=webkit`;
     `drive-sheet.mjs` the sheet in an editor, with its times at 12,000
-    cells, `drive-sheet-app.mjs` the sheet in the app, and
-    `drive-table-wide.mjs` a wide or long table in the note. None runs in
-    CI. `measure-table.mjs` times a big table in the note or as a sheet
+    cells, `drive-sheet-app.mjs` the sheet in the app,
+    `drive-table-wide.mjs` a wide or long table in the note, and
+    `drive-table-touch.mjs` a table in the iPhone's page (a finger's grips,
+    the bar's keys, the panel, an iPad's sheet). None runs in CI. `measure-table.mjs` times a big table in the note or as a sheet
     (`SHEET=1`), and with a style rule added (`CSS=`).
 - Figure blocks (```` ```mermaid ```` flowcharts in `src/flowchartBlock.ts`,
   ```` ```svg ```` drawings in `src/drawing.ts`): the block is picture *or*

@@ -19,14 +19,47 @@ body {
 }
 
 body {
-  padding: 16px 20px 120px;
+  padding: 16px 0 120px;
+}
+
+/* The title and the tags keep to the text's column, centred in a page
+   wider than it (an iPad's); what room each leaves above and under itself
+   is its own to say. The editor is as wide as the page: the margins
+   beside its text are the note's own padding (`.ProseMirror`, below), and
+   a table grows into them as far as the screen's edges, as the reader's
+   does (tablePane.ts: the room a note has is the box around it). */
+#title,
+#tags {
+  box-sizing: border-box;
+  max-width: 700px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 #title,
-#tags,
-#editor {
-  max-width: 700px;
-  margin: 0 auto;
+#tags {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+/* ---------- A table as a sheet (./sheet.ts, styles/sheet.css) ----------
+   On an iPad with a keyboard. The page is the pane, so it is the page that
+   is laid out for a sheet: the title, the tags and the room around the
+   note are out of it, and the editor is as wide as its table, which has
+   the page scroll both ways. The page says it shows one (`is-sheet` on the
+   document) and is not asked with :has(): styles/sheet.css says why. */
+html.is-sheet body {
+  padding: 0;
+}
+
+html.is-sheet #title,
+html.is-sheet #tags {
+  display: none;
+}
+
+html.is-sheet #editor {
+  width: max-content;
+  min-width: 100%;
 }
 
 /* The note's tags under the title, as the reader's chips look
@@ -146,8 +179,11 @@ body {
   background: transparent;
 }
 
+/* The text's column: 20px clear of each edge of a phone's screen, and no
+   wider than the reader sets a note (660px, DocumentView.swift: change
+   both). */
 .milkdown .ProseMirror {
-  padding: 0;
+  padding: 0 max(20px, calc(50% - 330px));
   outline: none;
   font-family: var(--font-text);
   font-size: 17px;
@@ -248,22 +284,123 @@ body {
   font-size: 13px;
 }
 
-/* A table (src/tables.ts; what every editor's table shares is
-   styles/table.css): as wide as the column, thin rules, a wash over
-   selected cells. */
-.milkdown .dk-table {
-  margin-bottom: 4px;
+/* A table (src/tables.ts; what a table is in any editor is
+   styles/table.css), set as the reader sets one (TableLook.note,
+   ios/Doklin/TableReader.swift: change both): the reader's size for a
+   table, 8 by 12 around what a cell holds, the header row semibold on its
+   wash, a cell wrapping past 260 px.
+
+   It keeps to the text's left edge, where a row's grip is, and runs to the
+   screen's right edge (tablePane.ts reads how far it keeps clear of each
+   edge of the note's room). Under it is room for the bar that adds a row. */
+.milkdown .ProseMirror .dk-table {
+  --dk-table-above: 0px;
+  --dk-table-under: 0px;
+  --dk-table-clear-left: 20px;
+  --dk-table-clear-right: 0px;
+  margin-bottom: 44px;
 }
 
-.milkdown .dk-table th,
-.milkdown .dk-table td {
-  border: 1px solid color-mix(in srgb, var(--border-strong), transparent 80%);
-  padding: 4px 16px;
+.milkdown .ProseMirror .dk-table table,
+.milkdown .ProseMirror .dk-table .dk-table-head {
+  font-size: 16px;
+  line-height: 21px;
 }
 
-.milkdown .dk-table .selectedCell::after {
-  background-color: var(--selection);
-  opacity: 0.4;
+/* A row not yet drawn is taken to be one line high: a line, a cell's
+   padding and its rule. */
+.milkdown .ProseMirror .dk-table tr {
+  contain-intrinsic-block-size: auto 38px;
+}
+
+.milkdown .ProseMirror .dk-table th,
+.milkdown .ProseMirror .dk-table td,
+.milkdown .ProseMirror .dk-table .dk-table-cell {
+  padding: 8px 12px;
+}
+
+.milkdown .ProseMirror .dk-table th,
+.milkdown .ProseMirror .dk-table .dk-table-cell-head {
+  font-weight: 600;
+}
+
+.milkdown .ProseMirror .dk-table th p,
+.milkdown .ProseMirror .dk-table td p,
+.milkdown .ProseMirror .dk-table .dk-table-cell p {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.milkdown .ProseMirror .dk-table .dk-table-measure > .dk-table-cell {
+  max-width: 260px;
+}
+
+/* A table's grips and its bar (tableGrips.ts), for a finger: a column's
+   grip stands on the table's top edge and a row's against its left edge,
+   each with more around it to press than it shows; the bar under the table
+   adds a row. A column's grip is no taller than the room between two
+   blocks, which is all there is over a table: it lies over nothing of the
+   block above, or of the title. */
+.milkdown .table-grip.is-column {
+  width: 38px;
+  height: 14px;
+  border-radius: 7px;
+  transform: translate(-50%, calc(-100% - 2px));
+}
+
+.milkdown .table-grip.is-row {
+  width: 18px;
+  height: 36px;
+  border-radius: 7px;
+  transform: translate(calc(-100% - 2px), -50%);
+}
+
+.milkdown .table-grip {
+  touch-action: none;
+}
+
+.milkdown .table-grip::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.milkdown .table-grip.is-column::before {
+  inset: -9px -4px;
+}
+
+.milkdown .table-grip svg {
+  stroke-width: 2.4;
+}
+
+/* The button that opens a table as a sheet, where the device opens them
+   (./sheet.ts), for a finger as much as for a pointer. */
+.milkdown .table-open {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.milkdown .table-open::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.milkdown .table-open svg {
+  width: 16px;
+  height: 16px;
+}
+
+.milkdown .table-add.is-row {
+  height: 30px;
+  border-radius: 8px;
+}
+
+.milkdown .table-add svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
 }
 
 /* Words under a comment: marked, as the reader marks them. */

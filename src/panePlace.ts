@@ -60,15 +60,53 @@ const ENDS = ["wheel", "touchmove", "keydown", "mousedown"] as const;
 const NOTE = ".milkdown .ProseMirror";
 
 /** The pane a note, or something in it, is in: the nearest box above the
- *  note that scrolls up and down. Looked for from the note up: inside it a
- *  wide table has a scroller of its own, sideways, which the page takes
- *  for one that scrolls both ways. */
+ *  note that scrolls up and down, and where none does, the page itself
+ *  (the iPhone's editor, ios-editor/: its web view scrolls the page).
+ *  Looked for from the note up: inside it a wide table has a scroller of
+ *  its own, sideways, which the page takes for one that scrolls both ways. */
 export function paneOf(el: Element): HTMLElement | null {
   for (let at = (el.closest(NOTE) ?? el).parentElement; at; at = at.parentElement) {
     const flow = getComputedStyle(at).overflowY;
     if (flow === "auto" || flow === "scroll") return at;
   }
-  return null;
+  const page = document.scrollingElement;
+  return page instanceof HTMLElement && page.contains(el) ? page : null;
+}
+
+/** The page itself is the pane: it shows what the window shows, and its
+ *  scrolling is the document's to say. */
+const isPage = (pane: HTMLElement) => pane === document.scrollingElement;
+
+/** Where a pane says it scrolled. */
+export const scrollOf = (pane: HTMLElement): EventTarget => (isPage(pane) ? pane.ownerDocument : pane);
+
+/** The top and the bottom of what a pane shows, in the window. */
+export function shownIn(pane: HTMLElement): { top: number; bottom: number } {
+  if (isPage(pane)) return { top: 0, bottom: pane.clientHeight };
+  const box = pane.getBoundingClientRect();
+  return { top: box.top, bottom: box.bottom };
+}
+
+/** What a pane shows, in the window: where that starts, and how big it
+ *  is without the pane's own scroll bars. */
+export function portOf(pane: HTMLElement): { top: number; left: number; width: number; height: number } {
+  const box = isPage(pane) ? { top: 0, left: 0 } : pane.getBoundingClientRect();
+  return { top: box.top, left: box.left, width: pane.clientWidth, height: pane.clientHeight };
+}
+
+/** Says when a pane shows more or less than it did, and once to begin
+ *  with, as an observer of its size does. The page's own box is as tall as
+ *  what is in it: how much of it the window shows is the window's to say.
+ *  Answers how to stop. */
+export function watchPort(pane: HTMLElement, changed: () => void): () => void {
+  const observer = new ResizeObserver(changed);
+  observer.observe(pane);
+  const page = isPage(pane) ? pane.ownerDocument.defaultView : null;
+  page?.addEventListener("resize", changed);
+  return () => {
+    observer.disconnect();
+    page?.removeEventListener("resize", changed);
+  };
 }
 
 /** Something a pane does over several frames: ended by the reader's own
@@ -111,7 +149,7 @@ export function hold(pane: HTMLElement, where: () => number | null | false, abov
     const at = pane.isConnected ? where() : false;
     if (at === false) return false;
     if (at === null) return true;
-    const off = at - pane.getBoundingClientRect().top;
+    const off = at - shownIn(pane).top;
     want ??= off;
     if (Math.abs(off - want) <= 0.5) quiet++;
     else {
@@ -196,7 +234,7 @@ export function glideTo(el: Element, to: "start" | "center", gap = 0): void {
     const box = el.isConnected && pane.isConnected ? boxOf(el) : null;
     if (!box) return stop();
     // What is left of the way, by where the element is now.
-    const left = box.top - pane.getBoundingClientRect().top - below(box);
+    const left = box.top - shownIn(pane).top - below(box);
     const from = pane.scrollTop;
     const part = calm || now >= until ? 1 : 1 - Math.exp(-Math.max(1, now - last) / GLIDE_MS);
     last = now;
@@ -234,7 +272,7 @@ export function placeIn(pane: HTMLElement): PanePlace {
   const none = { top, left, block: -1, row: -1, above: 0 };
   const note = noteOf(pane);
   if (!note || note.children.length === 0 || top <= 0) return none;
-  const edge = pane.getBoundingClientRect().top;
+  const edge = shownIn(pane).top;
   const sheet = note.querySelector(`:scope > .${SHEET}`);
   if (sheet) {
     // A sheet's rows go under its header row, which stays where it is.

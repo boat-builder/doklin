@@ -103,8 +103,9 @@ private extension BlockNode {
             return [fence + (language ?? "")] + text.components(separatedBy: "\n") + [fence]
         case .table(let table):
             func row(_ cells: [[Inline]]) -> String {
+                // A line break in a cell is the tag, as the Mac writes one.
                 let words = cells.map { cell in
-                    cell.copyMarkdown.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "\\|")
+                    cell.copyMarkdown.replacingOccurrences(of: "\n", with: "<br>").replacingOccurrences(of: "|", with: "\\|")
                 }
                 return "| " + words.joined(separator: " | ") + " |"
             }
@@ -203,22 +204,8 @@ private extension BlockNode {
             if let language, !language.isEmpty { open = "<pre><code class=\"language-" + language.htmlEscaped + "\">" }
             return open + text.htmlEscaped + "</code></pre>"
         case .table(let table):
-            func cell(_ tag: String, _ content: [Inline], _ column: Int) -> String {
-                var style = ""
-                if column < table.alignments.count {
-                    switch table.alignments[column] {
-                    case .leading: break
-                    case .center: style = " style=\"text-align: center\""
-                    case .trailing: style = " style=\"text-align: right\""
-                    }
-                }
-                return "<" + tag + style + ">" + content.copyHTML + "</" + tag + ">"
-            }
-            let head = table.header.enumerated().map { column, content in cell("th", content, column) }.joined()
-            let body = table.rows.map { row -> String in
-                "<tr>" + row.enumerated().map { column, content in cell("td", content, column) }.joined() + "</tr>"
-            }.joined()
-            return "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>"
+            let body = table.rows.map { table.rowTags("td", $0) }.joined()
+            return "<table><thead>" + table.rowTags("th", table.header) + "</thead><tbody>" + body + "</tbody></table>"
         case .image(let source, let alt):
             return "<p>" + [Inline.image(source: source, alt: alt)].copyHTML + "</p>"
         case .html(let text):
@@ -226,6 +213,30 @@ private extension BlockNode {
         case .thematicBreak:
             return "<hr>"
         }
+    }
+}
+
+extension TableBlock {
+    /// A row of cells in the plain tags another app reads, each column set
+    /// to its side.
+    fileprivate func rowTags(_ tag: String, _ cells: [[Inline]]) -> String {
+        "<tr>" + cells.enumerated().map { column, content -> String in
+            var style = ""
+            if column < alignments.count {
+                switch alignments[column] {
+                case .leading: break
+                case .center: style = " style=\"text-align: center\""
+                case .trailing: style = " style=\"text-align: right\""
+                }
+            }
+            return "<" + tag + style + ">" + content.copyHTML + "</" + tag + ">"
+        }.joined() + "</tr>"
+    }
+
+    /// One row as a table of its own (Tables.swift): the header row's
+    /// cells are header cells there too.
+    func rowHTML(_ row: Int) -> String {
+        "<table><tbody>" + rowTags(row < 0 ? "th" : "td", cells(row)) + "</tbody></table>"
     }
 }
 

@@ -187,6 +187,62 @@ step(
   afterRename.join("/"),
 );
 
+/* ---------- Fit to content: a column gives its width up ---------- */
+
+// The column's menu, from its grip: a click in a cell shows the grip, a
+// click on it selects the column, a second opens the menu.
+const columnGrip = () =>
+  page.evaluate(() => {
+    const grip = [...document.querySelectorAll(".table-tools .table-grip.is-column")].find((el) => !el.hidden);
+    const r = grip?.getBoundingClientRect();
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+  });
+const fitEntry = () =>
+  page.evaluate(() => {
+    const el = [...document.querySelectorAll(".tree-context-menu .sidebar-menu-item")].find((it) => it.firstChild?.textContent === "Fit to content");
+    return el ? { disabled: el.disabled } : null;
+  });
+const columnMenu = async (col) => {
+  await page.locator(".milkdown .dk-table table tbody tr:nth-child(2) > *").nth(col).click();
+  // The grips are placed a frame after the caret is.
+  await page.waitForTimeout(200);
+  const grip = await poll(columnGrip);
+  await page.mouse.click(grip.x, grip.y);
+  await page.waitForTimeout(200);
+  await page.mouse.click(grip.x, grip.y);
+  return poll(fitEntry);
+};
+
+const beforeFit = await page.evaluate(() => window.__tcols);
+let fit = await columnMenu(0);
+step("a column with a width of its own is offered Fit to content", fit?.disabled === false, JSON.stringify(fit));
+await page.locator(".tree-context-menu .sidebar-menu-item", { hasText: "Fit to content" }).click();
+const fitted = await poll(async () => {
+  const t = await page.evaluate(() => window.__tcols);
+  return t && t[0].cols[0] === 0 ? t : null;
+});
+step(
+  "Fit to content takes the column's width out of the record, and leaves the others",
+  fitted.length === 1 && fitted[0].id === beforeFit[0].id && fitted[0].cols[0] === 0 && fitted[0].cols[1] === beforeFit[0].cols[1],
+  `${beforeFit[0].cols.join("/")} → ${fitted[0].cols.join("/")}`,
+);
+const afterFit = await renderedWidths();
+step(
+  "the column is as wide as what it holds again, and its neighbour as it was set",
+  afterFit[0] < afterRename[0] - 100 && Math.abs(afterFit[1] - afterRename[1]) <= 2,
+  `${afterRename.join("/")} → ${afterFit.join("/")}`,
+);
+await page.keyboard.press("Escape");
+fit = await columnMenu(0);
+step("a column with no width of its own has nothing to fit: the entry is greyed out", fit?.disabled === true, JSON.stringify(fit));
+await page.keyboard.press("Escape");
+await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+const unfitted = await poll(async () => {
+  const t = await page.evaluate(() => window.__tcols);
+  return t && t[0].cols[0] > 0 ? t : null;
+});
+step("Undo gives the column its width back", unfitted?.[0].cols.join() === beforeFit[0].cols.join(), JSON.stringify(unfitted));
+
 /* ---------- Read-only: still resizable, never persisted ---------- */
 
 await page.goto(`${url}?ro=1`);

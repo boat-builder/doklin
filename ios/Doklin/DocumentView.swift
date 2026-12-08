@@ -229,6 +229,11 @@ struct DocumentView: View {
             VStack(spacing: 0) {
                 if let session {
                     editingBanners(session)
+                    // A table open as a sheet (an iPad with a keyboard):
+                    // its bar is over it.
+                    if session.phase == .editing, let sheet = EditorPage.shared.sheet {
+                        SheetBarView(sheet: sheet, note: model.title, readOnly: session.lease != nil || session.changedElsewhere)
+                    }
                 } else if let lease = model.lease {
                     NoticeBar(text: LeaseWords.line(lease))
                 }
@@ -263,26 +268,28 @@ struct DocumentView: View {
 
     private func reader(_ document: MarkdownDocument) -> some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ReaderScroll(top: $topBlock) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Breadcrumb(workspace: workspace, path: model.path)
-                    AudienceLine(workspace: workspace, path: model.path, share: shareTarget.map { target in { sharing = target } })
-                    title
+                    VStack(alignment: .leading, spacing: 10) {
+                        Breadcrumb(workspace: workspace, path: model.path)
+                        AudienceLine(workspace: workspace, path: model.path, share: shareTarget.map { target in { sharing = target } })
+                        title
+                    }
+                    .readerRow()
                     MarkdownView(
                         document: document, file: model.path, workspace: workspace, actions: actions,
                         underTitle: AnyView(underTitle), showsFrontmatter: false
                     )
                     if !model.linkedFrom.isEmpty {
                         LinkedFromSection(notes: model.linkedFrom, open: open)
+                            .readerRow()
                     }
                 }
-                .padding(.horizontal, 20)
                 .padding(.vertical, 16)
-                .frame(maxWidth: 700)
-                .frame(maxWidth: .infinity)
                 .environment(\.readerMarks, marks)
+                .environment(\.tableWidths, model.tableWidths)
+                .environment(\.readerTitle, model.title)
             }
-            .scrollPosition(id: $topBlock, anchor: .top)
             .refreshable { await workspace.syncNow() }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }
@@ -610,6 +617,14 @@ struct DocumentView: View {
             if turning {
                 TurnIntoPanel { turning = false }
                     .transition(.move(edge: .bottom))
+            } else if let panel = EditorPage.shared.tablePanel {
+                // A table's panel is where the keyboard was, under the bar.
+                VStack(spacing: 6) {
+                    EditorBar(turning: $turning)
+                        .padding(.horizontal, 12)
+                    TablePanelView(panel: panel)
+                }
+                .transition(.move(edge: .bottom))
             } else {
                 EditorBar(turning: $turning)
                     .padding(.horizontal, 12)

@@ -127,7 +127,7 @@ final class DoklinUITests: UITestCase {
         back()
 
         // Removing the workspace from this iPhone goes back to the first screen.
-        removeFromThisPhone()
+        removeFromThisDevice()
         expect(marked("line"), "the first screen after removing the workspace")
         record("removed")
     }
