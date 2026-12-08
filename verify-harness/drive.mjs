@@ -59,6 +59,8 @@ const browser = await engine.launch(
     : {},
 );
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+if (process.env.PROBE) await page.addInitScript((p) => { window.__roomProbe = p; }, process.env.PROBE);
+page.on("console", (m) => { if (/ResizeObserver/.test(m.text())) console.log("CONSOLE:", m.text()); });
 page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
 
 await page.goto(`${ORIGIN}/verify-harness/index.html`);

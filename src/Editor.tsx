@@ -951,11 +951,17 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         if (wrap) {
           stopRoomRef.current?.();
           const room = watchCardsRoom(wrap, (beside) => {
-            cardsOverRef.current = !beside;
-            const v = viewRef.current;
-            placeCards(wrap, countRef.current > 0 && visibleRef.current, !!v && showsSheet(v.state), !beside);
-            flushSync(() => setCardsOver(!beside));
-            recompute();
+            const probe = (window as unknown as { __roomProbe?: string }).__roomProbe ?? "flush";
+            const apply = () => {
+              cardsOverRef.current = !beside;
+              const v = viewRef.current;
+              placeCards(wrap, countRef.current > 0 && visibleRef.current, !!v && showsSheet(v.state), !beside);
+              if (probe === "flush") flushSync(() => setCardsOver(!beside));
+              else setCardsOver(!beside);
+              recompute();
+            };
+            if (probe === "raf") requestAnimationFrame(apply);
+            else apply();
           });
           stopRoomRef.current = room.stop;
           cardsOverRef.current = !room.beside;

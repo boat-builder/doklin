@@ -283,7 +283,12 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const room = watchCardsRoom(view, (beside) => flushSync(() => setOver(!beside)));
+    const room = watchCardsRoom(view, (beside) => {
+      const probe = (window as unknown as { __roomProbe?: string }).__roomProbe ?? "flush";
+      if (probe === "flush") flushSync(() => setOver(!beside));
+      else if (probe === "raf") requestAnimationFrame(() => setOver(!beside));
+      else setOver(!beside);
+    });
     setOver(!room.beside);
     return room.stop;
   }, []);
