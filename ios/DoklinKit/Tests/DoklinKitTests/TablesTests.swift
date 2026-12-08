@@ -14,6 +14,27 @@ final class TablesTests: XCTestCase {
         return table
     }
 
+    /* ---------- A table of a note, by its block ---------- */
+
+    func testATableIsFoundByItsBlockWhereverItIs() {
+        let document = MarkdownDocument.parse(
+            "# Sizes\n\n| A |\n| - |\n| 1 |\n\n> | B |\n> | - |\n> | 2 |\n\n- item\n\n  | C |\n  | - |\n  | 3 |\n"
+        )
+        var tables: [(id: Int, says: String, top: Int?)] = []
+        for id in 0..<12 {
+            guard let found = document.table(id) else { continue }
+            XCTAssertEqual(found.node.id, id)
+            XCTAssertEqual(found.node.block, .table(found.table))
+            tables.append((id, found.table.header.first?.plainText ?? "", found.top))
+        }
+        XCTAssertEqual(tables.map(\.says), ["A", "B", "C"])
+        // The first is a block of the note itself, the second of its blocks.
+        XCTAssertEqual(tables.map(\.top), [1, nil, nil])
+        XCTAssertEqual(document.blocks[1].id, tables[0].id)
+        // A heading's id names no table.
+        XCTAssertNil(document.table(document.blocks[0].id))
+    }
+
     /* ---------- Which widths are a table's ---------- */
 
     /// The ids src/tableWidths.ts pins (verify-harness/tablewidths.test.mjs)

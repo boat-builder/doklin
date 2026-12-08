@@ -127,6 +127,33 @@ public struct MarkdownDocument: Equatable, Sendable {
         return out
     }
 
+    /// The table that is the block of this id, wherever in the note it is.
+    /// `top`: which of the note's own blocks it is, when it is one of them
+    /// and not a block inside another.
+    public func table(_ id: Int) -> (node: BlockNode, table: TableBlock, top: Int?)? {
+        func find(_ nodes: [BlockNode]) -> (BlockNode, TableBlock)? {
+            for node in nodes {
+                switch node.block {
+                case .table(let table):
+                    if node.id == id { return (node, table) }
+                case .blockquote(let inner), .callout(_, let inner):
+                    if let found = find(inner) { return found }
+                case .list(let list):
+                    for item in list.items {
+                        if let found = find(item.blocks) { return found }
+                    }
+                case .heading, .paragraph, .code, .image, .html, .thematicBreak:
+                    break
+                }
+            }
+            return nil
+        }
+        for (index, node) in blocks.enumerated() {
+            if let (found, table) = find([node]) { return (found, table, found.id == node.id ? index : nil) }
+        }
+        return nil
+    }
+
     /// The first heading, or nil: what to call a note that has one.
     public var title: String? { headings.first?.title }
 }
