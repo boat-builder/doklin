@@ -5,7 +5,8 @@
 // What a column's and a row's menu hold is tableMenus.ts's, which the
 // iPhone's panel draws too.
 // The cell's menu also opens the table as a sheet (tableSheet.ts), and in
-// a sheet goes back to the table in the note.
+// a sheet goes back to the table in the note. A sheet's spare cell
+// (tableSpare.ts) has a menu too, of one entry: Paste.
 // Each of the three has Colour: a panel of the eight tints and None for
 // what the menu is about, and the switch for the table's stripes. While it
 // is open the wash over the selected cells steps aside (`is-tinting`,
@@ -116,6 +117,13 @@ export default function TableMenu({
   onPasteRefused: () => void;
   onClose: () => void;
 }) {
+  // A spare cell of a sheet (tableSpare.ts) holds nothing to take or to
+  // change: what is pasted there makes the table reach it.
+  if (ask.kind === "spare") {
+    const groups = [[{ label: "Paste", keys: keys("⌘V"), onClick: () => void paste(view, ownPaste, onPasteRefused) }]];
+    return <ContextMenu x={ask.x} y={ask.y} groups={groups} onClose={onClose} />;
+  }
+
   const state = view.state;
   const lines = selectedLines(state);
   if (!lines) return null;

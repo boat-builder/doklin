@@ -30,12 +30,15 @@
 //
 // In a table shown as a sheet (tableSheet.ts) the same keys keep a
 // spreadsheet's manners: a cell is left for the next one SELECTED, never
-// with a caret in it, and no key leaves the table.
+// with a caret in it, and no key leaves the sheet. Past the table's last
+// row and its last column a sheet has spare cells (tableSpare.ts): the keys
+// walk on to them, and none of them makes the table bigger but one that
+// types.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import { editorStateOptionsCtx } from "@milkdown/kit/core";
 import { hardbreakSchema } from "@milkdown/kit/preset/commonmark";
-import { addRowWithAlignment, tableKeymap, tableSchema } from "@milkdown/kit/preset/gfm";
+import { tableKeymap, tableSchema } from "@milkdown/kit/preset/gfm";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import type { Node, ResolvedPos } from "@milkdown/kit/prose/model";
 import {
@@ -52,7 +55,6 @@ import {
 import {
   CellSelection,
   TableMap,
-  addColumn,
   cellAround,
   deleteColumn,
   deleteRow,
@@ -72,10 +74,12 @@ import {
   type ViewMutationRecord,
 } from "@milkdown/kit/prose/view";
 import { $shortcut, $view } from "@milkdown/kit/utils";
+import { APPLE } from "./keys";
 import { holdSelection, paneOf, shownIn } from "./panePlace";
 import {
   cellPosition,
   deleteRows,
+  grownRows,
   insertRow,
   isTableCommand,
   move,
@@ -83,6 +87,7 @@ import {
   typingCell,
 } from "./tableCommands";
 import { rowsNear, sheetShown, toggleSheet } from "./tableSheet";
+import { gridStep, grewToType, growToType, spareOf, type SpareCell } from "./tableSpare";
 import { TableTints } from "./tableTints";
 
 /* ---------- The node view ---------- */
@@ -195,12 +200,12 @@ const textOf = (doc: Node, pos: number): TextSelection => {
   return TextSelection.create(doc, pos + 2, pos + cell.nodeSize - 2);
 };
 
-/** Rows and columns added at a table's end until it has this many. */
-export function growTable(ctx: Ctx, tr: Transaction, start: number, rows: number, cols: number): void {
-  for (let t = tableAt(tr.doc, start); t.map.width < cols; t = tableAt(tr.doc, start)) addColumn(tr, t, t.map.width);
-  for (let t = tableAt(tr.doc, start); t.map.height < rows; t = tableAt(tr.doc, start)) {
-    addRowWithAlignment(ctx, tr, t, t.map.height);
-  }
+/** Rows and columns added at a table's end until it has this many: one
+ *  step, however many. */
+export function growTable(tr: Transaction, start: number, rows: number, cols: number): void {
+  const { table, map } = tableAt(tr.doc, start);
+  if (map.height >= rows && map.width >= cols) return;
+  tr.replaceWith(start, start + table.content.size, grownRows(tr.doc.type.schema, table, rows, cols));
 }
 
 /* ---------- Keys while typing in a cell ---------- */
@@ -220,46 +225,60 @@ function cellBeside(state: EditorState, dir: 1 | -1): number | null {
   return at >= 0 && at < map.map.length ? start + map.map[at] : null;
 }
 
-// Return: the cell below; from the last row, a new row.
-const cellBelow =
-  (ctx: Ctx): Command =>
-  (state, dispatch) => {
-    const $cell = typingCell(state.selection);
-    if (!$cell) return false;
-    if (dispatch) {
+/** The cell of a sheet's grid one step from a cell of its table: a cell of
+ *  the table, or a spare one past its edge. Null in the note, past the
+ *  grid, and where the sheet has no spare cells to step on to. */
+function stepInSheet(view: EditorView | undefined, $cell: ResolvedPos, rows: number, cols: number): Selection | null {
+  if (!view || !sheetShown(view.state)) return null;
+  const start = $cell.start(-1);
+  const { top, left } = TableMap.get($cell.node(-1)).findCell($cell.pos - start);
+  return gridStep(view, start - 1, { row: top, col: left }, rows, cols);
+}
+
+// Return: the cell below; from the last row, a new row. A sheet has a spare
+// cell under its last row, and the table is no longer for going there.
+const cellBelow: Command = (state, dispatch, view) => {
+  const $cell = typingCell(state.selection);
+  if (!$cell) return false;
+  if (dispatch) {
+    const below = stepInSheet(view, $cell, 1, 0);
+    if (below) dispatch(state.tr.setSelection(below).scrollIntoView());
+    else {
       const start = $cell.start(-1);
       const { top, left } = TableMap.get($cell.node(-1)).findCell($cell.pos - start);
       const tr = state.tr;
-      growTable(ctx, tr, start, top + 2, 0);
+      growTable(tr, start, top + 2, 0);
       tr.setSelection(landing(state, tr.doc, cellPosition(tr.doc, start, top + 1, left)));
       dispatch(closeHistory(tr).scrollIntoView());
     }
-    return true;
-  };
+  }
+  return true;
+};
 
 // Tab: the next cell; from the last one, a new row and its first cell (the
-// stock answer there is the indent plugin's four spaces).
-export const cellAfter =
-  (ctx: Ctx): Command =>
-  (state, dispatch) => {
-    if (!isInTable(state)) return false;
-    if (sheetShown(state)) {
-      const next = cellBeside(state, 1);
-      if (next !== null) {
-        dispatch?.(state.tr.setSelection(new CellSelection(state.doc.resolve(next))).scrollIntoView());
-        return true;
-      }
-    } else if (goToNextCell(1)(state, dispatch)) return true;
-    if (dispatch) {
-      const start = selectionCell(state).start(-1);
-      const rows = tableAt(state.doc, start).map.height;
-      const tr = state.tr;
-      growTable(ctx, tr, start, rows + 1, 0);
-      tr.setSelection(landing(state, tr.doc, cellPosition(tr.doc, start, rows, 0)));
-      dispatch(closeHistory(tr).scrollIntoView());
+// stock answer there is the indent plugin's four spaces). In a sheet the
+// row under the last one is a spare one, and its first cell is where Tab
+// goes, with the table no longer for it.
+export const cellAfter: Command = (state, dispatch, view) => {
+  if (!isInTable(state)) return false;
+  const start = selectionCell(state).start(-1);
+  const rows = tableAt(state.doc, start).map.height;
+  if (sheetShown(state)) {
+    const next = cellBeside(state, 1);
+    const cell = next !== null ? new CellSelection(state.doc.resolve(next)) : view ? gridStep(view, start - 1, { row: rows - 1, col: 0 }, 1, 0) : null;
+    if (cell) {
+      dispatch?.(state.tr.setSelection(cell).scrollIntoView());
+      return true;
     }
-    return true;
-  };
+  } else if (goToNextCell(1)(state, dispatch)) return true;
+  if (dispatch) {
+    const tr = state.tr;
+    growTable(tr, start, rows + 1, 0);
+    tr.setSelection(landing(state, tr.doc, cellPosition(tr.doc, start, rows, 0)));
+    dispatch(closeHistory(tr).scrollIntoView());
+  }
+  return true;
+};
 
 // Shift+Tab: the cell before; in the first one it stays (the stock answer
 // there is none, and the browser's is to leave the editor).
@@ -288,6 +307,13 @@ export const lineBreak =
 // there it stays on every cell.
 const selectWider: Command = (state, dispatch) => {
   const selection = state.selection;
+  const spare = spareOf(state);
+  if (spare) {
+    // From a spare cell of a sheet: every cell of its table.
+    const { map } = tableAt(state.doc, spare.table + 1);
+    dispatch?.(state.tr.setSelection(CellSelection.create(state.doc, spare.table + 1 + map.map[0], spare.table + 1 + map.map[map.map.length - 1])));
+    return true;
+  }
   const $cell = selection instanceof CellSelection ? selection.$anchorCell : typingCell(selection);
   if (!$cell) return false;
   let wider: Selection | null = null;
@@ -330,10 +356,10 @@ const inTable =
 const FIRST = 200;
 
 const typingKeys = $shortcut((ctx) => ({
-  Enter: { key: "Enter", onRun: () => cellBelow(ctx), priority: FIRST },
+  Enter: { key: "Enter", onRun: () => cellBelow, priority: FIRST },
   "Shift-Enter": { key: "Shift-Enter", onRun: () => lineBreak(ctx), priority: FIRST },
   "Alt-Enter": { key: "Alt-Enter", onRun: () => lineBreak(ctx), priority: FIRST },
-  Tab: { key: "Tab", onRun: () => cellAfter(ctx), priority: FIRST },
+  Tab: { key: "Tab", onRun: () => cellAfter, priority: FIRST },
   "Shift-Tab": { key: "Shift-Tab", onRun: () => cellBefore, priority: FIRST },
   "Mod-a": { key: "Mod-a", onRun: () => selectWider, priority: FIRST },
   Escape: { key: "Escape", onRun: () => selectCell, priority: FIRST },
@@ -400,15 +426,49 @@ function atTextEdge(view: EditorView, selection: Selection, axis: "horiz" | "ver
   return $head.parentOffset === (dir < 0 ? 0 : $head.parent.content.size);
 }
 
+// A spare cell of a sheet selected (tableSpare.ts): the arrows, Tab and
+// Return walk the grid from it, back into the table too. A key that types
+// makes the cell one of the table's first, and then types in it. Nothing
+// else has anything to act on there, and the keys that would move the
+// browser's own caret, or delete at it, do nothing: a key that deletes
+// whatever else is held with it, and the two a Mac's Control makes of H
+// and D (the editor's own answer to those is to select the row before).
+function spareKeys(view: EditorView, event: KeyboardEvent, spare: SpareCell): boolean {
+  if (event.key === "Backspace" || event.key === "Delete") return true;
+  if (APPLE && event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "h" || event.key === "d")) return true;
+  if (event.metaKey || event.ctrlKey) return false;
+  const go = (rows: number, cols: number): true => {
+    const next = gridStep(view, spare.table, spare, rows, cols);
+    if (next) view.dispatch(view.state.tr.setSelection(next).scrollIntoView());
+    return true;
+  };
+  const arrow = ARROWS[event.key];
+  if (arrow) return event.shiftKey || event.altKey ? true : arrow[0] === "horiz" ? go(0, arrow[1]) : go(arrow[1], 0);
+  if (event.key === "Tab") return go(0, event.shiftKey ? -1 : 1);
+  if (event.key === "Enter") return event.altKey ? true : go(event.shiftKey ? -1 : 1, 0);
+  if (event.key === "PageUp" || event.key === "PageDown") {
+    const pane = paneOf(view.dom);
+    pane?.scrollBy(0, (event.key === "PageDown" ? 0.9 : -0.9) * pane.clientHeight);
+    return true;
+  }
+  if (types(event)) {
+    growToType(view);
+    return false;
+  }
+  return ["Home", "End", "F2"].includes(event.key);
+}
+
 function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
   const { state } = view;
   const selection = state.selection;
   const arrow = ARROWS[event.key];
   const sheet = sheetShown(state);
-
   // The key that leaves a table for the line under it (Cmd+Return) has
   // nowhere to go from a sheet.
   if (sheet && event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) return true;
+
+  const spare = spareOf(state);
+  if (spare) return spareKeys(view, event, spare);
 
   if (selection instanceof CellSelection) {
     if (event.metaKey || event.ctrlKey) return false;
@@ -424,14 +484,15 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
       }
       // Alone: the one cell next to where the selection started. Past the
       // top or the bottom is out of the table, as it is while typing; a
-      // sheet's arrows stop at its edge.
+      // sheet's arrows go on to its spare cells, and stop at its edge.
       const $cell = selection.$anchorCell;
       const $next = nextCell($cell, axis, dir);
       const next = $next
         ? new CellSelection($next)
-        : axis === "horiz" || sheet
-          ? new CellSelection($cell)
-          : Selection.near(state.doc.resolve(dir < 0 ? $cell.before(-1) : $cell.after(-1)), dir);
+        : (stepInSheet(view, $cell, axis === "vert" ? dir : 0, axis === "horiz" ? dir : 0) ??
+          (axis === "horiz" || sheet
+            ? new CellSelection($cell)
+            : Selection.near(state.doc.resolve(dir < 0 ? $cell.before(-1) : $cell.after(-1)), dir)));
       if (!next.eq(selection)) view.dispatch(state.tr.setSelection(next).scrollIntoView());
       return true;
     }
@@ -448,12 +509,14 @@ function cellKeys(view: EditorView, event: KeyboardEvent): boolean {
   }
 
   // Typing in a sheet's cell: an arrow that has no more text to cross
-  // selects the cell that way, and at the table's edge does nothing.
+  // selects the cell that way, a spare one past the table's last row and
+  // column, and at the sheet's edge does nothing.
   if (sheet && arrow && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
     const $cell = typingCell(selection);
     if ($cell && atTextEdge(view, selection, arrow[0], arrow[1])) {
-      const $next = nextCell($cell, arrow[0], arrow[1]);
-      if ($next) view.dispatch(state.tr.setSelection(new CellSelection($next)).scrollIntoView());
+      const [axis, dir] = arrow;
+      const next = stepInSheet(view, $cell, axis === "vert" ? dir : 0, axis === "horiz" ? dir : 0);
+      if (next) view.dispatch(state.tr.setSelection(next).scrollIntoView());
       return true;
     }
   }
@@ -597,10 +660,36 @@ const withoutCellMarks = (plugin: Plugin): Plugin =>
 
 /* ---------- The plugin ---------- */
 
+// Text that reaches a spare cell with no key before it (dictated, picked
+// from a palette of symbols, the start of a composition): the cell is made
+// one of the table's, and the text goes in it.
+const TEXT_INPUT = new Set(["insertText", "insertCompositionText", "insertFromComposition", "insertReplacementText"]);
+
+function spareInput(view: EditorView, event: InputEvent): boolean {
+  if (!spareOf(view.state)) return false;
+  if (TEXT_INPUT.has(event.inputType) && growToType(view)) return false;
+  // Anything else the browser would do at its own caret is done nowhere.
+  event.preventDefault();
+  return true;
+}
+
+/** Text ProseMirror is about to put at the selection, while that is a
+ *  spare cell: in the cell it is made. */
+function spareText(view: EditorView, text: string): boolean {
+  if (!spareOf(view.state)) return false;
+  if (growToType(view)) view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+  return true;
+}
+
 const cellsPlugin = () =>
   new Plugin({
     key: new PluginKey("doklin-table-cells"),
-    props: { handleKeyDown: cellKeys, handleDOMEvents: { keydown: readingKeys }, decorations: outline },
+    props: {
+      handleKeyDown: cellKeys,
+      handleTextInput: (view, _from, _to, text) => spareText(view, text),
+      handleDOMEvents: { keydown: readingKeys, beforeinput: spareInput },
+      decorations: outline,
+    },
     appendTransaction(_trs, _oldState, state) {
       const fixed = contained(state);
       return fixed ? state.tr.setSelection(fixed) : null;
@@ -617,6 +706,9 @@ const stepsPlugin = () =>
   new Plugin({
     key: new PluginKey("doklin-table-steps"),
     appendTransaction(trs, oldState, state) {
+      // What is typed in a spare cell of a sheet goes on in the cell made
+      // for it (tableSpare.ts): the two are one step.
+      if (trs.some(grewToType)) return null;
       const was = trs.reduce((pos, t) => (pos < 0 ? pos : t.mapping.map(pos)), anchorCell(oldState.selection));
       return anchorCell(state.selection) === was && !trs.some(isTableCommand) ? null : closeHistory(state.tr);
     },

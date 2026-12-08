@@ -8,12 +8,16 @@
 // hovering, and one for the cell under the pointer. A bar along the table's
 // right edge adds a column, one along its bottom edge a row. A right-click
 // in a cell asks for the cell's menu, and a button at the table's top right
-// corner opens it as a sheet.
+// corner opens it as a sheet: its picture and its name say where the sheet
+// will be, a tab of its own or the note's place (`sheetOffer`).
 //
 // A table shown as a sheet (tableSheet.ts) has its grips always there: the
 // row numbers and the strip across its top, which tableSheetFrame.ts makes
 // and this wires as it wires its own. The grips that come and go are the
-// note's.
+// note's, and so are the bars: a sheet's table is made longer or wider by
+// typing in the spare cells past it (tableSpare.ts). A right-click on one
+// of those selects it and asks for its menu, where a pointer does the
+// asking: there is one thing to do there, Paste.
 //
 // All of it lies OVER the editor, in a layer beside ProseMirror's element,
 // placed from where the cells are on screen. Nothing is inside the table
@@ -47,15 +51,17 @@ import { $prose } from "@milkdown/kit/utils";
 import { keys } from "./keys";
 import { TABLE_SCROLLER } from "./tableCells";
 import { appendColumn, appendRow, cellPosition, moveLine, selectedLines, typingCell } from "./tableCommands";
-import { focusSheet, sheetHost, sheetOf, sheetShown, tableAt } from "./tableSheet";
+import { focusSheet, sheetHost, sheetOf, sheetOffer, sheetShown, tableAt } from "./tableSheet";
 import { SheetFrame } from "./tableSheetFrame";
+import { gridSelection, spareGrid } from "./tableSpare";
 
 export const TABLE_MENU_EVENT = "dk-table-menu";
 const MENU_CLOSED_EVENT = "dk-table-menu-closed";
 
 /** A menu asked for: a column's or a row's under its grip, or a cell's
- *  where it was right-clicked. The point is the window's. */
-export type TableMenuAsk = { kind: "row" | "column" | "cell"; x: number; y: number };
+ *  where it was right-clicked, one of a sheet's spare cells too. The point
+ *  is the window's. */
+export type TableMenuAsk = { kind: "row" | "column" | "cell" | "spare"; x: number; y: number };
 
 /** The host's word that it closed the menu it was asked for. */
 export const tableMenuClosed = (view: EditorView): void => void view.dom.dispatchEvent(new Event(MENU_CLOSED_EVENT));
@@ -83,7 +89,12 @@ const DOTS: Record<Axis, string> = {
   row: '<svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true"><path d="M2 2h.01M6 2h.01M2 6h.01M6 6h.01M2 10h.01M6 10h.01"/></svg>',
 };
 const PLUS = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1v8M1 5h8"/></svg>';
-const OPEN = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M8.5 2H12v3.5M5.5 12H2V8.5M12 2L8 6M2 12l4-4"/></svg>';
+// A sheet that takes the note's place: corners pulled apart. One that is a
+// tab of its own: an arrow out of a box.
+const OPEN = {
+  here: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M8.5 2H12v3.5M5.5 12H2V8.5M12 2L8 6M2 12l4-4"/></svg>',
+  tab: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M6 3H3.5A1.5 1.5 0 0 0 2 4.5v6A1.5 1.5 0 0 0 3.5 12h6a1.5 1.5 0 0 0 1.5-1.5V8M8.5 2H12v3.5M12 2 6.5 7.5"/></svg>',
+};
 // Between a table's corner and the button that opens it as a sheet.
 const INSET = 5;
 
@@ -119,7 +130,7 @@ class TableTools {
   ];
   private addColumn = button("table-add is-column", "Add column", PLUS);
   private addRow = button("table-add is-row", "Add row", PLUS);
-  private open = button("table-open", "Open as a sheet", OPEN);
+  private open: HTMLButtonElement;
   private dropLine = document.createElement("div");
   /** A sheet's row numbers and strip, while one is shown. */
   private sheet: SheetFrame;
@@ -150,10 +161,16 @@ class TableTools {
     for (const grip of this.grips) this.layer.append(this.wire(grip).el);
     this.addColumn.addEventListener("click", () => this.run(appendColumn(this.barTable)));
     this.addRow.addEventListener("click", () => this.run(appendRow(this.barTable)));
-    this.open.title = `Open as a sheet (${keys("⌥⌘↩")})`;
+    const offer = sheetOffer(view.state);
+    this.open = button("table-open", offer.name, OPEN[offer.opens]);
+    this.open.title = `${offer.name} (${keys("⌥⌘↩")})`;
     this.open.addEventListener("click", () => this.openSheet());
     this.layer.append(this.addColumn, this.addRow, this.open, this.dropLine);
-    this.sheet = new SheetFrame(view, (el, axis) => this.wire({ el, axis, line: null }));
+    this.sheet = new SheetFrame(
+      view,
+      (el, axis) => this.wire({ el, axis, line: null }),
+      (event) => void this.spareMenu(event),
+    );
     view.dom.addEventListener(MENU_CLOSED_EVENT, this.onMenuClosed);
     this.sizes.observe(view.dom);
     this.sheet.sync(view);
@@ -242,7 +259,7 @@ class TableTools {
   cellMenu(event: MouseEvent): boolean {
     const view = this.view;
     const cell = view.editable && event.target instanceof Element ? this.cellOf(event.target.closest("td, th")) : null;
-    if (!cell) return false;
+    if (!cell) return this.spareMenu(event);
     const state = view.state;
     const $cell = state.doc.resolve(cellPosition(state.doc, cell.pos + 1, cell.row, cell.col));
     const lines = selectedLines(state);
@@ -259,6 +276,23 @@ class TableTools {
     event.preventDefault();
     focusSheet(view);
     this.ask({ kind: "cell", x: event.clientX, y: event.clientY });
+    return true;
+  }
+
+  /** A right-click on a spare cell of the sheet shown: the cell selected,
+   *  and its menu. The frame asks too, for the spare rows it draws outside
+   *  the editor. Under a finger there is no such menu, and where the note
+   *  cannot be changed there are no spare cells to select. */
+  spareMenu(event: MouseEvent): boolean {
+    const view = this.view;
+    const sheet = this.touch ? null : sheetOf(view.state);
+    const cell = sheet ? spareGrid(view)?.at(event.clientX, event.clientY, event.target) : null;
+    const next = sheet && cell ? gridSelection(view.state.doc, sheet.pos, cell) : null;
+    if (!next) return false;
+    event.preventDefault();
+    if (!next.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(next));
+    focusSheet(view);
+    this.ask({ kind: "spare", x: event.clientX, y: event.clientY });
     return true;
   }
 
@@ -375,9 +409,14 @@ class TableTools {
     if (!frame) return;
     const { body, table, origin } = frame;
     const column = drag.axis === "column";
+    // The table ends where its cells do: a sheet's table runs on past them
+    // (its spare columns, and the room under its rows for the spare ones).
+    const cells = [...body.rows[0].cells].map((cell) => cell.getBoundingClientRect());
+    const right = cells[cells.length - 1].right;
+    const bottom = body.rows[body.rows.length - 1].getBoundingClientRect().bottom;
     const edges = column
-      ? [...[...body.rows[0].cells].map((cell) => cell.getBoundingClientRect().left), table.right]
-      : [...[...body.rows].map((row) => row.getBoundingClientRect().top), table.bottom];
+      ? [...cells.map((cell) => cell.left), right]
+      : [...[...body.rows].map((row) => row.getBoundingClientRect().top), bottom];
     // Nothing lands above the header row.
     const edge = Math.max(nearest(edges, column ? event.clientX : event.clientY), column ? 0 : 1);
     drag.to = edge > drag.line.index ? edge - 1 : edge;
@@ -386,8 +425,8 @@ class TableTools {
     Object.assign(
       this.dropLine.style,
       column
-        ? { left: `${edges[edge] - origin.left}px`, top: `${table.top - origin.top}px`, width: "", height: `${table.height}px` }
-        : { left: `${table.left - origin.left}px`, top: `${edges[edge] - origin.top}px`, width: `${table.width}px`, height: "" },
+        ? { left: `${edges[edge] - origin.left}px`, top: `${table.top - origin.top}px`, width: "", height: `${bottom - table.top}px` }
+        : { left: `${table.left - origin.left}px`, top: `${edges[edge] - origin.top}px`, width: `${right - table.left}px`, height: "" },
     );
   }
 
@@ -526,9 +565,8 @@ class TableTools {
     });
 
     // The bars are beside the table under the pointer; with no pointer on a
-    // table, beside the one the caret is in. A sheet's are beside its table.
-    const sheet = inSheet ? sheetOf(state) : null;
-    this.barTable = inSheet ? (sheet && view.editable ? sheet.pos : -1) : hover ? hover.pos : caret;
+    // table, beside the one the caret is in. A sheet has none.
+    this.barTable = inSheet ? -1 : hover ? hover.pos : caret;
     const frame = this.barTable < 0 ? null : this.frameOf(this.barTable);
     this.addColumn.hidden = this.addRow.hidden = true;
     if (frame) {

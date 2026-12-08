@@ -14,7 +14,9 @@
    The frame's pieces hang on `is-sheet`.
 
    A sheet's text is 13px in rows 25px high, one line a cell, and is not
-   part of document zoom.
+   part of document zoom. Past its table a sheet shows spare cells, each as
+   high as a row and `--dk-sheet-spare` wide (tableSheetFrame.ts reads both
+   from here to say how many fill a pane).
 
    The pane a sheet is in scrolls both ways. Making it do so is each
    editor's own: App.css on the Mac and in a browser, ios-editor/editor.css
@@ -26,6 +28,8 @@
   --dk-sheet-gutter: 40px;
   --dk-sheet-strip: 14px;
   --dk-sheet-row: 25px;
+  --dk-sheet-spare: 96px;
+  --dk-sheet-spare-rule: color-mix(in srgb, var(--table-rule) 62%, var(--sheet));
   --dk-sheet-on: color-mix(in srgb, var(--accent) 18%, var(--canvas));
 }
 
@@ -42,7 +46,7 @@
   max-width: none !important;
   min-height: 0 !important;
   margin: 0 0 0 var(--dk-sheet-gutter) !important;
-  padding: 0 56px 96px 0 !important;
+  padding: 0 !important;
   font-size: 13px !important;
   line-height: 18px !important;
 }
@@ -249,6 +253,139 @@
   clip-path: none;
 }
 
+/* ---------- Spare cells (tableSpare.ts) ----------
+   The grid goes on past the table: to its right as far as the frame's last
+   column of every row's grid reaches, and under it for as many rows as the
+   frame's box there is tall. Their rules are fainter than the table's, so
+   where the table ends still shows. No spare cell is an element of its
+   own: a stretch of them is one box with their rules drawn on it.
+
+   Beside the table's rows the stretch is the row's own, so it is as tall
+   as its row and moves with it (the header row's stays in view with it). */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr::after {
+  content: "";
+  grid-area: 1 / -2 / 2 / -1;
+  border-bottom: 1px solid var(--dk-sheet-spare-rule);
+  background:
+    repeating-linear-gradient(
+      to right,
+      transparent 0 calc(var(--dk-sheet-spare) - 1px),
+      var(--dk-sheet-spare-rule) calc(var(--dk-sheet-spare) - 1px) var(--dk-sheet-spare)
+    ),
+    var(--sheet);
+}
+
+/* The spare cell selected beside a row: the row says which of its stretch
+   it is (`--dk-sheet-spare-at`, tableSheet.ts), and draws the outline a
+   selected cell has there. Such a row is not cut off at its box. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr.dk-sheet-spare-row {
+  position: relative;
+  z-index: 2;
+  contain: none;
+  content-visibility: visible;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr:first-child.dk-sheet-spare-row {
+  position: sticky;
+  z-index: 4;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr.dk-sheet-spare-row::before {
+  content: "";
+  grid-area: 1 / -2 / 2 / -1;
+  z-index: 1;
+  box-sizing: border-box;
+  width: calc(var(--dk-sheet-spare) + 2px);
+  margin: 0 0 -1px calc(var(--dk-sheet-spare-at) * var(--dk-sheet-spare) - 1px);
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+/* Under the table: the frame's box, as wide as the table's rows are with
+   their stretch, with a strip under each of the table's columns and one
+   under the spare ones. The first column's strip stays in view as its
+   cells do.
+
+   The box lies over room the table keeps under its own rows, so that the
+   header row, which stays in view no further than its table goes, stays
+   over the spare rows as well. How tall that room is the frame writes on
+   the table's block as that block's own `grid-template-rows`, which says
+   nothing of a block; everything down to the rows' holder takes it by
+   name, and what stands in the room is as tall as it says (the same way
+   the rows take their columns, styles/table.css). The frame pulls its box
+   up by as much. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet :is(.dk-table-room, .dk-table-scroller, .dk-table-frame, table, tbody) {
+  grid-template-rows: inherit;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet tbody::after {
+  content: "";
+  display: grid;
+  grid-template-rows: inherit;
+}
+
+.milkdown.is-sheet > .sheet-spare {
+  display: grid;
+  margin-left: var(--dk-sheet-gutter);
+}
+
+.milkdown.is-sheet .sheet-spare > div {
+  position: relative;
+  background:
+    linear-gradient(to left, var(--dk-sheet-spare-rule) 1px, transparent 1px),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0 calc(var(--dk-sheet-row) - 1px),
+      var(--dk-sheet-spare-rule) calc(var(--dk-sheet-row) - 1px) var(--dk-sheet-row)
+    ),
+    var(--sheet);
+}
+
+.milkdown.is-sheet .sheet-spare > .sheet-spare-column:first-child {
+  position: sticky;
+  left: var(--dk-sheet-gutter);
+  z-index: 3;
+}
+
+.milkdown.is-sheet.is-scrolled-right .sheet-spare > .sheet-spare-column:first-child {
+  box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.22);
+}
+
+.milkdown.is-sheet .sheet-spare > .sheet-spare-more {
+  background:
+    repeating-linear-gradient(
+      to right,
+      transparent 0 calc(var(--dk-sheet-spare) - 1px),
+      var(--dk-sheet-spare-rule) calc(var(--dk-sheet-spare) - 1px) var(--dk-sheet-spare)
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0 calc(var(--dk-sheet-row) - 1px),
+      var(--dk-sheet-spare-rule) calc(var(--dk-sheet-row) - 1px) var(--dk-sheet-row)
+    ),
+    var(--sheet);
+}
+
+/* The spare cell selected under the table: the frame puts this over it,
+   in its column's strip, and the outline is a selected cell's. */
+.milkdown.is-sheet .sheet-spare-on {
+  position: absolute;
+  z-index: 1;
+  height: var(--dk-sheet-row);
+  pointer-events: none;
+}
+
+.milkdown.is-sheet .sheet-spare-on::after {
+  content: "";
+  position: absolute;
+  inset: 0 -1px -1px -1px;
+  border: 2px solid var(--accent);
+}
+
+.milkdown.is-sheet .sheet-spare-column:first-child > .sheet-spare-on::after {
+  left: 0;
+}
+
 /* The frame. The strip is stuck to the top of the pane and the row numbers
    to its left; the corner where they meet is stuck both ways and covers the
    numbers passing under the header row. */
@@ -404,6 +541,45 @@
   line-height: 18px;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+/* The spare columns' part of the strip, and the spare rows' numbers: what
+   a column's piece and a row's number are, fainter, and no grips. */
+.milkdown.is-sheet .sheet-strip-more {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(var(--dk-sheet-spare) - 1px),
+    var(--table-rule) calc(var(--dk-sheet-spare) - 1px) var(--dk-sheet-spare)
+  );
+}
+
+.milkdown.is-sheet .sheet-spare-numbers {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  box-sizing: border-box;
+  width: calc(100% + 1px);
+  border-right: 1px solid var(--table-rule);
+  background: var(--canvas);
+}
+
+.milkdown.is-sheet .sheet-spare-number {
+  box-sizing: border-box;
+  height: var(--dk-sheet-row);
+  border-bottom: 1px solid var(--table-rule);
+  color: color-mix(in srgb, var(--text-3) 55%, var(--canvas));
+  font-size: 11px;
+  line-height: calc(var(--dk-sheet-row) - 1px);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.milkdown.is-sheet .sheet-spare-number.is-on {
+  background: var(--dk-sheet-on);
+  color: var(--text-1);
 }
 
 /* The pane's right edge says more columns lie that way. */

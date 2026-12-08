@@ -5,7 +5,9 @@
 // Which keyboard it is is the browser's to say, not the backend's: the Mac
 // app is always on one with a ⌘, a browser may be on either.
 
-const APPLE = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+/** Whether the keyboard is an Apple one: a ⌘, and Control for the keys a
+ *  Mac's text fields give it. */
+export const APPLE = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
 
 const NAMES: Record<string, string> = { "⌘": "Ctrl", "⇧": "Shift", "⌥": "Alt", "⌫": "Backspace" };
 

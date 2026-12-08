@@ -2,8 +2,8 @@
 // the sheet's keys in src/tableCells.ts) against the real Editor: how it is
 // opened and left, its layout, its manners with the pointer and the keys,
 // its frame (row numbers, the strip, column edges), Wrap, what happens when
-// the table changes under it, a read-only one, and that 12,000 cells stay
-// quick. Needs the repo-root vite dev server (port 1420, or PORT).
+// the table changes under it, the spare cells past the table, a read-only
+// one, and that 12,000 cells stay quick. Needs the repo-root vite dev server (port 1420, or PORT).
 // ENGINE=webkit runs it in the engine the apps have; the default is Chromium.
 import { chromium, webkit } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
@@ -135,14 +135,77 @@ const scrollTo = async (left, top) => {
   await page.evaluate(([left, top]) => document.querySelector(".editor-wrap").scrollTo(left, top), [left, top]);
   await sleep(200);
 };
+// The widths the table's columns are drawn at: what comes before the room
+// the spare columns take.
 const widths = () =>
-  page.evaluate(() => document.querySelector(".milkdown .dk-sheet").style.gridTemplateColumns.trim().split(/\s+/).map((w) => parseFloat(w)));
+  page.evaluate(() => document.querySelector(".milkdown .dk-sheet").style.gridTemplateColumns.split("calc(")[0].trim().split(/\s+/).map((w) => parseFloat(w)));
 const menuLabels = () => page.evaluate(() => [...document.querySelectorAll(".ctx-menu .ctx-item, .context-menu button, [role=menu] [role=menuitem]")].map((el) => el.textContent.trim()));
 const closeMenu = async () => {
   await page.keyboard.press("Escape");
   await sleep(120);
 };
 const number = (n) => page.locator(`.sheet-number`, { hasText: new RegExp(`^${n}$`) });
+// A sheet's grid past its table. A spare cell is no element: it is told by
+// where it is, [row, column] counted from 1 as a cell's are, the table's
+// own rows and columns first.
+const grid = () =>
+  page.evaluate((rows) => {
+    const trs = [...document.querySelectorAll(rows)];
+    const style = getComputedStyle(document.querySelector(".milkdown"));
+    const box = (el) => el.getBoundingClientRect().toJSON();
+    return {
+      rows: trs.map((tr) => box(tr)),
+      columns: [...document.querySelectorAll(".sheet-spare > .sheet-spare-column")].map((el) => box(el)),
+      under: box(document.querySelector(".sheet-spare")),
+      more: box(document.querySelector(".sheet-spare > .sheet-spare-more")),
+      high: parseFloat(style.getPropertyValue("--dk-sheet-row")),
+      wide: parseFloat(style.getPropertyValue("--dk-sheet-spare")),
+      numbers: [...document.querySelectorAll(".sheet-spare-number")].map((el) => el.textContent),
+    };
+  }, SHEET);
+const spareAt = async (r, c) => {
+  const g = await grid();
+  const row = g.rows[r - 1];
+  const column = g.columns[c - 1];
+  return {
+    x: column ? (column.left + column.right) / 2 : g.more.left + (c - g.columns.length - 0.5) * g.wide,
+    y: row ? (row.top + row.bottom) / 2 : g.under.top + (r - g.rows.length - 0.5) * g.high,
+  };
+};
+const clickSpare = async (r, c) => {
+  const at = await spareAt(r, c);
+  await page.mouse.click(at.x, at.y);
+  await sleep(120);
+};
+// The spare cell selected, by its outline: beside a row the row draws it,
+// under the table the frame does. Null when none is.
+const spare = () =>
+  page.evaluate((rows) => {
+    const trs = [...document.querySelectorAll(rows)];
+    const width = trs[0].children.length;
+    const beside = trs.findIndex((tr) => tr.classList.contains("dk-sheet-spare-row"));
+    if (beside >= 0) return [beside + 1, width + Number(trs[beside].style.getPropertyValue("--dk-sheet-spare-at")) + 1];
+    const on = document.querySelector(".sheet-spare .sheet-spare-on");
+    if (!on) return null;
+    const style = getComputedStyle(document.querySelector(".milkdown"));
+    const at = on.getBoundingClientRect();
+    const under = document.querySelector(".sheet-spare").getBoundingClientRect();
+    const more = document.querySelector(".sheet-spare > .sheet-spare-more").getBoundingClientRect();
+    const strip = [...document.querySelectorAll(".sheet-spare > .sheet-spare-column")].indexOf(on.parentElement);
+    return [
+      trs.length + Math.round((at.top - under.top) / parseFloat(style.getPropertyValue("--dk-sheet-row"))) + 1,
+      strip >= 0 ? strip + 1 : width + Math.round((at.left - more.left) / parseFloat(style.getPropertyValue("--dk-sheet-spare"))) + 1,
+    ];
+  }, SHEET);
+// Something pasted where the selection is.
+const paste = async (text) => {
+  await page.evaluate((text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    document.querySelector(".milkdown .ProseMirror").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+  await sleep(200);
+};
 const piece = (c) => page.locator(`.sheet-strip .sheet-column:nth-of-type(${c}) .sheet-piece`);
 const edge = (c) => page.locator(`.sheet-strip .sheet-column:nth-of-type(${c}) .sheet-edge`);
 
@@ -153,6 +216,11 @@ step("the note opens as a note", !(await shown()));
 await cell(3, 2, ROWS).first().hover();
 await sleep(250);
 step("a table under the pointer has a button that opens it as a sheet", await page.locator(".table-open").isVisible());
+same(
+  "the button says where the sheet will be: a tab of its own",
+  [await page.locator(".table-open").getAttribute("aria-label"), (await page.locator(".table-open").getAttribute("title")).startsWith("Open as a sheet in a new tab (")],
+  ["Open as a sheet in a new tab", true],
+);
 await page.locator(".table-open").click();
 await sleep(400);
 step("the button shows the table as a sheet", await shown());
@@ -504,17 +572,19 @@ await page.keyboard.press(`${MOD}+z`);
 await sleep(400);
 step("undo brings the table back, and the sheet shows it again", (await facts()).startsWith("Tasks: 40 rows") && (await rowCount()) === 41);
 
-// Return and Tab at the table's end add a row, as in the note.
+// Return and Tab at the table's end go on to the spare cells under it, and
+// add no row: what is typed there does.
 await click(41, 12);
 await page.keyboard.press("Tab");
 await sleep(200);
-same("Tab from the last cell adds a row and selects its first cell", [await rowCount(), await selected()], [42, [[42, 1]]]);
-await page.keyboard.press("Enter");
+same("Tab from the last cell goes to the first cell under the table, a spare one, and adds no row", [await rowCount(), await selected(), await spare()], [41, [], [42, 1]]);
 await page.keyboard.type("Last");
+await sleep(200);
+same("what is typed there is typed in a new row of the table", [await rowCount(), await openCell(), await text(42, 1)], [42, { at: [42, 1], typing: true }, "Last"]);
 await page.keyboard.press("Enter");
 await sleep(200);
-same("Return in the last row adds another", [await rowCount(), await selected()], [43, [[43, 1]]]);
-same("the host hears the table grow", await facts(), "Tasks: 42 rows · 12 columns");
+same("Return in the last row goes on to the spare cell under it, and adds no row", [await rowCount(), await selected(), await spare()], [42, [], [43, 1]]);
+same("the host hears the table grow", await facts(), "Tasks: 41 rows · 12 columns");
 
 /* ---------- Two sheets of one note ---------- */
 
@@ -529,7 +599,7 @@ await sleep(400);
 same("another table of the note opens as a sheet of its own", [await shown(), await facts()], [true, "People: 2 rows · 2 columns"]);
 await page.locator("[data-sheet=s1]").click();
 await sleep(300);
-same("and the first is still where it was left", [await facts(), await selected()], ["Tasks: 42 rows · 12 columns", [[43, 1]]]);
+same("and the first is still where it was left, on its spare cell", [await facts(), await selected(), await spare()], ["Tasks: 41 rows · 12 columns", [], [43, 1]]);
 
 /* ---------- The cell's menu ---------- */
 
@@ -572,6 +642,183 @@ const quoted = await page.evaluate((rows) => {
 }, SHEET);
 same("a table inside a quote is a sheet like any other: nothing of the quote around it", quoted, { left: 40, top: 14, others: 0 });
 
+/* ---------- Spare cells ---------- */
+
+const SMALL = `## Tasks
+
+| Task | Owner | Status |
+| --- | --- | --- |
+| Billing migration | Priya | At risk |
+| Help centre articles | Sam | Done |
+| Pricing page | Maya | Drafting |
+| Launch email | Jonas | In review |
+`;
+await open("open=1", SMALL);
+const small = await md();
+const pane = await page.evaluate(() => {
+  const wrap = document.querySelector(".editor-wrap");
+  const at = wrap.getBoundingClientRect();
+  return { right: at.left + wrap.clientWidth, bottom: at.top + wrap.clientHeight, width: wrap.clientWidth, height: wrap.clientHeight, wide: wrap.scrollWidth, tall: wrap.scrollHeight };
+});
+const g = await grid();
+step(
+  "spare cells: the grid goes on past a small table, past the pane's right edge and its foot, and the pane scrolls both ways",
+  g.under.bottom > pane.bottom && g.more.right > pane.right && pane.wide > pane.width && pane.tall > pane.height,
+  JSON.stringify({ under: g.under, more: g.more, pane }),
+);
+step(
+  "spare cells: thirty rows and twenty columns of them at least, and enough to fill the pane from the table's last row",
+  g.numbers.length >= 30 && g.numbers.length >= pane.height / g.high && g.more.width / g.wide >= 20 && g.more.width >= pane.width,
+  JSON.stringify({ rows: g.numbers.length, columns: g.more.width / g.wide }),
+);
+same("spare cells: their rows are numbered on from the table's", [g.numbers[0], g.numbers[1], g.numbers[g.numbers.length - 1]], ["5", "6", String(4 + g.numbers.length)]);
+step("spare cells: a small table says nothing of more columns to the right", !(await page.evaluate(() => document.querySelector(".milkdown").classList.contains("has-more-right"))));
+await cell(3, 2).hover();
+await sleep(250);
+step("spare cells: a sheet has no bars to add a row or a column", (await page.locator(".table-add:visible").count()) === 0);
+
+await clickSpare(7, 2);
+same("spare cells: a click under the table selects the spare cell there", [await spare(), await selected()], [[7, 2], []]);
+step("and changes nothing in the note", (await md()) === small && (await facts()) === "Tasks: 4 rows · 3 columns");
+same(
+  "its row's number and its column's piece are lit",
+  [await page.evaluate(() => [...document.querySelectorAll(".sheet-spare-number.is-on")].map((el) => el.textContent)), (await piece(2).getAttribute("class")).includes("is-on")],
+  [["6"], true],
+);
+await page.screenshot({ path: SHOTS + "sheet-spare.png" });
+for (const key of ["Backspace", "Delete", `${MOD}+Backspace`, "Alt+Delete", `${MOD}+Enter`, `${MOD}+b`, "F2", "Enter"]) await page.keyboard.press(key);
+await sleep(150);
+step(
+  "the keys that delete, with or without another held, and the ones that format do nothing there, and Return goes down: the table is as it was",
+  (await md()) === small && JSON.stringify(await spare()) === "[8,2]" && (await selected()).length === 0,
+  JSON.stringify([await spare(), await selected()]),
+);
+await page.keyboard.press("ArrowUp");
+await page.keyboard.type("Hello");
+await sleep(200);
+same("what is typed in a spare cell is typed in the table, grown to hold that cell", [await rowCount(), await openCell(), await text(7, 2), await spare()], [7, { at: [7, 2], typing: true }, "Hello", null]);
+step(
+  "the note has the new rows, empty but for what was typed",
+  (await md()).includes("| Launch email         | Jonas | In review |\n|                      |       |           |\n|                      | Hello |           |\n"),
+  await md(),
+);
+same("the host hears the table grow", await facts(), "Tasks: 6 rows · 3 columns");
+await page.keyboard.press(`${MOD}+z`);
+await sleep(300);
+same("one undo takes back what was typed and the rows made for it, and the spare cell is selected again", [(await md()) === small, await rowCount(), await spare()], [true, 5, [7, 2]]);
+
+await clickSpare(3, 5);
+same("a click beside a row selects the spare cell there", [await spare(), await selected()], [[3, 5], []]);
+same("its row's number is lit", (await number(2).getAttribute("class")).includes("is-on"), true);
+const there = await spareAt(3, 5);
+await page.keyboard.type("Late");
+await sleep(200);
+const made = await cell(3, 5).boundingBox();
+step(
+  "the cell typed in is where the spare cell was, and as wide: nothing moved under the typing",
+  Math.abs(made.x + made.width / 2 - there.x) <= 1 && Math.abs(made.y + made.height / 2 - there.y) <= 1 && Math.abs(made.width - (await grid()).wide) <= 1,
+  JSON.stringify({ made, there }),
+);
+same("what is typed beside the table is typed in a new column, the ones up to it empty", [await page.evaluate((rows) => document.querySelector(rows).children.length, SHEET), await text(3, 5), await facts()], [5, "Late", "Tasks: 4 rows · 5 columns"]);
+same("the sheet has a width for each new column, and a strip of spare rows under it", [(await widths()).length, (await grid()).columns.length], [5, 5]);
+await page.keyboard.press(`${MOD}+z`);
+await sleep(300);
+step("and one undo takes them back", (await md()) === small && JSON.stringify(await spare()) === "[3,5]");
+
+await click(5, 3);
+const walk = [];
+for (const key of ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"]) {
+  await page.keyboard.press(key);
+  await sleep(80);
+  walk.push((await spare()) ?? (await selected()));
+}
+same("the arrows walk from the table's last cell to its spare cells and back", walk, [[6, 3], [6, 4], [5, 4], [[5, 3]]]);
+await page.keyboard.press("Enter");
+await page.keyboard.press("Enter");
+await sleep(150);
+same("Return twice in the last row: typing in the cell, then the spare cell under it", await spare(), [6, 3]);
+await page.keyboard.press(`${MOD}+a`);
+await sleep(150);
+same("from a spare cell, every cell of the table is selected with one key", (await selected()).length, 15);
+step("and nothing the keys did added a row or a column", (await md()) === small);
+
+await clickSpare(6, 1);
+await page.keyboard.type("Docs");
+await page.keyboard.press("Tab");
+await page.keyboard.type("Ana");
+await page.keyboard.press("Tab");
+await page.keyboard.type("Todo");
+await page.keyboard.press("Tab");
+await sleep(200);
+same("a row typed under the table with Tab between its cells is one new row, and Tab from its last cell is on the next spare row", [await rowCount(), await spare()], [6, [7, 1]]);
+step("the note has that row", (await md()).includes("| Docs                 | Ana   | Todo      |\n"), await md());
+
+for (const [r, c] of [[9, 2], [3, 5]]) {
+  const at = await spareAt(r, c);
+  await page.mouse.click(at.x, at.y, { button: "right" });
+  await sleep(200);
+  const labels = await menuLabels();
+  step(
+    `a right-click on a spare cell ${r > 6 ? "under the table" : "beside a row"} selects it, and its menu is Paste alone`,
+    JSON.stringify(await spare()) === JSON.stringify([r, c]) && labels.length === 1 && labels[0].startsWith("Paste"),
+    JSON.stringify([await spare(), labels]),
+  );
+  await closeMenu();
+}
+await clickSpare(8, 4);
+await paste("a\tb\nc\td");
+same("cells pasted in a spare cell fill from there, the table grown to hold them", [await rowCount(), await text(8, 4), await text(9, 5), await facts()], [9, "a", "d", "Tasks: 8 rows · 5 columns"]);
+
+// The last spare row is in view when the arrows reach it, and they stop there.
+await open("open=1", SMALL);
+await clickSpare(6, 2);
+const last = 5 + (await grid()).numbers.length;
+for (let i = 0; i < last + 3; i++) await page.keyboard.press("ArrowDown");
+await sleep(300);
+const foot = await page.evaluate(() => {
+  const wrap = document.querySelector(".editor-wrap").getBoundingClientRect();
+  const on = document.querySelector(".sheet-spare .sheet-spare-on").getBoundingClientRect();
+  return { inView: on.top >= wrap.top && on.bottom <= wrap.bottom + 1, on: on.toJSON(), wrap: wrap.toJSON() };
+});
+same("the arrows stop at the grid's last row, which the sheet has scrolled to", [await spare(), foot.inView], [[last, 2], true]);
+step(
+  "and the header row is still in view there, over the spare rows",
+  await page.evaluate((rows) => {
+    const head = document.querySelector(`${rows} > :nth-child(2)`);
+    const at = head.getBoundingClientRect();
+    const strip = document.querySelector(".sheet-strip").getBoundingClientRect();
+    return Math.abs(at.top - strip.bottom) <= 1 && document.elementFromPoint(at.left + 10, at.top + 10)?.closest("th") === head && document.querySelector(".editor-wrap").scrollTop > 100;
+  }, SHEET),
+);
+for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowRight");
+await sleep(300);
+const side = await page.evaluate(() => {
+  const wrap = document.querySelector(".editor-wrap").getBoundingClientRect();
+  const on = document.querySelector(".sheet-spare .sheet-spare-on").getBoundingClientRect();
+  return on.left >= wrap.left && on.right <= wrap.right + 1;
+});
+same("and at its last column, scrolled to as well", [await spare(), side], [[last, 3 + Math.round((await grid()).more.width / (await grid()).wide)], true]);
+step("walking the grid to its corner changed nothing", (await md()) === small);
+
+// Rows that wrap: the spare stretch beside a row is as tall as the row.
+await open("open=1", SMALL.replace("Billing migration", "Billing migration ".repeat(12).trim()));
+await page.locator("#wrap").click();
+await sleep(300);
+const stretch = await page.evaluate((rows) => {
+  const tr = document.querySelectorAll(rows)[1];
+  return { row: tr.getBoundingClientRect().height, spare: parseFloat(getComputedStyle(tr, "::after").height), high: parseFloat(getComputedStyle(document.querySelector(".milkdown")).getPropertyValue("--dk-sheet-row")) };
+}, SHEET);
+step("with Wrap, the spare cells beside a row are as tall as the row", stretch.row > stretch.high * 2 && Math.abs(stretch.spare - stretch.row) <= 1, JSON.stringify(stretch));
+await clickSpare(2, 4);
+same("and one of them is selected in its row", await spare(), [2, 4]);
+
+// From a spare cell back to the note: the cell of the table nearest it.
+await open("open=1", SMALL);
+await clickSpare(8, 2);
+await page.keyboard.press(`${MOD}+Alt+Enter`);
+await sleep(400);
+same("the key back to the note, from a spare cell: the note, at the table's cell nearest it", [await shown(), await selected()], [false, [[5, 2]]]);
+
 /* ---------- A sheet that cannot be changed ---------- */
 
 await open("open=1&ro=1");
@@ -603,6 +850,13 @@ await sleep(200);
 step("read-only: a row's number selects and opens no menu", (await selected()).length === 12 && (await page.locator("text=Insert above").count()) === 0);
 step("read-only: nothing typed or pressed changes the note", (await md()) === readOnly);
 step("read-only: no bars to add a row or a column", (await page.locator(".table-add:visible").count()) === 0);
+await open("open=1&ro=1", SMALL);
+const fixed = await md();
+await clickSpare(7, 2);
+await page.keyboard.type("Zed");
+await clickSpare(3, 5);
+await page.keyboard.type("Zed");
+step("read-only: the spare cells are drawn, and none can be selected or typed in", (await grid()).numbers.length >= 30 && (await spare()) === null && (await md()) === fixed);
 
 /* ---------- 12,000 cells ---------- */
 

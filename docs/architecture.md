@@ -1059,6 +1059,29 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     that is, is painted as a piece of its own, and Chromium then makes a
     layer of every stuck first cell and another of the rest of each row
     after it: a frame of scrolling took three times as long.
+  - A sheet shows spare cells past its table (`src/tableSpare.ts`), which
+    are nothing in the note: no node, no element of their own. One selected
+    is a selection of its own kind (`SpareCell`, as a gap cursor is) that
+    stands at the table's end in no cell, so no command, menu or key made
+    for a table's cells takes it for one. Only what is typed or pasted
+    there makes the table bigger, and never a key that only moves. Only a
+    sheet has them: a `SpareCell` anywhere else (the note has the
+    selection back that an undo keeps) becomes the table's nearest cell.
+  - The table grown under typing is ONE step over the whole table
+    (`growToType`), so the text typed next lies inside what it changed and
+    one undo takes back both; `grewToType` keeps `stepsPlugin` from closing
+    the step between them. Rows and columns added one command at a time
+    would be undone one at a time.
+  - A sheet's table is bigger than its cells: its rows end in a column for
+    the spare ones, and its `tbody` keeps room under the rows
+    (`tbody::after`, as tall as the block's `grid-template-rows` says, taken
+    by name like the widths). The spare rows the frame draws lie over that
+    room, not after the table: a stuck header row stays no further than its
+    `tbody` goes. Measure a sheet's cells and rows, never its `table` or
+    `tbody`.
+  - What offers a sheet says where it will be (`SheetHost.opens`,
+    `sheetOffer`): a tab of its own on the Mac and in a browser, the note's
+    place on an iPad. The name and the picture come from there.
   - A read-only view showing a sheet takes keys through `handleDOMEvents`
     (a view that cannot be changed runs no `handleKeyDown`) and the focus
     through `focusSheet` (`tabindex`). An editable one is always given

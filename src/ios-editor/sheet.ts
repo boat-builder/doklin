@@ -48,6 +48,7 @@ export class SheetSession {
     asked: () => this.asked(),
     report: (report) => this.heard(report),
     open: () => (this.set.on ? (table) => this.show({ id: `sheet-${++this.made}`, table }) : null),
+    opens: "here",
     // Asked for by a key: the note's selection is on the sheet's cells already.
     leave: () => this.show(null),
   };

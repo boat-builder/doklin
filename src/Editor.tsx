@@ -722,6 +722,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         asked: () => sheetsRef.current?.asked ?? NO_SHEETS,
         report: (report) => sheetsRef.current?.onReport(report),
         open: () => sheetsRef.current?.onOpen ?? null,
+        opens: "tab",
         leave: () => sheetsRef.current?.onLeave(),
       },
     });

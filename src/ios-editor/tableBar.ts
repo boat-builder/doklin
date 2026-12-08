@@ -56,7 +56,7 @@ export function tableCommand(ctx: Ctx, view: EditorView, name: string): boolean 
     case "tablePrevious":
       return run(cellBefore);
     case "tableNext":
-      return run(cellAfter(ctx));
+      return run(cellAfter);
     case "tableBreak":
       return run(lineBreak(ctx));
     case "tableAddRow":
