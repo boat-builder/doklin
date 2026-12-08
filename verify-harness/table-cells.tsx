@@ -1,6 +1,6 @@
 // Verification harness: mounts the REAL Editor with a markdown table, so
 // typing in cells, selecting them and the clipboard (src/tableCells.ts,
-// src/tableClipboard.ts, src/tableCellBreaks.ts) can be driven by a browser.
+// src/tableClipboard.ts, src/tableMarkdown.ts) can be driven by a browser.
 // The document is the URL's hash when it has one, so each check starts from
 // the table it needs; ?ro=1 mounts it read-only; window.__md is the live
 // serialized markdown and window.__notice the last thing the editor had to

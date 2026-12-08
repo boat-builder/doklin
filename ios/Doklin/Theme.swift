@@ -24,6 +24,8 @@ enum Theme {
     static let tableHead = Color("table-head")
     static let tableMore = Color("table-more")
     static let tableHeadShadow = Color("table-head-shadow")
+    /// The darker rows of a striped table: drawn over a cell's ground.
+    static let tableStripe = Color("table-stripe")
     static let mark = Color("mark")
     static let warnInk = Color("warn-ink")
     static let errorInk = Color("error-ink")
@@ -41,6 +43,20 @@ enum Theme {
         case .warn: return Color("dg-warn")
         case .bad: return Color("dg-bad")
         case .sheet: return sheet
+        }
+    }
+
+    /// A table's colour: a tint, drawn over a cell's ground.
+    static func tableTint(_ colour: TableColour) -> Color {
+        switch colour {
+        case .grey: return Color("table-grey")
+        case .red: return Color("table-red")
+        case .orange: return Color("table-orange")
+        case .yellow: return Color("table-yellow")
+        case .green: return Color("table-green")
+        case .teal: return Color("table-teal")
+        case .purple: return Color("table-purple")
+        case .pink: return Color("table-pink")
         }
     }
 

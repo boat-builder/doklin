@@ -1,5 +1,5 @@
 // Drives typing in a table, selecting its cells and the clipboard
-// (src/tableCells.ts, src/tableClipboard.ts, src/tableCellBreaks.ts) against
+// (src/tableCells.ts, src/tableClipboard.ts, src/tableMarkdown.ts) against
 // the real Editor: every key, click and paste here must leave the table's
 // shape and the note around it alone, unless it is one meant to change them.
 // The last steps are the iPhone's editor (src/ios-editor/), which runs the

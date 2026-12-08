@@ -91,6 +91,22 @@ public struct TableBlock: Equatable, Sendable {
     public let alignments: [Alignment]
     public let header: [[Inline]]
     public let rows: [[[Inline]]]
+    /// What its cells' comments say of colour (TableColour.swift): there
+    /// the header row is row 0, and `rows` start at 1.
+    public let colours: TableColours
+
+    public init(alignments: [Alignment], header: [[Inline]], rows: [[[Inline]]], colours: TableColours = .none) {
+        self.alignments = alignments
+        self.header = header
+        self.rows = rows
+        self.colours = colours
+    }
+
+    /// The table with each cell's text put through `change`, and all else
+    /// as it is.
+    func mapping(_ change: ([Inline]) -> [Inline]) -> TableBlock {
+        TableBlock(alignments: alignments, header: header.map(change), rows: rows.map { $0.map(change) }, colours: colours)
+    }
 }
 
 /// A heading of a note, for its outline. `id` is its block's.
@@ -434,17 +450,30 @@ private struct BlockParser {
             if line.text.contains("|"), i + 1 < lines.count, let alignments = tableAlignments(lines[i + 1]) {
                 let header = cells(String(line.text))
                 if header.count == alignments.count {
+                    // A cell's colour comments are taken out of its source
+                    // before its text is read (TableColour.swift).
+                    var marks: [[[ColourMark]]] = []
+                    func read(_ sources: [String], header: Bool) -> [[Inline]] {
+                        var said: [[ColourMark]] = []
+                        let cells = sources.map { source -> [Inline] in
+                            var cell = source
+                            said.append(TableColours.take(from: &cell, header: header))
+                            return InlineParser.parse(cell.trimmingCharacters(in: .whitespaces))
+                        }
+                        marks.append(said)
+                        return cells
+                    }
+                    let head = read(header, header: true)
                     var rows: [[[Inline]]] = []
                     i += 2
                     while i < lines.count, !lines[i].isBlank, lines[i].text.contains("|"), !interruptsTable(lines[i]) {
-                        var row = cells(String(lines[i].text)).map { InlineParser.parse($0.trimmingCharacters(in: .whitespaces)) }
                         // A row is as wide as its header: short ones are padded, long ones cut.
+                        var row = read(Array(cells(String(lines[i].text)).prefix(alignments.count)), header: false)
                         while row.count < alignments.count { row.append([]) }
-                        rows.append(Array(row.prefix(alignments.count)))
+                        rows.append(row)
                         i += 1
                     }
-                    let head = header.map { InlineParser.parse($0.trimmingCharacters(in: .whitespaces)) }
-                    out.append(node(line.number, .table(TableBlock(alignments: alignments, header: head, rows: rows))))
+                    out.append(node(line.number, .table(TableBlock(alignments: alignments, header: head, rows: rows, colours: TableColours(marks: marks)))))
                     continue
                 }
             }

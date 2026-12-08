@@ -41,10 +41,11 @@
 export const TABLE_COLOURS = ["grey", "red", "orange", "yellow", "green", "teal", "purple", "pink"] as const;
 export type TableColour = (typeof TABLE_COLOURS)[number];
 
-/** What an element of a drawn table says of colour, wherever one is drawn
- *  as elements (an editor, a public page): a row its colour and a cell its
- *  own; a cell of the header row its column's; the table that it is
- *  striped. */
+/** What an element of a drawn table says of colour. In an editor, where a
+ *  table changes: a row its colour and a cell its own, a cell of the header
+ *  row its column's, and the table's block that it is striped. On a public
+ *  page, drawn once: each cell what it is drawn in, its colour or that its
+ *  row is one of a striped table's darker ones. */
 export const COLOUR_ATTR = "data-colour";
 export const COLUMN_ATTR = "data-column";
 export const STRIPED_ATTR = "data-striped";

@@ -41,9 +41,30 @@ final class TableEditingTests: XCTestCase {
         XCTAssertEqual(panel.copy, [])
         XCTAssertEqual(panel.remove.map(\.label), ["Clear contents", "Delete column"])
         XCTAssertEqual(panel.remove.map(\.danger), [false, true])
+        // The palette, None first and chosen for a column with no colour.
+        XCTAssertEqual(panel.tints.map(\.name), ["tint-none"] + TableColour.allCases.map { "tint-\($0.rawValue)" })
+        XCTAssertEqual(panel.tints.map(\.tint), [nil] + TableColour.allCases.map(Optional.some))
+        XCTAssertEqual(panel.tints.map(\.label), ["None", "Grey", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"])
+        XCTAssertEqual(panel.tints.filter(\.chosen).map(\.name), ["tint-none"])
+        // The stripes' switch is the table's part's.
+        XCTAssertEqual(panel.switches, [])
         // The panel put away is null, and what is no panel is none.
         XCTAssertNil(EditorSaid.read(TablePanel.self, from: NSNull()))
+        XCTAssertNil(EditorSaid.read(TablePanel.self, from: ["shown": "sheet", "title": "x"]))
         XCTAssertNil(EditorSaid.read(TablePanel.self, from: ["shown": "cell", "title": "x"]))
+    }
+
+    func testASwitchAndAColourTheAppDoesNotKnow() throws {
+        var said = try XCTUnwrap(Self.fixture["panel"] as? [String: Any])
+        said["shown"] = "table"
+        said["tints"] = [["name": "tint-blue", "label": "Blue", "colour": "blue", "chosen": false]]
+        said["switches"] = [["name": "stripes", "label": "Striped rows", "on": true]]
+        let panel = try XCTUnwrap(EditorSaid.read(TablePanel.self, from: said))
+        XCTAssertEqual(panel.shown, .table)
+        XCTAssertEqual(panel.switches, [TablePanel.Switch(name: "stripes", label: "Striped rows", on: true)])
+        // A colour a newer page names and this app has not: read, and no tint.
+        XCTAssertEqual(panel.tints.map(\.tint), [nil])
+        XCTAssertEqual(panel.tints.map(\.colour), ["blue"])
     }
 
     func testASheetIsReadAsThePageSendsIt() {

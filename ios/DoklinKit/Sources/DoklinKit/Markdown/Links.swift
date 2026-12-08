@@ -194,7 +194,7 @@ public extension DocLinks {
                         items: list.items.map { ListItem(line: $0.line, task: $0.task, blocks: blocks($0.blocks)) }
                     ))
                 case .table(let table):
-                    block = .table(TableBlock(alignments: table.alignments, header: table.header.map(inline), rows: table.rows.map { $0.map(inline) }))
+                    block = .table(table.mapping(inline))
                 case .code, .image, .html, .thematicBreak:
                     return node
                 }

@@ -1,5 +1,5 @@
-// A table's panel, in the keyboard's place: what the Mac's column and row
-// menus hold, for a finger. It is up while the page says so
+// A table's panel, in the keyboard's place: what the Mac's column, row and
+// cell menus hold, for a finger. It is up while the page says so
 // (`EditorPage.tablePanel`) and draws what the page sends: which part is
 // shown, what that part is about, and what it can do. An entry is run by
 // its name, and the page sends the panel again as it is after.
@@ -41,6 +41,14 @@ struct TablePanelView: View {
                     }
                 }
             }
+            if !panel.tints.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(panel.tints) { swatch($0) }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Colour")
+            }
+            ForEach(panel.switches) { flip($0) }
             if !panel.copy.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(panel.copy) { wide($0, height: 44, radius: 12) }
@@ -53,9 +61,9 @@ struct TablePanelView: View {
             }
         }
         .padding(16)
-        // As tall for a row or the table as for a column, which holds most:
-        // the note above does not move as the part changes.
-        .frame(minHeight: 330, alignment: .top)
+        // As tall for a row, a cell or the table as for a column, which
+        // holds most: the note above does not move as the part changes.
+        .frame(minHeight: 386, alignment: .top)
         .background(Theme.sheet)
         // One thing that holds the others: without it the name below is
         // given to each of them in place of its own.
@@ -129,6 +137,61 @@ struct TablePanelView: View {
         .accessibilityLabel(entry.label)
         .accessibilityAddTraits(entry.chosen ? .isSelected : [])
         .accessibilityIdentifier("table-\(entry.name)")
+    }
+
+    /// A colour of the palette, or none: a round swatch, ringed when it is
+    /// the one the part has. Each takes an even share of the row, so nine
+    /// fit the narrowest phone with room for a finger.
+    private func swatch(_ entry: TablePanel.Tint) -> some View {
+        Button {
+            Task { _ = await page.tableRun(panel.shown, entry.name) }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Theme.sheet)
+                if let colour = entry.tint {
+                    // The tint a cell is drawn with, three times over: one
+                    // colour is told from the next at the size of a fingertip.
+                    ForEach(0..<3, id: \.self) { _ in
+                        Circle()
+                            .fill(Theme.tableTint(colour))
+                    }
+                } else {
+                    // None: a stroke across an empty swatch.
+                    Capsule()
+                        .fill(Theme.text3)
+                        .frame(width: 18, height: 1.5)
+                        .rotationEffect(.degrees(-45))
+                }
+                Circle()
+                    .strokeBorder(Theme.border, lineWidth: 1)
+            }
+            .frame(width: 28, height: 28)
+            .padding(4)
+            .overlay {
+                if entry.chosen {
+                    Circle()
+                        .strokeBorder(Theme.accent, lineWidth: 2)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.label)
+        .accessibilityAddTraits(entry.chosen ? .isSelected : [])
+        .accessibilityIdentifier("table-\(entry.name)")
+    }
+
+    /// Something of the table that is on or off.
+    private func flip(_ entry: TablePanel.Switch) -> some View {
+        Toggle(entry.label, isOn: Binding(get: { entry.on }, set: { _ in Task { _ = await page.tableRun(panel.shown, entry.name) } }))
+            .font(.subheadline)
+            .tint(Theme.accent)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityIdentifier("table-\(entry.name)")
     }
 
     /// An entry's drawing, by the name the page gives it (`tableMenus.ts`).

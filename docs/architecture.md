@@ -903,7 +903,7 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   release does. pnpm 9 refuses that file ("packages field missing or
   empty"): the repo needs pnpm 10 (`engines` in `package.json`).
 - Tables (`src/tables.ts`, which sets up `src/tableCells.ts`,
-  `src/tableClipboard.ts`, `src/tableCellBreaks.ts` and
+  `src/tableClipboard.ts`, `src/tableMarkdown.ts` and
   `src/tableCommands.ts` in every editor, the iPhone's page too): nothing
   typed, clicked or pasted in a cell changes the table's shape or the note
   around it. A selection in a table is a caret or text
@@ -982,6 +982,29 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     cell is empty. Left to Milkdown, every `<br>` is dropped on the way in
     (outside a table it still is), a break in a cell is written as a space
     and an empty cell as `<br />`.
+  - A table's colours and its stripes are comments in its cells
+    (`<!-- row: red -->`), and nowhere else: nothing beside the note, and
+    no command of `doklin`. `src/tableColour.ts` says what a marker is and
+    what several come to. A public page reads with that file itself
+    (`cloud-worker/src/render.ts`), and the iPhone's reader says it again
+    (`TableColour.swift`, **change both**);
+    `verify-harness/table-colour-fixture.json` holds the three to the same
+    answers for the same markdown.
+  - In the editor a colour is an attribute of what it colours (the table's
+    `striped`, a row's `colour`, a cell's `colour`, a header cell's
+    `column`), read out of the cells and written back by
+    `src/tableMarkdown.ts`. So whatever makes a row or a cell from another
+    gives it that one's attributes, or the colour is lost on the way.
+  - A tint is a cell's `background-image`, over its ground, which is its
+    `background-color`. A rule that sets a cell's `background` in one word
+    (a header's, a sheet's, a hover's) takes every tint off it. A column's
+    tint is one rule made for its table (`src/tableTints.ts`), never
+    something written on each of its cells.
+  - A colour chosen is the last word on what it covers (`setColour`): a
+    row's or a column's takes its cells' own off, and a column's gives a
+    cell its own where a row's colour would lie over it. Cells copied say
+    the colours they showed; what is pasted into cells leaves the table's
+    colours as they were.
   - `configureTablePaste` is used after `configureNotePaste`: a paste
     while the selection is in a table reaches neither that one nor
     Milkdown's, which cut the table at the caret. Copied cells are a markdown
