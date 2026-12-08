@@ -23,7 +23,10 @@ import UIKit
 //   is held at the scroller's top by the scroller's own geometry
 //   (`visualEffect`): it moves with the scroll, never a frame behind it.
 // - On a screen of its own (`TableScreen`) the rows' grid scrolls both ways
-//   and zooms, and the header's follows it.
+//   and zooms, and the header's follows it. Which table has that screen is
+//   held for the whole note (`TableScreens`), never by the table's block
+//   view: that is a row of a lazy stack, which drops it when the note moves
+//   on under the screen, and what a row presents goes with the row.
 
 /* ---------- What the reader says to its tables ---------- */
 
@@ -33,6 +36,9 @@ extension EnvironmentValues {
     @Entry var tableWidths: [Int: [Double]] = [:]
     /// The note's name, for a table on a screen of its own.
     @Entry var readerTitle: String?
+    /// The table of the note that has a screen of its own, by its block
+    /// (`TableScreens`): a table's own button says so here.
+    @Entry var tableOnScreen: Binding<Int?> = .constant(nil)
 }
 
 /* ---------- How a cell is set ---------- */
@@ -954,6 +960,55 @@ private struct TableTouch {
     var menu: (_ row: Int, _ column: Int) -> UIMenu?
 }
 
+/// What a long press on a cell of a note's table offers: the copies, and
+/// for a table that is a block of the note itself, Comment and Edit.
+struct TableCellMenu {
+    private let table: TableBlock
+    /// The whole table, copied.
+    private let copied: () -> BlockCopy
+    private let comment: (() -> Void)?
+    private let edit: (() -> Void)?
+
+    /// `top`: which of the note's own blocks the table is, when it is one
+    /// and not a block inside another.
+    init(_ table: TableBlock, of node: BlockNode, top: Int?, actions: MarkdownActions) {
+        self.table = table
+        copied = { node.copied }
+        comment = top == nil ? nil : actions.comment.map { comment in { comment(node.line) } }
+        edit = top.flatMap { index in actions.edit.map { edit in { edit(index) } } }
+    }
+
+    /// `leaving`: on the table's own screen, what closes it before an entry
+    /// that works on the note.
+    func menu(row: Int, column: Int, leaving: (() -> Void)? = nil) -> UIMenu? {
+        let copies = [
+            UIAction(title: "Copy cell", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.hold(table.copied(row: row, column: column))
+            },
+            UIAction(title: "Copy row", image: UIImage(systemName: "rectangle.split.3x1")) { _ in
+                UIPasteboard.general.hold(table.copied(row: row))
+            },
+            UIAction(title: "Copy table", image: UIImage(systemName: "tablecells")) { _ in
+                UIPasteboard.general.hold(copied())
+            },
+        ]
+        var others: [UIAction] = []
+        if let comment {
+            others.append(UIAction(title: "Comment", image: UIImage(systemName: "bubble.left")) { _ in
+                leaving?()
+                comment()
+            })
+        }
+        if let edit {
+            others.append(UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { _ in
+                leaving?()
+                edit()
+            })
+        }
+        return UIMenu(children: [UIMenu(options: .displayInline, children: copies), UIMenu(options: .displayInline, children: others)])
+    }
+}
+
 /// One grid of a table in a note.
 private struct TableStrip: UIViewRepresentable {
     let part: TableGrid.Part
@@ -1040,23 +1095,19 @@ struct TableBlockView: View {
     /// into the margins, as in the editor (src/tablePane.ts): one in a
     /// list, a quote or a callout keeps to what it is in.
     var grows = false
-    /// The whole table, copied.
-    let copied: () -> BlockCopy
-    /// What a long press offers beside the copies, where the block may.
-    var comment: (() -> Void)?
-    var edit: (() -> Void)?
+    /// What a long press on a cell offers.
+    let cells: TableCellMenu
 
     @Environment(\.readerMarks) private var marks
     @Environment(\.tableWidths) private var saved
     @Environment(\.readerRoom) private var room
     @Environment(\.readerColumn) private var column
-    @Environment(\.readerTitle) private var title
+    @Environment(\.tableOnScreen) private var onScreen
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @State private var drawing = TableDrawing()
     @State private var pair = TablePair()
     @State private var near: Range<Int>?
-    @State private var onScreen = false
 
     /// How close to the scroller's left edge a grown table comes: where a
     /// note's text starts on a phone (`--dk-table-clear-left`,
@@ -1095,7 +1146,7 @@ struct TableBlockView: View {
         let rowTops = layout.rowTops
         let limit = layout.bodyHeight
         let runsOff = shown.map { layout.width > $0 + 0.5 } ?? false
-        let touch = TableTouch(follow: { openURL($0) }, menu: { menu(row: $0, column: $1, fromScreen: false) })
+        let touch = TableTouch(follow: { openURL($0) }, menu: { cells.menu(row: $0, column: $1) })
         return VStack(alignment: .leading, spacing: 0) {
             TableStrip(part: .header, layout: layout, block: id, marks: marks, pair: pair, touch: touch)
                 .frame(height: layout.headHeight)
@@ -1129,18 +1180,6 @@ struct TableBlockView: View {
             } action: { near = $0 }
         }
         .tableOutline(open: runsOff ? .trailing : nil)
-        .fullScreenCover(isPresented: $onScreen) {
-            TableScreen(
-                table: table, id: id, saved: saved[id], title: title, marks: self.marks,
-                touch: TableTouch(
-                    follow: { url in
-                        onScreen = false
-                        openURL(url)
-                    },
-                    menu: { menu(row: $0, column: $1, fromScreen: true) }
-                )
-            )
-        }
     }
 
     /// How far below its own place the header row is drawn: none while its
@@ -1163,7 +1202,7 @@ struct TableBlockView: View {
 
     private var screenButton: some View {
         Button {
-            onScreen = true
+            onScreen.wrappedValue = id
         } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .font(.system(size: 12, weight: .semibold))
@@ -1180,35 +1219,48 @@ struct TableBlockView: View {
         .accessibilityLabel("Open full screen")
         .accessibilityIdentifier("table-full-screen")
     }
+}
 
-    /// What a long press on a cell offers. From the table's own screen an
-    /// entry that works on the note closes the screen first.
-    private func menu(row: Int, column: Int, fromScreen: Bool) -> UIMenu? {
-        let copies = [
-            UIAction(title: "Copy cell", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.hold(table.copied(row: row, column: column))
-            },
-            UIAction(title: "Copy row", image: UIImage(systemName: "rectangle.split.3x1")) { _ in
-                UIPasteboard.general.hold(table.copied(row: row))
-            },
-            UIAction(title: "Copy table", image: UIImage(systemName: "tablecells")) { _ in
-                UIPasteboard.general.hold(copied())
-            },
-        ]
-        var others: [UIAction] = []
-        if let comment {
-            others.append(UIAction(title: "Comment", image: UIImage(systemName: "bubble.left")) { _ in
-                if fromScreen { onScreen = false }
-                comment()
-            })
-        }
-        if let edit {
-            others.append(UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { _ in
-                if fromScreen { onScreen = false }
-                edit()
-            })
-        }
-        return UIMenu(children: [UIMenu(options: .displayInline, children: copies), UIMenu(options: .displayInline, children: others)])
+/// Which table of a note has a screen of its own, held for the note's block
+/// list and shown over it. The table is whatever its block is now: the note
+/// may change under the screen.
+struct TableScreens: ViewModifier {
+    let document: MarkdownDocument
+    let actions: MarkdownActions
+
+    @Environment(\.readerMarks) private var marks
+    @Environment(\.tableWidths) private var saved
+    @Environment(\.readerTitle) private var title
+    @Environment(\.openURL) private var openURL
+    /// The table's block.
+    @State private var onScreen: Int?
+
+    func body(content: Content) -> some View {
+        let shown = onScreen.flatMap { document.table($0) }
+        content
+            .environment(\.tableOnScreen, $onScreen)
+            .fullScreenCover(isPresented: Binding(get: { shown != nil }, set: { if !$0 { onScreen = nil } })) {
+                if let shown {
+                    TableScreen(
+                        table: shown.table, id: shown.node.id, saved: saved[shown.node.id], title: title, marks: marks,
+                        touch: TableTouch(
+                            follow: { url in
+                                onScreen = nil
+                                openURL(url)
+                            },
+                            menu: { row, column in
+                                TableCellMenu(shown.table, of: shown.node, top: shown.top, actions: actions)
+                                    .menu(row: row, column: column, leaving: { onScreen = nil })
+                            }
+                        )
+                    )
+                }
+            }
+            // A block that is no table any more has no screen, now or when
+            // it is one again.
+            .onChange(of: onScreen != nil && shown == nil) { _, gone in
+                if gone { onScreen = nil }
+            }
     }
 }
 

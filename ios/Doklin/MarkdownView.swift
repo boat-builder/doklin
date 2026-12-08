@@ -113,6 +113,9 @@ struct MarkdownView: View {
         // Its rows are what the scroller's place names (`ReaderScroll`): each
         // as wide as the scroller, never set in by anything around them.
         .scrollTargetLayout()
+        // Over the note, and held here: a row is dropped when the note moves
+        // on, and what it presents goes with it.
+        .modifier(TableScreens(document: document, actions: actions))
     }
 
     private func block(_ node: BlockNode, at index: Int) -> some View {
@@ -310,9 +313,7 @@ struct BlockView: View {
             }
         case .table(let table):
             TableBlockView(
-                table: table, id: node.id, grows: top != nil, copied: { node.copied },
-                comment: top == nil ? nil : actions.comment.map { comment in { comment(node.line) } },
-                edit: top.flatMap { index in actions.edit.map { edit in { edit(index) } } }
+                table: table, id: node.id, grows: top != nil, cells: TableCellMenu(table, of: node, top: top, actions: actions)
             )
         case .image(let source, let alt):
             DocImage(source: source, alt: alt, file: file, workspace: workspace)
