@@ -406,7 +406,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   (`bannerSlot`). The scroller's top is where a table keeps its header in
   view (`tablePane.ts`), in a note, a sheet and an old version alike.
 - The title, the tags and the list are the note's column: beside comment
-  cards (`.has-comments`) all three move left with the text.
+  cards (`.has-comments`) all three move left with the text. Beside the
+  markers' lane (`.has-comment-lane`, below) nothing moves: the text's own
+  right padding gives the lane back.
 
 ## Windows and session
 
@@ -1223,8 +1225,8 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - The outline (`src/DocOutline.tsx`) reads headings off the document, never
   the DOM (Crepe's block handle sits first among the editor's children), and
   is fixed to the window at the pane's box, measured on the comment rail's
-  tick. It sits right, or left while the comment rail holds the right, or
-  nowhere when neither side has room.
+  tick. It sits right, or left while the comments hold the right (their
+  column or their markers' lane), or nowhere when neither side has room.
 - Milkdown's listener reports a change 200 ms after it and never cancels that
   wait, so it also calls an editor destroyed in the meantime.
   `Editor.tsx` listens to `updated`, checks `editor.status` first and
@@ -1243,6 +1245,40 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   the bridge can. So only a shortcut that is harmless when faked goes in
   `APP_SHORTCUTS`, and the app takes one only while the frame holds focus.
 
+## Where comment cards stand (`src/commentsRoom.ts`)
+
+- **The cards stand beside a document only while its pane leaves the text a
+  width that reads**: the column (`--comments-gutter`), the side padding
+  and 60% of the zoomed measure (`cardsBeside`). A narrower pane (half a
+  window, a small one) gives them a lane at its edge instead
+  (`--comments-lane`): a marker per thread, the text in the column it has
+  with no comments, and the open thread's card over the text under its
+  marker (`CommentsRail`'s `over`). A note and an html page go by the one
+  rule; a sheet's cards stand beside its cell whatever the width.
+- The answer is the pane's measured width (its scrollbar included, so a
+  scrollbar the change brings or takes cannot turn it back) and the zoom,
+  asked again as either changes, never as anything is typed. Not a
+  container query: that has WebKit style the whole note again on every
+  resize (`tablePane.ts`). The pane's classes are set in the same frame
+  (`placeCards`, `placeHtmlCards`), so the text is never a frame squeezed;
+  the cards follow when React next renders, and till then cards drawn for
+  the other place are hidden (App.css).
+- **Nothing in a ResizeObserver's callback has React render (`flushSync`)**:
+  it renders every update the app has waiting (a split's divider one step
+  further), and a box that changes size mid-answer, at or above the depth
+  the page just answered, cannot be delivered that round: the page reports
+  a ResizeObserver loop error. Likewise every observer stops watching a
+  node as it leaves the page (`CommentsRail`'s one ref per card): a node
+  that left and is still watched reports 0×0.
+- The lane is outside the note's room, as the column is: a wide table stops
+  short of it.
+- The card over a document is a layer (`useDismiss`): its close button, Esc
+  and a press outside put it away, after the box being written in has
+  blurred (an edit is kept, an empty draft dropped). A press in the
+  document is its own (`own`, the trigger): its words open and close
+  cards themselves. With the caret in the note ProseMirror takes every
+  Esc, so the editor answers it (`criticEscapePlugin`).
+
 ## Comments on an html page (`HtmlView.tsx`, `htmlBridge.ts`)
 
 - **The script leaves the page as it found it.** It sets no attribute and
@@ -1253,9 +1289,11 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   `<body>` is the one thing it writes.
 - **Comments sit beside the page**, in the same cards and stacking a note
   uses (`CommentsRail`). The frame's box gives the column `--comments-gutter`
-  only while comments are shown and the page has a thread, so the first
-  thread reflows the page: a draft card takes its place from the script's
-  next `layout`, never from the click.
+  (or, in a pane with no room for it, the markers' lane: above) only while
+  comments are shown and the page has a thread, so the first thread
+  reflows the page: a draft card takes its place from the script's next
+  `layout`, never from the click. Beside the lane a part has no marker at
+  its corner: its lane marker outlines it.
 - The script says where a thread is **on the page**, not on screen, and the
   page's scroll apart (`scroll`); the app moves its layers by a transform as
   each scroll arrives. Every box goes through the script's one `box`, which
@@ -1293,6 +1331,8 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   find field) calls `preventDefault`, and the layer stays.
 - A layer whose trigger toggles it passes an element that contains the
   trigger, or the press on the trigger closes it and the click reopens it.
+  A press in a sandboxed frame (`pressedOutside`) is the layer's own when
+  its trigger holds the frame.
 
 ## Themes
 

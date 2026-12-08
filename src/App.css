@@ -602,8 +602,11 @@ body,
 
 .editor-wrap {
   /* The room a document gives its comment cards: a note's rail, and the
-     column beside an html page. */
+     column beside an html page. In a pane with no room for that column
+     beside text that reads (src/commentsRoom.ts), only a lane at the edge
+     for each thread's marker, the cards over the document. */
   --comments-gutter: 312px;
+  --comments-lane: 40px;
   position: relative;
   flex: 1 1 auto;
   overflow-y: auto;
@@ -976,6 +979,11 @@ body,
 .html-view.has-margin .html-frame-box {
   right: var(--comments-gutter);
 }
+/* No room for the column (src/commentsRoom.ts): a lane for the markers. */
+.html-view.has-lane .html-frame-box {
+  right: var(--comments-lane);
+  border-right: 1px solid var(--border);
+}
 
 .html-preview {
   position: absolute;
@@ -1028,6 +1036,16 @@ body,
   overflow: hidden;
   border-left: 1px solid var(--border);
   background: var(--sheet);
+}
+
+/* The cards over the page: the whole view, so the open one can lie over
+   the page beside the lane; only the markers and the card take a press. */
+.html-comments-over {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 6;
 }
 
 /* A part with a thread on it, outlined while the thread is open or under the
@@ -4492,6 +4510,25 @@ body.tree-dragging.tree-drag-invalid * {
   margin-right: 0;
 }
 
+/* In a pane too narrow for that column beside text that reads
+   (src/commentsRoom.ts), the cards lie over the note and only their markers
+   stand beside it, in a lane at the pane's edge: outside the note's room as
+   the column is, so a wide table stops short of it too. The text keeps the
+   column it has with no comments: its own side padding gives the lane
+   back, and its measure is the same. */
+.editor-wrap.has-comment-lane:not(.is-sheet) .milkdown {
+  padding-right: var(--comments-lane);
+}
+
+.editor-wrap.has-comment-lane:not(.is-sheet) .milkdown .ProseMirror {
+  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 2 * var(--doc-side) - var(--comments-lane));
+  padding-right: calc(var(--doc-side) - var(--comments-lane));
+}
+
+:root[data-full-width] .editor-wrap.has-comment-lane .milkdown .ProseMirror {
+  max-width: none;
+}
+
 /* ---------- The outline ("On this page", DocOutline.tsx) ----------
    Short lines at the pane's edge, one per heading; the section being read
    is the line in the text colour. Hover or focus opens the card over them.
@@ -4657,6 +4694,85 @@ body.tree-dragging.tree-drag-invalid * {
 .comments-rail.is-beside {
   right: auto;
   z-index: 8;
+}
+
+/* Over the document (src/commentsRoom.ts): the whole width, each thread's
+   marker in the lane at its right edge, and the open thread's card under
+   its marker, beside the lane, as wide as the pane lets it be. */
+.comments-rail.is-over {
+  left: 0;
+  right: 0;
+  width: auto;
+}
+
+.comments-rail.is-over .comment-card {
+  right: var(--comments-lane);
+  width: min(276px, calc(100% - var(--comments-lane) - 8px));
+}
+
+/* The frame a pane crosses that line, the pane says where the cards stand
+   at once and the cards follow when React next renders them: until then,
+   cards drawn for the other place are not shown, never one frame over the
+   text or beside an empty lane. */
+.editor-wrap.has-comment-lane > .comments-rail:not(.is-over),
+.editor-wrap.has-comments > .comments-rail.is-over,
+.html-view.has-lane > .html-comments-margin,
+.html-view.has-margin > .html-comments-over {
+  visibility: hidden;
+}
+
+/* A thread's marker: the speech bubble a part of an html page has. */
+.comment-marker {
+  position: absolute;
+  right: calc((var(--comments-lane) - 20px) / 2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid var(--sheet);
+  border-radius: 999px 999px 999px 3px; /* speech-bubble tail */
+  background: var(--accent);
+  color: var(--on-fill);
+  cursor: pointer;
+  pointer-events: auto;
+  filter: var(--shadow-drop);
+  transition: transform 0.12s ease;
+}
+.comment-marker:hover,
+.comment-marker.is-lit,
+.comment-marker.is-active {
+  transform: scale(1.15);
+}
+.comment-marker:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+/* A card over the document puts itself away from its corner. */
+.comment-card-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.comment-card-close:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+.comment-card-close + * {
+  margin-right: 22px;
 }
 
 .comment-card {

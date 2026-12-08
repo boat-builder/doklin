@@ -32,7 +32,8 @@ import {
   type SearchInfo,
   type SearchMeta,
 } from "./searchPlugin";
-import { criticActivePlugin, criticActiveKey, setActiveThread } from "./criticPlugin";
+import { criticActivePlugin, criticActiveKey, criticEscapePlugin, setActiveThread } from "./criticPlugin";
+import { watchCardsRoom } from "./commentsRoom";
 import { configureClipboard, copyAsMarkdown, copyAsMarkdownNotice, copyPlugin } from "./clipboard";
 import { glideTo } from "./panePlace";
 import { besideBlock, besideGap } from "./blockHandle";
@@ -369,6 +370,16 @@ const RAIL_WIDTH = 276;
 const BESIDE_GAP = 6;
 const BESIDE_EDGE = 8;
 
+/** Where a note's cards stand, said on its pane: down a column beside the
+ *  text (`has-comments`), or over it with their markers in a lane at the
+ *  pane's edge (`has-comment-lane`, commentsRoom.ts). A sheet's cards stand
+ *  beside its cell: its rules are its own (`is-sheet`), whatever the pane's
+ *  width. */
+function placeCards(wrap: HTMLElement, shown: boolean, sheet: boolean, over: boolean) {
+  wrap.classList.toggle("has-comments", shown && (sheet || !over));
+  wrap.classList.toggle("has-comment-lane", shown && !sheet && over);
+}
+
 /** Whether two lists of cards are the same threads at the same place. */
 const sameCards = (a: RailThread[], b: RailThread[]): boolean =>
   a.length === b.length && a.every((t, i) => t.id === b[i].id && t.comments === b[i].comments && t.anchorTop === b[i].anchorTop);
@@ -472,6 +483,17 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   const [beside, setBeside] = useState<{ left: number; floor: number } | null>(null);
   // The cell whose comments the sheet last showed: -1 for none.
   const besideCellRef = useRef(-1);
+  // The note's cards lie over it, the pane leaving no room beside the text
+  // for their column (commentsRoom.ts): a lane of markers at the pane's
+  // edge, and the open thread's card over the text. Said on the pane at
+  // once, as the pane's size or the zoom changes (`placeCards`), and to the
+  // rail through `cardsOver`. `countRef` is how many threads the rail has.
+  const [cardsOver, setCardsOver] = useState(false);
+  const cardsOverRef = useRef(false);
+  const countRef = useRef(0);
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  const stopRoomRef = useRef<(() => void) | null>(null);
   // Bumped on the rail's tick (every update, resize, comment layer change):
   // the outline re-reads the headings and re-measures its place on it.
   const [outlineTick, setOutlineTick] = useState(0);
@@ -531,6 +553,27 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     if (onChangeRef.current) onChangeRef.current(crepe.getMarkdown());
   };
 
+  // The card over the note put away (CommentsRail's `over`): what was
+  // written in it has been kept or let go by its box's blur.
+  const onCloseOver = useCallback(() => {
+    const view = viewRef.current;
+    if (view) setActiveThread(view, null);
+    setActiveId(null);
+    setEditing(null);
+  }, []);
+  // Presses in the note's text are its own: a click opens the card of the
+  // words under it and closes the one open elsewhere (below).
+  const noteRef = useRef<HTMLElement | null>(null);
+  const over = useMemo(() => ({ onClose: onCloseOver, own: noteRef }), [onCloseOver]);
+  // Esc in the note: a card lies over it and is open.
+  const closeOverRef = useRef<() => boolean>(() => false);
+  closeOverRef.current = () => {
+    const view = viewRef.current;
+    if (!cardsOverRef.current || activeIdRef.current === null || !view || showsSheet(view.state)) return false;
+    onCloseOver();
+    return true;
+  };
+
   // Rebuild the rail from the document: scan the comment marks, group them
   // into threads, and position each card at its first anchor's vertical
   // offset (in the scroll container's content space, so cards translate with
@@ -561,9 +604,11 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         items.push({ id: o.id, comments: o.comments, anchorTop: 0, orphaned: true });
       }
       const count = items.length + inDoc.length;
-      wrap.classList.toggle("has-comments", count > 0 && visibleRef.current);
+      const sheet = showsSheet(view.state);
+      countRef.current = count;
+      placeCards(wrap, count > 0 && visibleRef.current, sheet, cardsOverRef.current);
       onCommentsCountRef.current?.(count);
-      if (showsSheet(view.state)) {
+      if (sheet) {
         // A sheet shows the comments of one cell, beside it: the cell that
         // shows all it holds. To its right where the pane has the room,
         // else to its left, else under it; and no further down than the
@@ -813,6 +858,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       },
     });
     crepe.editor.config(markHeadings).use(firstBlockPlugin);
+    // Esc in the note puts away the card that lies over it.
+    crepe.editor.use(criticEscapePlugin(() => closeOverRef.current()));
     // Last, so the menus and the editor's own keys have them first.
     crepe.editor.use(leaveTopPlugin(() => onLeaveTopRef.current));
     crepeRef.current = crepe;
@@ -828,6 +875,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       api.mounted((ctx) => {
         const view = ctx.get(editorViewCtx);
         viewRef.current = view;
+        noteRef.current = view.dom;
         view.setProps({ editable: () => !readOnlyRef.current });
         // The host's sheets as they are now, were they changed while the
         // editor was being made.
@@ -867,7 +915,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
             setActiveId(hit.id);
             // In a sheet: of its cell's comments, this is the one open.
             besideCellRef.current = commentCell(v.state);
-          } else if (!showsSheet(v.state) && criticActiveKey.getState(v.state)?.id) {
+          } else if (!showsSheet(v.state) && (criticActiveKey.getState(v.state)?.id || activeIdRef.current !== null)) {
             // A sheet's selected cell keeps its comment open: the press
             // that selects a cell is no press beside the comment.
             setActiveThread(v, null);
@@ -895,6 +943,28 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         contentObserverRef.current = observer;
         wrapRef.current = view.dom.closest(".editor-wrap") as HTMLElement | null;
         wrapRef.current?.classList.toggle("comments-off", !visibleRef.current);
+        // The room for the cards: said on the pane before it is painted, so
+        // the text is never one frame squeezed. The rail follows when React
+        // next renders (a frame later); until then the rail drawn for the
+        // other place is not shown (App.css). Never rendered here and now:
+        // this is an observer's callback, and a render forced in it would
+        // bring every update the app has waiting (the split's divider one
+        // step further), a change the page cannot deliver this round
+        // (commentsRoom.ts).
+        const wrap = wrapRef.current;
+        if (wrap) {
+          stopRoomRef.current?.();
+          const room = watchCardsRoom(wrap, (beside) => {
+            cardsOverRef.current = !beside;
+            const v = viewRef.current;
+            placeCards(wrap, countRef.current > 0 && visibleRef.current, !!v && showsSheet(v.state), !beside);
+            setCardsOver(!beside);
+            recompute();
+          });
+          stopRoomRef.current = room.stop;
+          cardsOverRef.current = !room.beside;
+          setCardsOver(!room.beside);
+        }
         report();
         recompute();
         onReadyRef.current?.();
@@ -1005,8 +1075,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   useEffect(() => {
     return () => {
       const wrap = wrapRef.current ?? document.querySelector(".editor-wrap");
-      wrap?.classList.remove("has-comments", "comments-off");
+      wrap?.classList.remove("has-comments", "has-comment-lane", "comments-off");
       contentObserverRef.current?.disconnect();
+      stopRoomRef.current?.();
+      stopRoomRef.current = null;
       const pending = rafRef.current;
       if (pending) {
         if (pending.kind === "raf") cancelAnimationFrame(pending.id);
@@ -1302,6 +1374,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           activeId={activeId}
           editing={editing}
           beside={sheetShown ? (beside ?? undefined) : undefined}
+          over={!sheetShown && cardsOver ? over : undefined}
           selfAuthor={commentAuthor}
           people={railPeople}
           links={railLinksOpen}

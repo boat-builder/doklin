@@ -23,7 +23,9 @@
 // (a full-window viewer) has no outside.
 //
 // Presses inside a sandboxed frame never reach this window; the frame's
-// bridge reports them and HtmlView hands them to `pressedOutside`.
+// bridge reports them and HtmlView hands them to `pressedOutside`, saying
+// which frame: a press there is a layer's own where its trigger holds the
+// frame (the card over an html page, opened from the page's words).
 
 import { useEffect, useRef, type RefObject } from "react";
 
@@ -52,10 +54,12 @@ function onPointerDown(e: PointerEvent) {
   top.dismiss.current("outside");
 }
 
-/** A press somewhere the app can't see into: outside every layer. */
-export function pressedOutside() {
+/** A press somewhere the app can't see into, in the frame `where`:
+ *  outside every layer but one whose trigger holds that frame. */
+export function pressedOutside(where: Element | null) {
   const top = layers[layers.length - 1];
-  if (top?.el) top.dismiss.current("outside");
+  if (!top?.el || (where && top.trigger?.current?.contains(where))) return;
+  top.dismiss.current("outside");
 }
 
 /**

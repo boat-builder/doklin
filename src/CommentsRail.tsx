@@ -6,9 +6,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefCallback,
   type RefObject,
 } from "react";
 import Avatar from "./Avatar";
+import { useDismiss } from "./dismiss";
 import { atEnded, atHolds, atNone, atOpens, atRows, type AtRow, type AtSource } from "./atList";
 import { AtListView } from "./atListView";
 import { wordsParts, type LinkPart } from "./commentWords";
@@ -119,6 +121,16 @@ type Props = {
   // host's space the rail starts, and the floor the open card is kept
   // above (how far down the pane shows).
   beside?: { left: number; floor: number };
+  // The cards lie over the document, which has no room beside it for them
+  // (commentsRoom.ts): each thread is a marker in a lane at the pane's edge,
+  // and only the open thread shows its card, over the text under its
+  // marker. That card is a layer: its close button, Esc and a press outside
+  // the markers and the card put it away (`onClose`), what is being written
+  // in it kept as a press elsewhere keeps it. A press in `own` is the
+  // document's, which opens and closes cards from its words itself (the
+  // note's text, the page's frame). Absent, the cards stand down a column
+  // beside the document.
+  over?: { onClose: () => void; own: RefObject<HTMLElement | null> };
   // Whom the comments can mention; omit where nobody can be (a folder that
   // doesn't sync).
   people?: RailPeople;
@@ -136,6 +148,11 @@ type Props = {
 const CARD_GAP = 12;
 const TOP_MIN = 8;
 const EST_HEIGHT = 76;
+/** A thread's marker in the lane (`over`), square, and the room kept
+ *  between two markers and between a marker and its card. */
+const MARKER = 20;
+const MARKER_GAP = 4;
+const UNDER_MARKER = 6;
 
 // Place cards without overlap. With no selection, cards flow top-down from
 // their anchors. With a selection, the active card pins exactly to its
@@ -194,10 +211,32 @@ function layoutCards(
   return tops;
 }
 
-// The right-side rail of comment cards. Cards are absolutely positioned; the
-// editor reserves the gutter via the `.has-comments` class. An inactive card
-// shows the opening comment (plus a reply count); selecting it expands the
-// full thread with a reply composer.
+// Place the markers of `over` without overlap: each level with its thread's
+// place, flowing down from the one above where two are on one line.
+function layoutMarkers(threads: RailThread[]): Map<string, number> {
+  const tops = new Map<string, number>();
+  let cursor = TOP_MIN;
+  for (const t of threads) {
+    const top = Math.max(t.anchorTop, cursor);
+    tops.set(t.id, top);
+    cursor = top + MARKER + MARKER_GAP;
+  }
+  return tops;
+}
+
+// What a marker says of its thread, to the pointer and to a screen reader.
+function markerLabel(thread: RailThread): string {
+  const by = thread.comments[0]?.author || "Unknown";
+  const replies = thread.comments.length - 1;
+  return replies > 0 ? `Comment by ${by}, ${replies === 1 ? "1 reply" : `${replies} replies`}` : `Comment by ${by}`;
+}
+
+// The rail of comment cards: down a column beside the document (the editor
+// reserves the gutter via the `.has-comments` class), beside a sheet's cell
+// (`beside`), or over the document from markers at its edge (`over`). Cards
+// are absolutely positioned. An inactive card shows the opening comment
+// (plus a reply count); selecting it expands the full thread with a reply
+// composer.
 export default function CommentsRail({
   threads,
   activeId,
@@ -207,6 +246,7 @@ export default function CommentsRail({
   onHover,
   floor: ownFloor,
   beside,
+  over,
   people,
   links,
   onActivate,
@@ -243,16 +283,36 @@ export default function CommentsRail({
   useEffect(() => () => observerRef.current?.disconnect(), []);
   useLayoutEffect(measure);
 
+  // One ref per thread, the same function every render: a card is watched
+  // from the moment it is on the page until the moment it leaves, and only
+  // then. A card that left and were still watched would be told it shrank
+  // to nothing; when that happens while the page answers its observers (the
+  // cards going over the text as the pane narrows), it is a change the page
+  // cannot deliver that round, and WebKit and Chromium report a loop.
+  const refsRef = useRef<Map<string, RefCallback<HTMLDivElement>>>(new Map());
   const cardRef = useCallback((id: string) => {
-    return (node: HTMLDivElement | null) => {
-      if (node) {
-        nodesRef.current.set(id, node);
-        observerRef.current?.observe(node);
-      } else {
-        nodesRef.current.delete(id);
-      }
-    };
+    let ref = refsRef.current.get(id);
+    if (!ref) {
+      ref = (node) => {
+        if (node) {
+          nodesRef.current.set(id, node);
+          observerRef.current?.observe(node);
+        }
+        return () => {
+          if (!node) return;
+          observerRef.current?.unobserve(node);
+          if (nodesRef.current.get(id) === node) nodesRef.current.delete(id);
+        };
+      };
+      refsRef.current.set(id, ref);
+    }
+    return ref;
   }, []);
+  // The refs of threads that are gone go with them.
+  useEffect(() => {
+    const ids = new Set(threads.map((t) => t.id));
+    for (const id of refsRef.current.keys()) if (!ids.has(id)) refsRef.current.delete(id);
+  }, [threads]);
 
   const floor = beside?.floor ?? ownFloor;
   const tops = useMemo(
@@ -262,7 +322,73 @@ export default function CommentsRail({
     [threads, activeId, floor, measureTick],
   );
 
+  // Over the document: the markers, and the open thread's card under its
+  // own. Put away, what is being written in the card is let go as a press
+  // elsewhere lets it go (its box's blur keeps it, or drops a draft never
+  // written), before the card goes.
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const isOver = over !== undefined;
+  const markerTops = useMemo(() => (isOver ? layoutMarkers(threads) : null), [isOver, threads]);
+  const open = over && activeId !== null ? (threads.find((t) => t.id === activeId) ?? null) : null;
+  const close = () => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && railRef.current?.contains(focused)) focused.blur();
+    over?.onClose();
+  };
+  useDismiss(close, railRef, open !== null, over?.own ?? null);
+
   if (threads.length === 0) return null;
+  if (markerTops) {
+    let openTop = 0;
+    if (open) {
+      const under = (markerTops.get(open.id) ?? open.anchorTop) + MARKER + UNDER_MARKER;
+      const height = heightsRef.current.get(open.id) ?? EST_HEIGHT;
+      openTop = floor === undefined ? under : Math.max(TOP_MIN, Math.min(under, floor - TOP_MIN - height));
+    }
+    return (
+      <div ref={railRef} className="comments-rail is-over" aria-label="Comments">
+        {threads.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`comment-marker ${t.id === activeId ? "is-active" : ""} ${t.id === hoverId ? "is-lit" : ""}`}
+            style={{ top: `${markerTops.get(t.id) ?? t.anchorTop}px` }}
+            title={markerLabel(t)}
+            aria-label={markerLabel(t)}
+            aria-expanded={t.id === activeId}
+            // The focus stays where it is: in the text, or in a card.
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={onHover && (() => onHover(t.id))}
+            onMouseLeave={onHover && (() => onHover(null))}
+            onClick={() => (t.id === activeId ? close() : onActivate(t.id))}
+          >
+            <BubbleIcon size={11} />
+          </button>
+        ))}
+        {open && (
+          <ThreadCard
+            key={open.id}
+            setRef={cardRef(open.id)}
+            thread={open}
+            top={openTop}
+            active
+            lit={false}
+            editing={editing && editing.id === open.id ? editing.index : null}
+            selfAuthor={selfAuthor}
+            people={people} links={links}
+            onClose={close}
+            onActivate={onActivate}
+            onStartEdit={onStartEdit}
+            onCommitEdit={onCommitEdit}
+            onCancelEdit={onCancelEdit}
+            onReply={onReply}
+            onDeleteThread={onDeleteThread}
+            onDeleteReply={onDeleteReply}
+          />
+        )}
+      </div>
+    );
+  }
   return (
     <div className={beside ? "comments-rail is-beside" : "comments-rail"} style={beside && { left: `${beside.left}px` }} aria-label="Comments">
       {threads.map((t) => (
@@ -301,6 +427,7 @@ function ThreadCard({
   people,
   links,
   onHover,
+  onClose,
   onActivate,
   onStartEdit,
   onCommitEdit,
@@ -309,7 +436,7 @@ function ThreadCard({
   onDeleteThread,
   onDeleteReply,
 }: {
-  setRef: (node: HTMLDivElement | null) => void;
+  setRef: RefCallback<HTMLDivElement>;
   thread: RailThread;
   top: number;
   active: boolean;
@@ -319,6 +446,8 @@ function ThreadCard({
   people?: RailPeople;
   links?: RailLinks;
   onHover?: (id: string | null) => void;
+  // The card lies over the document (`over`): its close button puts it away.
+  onClose?: () => void;
   onActivate: (id: string) => void;
   onStartEdit: (id: string, index: number) => void;
   onCommitEdit: (id: string, index: number, body: string) => void;
@@ -348,7 +477,7 @@ function ThreadCard({
   return (
     <div
       ref={setRef}
-      className={`comment-card ${active ? "is-active" : ""} ${lit ? "is-lit" : ""}`}
+      className={`comment-card ${active ? "is-active" : ""} ${lit ? "is-lit" : ""} ${onClose ? "is-over" : ""}`}
       style={{ top: `${top}px` }}
       onMouseEnter={onHover && (() => onHover(id))}
       onMouseLeave={onHover && (() => onHover(null))}
@@ -365,6 +494,22 @@ function ThreadCard({
         }
       }}
     >
+      {onClose && (
+        <button
+          type="button"
+          className="comment-card-close"
+          title="Close"
+          aria-label="Close"
+          // Not a press on the card, which would put the caret in its reply box.
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
+      )}
       {thread.orphaned && (
         <div className="comment-orphan-note">Commented spot no longer in the document</div>
       )}
@@ -811,6 +956,43 @@ function PencilIcon() {
       aria-hidden
     >
       <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  );
+}
+
+/** A speech bubble: a comment, wherever one is marked or started. */
+export function BubbleIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
     </svg>
   );
 }

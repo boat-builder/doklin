@@ -6,8 +6,8 @@
 // Entries are the note's top-level H1–H3 — minus a leading H1, which is the
 // note's title — read off the editor's DOM, and the outline shows once there
 // are two. It sits at the pane's right edge, or at its left while the
-// comments rail holds the right; with no room either side (a narrow pane)
-// it isn't shown.
+// comments hold the right (their rail, or their markers' lane); with no room
+// either side (a narrow pane) it isn't shown.
 //
 // Fixed to the window at the pane's measured box, so it stays put while the
 // note scrolls with no work per frame. Editor.tsx renders it inside the
@@ -58,7 +58,7 @@ function measure(view: EditorView, wrap: HTMLElement): Place | null {
   const cs = getComputedStyle(pm);
   const innerRight = wr.left + wrap.clientWidth; // left of the scrollbar
   const textRight = pr.right - parseFloat(cs.paddingRight);
-  const railShowing = wrap.classList.contains("has-comments") && !wrap.classList.contains("comments-off");
+  const railShowing = (wrap.classList.contains("has-comments") || wrap.classList.contains("has-comment-lane")) && !wrap.classList.contains("comments-off");
   const maxHeight = Math.max(160, wr.height - TOP - 48);
   if (!railShowing && innerRight - textRight >= NEEDS) {
     return { side: "right", top: wr.top + TOP, x: window.innerWidth - innerRight + EDGE, maxHeight };

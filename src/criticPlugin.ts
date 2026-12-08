@@ -10,6 +10,9 @@
 //     survives edits elsewhere and vanishes by itself the moment the thread's
 //     marks are gone (delete, cut, undo) — no stale highlight can linger.
 //
+//   criticEscapePlugin — Esc in the note puts away the card that lies over
+//     it (CommentsRail's `over`).
+//
 // A copy never holds a comment (src/clipboard.ts); the verbatim "with
 // comments" copy is a separate explicit action in the app's Settings menu.
 
@@ -70,3 +73,22 @@ export const criticActivePlugin = $prose(
 export function setActiveThread(view: EditorView, id: string | null): void {
   view.dispatch(view.state.tr.setMeta(criticActiveKey, id));
 }
+
+/* ---------- Esc puts away the card over the note ---------- */
+
+// A card over the note (CommentsRail's `over`) is a layer, and Esc puts it
+// away. With the caret in the note ProseMirror takes every Esc before the
+// window hears of it (`useDismiss`), so the editor answers it: `close` puts
+// the card away and says whether there was one.
+export const criticEscapePlugin = (close: () => boolean) =>
+  $prose(
+    () =>
+      new Plugin({
+        props: {
+          handleKeyDown(_view, event) {
+            if (event.key !== "Escape" || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+            return close();
+          },
+        },
+      }),
+  );
