@@ -13,9 +13,18 @@
 // beside the table's own left edge, centred on its first row, as a line of
 // text has its handle beside it. The margin a table grows into keeps the
 // lane clear where the handle stands (`--dk-table-clear-left`, App.css).
+//
+// The handle stands in the note's side padding, at every window size: what
+// it reaches (`besideGap` and the size App.css gives its two buttons) is
+// less than that padding (`--doc-side`), so the pane's edge never cuts it.
 
 import type { DeriveContext } from "@milkdown/kit/plugin/block";
 import { TABLE_BLOCK, TABLE_ROOM } from "./tableCells";
+
+/** How far the handle stands from what it is beside: Crepe's `getOffset`.
+ *  A table's row grip stands 8px out from the table's edge, and the
+ *  handle clears it. */
+export const besideGap = (): number => 12;
 
 /** The box the handle stands beside: Crepe's `getPosition`. */
 export function besideBlock({ active, blockDom }: DeriveContext): DOMRect {

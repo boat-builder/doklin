@@ -303,7 +303,35 @@ step(
 );
 await over(2, 2, 1);
 const narrow = await handle(2);
-step("…and the handle still stands beside it, not on it", narrow.shown && !narrow.on && narrow.gap >= 8 && Math.abs(narrow.middle) <= 1, JSON.stringify(narrow));
+step("…and the handle still stands beside it, whole, not on it", narrow.shown && narrow.whole && !narrow.on && narrow.gap >= 8 && Math.abs(narrow.middle) <= 1, JSON.stringify(narrow));
+await page.mouse.move(5, 5);
+await scrollPane(0);
+// Wherever the note's margin is its side padding alone, a block's handle
+// stands in that padding, whole: in this window, at full width, and in a
+// window so small the note has less room above and under it.
+const textHandle = async () => {
+  await page.locator(`${PANE} .ProseMirror > p`).first().hover();
+  await settle(400);
+  return page.evaluate((PANE) => {
+    const pane = document.querySelector(PANE);
+    const h = pane.querySelector(".milkdown-block-handle");
+    const r = h.getBoundingClientRect();
+    const at = pane.getBoundingClientRect();
+    return h.dataset.show === "true" && r.left >= at.left && r.right <= at.left + pane.clientWidth;
+  }, PANE);
+};
+const wholes = [await textHandle()];
+await page.evaluate(() => document.documentElement.setAttribute("data-full-width", ""));
+await page.mouse.move(5, 5);
+await settle(400);
+wholes.push(await textHandle());
+await page.evaluate(() => document.documentElement.removeAttribute("data-full-width"));
+await page.setViewportSize({ width: 700, height: 800 });
+await page.mouse.move(5, 5);
+await settle(400);
+wholes.push(await textHandle());
+await page.setViewportSize({ width: 1000, height: 800 });
+same("a paragraph's handle is whole in the pane: a narrower window, full width, a small window", wholes, [true, true, true]);
 await page.mouse.move(5, 5);
 await scrollPane(0);
 await page.setViewportSize({ width: 1280, height: 800 });
