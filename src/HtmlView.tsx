@@ -8,11 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { pressedOutside } from "./dismiss";
 import { backend } from "./backend";
 import { isAppShortcut, type AppShortcut } from "./keys";
-import CommentsRail, { type EditTarget, type RailLinks, type RailPeople, type RailThread } from "./CommentsRail";
+import CommentsRail, { BubbleIcon, type EditTarget, type RailLinks, type RailPeople, type RailThread } from "./CommentsRail";
+import { watchCardsRoom } from "./commentsRoom";
 import { linkToFollow } from "./commentWords";
 import type { LinkOpener } from "./linkOpen";
 import {
@@ -45,7 +46,9 @@ import {
 // While comments are shown and the page has some, the page gives the column
 // its width — and has it back when they are hidden, or when it has none. The
 // frame's document is the same either way, so showing and hiding never
-// reloads the page.
+// reloads the page. In a pane with no room for that column beside a page
+// that reads (commentsRoom.ts), the page gives only a lane at its edge: each
+// thread is a marker there, and the open one's card lies over the page.
 //
 // Three things are drawn over the frame, none of them in the page: the
 // Comment button level with a selection, a small marker at the corner of a
@@ -270,6 +273,20 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   useLayoutEffect(applyScroll);
 
   const shown = commentsEnabled && commentsVisible;
+
+  // Whether the cards lie over the page (commentsRoom.ts), said in the frame
+  // the pane's size or the zoom changed, so the page is never one frame
+  // squeezed nor the cards one frame over it.
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const frameBoxRef = useRef<HTMLDivElement | null>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const room = watchCardsRoom(view, (beside) => flushSync(() => setOver(!beside)));
+    setOver(!room.beside);
+    return room.stop;
+  }, []);
 
   // Refs for the message handler (installed once).
   const threadsRef = useRef(threads);
@@ -550,7 +567,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
       } else if (msg.type === "gesture") {
         // A press inside the frame never reaches the app's window: tell
         // the open popover, if any, it was pressed outside.
-        pressedOutside();
+        pressedOutside(iframeRef.current);
         onGestureRef.current?.();
       } else if (msg.type === "shortcut") {
         // Taken only while the frame holds focus, where the key can have been
@@ -714,7 +731,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   // Parts with a thread on them: a marker at the part's top-right corner. Two
   // threads on one part (or two parts with one corner) sit side by side.
   const markers = useMemo(() => {
-    if (!shown) return [];
+    if (!shown || over) return [];
     const corners = new Map<string, number>();
     return threads.flatMap((t) => {
       const place = places.get(t.id);
@@ -729,7 +746,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
         left: Math.max(4, part.left + part.width - MARKER * 0.6 - nth * (MARKER + 2)),
       }];
     });
-  }, [shown, threads, places]);
+  }, [shown, over, threads, places]);
 
   // The thread whose place is outlined: the open one, else the one under the
   // pointer. A part is outlined; words are tinted in the page itself, and
@@ -739,7 +756,16 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   const litPlace = shown && lit ? places.get(lit) : undefined;
   const outlined = litPlace && !litPlace.hidden ? (litPlace.part ?? (painted ? null : (litPlace.words ?? null))) : null;
 
-  const showMargin = shown && threads.length > 0;
+  const showCards = shown && threads.length > 0;
+
+  // The card over the page put away (CommentsRail's `over`): what was
+  // written in it has been kept or let go by its box's blur. A press in the
+  // page is the page's, which opens and closes cards from its words itself.
+  const onCloseOver = useCallback(() => {
+    setActiveId(null);
+    setEditing(null);
+  }, []);
+  const overCards = useMemo(() => ({ onClose: onCloseOver, own: frameBoxRef }), [onCloseOver]);
 
   // Docked = the host gave us a place in its chrome (see controlsSlot). The
   // class swaps the floating pill styling for the compact look the bar's
@@ -780,8 +806,8 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   );
 
   return (
-    <div className={`html-view ${showMargin ? "has-margin" : ""}`}>
-      <div className="html-frame-box">
+    <div ref={viewRef} className={`html-view ${showCards ? (over ? "has-lane" : "has-margin") : ""}`}>
+      <div ref={frameBoxRef} className="html-frame-box">
         {/* The rendition is arbitrary generated markup: render it isolated in a
             sandboxed frame (scripts run under an opaque origin — no access to
             the app, its storage, or Tauri IPC). The script instrumentHtml adds
@@ -871,14 +897,15 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
           )}
         </div>
       </div>
-      {showMargin && (
+      {showCards && (
         // The page is all that scrolls, and the cards follow it. The wheel
         // over them scrolls it; and when the browser scrolls the column
         // itself to show something in a card (the caret while typing, a
         // control the Tab key lands on), that move is the page's too, or
-        // every card would sit that far from its place from then on.
+        // every card would sit that far from its place from then on. Over
+        // the page the column is the whole view, its lane at the edge.
         <aside
-          className="html-comments-margin"
+          className={over ? "html-comments-over" : "html-comments-margin"}
           aria-label="Comments"
           onWheel={(e) => post({ dk: "doklin-comments", type: "scroll-by", dy: e.deltaY })}
           onScroll={(e) => {
@@ -901,6 +928,7 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
               hoverId={hover}
               onHover={setCardHover}
               floor={pageHeight ?? undefined}
+              over={over ? overCards : undefined}
               onActivate={onActivate}
               onStartEdit={onStartEdit}
               onCommitEdit={onCommitEdit}
@@ -954,24 +982,6 @@ function PdfIcon() {
       <path d="M14 2v6h6" />
       <path d="M12 11v6" />
       <path d="m9.5 14.5 2.5 2.5 2.5-2.5" />
-    </svg>
-  );
-}
-
-function BubbleIcon({ size }: { size: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
     </svg>
   );
 }

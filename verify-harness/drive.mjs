@@ -1,7 +1,8 @@
 // Drives the real HtmlView and the script it puts in the page (htmlBridge.ts)
-// in a browser, and captures evidence: comments beside the page, a thread
-// started from selected words and from a picked part, hiding and showing, a
-// page written again under its threads — and the `places` cases of
+// in a browser, and captures evidence: comments beside the page, and over it
+// in a pane too narrow for their column, a thread started from selected
+// words and from a picked part, hiding and showing, a page written again
+// under its threads — and the `places` cases of
 // comments-fixture.json, which the worker's and the iPhone's reading of a
 // page are held to as well (`state` is this script's answer).
 //
@@ -445,6 +446,67 @@ for (const c of fixture.places) {
     (await page.locator(".comment-card.is-active .comment-input").count()) === 1 && (await page.locator(".comment-card.is-active").textContent()).includes("Six") && (await atEnd()),
   );
   await page.screenshot({ path: `${SHOTS}/08-page-end.png` });
+  await frame.locator("body").click({ position: { x: 300, y: 300 } });
+  await poll(async () => (await page.locator(".comment-card.is-active").count()) === 0);
+}
+
+/* ---------- A pane with no room for the column (src/commentsRoom.ts) ---------- */
+
+{
+  // The cases' page again, at its top, in a pane too narrow for the column
+  // beside a page that reads: the page keeps all but a lane at its edge,
+  // each thread a marker there.
+  await inFrame(() => window.scrollTo(0, 0));
+  await page.evaluate(() => (document.getElementById("stage").style.width = "620px"));
+  const LANE = 40;
+  await eventually("narrow: the page keeps all but the lane, and no column stands beside it", async () => {
+    const [f, s] = [await frameBox(), await stageBox()];
+    return near(f.width, s.width - LANE - 1, 2) && (await page.locator(".html-view.has-lane").count()) === 1 && (await page.locator(".html-comments-margin").count()) === 0 && (await page.locator(".comment-card").count()) === 0;
+  });
+  const markers = page.locator(".html-comments-over .comment-marker");
+  await eventually("each thread is a marker in the lane, level with its place, and no marker is on the page", async () => {
+    const [m, p, s] = [await markers.first().boundingBox(), await frame.locator("#first").boundingBox(), await stageBox()];
+    // (Its place is at the page's very top: the marker keeps the room every card keeps there.)
+    return (await markers.count()) === 3 && near(m.y, Math.max(p.y, s.y + 8), 3) && m.x > s.x + s.width - LANE && (await page.locator(".html-comment-marker").count()) === 0;
+  });
+  await markers.nth(1).click();
+  await eventually("a marker opens its card over the page, under the marker, beside the lane", async () => {
+    const [card, m, f] = [await page.locator(".comment-card.is-active").boundingBox(), await markers.nth(1).boundingBox(), await frameBox()];
+    return (await page.locator(".comment-card").count()) === 1 && (await page.locator(".comment-card").textContent()).includes("One") && card.y >= m.y + m.height && card.y <= m.y + m.height + 12 && near(card.x + card.width, f.x + f.width, 2);
+  });
+  await page.screenshot({ path: `${SHOTS}/09-narrow.png` });
+  await page.locator(".comment-card-close").click();
+  await eventually("its close button puts it away", async () => (await page.locator(".comment-card").count()) === 0);
+  await markers.first().click();
+  await poll(async () => (await page.locator(".comment-card").count()) === 1);
+  await page.locator(".comment-marker.is-active").click();
+  await eventually("its marker pressed again puts it away", async () => (await page.locator(".comment-card").count()) === 0);
+  await markers.first().click();
+  await poll(async () => (await page.locator(".comment-card").textContent()).includes("Four"));
+  await appKey("Escape");
+  await eventually("Esc puts it away", async () => (await page.locator(".comment-card").count()) === 0);
+  await markers.first().click();
+  await poll(async () => (await page.locator(".comment-card").count()) === 1);
+  await page.locator(".comment-card .comment-input").click();
+  await page.keyboard.type("Five");
+  await frame.locator("body").click({ position: { x: 200, y: 300 } });
+  await eventually("a click elsewhere on the page puts it away", async () => (await page.locator(".comment-card").count()) === 0);
+  await markers.first().click();
+  await poll(async () => (await page.locator(".comment-card").count()) === 1);
+  const card = await page.locator(".comment-card").boundingBox();
+  const before = await inFrame(() => window.scrollY);
+  await page.mouse.move(card.x + card.width / 2, card.y + 20);
+  await page.mouse.wheel(0, 200);
+  await eventually("the wheel over the card scrolls the page, and the card moves with it", async () => {
+    const [y, now] = [await inFrame(() => window.scrollY), await page.locator(".comment-card").boundingBox()];
+    return y > before && near(now.y, card.y - (y - before), 3);
+  });
+  await inFrame(() => window.scrollTo(0, 0));
+  await page.evaluate(() => (document.getElementById("stage").style.width = ""));
+  await eventually("wide again: the column is back beside the page, the lane gone", async () => {
+    const [f, s] = [await frameBox(), await stageBox()];
+    return near(f.width, s.width - 312, 3) && (await page.locator(".comment-card").count()) === 3 && (await page.locator(".comment-marker").count()) === 0;
+  });
 }
 
 console.log("\nFinal thread dump:\n" + (await dump()));
