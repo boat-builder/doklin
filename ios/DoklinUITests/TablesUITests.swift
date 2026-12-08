@@ -140,7 +140,7 @@ final class TablesUITests: UITestCase {
         back()
         expect(marked("entry-Table try"), "the new note in the tree, under Library")
 
-        removeFromThisPhone()
+        removeFromThisDevice()
         expect(marked("line"), "the first screen after removing the workspace")
     }
 

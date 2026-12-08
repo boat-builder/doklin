@@ -194,7 +194,7 @@ final class CommentsUITests: UITestCase {
         record("the home page, moved and back")
         back()
 
-        removeFromThisPhone()
+        removeFromThisDevice()
         expect(marked("line"), "the first screen after removing the workspace")
     }
 }
