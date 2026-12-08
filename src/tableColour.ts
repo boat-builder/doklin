@@ -20,7 +20,8 @@
 // Reading is forgiving and writing is not. A marker is read whatever its
 // spacing and case, and `gray` is grey. It is written one way (`writeMark`),
 // at the end of its cell: a row's in the row's first cell, the stripes' in
-// the first cell of the header row.
+// the first cell of the header row. A cell that says several says the
+// widest first: the table's, the row's, the column's, the cell's.
 //
 // A comment that names another kind, or a colour the palette has not, is no
 // marker, and neither is a column's or the table's outside the header row:
@@ -29,7 +30,7 @@
 // column.
 //
 // Three places read a table and must agree: the editor
-// (tableColourMarks.ts), a public page (cloud-worker/src/render.ts) and the
+// (tableMarkdown.ts), a public page (cloud-worker/src/render.ts) and the
 // iPhone's reader (ios/DoklinKit, Markdown/TableColour.swift: change both).
 // verify-harness/table-colour-fixture.json holds each of them to the same
 // answers. Pure, so it is tested without an editor
@@ -40,13 +41,24 @@
 export const TABLE_COLOURS = ["grey", "red", "orange", "yellow", "green", "teal", "purple", "pink"] as const;
 export type TableColour = (typeof TABLE_COLOURS)[number];
 
+/** What an element of a drawn table says of colour, wherever one is drawn
+ *  as elements (an editor, a public page): a row its colour and a cell its
+ *  own; a cell of the header row its column's; the table that it is
+ *  striped. */
+export const COLOUR_ATTR = "data-colour";
+export const COLUMN_ATTR = "data-column";
+export const STRIPED_ATTR = "data-striped";
+
 /** What one marker says. */
 export type ColourMark = { kind: "row" | "column" | "cell"; colour: TableColour } | { kind: "table"; striped: true };
 
 const MARK = /^<!--\s*(row|column|cell|table)\s*:\s*([a-z]+)\s*-->$/i;
 
-const colourNamed = (name: string): TableColour | null => {
-  const said = name === "gray" ? "grey" : name;
+/** The colour a name says, whatever its case, and `gray` for grey; null for
+ *  any other word. */
+export const colourNamed = (name: string | null | undefined): TableColour | null => {
+  const word = (name ?? "").toLowerCase();
+  const said = word === "gray" ? "grey" : word;
   return (TABLE_COLOURS as readonly string[]).includes(said) ? (said as TableColour) : null;
 };
 
@@ -105,9 +117,12 @@ export function tableColours(marks: ColourMark[][][]): TableColours {
 }
 
 /** The colour a cell is drawn in: its own, else its row's, else its
- *  column's; null for none. A column's does not reach into the header row,
- *  which keeps its own wash unless it is coloured as a row or cell by
- *  cell. Stripes are under every colour, and the reader's own to draw. */
+ *  column's (the header cell is of its column); null for none. Stripes are
+ *  under every colour, and the reader's own to draw (`striped`). */
 export function colourAt(colours: TableColours, row: number, column: number): TableColour | null {
-  return colours.cells[row]?.[column] ?? colours.rows[row] ?? (row > 0 ? (colours.columns[column] ?? null) : null);
+  return colours.cells[row]?.[column] ?? colours.rows[row] ?? colours.columns[column] ?? null;
 }
+
+/** Whether a row is one of the darker ones of a striped table: every
+ *  second row under the header row, from the second. */
+export const striped = (colours: TableColours, row: number): boolean => colours.striped && row > 0 && row % 2 === 0;

@@ -83,8 +83,9 @@ class ResizableTableNodeView extends TableNodeView {
     return true;
   }
 
-  destroy(): void {
+  override destroy(): void {
     this.drawing.destroy();
+    super.destroy();
   }
 }
 

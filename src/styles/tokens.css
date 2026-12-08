@@ -160,6 +160,18 @@
   --table-row-hover: rgba(31, 30, 29, 0.04);
   --table-more: rgba(31, 30, 29, 0.12);
   --table-head-shadow: rgba(0, 0, 0, 0.22);
+  /* A table's tints, by the names a note says them with (tableColour.ts),
+     and the darker rows of a striped one. Each lies over whatever its cell
+     stands on. */
+  --table-stripe: rgba(31, 30, 29, 0.035);
+  --table-grey: rgba(137, 135, 129, 0.16);
+  --table-red: rgba(227, 73, 72, 0.14);
+  --table-orange: rgba(235, 104, 52, 0.15);
+  --table-yellow: rgba(237, 161, 0, 0.18);
+  --table-green: rgba(27, 175, 122, 0.14);
+  --table-teal: rgba(10, 117, 128, 0.13);
+  --table-purple: rgba(98, 80, 214, 0.12);
+  --table-pink: rgba(232, 123, 164, 0.17);
   --mark: rgba(255, 214, 0, 0.4);
   --mark-current: rgba(255, 145, 0, 0.55);
   --mark-ring: rgba(255, 145, 0, 0.85);
@@ -254,6 +266,15 @@
   --table-row-hover: rgba(31, 30, 29, 0.04);
   --table-more: rgba(31, 30, 29, 0.13);
   --table-head-shadow: rgba(15, 12, 8, 0.22);
+  --table-stripe: rgba(31, 30, 29, 0.04);
+  --table-grey: rgba(137, 135, 129, 0.17);
+  --table-red: rgba(227, 73, 72, 0.14);
+  --table-orange: rgba(235, 104, 52, 0.15);
+  --table-yellow: rgba(237, 161, 0, 0.19);
+  --table-green: rgba(27, 175, 122, 0.15);
+  --table-teal: rgba(10, 117, 128, 0.14);
+  --table-purple: rgba(98, 80, 214, 0.12);
+  --table-pink: rgba(232, 123, 164, 0.18);
   --mark: rgba(240, 190, 40, 0.38);
   --mark-current: rgba(230, 130, 0, 0.5);
   --mark-ring: rgba(230, 130, 0, 0.8);
@@ -347,6 +368,15 @@
   --table-row-hover: rgba(255, 255, 255, 0.04);
   --table-more: rgba(255, 255, 255, 0.09);
   --table-head-shadow: rgba(0, 0, 0, 0.7);
+  --table-stripe: rgba(255, 255, 255, 0.035);
+  --table-grey: rgba(160, 158, 150, 0.2);
+  --table-red: rgba(235, 90, 88, 0.22);
+  --table-orange: rgba(240, 120, 70, 0.22);
+  --table-yellow: rgba(240, 175, 30, 0.2);
+  --table-green: rgba(40, 190, 135, 0.2);
+  --table-teal: rgba(40, 165, 178, 0.22);
+  --table-purple: rgba(130, 112, 235, 0.24);
+  --table-pink: rgba(238, 135, 175, 0.22);
   --mark: rgba(255, 214, 0, 0.28);
   --mark-current: rgba(255, 145, 0, 0.5);
   --mark-ring: rgba(255, 145, 0, 0.85);

@@ -1,5 +1,6 @@
 // What makes and rearranges a table: a new table, rows and columns added,
-// copied, moved, sorted, emptied and removed, and a column's alignment. The
+// copied, moved, sorted, emptied and removed, a column's alignment, and the
+// colours of its rows, columns and cells. The
 // grips and the bars (tableGrips.ts), the menus (TableMenu.tsx, the slash
 // menu's Table) and the keys (tableCells.ts) all run these, so each does
 // one thing however it was asked for, and none of them depends on what is
@@ -30,6 +31,7 @@ import {
   type Transaction,
 } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround, deleteCellSelection, deleteTable } from "@milkdown/kit/prose/tables";
+import { colourNamed, type TableColour } from "./tableColour";
 import { sortOrder } from "./tableSort";
 
 /* ---------- Where a selection is ---------- */
@@ -127,12 +129,13 @@ const emptyRow = (schema: Schema, header: Node): Node =>
   );
 
 /** A row as one for under the header: the header row's copy is an ordinary
- *  row. */
+ *  row, coloured as the header row is (a column's colour stays with the
+ *  column: a cell under the header says none). */
 const bodyRow = (schema: Schema, row: Node): Node =>
   row.type === schema.nodes.table_row
     ? row
     : schema.nodes.table_row.create(
-        null,
+        { colour: row.attrs.colour as string | null },
         children(row).map((cell) => schema.nodes.table_cell.create(cell.attrs, cell.content)),
       );
 
@@ -497,3 +500,84 @@ export const alignColumns =
     }
     return true;
   };
+
+/* ---------- Colour ---------- */
+
+/** What of a table a colour is given to: the rows selected, the columns
+ *  selected, or the cells. */
+export type ColourOf = "row" | "column" | "cell";
+
+const own = (node: Node, name: "colour" | "column" = "colour"): TableColour | null => colourNamed(node.attrs[name] as string | null);
+
+/** The colour the rows, the columns or the cells selected say themselves
+ *  (a cell's own, not what its row or column gives it): null when they say
+ *  none, and when they do not all say the same. */
+export function colourOf(state: EditorState, of: ColourOf): TableColour | null {
+  const lines = selectedLines(state);
+  if (!lines) return null;
+  const said = new Set<TableColour | null>();
+  const header = lines.table.child(0);
+  if (of === "column") for (let c = lines.left; c < lines.right; c++) said.add(own(header.child(c), "column"));
+  else
+    for (let r = lines.top; r < lines.bottom; r++) {
+      const row = lines.table.child(r);
+      if (of === "row") said.add(own(row));
+      else for (let c = lines.left; c < lines.right; c++) said.add(own(row.child(c)));
+    }
+  return said.size === 1 ? [...said][0] : null;
+}
+
+/** The rows, the columns or the cells selected, in a colour, or in none
+ *  (null). What is coloured shows the colour in all of it, whatever was
+ *  said before: a row's cells say none of their own any more, nor do a
+ *  column's, but where a row's colour would lie over the column's, there
+ *  the cell says the column's itself. One step, the selection left where
+ *  it is. False when nothing changes. */
+export const setColour =
+  (of: ColourOf, colour: TableColour | null): Command =>
+  (state, dispatch) => {
+    const lines = selectedLines(state);
+    if (!lines) return false;
+    let changed = false;
+    const rows = children(lines.table).map((row, r) => {
+      const inRows = r >= lines.top && r < lines.bottom;
+      const ofRow = of === "row" && inRows ? colour : own(row);
+      let touched = ofRow !== own(row);
+      const cells = children(row).map((cell, c) => {
+        const inColumns = c >= lines.left && c < lines.right;
+        let mine = own(cell);
+        let ofColumn = r === 0 ? own(cell, "column") : null;
+        if (of === "row" && inRows) mine = null;
+        else if (of === "column" && inColumns) {
+          if (r === 0) ofColumn = colour;
+          mine = ofRow ? colour : null;
+        } else if (of === "cell" && inRows && inColumns) mine = colour;
+        if (mine === own(cell) && (r > 0 || ofColumn === own(cell, "column"))) return cell;
+        touched = true;
+        return cell.type.create({ ...cell.attrs, colour: mine, ...(r === 0 ? { column: ofColumn } : {}) }, cell.content, cell.marks);
+      });
+      if (!touched) return row;
+      changed = true;
+      return row.type.create({ ...row.attrs, colour: ofRow }, cells, row.marks);
+    });
+    if (!changed) return false;
+    if (dispatch) {
+      // No cell changes size: the selection is where it was, position for
+      // position.
+      const tr = state.tr.replaceWith(lines.start, lines.start + lines.table.content.size, rows);
+      dispatch(oneStep(tr.setSelection(state.selection.getBookmark().resolve(tr.doc))));
+    }
+    return true;
+  };
+
+/** Whether the table the selection is in is striped. */
+export const isStriped = (state: EditorState): boolean => selectedLines(state)?.table.attrs.striped === true;
+
+/** The table the selection is in, striped or not: the other of what it
+ *  is. */
+export const toggleStripes: Command = (state, dispatch) => {
+  const lines = selectedLines(state);
+  if (!lines) return false;
+  dispatch?.(oneStep(state.tr.setNodeMarkup(lines.start - 1, null, { ...lines.table.attrs, striped: lines.table.attrs.striped !== true })));
+  return true;
+};

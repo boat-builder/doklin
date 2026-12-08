@@ -73,7 +73,6 @@ import {
 } from "@milkdown/kit/prose/view";
 import { $shortcut, $view } from "@milkdown/kit/utils";
 import { holdSelection, paneOf, shownIn } from "./panePlace";
-import { cellBreaksRemark, configureCellBreaks } from "./tableCellBreaks";
 import {
   cellPosition,
   deleteRows,
@@ -84,6 +83,7 @@ import {
   typingCell,
 } from "./tableCommands";
 import { rowsNear, sheetShown, toggleSheet } from "./tableSheet";
+import { TableTints } from "./tableTints";
 
 /* ---------- The node view ---------- */
 
@@ -104,6 +104,8 @@ export class TableNodeView implements NodeView {
   room: HTMLElement;
   scroller: HTMLElement;
   frame: HTMLElement;
+  /** Its stripes and its columns' colours, said on the block. */
+  private tints: TableTints;
 
   constructor(public node: Node) {
     this.dom = document.createElement("div");
@@ -116,12 +118,19 @@ export class TableNodeView implements NodeView {
     this.frame.className = TABLE_FRAME;
     this.table = this.frame.appendChild(document.createElement("table"));
     this.contentDOM = this.table.appendChild(document.createElement("tbody"));
+    this.tints = new TableTints(this.dom);
+    this.tints.show(node);
   }
 
   update(node: Node): boolean {
     if (node.type !== this.node.type) return false;
+    if (node !== this.node) this.tints.show(node);
     this.node = node;
     return true;
+  }
+
+  destroy(): void {
+    this.tints.destroy();
   }
 
   // What is not the rows is the view's own (the widths tableResize.ts sets
@@ -644,11 +653,10 @@ export function keepSlashMenuOutOfTables(ctx: Ctx) {
 
 /** The plugins of all of the above, beside the node view (`tableView`, or
  *  tableResize.ts's where columns are resized). */
-export const tableCells = [cellBreaksRemark, typingKeys, rowKeys].flat();
+export const tableCells = [typingKeys, rowKeys].flat();
 
 /** .config() entry. */
 export function enableTableCells(ctx: Ctx) {
-  configureCellBreaks(ctx);
   // Return moves down a table (above); Cmd+Return is what leaves it.
   ctx.update(tableKeymap.key, (prev) => ({ ...prev, ExitTable: { ...prev.ExitTable, shortcuts: "Mod-Enter" } }));
   ctx.update(editorStateOptionsCtx, (prev) => (options) => {

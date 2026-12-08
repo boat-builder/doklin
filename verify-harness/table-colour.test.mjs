@@ -17,7 +17,7 @@ const out = await build({
   build: { write: false, target: "es2022", lib: { entry: path.join(repoRoot, "src/tableColour.ts"), formats: ["es"], fileName: "m" } },
 });
 const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
-const { TABLE_COLOURS, readMark, writeMark, tableColours, colourAt } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+const { TABLE_COLOURS, colourNamed, readMark, writeMark, tableColours, colourAt, striped } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
 
 let passed = 0;
 const check = (name, got, want) => {
@@ -77,7 +77,9 @@ check("a row's colour is over its column's", drawn(1), ["red", "red", "red"]);
 check("a cell's colour is over its column's", drawn(2), [null, null, "green"]);
 check("a cell's colour is over its row's", drawn(3), ["teal", "teal", "pink"]);
 check("a column's colour where nothing else is said", drawn(4), [null, null, "yellow"]);
-check("a column's colour stops under the header row", drawn(0), [null, null, null]);
+check("a column's header cell is of its column", drawn(0), [null, null, "yellow"]);
+check("stripes: every second row under the header row", [0, 1, 2, 3, 4].map((r) => striped(colours, r)), [false, false, true, false, true]);
+check("a name in any case, and gray", ["Red", "GRAY", "blue", null, undefined].map(colourNamed), ["red", "grey", null, null, null]);
 
 const twice = tableColours([
   [[column("red"), column("green")], [row("grey")]],
@@ -86,7 +88,7 @@ const twice = tableColours([
 check("the first of two stands: a column's", twice.columns, ["red", null]);
 check("the first of two stands: a row's, in reading order", twice.rows, ["grey", "red"]);
 check("the first of two stands: a cell's", twice.cells[1], ["orange", null]);
-check("no stripes unless said", twice.striped, false);
+check("no stripes unless said", [twice.striped, striped(twice, 2)], [false, false]);
 check("a header row coloured as a row", [0, 1].map((c) => colourAt(twice, 0, c)), ["grey", "grey"]);
 
 const ragged = tableColours([[none, none, none], [[cell("red")]]]);
