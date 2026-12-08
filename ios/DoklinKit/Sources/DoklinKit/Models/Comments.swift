@@ -196,10 +196,13 @@ public final class CommentsModel {
         try await change { document, _, _, _ in try document.deleteReply(of: id, entry: entry, at: index) }
     }
 
-    /// The name comments written here are signed with: this device's, as a
-    /// Mac signs with its own (the engine's `device_name`).
+    /// The name comments written here are signed with: the person's, as the
+    /// domain names them, as a Mac, a browser and an agent sign (`signsAs`,
+    /// src/cloud.ts — change both). This device's until the domain has named
+    /// them (`me` is their member id while the engine has no name for it).
     private func author() async -> String {
-        (try? await Engine.shared.call("device_name", as: String.self)) ?? "This iPhone"
+        if let status = workspace.status, !status.me.isEmpty, status.me != status.meId { return status.me }
+        return (try? await Engine.shared.call("device_name", as: String.self)) ?? "This iPhone"
     }
 
     private func change(

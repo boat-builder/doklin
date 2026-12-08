@@ -27,6 +27,7 @@ import {
   relPathIn,
   SHARED_DIR,
   shareAt,
+  signsAs,
   toLibraryLayout,
   widerAudience,
   newNotifications,
@@ -1226,9 +1227,9 @@ export default function App() {
   // install from the Settings menu. See updater.ts.
   const update = useUpdateCheck();
 
-  // The name comments written here are signed with: the backend's to say
-  // (on a Mac, the Mac's own name). Seeded once; the fallback holds until
-  // then.
+  // The name comments are signed with outside a workspace: the backend's to
+  // say (on a Mac, the Mac's own name). Seeded once; the fallback holds
+  // until then. In a workspace they are signed as the person (`commentAuthor`).
   const [deviceName, setDeviceName] = useState("This Mac");
   useEffect(() => {
     void backend
@@ -1264,6 +1265,10 @@ export default function App() {
   // status: a question asked before a move, a notification chosen.
   const cloudForRootRef = useRef(cloudForRoot);
   cloudForRootRef.current = cloudForRoot;
+  // Who a comment written in this window is by: in a workspace, the person,
+  // by the name the others there know them by; in a folder that is none, or
+  // before the domain has named them, this device.
+  const commentAuthor = signsAs(cloudForRoot) ?? deviceName;
   // A domain's worker turns this app away (a release marked mandatory, once
   // the domain runs its worker): UpdateRequired covers the window until the
   // update is in.
@@ -7549,7 +7554,7 @@ export default function App() {
               }
               onSearchState={focused ? setFindInfo : undefined}
               onReady={focused ? restoreActiveScroll : restoreCompanionScroll}
-              commentAuthor={deviceName}
+              commentAuthor={commentAuthor}
               commentsVisible={commentsVisible && !isMirror}
               onCommentsCount={focused ? setCommentCount : undefined}
               onRequestShowComments={focused ? showComments : undefined}
@@ -7631,7 +7636,7 @@ export default function App() {
               htmlContent={paneHtmlContent!}
               threads={focused || !doc ? htmlThreads : doc.threads}
               onThreadsChange={focused || !doc ? onHtmlThreadsChange : noopThreadsChange}
-              commentAuthor={deviceName}
+              commentAuthor={commentAuthor}
               railPeople={focused || !doc ? activeRailPeople : companionRailPeople}
               railLinks={focused || !doc ? activeRailLinks : companionRailLinks}
               commentsEnabled={focused || !doc}

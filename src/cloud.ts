@@ -612,6 +612,15 @@ export function cloudForWorkspace(statuses: CloudStatus[], root: string | null):
   return statuses.find((s) => s.root === root) ?? null;
 }
 
+/** The name a comment written in a workspace is signed with: the person's,
+ *  as the domain names them, as a browser and an agent sign. Null outside a
+ *  workspace, and until the domain has named them (`me` is their member id
+ *  while the engine has no name for it). The iPhone signs the same way
+ *  (`CommentsModel.author`, ios/DoklinKit) — change both. */
+export function signsAs(cloud: Pick<CloudStatus, "me" | "meId"> | null): string | null {
+  return cloud && cloud.me !== "" && cloud.me !== cloud.meId ? cloud.me : null;
+}
+
 /* ---------- Sections ---------- */
 
 /** Which part of a workspace a path is in, and so who can open it. */

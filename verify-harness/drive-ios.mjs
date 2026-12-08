@@ -463,7 +463,7 @@ const ON_THE_DOMAIN = {
     const meta = await textOnTheDomain("Comments.meta.jsonl");
     const link = JSON.stringify({ t: "link", id: "Scratch.md", file: fidOf("Scratch.md") });
     const want = new RegExp(
-      String.raw`^\{"doklin":"meta","v":1\}\n${link.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\{"t":"mthread","id":"plain1","comments":\[\{"author":"Ada","at":1757000000000,"body":"Say it plainer\."\},\{"author":"[^"]+","at":\d+000,"body":"Plainer, then\. See \[Scratch\]\(Scratch\.md\)"\}\]\}\n$`,
+      String.raw`^\{"doklin":"meta","v":1\}\n${link.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\{"t":"mthread","id":"plain1","comments":\[\{"author":"Ada","at":1757000000000,"body":"Say it plainer\."\},\{"author":"Sherin","at":\d+000,"body":"Plainer, then\. See \[Scratch\]\(Scratch\.md\)"\}\]\}\n$`,
     );
     if (md !== SEED_FILES["Comments.md"] || !want.test(meta ?? "")) {
       console.error(`the comments the app wrote are not on the domain as a Mac would write them:\n${md}\n${meta}`);

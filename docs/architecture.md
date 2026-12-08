@@ -871,6 +871,12 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   is put on the words of a selection only (`createThread`): none on code or
   a picture, and none at all when a selection has no words.
   `verify-harness/drive-meta.mjs` holds it.
+- **A comment is signed by its person** (`signsAs`, `src/cloud.ts` ⇄ the
+  iPhone's `CommentsModel.author`, **change both**): in a workspace, by the
+  name the domain gives them, as a browser and an agent sign; by this
+  device's name (`authorName`) only in a folder that is no workspace, or
+  before the domain has named them. An entry keeps the name it was signed
+  with.
 - Milkdown's `toMarkdown` handlers are stateless: the serializer's state is
   reused and a handler can run twice.
 - Nothing that comes and goes as somebody types may restyle the whole note:
