@@ -971,6 +971,13 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     view. A table grown into the margin keeps clear the lane the handle
     stands in (`--dk-table-clear-left`, `App.css`): a change to the
     handle's size or its distance from the block changes that length too.
+  - The handle stands in the note's side padding (`--doc-side`) at every
+    window size, so the pane's edge never cuts it: what it reaches (its two
+    buttons, sized in `App.css`, and `besideGap`) stays less than that
+    padding. A small window takes room from above and under the note, never
+    from its sides. A table's own grips go once the pointer is further out
+    than what stands beside the table (`REACH`, `tableGrips.ts`): past its
+    left edge that is half a grip, and then the handle.
   - The plugin asks for a menu with `TABLE_MENU_EVENT` on the editor's
     element, and with a null detail says an open one is overtaken. The host
     draws it (`src/TableMenu.tsx`) and calls `tableMenuClosed` when it closes

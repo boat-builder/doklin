@@ -75,9 +75,13 @@ type Drag = { axis: Axis; line: Line; to: number };
 
 // Between a table's edge and the bar beside it.
 const GAP = 6;
-// How far outside a table the pointer still counts as over it: the bars and
-// the grips are there, and reaching one must not put it away.
-const REACH = 28;
+// How far outside a table the pointer still counts as over it: as far as
+// what stands there, so reaching it does not put it away. Past the right
+// and the bottom edges a bar (`GAP` and its 16px); past the left and the
+// top edges half a grip. Further out on the left is the block handle's,
+// beside the table (blockHandle.ts): the pointer there is on the handle,
+// and the table's own grips go.
+const REACH = { before: 10, after: 28 };
 // How far a pressed grip is moved before it is a drag: by a pointer, and by
 // a finger, which is never still.
 const DRAG_PX = 4;
@@ -442,10 +446,10 @@ class TableTools {
     else if (this.hover?.isConnected) {
       const at = (this.hover.closest("table") as HTMLTableElement).getBoundingClientRect();
       const near =
-        event.clientX >= at.left - REACH &&
-        event.clientX <= at.right + REACH &&
-        event.clientY >= at.top - REACH &&
-        event.clientY <= at.bottom + REACH;
+        event.clientX >= at.left - REACH.before &&
+        event.clientX <= at.right + REACH.after &&
+        event.clientY >= at.top - REACH.before &&
+        event.clientY <= at.bottom + REACH.after;
       if (near) next = this.hover;
     }
     if (next === this.hover) return;

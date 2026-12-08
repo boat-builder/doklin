@@ -63,6 +63,10 @@
   --doc-size: 17px;
   --doc-leading: 1.65;
   --doc-measure: 680px;
+  /* The room either side of the note's column, at every window size: the
+     block handle stands in it (App.css), so it is never narrower than the
+     handle reaches. */
+  --doc-side: 64px;
   --doc-h1: 44px;
   --doc-h2: 30px;
   --doc-h3: 21px;

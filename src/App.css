@@ -816,13 +816,14 @@ body,
    Any other px font-size inside .ProseMirror opts that element out of zoom.
    The canvas padding stays fixed: zoom is about type size, not margins.
 
-   The measure is --doc-measure (a 680px column × zoom) plus the fixed side
-   padding. Full width (Settings → Appearance, data-full-width on <html>)
-   lifts the cap: the note spans its pane, the side padding stays. */
+   The measure is --doc-measure (a 680px column × zoom) plus the side
+   padding, --doc-side, where the block handle stands. Full width (Settings
+   → Appearance, data-full-width on <html>) lifts the cap: the note spans
+   its pane, the side padding stays. */
 .editor-wrap .milkdown .ProseMirror {
-  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
+  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 2 * var(--doc-side));
   margin: 0 auto;
-  padding: 64px 64px 240px;
+  padding: 64px var(--doc-side) 240px;
   min-height: 100%;
   font-family: var(--font-text);
   font-size: calc(var(--doc-size) * var(--doc-zoom, 1));
@@ -834,10 +835,35 @@ body,
   max-width: none;
 }
 
+/* A small window takes room from above the note and under it, not from its
+   sides: the block handle stands there. */
 @media (max-width: 720px) {
   .editor-wrap .milkdown .ProseMirror {
-    padding: 40px 28px 200px;
+    padding-top: 40px;
+    padding-bottom: 200px;
   }
+}
+
+/* ---------- The block handle (Crepe's + and grip, beside a block) ----------
+   Inside the note's side padding (--doc-side) at every width, so the pane's
+   edge never cuts it: two buttons of 24px side by side, standing 12px from
+   the block (`besideGap`, blockHandle.ts), reach 60px. Crepe's own, two
+   32px buttons 2px apart and 16px out, reached 82px, and wherever the
+   margin was the padding alone (a window under about 1,100px with the
+   sidebar open, split panes, full width) the pane cut the + in half. */
+.editor-wrap .milkdown .milkdown-block-handle {
+  gap: 0;
+}
+
+.editor-wrap .milkdown .milkdown-block-handle .operation-item {
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+}
+
+.editor-wrap .milkdown .milkdown-block-handle .operation-item svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* ---------- MD/HTML document views ----------
@@ -1869,17 +1895,16 @@ body,
    A table wider than the text's column grows into the margins on both
    sides and then scrolls sideways (tablePane.ts writes how far on its
    room). On the left it stops short of the lane its block handle stands in,
-   beside the table (blockHandle.ts): 106px is Crepe's handle, two buttons
-   of 32px 2px apart standing 16px from what they are beside, and past it
-   the 24px every grown table keeps from the pane's edge (`GUTTER`,
-   tablePane.ts). A length, not a sum: the table reads it as a number.
-   Re-measure if Crepe's handle changes: the handle never lies on the table
-   whatever its size, but a bigger one would reach past the pane's edge.
+   beside the table (blockHandle.ts): 84px is the handle's reach (60px, the
+   block handle's rules above) and past it the 24px every grown table keeps
+   from the pane's edge (`GUTTER`, tablePane.ts). A length, not a sum: the
+   table reads it as a number. The handle never lies on the table whatever
+   its size, but one that reached further would reach past the pane's edge.
    The scroller leaves room clear above its table and under it. */
 .editor-wrap .milkdown .dk-table {
   --dk-table-above: 18px;
   --dk-table-under: 10px;
-  --dk-table-clear-left: 106px;
+  --dk-table-clear-left: 84px;
   margin: 0.6em 0;
 }
 
@@ -5061,9 +5086,9 @@ body.tree-dragging.tree-drag-invalid * {
      pane's column of boxes (.editor-wrap) one centred by its margins is
      otherwise only as wide as what it holds. */
   width: 100%;
-  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
+  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 2 * var(--doc-side));
   margin: 0 auto;
-  padding: 64px 64px 0;
+  padding: 64px var(--doc-side) 0;
   box-sizing: border-box;
 }
 
@@ -5119,8 +5144,8 @@ body.tree-dragging.tree-drag-invalid * {
 .doc-title-problem {
   position: absolute;
   top: 100%;
-  left: 64px;
-  right: 64px;
+  left: var(--doc-side);
+  right: var(--doc-side);
   margin-top: 6px;
   font-size: var(--fs-sm);
   color: var(--error-ink);
@@ -5139,12 +5164,7 @@ body.tree-dragging.tree-drag-invalid * {
 
 @media (max-width: 720px) {
   .doc-title {
-    padding: 40px 28px 0;
-  }
-
-  .doc-title-problem {
-    left: 28px;
-    right: 28px;
+    padding-top: 40px;
   }
 
   .editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
@@ -5160,9 +5180,9 @@ body.tree-dragging.tree-drag-invalid * {
    disclosure under them, as the file has it. */
 .doc-tags {
   width: 100%;
-  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
+  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 2 * var(--doc-side));
   margin: 0 auto;
-  padding: 14px 64px 0;
+  padding: 14px var(--doc-side) 0;
   box-sizing: border-box;
   font-family: var(--font-ui);
   font-size: var(--fs-sm);
@@ -5455,7 +5475,7 @@ body.tree-dragging.tree-drag-invalid * {
 
 @media (max-width: 720px) {
   .doc-tags {
-    padding: 12px 28px 0;
+    padding-top: 12px;
   }
 }
 
@@ -5465,9 +5485,9 @@ body.tree-dragging.tree-drag-invalid * {
    is the app's, not part of the note's text. */
 .doc-linked-from {
   width: 100%;
-  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 128px);
+  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 2 * var(--doc-side));
   margin: 0 auto;
-  padding: 0 64px 88px;
+  padding: 0 var(--doc-side) 88px;
   box-sizing: border-box;
   font-family: var(--font-ui);
   font-size: var(--fs-md);
@@ -5644,7 +5664,7 @@ body.tree-dragging.tree-drag-invalid * {
 
 @media (max-width: 720px) {
   .doc-linked-from {
-    padding: 0 28px 72px;
+    padding-bottom: 72px;
   }
 }
 
