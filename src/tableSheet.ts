@@ -22,9 +22,10 @@
 //   styles/sheet.css's. The row numbers, the strip across the top and what
 //   they do are the frame's (tableSheetFrame.ts), a layer over the editor.
 // - A sheet's manners with the pointer (a click selects a cell, a second
-//   one types in it) and the rule that the selection stays in the table.
-//   Its keys are with the table's other keys (tableCells.ts), which ask
-//   here whether a sheet is shown.
+//   one types in it) and the rule that the selection stays in the sheet:
+//   in its table, or on one of the spare cells it shows past the table
+//   (tableSpare.ts), which only a sheet has. Its keys are with the table's
+//   other keys (tableCells.ts), which ask here whether a sheet is shown.
 // - Widths. A column is as wide in a sheet as in the note, at the sheet's
 //   smaller text: a width saved for the note is drawn `SHEET_SCALE` of it.
 //   A column with no width is given the room its cells need, for as long
@@ -50,6 +51,7 @@ import { CellSelection, TableMap, cellAround, columnResizingPluginKey } from "@m
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { holdSelection, paneOf, portOf } from "./panePlace";
 import { cellPosition, selectedLines, setColumnWidths, typingCell } from "./tableCommands";
+import { SpareCell, gridSelection, nearestCell, spareGrid, spareOf } from "./tableSpare";
 import { tablesOf, type TableIdentity } from "./tableWidths";
 
 /* ---------- What the host and the editor say to each other ---------- */
@@ -92,6 +94,10 @@ export type SheetHost = {
   /** A table of the note was asked for as a sheet; null where this view
    *  opens none (the other pane of a split). */
   open: (() => ((table: SheetTable, heading: string) => void) | null);
+  /** Where a sheet this host opens is shown: in a tab of its own beside
+   *  the note's, or here, in the note's place. What offers one says which
+   *  (`sheetOffer`). */
+  opens: "tab" | "here";
   /** From the sheet shown, back to the note: asked for by a key, with the
    *  note's selection already put on the cells selected here
    *  (`returnToTable`). */
@@ -197,6 +203,11 @@ export const rowsNear = (state: EditorState): Rows | null => {
 const inside = (selection: Selection, pos: number, table: Node) =>
   selection.from > pos && selection.to < pos + table.nodeSize;
 
+/** Whether a selection is one a sheet of the table at `pos` can have: in
+ *  the table, or one of the spare cells around it. */
+const within = (selection: Selection, pos: number, table: Node) =>
+  selection instanceof SpareCell ? selection.table === pos : inside(selection, pos, table);
+
 /** The first cell under the header, selected; the header's first where
  *  there is no row. */
 function firstCell(doc: Node, pos: number, table: Node): Selection {
@@ -254,7 +265,7 @@ export function askSheets(view: EditorView, asked: SheetsAsked): void {
     const table = next && next.pos >= 0 ? state.doc.nodeAt(next.pos) : null;
     if (next && isTable(table)) {
       const here = inside(state.selection, next.pos, table) ? state.selection : resolved(next.left, state.doc);
-      selection = here && inside(here, next.pos, table) ? asCells(here) : firstCell(state.doc, next.pos, table);
+      selection = here && within(here, next.pos, table) ? asCells(here) : firstCell(state.doc, next.pos, table);
     } else if (!asked.shown) {
       selection = resolved(note, state.doc);
       note = null;
@@ -277,7 +288,9 @@ export function returnToTable(view: EditorView): void {
   const state = view.state;
   const value = sheetKey.getState(state);
   if (!value || !sheetOf(state)) return;
-  const note = state.selection.getBookmark();
+  // The note has no spare cells: from one, the cell of the table nearest it.
+  const spare = spareOf(state);
+  const note = (spare ? nearestCell(state.doc, spare) : state.selection).getBookmark();
   view.dispatch(state.tr.setMeta("addToHistory", false).setMeta(sheetKey, { state: { ...value, note } } satisfies Meta));
 }
 
@@ -456,6 +469,21 @@ function looks(state: EditorState): DecorationSet | null {
       }),
     );
   }
+  // A spare cell selected beside one of the table's rows is that row's to
+  // outline: the row is told which of its spare cells it is. One under the
+  // table is the frame's.
+  const spare = spareOf(state);
+  if (spare && spare.table === pos && spare.row < table.childCount) {
+    let row = pos + 1;
+    for (let i = 0; i < spare.row; i++) row += table.child(i).nodeSize;
+    const cells = table.child(spare.row);
+    decorations.push(
+      Decoration.node(row, row + cells.nodeSize, {
+        class: "dk-sheet-spare-row",
+        style: `--dk-sheet-spare-at: ${spare.col - cells.childCount}`,
+      }),
+    );
+  }
   return DecorationSet.create(state.doc, decorations);
 }
 
@@ -498,11 +526,7 @@ function press(view: EditorView, event: MouseEvent): boolean {
   if (event.button !== 0) return false;
   if ((event.metaKey || event.ctrlKey) && linkUnder(view, event.target)) return false;
   const $cell = cellOf(view, event.target);
-  if (!$cell || $cell.before(-1) !== sheet.pos) {
-    // Beside the table there is nothing to put a caret in.
-    if (event.target instanceof Element && view.dom.contains(event.target)) event.preventDefault();
-    return false;
-  }
+  if (!$cell || $cell.before(-1) !== sheet.pos) return pressSpare(view, event);
   const state = view.state;
   const typing = typingCell(state.selection);
   if (typing && typing.pos === $cell.pos) return false;
@@ -540,6 +564,22 @@ function press(view: EditorView, event: MouseEvent): boolean {
   return true;
 }
 
+/** A press past the table's cells: on a spare cell it selects that cell,
+ *  and nowhere there does it put a caret. The frame's too, for the spare
+ *  rows it draws outside the editor (tableSheetFrame.ts). True when the
+ *  press selected a cell. */
+export function pressSpare(view: EditorView, event: MouseEvent): boolean {
+  const sheet = sheetOf(view.state);
+  if (!sheet || event.button !== 0) return false;
+  event.preventDefault();
+  const cell = spareGrid(view)?.at(event.clientX, event.clientY, event.target);
+  const next = cell ? gridSelection(view.state.doc, sheet.pos, cell) : null;
+  if (!next) return false;
+  focusSheet(view);
+  if (!next.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(next));
+  return true;
+}
+
 /* ---------- Scrolling to the selection ---------- */
 
 /** What of the sheet's scroller the fixed parts cover: the strip and the
@@ -556,15 +596,26 @@ function scrollToCell(view: EditorView): boolean {
   const state = view.state;
   if (!sheetOf(state)) return false;
   const selection = state.selection;
-  const $cell = selection instanceof CellSelection ? selection.$headCell : typingCell(selection);
-  const cell = $cell ? view.nodeDOM($cell.pos) : null;
   const scroller = paneOf(view.dom);
-  if (!$cell || !(cell instanceof HTMLElement) || !scroller) return true;
-  const at = cell.getBoundingClientRect();
+  if (!scroller) return true;
+  // Where the cell is in the window, and in the grid: a spare cell is
+  // where the frame draws it.
+  let at: { top: number; left: number; bottom: number; right: number } | null = null;
+  let where: { top: number; left: number } | null = null;
+  if (selection instanceof SpareCell) {
+    at = spareGrid(view)?.box(selection) ?? null;
+    where = { top: selection.row, left: selection.col };
+  } else {
+    const $cell = selection instanceof CellSelection ? selection.$headCell : typingCell(selection);
+    const cell = $cell ? view.nodeDOM($cell.pos) : null;
+    if ($cell && cell instanceof HTMLElement) {
+      at = cell.getBoundingClientRect();
+      where = TableMap.get($cell.node(-1)).findCell($cell.pos - $cell.start(-1));
+    }
+  }
+  if (!at || !where) return true;
   const port = portOf(scroller);
   const fixed = covered.get(view)?.() ?? { top: 0, left: 0 };
-  const map = TableMap.get($cell.node(-1));
-  const where = map.findCell($cell.pos - $cell.start(-1));
   // The header row and the first column are in view wherever the sheet
   // is: a cell of theirs is scrolled to along the other way only.
   const top = port.top + fixed.top;
@@ -654,19 +705,26 @@ const sheetPlugin = (host: SheetHost) => {
       },
       handleScrollToSelection: scrollToCell,
     },
-    // The selection stays in the table a sheet shows: what would take it
-    // out (an arrow past the last row, a key that leaves a table) leaves it
-    // where it was.
+    // The selection stays in the sheet shown, its table and the spare
+    // cells around it: what would take it out (a key that leaves a table)
+    // leaves it where it was. And only a sheet has spare cells: one that is
+    // selected where its table is not the sheet shown (a change undone
+    // from the note, which has the selection back that made it) is the
+    // cell of the table nearest it.
     appendTransaction(_trs, old, state) {
       const sheet = sheetOf(state);
-      if (!sheet || inside(state.selection, sheet.pos, sheet.table)) return null;
+      const spare = spareOf(state);
+      if (spare && (!sheet || spare.table !== sheet.pos)) {
+        return state.tr.setSelection(nearestCell(state.doc, spare)).setMeta("addToHistory", false);
+      }
+      if (!sheet || within(state.selection, sheet.pos, sheet.table)) return null;
       const was = sheetOf(old);
       let back: Selection | null = null;
-      if (was && was.id === sheet.id && inside(old.selection, was.pos, was.table)) {
+      if (was && was.id === sheet.id && within(old.selection, was.pos, was.table)) {
         try {
           // The same cells, where they are now.
           const mapped = old.selection.getBookmark().resolve(state.doc);
-          if (inside(mapped, sheet.pos, sheet.table)) back = asCells(mapped);
+          if (within(mapped, sheet.pos, sheet.table)) back = asCells(mapped);
         } catch {
           back = null;
         }
@@ -708,6 +766,14 @@ export function enableSheets(ctx: Ctx, host: SheetHost) {
 }
 
 /* ---------- Opening one, and leaving it ---------- */
+
+/** What opening a table as a sheet is called where an editor is, and where
+ *  the sheet will be: whoever offers it says both, in its name and in its
+ *  picture, so nothing that opens a tab looks like it will grow in place. */
+export function sheetOffer(state: EditorState): { name: string; opens: SheetHost["opens"] } {
+  const opens = sheetHost(state)?.opens ?? "here";
+  return { name: opens === "tab" ? "Open as a sheet in a new tab" : "Open as a sheet", opens };
+}
 
 /** The table the selection is in, asked for as a sheet; from the sheet
  *  shown, back to its table in the note. False outside a table, and where

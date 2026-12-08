@@ -139,6 +139,21 @@ const bodyRow = (schema: Schema, row: Node): Node =>
         children(row).map((cell) => schema.nodes.table_cell.create(cell.attrs, cell.content)),
       );
 
+/** A table's rows as at least `height` rows of at least `width` cells:
+ *  empty columns added at its right end, then empty rows at its foot. */
+export function grownRows(schema: Schema, table: Node, height: number, width: number): Node[] {
+  let rows = children(table);
+  if (rows.some((row) => row.childCount < width)) {
+    rows = rows.map((row) => {
+      const cells = children(row);
+      while (cells.length < width) cells.push(cells[0].type.createAndFill() as Node);
+      return withCells(row, cells);
+    });
+  }
+  while (rows.length < height) rows.push(emptyRow(schema, rows[0]));
+  return rows;
+}
+
 /* ---------- Selections a command leaves ---------- */
 
 /** A caret at the end of a cell's text. */

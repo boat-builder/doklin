@@ -8,7 +8,8 @@
 //
 //   - a grid (cells from a spreadsheet, another table of this app, a table
 //     on a web page, tab-separated text): it fills cells from the first
-//     selected one, and the table grows by the rows and columns it lacks;
+//     selected one (in a sheet, from a spare cell too: tableSpare.ts), and
+//     the table grows by the rows and columns it lacks;
 //   - anything else: text for the one cell, its blocks made lines. A
 //     clipboard with no text at all (a picture's file) is not pasted.
 //
@@ -38,6 +39,7 @@ import { uncommented } from "./criticMark";
 import { clipboardOf, linkContextCtx, pastedNote } from "./linkMark";
 import { growTable } from "./tableCells";
 import { cellPosition, typingCell, type Alignment } from "./tableCommands";
+import { spareOf } from "./tableSpare";
 
 /* ---------- Tab-separated text ---------- */
 
@@ -175,9 +177,9 @@ function clipboardGrid(ctx: Ctx, schema: Schema, data: DataTransfer, slice: Slic
 
 /** The cells of `grid` put into the table from one cell on, which grows to
  *  hold them; the cells then selected. */
-function fill(ctx: Ctx, tr: Transaction, start: number, top: number, left: number, grid: Grid): void {
+function fill(tr: Transaction, start: number, top: number, left: number, grid: Grid): void {
   const width = grid[0].length;
-  growTable(ctx, tr, start, top + grid.length, left + width);
+  growTable(tr, start, top + grid.length, left + width);
   // Last cell first: a cell's new text moves only what comes after it.
   for (let r = grid.length - 1; r >= 0; r--) {
     for (let c = width - 1; c >= 0; c--) {
@@ -202,7 +204,10 @@ function pasteInTable(ctx: Ctx, view: EditorView, event: ClipboardEvent, slice: 
   if (!view.editable || !data) return false;
   const $typing = typingCell(selection);
   const $cell = selection instanceof CellSelection ? selection.$anchorCell : $typing;
-  if (!$cell) return false;
+  // A spare cell of a sheet (tableSpare.ts): the grid fills from there, as
+  // from any cell, and the table grows to it.
+  const spare = spareOf(state);
+  if (!$cell && !spare) return false;
   const grid = clipboardGrid(ctx, state.schema, data, slice);
   // Nothing a cell could hold (a picture's file): nothing happens. The stock
   // paste would cut the table in two to put it between.
@@ -213,13 +218,16 @@ function pasteInTable(ctx: Ctx, view: EditorView, event: ClipboardEvent, slice: 
     tr.replaceWith(selection.from, selection.to, grid[0][0]);
     tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(selection.to, 1)));
   } else if (grid.length > 0 && grid[0].length > 0) {
-    const start = $cell.start(-1);
-    const map = TableMap.get($cell.node(-1));
-    const rect =
-      selection instanceof CellSelection
-        ? map.rectBetween(selection.$anchorCell.pos - start, selection.$headCell.pos - start)
-        : map.findCell($cell.pos - start);
-    fill(ctx, tr, start, rect.top, rect.left, grid);
+    if (spare) fill(tr, spare.table + 1, spare.row, spare.col, grid);
+    else if ($cell) {
+      const start = $cell.start(-1);
+      const map = TableMap.get($cell.node(-1));
+      const rect =
+        selection instanceof CellSelection
+          ? map.rectBetween(selection.$anchorCell.pos - start, selection.$headCell.pos - start)
+          : map.findCell($cell.pos - start);
+      fill(tr, start, rect.top, rect.left, grid);
+    }
   }
   view.dispatch(tr.scrollIntoView());
   return true;

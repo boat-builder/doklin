@@ -16,12 +16,29 @@
 // while the sheet scrolls; only the numbers themselves are made for the
 // rows in view and their neighbours, since a sheet has thousands of rows.
 //
+// The frame also draws the sheet's spare cells (tableSpare.ts): the grid
+// goes on past the table's last column and under its last row, as far as
+// fills the pane wherever the sheet is scrolled to. Beside the table's rows
+// a spare stretch is each row's own, a last column of the row's grid that
+// the row draws (styles/sheet.css), so it is as tall as its row whatever
+// the row holds. Under the table the spare rows are one box of the frame's,
+// with a strip under every column of the table and one under the spare
+// columns. That box lies over room the table itself keeps under its rows
+// (how much is written on the table's block, beside its widths), so the
+// header row, which stays in view for as long as its table is tall, stays
+// over the spare rows too. None of it is in the note: a spare cell is told
+// from a point of the window, and the one selected is outlined, by where
+// it would be.
+//
 // The widths are the frame's to say because rows are boxes of their own:
 // every row takes its columns from one list of widths, which the frame
 // writes on the table's block as that block's own `grid-template-columns`
 // and the rows take by name (`inherit`, styles/sheet.css). A width saved
 // for the note is drawn at the sheet's scale; a column with none is as
-// wide as its cells need, measured once when the sheet is shown.
+// wide as its cells need, measured once when the sheet is shown, and one
+// that holds nothing is as wide as a spare column. Columns that come at the
+// table's end later (typed or pasted past it) are measured then, and the
+// others stay as they were drawn: the cell being typed in does not move.
 //
 // Nothing the frame measures is a custom property on anything above the
 // rows. One there is handed down to every cell, and WebKit styles all of
@@ -41,11 +58,13 @@ import {
   SHEET_SCALE,
   coveredBy,
   focusSheet,
+  pressSpare,
   savedWidths,
   setMeasured,
   setSheetWidths,
   sheetOf,
 } from "./tableSheet";
+import { SPARE_COLUMNS, SPARE_ROWS, spareGridBy, spareOf, type SpareGrid } from "./tableSpare";
 import { drawingOf } from "./tableFit";
 import { paneOf, portOf, scrollOf, watchPort } from "./panePlace";
 
@@ -103,6 +122,9 @@ function fitted(view: EditorView, pos: number, table: Node, columns: number[]): 
     return out;
   }
   const style = getComputedStyle(sample);
+  // A column that holds nothing is a spare column's width: one made by
+  // typing past the table is where, and as wide as, the cell typed in.
+  const empty = parseFloat(style.getPropertyValue("--dk-sheet-spare")) || FIT_MIN;
   const plain = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
   const strong = `${style.fontStyle} 600 ${style.fontSize} ${style.fontFamily}`;
   const known = new Map<string, number>();
@@ -141,7 +163,9 @@ function fitted(view: EditorView, pos: number, table: Node, columns: number[]): 
       if (cell) widest.set(col, Math.max(widest.get(col) as number, lineOf(cell)));
     }
   });
-  for (const [col, width] of widest) out.set(col, Math.min(FIT_MAX, Math.max(FIT_MIN, Math.ceil(width) + FIT_ROOM)));
+  for (const [col, width] of widest) {
+    out.set(col, width > 0 ? Math.min(FIT_MAX, Math.max(FIT_MIN, Math.ceil(width) + FIT_ROOM)) : empty);
+  }
   return out;
 }
 
@@ -155,6 +179,14 @@ export function fitSheetColumns(view: EditorView, columns?: number[]): void {
   setSheetWidths(fitted(view, sheet.pos, sheet.table, columns ?? all))(view.state, view.dispatch);
 }
 
+/** Whether a header row begins with the very cells another has: nothing
+ *  but cells after them was added. */
+function startsWith(row: Node | null, cells: Node | null): boolean {
+  if (!row || !cells || row.childCount < cells.childCount) return false;
+  for (let i = 0; i < cells.childCount; i++) if (row.child(i) !== cells.child(i)) return false;
+  return true;
+}
+
 /* ---------- The frame ---------- */
 
 export class SheetFrame {
@@ -163,15 +195,33 @@ export class SheetFrame {
   private gutter = div("sheet-gutter");
   private rail = div("sheet-rail");
   private more = div("sheet-more");
+  /** The spare cells: the rows under the table (a strip under each of its
+   *  columns, and one under the spare columns), their numbers, the spare
+   *  columns' part of the strip across the top, and the outline of the one
+   *  selected where it is under the table (beside a row, the row draws it). */
+  private under = div("sheet-spare");
+  private unders: HTMLDivElement[] = [];
+  private underMore = div("sheet-spare-more");
+  private stripMore = div("sheet-strip-more");
+  private spareNumbers = div("sheet-spare-numbers");
+  private spareOn = div("sheet-spare-on");
+  /** How many spare rows and columns it takes to fill the pane. */
+  private fill = { rows: SPARE_ROWS, cols: SPARE_COLUMNS };
+  /** How many are drawn: as many as fill the pane, and as many as reach
+   *  the one selected. */
+  private spare = { rows: 0, cols: 0 };
+  /** The room the table's block was last told to keep under its rows. */
+  private room = "";
   private pieces: { grip: FrameGrip; column: HTMLDivElement; edge: HTMLDivElement }[] = [];
   private numbers = new Map<number, FrameGrip>();
   private host: HTMLElement | null = null;
   private scroller: HTMLElement | null = null;
   /** The sheet the frame is drawn for. */
   private shown: string | null = null;
-  /** What columns with no width of their own are drawn at, and for which
-   *  sheet and how many columns that was measured. */
-  private auto: { id: string; widths: number[] } | null = null;
+  /** What columns with no width of their own are drawn at, for which sheet
+   *  that was measured, and the table's header row as it is now: columns
+   *  added after its cells are told by it. */
+  private auto: { id: string; widths: number[]; header: Node | null } | null = null;
   private widths: number[] = [];
   private drawn = "";
   /** The table's block the widths are written on. */
@@ -188,10 +238,19 @@ export class SheetFrame {
   constructor(
     private view: EditorView,
     private grip: GripMaker,
+    /** A right-click on the spare rows under the table. */
+    spareMenu: (event: MouseEvent) => void,
   ) {
     this.corner.addEventListener("click", () => this.selectAll());
-    this.strip.append(this.corner);
+    this.strip.append(this.corner, this.stripMore);
+    this.rail.append(this.spareNumbers);
     this.gutter.append(this.rail);
+    this.under.append(this.underMore);
+    // The rows under the table are outside the editor: it does not hear a
+    // press on them, or a right-click.
+    this.under.addEventListener("mousedown", (event) => pressSpare(this.view, event));
+    this.under.addEventListener("contextmenu", spareMenu);
+    spareGridBy(view, () => this.grid());
     coveredBy(view, () => ({
       top: this.strip.offsetHeight + this.head,
       left: this.gutter.offsetWidth + (this.widths[0] ?? 0),
@@ -221,6 +280,7 @@ export class SheetFrame {
       host?.insertBefore(this.gutter, view.dom);
       host?.insertBefore(this.strip, this.gutter);
       host?.insertBefore(this.more, this.strip);
+      host?.insertBefore(this.under, view.dom.nextSibling);
       // The pane the note is in: the Mac's own box for it, the page itself
       // on an iPad.
       this.scroller = paneOf(view.dom);
@@ -235,34 +295,62 @@ export class SheetFrame {
       this.drawn = "";
     }
     const saved = savedWidths(sheet.table);
-    if (!this.auto || this.auto.id !== sheet.id || this.auto.widths.length !== saved.length) {
-      const none = saved.flatMap((width, col) => (width > 0 ? [] : [col]));
+    const header = sheet.table.firstChild;
+    let measured = this.auto && this.auto.id === sheet.id ? this.auto : null;
+    if (!measured || measured.widths.length !== saved.length) {
+      // Columns added at the table's end leave the ones before them as
+      // they were drawn. Any other change in how many there are measures
+      // them all again.
+      const was = measured && measured.widths.length < saved.length && startsWith(header, measured.header) ? measured.widths : [];
+      const none = saved.flatMap((width, col) => (width > 0 || col < was.length ? [] : [col]));
       const fit = fitted(view, sheet.pos, sheet.table, none);
-      this.auto = { id: sheet.id, widths: saved.map((_, col) => fit.get(col) ?? 0) };
-    }
-    const auto = this.auto.widths;
+      measured = { id: sheet.id, widths: saved.map((_, col) => (col < was.length ? was[col] : (fit.get(col) ?? 0))), header };
+      this.auto = measured;
+    } else measured.header = header;
+    const auto = measured.widths;
     this.widths = saved.map((width, col) =>
       this.live?.col === col ? this.live.width : width > 0 ? Math.round(width * SHEET_SCALE) : auto[col] || 120,
     );
+    const map = TableMap.get(sheet.table);
+    const on = spareOf(view.state);
+    const here = on && on.table === sheet.pos ? on : null;
+    this.spare = {
+      rows: Math.max(this.fill.rows, here ? here.row - map.height + 1 : 0),
+      cols: Math.max(this.fill.cols, here ? here.col - map.width + 1 : 0),
+    };
     const block = view.nodeDOM(sheet.pos);
     this.draw(block instanceof HTMLElement ? block : null);
+    this.drawSpare(map.height, here);
   }
 
   /** The columns' widths, written on the table's block, and the strip's
-   *  pieces put over their columns. */
+   *  pieces put over their columns. After the table's columns comes one
+   *  more: the room its spare columns take. */
   private draw(block: HTMLElement | null) {
     if (!this.host) return;
-    const template = this.widths.map((width) => `${width}px`).join(" ");
+    const spare = `calc(${this.spare.cols} * var(--dk-sheet-spare))`;
+    const template = [...this.widths.map((width) => `${width}px`), spare].join(" ");
     if (template === this.drawn && block === this.block) return;
     if (block !== this.block) this.undraw();
     this.drawn = template;
     this.block = block;
     const total = this.widths.reduce((sum, width) => sum + width, 0);
+    const width = `calc(${total}px + ${spare})`;
     if (block) {
       // The note's own list of widths stands aside while the sheet's is here.
       drawingOf(block)?.stand(true);
       block.style.gridTemplateColumns = template;
-      block.style.width = `${total}px`;
+      block.style.width = width;
+    }
+    this.under.style.gridTemplateColumns = template;
+    this.under.style.width = width;
+    this.stripMore.style.left = `calc(var(--dk-sheet-gutter) + ${total}px)`;
+    this.stripMore.style.width = spare;
+    while (this.unders.length > this.widths.length) this.unders.pop()?.remove();
+    while (this.unders.length < this.widths.length) {
+      const strip = div("sheet-spare-column");
+      this.under.insertBefore(strip, this.underMore);
+      this.unders.push(strip);
     }
     while (this.pieces.length > this.widths.length) this.pieces.pop()?.column.remove();
     while (this.pieces.length < this.widths.length) {
@@ -274,7 +362,9 @@ export class SheetFrame {
       edge.addEventListener("pointerdown", (event) => this.resize(col, event));
       edge.addEventListener("dblclick", () => fitSheetColumns(this.view, [col]));
       column.append(el, edge);
-      this.strip.append(column);
+      // Before the spare columns' part: the first column's piece is found
+      // by being the strip's first (styles/sheet.css).
+      this.strip.insertBefore(column, this.stripMore);
       this.pieces.push({ grip: this.grip(el, "column"), column, edge });
     }
     let left = 0;
@@ -287,21 +377,129 @@ export class SheetFrame {
     });
   }
 
+  /** The rows under the table, their numbers, and the outline of the spare
+   *  cell selected where it is one of theirs. `height`: the table's rows. */
+  private drawSpare(height: number, on: { row: number; col: number } | null) {
+    const { rows } = this.spare;
+    // The table keeps the room under its rows (styles/sheet.css takes it
+    // by name down to them, as the widths), and the frame's box lies over
+    // exactly that.
+    const room = `calc(${rows} * var(--dk-sheet-row))`;
+    if (room !== this.room) {
+      this.room = room;
+      this.block?.style.setProperty("grid-template-rows", room);
+      this.under.style.height = room;
+      this.under.style.marginTop = `calc(-1 * ${room})`;
+    }
+    const numbers = this.spareNumbers;
+    while (numbers.childElementCount > rows) numbers.lastElementChild?.remove();
+    while (numbers.childElementCount < rows) numbers.append(div("sheet-spare-number"));
+    // A spare row's number is the one its row would have.
+    for (let i = 0; i < rows; i++) {
+      const number = numbers.children[i];
+      const label = String(height + i);
+      if (number.textContent !== label) number.textContent = label;
+      number.classList.toggle("is-on", !!on && on.row === height + i);
+    }
+    const outline = this.spareOn;
+    if (!on || on.row < height) {
+      outline.remove();
+      return;
+    }
+    const width = this.widths.length;
+    const strip = on.col < width ? this.unders[on.col] : this.underMore;
+    if (outline.parentElement !== strip) strip.append(outline);
+    outline.style.top = `calc(${on.row - height} * var(--dk-sheet-row))`;
+    outline.style.left = on.col < width ? "0" : `calc(${on.col - width} * var(--dk-sheet-spare))`;
+    outline.style.width = on.col < width ? "100%" : "var(--dk-sheet-spare)";
+  }
+
+  /** The spare cells as they are drawn, for whoever selects one or scrolls
+   *  to one (tableSpare.ts); null while no sheet is shown. What is asked of
+   *  it is read from the page when it is asked. */
+  private grid(): SpareGrid | null {
+    const sheet = sheetOf(this.view.state);
+    const block = this.block;
+    if (!sheet || !block || !this.host) return null;
+    const map = TableMap.get(sheet.table);
+    const { rows, cols } = this.spare;
+    const total = this.widths.reduce((sum, width) => sum + width, 0);
+    const body = () => block.querySelector<HTMLTableSectionElement>("table > tbody");
+    return {
+      rows,
+      cols,
+      at: (x, y, target) => {
+        if (!(target instanceof Element)) return null;
+        const more = this.underMore.getBoundingClientRect();
+        const wide = more.width / cols;
+        let row: number;
+        let col: number;
+        if (this.under.contains(target)) {
+          const box = this.under.getBoundingClientRect();
+          row = map.height + Math.floor((y - box.top) / (box.height / rows));
+          // The strip the pointer is on says which column: the first one's
+          // stays in view over the others.
+          const strip = this.unders.findIndex((el) => el.contains(target));
+          col = strip >= 0 ? strip : map.width + Math.floor((x - more.left) / wide);
+        } else if (target instanceof HTMLTableRowElement && block.contains(target)) {
+          // A row itself, not a cell of it: the stretch it draws past its
+          // last cell.
+          row = Array.prototype.indexOf.call(target.parentElement?.children ?? [], target);
+          col = map.width + Math.floor((x - target.getBoundingClientRect().left - total) / wide);
+        } else return null;
+        const inGrid = row >= 0 && col >= 0 && row < map.height + rows && col < map.width + cols;
+        return inGrid && (row >= map.height || col >= map.width) ? { row, col } : null;
+      },
+      box: ({ row, col }) => {
+        const more = this.underMore.getBoundingClientRect();
+        const wide = more.width / cols;
+        const across =
+          col < map.width
+            ? this.unders[col]?.getBoundingClientRect()
+            : { left: more.left + (col - map.width) * wide, right: more.left + (col - map.width + 1) * wide };
+        const box = this.under.getBoundingClientRect();
+        const tall = box.height / rows;
+        const down =
+          row < map.height
+            ? body()?.children[row]?.getBoundingClientRect()
+            : { top: box.top + (row - map.height) * tall, bottom: box.top + (row - map.height + 1) * tall };
+        return across && down ? { top: down.top, bottom: down.bottom, left: across.left, right: across.right } : null;
+      },
+    };
+  }
+
   /** The table's block as the note draws it: its own widths again. */
   private undraw() {
     this.block?.style.removeProperty("grid-template-columns");
+    this.block?.style.removeProperty("grid-template-rows");
     this.block?.style.removeProperty("width");
     drawingOf(this.block)?.stand(false);
     this.block = null;
     this.drawn = "";
+    this.room = "";
   }
 
   private sized() {
     const scroller = this.scroller;
-    if (!scroller || !this.host) return;
+    const host = this.host;
+    if (!scroller || !host) return;
     const { width, height } = portOf(scroller);
     this.more.style.setProperty("--dk-sheet-port-width", `${width}px`);
     this.more.style.setProperty("--dk-sheet-port-height", `${height}px`);
+    // Spare rows and columns enough to fill the pane with the table's last
+    // row at its top, or its last column at its left. How big a row and a
+    // spare column are is the page's to say (styles/sheet.css).
+    const style = getComputedStyle(host);
+    const row = parseFloat(style.getPropertyValue("--dk-sheet-row"));
+    const column = parseFloat(style.getPropertyValue("--dk-sheet-spare"));
+    const fill = {
+      rows: Math.max(SPARE_ROWS, row > 0 ? Math.ceil(height / row) : 0),
+      cols: Math.max(SPARE_COLUMNS, column > 0 ? Math.ceil(width / column) : 0),
+    };
+    if (fill.rows !== this.fill.rows || fill.cols !== this.fill.cols) {
+      this.fill = fill;
+      this.sync(this.view);
+    }
     this.onScroll();
   }
 
@@ -345,7 +543,8 @@ export class SheetFrame {
       const at = rows[index].getBoundingClientRect();
       boxes.push({ top: at.top - origin, height: at.height });
     }
-    const height = body.getBoundingClientRect().height;
+    // The table's own rows: where they end, the spare ones begin.
+    const height = this.under.getBoundingClientRect().top - body.getBoundingClientRect().top;
     // The cell that shows all it holds lies over the rows under it, and
     // would lie over their first cells too where it is scrolled under the
     // first column: it is cut off at that column's edge.
@@ -353,10 +552,13 @@ export class SheetFrame {
     const fixed = rows[0].firstElementChild?.getBoundingClientRect().right ?? 0;
     const under = open && open.parentElement?.firstElementChild !== open ? fixed - open.getBoundingClientRect().left : 0;
     const tall = !!open && open.offsetHeight > (open.parentElement?.offsetHeight ?? 0) + 1;
+    // Columns of the table lie past the pane's right edge: the spare ones
+    // always do, and say nothing.
+    const end = (block as HTMLElement).getBoundingClientRect().left + this.widths.reduce((sum, width) => sum + width, 0);
     const scrolled = {
       down: scroller.scrollTop > 0,
       right: scroller.scrollLeft > 0,
-      more: scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1,
+      more: end > port.left + port.width + 1,
     };
 
     if (head !== this.head) {
@@ -375,6 +577,9 @@ export class SheetFrame {
     const here = lines && lines.start === sheet.start ? lines : null;
     const cells = view.state.selection instanceof CellSelection ? view.state.selection : null;
     const whole = { row: !!cells && cells.isRowSelection(), column: !!cells && cells.isColSelection() };
+    // A spare cell selected is in the row or under the column it would be
+    // in: that one's grip says so.
+    const spare = spareOf(view.state);
     for (const [index, number] of this.numbers) {
       if (index >= from && index < to) continue;
       number.el.remove();
@@ -393,13 +598,13 @@ export class SheetFrame {
       const at = boxes[index - from];
       number.el.style.top = `${at.top}px`;
       number.el.style.height = `${at.height}px`;
-      const on = !!here && here.top <= index && index < here.bottom;
+      const on = (!!here && here.top <= index && index < here.bottom) || spare?.row === index;
       number.el.classList.toggle("is-on", on);
       number.el.classList.toggle("is-selected", on && whole.row && !whole.column);
     }
     this.pieces.forEach(({ grip }, index) => {
       grip.line = { pos: sheet.pos, index };
-      const on = !!here && here.left <= index && index < here.right;
+      const on = (!!here && here.left <= index && index < here.right) || spare?.col === index;
       grip.el.classList.toggle("is-on", on);
       grip.el.classList.toggle("is-selected", on && whole.column && !whole.row);
     });
@@ -435,6 +640,8 @@ export class SheetFrame {
     this.more.remove();
     this.strip.remove();
     this.gutter.remove();
+    this.under.remove();
+    this.spareOn.remove();
     this.undraw();
     this.strip.style.removeProperty("--dk-sheet-head");
     this.more.style.removeProperty("--dk-sheet-port-width");

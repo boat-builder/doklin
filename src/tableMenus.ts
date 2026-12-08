@@ -28,7 +28,7 @@ import {
   type Alignment,
   type ColourOf,
 } from "./tableCommands";
-import { sheetHost, sheetShown, toggleSheet } from "./tableSheet";
+import { sheetHost, sheetOffer, sheetShown, toggleSheet } from "./tableSheet";
 
 /** Something a menu does. Its name is what a host that is not this page
  *  asks for it by, and never changes with its words. */
@@ -146,7 +146,7 @@ export function rowMenu(state: EditorState): RowMenu | null {
 export function sheetAction(state: EditorState): TableAction | null {
   const shown = sheetShown(state);
   if (!shown && !sheetHost(state)?.open()) return null;
-  return { name: "sheet", label: shown ? "Show in the note" : "Open as a sheet", command: toggleSheet };
+  return { name: "sheet", label: shown ? "Show in the note" : sheetOffer(state).name, command: toggleSheet };
 }
 
 /** Taking the whole table out of the note. */
