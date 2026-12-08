@@ -773,7 +773,8 @@ export interface Backend {
   readonly fileClipboard: FileClipboard;
   /** Hand a web or mail address to whatever opens those here. */
   openExternal(url: string): Promise<void>;
-  /** The name comments written here are signed with. */
+  /** The name comments written here are signed with where no workspace
+   *  names the person (`signsAs`, src/cloud.ts): a Mac's own name. */
   authorName(): Promise<string>;
   /** What the window, or the browser's tab, is called. */
   setTitle(title: string): void;

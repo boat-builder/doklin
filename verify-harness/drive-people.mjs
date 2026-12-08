@@ -244,6 +244,11 @@ step(
     bodies.at(-1) === '<span class="person-pill" data-person="m-carol">@Carol</span> please look',
   `${JSON.stringify(boxWarned)} ${reply} ${JSON.stringify(bodies)}`,
 );
+step(
+  "a comment written in a workspace is signed by its person, as the domain names them, not by the Mac",
+  /"author":"Sherin","at":\d+,"body":"@Carol please look"/.test(reply),
+  reply,
+);
 await noToast();
 
 /* 7 — read back: a mention is whoever its record says, shown by the name
