@@ -30,7 +30,9 @@
 // Room. A table wider than the text's column grows evenly into the margins
 // on both sides, as far as `GUTTER` from the edges of the room the note has
 // (the editor's own element inside its padding: a rail of comment cards is
-// outside that), and scrolls sideways from there. Only a table that is a
+// outside that), or as far as its editor's styles say (the Mac's and the
+// browser's keep clear the lane on the left where the block handle stands
+// beside the table), and scrolls sideways from there. Only a table that is a
 // block of the note itself: one in a list, a quote or a callout keeps to
 // what it is in. How far a table can grow is measured here and written on
 // its room when the pane or the table changes size. Css cannot be asked:

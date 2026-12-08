@@ -1,10 +1,11 @@
 // Drives a table in its note in the REAL App (split.html boots <App/> over
 // an in-memory IPC stub with a /docs workspace): a table wider than the text
 // growing into both margins (src/tablePane.ts), the shadows where more of it
-// lies sideways, the header row's copy at the top of the pane and a press on
-// it, the room beside the comments, a table in a list, a table shown as a
-// sheet, and a long table's rows drawn only near what the pane shows
-// (src/tableFit.ts). Needs the repo-root vite dev server (port 1420, or
+// lies sideways, the block handle beside a table and never on it
+// (src/blockHandle.ts), the header row's copy at the top of the pane and a
+// press on it, the room beside the comments, a table in a list, a table
+// shown as a sheet, and a long table's rows drawn only near what the pane
+// shows (src/tableFit.ts). Needs the repo-root vite dev server (port 1420, or
 // PORT). ENGINE=webkit runs it in the engine the apps have; the default is
 // Chromium.
 import { chromium, webkit } from "playwright";
@@ -55,8 +56,9 @@ const fresh = async () => {
   });
 };
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
-/** The room a table keeps clear at each edge of the note (GUTTER in
- *  src/tablePane.ts). */
+/** The room a table keeps clear at the note's right edge (GUTTER in
+ *  src/tablePane.ts). At its left edge it keeps the lane its block handle
+ *  stands in too: what App.css says (`lane` in `places`). */
 const GUTTER = 24;
 
 const HEADS = ["Task", "Owner", "Status", "Due", "Area", "Reviewer", "Estimate", "Ticket", "Notes", "Updated"];
@@ -107,9 +109,11 @@ const places = () =>
     const left = box.left + parseFloat(set.paddingLeft) + parseFloat(set.borderLeftWidth);
     const right = box.right - parseFloat(set.paddingRight) - parseFloat(set.borderRightWidth);
     const round = (n) => Math.round(n * 10) / 10;
+    const first = pane.querySelector(".dk-table");
     return {
       sideways: pane.scrollWidth - pane.clientWidth,
       room: round(right - left),
+      lane: first ? parseFloat(getComputedStyle(first).getPropertyValue("--dk-table-clear-left")) : NaN,
       tables: [...pane.querySelectorAll(".dk-table")].map((block) => {
         const b = block.getBoundingClientRect();
         const r = block.querySelector(":scope > .dk-table-room").getBoundingClientRect();
@@ -143,6 +147,38 @@ const topOf = (n, under = 0) =>
     },
     [PANE, n, under],
   );
+// Crepe's block handle, against table `n`: whether it shows, how far it is
+// from the table's left edge, how far its middle is from the middle of the
+// table's first row, whether it is whole in the pane, and whether it lies
+// on what shows of the table.
+const handle = (n) =>
+  page.evaluate(
+    ([PANE, n]) => {
+      const pane = document.querySelector(PANE);
+      const el = pane.querySelector(".milkdown-block-handle");
+      const block = pane.querySelectorAll(".dk-table")[n];
+      const h = el.getBoundingClientRect();
+      const room = block.querySelector(":scope > .dk-table-room").getBoundingClientRect();
+      const table = block.querySelector("table").getBoundingClientRect();
+      const row = block.querySelector("table").rows[0].getBoundingClientRect();
+      const at = pane.getBoundingClientRect();
+      const left = Math.max(room.left, table.left);
+      const right = Math.min(room.right, table.right);
+      return {
+        shown: el.dataset.show === "true",
+        gap: Math.round(left - h.right),
+        middle: Math.round((h.top + h.bottom) / 2 - (row.top + row.bottom) / 2),
+        whole: h.left >= at.left && h.right <= at.left + pane.clientWidth,
+        on: h.right > left && h.left < right && h.bottom > table.top && h.top < table.bottom,
+      };
+    },
+    [PANE, n],
+  );
+/** The pointer over a cell of table `n`, long enough for the handle. */
+const over = async (n, row = 1, col = 1) => {
+  await page.locator(`${PANE} .dk-table`).nth(n).locator(`tbody > tr:nth-child(${row + 1}) > :nth-child(${col + 1})`).hover();
+  await settle(400);
+};
 // The header row's copy of table `n`: whether it shows, where, and its
 // cells against the cells of the table's own columns under it.
 const head = (n) =>
@@ -199,19 +235,34 @@ step(
   grows.block[0] - grows.room[0] > 4 &&
     near(grows.block[0] - grows.room[0], grows.block[1] - grows.room[1]) &&
     near(at.room - grows.room[0] - grows.room[1], grows.wide) &&
-    grows.room[0] >= GUTTER &&
+    grows.room[0] >= at.lane &&
     !grows.scrolls &&
     grows.over === "",
   JSON.stringify([at.room, grows]),
 );
 step(
-  `a table wider than the pane stops ${GUTTER} px from both edges and scrolls sideways, with a shadow where more of it lies`,
-  near(scrolls.room[0], GUTTER) && near(scrolls.room[1], GUTTER) && scrolls.scrolls && scrolls.over === "more-after",
-  JSON.stringify(scrolls),
+  `a table wider than the pane stops ${GUTTER} px from the right edge and the handle's lane from the left, and scrolls sideways, with a shadow where more of it lies`,
+  at.lane > GUTTER && near(scrolls.room[0], at.lane) && near(scrolls.room[1], GUTTER) && scrolls.scrolls && scrolls.over === "more-after",
+  JSON.stringify([at.lane, scrolls]),
 );
 step("a table in a list stays in its own block, and scrolls there", near(listed.room[0], listed.block[0]) && near(listed.room[1], listed.block[1]) && listed.scrolls && listed.over === "more-after", JSON.stringify(listed));
 same("the pane itself never scrolls sideways", at.sideways, 0);
 await page.screenshot({ path: `${SHOTS}/table-wide-01.png` });
+
+// The block handle stands beside each table, in the lane, on its first row.
+const beside = [];
+for (const n of [0, 1, 2]) {
+  await over(n, 2, 1);
+  beside.push(await handle(n));
+}
+step(
+  "the block handle stands beside a table: whole, left of its edge, on its first row, never on the table",
+  beside.every((h) => h.shown && h.whole && !h.on && h.gap >= 8 && Math.abs(h.middle) <= 1),
+  JSON.stringify(beside),
+);
+await page.screenshot({ path: `${SHOTS}/table-wide-01-handle.png` });
+await page.mouse.move(5, 5);
+await scrollPane(0);
 
 await scrollTable(2, 120);
 same("scrolled sideways, a shadow at both ends", (await places()).tables[2].over, "more-before more-after");
@@ -237,11 +288,24 @@ await page.setViewportSize({ width: 1000, height: 800 });
 await settle(400);
 at = await places();
 [fits, grows, scrolls] = at.tables;
+// The margin there is narrower than the handle's lane: a table grows to the
+// right alone.
 step(
-  "in a narrower window the table that had room reaches the edges, and scrolls",
-  near(grows.room[0], GUTTER) && near(grows.room[1], GUTTER) && grows.scrolls && grows.over === "more-after" && near(fits.room[0], fits.block[0]) && near(scrolls.room[0], GUTTER) && at.sideways === 0,
+  "in a narrower window the table that had room reaches the right edge, keeps the handle's lane on the left, and scrolls",
+  near(grows.room[0], Math.min(grows.block[0], at.lane)) &&
+    near(grows.room[1], GUTTER) &&
+    grows.scrolls &&
+    grows.over === "more-after" &&
+    near(fits.room[0], fits.block[0]) &&
+    near(scrolls.room[0], Math.min(scrolls.block[0], at.lane)) &&
+    at.sideways === 0,
   JSON.stringify(at),
 );
+await over(2, 2, 1);
+const narrow = await handle(2);
+step("…and the handle still stands beside it, not on it", narrow.shown && !narrow.on && narrow.gap >= 8 && Math.abs(narrow.middle) <= 1, JSON.stringify(narrow));
+await page.mouse.move(5, 5);
+await scrollPane(0);
 await page.setViewportSize({ width: 1280, height: 800 });
 await settle(400);
 at = await places();
@@ -312,7 +376,7 @@ await page.locator(`${PANE.replace(" .editor-wrap", "")} .sheet-bar-note`).click
 await poll(() => page.evaluate((PANE) => !document.querySelector(`${PANE} .ProseMirror.dk-sheet-on`), PANE));
 await settle(400);
 at = await places();
-step("back in the note it stands as it did", near(at.tables[2].room[0], GUTTER) && near(at.tables[2].room[1], GUTTER) && at.tables[2].scrolls, JSON.stringify(at.tables[2]));
+step("back in the note it stands as it did", near(at.tables[2].room[0], at.lane) && near(at.tables[2].room[1], GUTTER) && at.tables[2].scrolls, JSON.stringify(at.tables[2]));
 
 /* ---------- Beside the comments ---------- */
 
@@ -329,7 +393,7 @@ const rail = await page.evaluate((PANE) => {
 }, PANE);
 step(
   "beside the comments a wide table grows to the comments' column and no further",
-  near(at.tables[2].room[0], GUTTER) && near(at.tables[2].room[1], GUTTER) && at.tables[2].scrolls && rail.clear >= GUTTER && at.sideways === 0,
+  near(at.tables[2].room[0], Math.min(at.tables[2].block[0], at.lane)) && near(at.tables[2].room[1], GUTTER) && at.tables[2].scrolls && rail.clear >= GUTTER && at.sideways === 0,
   JSON.stringify([at.tables[2], rail]),
 );
 await page.screenshot({ path: `${SHOTS}/table-wide-04-comments.png` });
@@ -348,6 +412,20 @@ const rows = () =>
   }, PANE);
 let drawn = await rows();
 step("a long table's rows are kept drawn near what the pane shows, not all of them", drawn.first === 0 && drawn.last >= drawn.seen[1] && drawn.kept < LONG_ROWS / 3, JSON.stringify(drawn));
+// Its top past the pane's, the handle stays with the first row, out of
+// view: it never turns over to the table's end, or lies on the rows.
+await scrollPane(await topOf(0, 300));
+const mid = await page.evaluate((PANE) => {
+  const at = document.querySelector(PANE).getBoundingClientRect();
+  const cell = document.elementFromPoint(document.querySelector(`${PANE} .dk-table table`).getBoundingClientRect().left + 60, at.top + at.height / 2);
+  const r = cell.getBoundingClientRect();
+  return { x: r.left + 10, y: r.top + r.height / 2 };
+}, PANE);
+await page.mouse.move(mid.x, mid.y);
+await settle(400);
+const high = await handle(0);
+step("a long table's handle, its top past the pane's, is on no row of it", high.shown && !high.on && Math.abs(high.middle) <= 1, JSON.stringify(high));
+await page.mouse.move(5, 5);
 // A jump to the middle: the rows there are drawn, and the pane stays
 // where it was put.
 const middle = await page.evaluate((PANE) => Math.round(document.querySelector(PANE).scrollHeight / 2), PANE);

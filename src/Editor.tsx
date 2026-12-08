@@ -35,6 +35,7 @@ import {
 import { criticActivePlugin, criticActiveKey, setActiveThread } from "./criticPlugin";
 import { configureClipboard, copyAsMarkdown, copyAsMarkdownNotice, copyPlugin } from "./clipboard";
 import { glideTo } from "./panePlace";
+import { besideBlock } from "./blockHandle";
 import { revealCell } from "./tableCells";
 import { setUpTables } from "./tables";
 import {
@@ -686,6 +687,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           },
         },
         "block-edit": {
+          // Beside what shows of a block: a table's handle is beside the
+          // table, never on it (blockHandle.ts).
+          blockHandle: { getPosition: besideBlock },
           buildMenu: (builder) => {
             // "/callout" → a Note (callout.ts); the title picks another kind.
             builder.getGroup("text").addItem("callout", {
