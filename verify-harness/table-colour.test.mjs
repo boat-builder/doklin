@@ -1,6 +1,6 @@
-// Unit tests for the markers that colour a table in the note's markdown
-// (src/tableColour.ts): what is one, how one is written, and what a
-// table's markers come to. Run:
+// Unit tests for the markers that colour a table in the note's markdown,
+// and say what a sheet of it keeps in view (src/tableColour.ts): what is
+// one, how one is written, and what a table's markers come to. Run:
 //
 //   node verify-harness/table-colour.test.mjs
 //
@@ -17,7 +17,7 @@ const out = await build({
   build: { write: false, target: "es2022", lib: { entry: path.join(repoRoot, "src/tableColour.ts"), formats: ["es"], fileName: "m" } },
 });
 const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
-const { TABLE_COLOURS, colourNamed, readMark, writeMark, tableColours, colourAt, striped } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+const { TABLE_COLOURS, FROZEN, NOT_FROZEN, colourNamed, frozenSaid, frozenWords, readMark, writeMark, tableColours, colourAt, striped } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
 
 let passed = 0;
 const check = (name, got, want) => {
@@ -36,6 +36,8 @@ check("any case", readMark("<!-- Row: RED -->", false), { kind: "row", colour: "
 check("gray is grey", readMark("<!-- row: gray -->", false), { kind: "row", colour: "grey" });
 check("every colour of the palette", TABLE_COLOURS.map((colour) => readMark(`<!-- cell: ${colour} -->`, false)?.colour), [...TABLE_COLOURS]);
 check("the header row can be coloured as a row", readMark("<!-- row: purple -->", true), { kind: "row", colour: "purple" });
+check("what a sheet keeps in view, in the header row", FROZEN.map((of) => readMark(`<!-- freeze: ${of} -->`, true)), [{ kind: "freeze", of: "header" }, { kind: "freeze", of: "column" }]);
+check("that too in any spacing and case", readMark("<!--FREEZE:Column-->", true), { kind: "freeze", of: "column" });
 
 // What is not one: it stays in the text.
 check("a colour the palette has not", readMark("<!-- row: blue -->", false), null);
@@ -43,6 +45,8 @@ check("a kind there is not", readMark("<!-- line: red -->", false), null);
 check("a column's outside the header row", readMark("<!-- column: red -->", false), null);
 check("the table's outside the header row", readMark("<!-- table: striped -->", false), null);
 check("the table's with another word", readMark("<!-- table: red -->", true), null);
+check("what is frozen, outside the header row", readMark("<!-- freeze: header -->", false), null);
+check("something a sheet cannot keep in view", readMark("<!-- freeze: row -->", true), null);
 check("a comment of a person's", readMark("<!-- check this row: red flags -->", false), null);
 check("two in one comment", readMark("<!-- row: red cell: green -->", false), null);
 check("a tag", readMark("<br>", false), null);
@@ -51,7 +55,7 @@ check("words", readMark("row: red", false), null);
 // Written one way, and read back as it was.
 check("a colour written", writeMark({ kind: "row", colour: "grey" }), "<!-- row: grey -->");
 check("stripes written", writeMark({ kind: "table", striped: true }), "<!-- table: striped -->");
-for (const html of ["<!-- row: red -->", "<!-- column: orange -->", "<!-- cell: green -->", "<!-- table: striped -->"]) {
+for (const html of ["<!-- row: red -->", "<!-- column: orange -->", "<!-- cell: green -->", "<!-- table: striped -->", "<!-- freeze: header -->", "<!-- freeze: column -->"]) {
   check(`${html} written as it is read`, writeMark(readMark(html, true)), html);
 }
 
@@ -93,6 +97,12 @@ check("a header row coloured as a row", [0, 1].map((c) => colourAt(twice, 0, c))
 
 const ragged = tableColours([[none, none, none], [[cell("red")]]]);
 check("a row short of cells", [ragged.columns.length, ragged.cells[1], colourAt(ragged, 1, 2)], [3, ["red"], null]);
-check("no table", tableColours([]), { striped: false, columns: [], rows: [], cells: [] });
+check("no table", tableColours([]), { striped: false, frozen: { header: false, column: false }, columns: [], rows: [], cells: [] });
+
+// What a sheet keeps in view.
+check("nothing frozen unless said", [colours.frozen, twice.frozen], [NOT_FROZEN, NOT_FROZEN]);
+const kept = tableColours([[[stripes, { kind: "freeze", of: "column" }], [{ kind: "freeze", of: "header" }]], [none, none]]);
+check("frozen, whichever header cell says so", kept.frozen, { header: true, column: true });
+check("as an element says it, and read back", [frozenWords(kept.frozen), frozenWords(NOT_FROZEN), frozenSaid("column"), frozenSaid("header column"), frozenSaid(null), frozenSaid({ header: true })], ["header column", null, { header: false, column: true }, { header: true, column: true }, NOT_FROZEN, { header: true, column: false }]);
 
 console.log(`${passed} passed`);

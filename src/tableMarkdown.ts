@@ -14,8 +14,8 @@
 // a comment is not text: it is taken out of its cell and what it says is
 // kept on the node it is about, so a colour goes with its row through a
 // sort, a move or a copy, and no caret ever stands in a comment. The table
-// says `striped`, a row its `colour`, a cell its `colour`, and a cell of
-// the header row its `column`'s.
+// says `striped` and what of it is `frozen` in a sheet, a row its `colour`,
+// a cell its `colour`, and a cell of the header row its `column`'s.
 //
 //   IN  — as the tree is made: a from-markdown transform runs inside
 //         `parse`, ahead of every remark transformer, so nothing depends on
@@ -28,7 +28,7 @@
 //         written as `<br />` open empty.
 //   OUT — the table is written whole by one runner, since where a comment
 //         goes is the table's to say: a row's in the row's first cell, the
-//         stripes' in the header row's first. A hard break is written as
+//         table's own in the header row's first. A hard break is written as
 //         `<br>`, an empty cell as nothing, and a cell's comments after its
 //         words.
 
@@ -46,8 +46,13 @@ import { $remark } from "@milkdown/kit/utils";
 import {
   COLOUR_ATTR,
   COLUMN_ATTR,
+  FROZEN,
+  FROZEN_ATTR,
+  NOT_FROZEN,
   STRIPED_ATTR,
   colourNamed,
+  frozenSaid,
+  frozenWords,
   readMark,
   tableColours,
   writeMark,
@@ -126,6 +131,7 @@ function readTable(table: Mdast): void {
   );
   const colours = tableColours(marks);
   table.striped = colours.striped;
+  table.frozen = colours.frozen;
   rows.forEach((row, r) => {
     row.colour = colours.rows[r];
     (row.children ?? []).forEach((cell, c) => {
@@ -179,7 +185,11 @@ function written(cell: Node, marks: string[]): Node | null {
 /** The comments the cell at `row` and `column` holds, the widest first. */
 function marksAt(table: Node, row: Node, cell: Node, r: number, c: number): string[] {
   const said: ColourMark[] = [];
-  if (r === 0 && c === 0 && table.attrs.striped === true) said.push({ kind: "table", striped: true });
+  if (r === 0 && c === 0) {
+    if (table.attrs.striped === true) said.push({ kind: "table", striped: true });
+    const frozen = frozenSaid(table.attrs.frozen);
+    for (const of of FROZEN) if (frozen[of]) said.push({ kind: "freeze", of });
+  }
   const ofRow = colourNamed(row.attrs.colour as string | null);
   if (c === 0 && ofRow) said.push({ kind: "row", colour: ofRow });
   const ofColumn = r === 0 ? colourNamed(cell.attrs.column as string | null) : null;
@@ -228,22 +238,30 @@ const element = (spec: NodeSpec, node: Node): [string, Record<string, unknown>] 
   return [made[0], attrs];
 };
 
-/** .config() entry: what a table, a row and a cell say of colour, and how
- *  a table is read from the tree and written to it. */
+/** .config() entry: what a table, a row and a cell say of colour, what a
+ *  table says is frozen, and how a table is read from the tree and written
+ *  to it. */
 export function configureTableMarkdown(ctx: Ctx) {
   ctx.update(tableSchema.key, (prev) => (c) => {
     const base = prev(c);
     return {
       ...base,
-      attrs: { ...base.attrs, striped: { default: false } },
-      parseDOM: reading(base.parseDOM as TagParseRule[], (dom) => ({ striped: dom.hasAttribute(STRIPED_ATTR) })),
-      toDOM: (node) => ["table", node.attrs.striped === true ? { [STRIPED_ATTR]: "" } : {}, ["tbody", 0]],
+      attrs: { ...base.attrs, striped: { default: false }, frozen: { default: NOT_FROZEN } },
+      parseDOM: reading(base.parseDOM as TagParseRule[], (dom) => ({
+        striped: dom.hasAttribute(STRIPED_ATTR),
+        frozen: frozenSaid(dom.getAttribute(FROZEN_ATTR) ?? ""),
+      })),
+      toDOM: (node) => {
+        const frozen = frozenWords(frozenSaid(node.attrs.frozen));
+        const says = { ...(node.attrs.striped === true ? { [STRIPED_ATTR]: "" } : {}), ...(frozen ? { [FROZEN_ATTR]: frozen } : {}) };
+        return ["table", says, ["tbody", 0]];
+      },
       parseMarkdown: {
         match: base.parseMarkdown.match,
         runner: (state, node, type) => {
           const align = node.align as (string | null)[];
           const rows = (node.children as MarkdownNode[]).map((row, i) => ({ ...row, align, isHeader: i === 0 }));
-          state.openNode(type, { striped: node.striped === true }).next(rows).closeNode();
+          state.openNode(type, { striped: node.striped === true, frozen: frozenSaid(node.frozen) }).next(rows).closeNode();
         },
       },
       toMarkdown: { match: base.toMarkdown.match, runner: writeTable },

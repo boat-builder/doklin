@@ -471,13 +471,22 @@ function wordsBetween(doc: ProseNode, from: number, to: number, mt: MarkType): {
   return { ranges, said };
 }
 
-// Put a new thread on the words of the current selection, its opening
-// entry an empty draft by `author` (the card opens for typing; an abandoned
-// draft is discarded on commit). Null, and nothing done, when the selection
-// has no words: it is empty, spaces, code or a picture. Returns the new id.
-export function createThread(view: EditorView, author: string): string | null {
-  const { from, to, empty } = view.state.selection;
-  if (empty) return null;
+/** Whether a comment can be put between `from` and `to`: there are words
+ *  there. */
+export function wordsIn(state: EditorState, from: number, to: number): boolean {
+  const mt = state.schema.marks[CRITIC_MARK];
+  return !!mt && from < to && wordsBetween(state.doc, from, to, mt).said;
+}
+
+// Put a new thread on the words of the current selection, or on the words
+// of `on` where the selection is not what says them (a sheet's cell
+// selected whole, sheetTools.ts), its opening entry an empty draft by
+// `author` (the card opens for typing; an abandoned draft is discarded on
+// commit). Null, and nothing done, when there are no words there: it is
+// empty, spaces, code or a picture. Returns the new id.
+export function createThread(view: EditorView, author: string, on?: ThreadRange): string | null {
+  const { from, to } = on ?? view.state.selection;
+  if (from >= to) return null;
   const mt = markTypeOf(view);
   const words = wordsBetween(view.state.doc, from, to, mt);
   if (!words.said) return null;

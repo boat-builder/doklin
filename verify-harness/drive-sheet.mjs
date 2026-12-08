@@ -1,12 +1,13 @@
 // Drives a table shown as a sheet (src/tableSheet.ts, src/tableSheetFrame.ts,
 // the sheet's keys in src/tableCells.ts) against the real Editor: how it is
 // opened and left, its layout, its manners with the pointer and the keys,
-// its frame (row numbers, the strip, column edges), Wrap, what happens when
-// the table changes under it, the spare cells past the table, a read-only
-// one, and that 12,000 cells stay quick. Needs the repo-root vite dev server (port 1420, or PORT).
+// its frame (row numbers, the strip, column edges), what it keeps in view
+// only where its table says so (the header row, the first column), Wrap,
+// what happens when the table changes under it, the spare cells past the
+// table, a read-only one, and that 12,000 cells stay quick. Needs the repo-root vite dev server (port 1420, or PORT).
 // ENGINE=webkit runs it in the engine the apps have; the default is Chromium.
 import { chromium, webkit } from "playwright";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 
 const SHOTS = new URL("./shots/", import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
@@ -206,6 +207,15 @@ const paste = async (text) => {
   }, text);
   await sleep(200);
 };
+// One of the bar's tools, asked for by its name as the bar asks.
+const tool = async (name) => {
+  await page.evaluate((name) => window.__tool(name), name);
+  await sleep(250);
+};
+// What the editor says the bar's Freeze list shows: [header row, first column].
+const frozen = () => page.evaluate(() => window.__sheet.tools.freeze.map((it) => it.on));
+// The table's header row, as its Markdown has it.
+const headerLine = async () => (await md()).split("\n").find((line) => line.startsWith("| Task"));
 const piece = (c) => page.locator(`.sheet-strip .sheet-column:nth-of-type(${c}) .sheet-piece`);
 const edge = (c) => page.locator(`.sheet-strip .sheet-column:nth-of-type(${c}) .sheet-edge`);
 
@@ -250,45 +260,81 @@ same("every row is one line high, in the sheet's own text size", [geometry.heigh
 same("the row numbers take the left edge and the strip has a piece a column", [geometry.gutter, geometry.pieces], [40, 12]);
 step("only the rows in view have their numbers made", geometry.numbers > 20 && geometry.numbers < 60, `${geometry.numbers} numbers`);
 
-await scrollTo(260, 420);
-const stuck = await page.evaluate((rows) => {
-  const all = [...document.querySelectorAll(rows)];
-  const wrap = document.querySelector(".editor-wrap").getBoundingClientRect();
-  const strip = document.querySelector(".sheet-strip").getBoundingClientRect();
-  const head = all[0].getBoundingClientRect();
-  const firstInView = all.find((tr) => tr.getBoundingClientRect().bottom > head.bottom + 2);
-  const cellLeft = firstInView.children[0].getBoundingClientRect().left;
-  const shownNumbers = [...document.querySelectorAll(".sheet-number")].map((el) => Number(el.textContent));
-  // What is on top where one thing passes under another: the corner cell,
-  // the header row past it, and the first cell of a row in view.
-  const top = (x, y) => document.elementFromPoint(x, y)?.closest("td, th");
-  const corner = all[0].children[0].getBoundingClientRect();
-  const below = all[all.indexOf(firstInView) + 2];
-  return {
-    over: [
-      top(corner.left + 10, corner.top + 10) === all[0].children[0],
-      top(corner.right + 60, corner.top + 10)?.parentElement === all[0],
-      top(cellLeft + 10, below.getBoundingClientRect().top + 10) === below.children[0],
-    ],
-    contain: getComputedStyle(below).contain,
-    strip: Math.round(strip.top - wrap.top),
-    head: Math.round(head.top - strip.bottom),
-    firstColumn: Math.round(cellLeft - wrap.left),
-    firstPiece: Math.round(document.querySelector(".sheet-column").getBoundingClientRect().left - wrap.left),
-    row: all.indexOf(firstInView),
-    numbered: shownNumbers.includes(all.indexOf(firstInView)),
-    classes: document.querySelector(".milkdown").className,
-  };
-}, SHEET);
-same("scrolled: the strip and the header row stay at the top", [stuck.strip, stuck.head], [0, 0]);
-same("scrolled: the first column and its piece of the strip stay beside the row numbers", [stuck.firstColumn, stuck.firstPiece], [40, 40]);
-same("scrolled: the header row lies over the rows that pass under it, its first cell over theirs, and a row's first cell over its others", stuck.over, [true, true, true]);
-// (A row that is one costs Chromium two layers under its stuck first cell.)
-same("scrolled: a row in view is not a piece of the page painted by itself", stuck.contain, "none");
-step("scrolled: the rows in view are the ones numbered", stuck.row > 10 && stuck.numbered, JSON.stringify(stuck));
-step("scrolled: the frame says which way there is more", /is-scrolled-down/.test(stuck.classes) && /is-scrolled-right/.test(stuck.classes), stuck.classes);
+// What is where once the sheet is scrolled 260 across and 420 down.
+const scrolled = async () => {
+  await scrollTo(260, 420);
+  return page.evaluate((rows) => {
+    const all = [...document.querySelectorAll(rows)];
+    const wrap = document.querySelector(".editor-wrap").getBoundingClientRect();
+    const strip = document.querySelector(".sheet-strip").getBoundingClientRect();
+    const head = all[0].getBoundingClientRect();
+    // The first row in view under whatever stays at the top.
+    const firstInView = all.find((tr, i) => i > 0 && tr.getBoundingClientRect().bottom > Math.max(head.bottom, strip.bottom) + 2);
+    const cellLeft = firstInView.children[0].getBoundingClientRect().left;
+    const shownNumbers = [...document.querySelectorAll(".sheet-number")].map((el) => Number(el.textContent));
+    // What is on top where one thing passes under another: the corner cell,
+    // the header row past it, and the first cell of a row in view.
+    const top = (x, y) => document.elementFromPoint(x, y)?.closest("td, th");
+    const corner = all[0].children[0].getBoundingClientRect();
+    const below = all[all.indexOf(firstInView) + 2];
+    return {
+      over: [
+        top(corner.left + 10, corner.top + 10) === all[0].children[0],
+        top(corner.right + 60, corner.top + 10)?.parentElement === all[0],
+        top(cellLeft + 10, below.getBoundingClientRect().top + 10) === below.children[0],
+      ],
+      contain: getComputedStyle(below).contain,
+      strip: Math.round(strip.top - wrap.top),
+      head: Math.round(head.top - strip.bottom),
+      firstColumn: Math.round(cellLeft - wrap.left),
+      firstPiece: Math.round(document.querySelector(".sheet-column").getBoundingClientRect().left - wrap.left),
+      // How far the corner over the row numbers reaches under the strip.
+      corner: Math.round(document.querySelector(".sheet-corner").getBoundingClientRect().bottom - strip.bottom),
+      row: all.indexOf(firstInView),
+      numbered: shownNumbers.includes(all.indexOf(firstInView)),
+      classes: document.querySelector(".milkdown").className,
+    };
+  }, SHEET);
+};
+
+// A table that says nothing of it keeps neither in view: its header row
+// and its first column go with the rest, and the frame stays.
+same("at the top, the header row has a grip of its own with the row numbers, and no number", await page.locator('.sheet-number[aria-label="Header row menu"]').allTextContents(), [""]);
+same("nothing is kept in view until the table says so", await frozen(), [false, false]);
+const loose = await scrolled();
+same("scrolled: the strip stays at the top, and the header row and the first column go with the rows", [loose.strip, loose.head, loose.firstColumn, loose.firstPiece], [0, -420, -220, -220]);
+same("scrolled: the corner over the row numbers is the strip's, no header row under it", loose.corner, 0);
+// (A row that is one costs Chromium two layers under a stuck first cell.)
+same("scrolled: a row in view is not a piece of the page painted by itself", loose.contain, "none");
+step("scrolled: the rows in view are the ones numbered", loose.row > 10 && loose.numbered, JSON.stringify(loose));
+step("scrolled: the frame says which way there is more", /is-scrolled-down/.test(loose.classes) && /is-scrolled-right/.test(loose.classes), loose.classes);
 await page.screenshot({ path: SHOTS + "sheet-scrolled.png" });
 await scrollTo(0, 0);
+
+// Freeze in the bar: the table says so in its own Markdown, and its sheet
+// keeps the header row and the first column in view.
+const plain = await headerLine();
+await tool("freeze-header");
+await tool("freeze-column");
+same("Freeze, both: the table says so in its header row", (await headerLine()).split(" | ")[0], "| Task <!-- freeze: header --> <!-- freeze: column -->");
+same("and the bar is told both are on", await frozen(), [true, true]);
+same("frozen: the header row has no grip among the row numbers", await page.locator('.sheet-number[aria-label="Header row menu"]').count(), 0);
+const stuck = await scrolled();
+same("frozen, scrolled: the strip and the header row stay at the top", [stuck.strip, stuck.head], [0, 0]);
+same("frozen, scrolled: the first column and its piece of the strip stay beside the row numbers", [stuck.firstColumn, stuck.firstPiece], [40, 40]);
+same("frozen, scrolled: the header row lies over the rows that pass under it, its first cell over theirs, and a row's first cell over its others", stuck.over, [true, true, true]);
+same("frozen, scrolled: the corner reaches down the header row", stuck.corner, 25);
+same("frozen, scrolled: a row in view is not a piece of the page painted by itself", stuck.contain, "none");
+step("frozen, scrolled: the rows in view are the ones numbered", stuck.row > 10 && stuck.numbered, JSON.stringify(stuck));
+await page.screenshot({ path: SHOTS + "sheet-scrolled-frozen.png" });
+await scrollTo(0, 0);
+await tool("freeze-header");
+same("the header row let go alone: the table says the first column only", (await headerLine()).split(" | ")[0], "| Task <!-- freeze: column -->");
+const half = await scrolled();
+same("scrolled then: the first column stays and the header row goes", [half.firstColumn, half.firstPiece, half.head, half.corner], [40, 40, -420, 0]);
+await scrollTo(0, 0);
+await tool("freeze-column");
+same("both let go: the table's Markdown is as it was", await headerLine(), plain);
 
 /* ---------- The pointer ---------- */
 
@@ -443,9 +489,11 @@ const long = await page.evaluate((rows) => {
 }, ROWS);
 step("the selected cell shows all it holds, over the rows under it, and no row moves", long.cell > 40 && long.row === 25 && long.nextTop === 25, JSON.stringify(long));
 await page.screenshot({ path: SHOTS + "sheet-long-cell.png" });
-// Scrolled sideways until it lies partly under the first column, it hangs
-// over the cells of the row under it and under that row's first cell. (In
-// a narrower window: this one shows nearly all of the sheet.)
+// With the first column frozen: scrolled sideways until it lies partly
+// under that column, it hangs over the cells of the row under it and under
+// that row's first cell. (In a narrower window: this one shows nearly all
+// of the sheet.)
+await tool("freeze-column");
 await page.setViewportSize({ width: 760, height: 800 });
 await sleep(300);
 const hangs = await (async () => {
@@ -468,7 +516,7 @@ const hangs = await (async () => {
     };
   }, ROWS);
 })();
-same("scrolled under the first column, it hangs under the first cell of the row below and over that row's other cells", hangs, { under: 30, hangs: true, first: true, cell: true });
+same("scrolled under a frozen first column, it hangs under the first cell of the row below and over that row's other cells", hangs, { under: 30, hangs: true, first: true, cell: true });
 await page.setViewportSize({ width: 1280, height: 800 });
 await sleep(300);
 // Scrolled sideways until it lies partly under the first column, the cell is
@@ -491,9 +539,16 @@ await click(4, 2);
 const clear = await cutOff();
 await page.evaluate((by) => document.querySelector(".editor-wrap").scrollBy(by, 0), 30 - clear.under);
 await sleep(250);
-same("scrolled under the first column, the selected cell is cut off at its edge", await cutOff(), { under: 30, said: 30, first: true, cell: true });
+same("scrolled under a frozen first column, the selected cell is cut off at its edge", await cutOff(), { under: 30, said: 30, first: true, cell: true });
 await scrollTo(0, 0);
 same("and is whole again once it is clear of it", [(await cutOff()).said, clear.said], [0, 0]);
+// Under a first column that goes with the rest, nothing is cut off.
+await tool("freeze-column");
+await click(4, 2);
+await page.evaluate(() => document.querySelector(".editor-wrap").scrollBy(60, 0));
+await sleep(250);
+same("no first column kept in view: the selected cell is cut off at nothing", (await cutOff()).said, 0);
+await scrollTo(0, 0);
 await click(2, 2);
 await page.locator("#wrap").click();
 await sleep(300);
@@ -769,8 +824,10 @@ await clickSpare(8, 4);
 await paste("a\tb\nc\td");
 same("cells pasted in a spare cell fill from there, the table grown to hold them", [await rowCount(), await text(8, 4), await text(9, 5), await facts()], [9, "a", "d", "Tasks: 8 rows · 5 columns"]);
 
-// The last spare row is in view when the arrows reach it, and they stop there.
-await open("open=1", SMALL);
+// The last spare row is in view when the arrows reach it, and they stop
+// there. (This table keeps its header row in view.)
+await open("open=1", SMALL.replace("| Task |", "| Task <!-- freeze: header --> |"));
+const kept = await md();
 await clickSpare(6, 2);
 const last = 5 + (await grid()).numbers.length;
 for (let i = 0; i < last + 3; i++) await page.keyboard.press("ArrowDown");
@@ -782,7 +839,7 @@ const foot = await page.evaluate(() => {
 });
 same("the arrows stop at the grid's last row, which the sheet has scrolled to", [await spare(), foot.inView], [[last, 2], true]);
 step(
-  "and the header row is still in view there, over the spare rows",
+  "and a frozen header row is still in view there, over the spare rows",
   await page.evaluate((rows) => {
     const head = document.querySelector(`${rows} > :nth-child(2)`);
     const at = head.getBoundingClientRect();
@@ -798,7 +855,7 @@ const side = await page.evaluate(() => {
   return on.left >= wrap.left && on.right <= wrap.right + 1;
 });
 same("and at its last column, scrolled to as well", [await spare(), side], [[last, 3 + Math.round((await grid()).more.width / (await grid()).wide)], true]);
-step("walking the grid to its corner changed nothing", (await md()) === small);
+step("walking the grid to its corner changed nothing", (await md()) === kept);
 
 // Rows that wrap: the spare stretch beside a row is as tall as the row.
 await open("open=1", SMALL.replace("Billing migration", "Billing migration ".repeat(12).trim()));
@@ -818,6 +875,14 @@ await clickSpare(8, 2);
 await page.keyboard.press(`${MOD}+Alt+Enter`);
 await sleep(400);
 same("the key back to the note, from a spare cell: the note, at the table's cell nearest it", [await shown(), await selected()], [false, [[5, 2]]]);
+
+// What every reader makes of a table's markers (table-colour-fixture.json):
+// here, what its sheet keeps in view.
+for (const one of JSON.parse(readFileSync(new URL("./table-colour-fixture.json", import.meta.url), "utf8")).cases) {
+  if (!one.frozen) continue;
+  await open("open=1", `# Fixture\n\n${one.markdown}\n`);
+  same(`the fixture, ${one.name}: what its sheet keeps in view`, await frozen(), [one.frozen.includes("header"), one.frozen.includes("column")]);
+}
 
 /* ---------- A sheet that cannot be changed ---------- */
 

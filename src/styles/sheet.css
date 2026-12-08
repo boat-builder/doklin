@@ -134,9 +134,13 @@
   overflow-wrap: normal;
 }
 
-/* The header row and the first column stay in view. Cells that stay lie
-   over the wash of selected ones passing under them, and the header row
-   over the first cells of the rows passing under it.
+/* What the table says is frozen stays in view (tableColour.ts; the editor
+   says which on the table's block, `dk-sheet-frozen-header` and
+   `dk-sheet-frozen-column`): the header row while the sheet is scrolled
+   down, the first column while it is scrolled sideways. Neither does
+   unless the table says so. Cells that stay lie over the wash of selected
+   ones passing under them, and the header row over the first cells of the
+   rows passing under it.
 
    A row that is drawn is no layer of its own here. What a row is cut off
    at its box by (`contain`, far above) also has it painted as one piece,
@@ -149,13 +153,13 @@
   contain: none;
 }
 
-.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr > :first-child {
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-frozen-column tr > :first-child {
   position: sticky;
   left: var(--dk-sheet-gutter);
   z-index: 3;
 }
 
-.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr:first-child {
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-frozen-header tr:first-child {
   position: sticky;
   top: var(--dk-sheet-strip);
   z-index: 4;
@@ -163,19 +167,19 @@
   content-visibility: visible;
 }
 
-.milkdown.is-scrolled-right .ProseMirror.dk-sheet-on .dk-sheet tr > :first-child {
+.milkdown.is-scrolled-right .ProseMirror.dk-sheet-on .dk-sheet-frozen-column tr > :first-child {
   box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.22);
 }
 
-.milkdown.is-scrolled-down .ProseMirror.dk-sheet-on .dk-sheet tr:first-child {
+.milkdown.is-scrolled-down .ProseMirror.dk-sheet-on .dk-sheet-frozen-header tr:first-child {
   box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.22);
 }
 
 /* The cell that shows all it holds: the one selected alone, or typed in.
    It keeps its column's width and lies over the rows under it; its row is
    the one row that is not cut off at its box. Where it is scrolled under
-   the first column it is cut off at that column's edge (the frame says how
-   far that is, to the cell itself: `--dk-sheet-under` on it). */
+   a frozen first column it is cut off at that column's edge (the frame
+   says how far that is, to the cell itself: `--dk-sheet-under` on it). */
 .milkdown .ProseMirror.dk-sheet-on .dk-sheet tr.dk-sheet-open-row {
   position: relative;
   z-index: 2;
@@ -183,7 +187,7 @@
   content-visibility: visible;
 }
 
-.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr:first-child.dk-sheet-open-row {
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-frozen-header tr:first-child.dk-sheet-open-row {
   position: sticky;
   z-index: 4;
 }
@@ -201,7 +205,7 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
-.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr > .dk-sheet-open:first-child {
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-frozen-column tr > .dk-sheet-open:first-child {
   z-index: 3;
   clip-path: none;
 }
@@ -212,6 +216,30 @@
   overflow: visible;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A cell that holds a comment says so in its corner (sheetTools.ts): the
+   words it is on may be cut off with the rest of the line. In the
+   comment's own colour (App.css: the accent an anchor is tinted with), and
+   gone with the comment layer. The cell holds its mark, and a frozen first
+   cell goes on sticking: that rule is the stronger one. */
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-commented {
+  position: relative;
+}
+
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-commented::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border: 4px solid transparent;
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  pointer-events: none;
+}
+
+.comments-off .milkdown .ProseMirror.dk-sheet-on .dk-sheet .dk-sheet-commented::before {
+  content: none;
 }
 
 /* Typed in: the outline a selected cell has, around the caret's. */
@@ -261,7 +289,8 @@
    own: a stretch of them is one box with their rules drawn on it.
 
    Beside the table's rows the stretch is the row's own, so it is as tall
-   as its row and moves with it (the header row's stays in view with it). */
+   as its row and moves with it (a frozen header row's stays in view with
+   it). */
 .milkdown .ProseMirror.dk-sheet-on .dk-sheet tr::after {
   content: "";
   grid-area: 1 / -2 / 2 / -1;
@@ -285,7 +314,7 @@
   content-visibility: visible;
 }
 
-.milkdown .ProseMirror.dk-sheet-on .dk-sheet tr:first-child.dk-sheet-spare-row {
+.milkdown .ProseMirror.dk-sheet-on .dk-sheet-frozen-header tr:first-child.dk-sheet-spare-row {
   position: sticky;
   z-index: 4;
 }
@@ -303,12 +332,12 @@
 
 /* Under the table: the frame's box, as wide as the table's rows are with
    their stretch, with a strip under each of the table's columns and one
-   under the spare ones. The first column's strip stays in view as its
-   cells do.
+   under the spare ones. A frozen first column's strip stays in view as
+   its cells do.
 
-   The box lies over room the table keeps under its own rows, so that the
-   header row, which stays in view no further than its table goes, stays
-   over the spare rows as well. How tall that room is the frame writes on
+   The box lies over room the table keeps under its own rows, so that a
+   frozen header row, which stays in view no further than its table goes,
+   stays over the spare rows as well. How tall that room is the frame writes on
    the table's block as that block's own `grid-template-rows`, which says
    nothing of a block; everything down to the rows' holder takes it by
    name, and what stands in the room is as tall as it says (the same way
@@ -341,13 +370,13 @@
     var(--sheet);
 }
 
-.milkdown.is-sheet .sheet-spare > .sheet-spare-column:first-child {
+.milkdown.is-sheet.has-frozen-column .sheet-spare > .sheet-spare-column:first-child {
   position: sticky;
   left: var(--dk-sheet-gutter);
   z-index: 3;
 }
 
-.milkdown.is-sheet.is-scrolled-right .sheet-spare > .sheet-spare-column:first-child {
+.milkdown.is-sheet.has-frozen-column.is-scrolled-right .sheet-spare > .sheet-spare-column:first-child {
   box-shadow: 6px 0 8px -6px rgba(0, 0, 0, 0.22);
 }
 
@@ -387,8 +416,10 @@
 }
 
 /* The frame. The strip is stuck to the top of the pane and the row numbers
-   to its left; the corner where they meet is stuck both ways and covers the
-   numbers passing under the header row. */
+   to its left; the corner where they meet is stuck both ways. Over a
+   frozen header row it reaches down that row, and covers the numbers
+   passing under it (`has-frozen-header`, the frame's own word for what the
+   table says; `has-frozen-column` likewise). */
 .milkdown.is-sheet > .sheet-strip {
   position: sticky;
   top: 0;
@@ -419,8 +450,12 @@
   z-index: 3;
   flex: none;
   width: var(--dk-sheet-gutter);
-  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
+  height: var(--dk-sheet-strip);
   border-width: 0 1px 1px 0 !important;
+}
+
+.milkdown.is-sheet.has-frozen-header .sheet-corner {
+  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
 }
 
 .milkdown.is-sheet .sheet-column {
@@ -430,10 +465,9 @@
   height: var(--dk-sheet-strip);
 }
 
-/* The first column's piece stays with its column. */
-.milkdown.is-sheet .sheet-column:first-of-type {
+/* A frozen first column's piece stays with its column. */
+.milkdown.is-sheet.has-frozen-column .sheet-column:first-of-type {
   position: sticky;
-  left: var(--dk-sheet-gutter);
   z-index: 2;
   flex: none;
 }
@@ -481,16 +515,22 @@
   color: var(--on-fill);
 }
 
-/* A column's right edge, in the strip and down the header row: dragged to
-   resize the column, double-clicked to fit it. */
+/* A column's right edge, in the strip, and down the header row while
+   that is right under the strip (the sheet is at its top, or the row is
+   frozen): dragged to resize the column, double-clicked to fit it. */
 .milkdown.is-sheet .sheet-edge {
   position: absolute;
   top: 0;
   right: -4px;
   z-index: 1;
   width: 9px;
-  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
+  height: var(--dk-sheet-strip);
   cursor: col-resize;
+}
+
+.milkdown.is-sheet:not(.is-scrolled-down) .sheet-edge,
+.milkdown.is-sheet.has-frozen-header .sheet-edge {
+  height: calc(var(--dk-sheet-strip) + var(--dk-sheet-head, var(--dk-sheet-row)));
 }
 
 .milkdown.is-sheet .sheet-edge::after {

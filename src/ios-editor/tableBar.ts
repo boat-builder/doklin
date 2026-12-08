@@ -14,13 +14,15 @@
 // part asked for, and at the column's for More, which has the most to do
 // in it. What the first two hold is the Mac's menus' own list
 // (tableMenus.ts); each of the first three has the colours its part can
-// take, and the table's part the switch for its stripes. The part shown
-// says what the selection is: its column, its row, its cell (or the cells
-// selected, where they are no whole column or row), or as it was. So what
-// an entry will change is outlined in the note above the panel, and an
-// entry is a command on the selection as everywhere else. The cell the
-// panel is about is kept through that (a column selected whole no longer
-// says which row it was opened from).
+// take, and the table's part the switches that are the table's own: its
+// stripes and, on a device that shows a table as a sheet, what the sheet
+// keeps in view (a table's own screen on an iPhone freezes nothing). The
+// part shown says what the selection is: its column, its row, its cell (or
+// the cells selected, where they are no whole column or row), or as it
+// was. So what an entry will change is outlined in the note above the
+// panel, and an entry is a command on the selection as everywhere else.
+// The cell the panel is about is kept through that (a column selected
+// whole no longer says which row it was opened from).
 //
 // The panel stays while its entries are run, and the app is sent it again
 // whenever what it holds changes. It goes when the grips say so (the
@@ -38,7 +40,7 @@ import { cellAfter, cellBefore, lineBreak } from "../tableCells";
 import { tableAs } from "../tableClipboard";
 import { cellPosition, columnsAt, insertColumn, insertRow, rowsAt, selectedLines, type Lines } from "../tableCommands";
 import { TABLE_MENU_EVENT, askCellMenu, tableKeysBack, tableMenuClosed, type TableMenuAsk } from "../tableGrips";
-import { colourMenu, columnMenu, deleteTableAction, rowMenu, sheetAction, type ColourMenu, type TableAction } from "../tableMenus";
+import { colourMenu, columnMenu, deleteTableAction, rowMenu, sheetAction, tableSwitches, type ColourMenu, type TableAction, type TableSwitch } from "../tableMenus";
 import { sheetShown } from "../tableSheet";
 
 /** Where in a table the selection is, for the bar: null outside one. */
@@ -106,7 +108,15 @@ const COPIES: { name: string; label: string; format: "markdown" | "csv" }[] = [
   { name: "copy-csv", label: "Copy as CSV", format: "csv" },
 ];
 
-const STRIPES = "stripes";
+
+/** The table's own switches, as its part of the panel lists them. What a
+ *  sheet keeps in view says in its own words what it is: the Mac's bar has
+ *  the two under one heading (SheetBar.tsx). */
+function ownSwitches(state: EditorState, lines: Lines): TableSwitch[] {
+  const own = tableSwitches(state, lines.start - 1);
+  if (!own) return [];
+  return [own.stripes, ...(sheetAction(state) ? own.freeze.map((it) => ({ ...it, label: `Freeze ${it.label.toLowerCase()}` })) : [])];
+}
 const tintName = (name: string) => `tint-${name}`;
 const tints = (menu: ColourMenu | null): PanelTint[] =>
   (menu?.tints ?? []).map((it) => ({ name: tintName(it.name), label: it.label, colour: it.colour, chosen: it.chosen }));
@@ -225,7 +235,6 @@ export class TablePanelSession {
     const selected = (lines.bottom - lines.top) * (lines.right - lines.left);
     // A note that cannot be changed has no colours to choose.
     const editable = this.view.editable;
-    const stripes = colourMenu(state, "cell")?.stripes;
     const none = { change: [], sort: [], align: [], tints: [], switches: [], copy: [], remove: [] };
     const panel: TablePanel =
       this.shown === "column"
@@ -260,7 +269,7 @@ export class TablePanelSession {
                 shown: "table",
                 title: `Table of ${count(lines.height - 1, "row")} and ${count(lines.width, "column")}`,
                 change: [sheetAction(state)].flatMap((it) => (it ? [entry(it)] : [])),
-                switches: editable && stripes ? [{ name: STRIPES, label: stripes.label, on: stripes.on }] : [],
+                switches: editable ? ownSwitches(state, lines).map(({ name, label, on }) => ({ name, label, on })) : [],
                 copy: COPIES.map(({ name, label }) => ({ name, label, enabled: true, danger: false })),
                 remove: [entry(deleteTableAction)],
               };
@@ -291,13 +300,10 @@ export class TablePanelSession {
     if (!this.view.editable) return null;
     const column = part === "column" ? columnMenu(state) : null;
     const row = part === "row" ? rowMenu(state) : null;
-    const colours = colourMenu(state, part === "table" ? "cell" : part);
     const colour: { name: string; command: Command }[] =
       part === "table"
-        ? colours
-          ? [{ name: STRIPES, command: colours.stripes.command }]
-          : []
-        : (colours?.tints ?? []).map((it) => ({ name: tintName(it.name), command: it.command }));
+        ? ownSwitches(state, lines)
+        : (colourMenu(state, part)?.tints ?? []).map((it) => ({ name: tintName(it.name), command: it.command }));
     const commands: { name: string; command: Command }[] = column
       ? [...column.change, column.fit, ...column.sort, ...column.remove, ...column.align.map((it) => ({ name: `align-${it.to}`, command: it.command }))]
       : row

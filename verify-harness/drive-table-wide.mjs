@@ -490,19 +490,21 @@ await poll(async () => (await page.locator(".find-bar").count()) === 0);
 
 // The long table as a sheet with Wrap on, where its rows are as high as
 // what they hold: the rows near what shows are kept drawn there too, and
-// the place it is left at is kept by the row under its header row.
+// the place it is left at is kept by the row at the top of what scrolls
+// (under the strip; under the header row where the table keeps that in
+// view, which this one does not).
 const BAR = PANE.replace(" .editor-wrap", "");
 await scrollPane(0);
 await page.locator(`${PANE} .dk-table tbody > tr`).nth(3).locator(":scope > :nth-child(2)").click();
 await page.keyboard.press(`${MOD}+Alt+Enter`);
 await poll(() => page.evaluate((PANE) => !!document.querySelector(`${PANE} .ProseMirror.dk-sheet-on`), PANE));
-await page.locator(`${BAR} .sheet-bar-button`, { hasText: "Wrap" }).click();
+await page.locator(`${BAR} [data-tool="wrap"]`).click();
 await settle(400);
 const sheetTop = () =>
   page.evaluate((PANE) => {
     const pane = document.querySelector(PANE);
     const all = [...pane.querySelectorAll(".dk-sheet tbody > tr")];
-    const edge = all[0].getBoundingClientRect().bottom;
+    const edge = Math.max(pane.querySelector(".sheet-strip").getBoundingClientRect().bottom, all[0].getBoundingClientRect().bottom);
     const row = all.findIndex((tr, i) => i > 0 && tr.getBoundingClientRect().bottom > edge);
     return row < 0 ? null : { row, above: Math.round(edge - all[row].getBoundingClientRect().top) };
   }, PANE);
@@ -513,7 +515,7 @@ const sheetRows = await page.evaluate((PANE) => {
   const at = pane.getBoundingClientRect();
   const all = [...pane.querySelectorAll(".dk-sheet tbody > tr")];
   const kept = (tr) => tr.classList.contains("dk-row-kept");
-  // Under the header row, which is stuck at the top wherever the sheet is.
+  // The header row apart: it is with the rows at the sheet's top.
   const seen = all.map((tr, i) => [tr.getBoundingClientRect(), i]).filter(([r, i]) => i > 0 && r.bottom > at.top && r.top < at.bottom).map(([, i]) => i);
   const [first, last] = [seen[0], seen[seen.length - 1]];
   return { first, last, seen: seen.every((i) => kept(all[i])), before: kept(all[first - 5]), after: kept(all[last + 5]), kept: all.filter(kept).length };

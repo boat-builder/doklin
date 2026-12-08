@@ -1,15 +1,20 @@
 // Verification harness: mounts the REAL Editor with a host that keeps
 // sheets (src/tableSheet.ts), so a table shown as a sheet can be driven by
 // a browser without the app around it. The document is the URL's hash when
-// it has one; ?rows=N&cols=M makes a table that size instead; ?open=1 opens
-// the note's first table as a sheet as the editor is made; ?ro=1 mounts it
-// read-only. The buttons above the pane do what the app's bar does.
+// it has one; ?rows=N&cols=M makes a table that size instead, and
+// ?frozen=header,column has that table say what its sheet keeps in view;
+// ?open=1 opens the note's first table as a sheet as the editor is made;
+// ?ro=1 mounts it read-only. The buttons above the pane do what the app's
+// bar does with the sheet itself; a tool of the bar's is asked for by its
+// name, as the bar asks (window.__tool), and what the editor says the
+// tools show is window.__sheet.tools.
 // window.__md is the live markdown, window.__sheet what the editor last
 // reported and what the host has open, and window.__opened the links
 // followed. Not part of the app.
 import { StrictMode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Editor, { type EditorHandle } from "../src/Editor";
+import type { SheetTools } from "../src/sheetTools";
 import type { OpenSheet, SheetReport, SheetTable } from "../src/tableSheet";
 import { tableSignature } from "../src/tableWidths";
 import "../src/App.css";
@@ -18,8 +23,9 @@ import "./harness.css";
 declare global {
   interface Window {
     __md: string;
-    __sheet: { report: SheetReport | null; open: OpenSheet[]; shown: string | null; wrap: boolean };
+    __sheet: { report: SheetReport | null; open: OpenSheet[]; shown: string | null; wrap: boolean; tools: SheetTools | null };
     __opened: { href: string; newTab: boolean }[];
+    __tool: (name: string) => void;
   }
 }
 
@@ -30,8 +36,9 @@ const STATUS = ["In review", "Drafting", "At risk", "Done", "Not started"];
 const LONG =
   "Blocked on the invoice export. Sam is asking the bank for a test file, and the answer decides whether this ships in December or moves to the January list.";
 
-/** A table of `rows` rows under its header and `cols` columns. */
-function bigTable(rows: number, cols: number): string {
+/** A table of `rows` rows under its header and `cols` columns, which says
+ *  in its first header cell what of it a sheet keeps in view. */
+function bigTable(rows: number, cols: number, frozen: string[]): string {
   const names = ["Task", "Owner", "Status", "Days", "Notes", "Ticket", "Area", "Reviewer", "Updated", "Sprint", "Risk", "Due"];
   const head = Array.from({ length: cols }, (_, c) => names[c] ?? `Column ${c + 1}`);
   const cell = (r: number, c: number): string => {
@@ -50,19 +57,21 @@ function bigTable(rows: number, cols: number): string {
         return `${head[c].slice(0, 3).toUpperCase()}-${r + 1}`;
     }
   };
-  const lines = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
+  const said = frozen.map((of) => ` <!-- freeze: ${of} -->`).join("");
+  const lines = [`| ${head.map((name, c) => (c ? name : name + said)).join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
   for (let r = 0; r < rows; r++) lines.push(`| ${head.map((_, c) => cell(r, c)).join(" | ")} |`);
   return lines.join("\n");
 }
 
 const rows = Number(query.get("rows") ?? 0);
 const cols = Number(query.get("cols") ?? 12);
+const frozen = (query.get("frozen") ?? "").split(",").filter(Boolean);
 const DOC =
   location.hash.length > 1
     ? decodeURIComponent(location.hash.slice(1))
-    : `# Launch plan\n\nEverything that has to be ready before the launch.\n\n## Tasks\n\n${bigTable(rows || 40, cols)}\n\nBelow the table.\n\n## People\n\n| Name | Role |\n| --- | --- |\n| Ada | Engineer |\n| Grace | Admiral |\n\nThe end.\n`;
+    : `# Launch plan\n\nEverything that has to be ready before the launch.\n\n## Tasks\n\n${bigTable(rows || 40, cols, frozen)}\n\nBelow the table.\n\n## People\n\n| Name | Role |\n| --- | --- |\n| Ada | Engineer |\n| Grace | Admiral |\n\nThe end.\n`;
 window.__md = DOC;
-window.__sheet = { report: null, open: [], shown: null, wrap: false };
+window.__sheet = { report: null, open: [], shown: null, wrap: false, tools: null };
 window.__opened = [];
 
 /** The first table of a markdown document, as a sheet is asked for it. */
@@ -74,7 +83,9 @@ function firstTable(md: string): SheetTable | null {
   const headers = lines[at]
     .slice(1, -1)
     .split("|")
-    .map((text) => text.trim());
+    // What a header cell says of the table (colour, stripes, what a sheet
+    // keeps in view) is none of its words.
+    .map((text) => text.replace(/<!--.*?-->/g, "").trim());
   return { signature: tableSignature(headers.length, headers), nth: 0 };
 }
 
@@ -84,13 +95,15 @@ function Harness() {
   const [shown, setShown] = useState<string | null>(first ? "s1" : null);
   const [wrap, setWrap] = useState(query.get("wrap") === "1");
   const [report, setReport] = useState<SheetReport | null>(null);
+  const [tools, setTools] = useState<SheetTools | null>(null);
   const editor = useRef<EditorHandle>(null);
   const wrapEl = useRef<HTMLDivElement>(null);
   const next = useRef(first ? 2 : 1);
   // Where each view was scrolled to, as the app keeps it.
   const scrolls = useRef(new Map<string, { top: number; left: number }>());
   const reveal = useRef(false);
-  window.__sheet = { report, open, shown, wrap };
+  window.__sheet = { report, open, shown, wrap, tools };
+  window.__tool = (name) => editor.current?.sheetTool(name);
 
   const show = useCallback((id: string | null) => {
     const el = wrapEl.current;
@@ -176,6 +189,7 @@ function Harness() {
             sheets={{
               asked: { open, shown, wrap },
               onReport,
+              onTools: setTools,
               onOpen: (table) => {
                 const have = open.find((s) => s.table.signature === table.signature && s.table.nth === table.nth);
                 const id = have?.id ?? `s${next.current++}`;

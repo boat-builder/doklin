@@ -717,6 +717,11 @@ await command("tableMore");
 await page.evaluate(() => window.doklin.tablePanel("table"));
 shown = await panel();
 same("and its panel offers the sheet, as the Mac's menu words it", shown?.change, [{ name: "sheet", label: "Open as a sheet", enabled: true, danger: false }]);
+same("with what a sheet of the table keeps in view beside its stripes: nothing, until asked", shown?.switches, [
+  { name: "stripes", label: "Striped rows", on: false },
+  { name: "freeze-header", label: "Freeze header row", on: false },
+  { name: "freeze-column", label: "Freeze first column", on: false },
+]);
 await run("table", "sheet");
 await sleep(400);
 let sheet = await sheetSaid();
@@ -746,32 +751,56 @@ step(
 );
 same("one cell selected is not summed", (await sheetSaid())?.summary, null);
 
-await page.evaluate(() => window.scrollTo(300, 600));
-await sleep(500);
-look = await page.evaluate((rows) => {
-  const all = [...document.querySelectorAll(rows)];
-  const inView = all.find((tr, i) => i > 0 && tr.getBoundingClientRect().top > 60);
-  const strip = document.querySelector(".sheet-strip").getBoundingClientRect();
-  const head = all[0].getBoundingClientRect();
-  const first = inView.children[0].getBoundingClientRect();
-  const number = [...document.querySelectorAll(".sheet-number")].find((el) => Math.abs(el.getBoundingClientRect().top - inView.getBoundingClientRect().top) < 2);
-  return {
-    scroll: [Math.round(scrollX), Math.round(scrollY)],
-    strip: Math.round(strip.top),
-    head: Math.round(head.top - strip.bottom),
-    headText: all[0].children[0].textContent,
-    first: Math.round(first.left),
-    number: number ? [Math.round(number.getBoundingClientRect().left), number.textContent, inView.children[0].textContent] : null,
-    classes: document.querySelector(".milkdown").className,
-  };
-}, ROWS);
+// What is where with the page scrolled 300 across and 600 down.
+const scrolledSheet = async () => {
+  await page.evaluate(() => window.scrollTo(300, 600));
+  await sleep(500);
+  const at = await page.evaluate((rows) => {
+    const all = [...document.querySelectorAll(rows)];
+    const inView = all.find((tr, i) => i > 0 && tr.getBoundingClientRect().top > 60);
+    const strip = document.querySelector(".sheet-strip").getBoundingClientRect();
+    const head = all[0].getBoundingClientRect();
+    const first = inView.children[0].getBoundingClientRect();
+    const number = [...document.querySelectorAll(".sheet-number")].find((el) => Math.abs(el.getBoundingClientRect().top - inView.getBoundingClientRect().top) < 2);
+    return {
+      scroll: [Math.round(scrollX), Math.round(scrollY)],
+      strip: Math.round(strip.top),
+      head: Math.round(head.top - strip.bottom),
+      headText: all[0].children[0].textContent,
+      first: Math.round(first.left),
+      number: number ? [Math.round(number.getBoundingClientRect().left), number.textContent, inView.children[0].textContent] : null,
+      classes: document.querySelector(".milkdown").className,
+    };
+  }, ROWS);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await sleep(300);
+  return at;
+};
+look = await scrolledSheet();
 step(
-  "the page scrolls the sheet both ways under its strip, its header row, its row numbers and its first column",
-  look.scroll[0] > 100 && look.scroll[1] === 600 && look.strip === 0 && look.head === 0 && look.headText === "Task" && look.first === 40 && look.number?.[0] === 0 && look.number[2] === `Task number ${look.number[1]}` && /is-scrolled-down/.test(look.classes) && /is-scrolled-right/.test(look.classes),
+  "the page scrolls the sheet both ways under its strip and its row numbers, its header row and first column with the rest",
+  look.scroll[0] > 100 && look.scroll[1] === 600 && look.strip === 0 && look.head === -600 && look.first === 40 - look.scroll[0] && look.number?.[0] === 0 && look.number[2] === `Task number ${look.number[1]}` && /is-scrolled-down/.test(look.classes) && /is-scrolled-right/.test(look.classes),
   JSON.stringify(look),
 );
-await page.evaluate(() => window.scrollTo(0, 0));
-await sleep(300);
+// The table's part of the panel has what the Mac's bar has under Freeze.
+await command("tableMore");
+await page.evaluate(() => window.doklin.tablePanel("table"));
+await run("table", "freeze-header");
+await run("table", "freeze-column");
+shown = await panel();
+same(
+  "Freeze in the table's part of the panel: the table says so in its header row, and the switches are on",
+  [(await written()).markdown.split("\n").find((line) => line.startsWith("| Task")).split(" | ")[0], shown?.switches.slice(1).map((it) => it.on)],
+  ["| Task <!-- freeze: header --> <!-- freeze: column -->", [true, true]],
+);
+await page.evaluate(() => window.doklin.focus());
+await sleep(200);
+look = await scrolledSheet();
+step(
+  "and the sheet then keeps its header row and its first column in view",
+  look.scroll[1] === 600 && look.strip === 0 && look.head === 0 && look.headText === "Task" && look.first === 40,
+  JSON.stringify(look),
+);
 
 const rowHeights = () => page.evaluate((rows) => [...document.querySelectorAll(rows)].slice(1, 5).map((tr) => Math.round(tr.getBoundingClientRect().height)), ROWS);
 same("a long cell is cut to one line", await rowHeights(), [25, 25, 25, 25]);

@@ -3,7 +3,8 @@
 //
 // The numbers and the strip are the sheet's grips: what the two grips
 // beside a caret are in the note, here always there, one for every row in
-// view and one for every column. They are made here and do what a grip
+// view (the header row's has no number: rows are counted from the first
+// under it) and one for every column. They are made here and do what a grip
 // does (tableGrips.ts wires each: a click selects the line, a click on a
 // selected one or a right-click asks for its menu, a drag moves it). The
 // strip also holds each column's right edge, which is dragged to resize
@@ -16,6 +17,15 @@
 // while the sheet scrolls; only the numbers themselves are made for the
 // rows in view and their neighbours, since a sheet has thousands of rows.
 //
+// What the table says is frozen (tableColour.ts) stays in view with the
+// frame: the header row under the strip, the first column beside the
+// numbers. The cells stick themselves (styles/sheet.css, by the classes
+// the editor gives the table); the frame says the same on its own element
+// for its own pieces (`has-frozen-header`: the corner reaches down the
+// header row, over the numbers that pass under it; `has-frozen-column`:
+// the first column's piece of the strip and its strip of spare cells stay
+// too), and leaves what is frozen out of what it counts as scrolled.
+//
 // The frame also draws the sheet's spare cells (tableSpare.ts): the grid
 // goes on past the table's last column and under its last row, as far as
 // fills the pane wherever the sheet is scrolled to. Beside the table's rows
@@ -24,9 +34,9 @@
 // the row holds. Under the table the spare rows are one box of the frame's,
 // with a strip under every column of the table and one under the spare
 // columns. That box lies over room the table itself keeps under its rows
-// (how much is written on the table's block, beside its widths), so the
-// header row, which stays in view for as long as its table is tall, stays
-// over the spare rows too. None of it is in the note: a spare cell is told
+// (how much is written on the table's block, beside its widths), so a
+// frozen header row, which stays in view for as long as its table is tall,
+// stays over the spare rows too. None of it is in the note: a spare cell is told
 // from a point of the window, and the one selected is outlined, by where
 // it would be.
 //
@@ -251,10 +261,13 @@ export class SheetFrame {
     this.under.addEventListener("mousedown", (event) => pressSpare(this.view, event));
     this.under.addEventListener("contextmenu", spareMenu);
     spareGridBy(view, () => this.grid());
-    coveredBy(view, () => ({
-      top: this.strip.offsetHeight + this.head,
-      left: this.gutter.offsetWidth + (this.widths[0] ?? 0),
-    }));
+    coveredBy(view, () => {
+      const frozen = sheetOf(this.view.state)?.frozen;
+      return {
+        top: this.strip.offsetHeight + (frozen?.header ? this.head : 0),
+        left: this.gutter.offsetWidth + (frozen?.column ? (this.widths[0] ?? 0) : 0),
+      };
+    });
   }
 
   destroy() {
@@ -294,6 +307,8 @@ export class SheetFrame {
       this.auto = null;
       this.drawn = "";
     }
+    host?.classList.toggle("has-frozen-header", sheet.frozen.header);
+    host?.classList.toggle("has-frozen-column", sheet.frozen.column);
     const saved = savedWidths(sheet.table);
     const header = sheet.table.firstChild;
     let measured = this.auto && this.auto.id === sheet.id ? this.auto : null;
@@ -362,16 +377,17 @@ export class SheetFrame {
       edge.addEventListener("pointerdown", (event) => this.resize(col, event));
       edge.addEventListener("dblclick", () => fitSheetColumns(this.view, [col]));
       column.append(el, edge);
-      // Before the spare columns' part: the first column's piece is found
-      // by being the strip's first (styles/sheet.css).
+      // Before the spare columns' part: the first column's piece, which
+      // stays in view with a frozen column, is found by being the strip's
+      // first (styles/sheet.css).
       this.strip.insertBefore(column, this.stripMore);
       this.pieces.push({ grip: this.grip(el, "column"), column, edge });
     }
     let left = 0;
     this.pieces.forEach(({ column }, col) => {
-      // The first column's piece is stuck beside the row numbers, as its
-      // cells are (styles/sheet.css); the others are placed along the strip.
-      column.style.left = col === 0 ? "" : `calc(var(--dk-sheet-gutter) + ${left}px)`;
+      // Placed along the strip. The first column's piece is where it
+      // stays when its column is frozen (styles/sheet.css).
+      column.style.left = `calc(var(--dk-sheet-gutter) + ${left}px)`;
       column.style.width = `${this.widths[col]}px`;
       left += this.widths[col];
     });
@@ -437,8 +453,8 @@ export class SheetFrame {
         if (this.under.contains(target)) {
           const box = this.under.getBoundingClientRect();
           row = map.height + Math.floor((y - box.top) / (box.height / rows));
-          // The strip the pointer is on says which column: the first one's
-          // stays in view over the others.
+          // The strip the pointer is on says which column: a frozen first
+          // one's stays in view over the others.
           const strip = this.unders.findIndex((el) => el.contains(target));
           col = strip >= 0 ? strip : map.width + Math.floor((x - more.left) / wide);
         } else if (target instanceof HTMLTableRowElement && block.contains(target)) {
@@ -516,12 +532,15 @@ export class SheetFrame {
     const rows = body.children;
     const head = rows[0].getBoundingClientRect().height;
 
-    // The rows in view: the first whose bottom is under the header row, to
-    // the last whose top is above the scroller's bottom.
+    // The rows in view: the first whose bottom is under the strip, and
+    // under the header row where that is frozen, to the last whose top is
+    // above the scroller's bottom.
+    const frozen = sheet.frozen;
+    const least = frozen.header ? 1 : 0;
     const port = portOf(scroller);
-    const top = port.top + this.strip.offsetHeight + head;
+    const top = port.top + this.strip.offsetHeight + (frozen.header ? head : 0);
     const bottom = port.top + port.height;
-    let low = 1;
+    let low = least;
     let high = rows.length;
     while (low < high) {
       const mid = (low + high) >> 1;
@@ -535,7 +554,7 @@ export class SheetFrame {
     // Everything else that is read from the page is read here, before
     // anything is written to it: a write between two reads would have the
     // page laid out again for each.
-    const from = Math.max(1, first - ROWS_AHEAD);
+    const from = Math.max(least, first - ROWS_AHEAD);
     const to = Math.min(rows.length, last + ROWS_AHEAD);
     const origin = this.rail.getBoundingClientRect().top;
     const boxes: { top: number; height: number }[] = [];
@@ -546,11 +565,12 @@ export class SheetFrame {
     // The table's own rows: where they end, the spare ones begin.
     const height = this.under.getBoundingClientRect().top - body.getBoundingClientRect().top;
     // The cell that shows all it holds lies over the rows under it, and
-    // would lie over their first cells too where it is scrolled under the
-    // first column: it is cut off at that column's edge.
+    // would lie over their first cells too where it is scrolled under a
+    // frozen first column: it is cut off at that column's edge.
     const open = sheet.wrap ? null : body.querySelector<HTMLElement>(".dk-sheet-open");
     const fixed = rows[0].firstElementChild?.getBoundingClientRect().right ?? 0;
-    const under = open && open.parentElement?.firstElementChild !== open ? fixed - open.getBoundingClientRect().left : 0;
+    const under =
+      frozen.column && open && open.parentElement?.firstElementChild !== open ? fixed - open.getBoundingClientRect().left : 0;
     const tall = !!open && open.offsetHeight > (open.parentElement?.offsetHeight ?? 0) + 1;
     // Columns of the table lie past the pane's right edge: the spare ones
     // always do, and say nothing.
@@ -588,8 +608,9 @@ export class SheetFrame {
     for (let index = from; index < to; index++) {
       let number = this.numbers.get(index);
       if (!number) {
-        const el = button("sheet-number", "Row menu");
-        el.textContent = String(index);
+        // The header row's has no number: rows are counted from under it.
+        const el = button("sheet-number", index === 0 ? "Header row menu" : "Row menu");
+        if (index > 0) el.textContent = String(index);
         this.rail.append(el);
         number = this.grip(el, "row");
         this.numbers.set(index, number);
@@ -613,8 +634,8 @@ export class SheetFrame {
 
     // Which rows a selection too big to mark whole is marked in: moved on
     // when the view comes near the end of them. The editor hears that and
-    // how far the open cell is under the first column, to the tenth of a
-    // pixel: the cell is cut off there.
+    // how far the open cell is under a frozen first column, to the tenth
+    // of a pixel: the cell is cut off there.
     let near = this.near;
     if (!near || first - near.from < Math.min(ROWS_MARGIN, first) || near.to - last < Math.min(ROWS_MARGIN, rows.length - last)) {
       near = this.near = { from: Math.max(0, first - ROWS_MARKED), to: Math.min(rows.length, last + ROWS_MARKED) };
@@ -646,7 +667,16 @@ export class SheetFrame {
     this.strip.style.removeProperty("--dk-sheet-head");
     this.more.style.removeProperty("--dk-sheet-port-width");
     this.more.style.removeProperty("--dk-sheet-port-height");
-    this.host.classList.remove("is-sheet", "is-scrolled-down", "is-scrolled-right", "has-more-right", "has-tall-cell", "is-resizing-column");
+    this.host.classList.remove(
+      "is-sheet",
+      "is-scrolled-down",
+      "is-scrolled-right",
+      "has-more-right",
+      "has-tall-cell",
+      "has-frozen-header",
+      "has-frozen-column",
+      "is-resizing-column",
+    );
     for (const number of this.numbers.values()) number.el.remove();
     this.numbers.clear();
     this.host = null;

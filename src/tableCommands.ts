@@ -31,7 +31,7 @@ import {
   type Transaction,
 } from "@milkdown/kit/prose/state";
 import { CellSelection, TableMap, cellAround, deleteCellSelection, deleteTable } from "@milkdown/kit/prose/tables";
-import { colourNamed, type TableColour } from "./tableColour";
+import { colourNamed, frozenSaid, type Frozen, type FrozenSet, type TableColour } from "./tableColour";
 import { sortOrder } from "./tableSort";
 
 /* ---------- Where a selection is ---------- */
@@ -588,11 +588,39 @@ export const setColour =
 /** Whether the table the selection is in is striped. */
 export const isStriped = (state: EditorState): boolean => selectedLines(state)?.table.attrs.striped === true;
 
-/** The table the selection is in, striped or not: the other of what it
- *  is. */
+/** Something a table says of itself, said anew in one step: the table at
+ *  `pos`, whatever is selected. False where no table is. */
+const sayOfTable =
+  (pos: number, said: (table: Node) => Record<string, unknown>): Command =>
+  (state, dispatch) => {
+    const table = state.doc.nodeAt(pos);
+    if (!table || table.type.spec.tableRole !== "table") return false;
+    dispatch?.(oneStep(state.tr.setNodeMarkup(pos, null, { ...table.attrs, ...said(table) })));
+    return true;
+  };
+
+/** The table at `pos`, striped or not: the other of what it is. By where
+ *  the table is, for what changes a table from beside it (a sheet's bar: a
+ *  spare cell selected there is in no table). */
+export const toggleStripesAt = (pos: number): Command => sayOfTable(pos, (table) => ({ striped: table.attrs.striped !== true }));
+
+/** The same of the table the selection is in. */
 export const toggleStripes: Command = (state, dispatch) => {
   const lines = selectedLines(state);
-  if (!lines) return false;
-  dispatch?.(oneStep(state.tr.setNodeMarkup(lines.start - 1, null, { ...lines.table.attrs, striped: lines.table.attrs.striped !== true })));
-  return true;
+  return !!lines && toggleStripesAt(lines.start - 1)(state, dispatch);
 };
+
+/* ---------- Frozen ---------- */
+
+/** What a sheet of a table keeps in view (tableColour.ts): its header row
+ *  while it is scrolled down, its first column while it is scrolled
+ *  sideways. The table's own word, so everyone's sheet of it does. */
+export const frozenOf = (table: Node): FrozenSet => frozenSaid(table.attrs.frozen);
+
+/** The table at `pos`, with its header row or its first column frozen or
+ *  not: the other of what it is. */
+export const toggleFrozenAt = (pos: number, of: Frozen): Command =>
+  sayOfTable(pos, (table) => {
+    const frozen = frozenOf(table);
+    return { frozen: { ...frozen, [of]: !frozen[of] } };
+  });

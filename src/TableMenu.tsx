@@ -22,6 +22,7 @@ import { tableAs } from "./tableClipboard";
 import { insertColumn, insertRow, clearCells, deleteColumns, deleteRows, selectedLines } from "./tableCommands";
 import type { TableMenuAsk } from "./tableGrips";
 import { colourMenu, columnMenu, deleteTableAction, rowMenu, sheetAction, type ColourMenu, type TableAction } from "./tableMenus";
+import TintGrid from "./TintGrid";
 
 /** The three lines each way of aligning a column is drawn as. */
 const ALIGN_LINES = { left: "M2 3.5h10M2 7h6M2 10.5h8", center: "M2 3.5h10M4 7h6M3 10.5h8", right: "M2 3.5h10M6 7h6M4 10.5h8" };
@@ -60,27 +61,14 @@ const TINTING = "is-tinting";
 function Tints({ menu, pick }: { menu: ColourMenu; pick: (command: Command) => () => void }) {
   return (
     <div className="table-tints">
-      <div className="table-tints-title">{menu.title}</div>
-      <div className="table-tints-grid" role="group" aria-label={menu.title}>
-        {menu.tints.map((tint) => (
-          <button
-            key={tint.name}
-            type="button"
-            className="table-tint"
-            data-colour={tint.colour ?? undefined}
-            aria-label={tint.label}
-            aria-pressed={tint.chosen}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={pick(tint.command)}
-          >
-            {tint.colour === null && (
-              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                <path d="M2 12L12 2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              </svg>
-            )}
-          </button>
-        ))}
-      </div>
+      <TintGrid
+        title={menu.title}
+        tints={menu.tints}
+        onPick={(name) => {
+          const tint = menu.tints.find((it) => it.name === name);
+          if (tint) pick(tint.command)();
+        }}
+      />
       <div className="sidebar-menu-sep" role="separator" />
       <div className="table-tints-stripes">
         <span>{menu.stripes.label}</span>

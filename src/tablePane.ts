@@ -404,8 +404,8 @@ export class TablePlace {
   }
 
   /** The table is drawn another way that leaves the pane only its rows to
-   *  look after (a sheet: its room is the pane, and its header row sticks
-   *  by itself), or as the note draws it again. Bare, it has the room its
+   *  look after (a sheet: its room is the pane, and its header row is its
+   *  own to keep in view), or as the note draws it again. Bare, it has the room its
    *  block has and nothing lies over it. */
   bare(bare: boolean): void {
     if (bare === this.plain) return;

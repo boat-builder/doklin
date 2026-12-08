@@ -114,6 +114,11 @@ type Props = {
   // (an html page's height): a card is kept above it, or its foot could
   // never be reached. A note's rail has none: it grows its own scroller.
   floor?: number;
+  // The cards stand beside what they are on, not down the pane's edge (a
+  // sheet's selected cell, sheetTools.ts): how far from the left of the
+  // host's space the rail starts, and the floor the open card is kept
+  // above (how far down the pane shows).
+  beside?: { left: number; floor: number };
   // Whom the comments can mention; omit where nobody can be (a folder that
   // doesn't sync).
   people?: RailPeople;
@@ -200,7 +205,8 @@ export default function CommentsRail({
   selfAuthor,
   hoverId = null,
   onHover,
-  floor,
+  floor: ownFloor,
+  beside,
   people,
   links,
   onActivate,
@@ -248,6 +254,7 @@ export default function CommentsRail({
     };
   }, []);
 
+  const floor = beside?.floor ?? ownFloor;
   const tops = useMemo(
     () => layoutCards(threads, heightsRef.current, activeId, floor ?? null),
     // measureTick invalidates when observed card heights change.
@@ -257,7 +264,7 @@ export default function CommentsRail({
 
   if (threads.length === 0) return null;
   return (
-    <div className="comments-rail" aria-label="Comments">
+    <div className={beside ? "comments-rail is-beside" : "comments-rail"} style={beside && { left: `${beside.left}px` }} aria-label="Comments">
       {threads.map((t) => (
         <ThreadCard
           key={t.id}

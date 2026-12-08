@@ -1,5 +1,6 @@
-// The colours of a table and its stripes, as the note's markdown holds
-// them: a hidden comment in the cell that says so.
+// The colours of a table, its stripes, and what of it a sheet keeps in
+// view, as the note's markdown holds them: a hidden comment in the cell
+// that says so.
 //
 //   | Task <!-- table: striped -->        | Status <!-- column: yellow --> |
 //   | ----------------------------------- | ------------------------------ |
@@ -13,7 +14,10 @@
 //
 // The reader works from a cell's source, so the markers are taken out of
 // that before the cell is read as text (`take`): what is left is the cell
-// as the editor has it.
+// as the editor has it. What a sheet keeps in view (`freeze: header`,
+// `freeze: column`, in the header row) is read for that alone: only a
+// sheet freezes anything, and the reader draws the table as it draws any
+// other.
 
 import Foundation
 
@@ -29,12 +33,18 @@ public enum TableColour: String, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// What a table can say a sheet of it keeps in view.
+public enum TableFrozen: String, CaseIterable, Equatable, Sendable {
+    case header, column
+}
+
 /// What one marker says.
 public enum ColourMark: Equatable, Sendable {
     case row(TableColour)
     case column(TableColour)
     case cell(TableColour)
     case striped
+    case freeze(TableFrozen)
 }
 
 /// What a table's markers come to. Rows are counted with the header row,
@@ -67,6 +77,8 @@ public struct TableColours: Equatable, Sendable {
                     case .row(let colour): if rows[r] == nil { rows[r] = colour }
                     case .column(let colour): if columns[c] == nil { columns[c] = colour }
                     case .cell(let colour): if cells[r][c] == nil { cells[r][c] = colour }
+                    // A sheet's to act on, and the reader has none.
+                    case .freeze: break
                     }
                 }
             }
@@ -92,7 +104,7 @@ public struct TableColours: Equatable, Sendable {
 
     /// A comment read as a marker, `<!--` and `-->` included; nil when it
     /// is anything else. `header`: the cell is in the header row, where a
-    /// column's and the table's are said.
+    /// column's and the table's are said, and what a sheet keeps in view.
     static func read(_ comment: Substring, header: Bool) -> ColourMark? {
         guard comment.hasPrefix("<!--"), comment.hasSuffix("-->"), comment.count >= 7 else { return nil }
         let inner = comment.dropFirst(4).dropLast(3)
@@ -103,6 +115,7 @@ public struct TableColours: Equatable, Sendable {
         guard letters(kind), letters(value) else { return nil }
         switch kind.lowercased() {
         case "table": return header && value.lowercased() == "striped" ? .striped : nil
+        case "freeze": return header ? TableFrozen(rawValue: value.lowercased()).map(ColourMark.freeze) : nil
         case "row": return TableColour(named: String(value)).map(ColourMark.row)
         case "column": return header ? TableColour(named: String(value)).map(ColourMark.column) : nil
         case "cell": return TableColour(named: String(value)).map(ColourMark.cell)

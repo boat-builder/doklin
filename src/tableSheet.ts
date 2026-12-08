@@ -4,9 +4,10 @@
 // own editor showing ONE of the note's tables and nothing else, laid out as
 // a spreadsheet lays cells out: every row a box of its own with set column
 // widths (so the browser lays out and paints only the rows in view), one
-// line a cell, the header row and the first column held in view. What is
-// typed in a sheet is typed in the note, so undo, saving, links, mentions
-// and history need nothing of their own.
+// line a cell, and the header row and the first column kept in view where
+// the table says they are frozen (tableColour.ts; neither is unless it
+// does). What is typed in a sheet is typed in the note, so undo, saving,
+// links, mentions and history need nothing of their own.
 //
 // What is here:
 //
@@ -18,7 +19,8 @@
 //   header row it is. The host hears what became of each (`SheetHost`).
 // - The sheet's layout, as classes: on the editor while one is shown, on
 //   the table (and on what the table is inside, where it is in a quote or
-//   a list), and on the one cell that shows all it holds. The styles are
+//   a list; the table's also say what of it is frozen), and on the one cell
+//   that shows all it holds. The styles are
 //   styles/sheet.css's. The row numbers, the strip across the top and what
 //   they do are the frame's (tableSheetFrame.ts), a layer over the editor.
 // - A sheet's manners with the pointer (a click selects a cell, a second
@@ -50,7 +52,9 @@ import {
 import { CellSelection, TableMap, cellAround, columnResizingPluginKey } from "@milkdown/kit/prose/tables";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { holdSelection, paneOf, portOf } from "./panePlace";
-import { cellPosition, selectedLines, setColumnWidths, typingCell } from "./tableCommands";
+import type { SheetTools } from "./sheetTools";
+import type { FrozenSet } from "./tableColour";
+import { cellPosition, frozenOf, selectedLines, setColumnWidths, typingCell } from "./tableCommands";
 import { SpareCell, gridSelection, nearestCell, spareGrid, spareOf } from "./tableSpare";
 import { tablesOf, type TableIdentity } from "./tableWidths";
 
@@ -102,6 +106,10 @@ export type SheetHost = {
    *  note's selection already put on the cells selected here
    *  (`returnToTable`). */
   leave: () => void;
+  /** What the tools of the sheet shown show (sheetTools.ts), whenever that
+   *  changes; null while the note is shown. Only a host with a bar that
+   *  draws them has this. */
+  tools?: (tools: SheetTools | null) => void;
 };
 
 /* ---------- State ---------- */
@@ -124,8 +132,9 @@ type SheetState = {
    *  sheet is shown: of a selection too big to mark whole, the cells in
    *  these rows are the ones marked (tableCells.ts). */
   near: Rows | null;
-  /** How far the cell that shows all it holds lies under the first column,
-   *  in pixels, as the frame last measured it: the cell is cut off there. */
+  /** How far the cell that shows all it holds lies under a frozen first
+   *  column, in pixels, as the frame last measured it: the cell is cut off
+   *  there. */
   under: number;
 };
 
@@ -177,13 +186,18 @@ function followed(value: SheetState, tr: Transaction, doc: Node): SheetState {
 /* ---------- Asking ---------- */
 
 /** The sheet shown and its table, or null: the note is shown, or the
- *  sheet's table is gone. */
-export function sheetOf(state: EditorState): { id: string; pos: number; table: Node; start: number; wrap: boolean } | null {
+ *  sheet's table is gone. `frozen`: what the table says the sheet keeps in
+ *  view. */
+export function sheetOf(
+  state: EditorState,
+): { id: string; pos: number; table: Node; start: number; wrap: boolean; frozen: FrozenSet } | null {
   const value = sheetKey.getState(state);
   if (!value?.shown) return null;
   const sheet = value.open.find((s) => s.id === value.shown);
   const table = sheet && sheet.pos >= 0 ? state.doc.nodeAt(sheet.pos) : null;
-  return sheet && isTable(table) ? { id: sheet.id, pos: sheet.pos, table, start: sheet.pos + 1, wrap: value.wrap } : null;
+  return sheet && isTable(table)
+    ? { id: sheet.id, pos: sheet.pos, table, start: sheet.pos + 1, wrap: value.wrap, frozen: frozenOf(table) }
+    : null;
 }
 
 /** Whether a sheet is what the editor shows (its table found or not). */
@@ -296,7 +310,7 @@ export function returnToTable(view: EditorView): void {
 
 /** What the frame measured of the page: which rows are in and around the
  *  ones in view, and how far the cell that shows all it holds lies under
- *  the first column. The second is said to that one cell, as part of how
+ *  a frozen first column. The second is said to that one cell, as part of how
  *  it looks: a property on anything above the rows would have every cell
  *  styled again each time the sheet scrolls sideways. */
 export function setMeasured(view: EditorView, measured: { near: Rows; under: number }): void {
@@ -436,7 +450,7 @@ export const setSheetWidths =
 
 /** The cell that shows all it holds: the one selected alone, or the one
  *  typed in. */
-function openCell(state: EditorState): { $cell: ResolvedPos; typing: boolean } | null {
+export function openCell(state: EditorState): { $cell: ResolvedPos; typing: boolean } | null {
   const selection = state.selection;
   if (selection instanceof CellSelection) {
     return selection.$anchorCell.pos === selection.$headCell.pos ? { $cell: selection.$anchorCell, typing: false } : null;
@@ -448,8 +462,9 @@ function openCell(state: EditorState): { $cell: ResolvedPos; typing: boolean } |
 function looks(state: EditorState): DecorationSet | null {
   const sheet = sheetOf(state);
   if (!sheet) return null;
-  const { pos, table, wrap } = sheet;
-  const decorations = [Decoration.node(pos, pos + table.nodeSize, { class: wrap ? "dk-sheet dk-sheet-wrap" : "dk-sheet" })];
+  const { pos, table, wrap, frozen } = sheet;
+  const classes = ["dk-sheet", wrap && "dk-sheet-wrap", frozen.header && "dk-sheet-frozen-header", frozen.column && "dk-sheet-frozen-column"];
+  const decorations = [Decoration.node(pos, pos + table.nodeSize, { class: classes.filter(Boolean).join(" ") })];
   // What the table is inside, where it is inside something.
   const $table = state.doc.resolve(pos);
   for (let depth = $table.depth; depth > 0; depth--) {
@@ -582,9 +597,9 @@ export function pressSpare(view: EditorView, event: MouseEvent): boolean {
 
 /* ---------- Scrolling to the selection ---------- */
 
-/** What of the sheet's scroller the fixed parts cover: the strip and the
- *  header row at the top, the row numbers and the first column at the
- *  left. The frame says how much. */
+/** What of the sheet's scroller the fixed parts cover: the strip at the
+ *  top and the row numbers at the left, and with them a frozen header row
+ *  and a frozen first column. The frame says how much. */
 export type Covered = { top: number; left: number };
 const covered = new WeakMap<EditorView, () => Covered>();
 export const coveredBy = (view: EditorView, measure: () => Covered): void => void covered.set(view, measure);
@@ -594,7 +609,8 @@ export const coveredBy = (view: EditorView, measure: () => Covered): void => voi
 // view.
 function scrollToCell(view: EditorView): boolean {
   const state = view.state;
-  if (!sheetOf(state)) return false;
+  const sheet = sheetOf(state);
+  if (!sheet) return false;
   const selection = state.selection;
   const scroller = paneOf(view.dom);
   if (!scroller) return true;
@@ -616,19 +632,19 @@ function scrollToCell(view: EditorView): boolean {
   if (!at || !where) return true;
   const port = portOf(scroller);
   const fixed = covered.get(view)?.() ?? { top: 0, left: 0 };
-  // The header row and the first column are in view wherever the sheet
-  // is: a cell of theirs is scrolled to along the other way only.
+  // A frozen header row and a frozen first column are in view wherever
+  // the sheet is: a cell of theirs is scrolled to along the other way only.
   const top = port.top + fixed.top;
   const left = port.left + fixed.left;
   const right = port.left + port.width;
   const bottom = port.top + port.height;
   let dx = 0;
   let dy = 0;
-  if (where.top > 0) {
+  if (where.top > 0 || !sheet.frozen.header) {
     if (at.top < top) dy = at.top - top;
     else if (at.bottom > bottom) dy = Math.min(at.bottom - bottom, at.top - top);
   }
-  if (where.left > 0) {
+  if (where.left > 0 || !sheet.frozen.column) {
     if (at.left < left) dx = at.left - left;
     else if (at.right > right) dx = Math.min(at.right - right, at.left - left);
   }

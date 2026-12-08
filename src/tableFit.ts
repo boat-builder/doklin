@@ -215,8 +215,8 @@ export class TableDrawing {
     this.aside = aside;
     this.drawn = "";
     this.rows = -1;
-    // A sheet has the pane to itself and keeps its own header row in view:
-    // the pane looks after its rows alone.
+    // A sheet has the pane to itself, and its header row is its own to
+    // keep in view: the pane looks after its rows alone.
     this.place.bare(aside);
     if (!aside) this.fit();
   }

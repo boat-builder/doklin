@@ -79,6 +79,7 @@ import { holdSelection, paneOf, shownIn } from "./panePlace";
 import {
   cellPosition,
   deleteRows,
+  frozenOf,
   grownRows,
   insertRow,
   isTableCommand,
@@ -645,8 +646,8 @@ function outline(state: EditorState): DecorationSet | null {
   };
   const from = near ? Math.max(rect.top, near.from) : rect.top;
   const to = near ? Math.min(rect.bottom, near.to) : rect.bottom;
-  // The header row is in view wherever a sheet is scrolled to.
-  if (near && rect.top === 0 && from > 0) mark(0);
+  // A frozen header row is in view wherever a sheet is scrolled to.
+  if (near && rect.top === 0 && from > 0 && frozenOf(table).header) mark(0);
   for (let row = from; row < to; row++) mark(row);
   return DecorationSet.create(state.doc, decorations);
 }
