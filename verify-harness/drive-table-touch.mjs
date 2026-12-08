@@ -389,6 +389,87 @@ step(
   JSON.stringify([shown, await hasKeys(), (await grid())[1], await selected()]),
 );
 
+/* ---------- The panel's colours ---------- */
+
+const TINTS = ["tint-none", "tint-grey", "tint-red", "tint-orange", "tint-yellow", "tint-green", "tint-teal", "tint-purple", "tint-pink"];
+const tinted = (list) => list.filter((it) => it.chosen).map((it) => it.name);
+/** What the table's rows and cells say of colour, as the Mac's do. */
+const colours = () =>
+  page.evaluate((rows) => {
+    const all = [...document.querySelectorAll(rows)];
+    return {
+      striped: document.querySelector(".milkdown .dk-table").hasAttribute("data-striped"),
+      rows: all.map((tr) => tr.getAttribute("data-colour") ?? "-").join(" "),
+      columns: [...all[0].children].map((el) => el.getAttribute("data-column") ?? "-").join(" "),
+      cells: all.map((tr) => [...tr.children].map((el) => el.getAttribute("data-colour") ?? "-").join(" ")),
+    };
+  }, ROWS);
+await open(PLAN);
+await cell(3, 3).tap();
+await sleep(150);
+await tapGrip("column");
+shown = await panel();
+same("a column's part has the palette, and None chosen for a column with no colour", [names(shown.tints), shown.tints.map((it) => it.colour), tinted(shown.tints), shown.switches], [
+  TINTS,
+  [null, "grey", "red", "orange", "yellow", "green", "teal", "purple", "pink"],
+  ["tint-none"],
+  [],
+]);
+await run("column", "tint-yellow");
+shown = await panel();
+same("a colour chosen is the column's, and the one shown as chosen", [(await colours()).columns, tinted(shown.tints), shown.shown], ["- - yellow - -", ["tint-yellow"], "column"]);
+await page.evaluate(() => window.doklin.tablePanel("row"));
+shown = await panel();
+same("a row's part has the palette too", [names(shown.tints), tinted(shown.tints)], [TINTS, ["tint-none"]]);
+await run("row", "tint-red");
+shown = await panel();
+same("a colour chosen is the row's", [(await colours()).rows, tinted(shown.tints)], ["- - red -", ["tint-red"]]);
+await page.evaluate(() => window.doklin.tablePanel("cell"));
+shown = await panel();
+step(
+  "the panel's Cell part: the cell it was opened from is selected alone, and it holds colours and nothing else",
+  shown?.shown === "cell" &&
+    shown.title === "Status column, row 2" &&
+    JSON.stringify(await selected()) === JSON.stringify({ cells: 1, rows: [2], columns: [2] }) &&
+    JSON.stringify(names(shown.tints)) === JSON.stringify(TINTS) &&
+    [shown.change, shown.sort, shown.align, shown.switches, shown.copy, shown.remove].every((group) => group.length === 0),
+  JSON.stringify([shown, await selected()]),
+);
+same("a cell with no colour of its own says None, whatever its row's and its column's", tinted(shown.tints), ["tint-none"]);
+await run("cell", "tint-green");
+shown = await panel();
+same("a colour chosen is the cell's", [(await colours()).cells[2], tinted(shown.tints)], ["- - green - -", ["tint-green"]]);
+await page.evaluate(() => window.doklin.tablePanel("table"));
+shown = await panel();
+same("the table's part has the switch for its stripes, and no colours", [shown.switches, shown.tints], [[{ name: "stripes", label: "Striped rows", on: false }], []]);
+await run("table", "stripes");
+shown = await panel();
+same("the switch turns the stripes on, and says so", [(await colours()).striped, shown.switches[0].on], [true, true]);
+text = (await written()).markdown;
+step(
+  "what a write holds says the colours where the Mac's would",
+  text.includes("| Task <!-- table: striped -->") &&
+    text.includes("| Status <!-- column: yellow -->") &&
+    text.includes("| Onboarding emails <!-- row: red -->") &&
+    text.includes("| Drafting <!-- cell: green -->"),
+  text,
+);
+await command("undo");
+await command("undo");
+shown = await panel();
+same("Undo takes a choice back, and the panel shows the table as it is", [(await colours()).striped, (await colours()).cells[2], shown.switches[0].on], [false, "- - - - -", false]);
+await page.evaluate(() => window.doklin.tablePanel("row"));
+await run("row", "tint-none");
+shown = await panel();
+same("None takes a row's colour off", [(await colours()).rows, tinted(shown.tints)], ["- - - -", ["tint-none"]]);
+await page.evaluate(() => window.doklin.editable(false));
+await sleep(200);
+const held = (await written()).markdown;
+await run("column", "tint-pink");
+await run("table", "stripes");
+same("a note that is not this phone's to change takes no colour", (await written()).markdown, held);
+await page.evaluate(() => window.doklin.editable(true));
+
 /* ---------- A grip dragged ---------- */
 
 await open(PLAN);

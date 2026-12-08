@@ -14,6 +14,8 @@
 //   Sizes.md + Sizes.meta.jsonl      a long table with stored column widths and columns
 //                                    set to the middle and the right, then a long table
 //                                    of sixteen columns: too wide for the page's column
+//   Colours.md                       every table of verify-harness/table-colour-fixture.json,
+//                                    which says what each of their cells is drawn in
 //   Comments.md + Comments.meta.jsonl  comment markers in the text, bodies in the sidecar
 //   Diagram.md                       a ```mermaid flowchart, a ```mermaid diagram of
 //                                    another kind, and ```svg drawings (two
@@ -23,6 +25,7 @@
 //                                    javascript: link, a form and a <base>
 //   Scratch.md                       synced, never published
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 export const sha256 = (input) => createHash("sha256").update(input).digest("hex");
 /** A content address: the first 16 hex characters of the sha256, the way the engine addresses blobs. */
@@ -41,6 +44,10 @@ export const PIXEL_PNG = Buffer.from(
 // verify-harness/tablewidths.test.mjs too). The worker re-derives them from
 // marked's tokens, so a drift on either side drops the widths — and fails
 // the test.
+/** Tables with colours, and what every reader of one draws each cell in:
+ *  the app's editor and the iPhone's reader are held to the same file. */
+export const COLOUR_CASES = JSON.parse(readFileSync(new URL("../../verify-harness/table-colour-fixture.json", import.meta.url), "utf8")).cases;
+
 /** Rows in each of the two tables: more than a window shows at once. */
 const TABLE_ROWS = 40;
 export const WIDE_TABLE = `# Sizes
@@ -110,6 +117,7 @@ A teleporter, or a jetpack.
 `,
   "Sizes.md": WIDE_TABLE,
   "Sizes.meta.jsonl": '{"doklin":"meta","v":1}\n{"t":"tcols","id":"yh4epk11","cols":[260,0,140]}\n',
+  "Colours.md": `# Colours\n\n${COLOUR_CASES.map((one) => one.markdown).join("\n\nAnother.\n\n")}\n`,
   "Comments.md": `# Comments
 
 A sentence with {==a highlighted phrase==}{>>#plain1<<} and more after it.
@@ -181,6 +189,7 @@ export const SEED_PUBLIC = {
   ship: { kind: "file", file: fidOf("Projects/Roadmap/Ship the boat.md"), path: "Projects/Roadmap/Ship the boat.md", by: SEED_BY, at: 1757000003000 },
   ideas: { kind: "file", file: fidOf("Ideas.md"), path: "Ideas.md", by: SEED_BY, at: 1757000003000 },
   sizes: { kind: "file", file: fidOf("Sizes.md"), path: "Sizes.md", by: SEED_BY, at: 1757000003000 },
+  colours: { kind: "file", file: fidOf("Colours.md"), path: "Colours.md", by: SEED_BY, at: 1757000003000 },
   comments: { kind: "file", file: fidOf("Comments.md"), path: "Comments.md", by: SEED_BY, at: 1757000003000 },
   diagram: { kind: "file", file: fidOf("Diagram.md"), path: "Diagram.md", by: SEED_BY, at: 1757000003000 },
   // Deleted last week; the page 404s until the file is back. Kept on purpose.

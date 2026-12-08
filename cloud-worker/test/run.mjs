@@ -27,7 +27,7 @@ import { build } from "vite";
 import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
 import { FakeD1, brokenD1, reads } from "./fake-d1.mjs";
-import { PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, fidOf, seedThroughApi } from "./seed.mjs";
+import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, fidOf, seedThroughApi } from "./seed.mjs";
 
 /* ---------- The worker under test: compiled from src/, or a bundle ---------- */
 
@@ -3393,6 +3393,31 @@ await test("public: every page wears the app's own theme — its tokens light an
     assert.ok(note.text.includes(`<link rel="preload" href="/__web/fonts/${f}.woff2" as="font" type="font/woff2" crossorigin>`), `a note asks for ${f} early`);
   }
   assert.ok(!(await pub("/plan")).text.includes('rel="preload"'), "a framed rendition sets no type of its own, so fetches none");
+});
+
+await test("public: a table's colours are what its markdown's comments say, as the app's editor reads them, and no comment is left in a cell", async () => {
+  const page = await pub("/colours");
+  assert.equal(page.status, 200);
+  const tables = [...page.text.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/g)].map((table) =>
+    [...table[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((row) => [...row[1].matchAll(/<t[hd]([^>]*)>([\s\S]*?)<\/t[hd]>/g)].map((cell) => ({ says: cell[1], holds: cell[2] }))),
+  );
+  assert.equal(tables.length, COLOUR_CASES.length, "every table of the fixture is drawn");
+  // What a cell is drawn in is said on the cell: its colour, else that its
+  // row is one of the darker ones of a striped table.
+  const drawn = (cell) => /\bdata-colour="([a-z]+)"/.exec(cell.says)?.[1] ?? (/\bdata-striped\b/.test(cell.says) ? "stripe" : "-");
+  // A cell's words, as a browser shows them.
+  const words = (cell) => cell.holds.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  COLOUR_CASES.forEach((one, i) => {
+    assert.deepEqual(tables[i].map((row) => row.map(drawn).join(" ")), one.drawn, `${one.name}: what each cell is drawn in`);
+    if (one.text) assert.deepEqual(tables[i].map((row) => row.map(words)), one.text, `${one.name}: what each cell reads`);
+    if (one.text) assert.ok(tables[i].every((row) => row.every((cell) => !cell.holds.includes("<!--"))), `${one.name}: the comments are out of the cells`);
+  });
+  const css = page.text.slice(page.text.indexOf("<style>"), page.text.indexOf("</style>"));
+  for (const colour of ["grey", "red", "orange", "yellow", "green", "teal", "purple", "pink"]) {
+    assert.ok(css.includes(`--table-${colour}:`) && css.includes(`.doc [data-colour="${colour}"] { --dk-tint: var(--table-${colour}); }`), `${colour} is the app's own`);
+  }
+  assert.ok(css.includes("--table-stripe:") && css.includes(".doc :is(th, td)[data-striped] { background-image: linear-gradient(var(--table-stripe), var(--table-stripe)); }"));
+  assert.ok(!(await pub("/sizes")).text.match(/<t[hd][^>]*data-(colour|striped)/), "a table that says nothing of colour has none");
 });
 
 await test("public: column widths come from the meta sidecar under the app's own table identity; a column is set as the note sets it; comment markers are stripped; each module is named only on the pages that need it", async () => {

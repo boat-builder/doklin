@@ -5,10 +5,14 @@
 // the row's, the column's and the cell's menus, what a choice does to the
 // colours it lies over, colours going with a row, a column and copied
 // cells, a read-only note, and a table shown as a sheet.
+// What a table's markdown comes to is what a public page and the iPhone's
+// reader make of it too: table-colour-fixture.json holds all three to it.
 // Needs the repo-root vite dev server (port 1420, or PORT). ENGINE=webkit
 // runs it in the engine the apps have; the default is Chromium.
 import { chromium, webkit } from "playwright";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+
+const FIXTURE = JSON.parse(readFileSync(new URL("./table-colour-fixture.json", import.meta.url), "utf8"));
 
 const results = [];
 const step = (name, ok, detail = "") => {
@@ -247,6 +251,25 @@ const select = async (from, to) => {
   await page.keyboard.up("Shift");
   await sleep(150);
 };
+
+/* ---------- What every reader makes of the markdown ---------- */
+
+// Each cell's words, a line break in one shown as ⏎.
+const words = () =>
+  page.evaluate((rows) => {
+    const text = (el) => {
+      const copy = el.cloneNode(true);
+      copy.querySelectorAll(".ProseMirror-trailingBreak, .column-resize-handle").forEach((n) => n.remove());
+      copy.querySelectorAll("br").forEach((br) => br.replaceWith("⏎"));
+      return copy.textContent;
+    };
+    return [...document.querySelectorAll(rows)].map((tr) => [...tr.children].map(text));
+  }, ROWS);
+for (const one of FIXTURE.cases) {
+  await open(`Above the table.\n\n${one.markdown}\n\nBelow the table.\n`);
+  same(`the fixture, ${one.name}: what each cell is drawn in`, await look(), one.drawn);
+  if (one.text) same(`the fixture, ${one.name}: what each cell reads`, await words(), one.text);
+}
 
 /* ---------- Read and drawn ---------- */
 

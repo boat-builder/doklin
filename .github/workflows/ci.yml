@@ -129,6 +129,11 @@ jobs:
       - name: A table's sort order
         run: node verify-harness/table-sort.test.mjs
 
+      # A table's colours as its markdown's comments say them: what is a
+      # marker, what several come to, and how one is written.
+      - name: A table's colours, read and written
+        run: node verify-harness/table-colour.test.mjs
+
       - name: Bundle the cloud worker (size check)
         run: node scripts/bundle-worker.mjs
 
