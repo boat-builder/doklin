@@ -114,7 +114,9 @@ final class TablesUITests: UITestCase {
         expect(app.webViews.textViews["Note"], "the note in the editor")
         record("a table in the editor")
         marked("done").tap()
-        expect(app.staticTexts["Quarter"], "the note, read again")
+        // Read again is the bar with Edit, wherever the note stands: iOS 26
+        // does not always bring it back to its place from the editor either.
+        expect(marked("edit"), "the note, read again")
         back()
 
         /* ---------- Made ---------- */
