@@ -962,6 +962,15 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     whenever a cell may have moved: the state changed, the pointer reached
     another cell, a table scrolled or changed size, the editor took or lost
     the focus.
+  - Crepe's block handle (the + and the grip at a block's left) stands
+    beside what shows of a block, never on it (`src/blockHandle.ts`): a
+    table's beside the table's own left edge, centred on its first row.
+    Crepe's own place for it is beside the block's element, which for a
+    table is the text's column with the room for the column grips on top,
+    and its placement turns over to a block's end once the start is out of
+    view. A table grown into the margin keeps clear the lane the handle
+    stands in (`--dk-table-clear-left`, `App.css`): a change to the
+    handle's size or its distance from the block changes that length too.
   - The plugin asks for a menu with `TABLE_MENU_EVENT` on the editor's
     element, and with a null detail says an open one is overtaken. The host
     draws it (`src/TableMenu.tsx`) and calls `tableMenuClosed` when it closes
