@@ -1868,10 +1868,18 @@ body,
 
    A table wider than the text's column grows into the margins on both
    sides and then scrolls sideways (tablePane.ts writes how far on its
-   room). The scroller leaves room clear above its table and under it. */
+   room). On the left it stops short of the lane its block handle stands in,
+   beside the table (blockHandle.ts): 106px is Crepe's handle, two buttons
+   of 32px 2px apart standing 16px from what they are beside, and past it
+   the 24px every grown table keeps from the pane's edge (`GUTTER`,
+   tablePane.ts). A length, not a sum: the table reads it as a number.
+   Re-measure if Crepe's handle changes: the handle never lies on the table
+   whatever its size, but a bigger one would reach past the pane's edge.
+   The scroller leaves room clear above its table and under it. */
 .editor-wrap .milkdown .dk-table {
   --dk-table-above: 18px;
   --dk-table-under: 10px;
+  --dk-table-clear-left: 106px;
   margin: 0.6em 0;
 }
 
