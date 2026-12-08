@@ -67,8 +67,7 @@ final class DoklinUITests: UITestCase {
 
         // A flowchart is a picture; another kind of diagram is its source,
         // under the sentence that says why.
-        reveal(marked("entry-Diagram"), "the Diagram note").tap()
-        XCTAssertEqual(expect(marked("flowchart"), "the flowchart, drawn").label, "Flowchart")
+        XCTAssertEqual(tap(marked("entry-Diagram"), "the Diagram note", for: marked("flowchart"), "the flowchart, drawn").label, "Flowchart")
         expect(text(containing: "Doklin draws flowcharts. A sequence diagram is shown as its source."), "why the other diagram is not drawn")
         record("a flowchart, read")
         back()

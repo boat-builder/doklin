@@ -96,6 +96,24 @@ class UITestCase: XCTestCase {
         return expect(button, what, timeout: 5, file: file, line: line)
     }
 
+    /// Tap a row of a list for what it opens, and wait for that. The bar
+    /// over the tabs holds a list up while it has something to say, and a
+    /// list at its end slides down when the bar leaves: a tap that lands
+    /// while it slides opens nothing. A person taps again, and so does this.
+    @discardableResult
+    func tap(
+        _ row: XCUIElement, _ name: String, for opened: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line
+    ) -> XCUIElement {
+        for _ in 0..<3 {
+            reveal(row, name, file: file, line: line).tap()
+            if opened.waitForExistence(timeout: 5) { return opened }
+            // No longer in front: the tap went through, and what it opens
+            // is on its way.
+            guard row.exists else { break }
+        }
+        return expect(opened, what, file: file, line: line)
+    }
+
     /// Scroll a list until something in it is on screen, clear of the bars:
     /// the navigation bar over its top, and the tab bar and the bar over it
     /// along the bottom edge. A row half under a bar counts as hittable,
