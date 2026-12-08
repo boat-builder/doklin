@@ -514,7 +514,7 @@ final class PeopleUITests: UITestCase {
         record("people, after removing Bea")
         back()
 
-        removeFromThisPhone()
+        removeFromThisDevice()
         expect(marked("line"), "the first screen after removing the workspace")
     }
 }

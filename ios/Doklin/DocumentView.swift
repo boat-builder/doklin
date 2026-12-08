@@ -268,29 +268,28 @@ struct DocumentView: View {
 
     private func reader(_ document: MarkdownDocument) -> some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ReaderScroll(top: $topBlock) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Breadcrumb(workspace: workspace, path: model.path)
-                    AudienceLine(workspace: workspace, path: model.path, share: shareTarget.map { target in { sharing = target } })
-                    title
+                    VStack(alignment: .leading, spacing: 10) {
+                        Breadcrumb(workspace: workspace, path: model.path)
+                        AudienceLine(workspace: workspace, path: model.path, share: shareTarget.map { target in { sharing = target } })
+                        title
+                    }
+                    .readerRow()
                     MarkdownView(
                         document: document, file: model.path, workspace: workspace, actions: actions,
                         underTitle: AnyView(underTitle), showsFrontmatter: false
                     )
                     if !model.linkedFrom.isEmpty {
                         LinkedFromSection(notes: model.linkedFrom, open: open)
+                            .readerRow()
                     }
                 }
-                .padding(.horizontal, 20)
                 .padding(.vertical, 16)
-                .frame(maxWidth: 700)
-                .frame(maxWidth: .infinity)
                 .environment(\.readerMarks, marks)
                 .environment(\.tableWidths, model.tableWidths)
                 .environment(\.readerTitle, model.title)
             }
-            .readerScroller()
-            .scrollPosition(id: $topBlock, anchor: .top)
             .refreshable { await workspace.syncNow() }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }

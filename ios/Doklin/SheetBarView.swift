@@ -19,12 +19,29 @@ struct SheetBarView: View {
 
     private var page: EditorPage { EditorPage.shared }
 
+    /// How much of the bar shows, from all of it to the least. A pane too
+    /// narrow for all of it gives up the table's size first, as the Mac's
+    /// bar does (`.sheet-bar`, src/App.css), then its buttons' names, and
+    /// last what the selected cells come to.
+    private enum Form {
+        case whole, unsized, unnamed, bare
+
+        var size: Bool { self == .whole }
+        var names: Bool { self == .whole || self == .unsized }
+        var summary: Bool { self != .bare }
+    }
+
+    /// How wide the note's name and the table's heading count for, each,
+    /// when the bar is fitted: both shorten to make room, and neither is
+    /// a reason to let go of anything else until it is down to this.
+    @ScaledMetric(relativeTo: .subheadline) private var least: CGFloat = 72
+
     var body: some View {
-        // In a narrow window the bar keeps what it does and lets go of
-        // what it only says.
         ViewThatFits(in: .horizontal) {
-            bar(whole: true)
-            bar(whole: false)
+            bar(.whole)
+            bar(.unsized)
+            bar(.unnamed)
+            bar(.bare)
         }
         .font(.subheadline)
         .padding(.horizontal, 16)
@@ -37,13 +54,14 @@ struct SheetBarView: View {
         .accessibilityIdentifier("sheet-bar")
     }
 
-    private func bar(whole: Bool) -> some View {
+    private func bar(_ form: Form) -> some View {
         HStack(spacing: 10) {
             Button {
                 page.sheetLeave()
             } label: {
                 Label(note, systemImage: "doc.text")
                     .lineLimit(1)
+                    .frame(idealWidth: least)
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.text2)
@@ -57,8 +75,9 @@ struct SheetBarView: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(Theme.text1)
                 .lineLimit(1)
+                .frame(idealWidth: least)
                 .accessibilityIdentifier("sheet-heading")
-            if whole {
+            if form.size {
                 Text(sheet.size)
                     .font(.footnote)
                     .foregroundStyle(Theme.text3)
@@ -75,7 +94,7 @@ struct SheetBarView: View {
                     .fixedSize()
             }
             Spacer(minLength: 0)
-            if whole, let summary = sheet.summary {
+            if form.summary, let summary = sheet.summary {
                 Text(summary)
                     .font(.footnote)
                     .monospacedDigit()
@@ -83,7 +102,7 @@ struct SheetBarView: View {
                     .fixedSize()
                     .accessibilityIdentifier("sheet-summary")
             }
-            action("Wrap", on: page.sheetWrap, titled: whole) {
+            action("Wrap", on: page.sheetWrap, titled: form.names) {
                 page.wrapSheets(!page.sheetWrap)
             } icon: {
                 WrapGlyph()
@@ -93,7 +112,7 @@ struct SheetBarView: View {
             .accessibilityHint(page.sheetWrap ? "Shows one line a cell." : "Shows all a cell holds, on as many lines as it takes.")
             .accessibilityIdentifier("sheet-wrap")
             if !readOnly {
-                action("Fit columns", titled: whole) {
+                action("Fit columns", titled: form.names) {
                     page.sheetFit()
                 } icon: {
                     Image(systemName: "arrow.left.and.right")

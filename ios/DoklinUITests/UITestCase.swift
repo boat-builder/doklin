@@ -352,7 +352,7 @@ class UITestCase: XCTestCase {
     func launchAndJoin() {
         launch()
         for _ in 0..<3 where marked("workspace-menu").waitForExistence(timeout: 8) {
-            removeFromThisPhone()
+            removeFromThisDevice()
             _ = marked("line").waitForExistence(timeout: 10)
         }
         type(line, into: expect(marked("line"), "the line field"))
@@ -362,19 +362,21 @@ class UITestCase: XCTestCase {
         expect(app.staticTexts["Library"], "Library's heading over what everyone has")
     }
 
-    /// Take the workspace being looked at off this iPhone, from its settings.
-    func removeFromThisPhone() {
+    /// Take the workspace being looked at off this device, from its
+    /// settings. The button names the device: an iPhone, or an iPad.
+    func removeFromThisDevice() {
         settings()
-        let remove = app.buttons["Remove from this iPhone"]
+        let named = NSPredicate(format: "label BEGINSWITH %@", "Remove from this ")
+        let remove = app.buttons.matching(named).firstMatch
         // Settings, done arriving: the button is at its foot, which a list
         // doesn't make until it is scrolled to, and is revealed.
         _ = app.staticTexts["People and access"].waitForExistence(timeout: 5)
-        reveal(remove, "Remove from this iPhone in Settings").tap()
-        let confirm = app.sheets.buttons["Remove from this iPhone"]
+        reveal(remove, "Remove from this device in Settings").tap()
+        let confirm = app.sheets.buttons.matching(named).firstMatch
         if confirm.waitForExistence(timeout: 5) {
             confirm.tap()
         } else {
-            app.buttons.matching(identifier: "Remove from this iPhone").firstMatch.tap()
+            remove.tap()
         }
         // A workspace that could not sync first — its worker gone, as one a
         // stopped run left behind — is asked about once more.
