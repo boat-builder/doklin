@@ -60,6 +60,14 @@ const browser = await engine.launch(
 );
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
+// A ResizeObserver loop is an error event on the page, which only WebKit
+// hands Playwright as a page error: counted here in every engine.
+await page.addInitScript(() => {
+  window.__loops = 0;
+  addEventListener("error", (e) => {
+    if (/ResizeObserver loop/.test(e.message)) window.__loops++;
+  });
+});
 
 await page.goto(`${ORIGIN}/verify-harness/index.html`);
 const frame = page.frameLocator("iframe.html-preview");
@@ -493,6 +501,7 @@ for (const c of fixture.places) {
   await eventually("a click elsewhere on the page puts it away", async () => (await page.locator(".comment-card").count()) === 0);
   await markers.first().click();
   await poll(async () => (await page.locator(".comment-card").count()) === 1);
+  await settle();
   const card = await page.locator(".comment-card").boundingBox();
   const before = await inFrame(() => window.scrollY);
   await page.mouse.move(card.x + card.width / 2, card.y + 20);
@@ -508,6 +517,9 @@ for (const c of fixture.places) {
     return near(f.width, s.width - 312, 3) && (await page.locator(".comment-card").count()) === 3 && (await page.locator(".comment-marker").count()) === 0;
   });
 }
+
+const loops = await page.evaluate(() => window.__loops);
+step("no ResizeObserver loop (a card that left still watched)", loops === 0, `${loops} loop errors`);
 
 console.log("\nFinal thread dump:\n" + (await dump()));
 const failed = results.filter((r) => !r.ok);

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefCallback,
   type RefObject,
 } from "react";
 import Avatar from "./Avatar";
@@ -282,16 +283,36 @@ export default function CommentsRail({
   useEffect(() => () => observerRef.current?.disconnect(), []);
   useLayoutEffect(measure);
 
+  // One ref per thread, the same function every render: a card is watched
+  // from the moment it is on the page until the moment it leaves, and only
+  // then. A card that left and were still watched would be told it shrank
+  // to nothing; when that happens while the page answers its observers (the
+  // cards going over the text as the pane narrows), it is a change the page
+  // cannot deliver that round, and WebKit and Chromium report a loop.
+  const refsRef = useRef<Map<string, RefCallback<HTMLDivElement>>>(new Map());
   const cardRef = useCallback((id: string) => {
-    return (node: HTMLDivElement | null) => {
-      if (node) {
-        nodesRef.current.set(id, node);
-        observerRef.current?.observe(node);
-      } else {
-        nodesRef.current.delete(id);
-      }
-    };
+    let ref = refsRef.current.get(id);
+    if (!ref) {
+      ref = (node) => {
+        if (node) {
+          nodesRef.current.set(id, node);
+          observerRef.current?.observe(node);
+        }
+        return () => {
+          if (!node) return;
+          observerRef.current?.unobserve(node);
+          if (nodesRef.current.get(id) === node) nodesRef.current.delete(id);
+        };
+      };
+      refsRef.current.set(id, ref);
+    }
+    return ref;
   }, []);
+  // The refs of threads that are gone go with them.
+  useEffect(() => {
+    const ids = new Set(threads.map((t) => t.id));
+    for (const id of refsRef.current.keys()) if (!ids.has(id)) refsRef.current.delete(id);
+  }, [threads]);
 
   const floor = beside?.floor ?? ownFloor;
   const tops = useMemo(
@@ -415,7 +436,7 @@ function ThreadCard({
   onDeleteThread,
   onDeleteReply,
 }: {
-  setRef: (node: HTMLDivElement | null) => void;
+  setRef: RefCallback<HTMLDivElement>;
   thread: RailThread;
   top: number;
   active: boolean;

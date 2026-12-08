@@ -62,6 +62,14 @@ page.on("pageerror", (e) => {
   console.log("PAGEERROR:", e.message);
   step("no page error", false, e.message);
 });
+// A ResizeObserver loop is an error event on the page, which only WebKit
+// hands Playwright as a page error: counted here in every engine.
+await page.addInitScript(() => {
+  window.__loops = 0;
+  addEventListener("error", (e) => {
+    if (/ResizeObserver loop/.test(e.message)) window.__loops++;
+  });
+});
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 /** The cards' column and the markers' lane (`--comments-gutter`,
  *  `--comments-lane`), the note's side padding (`--doc-side`): App.css and
@@ -287,6 +295,9 @@ step(
   !at.lane && !at.beside && at.markers.length === 0 && near(at.text[1] - at.text[0], Math.min(680, at.right - at.left - 2 * SIDE), 1) && near(at.title[1], at.text[1], 1),
   JSON.stringify(at),
 );
+
+const loops = await page.evaluate(() => window.__loops);
+step("no ResizeObserver loop at any switch (a card that left still watched)", loops === 0, `${loops} loop errors`);
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} steps passed`);
