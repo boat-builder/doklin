@@ -150,6 +150,13 @@ final class TablesUITests: UITestCase {
         record("the table's panel")
         expect(marked("table-move-left"), "Move left, in the panel").tap()
 
+        // A colour for the column, from the panel: its swatch is the one
+        // shown as chosen once the page has given the column the colour.
+        expect(marked("table-tint-yellow"), "Yellow, among the column's colours").tap()
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: marked("table-tint-yellow"))
+        XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: 10), .completed, "Yellow, shown as the column's colour")
+        record("a column coloured from the panel")
+
         // Show keyboard: the panel goes, and the caret is in the cell it was about.
         expect(marked("show-keyboard"), "Show keyboard, in the bar").tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "the keyboard, back in the panel's place")

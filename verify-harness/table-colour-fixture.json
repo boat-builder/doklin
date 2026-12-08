@@ -1,0 +1,133 @@
+{
+  "about": "A table's colours as its markdown says them (src/tableColour.ts), and what each cell is then drawn in: a colour of the palette, 'stripe', or '-' for neither. Rows are the header row first. 'text' is what each cell reads, where every reader shows the same. The editor (verify-harness/drive-table-colour.mjs), a public page (cloud-worker/test/run.mjs) and the iPhone's reader (ios/DoklinKit TableColourTests) are each held to this file.",
+  "cases": [
+    {
+      "name": "as it is written",
+      "markdown": "| Task <!-- table: striped -->        | Owner | Status <!-- column: yellow --> |\n| ----------------------------------- | ----- | ------------------------------ |\n| Billing migration <!-- row: red --> | Priya | At risk                        |\n| Help centre articles                | Sam   | Done <!-- cell: green -->      |",
+      "drawn": [
+        "- - yellow",
+        "red red red",
+        "stripe stripe green"
+      ],
+      "text": [
+        [
+          "Task",
+          "Owner",
+          "Status"
+        ],
+        [
+          "Billing migration",
+          "Priya",
+          "At risk"
+        ],
+        [
+          "Help centre articles",
+          "Sam",
+          "Done"
+        ]
+      ]
+    },
+    {
+      "name": "read whatever its spacing, its case and its place in the cell",
+      "markdown": "| A | B <!--TABLE:STRIPED--> | C |\n| --- | --- | --- |\n| one | two <!--ROW:Gray--> | three |\n| <!--   cell :  PINK   --> four | **five <!-- cell: teal -->** | six |",
+      "drawn": [
+        "- - -",
+        "grey grey grey",
+        "pink teal stripe"
+      ],
+      "text": [
+        [
+          "A",
+          "B",
+          "C"
+        ],
+        [
+          "one",
+          "two",
+          "three"
+        ],
+        [
+          "four",
+          "five",
+          "six"
+        ]
+      ]
+    },
+    {
+      "name": "what is no marker colours nothing",
+      "markdown": "| A | B |\n| --- | --- |\n| one <!-- row: blue --> | two <!-- column: red --> |\n| three <!-- table: striped --> | `<!-- cell: red -->` |\n| five <!-- note: red --> | six <!-- cell red --> |",
+      "drawn": [
+        "- -",
+        "- -",
+        "- -",
+        "- -"
+      ]
+    },
+    {
+      "name": "the narrowest colour shows, and the first of two",
+      "markdown": "| H <!-- column: yellow --> <!-- column: red --> | I <!-- row: purple --> |\n| --- | --- |\n| a <!-- row: red --> <!-- row: green --> | b <!-- cell: teal --> <!-- cell: pink --> |\n| c | d <!-- cell: orange --> |\n| e <!-- cell: grey --> | f |",
+      "drawn": [
+        "purple purple",
+        "red teal",
+        "yellow orange",
+        "grey -"
+      ],
+      "text": [
+        [
+          "H",
+          "I"
+        ],
+        [
+          "a",
+          "b"
+        ],
+        [
+          "c",
+          "d"
+        ],
+        [
+          "e",
+          "f"
+        ]
+      ]
+    },
+    {
+      "name": "stripes are every second row under the header, and under every colour",
+      "markdown": "| A <!-- table: striped --> | B |\n| --- | --- |\n| 1 | 1 |\n| 2 | 2 <!-- cell: green --> |\n| 3 <!-- row: red --> | 3 |\n| 4 | 4 |\n| 5 | 5 |",
+      "drawn": [
+        "- -",
+        "- -",
+        "stripe green",
+        "red red",
+        "stripe stripe",
+        "- -"
+      ],
+      "text": [
+        [
+          "A",
+          "B"
+        ],
+        [
+          "1",
+          "1"
+        ],
+        [
+          "2",
+          "2"
+        ],
+        [
+          "3",
+          "3"
+        ],
+        [
+          "4",
+          "4"
+        ],
+        [
+          "5",
+          "5"
+        ]
+      ]
+    }
+  ]
+}

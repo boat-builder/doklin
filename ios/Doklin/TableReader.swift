@@ -50,6 +50,8 @@ private enum Ink {
     static let head = UIColor(Theme.tableHead)
     static let more = UIColor(Theme.tableMore)
     static let headShadow = UIColor(Theme.tableHeadShadow)
+    static let stripe = UIColor(Theme.tableStripe)
+    static let tints = Dictionary(uniqueKeysWithValues: TableColour.allCases.map { ($0, UIColor(Theme.tableTint($0))) })
     static let text1 = UIColor(Theme.text1)
     static let text2 = UIColor(Theme.text2)
     static let text3 = UIColor(Theme.text3)
@@ -366,6 +368,15 @@ final class TableLayout {
         return CGRect(x: lefts[column], y: top, width: CGFloat(widths[column]), height: bottom - top)
     }
 
+    /// What a cell is coloured with over its ground: its colour as the
+    /// table's markdown says it, else the stripe of a striped table's
+    /// darker rows.
+    func tint(row: Int, column: Int) -> UIColor? {
+        // The table's colours count the header row as the first.
+        if let colour = table.colours.colour(row: row + 1, column: column) { return Ink.tints[colour] }
+        return table.colours.isStriped(row: row + 1) ? Ink.stripe : nil
+    }
+
     func text(row: Int, column: Int, marks: [(range: Range<Int>, mark: RunMark)]) -> NSAttributedString {
         let wraps = wrapped.contains((row + 1) * columns + column)
         let side: NSTextAlignment
@@ -496,6 +507,8 @@ final class TableCellView: UIView {
     private var text = NSAttributedString()
     private var room = CGRect.zero
     private var ground = Ink.sheet
+    /// What the table's markdown colours the cell with, over its ground.
+    private var tint: UIColor?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -506,11 +519,12 @@ final class TableCellView: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ text: NSAttributedString, in room: CGRect, row: Int, column: Int) {
+    func show(_ text: NSAttributedString, in room: CGRect, row: Int, column: Int, tint: UIColor?) {
         self.text = text
         self.room = room
         self.row = row
         self.column = column
+        self.tint = tint
         ground = row < 0 ? Ink.head : Ink.sheet
         backgroundColor = ground
         accessibilityLabel = text.string
@@ -521,6 +535,11 @@ final class TableCellView: UIView {
     override func draw(_ rect: CGRect) {
         ground.setFill()
         UIRectFill(bounds)
+        if let tint {
+            // Over the ground, not in its place: a tint is mostly clear.
+            tint.setFill()
+            UIRectFillUsingBlendMode(bounds, .normal)
+        }
         text.draw(with: room, options: [.usesLineFragmentOrigin], context: nil)
         Ink.rule.setFill()
         UIRectFill(CGRect(x: bounds.maxX - TableLook.rule, y: 0, width: TableLook.rule, height: bounds.height))
@@ -744,7 +763,8 @@ final class TableGrid: UIScrollView, UIScrollViewDelegate, UIContextMenuInteract
             cell.contentScaleFactor = sharp
             cell.show(
                 layout.text(row: at.row, column: at.column, marks: marks.marks(table: block, row: at.row, column: at.column)),
-                in: layout.look.room(in: frame.size), row: at.row, column: at.column
+                in: layout.look.room(in: frame.size), row: at.row, column: at.column,
+                tint: layout.tint(row: at.row, column: at.column)
             )
             host.addSubview(cell)
             live[key] = cell

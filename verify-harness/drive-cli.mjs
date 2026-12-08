@@ -774,7 +774,7 @@ await check("ls: the sections at the top; in a folder, its folders, and document
       sections: [{ path: "Library", kind: "library" }, { path: "My files", kind: "private" }],
     }),
     "Library's folders": same(root.folders, ["Library/Projects"]) && root.dir === "Library",
-    "Library's documents": same(root.documents.map((d) => d.path), ["Library/Comments", "Library/Diagram", "Library/Home", "Library/Ideas", "Library/Scratch", "Library/Sizes"]),
+    "Library's documents": same(root.documents.map((d) => d.path), ["Library/Colours", "Library/Comments", "Library/Diagram", "Library/Home", "Library/Ideas", "Library/Scratch", "Library/Sizes"]),
     "a listing is folders and documents, nothing else": same(Object.keys(root).sort(), ["dir", "documents", "folders"]),
     "a row says no address, public or link: info does": same(Object.keys(home).sort(), ["md", "path"]) && same(Object.keys(plan).sort(), ["html", "md", "path"]),
     "a version's facts": home.md.file === "Home.md" && home.md.rev === 1 && home.md.size === Buffer.byteLength(SEED_FILES["Home.md"]) && home.html === undefined,
@@ -1309,7 +1309,7 @@ await check("publish: an address already taken is a conflict (exit 5); one that 
     "a document in it has two addresses now": same([...addresses].sort(), [alphaPage.url, `${WORKER}/drive/alpha`].sort()),
     "the address inside the folder answers": (await fetch(`${WORKER}/drive/beta`)).status === 200,
     "Library/ is every document everyone sees, and nothing of My files'": whole.code === 0 && whole.json.kind === "folder" && whole.json.path === "Library" && whole.json.written === false && whole.json.documents.includes("Library/Home") && inFolder.every((d) => whole.json.documents.includes(d)) && whole.json.documents.every((d) => d.startsWith("Library/")),
-    "…and a person reads it as the folder it is": /Would publish the folder Library at http:\S+ — \d+ documents would be public:\n  Library\/Comments\n/.test(wholeWords),
+    "…and a person reads it as the folder it is": /Would publish the folder Library at http:\S+ — \d+ documents would be public:\n  Library\/Colours\n/.test(wholeWords),
   };
 });
 

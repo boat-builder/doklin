@@ -364,6 +364,27 @@ Callouts
   · Top level only: never inside a list or another quote. Nothing follows the
     marker on its line; "> [!NOTE] A title" stays a plain quote.
 
+Tables
+  A table's colours are comments in its cells. GitHub and every other reader of
+  markdown show nothing for one, and a colour goes wherever its row goes.
+
+    | Task <!-- table: striped -->        | Owner | Status <!-- column: yellow --> |
+    | ----------------------------------- | ----- | ------------------------------ |
+    | Billing migration <!-- row: red --> | Priya | At risk                        |
+    | Help centre articles                | Sam   | Done <!-- cell: green -->      |
+
+    row: <colour>      the row, said in its first cell
+    column: <colour>   the column, said in its header cell
+    cell: <colour>     the one cell
+    table: striped     every second row shaded, said in the first header cell
+
+  · The colours: grey, red, orange, yellow, green, teal, purple, pink.
+  · To take a colour away, delete its comment. A row you move, sort or rewrite
+    keeps its colour as long as the comment stays in it.
+  · Colour sparingly. What a colour means is better said in a column too
+    (Status: At risk): a column sorts and is found by a search.
+  · A line break inside a cell is <br>.
+
 Pictures and pages
   · A diagram is a ```svg drawing: doklin help drawings.
   · A designed page (layout, columns, colour) is the document's html version:
@@ -548,6 +569,8 @@ What matters here
     of date: write it again, or remove it. The answer to your write tells you.
   · Text like {==these words==}{>>#c7k2x9<<} marks a comment. Keep it exactly as
     it is, or the write is refused (doklin help comments).
+  · A comment in a table's cell like <!-- row: red --> is a colour. Keep it with
+    its row or cell; write or delete one to set a colour (doklin help writing).
   · An html page's comments are on its words and its elements. When you write a
     page again, keep what they are on and the ids the page has; a write that
     takes a commented part away is refused, and says what to keep.

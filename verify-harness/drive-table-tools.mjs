@@ -281,6 +281,7 @@ same("a second click opens the column's menu", await menu(), [
   "Sort Z to A",
   "Align",
   "(Fit to content)",
+  "Colour",
   "Clear contents",
   "Delete column",
 ]);
@@ -295,7 +296,7 @@ await cell(3, 1).hover();
 await press(await gripOf("row", 3), { button: "right" });
 same("a right-click on a row's grip selects the row and opens its menu", [await picked(), await menu()], [
   "3.1 3.2 3.3",
-  ["Insert above", "Insert below", "Duplicate", "Move up", "(Move down)", "Clear contents", "Delete row"],
+  ["Insert above", "Insert below", "Duplicate", "Move up", "(Move down)", "Colour", "Clear contents", "Delete row"],
 ]);
 await cell(1, 1).click();
 same("a press elsewhere closes it", await menu(), null);
@@ -306,6 +307,7 @@ same("the header row's menu greys out what a header cannot do", await menu(), [
   "Duplicate",
   "(Move up)",
   "(Move down)",
+  "Colour",
   "Clear contents",
   "(Delete row)",
 ]);
@@ -542,7 +544,7 @@ same("…as an ordinary row", [await cell(1, 1).evaluate((el) => el.tagName), aw
 
 /* ---------- A cell's menu ---------- */
 
-const CELL_MENU = ["Cut", "Copy", "Paste", "Insert row above", "Insert row below", "Insert column left", "Insert column right", "Delete row", "Delete column", "Copy table as", "Delete table"];
+const CELL_MENU = ["Cut", "Copy", "Paste", "Insert row above", "Insert row below", "Insert column left", "Insert column right", "Delete row", "Delete column", "Colour", "Copy table as", "Delete table"];
 await open();
 await cell(3, 3).click();
 await cell(2, 2).click({ button: "right" });
@@ -687,7 +689,7 @@ const CSV = `| Name | Note |
 await open(CSV);
 await cell(2, 1).click({ button: "right" });
 await sleep(200);
-await page.locator(".tree-context-menu .sidebar-menu-more > .sidebar-menu-item").hover();
+await page.locator(".tree-context-menu .sidebar-menu-more > .sidebar-menu-item", { hasText: "Copy table as" }).hover();
 await sleep(150);
 same("Copy table as opens a second menu", await page.locator(".sidebar-submenu .sidebar-menu-item").allTextContents(), ["Markdown", "CSV"]);
 await pick("CSV");
@@ -695,7 +697,7 @@ same("…CSV, fields quoted where they need to be", await page.evaluate(() => wi
 same("the menu is closed after it", await menu(), null);
 await cell(2, 1).click({ button: "right" });
 await sleep(200);
-await page.locator(".tree-context-menu .sidebar-menu-more > .sidebar-menu-item").click();
+await page.locator(".tree-context-menu .sidebar-menu-more > .sidebar-menu-item", { hasText: "Copy table as" }).click();
 await sleep(150);
 await pick("Markdown");
 const lines = (await page.evaluate(() => window.__board.text)).split("\n").map((line) => line.split("|").slice(1, -1).map((s) => s.trim()));

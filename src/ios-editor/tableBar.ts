@@ -10,13 +10,17 @@
 //
 // The panel. A press of a grip (tableGrips.ts, a finger's manners) asks
 // for a column's menu or a row's, and More for the cell's: here all three
-// are one panel of three parts (Column, Row, Table), shown at the part
-// asked for. What the first two hold is the Mac's menus' own list
-// (tableMenus.ts). The part shown says what the selection is: its column,
-// its row, or as it was. So what an entry will change is outlined in the
-// note above the panel, and an entry is a command on the selection as
-// everywhere else. The cell the panel is about is kept through that (a
-// column selected whole no longer says which row it was opened from).
+// are one panel of four parts (Column, Row, Cell, Table), shown at the
+// part asked for, and at the column's for More, which has the most to do
+// in it. What the first two hold is the Mac's menus' own list
+// (tableMenus.ts); each of the first three has the colours its part can
+// take, and the table's part the switch for its stripes. The part shown
+// says what the selection is: its column, its row, its cell (or the cells
+// selected, where they are no whole column or row), or as it was. So what
+// an entry will change is outlined in the note above the panel, and an
+// entry is a command on the selection as everywhere else. The cell the
+// panel is about is kept through that (a column selected whole no longer
+// says which row it was opened from).
 //
 // The panel stays while its entries are run, and the app is sent it again
 // whenever what it holds changes. It goes when the grips say so (the
@@ -34,7 +38,7 @@ import { cellAfter, cellBefore, lineBreak } from "../tableCells";
 import { tableAs } from "../tableClipboard";
 import { cellPosition, columnsAt, insertColumn, insertRow, rowsAt, selectedLines, type Lines } from "../tableCommands";
 import { TABLE_MENU_EVENT, askCellMenu, tableKeysBack, tableMenuClosed, type TableMenuAsk } from "../tableGrips";
-import { columnMenu, deleteTableAction, rowMenu, sheetAction, type TableAction } from "../tableMenus";
+import { colourMenu, columnMenu, deleteTableAction, rowMenu, sheetAction, type ColourMenu, type TableAction } from "../tableMenus";
 import { sheetShown } from "../tableSheet";
 
 /** Where in a table the selection is, for the bar: null outside one. */
@@ -68,10 +72,15 @@ export function tableCommand(ctx: Ctx, view: EditorView, name: string): boolean 
 
 /* ---------- The panel ---------- */
 
-export type PanelPart = "column" | "row" | "table";
+export type PanelPart = "column" | "row" | "cell" | "table";
 /** An entry as the app draws it: `name` is what it asks for it by. */
 export type PanelEntry = { name: string; label: string; enabled: boolean; danger: boolean };
 export type PanelAlign = { name: string; label: string; chosen: boolean };
+/** A colour the part can take: `colour` is its name in the palette
+ *  (tableColour.ts), null for none; `chosen`: the part has it now. */
+export type PanelTint = { name: string; label: string; colour: string | null; chosen: boolean };
+/** Something of the table that is on or off. */
+export type PanelSwitch = { name: string; label: string; on: boolean };
 
 /** The panel, as the app is sent it (change both sides: `TablePanel`,
  *  ios/DoklinKit TableEditing.swift): the part shown, what it is about in
@@ -84,6 +93,8 @@ export type TablePanel = {
   change: PanelEntry[];
   sort: PanelEntry[];
   align: PanelAlign[];
+  tints: PanelTint[];
+  switches: PanelSwitch[];
   copy: PanelEntry[];
   remove: PanelEntry[];
 };
@@ -94,6 +105,15 @@ const COPIES: { name: string; label: string; format: "markdown" | "csv" }[] = [
   { name: "copy-markdown", label: "Copy as Markdown", format: "markdown" },
   { name: "copy-csv", label: "Copy as CSV", format: "csv" },
 ];
+
+const STRIPES = "stripes";
+const tintName = (name: string) => `tint-${name}`;
+const tints = (menu: ColourMenu | null): PanelTint[] =>
+  (menu?.tints ?? []).map((it) => ({ name: tintName(it.name), label: it.label, colour: it.colour, chosen: it.chosen }));
+
+/** Whether cells are selected that are no whole column and no whole row. */
+const cellsSelected = (state: EditorState): boolean =>
+  state.selection instanceof CellSelection && !state.selection.isColSelection() && !state.selection.isRowSelection();
 
 const clamp = (value: number, most: number) => Math.max(0, Math.min(value, most));
 const count = (n: number, of: string) => `${n} ${of}${n === 1 ? "" : "s"}`;
@@ -171,14 +191,22 @@ export class TablePanelSession {
     const { state } = this.view;
     const { row, col } = this.about;
     const want =
-      part === "column" ? columnsAt(state.doc, lines.start, col, col + 1) : part === "row" ? rowsAt(state.doc, lines.start, row, row + 1) : null;
+      part === "column"
+        ? columnsAt(state.doc, lines.start, col, col + 1)
+        : part === "row"
+          ? rowsAt(state.doc, lines.start, row, row + 1)
+          : part === "cell"
+            ? CellSelection.create(state.doc, cellPosition(state.doc, lines.start, row, col))
+            : null;
     // The selection as it is when it already is that column or that row
-    // (a grip's press, more of them selected): `update` sends the panel
-    // after any change.
+    // (a grip's press, more of them selected), or cells: `update` sends
+    // the panel after any change.
     const whole =
       part === "column"
         ? lines.left <= col && col < lines.right && lines.top === 0 && lines.bottom === lines.height
-        : lines.top <= row && row < lines.bottom && lines.left === 0 && lines.right === lines.width;
+        : part === "row"
+          ? lines.top <= row && row < lines.bottom && lines.left === 0 && lines.right === lines.width
+          : cellsSelected(state);
     if (want && !(state.selection instanceof CellSelection && whole)) this.view.dispatch(state.tr.setSelection(want));
     else this.send(lines);
   }
@@ -192,28 +220,50 @@ export class TablePanelSession {
     if (!column || !row) return;
     const { row: r, col: c } = this.about;
     const header = said(lines, 0, c);
-    const none = { change: [], sort: [], align: [], copy: [], remove: [] };
+    const columnTitle = header ? `${header} column` : `Column ${c + 1}`;
+    const rowTitle = r === 0 ? "Header row" : `Row ${r}`;
+    const selected = (lines.bottom - lines.top) * (lines.right - lines.left);
+    // A note that cannot be changed has no colours to choose.
+    const editable = this.view.editable;
+    const stripes = colourMenu(state, "cell")?.stripes;
+    const none = { change: [], sort: [], align: [], tints: [], switches: [], copy: [], remove: [] };
     const panel: TablePanel =
       this.shown === "column"
         ? {
             ...none,
             shown: "column",
-            title: header ? `${header} column` : `Column ${c + 1}`,
+            title: columnTitle,
             change: [...column.change, column.fit].map(entry),
             sort: column.sort.map(entry),
             align: column.align.map((it) => ({ name: `align-${it.to}`, label: it.label, chosen: it.chosen })),
+            tints: editable ? tints(colourMenu(state, "column")) : [],
             remove: column.remove.map(entry),
           }
         : this.shown === "row"
-          ? { ...none, shown: "row", title: r === 0 ? "Header row" : `Row ${r}`, change: row.change.map(entry), remove: row.remove.map(entry) }
-          : {
+          ? {
               ...none,
-              shown: "table",
-              title: `Table of ${count(lines.height - 1, "row")} and ${count(lines.width, "column")}`,
-              change: [sheetAction(state)].flatMap((it) => (it ? [entry(it)] : [])),
-              copy: COPIES.map(({ name, label }) => ({ name, label, enabled: true, danger: false })),
-              remove: [entry(deleteTableAction)],
-            };
+              shown: "row",
+              title: rowTitle,
+              change: row.change.map(entry),
+              tints: editable ? tints(colourMenu(state, "row")) : [],
+              remove: row.remove.map(entry),
+            }
+          : this.shown === "cell"
+            ? {
+                ...none,
+                shown: "cell",
+                title: cellsSelected(state) && selected > 1 ? count(selected, "cell") : `${columnTitle}, ${rowTitle.toLowerCase()}`,
+                tints: editable ? tints(colourMenu(state, "cell")) : [],
+              }
+            : {
+                ...none,
+                shown: "table",
+                title: `Table of ${count(lines.height - 1, "row")} and ${count(lines.width, "column")}`,
+                change: [sheetAction(state)].flatMap((it) => (it ? [entry(it)] : [])),
+                switches: editable && stripes ? [{ name: STRIPES, label: stripes.label, on: stripes.on }] : [],
+                copy: COPIES.map(({ name, label }) => ({ name, label, enabled: true, danger: false })),
+                remove: [entry(deleteTableAction)],
+              };
     const text = JSON.stringify(panel);
     if (text === this.sent) return;
     this.sent = text;
@@ -241,12 +291,21 @@ export class TablePanelSession {
     if (!this.view.editable) return null;
     const column = part === "column" ? columnMenu(state) : null;
     const row = part === "row" ? rowMenu(state) : null;
+    const colours = colourMenu(state, part === "table" ? "cell" : part);
+    const colour: { name: string; command: Command }[] =
+      part === "table"
+        ? colours
+          ? [{ name: STRIPES, command: colours.stripes.command }]
+          : []
+        : (colours?.tints ?? []).map((it) => ({ name: tintName(it.name), command: it.command }));
     const commands: { name: string; command: Command }[] = column
       ? [...column.change, column.fit, ...column.sort, ...column.remove, ...column.align.map((it) => ({ name: `align-${it.to}`, command: it.command }))]
       : row
         ? [...row.change, ...row.remove]
-        : [deleteTableAction];
-    commands.find((it) => it.name === name)?.command(state, this.view.dispatch, this.view);
+        : part === "table"
+          ? [deleteTableAction]
+          : [];
+    [...commands, ...colour].find((it) => it.name === name)?.command(state, this.view.dispatch, this.view);
     return null;
   }
 

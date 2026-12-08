@@ -505,10 +505,17 @@ const ON_THE_DOMAIN = {
     return true;
   },
   // The table the app made, in the bytes a Mac writes: the column the panel
-  // moved left of the other, and what was typed once the keyboard was back
-  // in the cell the panel was about.
+  // moved left of the other and made yellow (the colour is in its header
+  // cell), and what was typed once the keyboard was back in the cell the
+  // panel was about.
   TablesUITests: async () => {
-    const table = "| Shade   | Fruit |    |\n| :------ | :---- | :- |\n| Reddish | Apple |    |\n|         |       |    |\n";
+    const table = [
+      "| Shade <!-- column: yellow --> | Fruit |    |",
+      "| :---------------------------- | :---- | :- |",
+      "| Reddish                       | Apple |    |",
+      "|                               |       |    |",
+      "",
+    ].join("\n");
     if (!(await eventually(async () => (await textOnTheDomain("Table try.md"))?.includes(table) ?? false))) {
       console.error(`the table made in the app is not on the domain as a Mac would write it:\n${await textOnTheDomain("Table try.md")}`);
       return false;

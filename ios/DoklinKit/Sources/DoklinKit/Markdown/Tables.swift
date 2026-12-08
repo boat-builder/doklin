@@ -13,7 +13,7 @@ import Foundation
 /// that file's suite pins are pinned in `TablesTests` too.
 public enum TableWidths {
     /// What JavaScript's `\s` takes for white space.
-    private static func isSpace(_ unit: UInt16) -> Bool {
+    static func isSpace(_ unit: UInt16) -> Bool {
         switch unit {
         case 0x09...0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
         default: return false
@@ -213,6 +213,8 @@ public extension TableBlock {
     /// are (`copiedCells`, src/tableClipboard.ts): a markdown table whose
     /// header is the row, with a real table of the one row beside it.
     func copied(row: Int) -> BlockCopy {
+        // The row's words alone: a colour is the table's, as a copy made in
+        // the reader has always been its text.
         let one = TableBlock(alignments: alignments, header: cells(row), rows: [])
         let whole = BlockNode(id: 0, line: 0, block: .table(one)).copied
         return BlockCopy(text: whole.text, html: BlockCopy.charset + rowHTML(row))

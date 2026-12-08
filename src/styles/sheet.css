@@ -111,11 +111,11 @@
 .milkdown .ProseMirror.dk-sheet-on .dk-sheet td {
   height: var(--dk-sheet-row);
   padding: 3px 8px;
-  background: var(--sheet);
+  background-color: var(--sheet);
 }
 
 .milkdown .ProseMirror.dk-sheet-on .dk-sheet th {
-  background: var(--table-head);
+  background-color: var(--table-head);
 }
 
 /* One line a cell, cut at the column's edge. The line is the sheet's own

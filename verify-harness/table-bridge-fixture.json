@@ -75,6 +75,63 @@
         "chosen": false
       }
     ],
+    "tints": [
+      {
+        "name": "tint-none",
+        "label": "None",
+        "colour": null,
+        "chosen": true
+      },
+      {
+        "name": "tint-grey",
+        "label": "Grey",
+        "colour": "grey",
+        "chosen": false
+      },
+      {
+        "name": "tint-red",
+        "label": "Red",
+        "colour": "red",
+        "chosen": false
+      },
+      {
+        "name": "tint-orange",
+        "label": "Orange",
+        "colour": "orange",
+        "chosen": false
+      },
+      {
+        "name": "tint-yellow",
+        "label": "Yellow",
+        "colour": "yellow",
+        "chosen": false
+      },
+      {
+        "name": "tint-green",
+        "label": "Green",
+        "colour": "green",
+        "chosen": false
+      },
+      {
+        "name": "tint-teal",
+        "label": "Teal",
+        "colour": "teal",
+        "chosen": false
+      },
+      {
+        "name": "tint-purple",
+        "label": "Purple",
+        "colour": "purple",
+        "chosen": false
+      },
+      {
+        "name": "tint-pink",
+        "label": "Pink",
+        "colour": "pink",
+        "chosen": false
+      }
+    ],
+    "switches": [],
     "copy": [],
     "remove": [
       {

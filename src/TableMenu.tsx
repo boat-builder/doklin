@@ -6,17 +6,21 @@
 // iPhone's panel draws too.
 // The cell's menu also opens the table as a sheet (tableSheet.ts), and in
 // a sheet goes back to the table in the note.
+// Each of the three has Colour: a panel of the eight tints and None for
+// what the menu is about, and the switch for the table's stripes. While it
+// is open the wash over the selected cells steps aside (`is-tinting`,
+// styles/table.css), so the tints seen are the table's own.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { Command } from "@milkdown/kit/prose/state";
 import { CellSelection } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
+import ContextMenu, { type ContextMenuItem, type Run } from "./ContextMenu";
 import { keys } from "./keys";
 import { tableAs } from "./tableClipboard";
 import { insertColumn, insertRow, clearCells, deleteColumns, deleteRows, selectedLines } from "./tableCommands";
 import type { TableMenuAsk } from "./tableGrips";
-import { columnMenu, deleteTableAction, rowMenu, sheetAction, type TableAction } from "./tableMenus";
+import { colourMenu, columnMenu, deleteTableAction, rowMenu, sheetAction, type ColourMenu, type TableAction } from "./tableMenus";
 
 /** The three lines each way of aligning a column is drawn as. */
 const ALIGN_LINES = { left: "M2 3.5h10M2 7h6M2 10.5h8", center: "M2 3.5h10M4 7h6M3 10.5h8", right: "M2 3.5h10M6 7h6M4 10.5h8" };
@@ -45,6 +49,54 @@ async function paste(view: EditorView, own: (() => Promise<void>) | undefined, r
   }
   view.focus();
   view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+}
+
+/** The class of an editor while a Colour panel is open on it. */
+const TINTING = "is-tinting";
+
+/** A menu's Colour panel: the tints to give what the menu is about, the
+ *  one it has marked, and the table's stripes. */
+function Tints({ menu, pick }: { menu: ColourMenu; pick: (command: Command) => () => void }) {
+  return (
+    <div className="table-tints">
+      <div className="table-tints-title">{menu.title}</div>
+      <div className="table-tints-grid" role="group" aria-label={menu.title}>
+        {menu.tints.map((tint) => (
+          <button
+            key={tint.name}
+            type="button"
+            className="table-tint"
+            data-colour={tint.colour ?? undefined}
+            aria-label={tint.label}
+            aria-pressed={tint.chosen}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={pick(tint.command)}
+          >
+            {tint.colour === null && (
+              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                <path d="M2 12L12 2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            )}
+          </button>
+        ))}
+      </div>
+      <div className="sidebar-menu-sep" role="separator" />
+      <div className="table-tints-stripes">
+        <span>{menu.stripes.label}</span>
+        <button
+          type="button"
+          role="switch"
+          className="table-switch"
+          aria-checked={menu.stripes.on}
+          aria-label={menu.stripes.label}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={pick(menu.stripes.command)}
+        >
+          <span />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export default function TableMenu({
@@ -84,6 +136,14 @@ export default function TableMenu({
   const action = (it: TableAction): ContextMenuItem => entry(it.label, it.command, it.danger);
   const column = ask.kind === "column" ? columnMenu(state) : null;
   const row = ask.kind === "row" ? rowMenu(state) : null;
+  const tinting = (open: boolean) => view.dom.closest(".milkdown")?.classList.toggle(TINTING, open);
+  const colour = (menu: ColourMenu): ContextMenuItem => ({
+    label: "Colour",
+    // A note that cannot be changed takes no colour.
+    disabled: !view.editable,
+    panel: (close: Run) => <Tints menu={menu} pick={(command) => close(run(command))} />,
+    onPanel: tinting,
+  });
 
   let groups: ContextMenuItem[][];
   if (column) {
@@ -106,10 +166,11 @@ export default function TableMenu({
         },
         action(column.fit),
       ],
+      [colour(column.colour)],
       column.remove.map(action),
     ];
   } else if (row) {
-    groups = [row.change.map(action), row.remove.map(action)];
+    groups = [row.change.map(action), [colour(row.colour)], row.remove.map(action)];
   } else {
     const clip = (what: "cut" | "copy") => () => {
       view.focus();
@@ -123,6 +184,7 @@ export default function TableMenu({
     const nothing = !(state.selection instanceof CellSelection) && (document.getSelection()?.isCollapsed ?? true);
     // Only where this view shows sheets at all.
     const sheet = sheetAction(state);
+    const cells = colourMenu(state, "cell");
     groups = [
       [
         { label: "Cut", keys: keys("⌘X"), disabled: nothing, onClick: clip("cut") },
@@ -141,6 +203,7 @@ export default function TableMenu({
         entry(rows > 1 ? "Delete rows" : "Delete row", deleteRows),
         entry(columns > 1 ? "Delete columns" : "Delete column", deleteColumns),
       ],
+      cells ? [colour(cells)] : [],
       [
         {
           label: "Copy table as",

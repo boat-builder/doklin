@@ -20,6 +20,11 @@
 // as a markdown table (text/plain, and what a note of this app pastes from,
 // so its links keep their files). The editor's copy asks `copiedCells`
 // (clipboard.ts).
+//
+// Colour. A table's colours are the table's, not its text's: what is pasted
+// into cells fills them and leaves the table looking as it did. Cells copied
+// out say the colours they showed (their own, their rows', their columns',
+// the stripes), so pasted as a table of their own they look as they did.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import { editorViewOptionsCtx, parserCtx, serializerCtx } from "@milkdown/kit/core";
@@ -328,15 +333,18 @@ export function copiedCells(state: EditorState): CopiedCells | null {
     const tr = body.appendChild(document.createElement("tr"));
     for (let col = rect.left; col < rect.right; col++) {
       const cell = cellAt(row, col);
-      cells.push((first ? table_header : table_cell).create(cell.attrs, cell.content));
+      // The copy's first row is its header row, which says its columns'
+      // colours as the table's own header row said them.
+      const attrs = first ? { ...cell.attrs, column: cellAt(0, col).attrs.column } : cell.attrs;
+      cells.push((first ? table_header : table_cell).create(attrs, cell.content));
       const td = tr.appendChild(document.createElement(cell.type === table_header ? "th" : "td"));
       if (cell.attrs.alignment && cell.attrs.alignment !== "left") td.style.textAlign = cell.attrs.alignment;
       if (cell.firstChild) td.appendChild(toDom.serializeFragment(uncommented(cell.firstChild.content)));
     }
-    rows.push((first ? table_header_row : table_row).create(null, cells));
+    rows.push((first ? table_header_row : table_row).create({ colour: table.child(row).attrs.colour }, cells));
   }
   return {
-    doc: schema.topNodeType.create(null, table.type.create(null, rows)),
+    doc: schema.topNodeType.create(null, table.type.create({ striped: table.attrs.striped }, rows)),
     html: `<meta charset="utf-8">${element.outerHTML}`,
   };
 }

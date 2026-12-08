@@ -18,17 +18,18 @@ public struct TableAt: Decodable, Equatable, Sendable {
     public var columns: Int
 }
 
-/// A table's panel as it is now: one of its three parts, what that part
+/// A table's panel as it is now: one of its four parts, what that part
 /// is about in words, and what it holds, in the groups the panel draws.
 /// A group the part has none of is empty.
 public struct TablePanel: Decodable, Equatable, Sendable {
     public enum Part: String, Decodable, CaseIterable, Sendable {
-        case column, row, table
+        case column, row, cell, table
 
         public var title: String {
             switch self {
             case .column: return "Column"
             case .row: return "Row"
+            case .cell: return "Cell"
             case .table: return "Table"
             }
         }
@@ -54,12 +55,38 @@ public struct TablePanel: Decodable, Equatable, Sendable {
         public var id: String { name }
     }
 
+    /// A colour the part can take; `chosen`: it has it now. `colour` is
+    /// its name in the palette, nil for none: one the app has no colour
+    /// for is not drawn (`tint`).
+    public struct Tint: Decodable, Equatable, Identifiable, Sendable {
+        public var name: String
+        public var label: String
+        public var colour: String?
+        public var chosen: Bool
+
+        public var id: String { name }
+        /// The colour, where it is one of the palette's.
+        public var tint: TableColour? { colour.flatMap(TableColour.init(rawValue:)) }
+    }
+
+    /// Something of the table that is on or off.
+    public struct Switch: Decodable, Equatable, Identifiable, Sendable {
+        public var name: String
+        public var label: String
+        public var on: Bool
+
+        public var id: String { name }
+    }
+
     public var shown: Part
     public var title: String
     /// What makes, copies and moves the part's lines.
     public var change: [Entry]
     public var sort: [Entry]
     public var align: [Align]
+    /// The colours a column, a row or a cell can take.
+    public var tints: [Tint]
+    public var switches: [Switch]
     /// Each answers the table as text, for the clipboard.
     public var copy: [Entry]
     public var remove: [Entry]

@@ -1903,7 +1903,7 @@ body,
 /* The row under the pointer, tinted, so a wide row is followed across. */
 @media (hover: hover) {
   .editor-wrap .milkdown .dk-table:not(.dk-sheet) tr:hover > td {
-    background: var(--table-row-hover);
+    background-color: var(--table-row-hover);
   }
 }
 
@@ -3676,6 +3676,126 @@ body.sidebar-resizing {
 .sidebar-menu-choice[aria-pressed="true"] {
   background: var(--accent-wash);
   color: var(--link);
+}
+
+/* A table's Colour panel (TableMenu.tsx): the eight tints and None, the
+   one chosen ringed, and the switch for the table's stripes. A swatch is
+   its tint made strong enough to tell from the next one on a menu; where
+   a browser cannot make a colour from another, it is the tint itself. */
+.table-tints {
+  padding: 6px;
+  color: var(--text-1);
+  font-size: var(--fs-md);
+}
+
+.table-tints-title {
+  margin-bottom: 10px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.table-tints-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 24px);
+  gap: 10px 12px;
+}
+
+.table-tint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.table-tint[data-colour] {
+  border-color: var(--dk-tint);
+  border-color: rgb(from var(--dk-tint) r g b / 0.7);
+  background: var(--dk-tint);
+  background: rgb(from var(--dk-tint) r g b / 0.32);
+}
+
+.table-tint[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px var(--accent);
+}
+
+.table-tint[data-colour="grey"] {
+  --dk-tint: var(--table-grey);
+}
+
+.table-tint[data-colour="red"] {
+  --dk-tint: var(--table-red);
+}
+
+.table-tint[data-colour="orange"] {
+  --dk-tint: var(--table-orange);
+}
+
+.table-tint[data-colour="yellow"] {
+  --dk-tint: var(--table-yellow);
+}
+
+.table-tint[data-colour="green"] {
+  --dk-tint: var(--table-green);
+}
+
+.table-tint[data-colour="teal"] {
+  --dk-tint: var(--table-teal);
+}
+
+.table-tint[data-colour="purple"] {
+  --dk-tint: var(--table-purple);
+}
+
+.table-tint[data-colour="pink"] {
+  --dk-tint: var(--table-pink);
+}
+
+.table-tints .sidebar-menu-sep {
+  margin: 12px 0 8px;
+}
+
+.table-tints-stripes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.table-switch {
+  display: flex;
+  align-items: center;
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text-1) 22%, transparent);
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+
+.table-switch > span {
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform var(--dur-fast);
+}
+
+.table-switch[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.table-switch[aria-checked="true"] > span {
+  transform: translateX(12px);
 }
 
 /* ---------- Sidebar: drag-to-move ---------- */

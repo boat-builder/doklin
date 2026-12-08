@@ -16,9 +16,20 @@
 // while its rows are read. A callout (`> [!NOTE]`, GitHub's alert) is drawn
 // as the app draws it, from the app's own kinds (src/calloutTypes.ts).
 
-import { Marked, Renderer, type Token, type Tokens } from "marked";
+import { Marked, Renderer, TextRenderer, type Token, type Tokens } from "marked";
 import { escapeHtml } from "./http";
 import { deriveId, type TableCols } from "../../src/metaFile";
+import {
+  COLOUR_ATTR,
+  STRIPED_ATTR,
+  TABLE_COLOURS,
+  colourAt,
+  readMark,
+  striped,
+  tableColours,
+  type ColourMark,
+  type TableColour,
+} from "../../src/tableColour";
 import { isDrawingLanguage, sanitizeDrawing } from "../../src/drawingSvg";
 import { CALLOUTS, calloutIconSvg, parseCalloutMarker, type CalloutKind } from "../../src/calloutTypes";
 import { isFlowchart } from "../../src/flowchart/kind";
@@ -69,12 +80,60 @@ export function leadTitle(md: string): string | null {
    by its column count plus its header row's PLAIN text, chosen so both sides
    can compute it: ProseMirror reads `cell.textContent`, and marked's
    TextRenderer flattens the header cell's inline tokens to the same string
-   (`| **Q3** |` and `| Q3 |` are one header on both sides). The id itself
-   comes from the app's own `deriveId`, imported. test/run.mjs checks the
-   signature against src/tableWidths.ts, so a change there fails a test
-   instead of quietly dropping widths from published pages. */
+   (`| **Q3** |` and `| Q3 |` are one header on both sides). A tag or a
+   comment written in a header cell is none of its text on either side
+   (`HeaderText`); a colour's comment is out of the cell before that
+   (`tinted`). The id itself comes from the app's own `deriveId`, imported.
+   test/run.mjs checks the signature against src/tableWidths.ts, so a
+   change there fails a test instead of quietly dropping widths from
+   published pages. */
 
 const normalizeHeaderText = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/** A header cell's text as the app's editor reads it: the words, and
+ *  nothing for html written among them. */
+class HeaderText extends TextRenderer {
+  override html(): string {
+    return "";
+  }
+}
+const HEADER_TEXT = new HeaderText();
+
+/* ---------- Table colours ----------
+
+   A table's colours and its stripes are comments in its cells
+   (src/tableColour.ts, whose reading this is: the editor, the iPhone's
+   reader and a page agree on them). The comments are taken out of the
+   cells, and each cell is drawn with what they come to for it: its colour,
+   or a stripe. */
+
+/** A cell as the table's renderer draws it. */
+type TintedCell = Tokens.TableCell & { colour?: TableColour | null; striped?: boolean };
+
+/** The colour comments among a cell's tokens, taken out of them. */
+function takeMarks(tokens: Token[], header: boolean, said: ColourMark[] = []): ColourMark[] {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const mark = token.type === "html" ? readMark(token.raw, header) : null;
+    if (mark) {
+      said.push(mark);
+      tokens.splice(i--, 1);
+    } else if ("tokens" in token && token.tokens) takeMarks(token.tokens, header, said);
+  }
+  return said;
+}
+
+/** A table's cells, each told what it is drawn in. */
+function tinted(table: Tokens.Table): void {
+  const rows = [table.header, ...table.rows];
+  const colours = tableColours(rows.map((row, r) => row.map((cell) => takeMarks(cell.tokens, r === 0))));
+  rows.forEach((row, r) =>
+    row.forEach((cell: TintedCell, c) => {
+      cell.colour = colourAt(colours, r, c);
+      cell.striped = striped(colours, r);
+    }),
+  );
+}
 
 /** Mirror of src/tableWidths.ts `tableSignature` — byte-compatible; the worker test asserts it. */
 export function tableSignature(colCount: number, headerTexts: string[]): string {
@@ -155,6 +214,12 @@ export function markdownHtml(md: string, inputs: MarkdownInputs): string {
     base.parser = self.parser;
     base.options = self.options;
   };
+  // A cell says what it is drawn in (`tinted`): its colour, else its stripe.
+  const cell = base.tablecell.bind(base);
+  base.tablecell = (token: TintedCell): string => {
+    const says = token.colour ? ` ${COLOUR_ATTR}="${token.colour}"` : token.striped ? ` ${STRIPED_ATTR}` : "";
+    return says ? cell(token).replace(/^<t[hd]/, (tag) => tag + says) : cell(token);
+  };
   const instance = new Marked({
     gfm: true,
     breaks: false,
@@ -167,13 +232,12 @@ export function markdownHtml(md: string, inputs: MarkdownInputs): string {
         // row in the block, outside that box.
         const block = (table: string) =>
           `<div class="${TABLE_BLOCK}"><div class="${TABLE_SCROLL}">${table}</div></div>\n`;
+        tinted(token);
         const html = base.table(token);
         if (byId.size === 0) return block(html);
-        // TextRenderer flattens the cell's inline tokens to plain text — the
+        // HeaderText flattens the cell's inline tokens to plain text — the
         // same string ProseMirror's cell.textContent yields on the desktop.
-        const headerTexts = token.header.map((cell) =>
-          decodeEntities(this.parser.parseInline(cell.tokens, this.parser.textRenderer)),
-        );
+        const headerTexts = token.header.map((cell) => decodeEntities(this.parser.parseInline(cell.tokens, HEADER_TEXT)));
         const signature = tableSignature(token.header.length, headerTexts);
         const nth = seenSignatures.get(signature) ?? 0;
         seenSignatures.set(signature, nth + 1);
@@ -675,6 +739,11 @@ main.doc {
 .doc :is(th, td)[align="right"] { text-align: right; }
 .doc table:not(.dk-cols) :is(th, td) { max-width: 42ch; overflow-wrap: break-word; }
 .doc th { background: var(--table-head); font-weight: inherit; }
+/* A colour or a stripe (the renderer says which on each cell it is on) is
+   drawn over the cell's ground, as the app draws it (src/styles/table.css). */
+.doc :is(th, td)[${STRIPED_ATTR}] { background-image: linear-gradient(var(--table-stripe), var(--table-stripe)); }
+.doc :is(th, td)[${COLOUR_ATTR}] { background-image: linear-gradient(var(--dk-tint), var(--dk-tint)); }
+${TABLE_COLOURS.map((colour) => `.doc [${COLOUR_ATTR}="${colour}"] { --dk-tint: var(--table-${colour}); }`).join("\n")}
 /* The copy of a table's header row (cloud-worker/web/tables-entry.ts), over
    the table: it sticks to the top of the window by the page's own layout,
    for as long as its table's block is there to stick in, and is shown once

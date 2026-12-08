@@ -108,9 +108,70 @@
 
 .milkdown .ProseMirror .dk-table th,
 .milkdown .ProseMirror .dk-table .dk-table-cell-head {
-  background: var(--table-head);
+  background-color: var(--table-head);
   font-weight: inherit;
   text-align: left;
+}
+
+/* ---------- Colour (tableColour.ts, tableTints.ts) ----------
+   A tint is a layer over whatever its cell stands on (the page, the header
+   row's wash, a sheet's surface, the row under the pointer) and never that
+   ground itself: it is a cell's `background-image`, which nothing else sets
+   on a cell, and the grounds are `background-color`.
+
+   A cell takes one tint, the narrowest said: its own, else its row's, else
+   its column's, else the stripe of a striped table. Each of the four is one
+   declaration of the same property, ranked by what its selector weighs, so
+   no cell is ever asked which applies:
+   - a stripe's and a column's weigh the same, three classes, and a
+     column's comes later: its rule is added to the page after every
+     stylesheet (tableTints.ts writes it to weigh this);
+   - a row's weighs more;
+   - a cell's weighs what a row's does and is written after it.
+   The copy of the header row (tablePane.ts) is tinted as the row is. */
+.milkdown .ProseMirror .dk-table:where([data-striped]) :where(tr:nth-child(2n + 3)) > * {
+  background-image: linear-gradient(var(--table-stripe), var(--table-stripe));
+}
+
+.milkdown .ProseMirror .dk-table :is(tr, .dk-table-head-row)[data-colour] > * {
+  background-image: linear-gradient(var(--dk-tint), var(--dk-tint));
+}
+
+.milkdown .ProseMirror .dk-table :is(tr, .dk-table-head-row) > [data-colour] {
+  background-image: linear-gradient(var(--dk-tint), var(--dk-tint));
+}
+
+/* The colour a row or a cell says, for the two rules above. */
+.milkdown .ProseMirror .dk-table [data-colour="grey"] {
+  --dk-tint: var(--table-grey);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="red"] {
+  --dk-tint: var(--table-red);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="orange"] {
+  --dk-tint: var(--table-orange);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="yellow"] {
+  --dk-tint: var(--table-yellow);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="green"] {
+  --dk-tint: var(--table-green);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="teal"] {
+  --dk-tint: var(--table-teal);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="purple"] {
+  --dk-tint: var(--table-purple);
+}
+
+.milkdown .ProseMirror .dk-table [data-colour="pink"] {
+  --dk-tint: var(--table-pink);
 }
 
 .milkdown .ProseMirror .dk-table th p,
@@ -230,6 +291,13 @@
 }
 
 .milkdown .ProseMirror .dk-table .selectedCell.selected-first::after {
+  background: transparent;
+}
+
+/* While a menu's colours are open (TableMenu.tsx) the wash steps aside:
+   the tints seen are the table's own, and the outline says what is
+   selected. */
+.milkdown.is-tinting .ProseMirror .dk-table .selectedCell::after {
   background: transparent;
 }
 

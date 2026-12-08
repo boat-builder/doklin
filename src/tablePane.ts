@@ -51,6 +51,7 @@
 // a row partly in view would have its caret under the copy.
 
 import { paneOf, scrollOf, shownIn } from "./panePlace";
+import { COLOUR_ATTR } from "./tableColour";
 
 /** Rows of a table, first to last. */
 type Rows = { first: number; last: number };
@@ -78,11 +79,19 @@ export const TABLE_HEAD_COPY = "dk-table-cell-head";
  *  (tableGrips.ts). */
 const GUTTER = 24;
 
-/** A copy of a cell with all it holds, for the page to lay out or show
- *  somewhere the cell itself is not. */
+/** What an element says of its own colour, said by its copy too. */
+function sameColour(from: Element | null | undefined, to: Element): void {
+  const colour = from?.getAttribute(COLOUR_ATTR);
+  if (colour) to.setAttribute(COLOUR_ATTR, colour);
+  else to.removeAttribute(COLOUR_ATTR);
+}
+
+/** A copy of a cell with all it holds and its own colour, for the page to
+ *  lay out or show somewhere the cell itself is not. */
 export function cellCopy(cell: Element): HTMLElement {
   const copy = document.createElement("div");
   copy.className = cell.nodeName === "TH" ? `${TABLE_CELL_COPY} ${TABLE_HEAD_COPY}` : TABLE_CELL_COPY;
+  sameColour(cell, copy);
   for (const child of cell.childNodes) copy.append(child.cloneNode(true));
   return copy;
 }
@@ -559,11 +568,15 @@ export class TablePlace {
       this.lay().append(box);
       this.edges();
     }
-    const cells = [...(this.parts.body.firstElementChild?.children ?? [])].map((cell) => {
+    const row = this.parts.body.firstElementChild;
+    const cells = [...(row?.children ?? [])].map((cell) => {
       const copy = cellCopy(cell);
       copy.style.textAlign = (cell as HTMLElement).style.textAlign;
       return copy;
     });
+    // Coloured as the row is; its columns' colours find the copy by its
+    // place in the row, as they find a cell (tableTints.ts).
+    sameColour(row, this.head);
     this.head.replaceChildren(...cells);
     this.stale = false;
   }

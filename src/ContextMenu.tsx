@@ -3,9 +3,10 @@
 // sidebar tree and a tab raise the same one, so "Version history…" reads
 // identically wherever it is reached from. A table's menus are this one
 // too (TableMenu.tsx), which is what the keys beside a label, the second
-// menu an item opens and the row of choices are for.
+// menu an item opens, the row of choices and a panel of the caller's own
+// are for.
 
-import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useDismiss } from "./dismiss";
 
 /** One of the choices an item offers in a row, the current one marked. */
@@ -24,6 +25,12 @@ export type ContextMenuItem = {
   more?: ContextMenuItem[];
   // A row of choices beside the label (a column's alignment).
   choices?: ContextMenuChoice[];
+  // What the item opens beside itself in place of a second menu, drawn by
+  // the caller (a table's colours). `run` wraps what a press in it does, as
+  // an item's press is wrapped: the menu closes, then it is done.
+  panel?: (run: Run) => ReactNode;
+  // The panel is open now, or no longer.
+  onPanel?: (open: boolean) => void;
 };
 
 // How near a window's edge a menu may come.
@@ -39,7 +46,7 @@ const CHEVRON = (
   </svg>
 );
 
-type Run = (act: () => void) => () => void;
+export type Run = (act: () => void) => () => void;
 
 export default function ContextMenu({
   x,
@@ -97,6 +104,14 @@ function Groups({ groups, run }: { groups: ContextMenuItem[][]; run: Run }) {
 
 function Item({ item, run }: { item: ContextMenuItem; run: Run }) {
   const [open, setOpen] = useState(false);
+  const onPanel = item.onPanel;
+
+  // Told while its panel is open, and when that ends however it ends.
+  useEffect(() => {
+    if (!open || !onPanel) return;
+    onPanel(true);
+    return () => onPanel(false);
+  }, [open, onPanel]);
 
   if (item.choices) {
     return (
@@ -122,7 +137,7 @@ function Item({ item, run }: { item: ContextMenuItem; run: Run }) {
     );
   }
 
-  if (item.more) {
+  if (item.more || item.panel) {
     return (
       <div className="sidebar-menu-more" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
         <button
@@ -138,7 +153,9 @@ function Item({ item, run }: { item: ContextMenuItem; run: Run }) {
           {item.label}
           {CHEVRON}
         </button>
-        {open && <Submenu items={item.more} run={run} />}
+        {open && (
+          <Submenu>{item.panel ? item.panel(run) : <Groups groups={[item.more ?? []]} run={run} />}</Submenu>
+        )}
       </div>
     );
   }
@@ -159,7 +176,7 @@ function Item({ item, run }: { item: ContextMenuItem; run: Run }) {
 
 // Beside its item; on the item's other side, or further up, where the
 // window has no room.
-function Submenu({ items, run }: { items: ContextMenuItem[]; run: Run }) {
+function Submenu({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -173,7 +190,7 @@ function Submenu({ items, run }: { items: ContextMenuItem[]; run: Run }) {
 
   return (
     <div ref={ref} className="tree-context-menu sidebar-submenu" role="menu">
-      <Groups groups={[items]} run={run} />
+      {children}
     </div>
   );
 }
