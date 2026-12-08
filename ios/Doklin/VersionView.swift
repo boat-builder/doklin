@@ -124,19 +124,15 @@ struct VersionView: View {
     @ViewBuilder private var version: some View {
         if let document = reader.document {
             ScrollViewReader { proxy in
-                ScrollView {
+                ReaderScroll {
                     MarkdownView(
                         document: document, file: opened.path, workspace: workspace,
                         underTitle: versionTags.isEmpty ? nil : AnyView(TagsRow(tags: versionTags, list: workspace.tagList)),
                         showsFrontmatter: frontmatterShown
                     )
-                        .padding(.horizontal, 20)
                         .padding(.vertical, 16)
-                        .frame(maxWidth: 700)
-                        .frame(maxWidth: .infinity)
                         .environment(\.readerTitle, DocLinks.stem(of: DocLinks.name(of: opened.path)))
                 }
-                .readerScroller()
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
                     withAnimation { proxy.scrollTo(target, anchor: .top) }

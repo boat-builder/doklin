@@ -18,6 +18,9 @@ final class TablesUITests: UITestCase {
         /* ---------- Read ---------- */
         reveal(marked("entry-Sizes"), "the Sizes note").tap()
         let name = expect(app.staticTexts["Name"], "the first table's header row")
+        // Where the note's text starts across the screen.
+        let title = marked("title")
+        let margin = title.frame.minX
         XCTAssertEqual(name.frame.width, 260, accuracy: 0.5, "the first column, as wide as it was saved")
         record("a table, read")
 
@@ -35,7 +38,11 @@ final class TablesUITests: UITestCase {
         XCTAssertEqual(place.frame.minY, roof, accuracy: 2, "the header row, still held under the bar")
         record("a long table, pulled sideways under its held header row")
 
-        let quarter = reveal(app.staticTexts["Quarter"], "the wide table's header row")
+        // The first of that name: while the table has a screen of its own
+        // its header row is there too.
+        let quarter = reveal(
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "Quarter")).firstMatch, "the wide table's header row"
+        )
         // Up from the screen's foot, where the bar with Edit lies over its
         // rows: a finger pulls a table by rows it can see.
         for _ in 0..<4 where quarter.frame.minY > app.frame.height * 0.45 {
@@ -72,9 +79,27 @@ final class TablesUITests: UITestCase {
         rows.pinch(withScale: 1.6, velocity: 1.5)
         XCTAssertGreaterThan(head.frame.width, before + 1, "the table, larger after a pinch")
         record("a table on a screen of its own, pinched larger")
+
+        // Closed with the iPhone still on its side: the note was turned
+        // under that screen. It stands where a touch leaves it, and upright
+        // again where it stood before.
+        marked("table-close").tap()
+        XCTAssertTrue(marked("table-close").waitForNonExistence(timeout: 10), "the table's own screen, closed")
+        let turned = title.frame.minX
+        drag(by: CGVector(dx: 0, dy: -20))
+        drag(by: CGVector(dx: 0, dy: 20))
+        XCTAssertEqual(title.frame.minX, turned, accuracy: 0.5, "the note on its side, not moved across the screen by a touch")
+        record("the note again, the iPhone on its side")
         XCUIDevice.shared.orientation = .portrait
-        expect(marked("table-close"), "Close, with the iPhone upright again").tap()
-        XCTAssertTrue(quarter.waitForExistence(timeout: 10) && quarter.isHittable, "the note again, at the table it was at")
+        for _ in 0..<40 where app.frame.width > app.frame.height {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertEqual(title.frame.minX, margin, accuracy: 0.5, "the note upright again, where it was across the screen")
+        // iOS 26 does not always bring a turned note back to its place.
+        reveal(quarter, "the wide table again")
+        for _ in 0..<4 where quarter.frame.minY > app.frame.height * 0.45 {
+            drag(by: CGVector(dx: 0, dy: -250))
+        }
 
         let cell = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: quarter.frame.midX, dy: quarter.frame.maxY + 70))
         cell.press(forDuration: 1.2)

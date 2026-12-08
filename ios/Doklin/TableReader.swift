@@ -31,28 +31,8 @@ extension EnvironmentValues {
     /// The widths set for the columns of the note's tables, each by its
     /// table's block (`DocumentModel.tableWidths`).
     @Entry var tableWidths: [Int: [Double]] = [:]
-    /// How big the scroller a note is read in is (`readerScroller`).
-    @Entry var readerRoom = CGSize.zero
-    /// How wide the note's text is set (`MarkdownView`).
-    @Entry var readerColumn: CGFloat = 0
     /// The note's name, for a table on a screen of its own.
     @Entry var readerTitle: String?
-}
-
-extension View {
-    /// On the scroller a note is read in, its text set in the middle of it:
-    /// tells the note's tables how much room there is around the text.
-    func readerScroller() -> some View { modifier(ReaderScroller()) }
-}
-
-private struct ReaderScroller: ViewModifier {
-    @State private var room = CGSize.zero
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
-            .environment(\.readerRoom, room)
-    }
 }
 
 /* ---------- How a cell is set ---------- */
@@ -1065,7 +1045,7 @@ struct TableBlockView: View {
     private static let clearLeft: CGFloat = 20
 
     var body: some View {
-        // Before the note's text has a width there is nothing to fit to.
+        // In a room with no width for text there is nothing to fit to.
         if column > 0 {
             let side = grows ? max(0, (room.width - column) / 2) : 0
             let free = (left: max(0, side - TableBlockView.clearLeft), right: side)

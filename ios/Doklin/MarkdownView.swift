@@ -80,7 +80,8 @@ enum NoteLink {
     }
 }
 
-/// A note, read: the blocks the parser found, drawn natively.
+/// A note, read: the blocks the parser found, drawn natively, as the rows
+/// of the scroller it is read in (`ReaderScroll`).
 struct MarkdownView: View {
     let document: MarkdownDocument
     /// The file the markdown is from: links and pictures are relative to it.
@@ -95,26 +96,23 @@ struct MarkdownView: View {
     var showsFrontmatter = true
 
     @Environment(\.readerMarks) private var marks
-    /// How wide the note is set: what its tables fit themselves to.
-    @State private var column: CGFloat = 0
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 16) {
-            if let underTitle { underTitle }
+            if let underTitle { underTitle.readerRow() }
             if showsFrontmatter, let frontmatter = document.frontmatter {
-                FrontmatterView(text: frontmatter)
+                FrontmatterView(text: frontmatter).readerRow()
             }
             ForEach(Array(document.blocks.enumerated()), id: \.element.id) { index, node in
-                block(node, at: index)
+                block(node, at: index).readerRow()
             }
             if let gone = marks.changes?.removedAtEnd, !gone.isEmpty {
-                RemovedBlocks(texts: gone)
+                RemovedBlocks(texts: gone).readerRow()
             }
         }
-        // Its blocks are what a scroll position names: where Edit starts.
+        // Its rows are what the scroller's place names (`ReaderScroll`): each
+        // as wide as the scroller, never set in by anything around them.
         .scrollTargetLayout()
-        .environment(\.readerColumn, column)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
     }
 
     private func block(_ node: BlockNode, at index: Int) -> some View {
