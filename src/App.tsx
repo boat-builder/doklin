@@ -91,6 +91,7 @@ import {
   mirrorKey,
   readStoredSheetWrap,
   setSheetSummary,
+  setSheetTools,
   sheetScrollKey,
   sheetShownAt,
   tabOfKey,
@@ -7471,9 +7472,12 @@ export default function App() {
             noteKey={noteKey}
             note={tabLabel(paneTab)}
             readOnly={paneReadOnly}
+            // A note's second view has no comment layer (below).
+            comments={!isMirror}
             wrap={sheetWrap}
             onWrap={toggleSheetWrap}
             onFit={() => editorOfKey(noteKey)?.fitSheetColumns()}
+            onTool={(name) => editorOfKey(noteKey)?.sheetTool(name)}
             onNote={() => leaveSheet(noteKey, true)}
           />
         )}
@@ -7572,6 +7576,7 @@ export default function App() {
                         wrap: sheetWrap,
                       },
                       onReport: (report) => onSheetReport(noteKey, report),
+                      onTools: (tools) => setSheetTools(noteKey, tools),
                       onOpen: (table, heading) => openSheet(noteKey, table, heading),
                       onLeave: () => leaveSheet(noteKey, true),
                     }
@@ -7857,8 +7862,9 @@ export default function App() {
                 />
               )}
               {/* One switch for a note's comments and a page's: shown only
-                  when the document on screen has some to hide. */}
-              {(docView === "md" ? commentCount : htmlThreads.length) > 0 && !frontSheet && (
+                  when the document on screen has some to hide. A sheet of
+                  the note shows the note's, so it has the switch too. */}
+              {(docView === "md" ? commentCount : htmlThreads.length) > 0 && (
                 <CommentsToggle
                   count={docView === "md" ? commentCount : htmlThreads.length}
                   visible={commentsVisible}

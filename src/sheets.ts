@@ -12,6 +12,7 @@
 // sheets. The one thing kept, on the device, is whether sheets wrap.
 
 import { useSyncExternalStore } from "react";
+import type { SheetTools } from "./sheetTools";
 import type { SheetFacts, SheetSummary, SheetTable } from "./tableSheet";
 
 export type Sheet = {
@@ -124,6 +125,26 @@ const subscribe = (listener: () => void) => {
  *  not several cells selected. */
 export const useSheetSummary = (noteKey: string): SheetSummary | null =>
   useSyncExternalStore(subscribe, () => summaries.get(noteKey) ?? null);
+
+/* ---------- The tools of the sheet shown ----------
+   What a sheet's bar shows of its table (sheetTools.ts: the colour of what
+   is selected, the stripes, what is frozen, the comments): said by an
+   editor whenever that changes, and read by that editor's bar alone, as
+   the summary is. */
+
+const tools = new Map<string, SheetTools>();
+
+export function setSheetTools(noteKey: string, said: SheetTools | null): void {
+  if ((tools.get(noteKey) ?? null) === said) return;
+  if (said) tools.set(noteKey, said);
+  else tools.delete(noteKey);
+  for (const listener of listeners) listener();
+}
+
+/** The tools the editor known by `noteKey` last said; null while it shows
+ *  its note. */
+export const useSheetTools = (noteKey: string): SheetTools | null =>
+  useSyncExternalStore(subscribe, () => tools.get(noteKey) ?? null);
 
 /* ---------- Wrap ---------- */
 

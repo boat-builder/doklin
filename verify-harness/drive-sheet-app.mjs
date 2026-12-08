@@ -1,8 +1,10 @@
 // Drives a table opened as a sheet in the REAL App (split.html boots <App/>
 // over an in-memory IPC stub with a /docs workspace): the sheet's tab beside
-// its note's, its bar, what is typed in it reaching the note's file, the
-// place each view is left at, the keys that close and cycle tabs, a second
-// sheet, a table that is gone, and a sheet beside its note in a split. The
+// its note's, its bar and the bar's tools (colour, stripes, alignment,
+// Freeze, Wrap, Fit, Comment), comments on a sheet's cells, what is typed
+// in it reaching the note's file, the place each view is left at, the keys
+// that close and cycle tabs, a second sheet, a table that is gone, and a
+// sheet beside its note in a split. The
 // sheet's own manners in the editor are drive-sheet.mjs. Needs the
 // repo-root vite dev server (port 1420, or PORT).
 import { chromium } from "playwright";
@@ -81,6 +83,16 @@ const selected = (side = "left") =>
     [".milkdown .dk-table table tbody tr", side],
   );
 const file = () => page.evaluate(() => window.__fs.get("/docs/third.md"));
+// The bar's tools, by the names it asks the editor for them by, and one of them.
+const toolNames = (side = "left") => page.locator(`.editor-pane[data-side="${side}"] .sheet-bar-tools [data-tool]`).evaluateAll((els) => els.map((el) => el.dataset.tool));
+const tool = (name) => page.locator(`.sheet-bar-tools [data-tool="${name}"]`);
+const listed = (name) => page.locator(`[data-tool-list] [data-tool="${name}"]`);
+// The table's header row and the line under it, as the note's file has them.
+const headLines = async () => {
+  const lines = (await file()).split("\n");
+  const at = lines.findIndex((line) => line.startsWith("| Task "));
+  return [lines[at], lines[at + 1]];
+};
 const noteTable = (n) => page.locator(".milkdown .dk-table").nth(n);
 
 /* ---------- Opening: a tab beside the note's ---------- */
@@ -94,7 +106,12 @@ await page.locator(".table-open").click();
 await poll(() => shown());
 await sleep(300);
 same("the sheet has a tab of its own right after its note's, and it is the one lit", await tabs(), ["notes", "other", "third", "sheet:Tasks*"]);
-same("its bar says where the table is and how big it is", await bar(), "third Tasks 40 rows · 12 columns Wrap Fit columns");
+same("its bar says where the table is and how big it is", await bar(), "third Tasks 40 rows · 12 columns");
+same(
+  "and has the table's tools in plain sight: colour, stripes, alignment, Freeze, Wrap, Fit and Comment",
+  await toolNames(),
+  ["fill", "stripes", "align-left", "align-center", "align-right", "freeze", "wrap", "fit", "comment"],
+);
 step(
   "the note's title, tags and the switch to its page are not a sheet's",
   (await page.locator(".doc-title").count()) === 0 && (await page.locator(".view-toggle").count()) === 0,
@@ -150,21 +167,167 @@ await cell(8, 4).click();
 await page.keyboard.up("Shift");
 await sleep(200);
 same("several cells selected: the bar counts them and sums the numbers", await page.locator(".sheet-summary, [data-testid=sheet-summary]").first().textContent(), "Count 6 · Sum 21 · Average 3.5");
-await page.locator(".sheet-bar-button", { hasText: "Wrap" }).click();
+await tool("wrap").click();
 await sleep(300);
 step(
   "Wrap lets a row grow, and is kept on this device",
   (await page.evaluate((rows) => document.querySelectorAll(rows)[3].getBoundingClientRect().height, SHEET)) > 30 &&
     (await page.evaluate(() => localStorage.getItem("doklin:sheet-wrap"))) === "1",
 );
-await page.locator(".sheet-bar-button", { hasText: "Wrap" }).click();
+await tool("wrap").click();
 await sleep(200);
-await page.locator(".sheet-bar-button", { hasText: "Fit columns" }).click();
+await tool("fit").click();
 await sleep(300);
 step(
   "Fit columns gives every column a width",
   await page.evaluate((rows) => [...document.querySelector(`${rows}:nth-child(1)`).children].every((el) => el.hasAttribute("data-colwidth")), ".milkdown .dk-table table tbody tr"),
 );
+
+/* ---------- The bar's tools: what a right-click gives, in plain sight ---------- */
+
+await cell(5, 2).click();
+await tool("fill").click();
+same(
+  "Fill lists the colours of what is selected, under what that is",
+  [await page.locator("[data-tool-list] .table-tints-title").textContent(), await page.locator("[data-tool-list] .table-tint").count()],
+  ["Cell colour", 9],
+);
+await page.locator('[data-tool-list] .table-tint[aria-label="Green"]').click();
+await poll(async () => /\| Task number 4 +\| Sam <!-- cell: green --> +\|/.test(await file()), 8000);
+same(
+  "a colour picked there is the cell's in the note's file; the list is put away, the cell still selected, and the tool shows its colour",
+  [await page.locator("[data-tool-list]").count(), await selected(), await page.locator(".sheet-tool-ink").getAttribute("data-colour")],
+  [0, [[5, 2]], "green"],
+);
+await page.locator(".sheet-number", { hasText: /^7$/ }).click();
+await tool("fill").click();
+same("a whole row selected: the colours are the row's", await page.locator("[data-tool-list] .table-tints-title").textContent(), "Row colour");
+await page.locator('[data-tool-list] .table-tint[aria-label="Yellow"]').click();
+await poll(async () => /\| Task number 7 <!-- row: yellow --> +\|/.test(await file()), 8000);
+step("and a colour picked is the row's", true);
+await tool("stripes").click();
+await poll(async () => (await headLines())[0].startsWith("| Task <!-- table: striped -->"), 8000);
+same("Striped rows in the bar: the table says so, and the tool is lit", await tool("stripes").getAttribute("aria-pressed"), "true");
+await cell(5, 2).click();
+await tool("align-center").click();
+await poll(async () => /^\| -+ \| :-+: \|/.test((await headLines())[1]), 8000);
+same(
+  "an alignment in the bar is the selected cell's column's, and that one is lit",
+  [await tool("align-left").getAttribute("aria-pressed"), await tool("align-center").getAttribute("aria-pressed")],
+  ["false", "true"],
+);
+
+// Freeze: off until asked for, then said by the table itself.
+await tool("freeze").click();
+same(
+  "Freeze lists what a sheet can keep in view, and a table keeps neither until asked",
+  await page.locator('[data-tool-list="freeze"] [role=menuitemcheckbox]').evaluateAll((els) => els.map((el) => `${el.textContent}: ${el.getAttribute("aria-checked")}`)),
+  ["Header row: false", "First column: false"],
+);
+// Where the header row is under the strip, the sheet scrolled down.
+const headUnderStrip = async () => {
+  await wrap().evaluate((el) => el.scrollTo(0, 420));
+  await sleep(250);
+  const at = await page.evaluate((rows) => Math.round(document.querySelector(`${rows}:nth-child(1)`).getBoundingClientRect().top - document.querySelector(".sheet-strip").getBoundingClientRect().bottom), SHEET);
+  await wrap().evaluate((el) => el.scrollTo(0, 0));
+  await sleep(150);
+  return at;
+};
+await page.keyboard.press("Escape");
+await poll(async () => (await page.locator("[data-tool-list]").count()) === 0);
+same("scrolled down with nothing frozen, the header row goes with its rows", await headUnderStrip(), -420);
+await tool("freeze").click();
+await listed("freeze-header").click();
+await poll(async () => (await headLines())[0].startsWith("| Task <!-- table: striped --> <!-- freeze: header -->"), 8000);
+same("Header row picked: the table says so in its own Markdown, and its sheet keeps the row in view", await headUnderStrip(), 0);
+await tool("freeze").click();
+same("and the list shows it on", await listed("freeze-header").getAttribute("aria-checked"), "true");
+await page.keyboard.press("Escape");
+await page.locator(".tab:not(.is-sheet) .tab-main", { hasText: "third" }).click();
+await poll(async () => !(await shown()));
+await sleep(300);
+same(
+  "in the note the header cell shows none of it",
+  await noteTable(0).locator("tbody tr:nth-child(1) > :nth-child(1)").evaluate((el) => {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll(".ProseMirror-trailingBreak").forEach((n) => n.remove());
+    return copy.textContent;
+  }),
+  "Task",
+);
+await page.locator(".tab.is-sheet .tab-main", { hasText: "Tasks" }).click();
+await poll(() => shown());
+await sleep(300);
+
+/* ---------- Comments on a sheet's cells ---------- */
+
+const cards = () => page.locator(".comments-rail.is-beside .comment-card");
+await cell(4, 3).click();
+await tool("comment").click();
+await poll(async () => (await page.locator(".comments-rail.is-beside .comment-input").count()) === 1);
+same(
+  "Comment in the bar: the sheet stays, and a card opens beside the cell with the caret in it",
+  [await shown(), await page.evaluate(() => document.activeElement?.classList.contains("comment-input"))],
+  [true, true],
+);
+await page.keyboard.type("Is this still blocked?");
+await page.keyboard.press(`${MOD}+Enter`);
+await poll(async () => /\| Task number 3 +\| +Priya +\| \{==At risk==\}\{>>/.test(await file()), 8000);
+step("the comment is on the cell's words, in the note's file", true);
+same("the bar counts the table's comments", await tool("next-comment").textContent(), "1");
+step("and the cell says in its corner that it holds one", (await cell(4, 3).getAttribute("class")).includes("dk-sheet-commented"));
+const besideCell = await page.evaluate((rows) => {
+  const card = document.querySelector(".comments-rail.is-beside .comment-card").getBoundingClientRect();
+  const at = document.querySelector(`${rows}:nth-child(4) > :nth-child(3)`).getBoundingClientRect();
+  return { right: card.left >= at.right && card.left - at.right < 12, level: Math.abs(card.top - at.top) < 4, text: document.querySelector(".comments-rail.is-beside .comment-card").innerText.includes("Is this still blocked?") };
+}, SHEET);
+same("the card stands right beside its cell, level with it, and shows the comment", besideCell, { right: true, level: true, text: true });
+await page.screenshot({ path: SHOTS + "sheet-app-comment.png" });
+await cell(8, 2).click();
+await sleep(200);
+same("another cell selected: the card is put away", await page.locator(".comments-rail").count(), 0);
+await tool("next-comment").click();
+await poll(async () => (await cards().count()) === 1);
+same("the count goes to the next cell that holds a comment, its card beside it", await selected(), [[4, 3]]);
+await page.locator(".comments-rail.is-beside .comment-input").click();
+await page.keyboard.type("Yes, until Thursday.");
+await page.keyboard.press(`${MOD}+Enter`);
+await poll(async () => (await cards().first().locator(".comment-entry").count()) === 2);
+step("a reply typed in the card is the thread's", true);
+// A cell with no words can hold no comment: a comment's marker holds the words it is on.
+await cell(3, 5).click();
+await sleep(150);
+step("a cell with no words: Comment is off", await tool("comment").isDisabled());
+await page.keyboard.press(`${MOD}+Alt+m`);
+await poll(async () => (await page.locator("text=A comment goes on words, and this cell has none.").count()) > 0);
+step("and its key says why in a sentence", true);
+// The key, with words selected in the cell being typed in.
+await cell(6, 1).dblclick();
+await sleep(200);
+await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+await page.keyboard.down("Shift");
+for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+await page.keyboard.up("Shift");
+await page.keyboard.press(`${MOD}+Alt+m`);
+await poll(async () => (await page.locator(".comments-rail.is-beside .comment-input").count()) === 1);
+await page.keyboard.type("Only these four letters");
+await page.keyboard.press(`${MOD}+Enter`);
+await poll(async () => /\| \{==Task==\}\{>>[^|]*<<\} number 5 +\|/.test(await file()), 8000);
+same("the comment key, with words selected in the cell typed in: the comment is on those words, and the bar counts two", await tool("next-comment").textContent(), "2");
+await page.keyboard.press("Escape");
+// The switch that hides a note's comments is over its sheet too.
+await page.locator(".comments-toggle").click();
+await sleep(250);
+same(
+  "comments hidden from the switch above: the corner marks go, and the cards",
+  [await cell(4, 3).evaluate((el) => getComputedStyle(el, "::before").content), await page.locator(".comments-rail").count()],
+  ["none", 0],
+);
+await tool("next-comment").click();
+await poll(async () => (await cards().count()) === 1);
+same("the count in the bar shows them again, at the next one", await cell(4, 3).evaluate((el) => getComputedStyle(el, "::before").content), '""');
+await cell(2, 1).click();
+await sleep(150);
 
 // The note's name in the bar: back to the table, on the cell selected.
 await cell(30, 3).scrollIntoViewIfNeeded();
@@ -241,7 +404,7 @@ await noteTable(1).locator("tbody tr:nth-child(2) > :nth-child(1)").click();
 await page.keyboard.press(`${MOD}+Alt+Enter`);
 await poll(() => shown());
 await noteTable(0).locator("tbody tr").first().waitFor({ state: "attached" });
-same("another table of the note opens as a sheet of its own", [await tabs(), await bar()], [["notes", "other", "third", "sheet:People*"], "third People 2 rows · 2 columns Wrap Fit columns"]);
+same("another table of the note opens as a sheet of its own", [await tabs(), await bar()], [["notes", "other", "third", "sheet:People*"], "third People 2 rows · 2 columns"]);
 await page.locator(".sheet-bar-note").click();
 await poll(async () => !(await shown()));
 await wrap().evaluate((el) => el.scrollTo(0, 300));
@@ -292,11 +455,15 @@ same(
   [await shown("left"), await shown("right"), (await bar("right"))?.includes("Read-only"), await page.locator('.editor-pane[data-side="right"] .ProseMirror').getAttribute("contenteditable")],
   [false, true, true, "false"],
 );
+same("a read-only sheet's bar has Wrap alone of the tools", await toolNames("right"), ["wrap"]);
 await page.screenshot({ path: SHOTS + "sheet-app-split.png" });
 await page.locator('.editor-pane[data-side="left"] .ProseMirror h1').first().click();
 await page.keyboard.press(LINE_END);
 await page.keyboard.type(" EDITED");
-await poll(async () => (await file()).includes("# Launch plan EDITED"), 8000);
+// (The note has comments beside it by now, and in half a window its
+// heading takes more than one line: the end of the line is not the
+// heading's.)
+await poll(async () => /^# Launch.*EDITED/.test(await file()), 8000);
 await poll(() => shown("right"), 8000);
 step("the note typed in beside it: the sheet stays a sheet when the second view catches up", await shown("right"));
 await page.locator('.editor-pane[data-side="right"] .sheet-bar-note').click();

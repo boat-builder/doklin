@@ -1,12 +1,15 @@
 // What a table's menus hold: a column's, a row's, the colours of either
 // and of cells, and what is done to the table whole. One list for every editor. The Mac and a browser draw it as
-// menus (TableMenu.tsx); the iPhone as a panel in place of its keyboard
-// (ios-editor/tableBar.ts, ios/Doklin/TablePanel.swift). Every entry is a
-// command of tableCommands.ts on the selection as it is, and one that can
-// do nothing there is one its editor greys out.
+// menus (TableMenu.tsx) and, over a sheet, as the tools of its bar
+// (sheetTools.ts, SheetBar.tsx); the iPhone as a panel in place of its
+// keyboard (ios-editor/tableBar.ts, ios/Doklin/TablePanel.swift). Every
+// entry is a command of tableCommands.ts on the selection as it is, and one
+// that can do nothing there is one its editor greys out. What is the
+// table's own whatever is selected (`tableSwitches`) is asked by where the
+// table is.
 
 import type { Command, EditorState } from "@milkdown/kit/prose/state";
-import { TABLE_COLOURS, type TableColour } from "./tableColour";
+import { FROZEN, TABLE_COLOURS, type Frozen, type TableColour } from "./tableColour";
 import {
   alignColumns,
   alignmentOf,
@@ -16,6 +19,7 @@ import {
   deleteRows,
   duplicate,
   fitColumns,
+  frozenOf,
   insertColumn,
   insertRow,
   isStriped,
@@ -24,7 +28,9 @@ import {
   selectedLines,
   setColour,
   sortRows,
+  toggleFrozenAt,
   toggleStripes,
+  toggleStripesAt,
   type Alignment,
   type ColourOf,
 } from "./tableCommands";
@@ -71,6 +77,8 @@ const ALIGNMENTS: { to: Alignment; label: string }[] = [
 
 const TITLES: Record<ColourOf, string> = { row: "Row colour", column: "Column colour", cell: "Cell colour" };
 const named = (colour: TableColour): string => colour[0].toUpperCase() + colour.slice(1);
+const STRIPES = { name: "stripes", label: "Striped rows" };
+const FREEZE: Record<Frozen, string> = { header: "Header row", column: "First column" };
 
 /** The colours of what is selected, as its rows, its columns or its
  *  cells; null outside a table. */
@@ -87,8 +95,31 @@ export function colourMenu(state: EditorState, of: ColourOf): ColourMenu | null 
   return {
     title: TITLES[of],
     tints: [tint(null), ...TABLE_COLOURS.map(tint)],
-    stripes: { name: "stripes", label: "Striped rows", on: isStriped(state), command: toggleStripes },
+    stripes: { ...STRIPES, on: isStriped(state), command: toggleStripes },
   };
+}
+
+/** Something of a table that is on or off. */
+export type TableSwitch = { name: string; label: string; on: boolean; command: Command };
+
+/** What is the table's own to switch, whatever of it is selected: its
+ *  stripes, and what a sheet of it keeps in view. For the table at `pos`;
+ *  null where none is. */
+export function tableSwitches(state: EditorState, pos: number): { stripes: TableSwitch; freeze: TableSwitch[] } | null {
+  const table = state.doc.nodeAt(pos);
+  if (!table || table.type.spec.tableRole !== "table") return null;
+  const frozen = frozenOf(table);
+  return {
+    stripes: { ...STRIPES, on: table.attrs.striped === true, command: toggleStripesAt(pos) },
+    freeze: FROZEN.map((of) => ({ name: `freeze-${of}`, label: FREEZE[of], on: frozen[of], command: toggleFrozenAt(pos, of) })),
+  };
+}
+
+/** The ways to align the columns selected, the one they have marked.
+ *  Outside a table none is, and none does anything. */
+export function alignMenu(state: EditorState): TableAlign[] {
+  const now = alignmentOf(state);
+  return ALIGNMENTS.map(({ to, label }) => ({ to, label, chosen: now === to, command: alignColumns(to) }));
 }
 
 /** The menu of the columns selected, or of the caret's; null outside a
@@ -97,7 +128,6 @@ export function columnMenu(state: EditorState): ColumnMenu | null {
   const lines = selectedLines(state);
   const colour = colourMenu(state, "column");
   if (!lines || !colour) return null;
-  const now = alignmentOf(state);
   return {
     change: [
       { name: "insert-left", label: "Insert left", command: insertColumn("left") },
@@ -110,7 +140,7 @@ export function columnMenu(state: EditorState): ColumnMenu | null {
       { name: "sort-up", label: "Sort A to Z", command: sortRows(false) },
       { name: "sort-down", label: "Sort Z to A", command: sortRows(true) },
     ],
-    align: ALIGNMENTS.map(({ to, label }) => ({ to, label, chosen: now === to, command: alignColumns(to) })),
+    align: alignMenu(state),
     fit: { name: "fit", label: "Fit to content", command: fitColumns },
     colour,
     remove: [

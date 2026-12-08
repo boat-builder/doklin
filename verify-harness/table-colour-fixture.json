@@ -1,5 +1,5 @@
 {
-  "about": "A table's colours as its markdown says them (src/tableColour.ts), and what each cell is then drawn in: a colour of the palette, 'stripe', or '-' for neither. Rows are the header row first. 'text' is what each cell reads, where every reader shows the same. The editor (verify-harness/drive-table-colour.mjs), a public page (cloud-worker/test/run.mjs) and the iPhone's reader (ios/DoklinKit TableColourTests) are each held to this file.",
+  "about": "A table's colours as its markdown says them (src/tableColour.ts), and what each cell is then drawn in: a colour of the palette, 'stripe', or '-' for neither. Rows are the header row first. 'text' is what each cell reads, where every reader shows the same. 'frozen' is what the table says a sheet of it keeps in view, where it says any: no reader but a sheet does anything with that, and every reader takes it out of the cell's words. The editor (verify-harness/drive-table-colour.mjs, and drive-sheet.mjs for 'frozen'), a public page (cloud-worker/test/run.mjs) and the iPhone's reader (ios/DoklinKit TableColourTests) are each held to this file.",
   "cases": [
     {
       "name": "as it is written",
@@ -127,6 +127,44 @@
           "5",
           "5"
         ]
+      ]
+    },
+    {
+      "name": "what a sheet keeps in view is said in the header row, and is none of its words",
+      "markdown": "| Task <!-- table: striped --> <!-- freeze: header --> <!-- freeze: column --> | Owner |\n| --- | --- |\n| Billing migration | Priya <!-- cell: red --> |\n| Help centre articles | Sam |",
+      "drawn": [
+        "- -",
+        "- red",
+        "stripe stripe"
+      ],
+      "text": [
+        [
+          "Task",
+          "Owner"
+        ],
+        [
+          "Billing migration",
+          "Priya"
+        ],
+        [
+          "Help centre articles",
+          "Sam"
+        ]
+      ],
+      "frozen": [
+        "header",
+        "column"
+      ]
+    },
+    {
+      "name": "read whatever its spacing and case, and only for what a sheet can keep",
+      "markdown": "| A <!--FREEZE:Column--> | B <!-- freeze: row --> |\n| --- | --- |\n| one <!-- freeze: header --> | two |",
+      "drawn": [
+        "- -",
+        "- -"
+      ],
+      "frozen": [
+        "column"
       ]
     }
   ]

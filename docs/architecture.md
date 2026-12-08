@@ -1017,19 +1017,24 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     cell is empty. Left to Milkdown, every `<br>` is dropped on the way in
     (outside a table it still is), a break in a cell is written as a space
     and an empty cell as `<br />`.
-  - A table's colours and its stripes are comments in its cells
-    (`<!-- row: red -->`), and nowhere else: nothing beside the note, and
-    no command of `doklin`. `src/tableColour.ts` says what a marker is and
-    what several come to. A public page reads with that file itself
-    (`cloud-worker/src/render.ts`), and the iPhone's reader says it again
-    (`TableColour.swift`, **change both**);
-    `verify-harness/table-colour-fixture.json` holds the three to the same
-    answers for the same markdown.
+  - A table's colours, its stripes and what a sheet of it keeps in view
+    are comments in its cells (`<!-- row: red -->`,
+    `<!-- freeze: header -->`), and nowhere else: nothing beside the note,
+    nothing kept on a device, and no command of `doklin`.
+    `src/tableColour.ts` says what a marker is and what several come to. A
+    public page reads with that file itself (`cloud-worker/src/render.ts`),
+    and the iPhone's reader says it again (`TableColour.swift`, **change
+    both**); `verify-harness/table-colour-fixture.json` holds the three to
+    the same answers for the same markdown. A new kind of marker is read by
+    all three before any editor writes it, or a reader that does not know
+    it shows the comment's source: a public page's worker is a version
+    behind until its domain updates it.
   - In the editor a colour is an attribute of what it colours (the table's
     `striped`, a row's `colour`, a cell's `colour`, a header cell's
-    `column`), read out of the cells and written back by
-    `src/tableMarkdown.ts`. So whatever makes a row or a cell from another
-    gives it that one's attributes, or the colour is lost on the way.
+    `column`), and what is kept in view the table's `frozen`, read out of
+    the cells and written back by `src/tableMarkdown.ts`. So whatever makes
+    a row or a cell from another gives it that one's attributes, or the
+    colour is lost on the way.
   - A tint is a cell's `background-image`, over its ground, which is its
     `background-color`. A rule that sets a cell's `background` in one word
     (a header's, a sheet's, a hover's) takes every tint off it. A column's
@@ -1089,7 +1094,15 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     more lies sideways) is beside it, in `TABLE_OVER`, never in it. The
     header row itself cannot stick in the note: it is in the table's
     sideways scroller. In a sheet the pane scrolls both ways, so the row
-    and the first column stick themselves.
+    and the first column can stick themselves, and each does only where
+    the table says so (`frozen`): a table that says nothing keeps neither.
+    Every rule that sticks one hangs on what says it, `dk-sheet-frozen-header`
+    and `dk-sheet-frozen-column` on the table's block and
+    `has-frozen-header` and `has-frozen-column` on `.milkdown`, and what is
+    measured from the header row or the first column (the open cell cut off
+    under it, a place kept, a cell scrolled to) asks `sheetOf().frozen`
+    first. Only a sheet freezes: the note, a public page and the iPhone's
+    reader draw a table as they did.
   - A row drawn in a sheet is cut off at nothing (`contain: none`). A row
     that is, is painted as a piece of its own, and Chromium then makes a
     layer of every stuck first cell and another of the rest of each row
@@ -1114,6 +1127,25 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
     room, not after the table: a stuck header row stays no further than its
     `tbody` goes. Measure a sheet's cells and rows, never its `table` or
     `tbody`.
+  - The bar over a sheet (`SheetBar.tsx`) is the app's, outside the
+    editor, and holds nothing of a table: the editor says what its tools
+    show (`SheetTools`, `src/sheetTools.ts`, through `SheetHost.tools`
+    whenever that changes) and the bar asks for one by its name
+    (`EditorHandle.sheetTool`). What a tool shows and does is the menus'
+    own list (`src/tableMenus.ts`), as the iPhone's panel is
+    (`ios-editor/tableBar.ts`). `enableSheetTools` is used before
+    `enableSheets`, which puts its plugin in front of every other.
+  - A press on a tool leaves the focus in the editor (its `mousedown` is
+    prevented), and ProseMirror prevents every Esc it is given: a layer
+    opened from the bar never hears Esc through `useDismiss`. A tool's list
+    listens for keys ahead of the editor.
+  - A comment is on words, and a sheet cuts a cell to one line. So a cell
+    that holds one is marked (`dk-sheet-commented`, a decoration), and the
+    comments of the cell that shows all it holds stand beside it
+    (`CommentsRail`'s `beside`): a sheet has no rail. One asked for in a
+    sheet goes on the words selected in the cell typed in, else on all the
+    words of the cell the selection started in (`commentPlace`); a cell
+    with no words takes none, since a comment's marker holds its words.
   - What offers a sheet says where it will be (`SheetHost.opens`,
     `sheetOffer`): a tab of its own on the Mac and in a browser, the note's
     place on an iPad. The name and the picture come from there.

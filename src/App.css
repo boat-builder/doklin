@@ -1989,8 +1989,8 @@ body,
 }
 
 /* A sheet's bar, above its pane (SheetBar.tsx): where the table is, how
-   big it is, what the selected cells come to, Wrap and Fit columns. It
-   does not scroll with the sheet. */
+   big it is, its tools, and what the selected cells come to. It does not
+   scroll with the sheet. */
 .sheet-bar {
   display: flex;
   align-items: center;
@@ -2112,16 +2112,181 @@ body,
   color: color-mix(in srgb, var(--accent) 78%, var(--text-1));
 }
 
+/* The bar's tools (SheetBar.tsx): pictures in a row, in groups a rule
+   apart. One that is on, or whose list is open, says so. */
+.sheet-bar-tools {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+
+.sheet-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 3px;
+  min-width: 28px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+
+.sheet-tool:hover,
+.sheet-tool.is-open {
+  background: var(--hover);
+}
+
+.sheet-tool.is-on {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--raised));
+  color: color-mix(in srgb, var(--accent) 78%, var(--text-1));
+}
+
+.sheet-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.sheet-tool-align {
+  display: inline-flex;
+}
+
+.sheet-tool-rule {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: var(--border);
+}
+
+/* Nothing before the first rule (a view that cannot be changed has no
+   colours to give) is no group to set off. */
+.sheet-bar-tools > .sheet-tool-rule:first-child {
+  display: none;
+}
+
+/* Fill: the bucket, over the colour what is selected has. */
+.sheet-tool-fill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sheet-tool-ink {
+  width: 15px;
+  height: 3px;
+  margin-top: 1px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-1) 14%, transparent);
+}
+
+.sheet-tool-ink[data-colour] {
+  background: var(--dk-tint);
+  background: rgb(from var(--dk-tint) r g b / 0.9);
+}
+
+.sheet-tool-ink[data-colour="grey"] {
+  --dk-tint: var(--table-grey);
+}
+
+.sheet-tool-ink[data-colour="red"] {
+  --dk-tint: var(--table-red);
+}
+
+.sheet-tool-ink[data-colour="orange"] {
+  --dk-tint: var(--table-orange);
+}
+
+.sheet-tool-ink[data-colour="yellow"] {
+  --dk-tint: var(--table-yellow);
+}
+
+.sheet-tool-ink[data-colour="green"] {
+  --dk-tint: var(--table-green);
+}
+
+.sheet-tool-ink[data-colour="teal"] {
+  --dk-tint: var(--table-teal);
+}
+
+.sheet-tool-ink[data-colour="purple"] {
+  --dk-tint: var(--table-purple);
+}
+
+.sheet-tool-ink[data-colour="pink"] {
+  --dk-tint: var(--table-pink);
+}
+
+/* How many comments the table holds: a press goes to the next. */
+.sheet-tool-count {
+  min-width: 22px;
+  padding: 0 5px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A tool's list, under it (the menus' own box). */
+.sheet-tool-list {
+  min-width: 0;
+}
+
+.sheet-tool-list-title {
+  padding: 4px 8px 6px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.sidebar-menu-item.sheet-tool-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.sheet-tool-tick {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--accent);
+}
+
 /* A pane too narrow for all of it gives up the size first, then the
-   summary. */
-@container (max-width: 560px) {
+   summary, then the alignment (a column's own menu has it), then the
+   table's name: the tools that are left are the ones only the bar has. */
+@container (max-width: 860px) {
   .sheet-bar-size {
     display: none;
   }
 }
 
-@container (max-width: 420px) {
+@container (max-width: 720px) {
   .sheet-bar-summary {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .sheet-tool-align {
+    display: none;
+  }
+}
+
+@container (max-width: 420px) {
+  .sheet-bar-chevron,
+  .sheet-bar-heading {
     display: none;
   }
 }
@@ -4485,6 +4650,13 @@ body.tree-dragging.tree-drag-invalid * {
   width: 276px;
   pointer-events: none;
   z-index: 5;
+}
+
+/* Beside what its cards are on (a sheet's selected cell, sheetTools.ts):
+   where the editor says, over the sheet's own frame. */
+.comments-rail.is-beside {
+  right: auto;
+  z-index: 8;
 }
 
 .comment-card {

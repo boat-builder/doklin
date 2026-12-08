@@ -37,6 +37,7 @@ import { configureTablePaste, pastedTables } from "./tableClipboard";
 import { tableGrips, touchTableGrips } from "./tableGrips";
 import { configureTableMarkdown, tableMarkdownRemark } from "./tableMarkdown";
 import { enableColumnResizing, resizableTableView, type TableWidthStore } from "./tableResize";
+import { enableSheetTools } from "./sheetTools";
 import { enableSheets, type SheetHost } from "./tableSheet";
 
 export type TableOptions = {
@@ -68,7 +69,9 @@ export function setUpTables(editor: Editor, options: TableOptions = {}): void {
     // One plugin of its two goes in front of the resizing one's and the
     // other after every plugin there is, so it is set up after.
     enableTableCells(ctx);
-    // In front of those: a press in a sheet is its plugin's first.
+    // In front of those: a press in a sheet is its plugin's first. Right
+    // behind it, where the host has a bar for them, a sheet's tools.
+    if (options.sheets?.tools) enableSheetTools(ctx, options.sheets.tools);
     if (options.sheets) enableSheets(ctx, options.sheets);
     if (options.slashMenu) keepSlashMenuOutOfTables(ctx);
   });

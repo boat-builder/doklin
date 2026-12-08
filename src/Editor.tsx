@@ -19,6 +19,7 @@ import {
 import { codeBlockConfig, CodeMirrorBlock } from "@milkdown/kit/component/code-block";
 import { blockConfig } from "@milkdown/kit/plugin/block";
 import { Selection, TextSelection } from "@milkdown/kit/prose/state";
+import { CellSelection } from "@milkdown/kit/prose/tables";
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FLOWCHART_PREVIEW_WAITING, flowchartPreview, isMermaidLanguage, mermaidLanguage } from "./flowchartBlock";
@@ -48,6 +49,7 @@ import {
   type SheetsAsked,
 } from "./tableSheet";
 import { fitSheetColumns } from "./tableSheetFrame";
+import { COMMENT_TOOL, NEXT_COMMENT_TOOL, commentCell, commentPlace, sheetTool, threadsIn, type SheetTools } from "./sheetTools";
 import { insertTable } from "./tableCommands";
 import { TABLE_MENU_EVENT, tableMenuClosed, type TableMenuAsk } from "./tableGrips";
 import TableMenu from "./TableMenu";
@@ -172,6 +174,11 @@ export type EditorHandle = {
   focus: () => void;
   // Every column of the sheet shown made as wide as what it holds.
   fitSheetColumns: () => void;
+  // A tool of the sheet shown, by the name its bar knows it by
+  // (sheetTools.ts): a colour for what is selected, the table's stripes,
+  // an alignment, something frozen or let go, a comment on the selected
+  // cell, the next cell that holds one.
+  sheetTool: (name: string) => void;
   // The editor's document as it stands, for a second view of the same note
   // to take up (`follow`). Null until the editor has mounted.
   document: () => unknown;
@@ -195,6 +202,9 @@ export type EditorHandle = {
 export type EditorSheets = {
   asked: SheetsAsked;
   onReport: (report: SheetReport) => void;
+  // What the tools of the sheet shown show, for the bar over it; null
+  // while the note is shown.
+  onTools: (tools: SheetTools | null) => void;
   // A table was asked for as a sheet. Omit where this view opens none.
   onOpen?: (table: SheetTable, heading: string) => void;
   // A key asked to go back from the sheet shown to its table in the note.
@@ -352,6 +362,17 @@ function scrollPosIntoView(view: EditorView, pos: number) {
   }
 }
 
+/* A sheet's cards beside the selected cell (CommentsRail's `beside`): how
+   wide the rail is, how far a card stands from its cell, and how near the
+   pane's edges it may come. */
+const RAIL_WIDTH = 276;
+const BESIDE_GAP = 6;
+const BESIDE_EDGE = 8;
+
+/** Whether two lists of cards are the same threads at the same place. */
+const sameCards = (a: RailThread[], b: RailThread[]): boolean =>
+  a.length === b.length && a.every((t, i) => t.id === b[i].id && t.comments === b[i].comments && t.anchorTop === b[i].anchorTop);
+
 /**
  * Whether there is a selection in the editor's state, after taking in the
  * page's own: a read-only editor may not have folded the DOM selection into
@@ -445,6 +466,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   const [threads, setThreads] = useState<RailThread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [editing, setEditing] = useState<EditTarget>(null);
+  // In a sheet the cards are those of one cell, and stand beside it
+  // (sheetTools.ts): where, and how far down the pane shows. Null in the
+  // note, whose rail is at the pane's edge.
+  const [beside, setBeside] = useState<{ left: number; floor: number } | null>(null);
+  // The cell whose comments the sheet last showed: -1 for none.
+  const besideCellRef = useRef(-1);
   // Bumped on the rail's tick (every update, resize, comment layer change):
   // the outline re-reads the headings and re-measures its place on it.
   const [outlineTick, setOutlineTick] = useState(0);
@@ -515,10 +542,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     if (rafRef.current != null) return;
     const run = () => {
       rafRef.current = null;
-      setOutlineTick((t) => t + 1);
       const view = viewRef.current;
       const wrap = view?.dom.closest(".editor-wrap") as HTMLElement | null;
       if (!view || !wrap) {
+        setOutlineTick((t) => t + 1);
         setThreads([]);
         onCommentsCountRef.current?.(0);
         return;
@@ -533,6 +560,52 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         if (docIds.has(o.id)) continue; // its marker is back (undo, paste)
         items.push({ id: o.id, comments: o.comments, anchorTop: 0, orphaned: true });
       }
+      const count = items.length + inDoc.length;
+      wrap.classList.toggle("has-comments", count > 0 && visibleRef.current);
+      onCommentsCountRef.current?.(count);
+      if (showsSheet(view.state)) {
+        // A sheet shows the comments of one cell, beside it: the cell that
+        // shows all it holds. To its right where the pane has the room,
+        // else to its left, else under it; and no further down than the
+        // pane shows, so the card is whole without scrolling.
+        const cell = visibleRef.current ? commentCell(view.state) : -1;
+        const dom = cell >= 0 ? view.nodeDOM(cell) : null;
+        const here = dom instanceof HTMLElement ? threadsIn(view.state.doc, cell) : [];
+        let place: { left: number; floor: number } | null = null;
+        let cards: RailThread[] = [];
+        if (here.length > 0) {
+          const at = (dom as HTMLElement).getBoundingClientRect();
+          const room = wrap.clientWidth;
+          const right = at.right - wrapRect.left + BESIDE_GAP;
+          const left = at.left - wrapRect.left - BESIDE_GAP - RAIL_WIDTH;
+          const side = right + RAIL_WIDTH <= room - BESIDE_EDGE ? right : left >= BESIDE_EDGE ? left : null;
+          const top = (side === null ? at.bottom + BESIDE_GAP : at.top) - wrapRect.top + wrap.scrollTop;
+          place = {
+            left: (side ?? Math.max(BESIDE_EDGE, room - BESIDE_EDGE - RAIL_WIDTH)) + wrap.scrollLeft,
+            floor: wrap.scrollTop + wrap.clientHeight,
+          };
+          cards = here.map((t) => ({ id: t.id, comments: t.comments, anchorTop: top }));
+        }
+        // The cell's first comment is the one open, until another of the
+        // same cell is picked.
+        const ids = cards.map((t) => t.id);
+        const now = criticActiveKey.getState(view.state)?.id ?? null;
+        const next = now && ids.includes(now) && cell === besideCellRef.current ? now : (ids[0] ?? null);
+        besideCellRef.current = cell;
+        if (next !== now) setActiveThread(view, next);
+        setActiveId(next);
+        setBeside((was) => (was && place && was.left === place.left && was.floor === place.floor ? was : place));
+        setThreads((was) => (sameCards(was, cards) ? was : cards));
+        setEditing((e) => {
+          if (!e) return e;
+          const t = cards.find((x) => x.id === e.id);
+          return t && e.index < t.comments.length ? e : null;
+        });
+        return;
+      }
+      besideCellRef.current = -1;
+      setBeside(null);
+      setOutlineTick((t) => t + 1);
       for (const t of inDoc) {
         let top: number;
         try {
@@ -544,9 +617,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         }
         items.push({ id: t.id, comments: t.comments, anchorTop: top });
       }
-      wrap.classList.toggle("has-comments", items.length > 0 && visibleRef.current);
       setThreads(items);
-      onCommentsCountRef.current?.(items.length);
       setActiveId((a) => (a != null && !items.some((t) => t.id === a) ? null : a));
       setEditing((e) => {
         if (!e) return e;
@@ -564,15 +635,25 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   // calls the latest copy.
   const createCommentRef = useRef<(view: EditorView) => void>(() => {});
   createCommentRef.current = (view: EditorView) => {
-    // A sheet has no rail to write the comment in: the note does, so the
-    // comment is made there, on the same words.
-    if (showsSheet(view.state)) {
-      returnToTable(view);
-      sheetsRef.current?.onLeave();
+    // In a sheet a comment goes on a cell (`commentPlace`): on the words
+    // selected in the one being typed in, else on all the words of the one
+    // the selection started in, which is then the cell selected, so its
+    // card opens beside it.
+    const sheet = showsSheet(view.state);
+    const place = sheet ? commentPlace(view.state) : null;
+    if (sheet && !place) {
+      onNoticeRef.current?.("A comment goes on words, and this cell has none.");
+      return;
     }
     onRequestShowCommentsRef.current?.();
-    const id = createThread(view, authorRef.current);
+    const id = createThread(view, authorRef.current, place ?? undefined);
     if (!id) return;
+    if (place) {
+      if (view.state.selection instanceof CellSelection) {
+        view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, place.cell)));
+      }
+      besideCellRef.current = place.cell;
+    }
     setActiveThread(view, id);
     setActiveId(id);
     setEditing({ id, index: 0 });
@@ -728,6 +809,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         open: () => sheetsRef.current?.onOpen ?? null,
         opens: "tab",
         leave: () => sheetsRef.current?.onLeave(),
+        tools: (tools) => sheetsRef.current?.onTools(tools),
       },
     });
     crepe.editor.config(markHeadings).use(firstBlockPlugin);
@@ -783,7 +865,11 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           if (hit) {
             setActiveThread(v, hit.id);
             setActiveId(hit.id);
-          } else if (criticActiveKey.getState(v.state)?.id) {
+            // In a sheet: of its cell's comments, this is the one open.
+            besideCellRef.current = commentCell(v.state);
+          } else if (!showsSheet(v.state) && criticActiveKey.getState(v.state)?.id) {
+            // A sheet's selected cell keeps its comment open: the press
+            // that selects a cell is no press beside the comment.
             setActiveThread(v, null);
             setActiveId(null);
           }
@@ -831,6 +917,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         recompute();
         tell(crepe);
       });
+      // A sheet's cards are those of the selected cell: another cell
+      // selected is other cards. The note's rail holds every comment
+      // wherever the selection is.
+      api.selectionUpdated(() => {
+        const view = viewRef.current;
+        if (view && crepe.editor.status === EditorStatus.Created && showsSheet(view.state)) recompute();
+      });
     });
     return crepe;
   }, []);
@@ -871,6 +964,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // A find looks through what is shown (searchPlugin.ts): its count is
     // the note's, or the sheet's table's.
     report();
+    // And the cards are the note's, or the sheet's selected cell's.
+    recompute();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `report` reads refs, `recompute` never changes
   }, [askedKey]);
   const sheetShown = asked.shown !== null;
 
@@ -1070,7 +1166,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       commentSelection() {
         const view = viewRef.current;
         if (!view) return false;
-        if (!selectionInState(view)) return false;
+        // In a sheet the comment is the selected cell's, a caret in it too.
+        if (!showsSheet(view.state) && !selectionInState(view)) return false;
         createCommentRef.current(view);
         return true;
       },
@@ -1112,6 +1209,17 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         fitSheetColumns(view);
         view.focus();
       },
+      sheetTool(name) {
+        const view = viewRef.current;
+        if (!view || !showsSheet(view.state)) return;
+        // A comment's card takes the keys; after any other tool the next
+        // key is the sheet's.
+        if (name === COMMENT_TOOL) return createCommentRef.current(view);
+        // Going to a comment is asking to see it: hidden ones are shown.
+        if (name === NEXT_COMMENT_TOOL) onRequestShowCommentsRef.current?.();
+        sheetTool(name)(view.state, view.dispatch, view);
+        focusSheet(view);
+      },
       document() {
         return viewRef.current?.state.doc.toJSON() ?? null;
       },
@@ -1150,7 +1258,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   return (
     <>
       <Milkdown />
-      {/* A sheet is one table: it has no outline, and no rail of comments. */}
+      {/* A sheet is one table: it has no outline. */}
       {!sheetShown && <DocOutline getView={getView} tick={outlineTick} />}
       {tableMenu && (
         <TableMenu
@@ -1186,11 +1294,14 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           }}
         />
       )}
-      {commentsVisible && !sheetShown && (
+      {/* The note's rail of comments; in a sheet, the cards of the selected
+          cell, beside it. */}
+      {commentsVisible && (!sheetShown || beside) && (
         <CommentsRail
           threads={threads}
           activeId={activeId}
           editing={editing}
+          beside={sheetShown ? (beside ?? undefined) : undefined}
           selfAuthor={commentAuthor}
           people={railPeople}
           links={railLinksOpen}

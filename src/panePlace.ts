@@ -36,8 +36,9 @@ export type PanePlace = { top: number; left: number; block: number; row: number;
 export const START: PanePlace = { top: 0, left: 0, block: -1, row: -1, above: 0 };
 
 const TABLE = "dk-table";
-/** A table shown as a sheet: the one block of its note on the page, with
- *  its header row stuck under the top of the pane (tableSheetFrame.ts). */
+/** A table shown as a sheet: the one block of its note on the page, its
+ *  header row kept under the top of the pane where the table says it is
+ *  frozen (tableSheetFrame.ts). */
 const SHEET = "dk-sheet";
 /** Frames in a row with nothing to put back before a held place is taken
  *  for settled. A scroll is answered by its pane a frame later (rows said
@@ -275,10 +276,11 @@ export function placeIn(pane: HTMLElement): PanePlace {
   const edge = shownIn(pane).top;
   const sheet = note.querySelector(`:scope > .${SHEET}`);
   if (sheet) {
-    // A sheet's rows go under its header row, which stays where it is.
+    // A sheet's rows go under its header row where that is frozen, and
+    // past the top of the pane where it is not.
     const rows = rowsOf(sheet);
     if (!rows || rows.length < 2) return none;
-    const row = firstBelow(rows, rows[0].getBoundingClientRect().bottom, 1);
+    const row = firstBelow(rows, Math.max(edge, rows[0].getBoundingClientRect().bottom), 1);
     return { top, left, block: [...note.children].indexOf(sheet), row, above: edge - rows[row].getBoundingClientRect().top };
   }
   let block = firstBelow(note.children, edge);

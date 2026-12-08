@@ -59,13 +59,17 @@ final class TableColourTests: XCTestCase {
         XCTAssertEqual(TableColours.read("<!--   cell :  PINK   -->", header: false), .cell(.pink))
         XCTAssertEqual(TableColours.read("<!-- column: yellow -->", header: true), .column(.yellow))
         XCTAssertEqual(TableColours.read("<!-- table: striped -->", header: true), .striped)
+        XCTAssertEqual(TableColours.read("<!-- freeze: header -->", header: true), .freeze(.header))
+        XCTAssertEqual(TableColours.read("<!--FREEZE:Column-->", header: true), .freeze(.column))
         // A column's and the table's are said in the header row alone.
         XCTAssertNil(TableColours.read("<!-- column: yellow -->", header: false))
         XCTAssertNil(TableColours.read("<!-- table: striped -->", header: false))
+        XCTAssertNil(TableColours.read("<!-- freeze: header -->", header: false))
         // Another kind, a colour the palette has not, and what is no marker.
         XCTAssertNil(TableColours.read("<!-- note: red -->", header: true))
         XCTAssertNil(TableColours.read("<!-- row: blue -->", header: true))
         XCTAssertNil(TableColours.read("<!-- table: red -->", header: true))
+        XCTAssertNil(TableColours.read("<!-- freeze: row -->", header: true))
         XCTAssertNil(TableColours.read("<!-- row red -->", header: true))
         XCTAssertNil(TableColours.read("<!-- row: red, bold -->", header: true))
         XCTAssertNil(TableColours.read("<!-- row: -->", header: true))
@@ -80,6 +84,10 @@ final class TableColourTests: XCTestCase {
         cell = "Task <!-- table: striped --> <!-- note --> <!-- column: teal -->"
         XCTAssertEqual(TableColours.take(from: &cell, header: true), [.striped, .column(.teal)])
         XCTAssertEqual(cell, "Task <!-- note -->")
+        // What a sheet keeps in view is taken out with the rest.
+        cell = "Task <!-- table: striped --> <!-- freeze: header --> <!-- freeze: column -->"
+        XCTAssertEqual(TableColours.take(from: &cell, header: true), [.striped, .freeze(.header), .freeze(.column)])
+        XCTAssertEqual(cell, "Task")
         // In the middle of the words, and inside what marks them.
         cell = "a <!-- cell: green --> b and **c <!-- row: pink -->**"
         XCTAssertEqual(TableColours.take(from: &cell, header: false), [.cell(.green), .row(.pink)])
