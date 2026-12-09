@@ -1,0 +1,58 @@
+name: mac
+
+# The Mac app's own Rust (src-tauri/), with the engine it wraps: compiled
+# and its tests run on a PR that touches either. ci.yml leaves it out (it
+# needs a Mac and would dominate that run), and a release is cut only by
+# hand, long after the merges it ships: a break here would otherwise first
+# show when the release is built. src-tauri/src/cloud.rs and versions.rs
+# wrap the engine's commands, so a change to one's signature in engine/
+# fails here.
+#
+# Tauri reads the built frontend (dist/) when it compiles, so it is built
+# first.
+
+on:
+  pull_request:
+    paths:
+      - "src-tauri/**"
+      - "engine/**"
+      - ".github/workflows/mac.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Mac app Rust (test)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the frontend
+        run: pnpm build
+
+      # --locked: a Cargo.lock left behind by a dependency change fails here,
+      # before merge, instead of being rewritten by the release build.
+      - name: Test the Mac app's Rust
+        run: cargo test --lib --locked --manifest-path src-tauri/Cargo.toml

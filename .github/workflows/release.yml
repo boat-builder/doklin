@@ -1,6 +1,8 @@
 name: release
 
-# Every push to main cuts a release, unless it only touches site/, relay/ or ios/:
+# A release is cut by hand, never by a merge: Run workflow on this workflow
+# (Actions → release → Run workflow, or `gh workflow run release.yml`). Many
+# PRs merge between two releases, and the one release ships what main has:
 #   1. `bump` computes the next version — a patch bump of the latest `v*` tag.
 #      To cut a minor/major instead, raise `version` in src-tauri/tauri.conf.json
 #      in your commit; a file version higher than the latest tag is used verbatim.
@@ -37,7 +39,12 @@ name: release
 # These sign the .app.tar.gz the updater plugin installs; the matching public key
 # lives in src-tauri/tauri.conf.json (plugins.updater.pubkey).
 #
-# workflow_dispatch cuts a release manually (same bump + build path).
+# It is Run workflow and not a release made on the Releases page: the version
+# is computed and stamped here, and the release is published only once every
+# asset is attached, so latest/download never points at a release without its
+# files. The iPhone app is not built here: once this release is published,
+# scripts/ios-release.sh archives its tag on a Mac and uploads it to
+# TestFlight (docs/ios.md).
 #
 # A release can be MANDATORY: its worker turns away every Mac app, iPhone and
 # `doklin` older than it (cloud-worker/src/clients.ts). Nothing else does, so
@@ -51,15 +58,6 @@ name: release
 # domain is told to update its worker and the minimum never reaches it.
 
 on:
-  push:
-    branches: [main]
-    # The doklin.cc page ships by site.yml and the push relay by relay.yml,
-    # not with the app, and the iOS app is built from Xcode: a push that
-    # touches nothing but site/, relay/ and ios/ cuts no release.
-    paths-ignore:
-      - "site/**"
-      - "relay/**"
-      - "ios/**"
   workflow_dispatch:
     inputs:
       mandatory:
@@ -75,8 +73,9 @@ permissions:
   contents: write        # push bump commit + tag, create the GitHub Release
   pull-requests: read    # the `mandatory` label on what was merged
 
-# Serialize runs: a second push during a release waits, then checks out the
-# just-bumped main head, so its version bump lands on top (never non-fast-forward).
+# Serialize runs: a second release started during one waits, then checks out
+# the just-bumped main head, so its version bump lands on top (never
+# non-fast-forward).
 concurrency:
   group: release-main
   cancel-in-progress: false
@@ -85,6 +84,9 @@ jobs:
   # -------------------------------------------------------------- version bump
   bump:
     name: Bump version + tag
+    # Run from another branch, it would release main with that branch's copy
+    # of this file: only main's is ever run.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}

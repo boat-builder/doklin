@@ -17,6 +17,7 @@ pnpm install && pnpm tauri dev                 # run the app
 pnpm build && pnpm lint                        # typecheck + build the frontend, eslint
 (cd engine && cargo test --workspace)          # Rust: the sync engine, versions, the C interface
 cd src-tauri && cargo test --lib               # Rust: the Mac app's own (tree, untitled, pdf)
+scripts/ios-release.sh                         # on a Mac: the latest release's iPhone app to TestFlight
 pnpm typecheck:worker && pnpm test:worker      # the cloud worker
 pnpm typecheck:relay && pnpm test:relay        # the push relay
 (cd cli && cargo build --release && cargo test) # the CLI
@@ -35,9 +36,10 @@ Tauri IPC stubbed: `(cd verify-harness && npm install)` once, a vite server on
 
 ## Rules
 
-- Every push to `main` cuts a release, unless it only touches `site/`, `relay/`
-  or `ios/`. One that touches `site/` puts it on doklin.cc, and one that
-  touches `relay/` on push.doklin.cc.
+- A merge to `main` releases no app: a release is cut by hand (Run workflow on
+  `release.yml`) and ships every app at once, the iPhone's from a Mac with
+  `scripts/ios-release.sh`. A push to `main` that touches `site/` puts it on
+  doklin.cc, and one that touches `relay/` on push.doklin.cc.
 - The frontend never `fetch`es. The cloud engine in Rust is the only code that
   holds a token or talks to a domain. In a browser the one module that
   fetches is `src/web/http.ts`, and it holds no token.

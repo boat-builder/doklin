@@ -5,19 +5,21 @@ macOS, Apple Silicon only. Producer: `.github/workflows/release.yml`. Consumer: 
 ## Jobs
 
 - `ci.yml` (PRs): `checks` (eslint, tsc, cloud worker tests + bundle, max 3 MB gzipped), `cli` (`--locked` build, `cargo test`, `verify-harness/drive-cli.mjs`), `engine` (`cargo test --workspace --locked` in `engine/`), `ios` (colour sets + `verify-harness/drive-ios.mjs`).
-- `ios.yml` (push touching `ios/`): on macos-15, the iOS core's tests, a simulator build, and the app driven in a simulator (`verify-harness/drive-ios.mjs --app`). Nothing ships the iOS app: [ios.md](ios.md).
-- `release.yml` (push to `main`): `bump` → `build-cli` (Linux x64/arm64 musl) → `build-release` (macos-15, publishes).
+- `mac.yml` (PRs touching `src-tauri/` or `engine/`): on macos-15, the frontend built, then `cargo test --lib --locked` in `src-tauri/`.
+- `ios.yml` (push touching `ios/`): on macos-15, the iOS core's tests, a simulator build, and the app driven in a simulator (`verify-harness/drive-ios.mjs --app`). It ships nothing: `scripts/ios-release.sh` does, on a Mac ([ios.md](ios.md)).
+- `release.yml` (**Run workflow** on `main` only): `bump` → `build-cli` (Linux x64/arm64 musl) → `build-release` (macos-15, publishes).
 - `site.yml` (push to `main` touching `site/`): `wrangler deploy` of `site/`, the assets-only Worker `doklin-site` behind doklin.cc.
 - `relay.yml` (push to `main` touching `relay/`): the relay's typecheck and tests, then `wrangler deploy` of `relay/`, the Worker `doklin-push` behind push.doklin.cc ([relay/README.md](../relay/README.md)).
 
 ## Rules
 
-- Every push to `main` cuts a release, except one touching only `site/`, `relay/` and `ios/` (`paths-ignore`); runs are serialized (`concurrency: release-main`).
+- A merge to `main` releases nothing. A release is cut by hand: **Run workflow** on `release` (`gh workflow run release.yml`), which ships `main` as it is, Mac app, browser version, cloud worker and `doklin` together; runs are serialized (`concurrency: release-main`). Never make one on the Releases page: the version is stamped by `bump`, and the release goes live only once every asset is attached.
+- The iPhone app of a release: once it is published, `scripts/ios-release.sh` on a Mac signed in to the team in Xcode archives its tag and uploads it to TestFlight ([ios.md](ios.md)).
 - doklin.cc is what `main`'s `site/` has. A deploy by hand from a branch lasts until the next push that touches `site/`. `site.yml` needs the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and fails without them. Nothing orders it with a release or with a domain's worker: a page that leans on a newer worker is live once merged, and that is accepted.
 - push.doklin.cc is what `main`'s `relay/` has, deployed with `site.yml`'s two secrets. Its Apple key is a secret of the deployed Worker, put there by hand and left alone by a deploy; without it the relay answers `later` to everything. A workspace's worker is older or newer than the relay for as long as its admin likes: the relay's rule for that is in its README.
 - Never version by hand. `bump` patch-bumps the latest `v*` tag; for minor/major, raise `version` in `src-tauri/tauri.conf.json`. It stamps `package.json`, `tauri.conf.json`, and `Cargo.toml` + `Cargo.lock` of `src-tauri/` (crate `doklin`) and `cli/` (crate `doklin-cli`, names hard-coded). A new file carrying the version must join the stamp, or app and manifest drift and the updater misfires.
 - Keep the build in `bump`'s run: its tag is pushed with `GITHUB_TOKEN`, which triggers no workflow, so an `on: push: tags` workflow never runs.
-- `ci.yml` does not compile the Mac app's Rust; a `src-tauri/` break first fails the release on `main`. That includes its wrappers over the engine's commands (`src-tauri/src/cloud.rs`, `versions.rs`): after changing a command's signature in `engine/`, run `cd src-tauri && cargo check`.
+- Only `mac.yml` compiles the Mac app's Rust before a release, and only for a PR touching `src-tauri/` or `engine/`. Its wrappers over the engine's commands (`src-tauri/src/cloud.rs`, `versions.rs`) break when a command's signature in `engine/` changes.
 - Two signing chains, never conflate them:
   - Apple Developer ID + notarization (`MACOS_*`/`APPLE_*`): Gatekeeper opens the `.app`/`.dmg`.
   - Tauri updater key (`TAURI_SIGNING_*`): installed apps accept the `.app.tar.gz`. It must pair with `plugins.updater.pubkey`; nothing checks, so a mismatch ships green and every install rejects it. Losing it strands every installed copy.
@@ -29,7 +31,7 @@ macOS, Apple Silicon only. Producer: `.github/workflows/release.yml`. Consumer: 
 
 A mandatory release's worker turns away every Mac app, iPhone and `doklin` older than it. The worker is the only thing that does: a domain's admin decides when it updates, and a domain left on an older worker keeps answering older apps. The oldest versions a worker answers are `MINIMUM_APP` and `MINIMUM_IOS` in `cloud-worker/src/version.ts`; nothing but `bump` writes them, and they never go down.
 
-- **Mark one:** label the PR `mandatory` before it is merged. `bump` reads the label off every commit `main` took since the last tag (`--first-parent`), and any one makes the release mandatory. Forgotten, or for a release with no PR: **Run workflow** with *mandatory* ticked, which cuts a release of `main` as it is.
+- **Mark one:** label the PR `mandatory` any time before the release is cut. `bump` reads the label off every commit `main` took since the last tag (`--first-parent`), and any one makes the release mandatory. Forgotten, or for a release with no such PR: tick *mandatory* on **Run workflow**.
 - A Claude session hears about the label only when it opens a PR: `.claude/hooks/pr-mandatory.sh`, a `PostToolUse` hook on `gh pr create` (`.claude/settings.json`), which keeps it out of every other session's context. A change to what the label means changes that text too.
 - **The iPhone:** **Run workflow** with *iphone* set to a build that is on TestFlight, as TestFlight shows it (`0.1.0 (57)`), or a version alone once every release has its own. It is stored as `0.1.0+57`. A build that is not out yet locks every iPhone out with nothing to update to.
 - A mandatory release, or a new iPhone minimum, also moves `WORKER_VERSION` when nothing merged since the last tag did: that is how a domain is told to update its worker, and the minimum is in the worker.
@@ -82,10 +84,10 @@ Team secrets are shared verbatim with other apps on the Apple account (bluesnake
 | --- | --- |
 | notarytool 403 "A required agreement is missing or has expired" | Account-side, blocks every team app. Owner accepts it at developer.apple.com/account, then **Re-run failed jobs** within 24 h. |
 | Notarization hits the 360 min timeout | **Re-run failed jobs** within 24 h (reuses the tag). |
-| Re-run needed after 24 h | `build-cli` artifacts expired (`retention-days: 1`). Re-run all jobs or merge again; that tag is skipped, `latest` stays on the previous release. |
+| Re-run needed after 24 h | `build-cli` artifacts expired (`retention-days: 1`). Re-run all jobs or **Run workflow** again; that tag is skipped, `latest` stays on the previous release. |
 | Green build, `stapler validate` fails | Tauri skipped notarization: it reads `APPLE_*` env names, not the `MACOS_*` secret names. |
 | `build-cli` `--locked` fails | Commit `cli/Cargo.lock`; the stamp needs `version` right after `name = "doklin-cli"`. |
 | Notarization rejects `Contents/Helpers/doklin` (not Developer ID signed, no hardened runtime) | The bundle carries an unsigned CLI: the signing step was skipped, or `tauri build` rebuilt it — keep its `beforeBuildCommand` override. |
-| Signing the CLI: `error: The specified item could not be found in the keychain.` | Its keychain is off the user search list. A fix to `release.yml` needs a new merge: **Re-run** replays the workflow file of the failed run's commit. |
+| Signing the CLI: `error: The specified item could not be found in the keychain.` | Its keychain is off the user search list. A fix to `release.yml` needs a merge and a new **Run workflow**: **Re-run** replays the workflow file of the failed run's commit. |
 | `install-doklin.sh` checksum mismatch | A release landed mid-install: rerun. Never replace an asset by hand without regenerating `SHA256SUMS`. |
 | Apps don't take a good release | Key/pubkey pair, `platforms` key, version drift. |
