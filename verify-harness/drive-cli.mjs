@@ -479,7 +479,7 @@ await check("help: the overview lists every command; each topic and each command
     "the overview says only documents sync": /Doklin syncs markdown and html documents; any other file in\nthe folder stays on the device it is on\./.test(overview.out),
   };
   for (const name of COMMANDS) facts[`the overview lists ${name}`] = new RegExp(`^  ${name}\\b`, "m").test(overview.out);
-  for (const [topic, headline] of [["documents", "DOCUMENTS"], ["comments", "COMMENTS"], ["tags", "TAGS"], ["publishing", "PUBLISHING"], ["sections", "SECTIONS"], ["drawings", "DRAWINGS"], ["agent", "FOR AN AGENT"]]) {
+  for (const [topic, headline] of [["documents", "DOCUMENTS"], ["comments", "COMMENTS"], ["tags", "TAGS"], ["publishing", "PUBLISHING"], ["sections", "SECTIONS"], ["drawings", "DRAWINGS"], ["tables", "TABLES"], ["agent", "FOR AN AGENT"]]) {
     const r = await doklin(nobody, ["help", topic]);
     facts[`help ${topic}`] = r.code === 0 && r.out.startsWith(headline) && overview.out.includes(`doklin help ${topic}`);
   }
@@ -912,7 +912,7 @@ const ALPHA_HTML =
 
 await check("write: creates a document from what is piped in; replacing needs the revision that was read, or --force; the same text again writes nothing; --dry-run only says", async () => {
   const from = calls.length;
-  const first = "# Alpha\n\nfirst draft\n";
+  const first = "first draft\n";
   const created = await doklin(editorBox, ["write", "Library/Drive/alpha"], { input: first });
   const bare = await doklin(editorBox, ["write", "Library/Drive/alpha"], { input: "lost\n" });
   const second = await doklin(editorBox, ["write", "Library/Drive/alpha", "--if-rev", "1"], { input: "# Alpha\n\nsecond draft\n" });
@@ -954,6 +954,25 @@ await check("write --from: a file's bytes become a document; a plain file — a 
     "so is a picture, --force or not": refused(picture, 2, /Doklin syncs markdown and html documents only — "pic\.png" is neither/),
     "the domain refused each": same(wire, ["PUT doc → 400", "PUT doc → 400"]),
     "nothing was written": !/data\.csv|pic\.png/.test(listed),
+  };
+});
+
+await check("write: the answer ends with what the text does in Doklin that its markdown doesn't say — a second title, a table's comment that draws nothing — a line each, and only where the write brought it in", async () => {
+  const opened = "# Launch plan\n\nWe ship in June.\n";
+  const titled = await doklin(editorBox, ["write", "Library/Drive/Launch plan", "--from", scratchFile("titled.md", opened)], { tty: true });
+  const table = "We ship in June.\n\n| Task | Owner |\n| --- | --- |\n| Billing <!-- row: blue --> | Priya |\n";
+  const piped = await doklin(editorBox, ["write", "Library/Drive/Launch plan", "--if-rev", "1"], { input: table });
+  const fixed = await doklin(editorBox, ["edit", "Library/Drive/Launch plan", "--find", "row: blue", "--replace", "row: purple"], { tty: true });
+  const read = await doklin(editorBox, ["read", "Library/Drive/Launch plan"]);
+  return {
+    "the text answer says what was written, then the note": titled.code === 0 &&
+      titled.out.startsWith(
+        'Created the markdown version of Library/Drive/Launch plan — revision 1.\nIt opens with "# Launch plan", its name again: the app already shows the name above the text as its title, so readers see it twice. Remove that line.\n',
+      ),
+    "JSON carries the notes as the domain wrote them": piped.code === 0 &&
+      same(piped.json.notes, ['"<!-- row: blue -->" draws nothing: "blue" is not one of the colours, which are grey, red, orange, yellow, green, teal, purple and pink.']),
+    "an edit that fixes it has nothing to say": fixed.code === 0 && fixed.out.trim() === "Changed 1 place in the markdown version of Library/Drive/Launch plan — revision 3.",
+    "the text is what was sent": read.out === table.replace("row: blue", "row: purple"),
   };
 });
 

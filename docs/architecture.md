@@ -260,7 +260,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 
 - A document's title is its file name, without the extension (`docName`,
   `src/tabs.ts`): drawn above the note (`src/DocTitle.tsx`), never part of
-  the markdown. A note doesn't open with a `# title` line.
+  the markdown. A note doesn't open with a `# title` line; an agent's write
+  that makes one open so is told, never refused or rewritten
+  ([cloud-people-agents.md](cloud-people-agents.md) *Notes on a write*).
 - Typing there renames the file `RENAME_PAUSE_MS` after the last key and on
   leaving, through `movePath` like any rename. Until then `DocTab.title`
   holds the typed title, so the tab, the tree row and the split header follow
