@@ -88,16 +88,20 @@ pub struct Identity {
 }
 
 /// One row of the directory: an id, and what to call it — and for an agent,
-/// whose it is.
+/// whose it is, or that it is a workspace agent, nobody's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Person {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub name: String,
-    /// An agent's person, by member id. A worker before 23 says none.
+    /// A personal agent's person, by member id. A worker before 23 says none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// A workspace agent: nobody's, and what a private library's people can
+    /// put on it. Said only of one that is.
+    #[serde(default, rename = "workspaceAgent", skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_agent: bool,
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere. Said only of one who is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -272,9 +276,10 @@ pub struct DeviceRecord {
 
 /* ---------- Agents ---------- */
 
-/// An agent as the domain lists one: an identity that is not a person and
-/// belongs to one, with what it may do, the machines it is logged in on and
-/// the login code nobody has used yet. Never a credential.
+/// An agent as the domain lists one: an identity that is not a person, which
+/// belongs to one — or, a workspace agent, to nobody — with what it may do,
+/// the machines it is logged in on and the login code nobody has used yet.
+/// Never a credential.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRecord {
@@ -290,18 +295,31 @@ pub struct AgentRecord {
     /// When it last made a request, to the hour. None until it has.
     #[serde(default)]
     pub last_used_at: Option<u64>,
-    /// Whose it is: the member it belongs to.
+    /// Whose it is: the member it belongs to. None for a workspace agent.
     #[serde(default)]
-    pub member_id: String,
+    pub member_id: Option<String>,
     /// Whether that is whoever asked. An agent that is somebody else's is
     /// listed to an owner, who may remove it and nothing more.
     #[serde(default)]
     pub mine: bool,
     #[serde(default)]
     pub machines: Vec<AgentMachine>,
-    /// The login code nobody has used yet — only ever on one's own agent.
+    /// The login code nobody has used yet — only ever on one the asker may
+    /// log in: their own, or for an owner a workspace agent.
     #[serde(default)]
     pub code: Option<AgentCode>,
+}
+
+/// `GET /api/auth/agents`: the asker's personal agents — for an owner
+/// everybody's — and, to an owner alone, the workspace agents (None to
+/// anybody else, who may not manage them).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentLists {
+    #[serde(default)]
+    pub agents: Vec<AgentRecord>,
+    #[serde(default)]
+    pub workspace_agents: Option<Vec<AgentRecord>>,
 }
 
 /// One machine an agent is logged in on: what `doklin login` left there,
@@ -900,21 +918,28 @@ impl HttpRemote {
 /// against an in-memory worker, and the engine never manages agents — only
 /// the People view's commands do (mod.rs), and they hold an `HttpRemote`.
 impl HttpRemote {
-    /// `GET /api/auth/agents`: every agent, with its machines and pending code.
-    pub async fn list_agents(&self) -> RemoteResult<Vec<AgentRecord>> {
-        self.list_of("agents").await
+    /// `GET /api/auth/agents`: the agents the asker may see, each with its
+    /// machines and pending code.
+    pub async fn list_agents(&self) -> RemoteResult<AgentLists> {
+        let res = self.auth(self.client.get(self.url("auth/agents"))).send().await.map_err(transport_err)?;
+        let res = expect_status(res).await?;
+        res.json::<AgentLists>()
+            .await
+            .map_err(|e| RemoteError::Other(format!("the domain's agents didn't parse: {}", e)))
     }
 
     /// `POST /api/auth/agents`: add an agent with its first login code on
-    /// it. Only `sha256(code)` goes up, as with an invite.
+    /// it — the asker's own, or with `workspace` a workspace agent, which
+    /// only an owner makes. Only `sha256(code)` goes up, as with an invite.
     pub async fn create_agent(
         &self,
         name: &str,
         scopes: &[String],
         code_hash: &str,
         expires_at: u64,
+        workspace: bool,
     ) -> RemoteResult<AgentRecord> {
-        let body = json!({ "name": name, "scopes": scopes, "codeHash": code_hash, "expiresAt": expires_at });
+        let body = json!({ "name": name, "scopes": scopes, "codeHash": code_hash, "expiresAt": expires_at, "workspace": workspace });
         let v = self.post_json("auth/agents", &body).await?;
         serde_json::from_value(v.get("agent").cloned().unwrap_or_default())
             .map_err(|e| RemoteError::Other(format!("the domain's answer wasn't an agent: {}", e)))

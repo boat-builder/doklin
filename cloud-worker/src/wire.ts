@@ -49,6 +49,9 @@ export type Space = {
   /** The people it is shared with, by member id — a My files holds its one,
    *  and a private library its people, never none while it is live. */
   members: string[];
+  /** The workspace agents on a private library, by agent id: each opens it
+   *  as one of its people does. Empty for anything else. */
+  agents: string[];
   /** Everyone else who can open it, because they can open the section it
    *  sits in: its owner is one. Named, and nothing more is said of them. */
   above: string[];
@@ -217,10 +220,10 @@ export type LinksAnswer = { rewritten: number; left: number | null; next?: strin
 
 /* ---------- The answers ---------- */
 
-/** One row of the directory: a person, or an agent with whose it is. `gone`
- *  is a person who was removed: still the name on what they wrote, and
- *  offered nowhere. */
-export type DirectoryEntry = { id: string; name: string; person?: string; gone?: true };
+/** One row of the directory: a person, a personal agent with whose it is
+ *  (`person`), or a workspace agent (`workspaceAgent`). `gone` is a person
+ *  who was removed: still the name on what they wrote, and offered nowhere. */
+export type DirectoryEntry = { id: string; name: string; person?: string; workspaceAgent?: true; gone?: true };
 
 /** Who a credential is, and what it may do. An agent's is never told so
  *  here (it is answered on the document API alone): `agent` and a null

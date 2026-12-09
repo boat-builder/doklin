@@ -67,7 +67,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         }
         "cloud_agents" => json(cloud::cloud_agents(core, a.get("root")?).await?),
         "cloud_agent_add" => {
-            json(cloud::cloud_agent_add(core, a.get("root")?, a.get("name")?, a.get("scopes")?).await?)
+            json(cloud::cloud_agent_add(core, a.get("root")?, a.get("name")?, a.get("scopes")?, a.get("workspace")?).await?)
         }
         "cloud_agent_code" => json(cloud::cloud_agent_code(core, a.get("root")?, a.get("agentId")?).await?),
         "cloud_agent_update" => json(

@@ -106,6 +106,7 @@ fn doklin(home: &Path, cert_file: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("DOKLIN_CONFIG_DIR")
         .env("SSL_CERT_FILE", cert_file)
         .env_remove("SSL_CERT_DIR")
         .stdin(std::process::Stdio::null())

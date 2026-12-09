@@ -52,14 +52,15 @@ async fn terminal_code(call: &WorkspaceCall) -> Result<String, String> {
     let meta = call.remote.meta().await.map_err(|e| flows::describe(&call.domain, e.into()))?;
     let you = meta.you.ok_or_else(|| "the domain didn't say who this Mac signs in as".to_string())?;
     let name = terminal_name(&you.name, &call.device.name);
-    let agents = call.remote.list_agents().await.map_err(|e| describe_agents(&call.domain, e))?;
+    // Personal agents only: a workspace agent is nobody's, never this Mac's terminal.
+    let agents = call.remote.list_agents().await.map_err(|e| describe_agents(&call.domain, e))?.agents;
     let (login, hash) = mint_agent_login(&call.endpoint);
     let minted = match find_terminal(&agents, &name) {
         // Its permissions stay what its person last chose for it.
         Some(agent) => call.remote.new_agent_code(&agent.id, &hash, login.expires_at).await.map(drop),
         None => {
             let scopes = SCOPES.map(String::from);
-            call.remote.create_agent(&name, &scopes, &hash, login.expires_at).await.map(drop)
+            call.remote.create_agent(&name, &scopes, &hash, login.expires_at, false).await.map(drop)
         }
     };
     minted.map_err(|e| describe_agents(&call.domain, e))?;

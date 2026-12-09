@@ -923,7 +923,7 @@ await page.evaluate(() => {
   window.__dirs.add("/docs/Shared with me/Offsite");
   window.__fs.set("/docs/Shared with me/Offsite/agenda.md", "# Agenda\n");
   const s = window.__cloud.statuses[0];
-  const offsite = { id: "s-offsite0", kind: "folder", name: "Offsite", path: "Shared with me/Offsite", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [window.__cloud.people.me], above: ["m-carol"], deletedAt: null };
+  const offsite = { id: "s-offsite0", kind: "folder", name: "Offsite", path: "Shared with me/Offsite", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [window.__cloud.people.me], agents: [], above: ["m-carol"], deletedAt: null };
   window.__setStatuses([{ ...s, spaces: [...s.spaces, offsite] }]);
   window.__emit("cloud-applied", { root: "/docs", paths: ["Shared with me/Offsite/agenda.md"] });
 });
@@ -1098,6 +1098,79 @@ step(
     libraryLeaveAsk.startsWith("It is removed from this Mac and your other devices. The others keep theirs.") &&
     leftQuietly,
   `${peopleAtFirst.join(" | ")} // ${lastSaid}`,
+);
+
+/* 16b — a workspace agent on a library: offered under its own heading,
+        put on only after the dialog says everyone who uses it can read the
+        library, listed with a mark and never counted as a person — so the
+        library's one person is still its last and cannot leave — and taken
+        out, asked first. *New private library…* offers it too, with the
+        same warning once one is ticked. */
+await page.evaluate(() => {
+  window.__cloud.agents.list.push({
+    id: "a-opsdesk0",
+    name: "Ops desk",
+    scopes: ["read", "comment", "edit"],
+    createdAt: Date.now() - 86400000,
+    lastUsedAt: null,
+    memberId: null,
+    machines: [],
+    code: null,
+  });
+});
+await menuOn(tid("section-library-toggle"));
+await pick("New Private Library…");
+await poll(async () => (await tid("library-bots").count()) === 1);
+const botsOffered = (await tid("library-bots").innerText()).replace(/\s+/g, " ").trim();
+const noWarningYet = (await tid("library-bot-warning").count()) === 0;
+await tid("library-pick-a-opsdesk0").check();
+const newWarning = (await tid("library-bot-warning").textContent()).trim();
+await page.keyboard.press("Escape");
+await poll(async () => (await libraryDialog.count()) === 0);
+await libraryMenuOf("Solo");
+await pick("People…");
+await poll(async () => (await tid("library-bots-addable").count()) === 1);
+await tid("library-add-a-opsdesk0").click();
+const botAsk = (await tid("library-add-confirm-a-opsdesk0").innerText()).replace(/\s+/g, " ").trim();
+const notYet = (await lastCall("cloud_share_member")).args.memberId !== "a-opsdesk0";
+await tid("library-add-yes-a-opsdesk0").click();
+await poll(async () => (await tid("library-member-a-opsdesk0").count()) === 1);
+const botCall = (await lastCall("cloud_share_member")).args;
+const botRow = (await tid("library-member-a-opsdesk0").innerText()).replace(/\s+/g, " ").trim();
+const botNotCounted =
+  (await tid("library-count").textContent()).trim() === "1 person is in it" &&
+  (await libraryList("Solo").locator('[data-testid="section-team-people"]').textContent()).trim() === "1" &&
+  (await tid("library-bots-addable").count()) === 0;
+await tid("library-leave").click();
+await poll(async () => (await tid("library-error").count()) === 1);
+const stillLast = (await tid("library-error").textContent()).trim();
+await tid("library-out-a-opsdesk0").click();
+const botOutAsk = (await libraryDialog.locator(".cloud-inline-confirm").innerText()).replace(/\s+/g, " ").trim();
+await tid("library-out-yes-a-opsdesk0").click();
+await poll(async () => (await tid("library-member-a-opsdesk0").count()) === 0);
+const botOutCall = (await lastCall("cloud_share_member")).args;
+const offeredAgain = (await tid("library-bots-addable").count()) === 1;
+await page.keyboard.press("Escape");
+await poll(async () => (await libraryDialog.count()) === 0);
+step(
+  "A workspace agent on a library: offered under its own heading, put on only after the warning that everyone who uses it can read the library, marked and never counted as a person (its one person still cannot leave), and taken out, asked first; a new library offers it with the same warning",
+  botsOffered.includes("Ops desk") &&
+    /workspace agent/i.test(botsOffered) &&
+    noWarningYet &&
+    newWarning === "Everyone who uses Ops desk will be able to read what is in it." &&
+    botAsk.startsWith("Add Ops desk to “Solo”? Everyone who uses Ops desk will be able to read what is in it.") &&
+    notYet &&
+    botCall.memberId === "a-opsdesk0" &&
+    botCall.add === true &&
+    botRow.includes("Ops desk") &&
+    /workspace agent/i.test(botRow) &&
+    botNotCounted &&
+    stillLast === "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library." &&
+    botOutAsk.startsWith("It cannot open anything in it from its next command.") &&
+    botOutCall.memberId === "a-opsdesk0" &&
+    botOutCall.add === false &&
+    offeredAgain,
+  `${botAsk} // ${botOutAsk}`,
 );
 
 /* 17 — *Rename…* on its heading: the heading is the name's input, a name

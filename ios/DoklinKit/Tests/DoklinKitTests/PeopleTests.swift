@@ -126,16 +126,58 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(agent.picked, [.read, .edit, .publish])
         XCTAssertEqual(agent.summary(now: now), "Logged in on 1 machine · last used 2 min ago · a login code is waiting, for 40 min more")
         XCTAssertEqual(agent.summary(now: now + hour), "Logged in on 1 machine · last used 1 h ago", "a code run out waits for nobody")
+        XCTAssertFalse(agent.isWorkspace)
+    }
+
+    /// `cloud_agents`: the personal agents, and the workspace agents only
+    /// for an owner — whose waiting code shows as their own agent's does.
+    func testAWorkspaceAgentIsNobodysAndListedToAnOwner() throws {
+        let now = 1_000_000
+        let owner = try decode(AgentLists.self, """
+        {"agents":[],"workspaceAgents":[{"id":"a-2","name":"Scout","scopes":["read","comment"],"createdAt":0,"lastUsedAt":null,
+         "memberId":null,"mine":false,"machines":[],"code":{"id":"c-2","createdAt":0,"expiresAt":\(now + 10 * minute)}}]}
+        """)
+        let scout = try XCTUnwrap(owner.workspaceAgents?.first)
+        XCTAssertTrue(scout.isWorkspace)
+        XCTAssertNil(scout.memberId)
+        XCTAssertEqual(scout.summary(now: now), "Not logged in anywhere · a login code is waiting, for 10 min more")
+        let anyoneElse = try decode(AgentLists.self, #"{"agents":[],"workspaceAgents":null}"#)
+        XCTAssertNil(anyoneElse.workspaceAgents, "the section is an owner's alone")
     }
 
     func testTheAgentsLoginPromptCarriesBothCommands() {
         // 2026-11-15 09:30 UTC.
-        let prompt = AgentPrompt.login(domain: "notes.example.com", line: "doklin login https://notes.example.com dkla-ABCDE", expiresAt: 1_794_735_000_000)
+        let prompt = AgentPrompt.login(
+            domain: "notes.example.com", line: "doklin login https://notes.example.com dkla-ABCDE", expiresAt: 1_794_735_000_000, workspace: false
+        )
         XCTAssertTrue(prompt.contains("\n\n\(AgentPrompt.installLine)\ndoklin login https://notes.example.com dkla-ABCDE\n\n"), prompt)
         XCTAssertTrue(prompt.contains("notes.example.com is the workspace's address, and the code after it works once and expires at 2026-11-15 09:30 UTC."), prompt)
         // The Mac's `buildAgentLoginPrompt` says it word for word (verify-harness/cloudprompts.test.mjs): change both.
         XCTAssertTrue(prompt.contains("\n\nYou see what the person who gave you this sees. Every path starts with its section: `Library/` is what everyone sees, `My files/` is theirs, `Shared with me/` is what others shared with them. Put anything new under `My files/` unless they tell you where it goes, and put a path with a space in quotes.\n\n"), prompt)
         XCTAssertTrue(prompt.hasSuffix("Then run `doklin help agent` to see what you can do."), prompt)
+
+        // A workspace agent's: the same setup, and in place of whose eyes it
+        // has, that it is nobody's, has no My files, finds its libraries with
+        // `doklin ls`, and asks before it puts something new where everyone
+        // reads it.
+        let line = "doklin login https://notes.example.com dkla-7QK2M-9XVR4-8TBHN-3WGYD"
+        let bot = AgentPrompt.login(domain: "notes.example.com", line: line, expiresAt: 1_794_735_000_000, workspace: true)
+        let lines = bot.components(separatedBy: "\n")
+        XCTAssertTrue(bot.hasPrefix("Doklin is a workspace of markdown and HTML documents."), "a workspace agent's opens the same way")
+        XCTAssertEqual(lines.firstIndex(of: line), lines.firstIndex(of: AgentPrompt.installLine).map { $0 + 1 }, "with the same two commands")
+        XCTAssertTrue(bot.contains("You are a workspace agent: you belong to nobody."), "says it is nobody's")
+        XCTAssertFalse(bot.contains("the person who gave you this"), "and never that it sees what a person sees")
+        XCTAssertTrue(
+            bot.contains("each private library you were added to is a section of its own — `doklin ls` lists them"), "its sections are Library and its libraries"
+        )
+        XCTAssertTrue(bot.contains("You have no `My files/`."), "and no My files")
+        XCTAssertFalse(bot.contains("Shared with me"), "and nothing shared with it")
+        XCTAssertTrue(bot.contains("When nobody has said where something new goes, ask, since everyone can read `Library/`"), "asks where new work goes")
+        // The Mac's `WORKSPACE_SECTIONS` word for word: change both.
+        XCTAssertTrue(bot.contains("\n\nYou are a workspace agent: you belong to nobody. Every path starts with its section: `Library/` is what everyone sees, and each private library you were added to is a section of its own — `doklin ls` lists them. You have no `My files/`. When nobody has said where something new goes, ask, since everyone can read `Library/`; and put a path with a space in quotes.\n\n"), bot)
+        XCTAssertTrue(bot.hasSuffix("Then run `doklin help agent` to see what you can do."), "ends by pointing at the briefing")
+        XCTAssertEqual(lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count, 6, "as short: four paragraphs and two commands")
+        XCTAssertLessThan(bot.count, 1000, "and under 1000 characters")
     }
 
     /// A workspace as Ada's iPhone has it. In her My files: `Work/Finance`,
@@ -144,16 +186,17 @@ final class PeopleTests: XCTestCase {
     /// folder `Budget` (and with Cy), and the document `Memo`. Deleted, to
     /// be restored: `Old`, which was hers to place, and `Theirs`, which was
     /// not. And the private library `Founders`, which she, Bea and Eve are
-    /// in, with its folder `Deals` shared with Dee as well; `Advisors`, a
-    /// private library she and Bea were in, deleted two days ago.
+    /// in, with the workspace agent Scout on it and its folder `Deals`
+    /// shared with Dee as well; `Advisors`, a private library she and Bea
+    /// were in, deleted two days ago.
     private func status(root: String = "/w", can: [String] = [], worker: Int? = 35, founders: String = "Founders") throws -> CloudStatus {
         func space(_ id: String, _ kind: String, _ name: String, _ path: String, by: String = "Ada", owner: String = "m-ada",
-                   parent: String?, members: [String], above: [String], deletedAt: Int? = nil) -> String {
+                   parent: String?, members: [String], agents: [String] = [], above: [String], deletedAt: Int? = nil) -> String {
             let list = { (ids: [String]) in ids.map { "\"\($0)\"" }.joined(separator: ",") }
             return """
             {"id":"\(id)","kind":"\(kind)","name":"\(name)","path":"\(path)","by":"\(by)","owner":"\(owner)",
              "parent":\(parent.map { "\"\($0)\"" } ?? "null"),"placed":\(kind == "private" || kind == "team" || parent != nil),
-             "members":[\(list(members))],"above":[\(list(above))],"deletedAt":\(deletedAt.map(String.init) ?? "null")}
+             "members":[\(list(members))],"agents":[\(list(agents))],"above":[\(list(above))],"deletedAt":\(deletedAt.map(String.init) ?? "null")}
             """
         }
         let spaces = [
@@ -165,7 +208,7 @@ final class PeopleTests: XCTestCase {
             space("s-memo", "document", "Memo", "Shared with me/Memo", by: "Dee", owner: "m-dee", parent: nil, members: ["m-ada"], above: ["m-dee"]),
             space("s-old", "folder", "Old", "", parent: "p-ada", members: ["m-cy"], above: ["m-ada"], deletedAt: 1_000_000 - 3 * day),
             space("s-theirs", "folder", "Theirs", "", by: "Dee", owner: "m-dee", parent: nil, members: ["m-ada"], above: ["m-dee"], deletedAt: 1_000_000 - day),
-            space("s-found", "team", "Founders", founders, by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea", "m-eve"], above: []),
+            space("s-found", "team", "Founders", founders, by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea", "m-eve"], agents: ["a-scout"], above: []),
             space("s-deals", "folder", "Deals", "\(founders)/Deals", owner: "", parent: "s-found", members: ["m-dee"], above: ["m-ada", "m-bea", "m-eve"]),
             space("s-adv", "team", "Advisors", "", by: "Bea", owner: "", parent: nil, members: ["m-ada", "m-bea"], above: [], deletedAt: 1_000_000 - 2 * day),
         ]
@@ -361,6 +404,26 @@ final class PeopleTests: XCTestCase {
             LibraryWords.takingOut("Bea", of: "Founders"),
             ShareQuestion(title: "Take Bea out of “Founders”?", body: "Their devices delete their copy of it.", button: "Take out")
         )
+        XCTAssertEqual(LibraryWords.workspaceAgents, "Workspace agents")
+        XCTAssertEqual(LibraryWords.addWorkspaceAgent, "Add a workspace agent")
+        XCTAssertEqual(LibraryWords.workspaceAgentTag, "workspace agent")
+        XCTAssertEqual(LibraryWords.agentsReading(["Scout"]), "Everyone who uses Scout will be able to read what is in it.")
+        XCTAssertEqual(LibraryWords.agentsReading(["Scout", "Clerk"]), "Everyone who uses Scout and Clerk will be able to read what is in it.")
+        XCTAssertEqual(
+            LibraryWords.agentsReading(["Scout", "Clerk", "Tally"]), "Everyone who uses Scout, Clerk and Tally will be able to read what is in it."
+        )
+        let adding = LibraryWords.addingAgent("Scout", to: "Founders")
+        XCTAssertEqual(adding, ShareQuestion(
+            title: "Add Scout to “Founders”?", body: "Everyone who uses Scout will be able to read what is in it.", button: "Add"
+        ))
+        XCTAssertEqual(
+            "\(adding.title) \(adding.body)", "Add Scout to “Founders”? Everyone who uses Scout will be able to read what is in it.",
+            "the Mac's one sentence (`workspaceAgentWarning`)"
+        )
+        XCTAssertEqual(
+            LibraryWords.takingOutAgent("Scout", of: "Founders"),
+            ShareQuestion(title: "Take Scout out of “Founders”?", body: "It cannot open anything in it from its next command.", button: "Take out")
+        )
         XCTAssertEqual(LibraryWords.leave, "Leave this library")
         XCTAssertEqual(
             LibraryWords.leaving("Founders"),
@@ -393,6 +456,31 @@ final class PeopleTests: XCTestCase {
         naming.name = " Advisors "
         XCTAssertEqual(naming.called, "Advisors")
         XCTAssertTrue(naming.ready)
+
+        // A workspace agent on one is listed after its people and is none of
+        // them; the ones offered are the directory's, nobody's personal agent
+        // and none removed.
+        XCTAssertEqual(founders.agents, [LibraryAgent(id: "a-scout", name: "a-scout")], "before the directory is read, by its id")
+        XCTAssertEqual(naming.workspaceAgents, [])
+        workspace.directory = [
+            DirectoryPerson(id: "m-ada", name: "Ada", person: nil),
+            DirectoryPerson(id: "a-ada", name: "Ada’s bot", person: "m-ada"),
+            DirectoryPerson(id: "a-scout", name: "Scout", person: nil, workspaceAgent: true),
+            DirectoryPerson(id: "a-clerk", name: "Clerk", person: nil, workspaceAgent: true),
+            DirectoryPerson(id: "a-old", name: "Old", person: nil, workspaceAgent: true, gone: true),
+        ]
+        XCTAssertEqual(founders.agents, [LibraryAgent(id: "a-scout", name: "Scout")])
+        XCTAssertEqual(founders.agents.first?.tags, ["workspace agent"])
+        XCTAssertEqual(founders.agentsAddable.map(\.id), ["a-clerk"], "none already on it")
+        XCTAssertEqual(founders.people.map(\.id), ["m-ada", "m-bea", "m-eve"], "its people are people alone")
+        XCTAssertFalse(founders.alone)
+        XCTAssertEqual(workspace.mentionable.map(\.id), ["m-ada"], "no agent of either kind is mentioned")
+        XCTAssertEqual(naming.workspaceAgents.map(\.name), ["Scout", "Clerk"])
+        XCTAssertNil(naming.agentsWarning, "none picked")
+        naming.picked = ["m-bea", "a-clerk"]
+        XCTAssertEqual(naming.agentsWarning, "Everyone who uses Clerk will be able to read what is in it.")
+        naming.picked = ["a-clerk", "a-scout"]
+        XCTAssertEqual(naming.agentsWarning, "Everyone who uses Scout and Clerk will be able to read what is in it.", "in the order they are listed")
 
         // Deleting one asks as deleting anything shared does, naming who loses it.
         XCTAssertEqual(Sections.deleteQuestion(space("s-found"), in: status), ShareQuestion(
@@ -760,7 +848,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(ShareWords.mark(space("s-deals"), in: status), "Shared with 1 person outside “Founders”")
         let theirs = try decode(SpaceStatus.self, """
         {"id":"s-terms","kind":"folder","name":"Terms","path":"Founders/Terms","by":"Ada","owner":"","parent":"s-found",
-         "placed":true,"members":["m-bea","m-eve"],"above":["m-ada"],"deletedAt":null}
+         "placed":true,"members":["m-bea","m-eve"],"agents":[],"above":["m-ada"],"deletedAt":null}
         """)
         XCTAssertNil(ShareWords.mark(theirs, in: status))
         XCTAssertEqual(ShareWords.mark(theirs, in: nil), "Shared with 2 people", "as it is shared once it is moved out")

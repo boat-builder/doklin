@@ -17,6 +17,7 @@ final class WhoTests: XCTestCase {
         DirectoryPerson(id: "a-00000004", name: "Research agent", person: "m-00000001"),
         DirectoryPerson(id: "a-00000005", name: "Old bot", person: nil),
         DirectoryPerson(id: "a-00000006", name: "Orphan", person: "m-0000dead"),
+        DirectoryPerson(id: "a-00000007", name: "Tom Scout", person: nil, workspaceAgent: true),
     ]
 
     private func who(_ by: String) -> String {
@@ -40,6 +41,11 @@ final class WhoTests: XCTestCase {
         XCTAssertEqual(who("a-0000dead"), "An agent")
         XCTAssertTrue(WhoWords.isAgent("a-00000001"))
         XCTAssertEqual(WhoWords.initials("Maya Chen"), "MC")
+    }
+
+    func testAWorkspaceAgentIsItsOwnName() {
+        XCTAssertEqual(who("a-00000007"), "Tom Scout", "nobody's: its own name")
+        XCTAssertEqual(who("a-00000001"), "Tom’s Planning agent", "and no second Tom among the people")
     }
 }
 

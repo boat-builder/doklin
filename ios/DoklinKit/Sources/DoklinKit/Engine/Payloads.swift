@@ -201,6 +201,9 @@ public struct SpaceStatus: Decodable, Equatable, Sendable, Identifiable {
     /// The people it is shared with, by member id — for a private library,
     /// the people in it.
     public let members: [String]
+    /// The workspace agents on it, by agent id: only ever a private
+    /// library's.
+    public let agents: [String]
     /// Everyone else who can open it, through the folder it sits in.
     public let above: [String]
     /// When it was deleted, for one that can still be restored.
@@ -448,22 +451,32 @@ public struct PageLinkTarget: Decodable, Equatable, Sendable {
     public let root: String?
 }
 
-/// One row of the workspace's directory.
+/// One row of the workspace's directory: a person, a personal agent with
+/// whose it is (`person`), or a workspace agent (`workspaceAgent`, which is
+/// nobody's). Mirrors `DirectoryPerson` (engine/src/cloud/status.rs ⇄
+/// src/cloud.ts): change all three.
 public struct DirectoryPerson: Decodable, Equatable, Sendable {
     public let id: String
     public let name: String
-    /// For an agent, whose it is (a member id).
+    /// For a personal agent, whose it is (a member id).
     public let person: String?
+    /// A workspace agent: nobody's — never a person, and never mentioned.
+    public let workspaceAgent: Bool
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere.
     public let gone: Bool
 
-    public init(id: String, name: String, person: String?, gone: Bool = false) {
+    public init(id: String, name: String, person: String?, workspaceAgent: Bool = false, gone: Bool = false) {
         self.id = id
         self.name = name
         self.person = person
+        self.workspaceAgent = workspaceAgent
         self.gone = gone
     }
+
+    /// One of the workspace's people, not an agent of either kind
+    /// (`peopleOf`, src/cloud.ts).
+    public var isPerson: Bool { person == nil && !workspaceAgent }
 }
 
 public enum NotificationKind: String, Decodable, Sendable {
@@ -533,6 +546,9 @@ public struct DeviceCode: Decodable, Equatable, Sendable {
     public let expiresAt: Int
 }
 
+/// An agent: a personal agent is a person's and sees what they see; a
+/// workspace agent is nobody's, made by an owner, and sees Library and the
+/// private libraries it is on.
 public struct AgentRecord: Decodable, Equatable, Sendable, Identifiable {
     public let id: String
     public let name: String
@@ -540,11 +556,25 @@ public struct AgentRecord: Decodable, Equatable, Sendable, Identifiable {
     public let scopes: [String]
     public let createdAt: Int
     public let lastUsedAt: Int?
-    /// Whose it is: one of the workspace's people.
-    public let memberId: String
+    /// Whose it is: one of the workspace's people; nil for a workspace
+    /// agent.
+    public let memberId: String?
+    /// Whether that is this person. Never a workspace agent.
     public let mine: Bool
     public let machines: [AgentMachine]
+    /// A login code nobody has used yet: only ever on an agent of this
+    /// person's own, or on a workspace agent, listed to an owner.
     public let code: AgentCode?
+}
+
+/// `cloud_agents`: the personal agents this person sees (their own; an
+/// owner's, everyone's), and the workspace agents — nil for anyone but an
+/// owner, who alone makes and keeps them. Mirrors `AgentLists`
+/// (engine/src/cloud/remote.rs ⇄ `CloudAgentLists`, src/cloud.ts): change
+/// all three.
+public struct AgentLists: Decodable, Equatable, Sendable {
+    public let agents: [AgentRecord]
+    public let workspaceAgents: [AgentRecord]?
 }
 
 /// A machine an agent is logged in on.

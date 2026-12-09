@@ -335,6 +335,9 @@ export type CloudSpace = {
   /** The people it is shared with, by member id — for a private library,
    *  the people in it. */
   members: string[];
+  /** The workspace agents on it, by agent id: only ever a private
+   *  library's. */
+  agents: string[];
   /** Everyone else who can open it, through the folder it sits in. */
   above: string[];
   /** When it was deleted (ms), for one that can still be restored. */
@@ -407,16 +410,23 @@ export type CloudRecentFiles = {
   me: string | null;
 };
 
-/** One row of the workspace's directory: a person, or an agent with whose
- *  it is (`person`). `gone`: a person who was removed, still the name on
- *  what they wrote and offered nowhere. Mirrors `DirectoryPerson`
+/** One row of the workspace's directory: a person, a personal agent with
+ *  whose it is (`person`), or a workspace agent (`workspaceAgent`, whose is
+ *  nobody's). `gone`: a person who was removed, still the name on what they
+ *  wrote and offered nowhere. Mirrors `DirectoryPerson`
  *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
-export type DirectoryPerson = { id: string; name: string; person: string | null; gone: boolean };
+export type DirectoryPerson = {
+  id: string;
+  name: string;
+  person: string | null;
+  workspaceAgent: boolean;
+  gone: boolean;
+};
 
 /** The people of a directory, for mentions (src/docPeople.ts): no agent is
  *  one. */
 export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
-  directory.filter((row) => row.person === null).map(({ id, name, gone }) => ({ id, name, gone }));
+  directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
 export type CloudRecentFile = {
   /** Workspace-relative. */
@@ -524,7 +534,9 @@ export type AgentScope = "read" | "comment" | "edit" | "publish";
 /** One machine an agent is logged in on, by what the machine calls itself. */
 export type CloudAgentMachine = { id: string; host: string; createdAt: number };
 
-/** An agent: an identity that is not a person, added by the owner. Never a
+/** An agent: an identity that is not a person. A personal agent is a
+ *  person's and sees what they see; a workspace agent is nobody's, made by an
+ *  owner, and sees Library and the private libraries it is on. Never a
  *  credential — `code` says a login code is waiting, not what it is. */
 export type CloudAgent = {
   id: string;
@@ -533,13 +545,15 @@ export type CloudAgent = {
   createdAt: number;
   /** When it last made a request, to the hour. Null until it has. */
   lastUsedAt: number | null;
-  /** Whose it is: one of the workspace's people. */
-  memberId: string;
+  /** Whose it is: one of the workspace's people; null for a workspace
+   *  agent. */
+  memberId: string | null;
   /** Whether that is you. Somebody else's is listed to an owner, who may
    *  remove it and nothing more. */
   mine: boolean;
   machines: CloudAgentMachine[];
-  /** A login code nobody has used yet — only ever on an agent of your own. */
+  /** A login code nobody has used yet — only ever on an agent of your own,
+   *  or on a workspace agent, listed to an owner. */
   code: { id: string; createdAt: number; expiresAt: number } | null;
 };
 
@@ -548,6 +562,13 @@ export type CloudAgent = {
 export type CloudAgentLogin = { line: string; code: string; expiresAt: number };
 
 export type CloudAgentAdded = { agent: CloudAgent; login: CloudAgentLogin };
+
+/** `cloudAgents`: the personal agents this person sees (their own; an
+ *  owner's, everyone's), and the workspace agents — null for anyone but an
+ *  owner, who alone makes and keeps them. Mirrors `AgentLists`
+ *  (engine/src/cloud/remote.rs ⇄ the iPhone's Payloads.swift): change all
+ *  three. */
+export type CloudAgentLists = { agents: CloudAgent[]; workspaceAgents: CloudAgent[] | null };
 
 export type CloudAppliedEvent = { root: string; paths: string[] };
 /** `by` is a name, not an id: the engine resolves it, because the conflict

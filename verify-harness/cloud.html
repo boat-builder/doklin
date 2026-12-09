@@ -664,15 +664,18 @@
               return Promise.resolve(unreadOf().unread);
             }
             // The workspace's people and agents as the engine holds them:
-            // the People list's members, somebody removed, and an agent of
-            // this person's. Every ask is among the recorded calls, with
-            // whether it may ask the domain again (`fresh`).
+            // the People list's members, somebody removed, an agent of this
+            // person's, and the workspace agents. Every ask is among the
+            // recorded calls, with whether it may ask the domain again
+            // (`fresh`).
             case "cloud_directory": {
               const people = window.__cloud.people;
+              const bots = window.__cloud.agents.list.filter((x) => x.memberId === null);
               return Promise.resolve([
-                ...people.members.map((m) => ({ id: m.id, name: m.name || m.email, person: null, gone: false })),
-                { id: "m-gone", name: "Dana Old", person: null, gone: true },
-                { id: "a-helper", name: "Helper", person: people.me, gone: false },
+                ...people.members.map((m) => ({ id: m.id, name: m.name || m.email, person: null, workspaceAgent: false, gone: false })),
+                { id: "m-gone", name: "Dana Old", person: null, workspaceAgent: false, gone: true },
+                { id: "a-helper", name: "Helper", person: people.me, workspaceAgent: false, gone: false },
+                ...bots.map((x) => ({ id: x.id, name: x.name, person: null, workspaceAgent: true, gone: false })),
               ]);
             }
             case "cloud_banners":
@@ -891,14 +894,18 @@
               const a = window.__cloud.agents;
               if (typeof a.error === "string") return Promise.reject(a.error);
               // As the domain answers: the asker's own, everybody's for an
-              // owner, and a waiting code only on one's own.
+              // owner, and a waiting code only on one's own; the workspace
+              // agents (nobody's) to an owner alone, their codes with them.
               const p = window.__cloud.people;
               const mine = (x) => x.memberId === p.me;
-              return Promise.resolve(
-                JSON.parse(JSON.stringify(a.list))
-                  .filter((x) => mine(x) || p.can.includes("agents.manage"))
+              const owner = p.can.includes("agents.manage");
+              const all = JSON.parse(JSON.stringify(a.list));
+              return Promise.resolve({
+                agents: all
+                  .filter((x) => x.memberId !== null && (mine(x) || owner))
                   .map((x) => ({ ...x, mine: mine(x), code: mine(x) ? x.code : null })),
-              );
+                workspaceAgents: owner ? all.filter((x) => x.memberId === null).map((x) => ({ ...x, mine: false })) : null,
+              });
             }
             case "cloud_agent_add":
             case "cloud_agent_code": {
@@ -923,12 +930,12 @@
                 scopes: args.scopes,
                 createdAt: Date.now(),
                 lastUsedAt: null,
-                memberId: asker.me,
+                memberId: args.workspace ? null : asker.me,
                 machines: [],
                 code: pending,
               };
               a.list = [...a.list, agent];
-              return Promise.resolve({ agent: { ...JSON.parse(JSON.stringify(agent)), mine: true }, login });
+              return Promise.resolve({ agent: { ...JSON.parse(JSON.stringify(agent)), mine: !args.workspace }, login });
             }
             case "cloud_agent_update": {
               record(cmd, args);
@@ -1236,6 +1243,7 @@
                 parent: around.id,
                 placed: true,
                 members: args.members,
+                agents: [],
                 // Whoever opens the folder it sits in opens it too.
                 above: around.kind === "private" ? [around.owner] : [...new Set([...around.members, ...around.above])],
                 deletedAt: null,
@@ -1278,7 +1286,8 @@
                   owner: "",
                   parent: null,
                   placed: true,
-                  members: [...new Set([me, ...args.members])],
+                  members: [...new Set([me, ...args.members.filter((m) => !m.startsWith("a-"))])],
+                  agents: args.members.filter((m) => m.startsWith("a-")),
                   above: [],
                   deletedAt: null,
                 };
@@ -1351,6 +1360,7 @@
                 parent: null,
                 placed: true,
                 members: [window.__cloud.people.me],
+                agents: [],
                 above: [],
                 deletedAt: null,
               };
@@ -1436,10 +1446,13 @@
                 window.__emit("cloud-space-left", { root: args.root, name: space.name, path: space.path, library: space.kind === "team" });
                 return Promise.resolve(null);
               }
-              const members = args.add
-                ? [...new Set([...space.members, args.memberId])]
-                : space.members.filter((m) => m !== args.memberId);
-              patchStatus(args.root, { spaces: s.spaces.map((sp) => (sp.id === space.id ? { ...sp, members } : sp)) });
+              // A workspace agent goes on a library beside its people, never
+              // among them.
+              const field = args.memberId.startsWith("a-") ? "agents" : "members";
+              const ids = args.add
+                ? [...new Set([...space[field], args.memberId])]
+                : space[field].filter((m) => m !== args.memberId);
+              patchStatus(args.root, { spaces: s.spaces.map((sp) => (sp.id === space.id ? { ...sp, [field]: ids } : sp)) });
               return Promise.resolve(null);
             }
 
@@ -1621,14 +1634,14 @@
           {
             ...statusFor("/docs", "https://notes.example.com", "Notes", "w-1"),
             spaces: [
-              { id: "p-sherin00", kind: "private", name: "My files", path: "My files", by: "Sherin", owner: me, parent: null, placed: true, members: [me], above: [], deletedAt: null },
+              { id: "p-sherin00", kind: "private", name: "My files", path: "My files", by: "Sherin", owner: me, parent: null, placed: true, members: [me], agents: [], above: [], deletedAt: null },
               // A private library: nobody's My files holds it, and its people are its own.
-              { id: "s-founders", kind: "team", name: "Founders", path: "Founders", by: "Sherin", owner: "", parent: null, placed: true, members: [me, "m-carol"], above: [], deletedAt: null },
+              { id: "s-founders", kind: "team", name: "Founders", path: "Founders", by: "Sherin", owner: "", parent: null, placed: true, members: [me, "m-carol"], agents: [], above: [], deletedAt: null },
               // Shared by this person, where they keep it.
-              { id: "s-finance0", kind: "folder", name: "Finance", path: "My files/Finance", by: "Sherin", owner: me, parent: "p-sherin00", placed: true, members: ["m-bob"], above: [me], deletedAt: null },
+              { id: "s-finance0", kind: "folder", name: "Finance", path: "My files/Finance", by: "Sherin", owner: me, parent: "p-sherin00", placed: true, members: ["m-bob"], agents: [], above: [me], deletedAt: null },
               // Shared with this person: where they sit is their owner's to say.
-              { id: "s-board000", kind: "folder", name: "Board", path: "Shared with me/Board", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [me, "m-bob"], above: ["m-carol"], deletedAt: null },
-              { id: "s-roadmap0", kind: "document", name: "Roadmap", path: "Shared with me/Roadmap", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [me], above: ["m-carol"], deletedAt: null },
+              { id: "s-board000", kind: "folder", name: "Board", path: "Shared with me/Board", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [me, "m-bob"], agents: [], above: ["m-carol"], deletedAt: null },
+              { id: "s-roadmap0", kind: "document", name: "Roadmap", path: "Shared with me/Roadmap", by: "Carol", owner: "m-carol", parent: null, placed: false, members: [me], agents: [], above: ["m-carol"], deletedAt: null },
             ],
           },
         ];

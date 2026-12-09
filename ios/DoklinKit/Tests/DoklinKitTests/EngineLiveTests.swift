@@ -294,7 +294,7 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(roster.people?.invites.contains { $0.id == waiting.id } ?? true)
 
         let agents = AgentsModel(workspace: workspace)
-        let added = await agents.add(name: "Kit bot", scopes: AgentScope.usual)
+        let added = await agents.add(name: "Kit bot", scopes: AgentScope.usual, workspace: false)
         XCTAssertTrue(added, agents.problem ?? "")
         XCTAssertNil(agents.problem)
         XCTAssertTrue(agents.login?.login.line.hasPrefix("doklin login ") ?? false)
@@ -302,6 +302,18 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(bot.scopes, ["read", "comment", "edit"])
         await agents.remove(bot)
         XCTAssertFalse(agents.mine.contains { $0.id == bot.id })
+        // A workspace agent: nobody's, listed to an owner alone, and logged
+        // in with the prompt that says so.
+        XCTAssertNotNil(agents.workspaceAgents, "the superadmin keeps the workspace agents")
+        let addedDesk = await agents.add(name: "Desk bot", scopes: AgentScope.usual, workspace: true)
+        XCTAssertTrue(addedDesk, agents.problem ?? "")
+        XCTAssertEqual(agents.login?.workspace, true)
+        let desk = try XCTUnwrap(agents.workspaceAgents?.first { $0.name == "Desk bot" })
+        XCTAssertTrue(desk.isWorkspace)
+        XCTAssertFalse(agents.mine.contains { $0.id == desk.id }, "it is nobody's")
+        await agents.remove(desk)
+        XCTAssertNil(agents.problem)
+        XCTAssertFalse(agents.workspaceAgents?.contains { $0.id == desk.id } ?? true)
 
         // Sharing in place. A folder made in My files, with a note in it, is
         // shared with Kit where it is: nothing moves, and it is a section of

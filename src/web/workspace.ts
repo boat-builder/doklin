@@ -913,6 +913,7 @@ export class Workspace {
       parent: space.parent,
       placed: space.kind === "private" || space.kind === "team" || space.parent !== null,
       members: space.members,
+      agents: space.agents,
       above: space.above,
       deletedAt: space.deletedAt ?? null,
     });
@@ -1263,7 +1264,13 @@ export class Workspace {
    *  (`Engine::directory`, engine/src/cloud/engine.rs). */
   async directory(fresh: boolean): Promise<DirectoryPerson[]> {
     if (fresh && Date.now() - this.peopleAt >= DIRECTORY_MIN_GAP_MS) await this.probe().catch(() => {});
-    return this.meta.people.map((p) => ({ id: p.id, name: p.name, person: p.person ?? null, gone: p.gone === true }));
+    return this.meta.people.map((p) => ({
+      id: p.id,
+      name: p.name,
+      person: p.person ?? null,
+      workspaceAgent: p.workspaceAgent === true,
+      gone: p.gone === true,
+    }));
   }
 
   /** Whether this browser shows banners for what its person is told: they
@@ -1366,7 +1373,10 @@ export class Workspace {
     } else {
       await this.aboutSpace(ask("DELETE", at), "That is not there any more, or it is no longer shared with you.");
       if (member === this.me && section?.space?.parent === null) this.leave(id, true);
-      else if (section?.space) section.space = { ...section.space, members: section.space.members.filter((m) => m !== member) };
+      else if (section?.space) {
+        const off = (ids: string[]) => ids.filter((m) => m !== member);
+        section.space = { ...section.space, members: off(section.space.members), agents: off(section.space.agents) };
+      }
     }
     this.restate();
   }

@@ -26,8 +26,9 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 ```
 GET  /api/meta  {version, workspace: {id,name,createdAt,createdBy}|null, d1: schema|null,
      you: {role, can: [actions], tokenId, memberId, email, name}, superadmin: {id, name}|null,
-     people: [{id, name, person?, gone?}], limits, push}; people = members then agents, an agent
-     with `person`, whose it is, a removed person with `gone: true`; push = whether this domain
+     people: [{id, name, person?, workspaceAgent?, gone?}], limits, push}; people = members then
+     agents, a personal agent with `person`, whose it is, a workspace agent with
+     `workspaceAgent: true`, a removed person with `gone: true`; push = whether this domain
      tells phones whose app is closed (Push). With the key: {version, workspace, d1}. Runs the
      D1 migration (once per isolate).
 POST /api/workspace  superadmin; {name, deviceName?} → 201 {id, name, createdAt, createdBy,
@@ -134,7 +135,8 @@ POST   /api/spaces  {id, kind: folder|document, name, parent, dir?, was?, member
        400 {unknown: [id]} for ids that are not people here; name = one file name (no "/" or
        ":", no leading ".", ≤ 200)
 POST   /api/spaces  {id, kind: team, name, members?: [memberId]} → 201 {space}: a private library
-       with the caller and `members` in it. `parent`, `dir` or `was` 400: it sits in no section.
+       with the caller and `members` in it, workspace agents' ids among them (`space.agents`).
+       `parent`, `dir` or `was` 400: it sits in no section. A share's `members` with an agent 400.
        The same `id` from its maker again answers the same library, the people added, while its
        maker is in it; any other use of the id 409 {code: "id_taken"}. name = a folder's name
        that is none of Doklin's own at the top of a workspace (`RESERVED_TOPS`, `layout.ts`: the
@@ -149,7 +151,8 @@ DELETE /api/spaces/<id>  one that holds something is kept: {deleted, kept: true}
        {deleted, kept: false, purged, remaining}, repeat while remaining
 POST   /api/spaces/<id>/restore  → {space}, as it was; 409 while the folder it sat in is deleted too;
        404 once its thirty days are up
-PUT    /api/spaces/<id>/members/<memberId>  → {space}; 404 not a person here
+PUT    /api/spaces/<id>/members/<memberId>  → {space}; 404 not a person here. A workspace agent's
+       id on a private library: `space.agents`, nobody told; on a share 409
 DELETE /api/spaces/<id>/members/<memberId>  204 (self = leave); 404 not on it; 409 somebody who
        opens it through the section it sits in. Their `shared` notification of it goes
 GET    /api/spaces/unowned  superadmin (`libraries.recover`); {libraries: [{id, name, by, createdAt,
@@ -332,19 +335,23 @@ DELETE /api/auth/devices/<id>  its person, or an owner but not one of the supera
 DELETE /api/auth/session  a device ending its own sign-in: its row, presence, lease and push
        sign-up go, nothing goes to removed_tokens. A browser's answer also ends it there
        (Browser version)
-POST   /api/auth/agents  anyone; {name, scopes, codeHash, expiresAt ≤ 24 h} → 201 {agent}: the caller's
+POST   /api/auth/agents  anyone; {name, scopes, codeHash, expiresAt ≤ 24 h, workspace?} → 201 {agent}:
+       the caller's; `workspace: true` a workspace agent, an owner's to make (403)
 GET    /api/auth/agents  anyone; the caller's agents, an owner everyone's: {agents: [{id, name, scopes,
        createdAt, lastUsedAt, memberId, mine, machines: [{id, host, createdAt}],
-       code: {id, createdAt, expiresAt}|null}]}; `code` only on the caller's own
-POST   /api/auth/agents/<id>  {name?, scopes?} → {updated: true}; its person only
+       code: {id, createdAt, expiresAt}|null}], workspaceAgents?: [same, memberId null]};
+       `code` only on the caller's own and on a workspace agent; `workspaceAgents` to an owner only
+POST   /api/auth/agents/<id>  {name?, scopes?} → {updated: true}; its person only (a workspace
+       agent: an owner)
 POST   /api/auth/agents/<id>/code  {codeHash, expiresAt} → 201 {code}; replaces a pending one; its
-       person only
-DELETE /api/auth/agents/<id>  agent + codes + tokens; its person, or an owner
+       person only (a workspace agent: an owner)
+DELETE /api/auth/agents/<id>  agent + codes + tokens (+ its libraries' rows); its person, or an owner
 DELETE /api/auth/agents/<id>/tokens/<tid>  its person, or an owner
 ```
 
 `scopes`: subset of `read comment edit publish` holding `read`. An agent that
-is not the caller's: `404` to a member; to an owner `403` on the two `POST`s.
+is not the caller's: `404` to a member; to an owner `403` on the two `POST`s
+for a personal one.
 
 ## Document API (`src/agentApi.ts`; agent bearer only)
 
@@ -385,11 +392,12 @@ names given out in creation order; of two private libraries of one name the
 second goes by a number (`Founders 2`).
 
 ```
-POST   login  no bearer; {code, host?} → 201 {token, agent: {id, name}, scopes, workspace: {id,
+POST   login  no bearer; {code, host?} → 201 {token, agent: {id, name, kind}, scopes, workspace: {id,
        name}|null, version, limits}; 400 not a code; 401 unknown/used/expired (identical); 503
 DELETE login  revoke this token (204)
-GET    me     {agent, person: {id, name}|null, scopes, sections: [folder] (in the workspace
-       listing's order), workspace, version, limits}
+GET    me     {agent: {id, name, kind}, person: {id, name}|null, scopes, sections: [folder] (in the
+       workspace listing's order), workspace, version, limits}; kind `personal` | `workspace`, and
+       a workspace agent's `person` is null
 read:
 GET tree?dir=&deep=1[&where=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
     tags?: [{name, value, known}]} | {path, shared: true}], tagsBehind?, next?}; a version is

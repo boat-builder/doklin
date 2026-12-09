@@ -1,13 +1,14 @@
 //! The usage file: how many requests this machine has sent each domain
 //! today, and the allowance that domain set for it.
 //!
-//! `~/.config/doklin/usage.json`, beside the credentials and kept the same
-//! way: `{"<domain>": {day, requests, reportedAt, limits}}`. Every request is
-//! counted here before it goes — a refused one has reached Cloudflare all
-//! the same — by UTC day, as the worker counts, so the count starts again at
-//! 00:00 UTC. The allowance is the domain's own number (`limits.cliDaily`,
-//! from `GET /api/agent/me` and `login`): this program has none of its own,
-//! and until a domain has said one, none applies.
+//! `usage.json` in the config folder (`creds::config_dir`), beside the
+//! credentials and kept the same way: `{"<domain>": {day, requests,
+//! reportedAt, limits}}`. Every request is counted here before it goes — a
+//! refused one has reached Cloudflare all the same — by UTC day, as the
+//! worker counts, so the count starts again at 00:00 UTC. The allowance is
+//! the domain's own number (`limits.cliDaily`, from `GET /api/agent/me` and
+//! `login`): this program has none of its own, and until a domain has said
+//! one, none applies.
 
 use std::collections::BTreeMap;
 use std::path::Path;

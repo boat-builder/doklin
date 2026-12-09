@@ -161,16 +161,39 @@ pub fn login(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 
     // Never the token: it is in the credentials file and nowhere else.
     let shown = json!({ "workspace": v["workspace"], "agent": v["agent"], "scopes": v["scopes"], "endpoint": endpoint });
-    ctx.answer(&shown, || {
-        format!(
-            "Logged in to {} ({}) as {}. It may {}.\nEvery path starts with its section: Library/, My files/, Shared with me/, or the name of a private library your person is in. `doklin ls` lists the ones you have.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes.\nRun `doklin help agent` for what to do next.",
-            text(&v["workspace"], "name"),
-            domain,
-            text(&v["agent"], "name"),
-            may(&strings(&v["scopes"]))
-        )
-    });
+    ctx.answer(&shown, || logged_in_words(&v, &domain));
     Ok(())
+}
+
+/// An agent nobody owns: it sees Library and the private libraries it was
+/// added to, and has no My files and no Shared with me.
+fn is_workspace_agent(agent: &Value) -> bool {
+    text(agent, "kind") == "workspace"
+}
+
+/// What a login says: where this agent works, and where new work goes.
+fn logged_in_words(v: &Value, domain: &str) -> String {
+    let agent = &v["agent"];
+    let (kind, places) = if is_workspace_agent(agent) {
+        (
+            ", a workspace agent",
+            "Every path starts with its section: Library/, or the name of a private library it was added to. `doklin ls` lists the ones you have.\nPut new work under Library/ or one of those libraries, as you are told, and put a path with a space in quotes.",
+        )
+    } else {
+        (
+            "",
+            "Every path starts with its section: Library/, My files/, Shared with me/, or the name of a private library your person is in. `doklin ls` lists the ones you have.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes.",
+        )
+    };
+    format!(
+        "Logged in to {} ({}) as {}{}. It may {}.\n{}\nRun `doklin help agent` for what to do next.",
+        text(&v["workspace"], "name"),
+        domain,
+        text(agent, "name"),
+        kind,
+        may(&strings(&v["scopes"])),
+        places
+    )
 }
 
 /// `doklin login <domain> -`: the code from the first line piped in, which
@@ -218,27 +241,34 @@ pub fn whoami(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let s = session(ctx)?;
     let v = s.client.send("GET", "me", &[], &[], None)?.json()?;
     usage::keep_limits(s.ws.domain(), &v["limits"])?;
-    ctx.answer(&v, || {
-        // Whose it is, and the sections that lets it work in — none listed
-        // when the domain's database could not say.
-        let whose = match v["person"].get("name").and_then(Value::as_str) {
+    ctx.answer(&v, || whoami_words(&v, s.ws.domain()));
+    Ok(())
+}
+
+/// Whose agent this is — nobody's, for a workspace agent — and the sections
+/// that lets it work in: none listed when the domain's database could not say.
+fn whoami_words(v: &Value, domain: &str) -> String {
+    let agent = &v["agent"];
+    let whose = if is_workspace_agent(agent) {
+        format!(", a workspace agent of {}", text(&v["workspace"], "name"))
+    } else {
+        let person = match v["person"].get("name").and_then(Value::as_str) {
             Some(name) if !name.is_empty() => format!(", {}'s agent", name),
             _ => String::new(),
         };
-        let sections: Vec<String> = strings(&v["sections"]).iter().map(|s| format!("{}/", s)).collect();
-        let places = if sections.is_empty() { String::new() } else { format!("\nIt sees {}.", list(&sections)) };
-        format!(
-            "{}{} on {} ({})\nIt may {}.{}\nWorker version {}.",
-            text(&v["agent"], "name"),
-            whose,
-            text(&v["workspace"], "name"),
-            s.ws.domain(),
-            may(&strings(&v["scopes"])),
-            places,
-            v["version"]
-        )
-    });
-    Ok(())
+        format!("{} on {}", person, text(&v["workspace"], "name"))
+    };
+    let sections: Vec<String> = strings(&v["sections"]).iter().map(|s| format!("{}/", s)).collect();
+    let places = if sections.is_empty() { String::new() } else { format!("\nIt sees {}.", list(&sections)) };
+    format!(
+        "{}{} ({})\nIt may {}.{}\nWorker version {}.",
+        text(agent, "name"),
+        whose,
+        domain,
+        may(&strings(&v["scopes"])),
+        places,
+        v["version"]
+    )
 }
 
 /* ---------- ls, info, read ---------- */
@@ -1378,7 +1408,7 @@ fn list_tags(ctx: &Ctx) -> Result<(), Failure> {
     ctx.answer(&v, || {
         let tags = v["tags"].as_array().cloned().unwrap_or_default();
         if tags.is_empty() {
-            return "This workspace has no tags yet. People make them in Doklin's Settings, and `doklin tags add <tag> <value>…` makes one — ask your person first.".to_string();
+            return "This workspace has no tags yet. People make them in Doklin's Settings, and `doklin tags add <tag> <value>…` makes one — ask the person you work for first.".to_string();
         }
         let width = tags.iter().map(|t| text(t, "name").chars().count()).max().unwrap_or(0);
         let mut lines = vec!["The tags:".to_string()];
@@ -1581,6 +1611,52 @@ mod tests {
         assert_eq!(row_words(&json!({ "path": "Shared with me/Forecast", "shared": true })), "Shared with me/Forecast  (shared)");
         let row = json!({ "path": "My files/plan", "md": { "rev": 1 }, "html": { "rev": 1 }, "htmlBehind": true, "tags": [{ "name": "status", "value": "Doing", "known": true }] });
         assert_eq!(row_words(&row), "My files/plan  [md · html, html is behind]  status: Doing");
+    }
+
+    #[test]
+    fn a_login_says_where_its_agent_works_and_where_new_work_goes() {
+        let answer = |kind: &str, scopes: Value| json!({ "agent": { "id": "a-1", "name": "Ops bot", "kind": kind }, "scopes": scopes, "workspace": { "name": "Notes" } });
+        assert_eq!(
+            logged_in_words(&answer("personal", json!(["read", "comment", "edit", "publish"])), "notes.example.com"),
+            "Logged in to Notes (notes.example.com) as Ops bot. It may read, comment, edit and publish.\nEvery path starts with its section: Library/, My files/, Shared with me/, or the name of a private library your person is in. `doklin ls` lists the ones you have.\nPut new work under My files/ unless you are told where it goes, and put a path with a space in quotes.\nRun `doklin help agent` for what to do next."
+        );
+        let workspace = logged_in_words(&answer("workspace", json!(["read", "comment"])), "notes.example.com");
+        assert_eq!(
+            workspace,
+            "Logged in to Notes (notes.example.com) as Ops bot, a workspace agent. It may read and comment.\nEvery path starts with its section: Library/, or the name of a private library it was added to. `doklin ls` lists the ones you have.\nPut new work under Library/ or one of those libraries, as you are told, and put a path with a space in quotes.\nRun `doklin help agent` for what to do next."
+        );
+        assert!(!workspace.contains("My files") && !workspace.contains("person"), "a workspace agent has no My files, and no person");
+    }
+
+    #[test]
+    fn whoami_says_whose_agent_this_is_or_that_it_is_a_workspace_agent() {
+        let me = json!({
+            "agent": { "id": "a-1", "name": "Editor bot", "kind": "personal" },
+            "person": { "id": "m-1", "name": "Sherin" },
+            "scopes": ["read", "edit"],
+            "sections": ["Library", "My files", "Founders"],
+            "workspace": { "name": "Notes" },
+            "version": 41
+        });
+        assert_eq!(
+            whoami_words(&me, "notes.example.com"),
+            "Editor bot, Sherin's agent on Notes (notes.example.com)\nIt may read and edit.\nIt sees Library/, My files/ and Founders/.\nWorker version 41."
+        );
+        let bot = json!({
+            "agent": { "id": "a-2", "name": "Ops bot", "kind": "workspace" },
+            "person": null,
+            "scopes": ["read"],
+            "sections": ["Library", "Finance"],
+            "workspace": { "name": "Notes" },
+            "version": 41
+        });
+        assert_eq!(
+            whoami_words(&bot, "notes.example.com"),
+            "Ops bot, a workspace agent of Notes (notes.example.com)\nIt may read.\nIt sees Library/ and Finance/.\nWorker version 41."
+        );
+        // A domain whose database could not say lists no sections.
+        let bare = json!({ "agent": { "name": "Ops bot", "kind": "workspace" }, "person": null, "scopes": ["read"], "workspace": { "name": "Notes" }, "version": 41 });
+        assert_eq!(whoami_words(&bare, "notes.example.com"), "Ops bot, a workspace agent of Notes (notes.example.com)\nIt may read.\nWorker version 41.");
     }
 
     #[test]

@@ -613,7 +613,7 @@ final class NoteEditing {
     private func whom() -> (people: [DirectoryPerson]?, readers: [String]?) {
         let workspace = model.workspace
         let place = workspace.place(of: model.path)
-        let people = workspace.status == nil || place == .nowhere ? nil : workspace.directory.filter { $0.person == nil }
+        let people = workspace.status == nil || place == .nowhere ? nil : workspace.directory.filter(\.isPerson)
         return (people, workspace.status.flatMap { Sections.people(of: place, in: $0) })
     }
 

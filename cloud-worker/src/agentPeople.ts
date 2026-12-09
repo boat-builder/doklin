@@ -59,6 +59,9 @@ export const mentionsBefore = (was: Said): { counts: Map<string, number>; record
   records: [...was.meta.people],
 });
 
+/** A row of the directory that is a person, not an agent of either kind. */
+const isPerson = (entry: DirectoryEntry): boolean => entry.person === undefined && !entry.workspaceAgent;
+
 /** Why an `@` and each of these names (folded) mentions nobody, for the
  *  names `meant` does not hold. */
 function whyNot(directory: readonly DirectoryEntry[], meant: ReadonlyMap<string, string>): Map<string, string> {
@@ -67,7 +70,7 @@ function whyNot(directory: readonly DirectoryEntry[], meant: ReadonlyMap<string,
   for (const entry of directory) {
     const key = foldName(entry.name);
     if (key === "" || meant.has(key)) continue;
-    if (entry.person !== undefined) other.set(key, `${entry.name} is an agent, and only a person is mentioned.`);
+    if (!isPerson(entry)) other.set(key, `${entry.name} is an agent, and only a person is mentioned.`);
     else if (entry.gone) other.set(key, `${entry.name} is no longer in this workspace.`);
     else here.set(key, [...(here.get(key) ?? []), entry]);
   }
@@ -99,7 +102,7 @@ export async function peopleWritten(
   if (!texts.some((text) => text.includes("@"))) return { records: [], told: [], answer: {} };
   const listed = await directory();
   if (listed === null) return { records: [...before.records], told: [], answer: {} };
-  const people: Person[] = listed.filter((e) => e.person === undefined).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
+  const people: Person[] = listed.filter(isPerson).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
   const records = peopleForSidecar([], texts, [...before.records], people);
   const told = newlyMentioned(before.counts, countsOf(now.md, { ...now.meta, people: records }));
 

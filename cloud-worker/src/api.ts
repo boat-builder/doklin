@@ -137,9 +137,11 @@
 //                                    One that holds nothing is erased, batched: repeat until
 //                                    remaining:false
 //   POST   /api/spaces/<id>/restore  a deleted share back, by the same people → {space}
-//   PUT    /api/spaces/<id>/members/<memberId>     share it with a person here → {space}
+//   PUT    /api/spaces/<id>/members/<memberId>     share it with a person here → {space}; on a
+//                                    private library, an agent id puts a workspace agent on it
 //   DELETE /api/spaces/<id>/members/<memberId>     stop, yourself included (204); 409 for
-//                                    somebody who opens it through the folder it sits in
+//                                    somebody who opens it through the folder it sits in; an
+//                                    agent id takes a workspace agent off
 //   *      /api/spaces/<id>/manifest · blobs/… · versions/…   the sync routes above, on that space
 //
 //   What the caller is told (notifications.ts): what was shared with them, and where they
@@ -188,6 +190,7 @@ import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
 import { UNKNOWN_LIMITS, isPlan, readLimits, recordUsage, setPlan, usedOf } from "./limits";
 import {
+  AGENT_ID_RE,
   BLOB_HASH_RE,
   ID_RE,
   MANIFEST_KEY,
@@ -881,6 +884,7 @@ const NOT_YOURS_TO_PLACE = "This is shared with you: only the people of the fold
 const MY_FILES_STAY = "My files is its person's for as long as they are here: it is not renamed, moved, shared or deleted. Share a folder or a document in it instead.";
 const LIBRARIES_STAY = "A private library sits at the top of the workspace, beside Library: it is not moved into a folder.";
 const NEVER_NOBODY = "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library.";
+const AGENTS_ON_LIBRARIES = "A workspace agent is added to a private library, never to something shared.";
 const reservedName = (name: string): string => `“${name}” is a name Doklin uses itself. Give the library another name.`;
 const unsyncedName = (name: string): string => `Doklin does not sync a folder called “${name}”. Give the library another name.`;
 const namedAlready = (name: string): string => `You already have a private library called “${name}”. Give this one another name.`;
@@ -987,18 +991,22 @@ async function handleSpaces(
   if (parts[3] === "members" && parts.length === 5) {
     if (method !== "PUT" && method !== "DELETE") return methodNotAllowed();
     const person = parts[4];
-    if (!MEMBER_ID_RE.test(person)) return json({ error: "invalid member id" }, 400);
+    const agent = AGENT_ID_RE.test(person);
+    if (!agent && !MEMBER_ID_RE.test(person)) return json({ error: "invalid member id" }, 400);
     if (space.kind === "private") return json({ error: MY_FILES_STAY }, 409);
+    if (agent && space.kind !== "team") return json({ error: AGENTS_ON_LIBRARIES }, 409);
     if (method === "PUT") {
       const now = await addToSpace(env, auth, space, person);
       if (now === null) return noDatabase();
-      if (now === "missing") return json({ error: "only people in this workspace can be added" }, 404);
+      if (now === "missing") {
+        return json({ error: agent ? "only a workspace agent can be added to a library" : "only people in this workspace can be added" }, 404);
+      }
       await pushAfter({ env, ctx }, { actor: auth.memberId, ids: now.told });
       return json({ space: now.space });
     }
     const out = await removeFromSpace(env, space, person);
     if (out === null) return noDatabase();
-    if (out === "missing") return json({ error: "it is not shared with them" }, 404);
+    if (out === "missing") return json({ error: agent ? "that agent is not on this library" : "it is not shared with them" }, 404);
     if (out === "above") {
       return json({ error: "They can open the folder this sits in, and nothing in a folder is kept from that folder's people." }, 409);
     }
@@ -1099,11 +1107,12 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
   if (name instanceof Response) return name;
   if (!name) return json({ error: NAME_RULE }, 400);
   const people: unknown = body.members ?? [];
-  if (
-    !Array.isArray(people) ||
-    people.length > MAX_SPACE_INVITEES ||
-    !people.every((p): p is string => typeof p === "string" && MEMBER_ID_RE.test(p))
-  ) {
+  // A private library may have workspace agents put on it as it is made; a share, people only.
+  const onIt = (p: string): boolean => MEMBER_ID_RE.test(p) || (kind === "team" && AGENT_ID_RE.test(p));
+  if (!Array.isArray(people) || people.length > MAX_SPACE_INVITEES || !people.every((p): p is string => typeof p === "string" && onIt(p))) {
+    if (kind !== "team" && Array.isArray(people) && people.some((p) => typeof p === "string" && AGENT_ID_RE.test(p))) {
+      return json({ error: AGENTS_ON_LIBRARIES }, 400);
+    }
     return json({ error: `members must be a list of at most ${MAX_SPACE_INVITEES} member ids` }, 400);
   }
   // A private library sits in no section: it is made of its name and its people.

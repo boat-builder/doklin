@@ -206,6 +206,8 @@ pub struct SpaceStatus {
     /// The people it is shared with, by member id — for a private library,
     /// the people in it.
     pub members: Vec<String>,
+    /// The workspace agents on a private library, by agent id.
+    pub agents: Vec<String>,
     /// Everyone else who can open it, through the folder it sits in.
     pub above: Vec<String>,
     /// When it was deleted, for one that can still be restored.
@@ -368,8 +370,10 @@ pub struct LinkTarget {
 pub struct DirectoryPerson {
     pub id: String,
     pub name: String,
-    /// For an agent, whose it is (a member id).
+    /// For a personal agent, whose it is (a member id).
     pub person: Option<String>,
+    /// A workspace agent: nobody's — never a person, and never mentioned.
+    pub workspace_agent: bool,
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere.
     pub gone: bool,

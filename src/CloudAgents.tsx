@@ -17,6 +17,12 @@
 // code for somebody's agent is a way in as that person. The domain decides
 // both (cloud-worker/src/agentApi.ts); this draws what it would allow. As
 // everywhere in the view, no `fetch` here — the engine makes every call.
+//
+// An owner also keeps the workspace agents: bots that are nobody's, which
+// see Library and the private libraries their people add them to, and no
+// one's My files — for a bot many people use. Owners add, change, log in and
+// remove them; a library's people put one on it (LibraryDialog.tsx). The
+// section shows when the domain lists them, which it does to an owner only.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -25,6 +31,7 @@ import {
   timeUntil,
   type AgentScope,
   type CloudAgent,
+  type CloudAgentLists,
   type CloudAgentLogin,
   type CloudMember,
 } from "./cloud";
@@ -47,7 +54,11 @@ const SCOPES: { scope: AgentScope; label: string; what: string }[] = [
  *  a remote agent cannot be asked to confirm, so the box is the whole gate. */
 const DEFAULT_SCOPES: AgentScope[] = ["read", "comment", "edit"];
 
-type Draft = { id: string | null; name: string; scopes: AgentScope[] };
+/** The form: a new agent (`id` null) or one being changed; `workspace`, a
+ *  workspace agent. */
+type Draft = { id: string | null; name: string; scopes: AgentScope[]; workspace: boolean };
+
+const isWorkspace = (a: CloudAgent) => a.memberId === null;
 
 /** What an agent is — the first thing on the tab, whatever else it shows. */
 const INTRO = (
@@ -83,12 +94,12 @@ export default function CloudAgents({
   copy: (key: string, text: string) => void;
   copied: string | null;
 }) {
-  const [agents, setAgents] = useState<CloudAgent[] | null>(null);
+  const [lists, setLists] = useState<CloudAgentLists | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   /** A login code just minted — on screen once, and never again. */
-  const [login, setLogin] = useState<{ name: string; login: CloudAgentLogin } | null>(null);
+  const [login, setLogin] = useState<{ name: string; workspace: boolean; login: CloudAgentLogin } | null>(null);
   /** Which row is asking "are you sure": `agent:<id>` or `machine:<id>`. */
   const [confirm, setConfirm] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -97,7 +108,7 @@ export default function CloudAgents({
 
   const load = useCallback(async () => {
     try {
-      setAgents(await access.agents(root));
+      setLists(await access.agents(root));
     } catch (e) {
       setError(errText(e));
     }
@@ -136,9 +147,9 @@ export default function CloudAgents({
     const name = draft.name.trim();
     void act(async () => {
       if (draft.id === null) {
-        const added = await access.agentAdd(root, name, draft.scopes);
+        const added = await access.agentAdd(root, name, draft.scopes, draft.workspace);
         // The one moment the code exists in the clear.
-        setLogin({ name: added.agent.name, login: added.login });
+        setLogin({ name: added.agent.name, workspace: draft.workspace, login: added.login });
         revealSoon(top);
       } else {
         await access.agentUpdate(root, draft.id, name, draft.scopes);
@@ -151,7 +162,7 @@ export default function CloudAgents({
     (agent: CloudAgent) => {
       setDraft(null);
       void act(async () => {
-        setLogin({ name: agent.name, login: await access.agentCode(root, agent.id) });
+        setLogin({ name: agent.name, workspace: isWorkspace(agent), login: await access.agentCode(root, agent.id) });
         revealSoon(top);
       });
     },
@@ -164,7 +175,7 @@ export default function CloudAgents({
     setDraft({ ...draft, scopes: has ? draft.scopes.filter((s) => s !== scope) : [...draft.scopes, scope] });
   };
 
-  if (!agents) {
+  if (!lists) {
     // Until the domain answers, or when it cannot, this says so under what an
     // agent is; the People tab is unaffected.
     return (
@@ -178,10 +189,16 @@ export default function CloudAgents({
   }
 
   const prompt = login
-    ? buildAgentLoginPrompt({ domain, line: login.login.line, expiresAt: login.login.expiresAt })
+    ? buildAgentLoginPrompt({ domain, line: login.login.line, expiresAt: login.login.expiresAt, workspace: login.workspace })
     : "";
-  const mine = agents.filter((a) => a.mine);
-  const others = everyone ? agents.filter((a) => !a.mine) : [];
+  const mine = lists.agents.filter((a) => a.mine);
+  const others = everyone ? lists.agents.filter((a) => !a.mine) : [];
+  const workspaceAgents = lists.workspaceAgents;
+  const open = (d: Draft) => {
+    setLogin(null);
+    setDraft(d);
+    revealSoon(top);
+  };
   const whose = (a: CloudAgent) => {
     const person = people.find((m) => m.id === a.memberId);
     return person ? person.name || person.email : "somebody";
@@ -220,7 +237,8 @@ export default function CloudAgents({
     confirm === `agent:${a.id}` ? (
       <span className="cloud-inline-confirm">
         <span className="cloud-hint">
-          Every machine it is logged in on is refused from its next command. What it wrote stays.
+          Every machine it is logged in on is refused from its next command
+          {isWorkspace(a) && ", and it comes off every library it is on"}. What it wrote stays.
         </span>
         <button
           className="modal-btn is-danger-solid"
@@ -239,6 +257,39 @@ export default function CloudAgents({
         Remove
       </button>
     );
+
+  /** A row of an agent this person keeps: their own, or, to an owner, a
+   *  workspace agent. */
+  const kept = (a: CloudAgent) => (
+    <li className="cloud-person" key={a.id} data-testid={`agent-${a.id}`}>
+      <div className="cloud-person-head">
+        <span className="cloud-person-name">{a.name}</span>
+        {a.scopes.includes("publish") && <span className="cloud-person-tag">can publish</span>}
+        <span className="cloud-person-email">{scopesOf(a)}</span>
+      </div>
+      <div className="cloud-hint">
+        {a.machines.length === 0
+          ? "Not logged in anywhere"
+          : `Logged in on ${a.machines.length} machine${a.machines.length === 1 ? "" : "s"}`}
+        {a.lastUsedAt != null && ` · last used ${timeAgo(a.lastUsedAt, now)}`}
+        {a.code && a.code.expiresAt > now && ` · a login code is waiting, for ${timeUntil(a.code.expiresAt, now)} more`}
+      </div>
+      {a.machines.length > 0 && machines(a)}
+      <div className="cloud-actions">
+        <button className="modal-btn" data-testid={`agent-code-${a.id}`} disabled={busy} onClick={() => newCode(a)}>
+          New login code
+        </button>
+        <button
+          className="modal-btn"
+          data-testid={`agent-edit-${a.id}`}
+          onClick={() => open({ id: a.id, name: a.name, scopes: a.scopes, workspace: isWorkspace(a) })}
+        >
+          Edit
+        </button>
+        {remove(a)}
+      </div>
+    </li>
+  );
 
   return (
     <>
@@ -278,7 +329,9 @@ export default function CloudAgents({
 
         {draft ? (
           <div className="cloud-card" data-testid="agent-form">
-            <div className="cloud-card-title">{draft.id === null ? "Add an agent of your own" : "Edit this agent"}</div>
+            <div className="cloud-card-title">
+              {draft.id !== null ? "Edit this agent" : draft.workspace ? "Add a workspace agent" : "Add an agent of your own"}
+            </div>
             <div className="modal-field">
               <div className="modal-field-label">Its name</div>
               <input
@@ -309,10 +362,13 @@ export default function CloudAgents({
               </div>
             </div>
             <p className="cloud-hint">
-              The name is what its comments and changes are signed with. It sees what you see and no
-              more, and the boxes are what it may do there: it cannot see or change who is on this
-              workspace, its history or its settings, whatever is ticked. A change to the boxes reaches
-              it on its next command.
+              The name is what its comments and changes are signed with.{" "}
+              {draft.workspace
+                ? "It sees Library and the private libraries their people add it to, and no one’s My files,"
+                : "It sees what you see and no more,"}{" "}
+              and the boxes are what it may do there: it cannot see or change who is on this workspace, its
+              history or its settings, whatever is ticked. A change to the boxes reaches it on its next
+              command.
             </p>
             <div className="modal-buttons">
               <button
@@ -333,14 +389,19 @@ export default function CloudAgents({
             <button
               className="modal-btn is-primary"
               data-testid="agent-open"
-              onClick={() => {
-                setLogin(null);
-                setDraft({ id: null, name: "", scopes: DEFAULT_SCOPES });
-                revealSoon(top);
-              }}
+              onClick={() => open({ id: null, name: "", scopes: DEFAULT_SCOPES, workspace: false })}
             >
               Add an agent
             </button>
+            {workspaceAgents !== null && (
+              <button
+                className="modal-btn"
+                data-testid="workspace-agent-open"
+                onClick={() => open({ id: null, name: "", scopes: DEFAULT_SCOPES, workspace: true })}
+              >
+                Add a workspace agent
+              </button>
+            )}
             <span className="cloud-hint">A bot gets an identity of its own, which you can take back.</span>
           </div>
         )}
@@ -355,45 +416,7 @@ export default function CloudAgents({
         </p>
       ) : (
         <ul className="cloud-people" data-testid="agent-list">
-          {mine.map((a) => (
-            <li className="cloud-person" key={a.id} data-testid={`agent-${a.id}`}>
-              <div className="cloud-person-head">
-                <span className="cloud-person-name">{a.name}</span>
-                {a.scopes.includes("publish") && <span className="cloud-person-tag">can publish</span>}
-                <span className="cloud-person-email">{scopesOf(a)}</span>
-              </div>
-              <div className="cloud-hint">
-                {a.machines.length === 0
-                  ? "Not logged in anywhere"
-                  : `Logged in on ${a.machines.length} machine${a.machines.length === 1 ? "" : "s"}`}
-                {a.lastUsedAt != null && ` · last used ${timeAgo(a.lastUsedAt, now)}`}
-                {a.code && a.code.expiresAt > now && ` · a login code is waiting, for ${timeUntil(a.code.expiresAt, now)} more`}
-              </div>
-              {a.machines.length > 0 && machines(a)}
-              <div className="cloud-actions">
-                <button
-                  className="modal-btn"
-                  data-testid={`agent-code-${a.id}`}
-                  disabled={busy}
-                  onClick={() => newCode(a)}
-                >
-                  New login code
-                </button>
-                <button
-                  className="modal-btn"
-                  data-testid={`agent-edit-${a.id}`}
-                  onClick={() => {
-                    setLogin(null);
-                    setDraft({ id: a.id, name: a.name, scopes: a.scopes });
-                    revealSoon(top);
-                  }}
-                >
-                  Edit
-                </button>
-                {remove(a)}
-              </div>
-            </li>
-          ))}
+          {mine.map(kept)}
         </ul>
       )}
 
@@ -426,6 +449,25 @@ export default function CloudAgents({
               </li>
             ))}
           </ul>
+        </>
+      )}
+
+      {workspaceAgents !== null && (
+        <>
+          <div className="cloud-section-label">Workspace agents · {workspaceAgents.length}</div>
+          <p className="cloud-hint" data-testid="workspace-agents-hint">
+            Bots that are nobody’s, for one many people use. Each sees Library and the private libraries their
+            people add it to under <em>People…</em>, and no one’s My files. Owners add, change and remove them.
+          </p>
+          {workspaceAgents.length === 0 ? (
+            <p className="cloud-hint" data-testid="workspace-agents-empty">
+              None yet.
+            </p>
+          ) : (
+            <ul className="cloud-people" data-testid="workspace-agent-list">
+              {workspaceAgents.map(kept)}
+            </ul>
+          )}
         </>
       )}
       {error && <div className="modal-error">{error}</div>}

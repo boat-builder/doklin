@@ -231,8 +231,10 @@ export async function listMembers(env: Env): Promise<MemberWithDevices[] | null>
  * agent signs what it changes with its own `a-` id (agents.ts), and a Mac has
  * to be able to put a name to that as well — and, as `person`, whose agent
  * it is, so an app can say "Maya's Research agent" to everyone in the
- * workspace. A removed person is still listed, as `gone`: what they wrote
- * keeps their name, and they are offered nowhere.
+ * workspace. A workspace agent is nobody's, and says so (`workspaceAgent`):
+ * it is what a private library's people can put on it. A removed person is
+ * still listed, as `gone`: what they wrote keeps their name, and they are
+ * offered nowhere.
  *
  * It is served by `GET /api/meta`, the route every engine already asks, so
  * putting a name to an id never costs a request of its own. The People list
@@ -243,17 +245,18 @@ export async function listDirectory(env: Env): Promise<DirectoryEntry[] | null> 
   return withDb(env, async (db) => {
     const { results } = await db
       .prepare(
-        `SELECT id, name, person, gone FROM (
+        `SELECT id, name, person, gone, kind FROM (
            SELECT id, name, NULL AS person, disabled AS gone, 0 AS kind, created_at FROM members
            UNION ALL
            SELECT id, name, member_id AS person, 0 AS gone, 1 AS kind, created_at FROM agents
          ) ORDER BY kind, created_at, id`,
       )
-      .all<{ id: string; name: string; person: string | null; gone: number }>();
+      .all<{ id: string; name: string; person: string | null; gone: number; kind: number }>();
     return results.map((r) => ({
       id: r.id,
       name: r.name,
       ...(r.person ? { person: r.person } : {}),
+      ...(r.kind === 1 && !r.person ? { workspaceAgent: true as const } : {}),
       ...(r.gone ? { gone: true as const } : {}),
     }));
   });
@@ -433,7 +436,8 @@ export async function setMemberRole(env: Env, id: string, role: StoredRole): Pro
  * on each adds them again. A private library they were the last person in
  * is marked deleted, and the superadmin is told of it (`emptiedBy`,
  * spaces.ts). Their agents go with them, machines and all — an agent is its
- * person's way in, and comes back only by being connected again.
+ * person's way in, and comes back only by being connected again. A
+ * workspace agent is nobody's, and stays.
  * Their presence and their leases go with them, so nobody keeps seeing — or
  * being kept out of a document by — a person who is no longer here. So does
  * what they were told (notifications.ts); what others were told of them

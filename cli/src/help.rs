@@ -12,7 +12,9 @@ a domain of their own. Doklin syncs markdown and html documents; any other file 
 the folder stays on the device it is on. This program reads and changes the
 workspace through that domain. Nothing is copied to this machine.
 
-You work as one person's agent, and see what they see. Every path starts with the
+A personal agent sees what its person sees. A workspace agent sees Library and the
+private libraries it has been added to, and has no My files. `doklin whoami` says
+which you are, and `doklin ls` the sections you have. Every path starts with the
 section it is in, and a path with no section is refused:
   Library/…                    everyone in the workspace sees it
   My files/…                   your person's own; what they share of it stays there
@@ -204,7 +206,8 @@ People set them in the Doklin app, under a document's title; you set them here.
 
 Only a value the tag lists can be set, in any case. A write that gives a tag any
 other value is refused, and so is one that gives it two. Never invent a value or
-a tag: ask your person, and add it with `doklin tags add` only when they agree.
+a tag: ask the person you work for, and add it with `doklin tags add` only when
+they agree.
 
 People keep the list in the app's Settings, where they rename and remove tags and
 say what each value means — a rename there changes every document that has it.
@@ -243,9 +246,9 @@ Look at --dry-run before you do it.
 Removing a document does not unpublish it. Its address answers "not found" until
 the document is back, and then shows it again. Stop publishing with `unpublish`.
 
-This machine can publish only if its person allowed it: `doklin whoami` says what
-it may do. Publishing does not change who can open the document in the workspace:
-a page from My files/ is public, and its document is still only your person's."#;
+This machine can publish only if its agent may: `doklin whoami` says what it may
+do. Publishing does not change who can open the document in the workspace: a page
+from a private library is public, and its document is still only its people's."#;
 
 const SECTIONS: &str = r#"SECTIONS
 
@@ -254,35 +257,45 @@ A workspace is made of sections, and every path starts with the one it is in.
   Library/…                 Everyone in the workspace sees and edits it.
   My files/…                Your person's own. Nobody else sees it, except a
                             folder or a document of it they share with people.
-  <a library's name>/…      A private library your person is in, such as
-                            Founders/…. Only its people see and edit it.
+  <a library's name>/…      A private library, such as Founders/…. Only its
+                            people, and the workspace agents added to it, see
+                            and edit it.
   Shared with me/<name>/…   What other people shared with your person, each under
                             its own name. It is there once something is.
 
-`doklin ls` lists the sections your person has, and says who can open each.
+Which of them you see depends on the kind of agent you are. `doklin whoami` says
+which, and `doklin ls` lists the sections you have, and who can open each.
+
+  A personal agent is one person's, and sees exactly what they see. When
+  something is shared with them you can work in it from your next command; when
+  they are taken off it, it is gone for you too. What they cannot open does not
+  exist as far as you can tell.
+
+  A workspace agent is nobody's: an owner of the workspace makes it, for a bot
+  that many people use. It sees Library/ and the private libraries it has been
+  added to, and nothing else. It has no My files/, and nothing is shared with it.
 
 A name with a space goes in quotes, as a shell needs: doklin ls "My files/Plans".
 
 A path with no section is refused. For Projects/plan, say which one you mean:
 Library/Projects/plan or "My files/Projects/plan".
 
-You are one person's agent and see exactly what they see. When something is shared
-with them you can work in it from your next command; when they are taken off it, it
-is gone for you too. What they cannot open does not exist as far as you can tell.
-
-Put new work under My files/ unless your person says where it goes:
+A personal agent puts new work under My files/ unless its person says where it
+goes:
 
   doklin write "My files/drafts/summary" < summary.md
+
+A workspace agent puts it under Library/ or one of its libraries, as it is told.
 
 Private libraries
 
 A private library is a section for the people picked for it, and for nobody
 else: to the rest of the workspace it does not exist. It goes by its own name,
 so a document in Founders is Founders/Deals/terms. In one you read, write,
-comment and move things as in My files/, and what you write there is its
-people's. People make a library in the Doklin app, and add and remove its
-people there: you cannot make, rename or delete one, or change who is in it.
-Two libraries of one name are told apart by a number: the second is
+comment and move things as in Library/, and what you write there is its
+people's. People make a library in the Doklin app, and add and remove its people
+and workspace agents there: you cannot make, rename or delete one, or change who
+is in it. Two libraries of one name are told apart by a number: the second is
 "Founders 2". `doklin ls` says what each is called and who is in it.
 
 Sharing
@@ -539,19 +552,29 @@ every command asks the domain. What you change shows up in their app within
 seconds, signed with your name.
 
 Start here
-  doklin whoami                whose agent you are, and what you may do
+  doklin whoami                which kind of agent you are, and what you may do
   doklin ls --deep             everything you can see
   doklin search "<words>"      find documents by name or by what they say
 
 Where things go
-  You see what the person who gave you this sees. Every path starts with its
-  section: Library/ is what everyone sees, My files/ is theirs, Shared with me/
-  is what others shared with them, and a private library they are in goes by
-  its own name (Founders/) and is only its people's. `doklin ls` lists the ones
-  they have. Put anything new under My files/ unless they tell you where it
-  goes, and put a path with a space in quotes (doklin help sections).
+  `doklin whoami` says which of two kinds of agent you are.
+
+  A personal agent, one person's
+    You see what the person who gave you this sees. Every path starts with its
+    section: Library/ is what everyone sees, My files/ is theirs, Shared with me/
+    is what others shared with them, and a private library they are in goes by
+    its own name (Founders/) and is only its people's. `doklin ls` lists the ones
+    they have. Put anything new under My files/ unless they tell you where it
+    goes, and put a path with a space in quotes (doklin help sections).
+
+  A workspace agent, nobody's
+    You see Library/, and the private libraries you have been added to, each by
+    its own name (Founders/), and nothing else: no My files/, nothing shared with
+    you. `doklin ls` lists them. Put anything new under Library/ or one of those
+    libraries, as you are told, and put a path with a space in quotes.
+
   · A folder or a document can be shared with people, and stays where it is. Do
-    not move a document out of My files/, or into or out of a shared folder,
+    not move a document to another section, or into or out of a shared folder,
     unless asked: that changes who sees it.
 
 Read before you write
@@ -579,7 +602,7 @@ What matters here
   · To get a person's attention, mention them where it matters: @ and their
     name, in the text or in a comment. They are told once, if they can open
     the document (doklin help documents). Mention sparingly.
-  · To point your person at a document, give its link from doklin info, not its
+  · To point a person at a document, give its link from doklin info, not its
     path: it opens in their Doklin app, for whoever can see the document. It is
     not public — publishing is. A rename or a move keeps the link.
   · Inside a document, link to another one with an ordinary markdown link and
@@ -589,8 +612,8 @@ What matters here
     links to, and what links to it. A comment links a document the same way
     (doklin help comments).
   · Set a document's tags with doklin tag <doc> status=Done, to a value that
-    doklin tags lists. Never invent one: ask your person, and add it with
-    doklin tags add only when they agree (doklin help tags).
+    doklin tags lists. Never invent one: ask the person you work for, and add
+    it with doklin tags add only when they agree (doklin help tags).
   · Publishing makes a document readable by anyone. Do it only when asked, and
     look at a folder with --dry-run first (doklin help publishing).
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —
@@ -604,6 +627,13 @@ What matters here
     removed, in the Doklin app (doklin help rm). Remove what you made; ask
     before removing anything else.
   · Every command that changes something takes --dry-run.
+
+This machine's login
+  It is kept in ~/.config/doklin. DOKLIN_CONFIG_DIR=<folder> keeps it in that
+  folder instead: for a bot on somebody's Mac, so that it does not share their
+  terminal's login. Set it for the bot's login and for every command after. It
+  only keeps two logins apart: a bot that runs as that user can still read the
+  other one.
 
 Output is JSON whenever it is not going to a terminal. A refusal is one sentence
 on stderr that says what to do next, with an exit code: 2 bad usage, 3 not found,

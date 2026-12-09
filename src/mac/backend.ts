@@ -499,7 +499,7 @@ const access: CloudAccess = {
   revokeDevice: (root, tokenId) => invoke("cloud_revoke_device", { root, tokenId }),
 
   agents: (root) => invoke("cloud_agents", { root }),
-  agentAdd: (root, name, scopes) => invoke("cloud_agent_add", { root, name, scopes }),
+  agentAdd: (root, name, scopes, workspace) => invoke("cloud_agent_add", { root, name, scopes, workspace }),
   agentCode: (root, agentId) => invoke("cloud_agent_code", { root, agentId }),
   agentUpdate: (root, agentId, name, scopes) => invoke("cloud_agent_update", { root, agentId, name, scopes }),
   agentRemove: (root, agentId) => invoke("cloud_agent_remove", { root, agentId }),

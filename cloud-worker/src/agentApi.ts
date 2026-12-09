@@ -1,22 +1,27 @@
 // The document API — everything an agent says to the worker.
 // An agent is a bot with no copy of the folder: it works with a
 // workspace through these routes and through nothing else. What it may do
-// here is what its person ticked for it, and where is what that person can
-// see: every path starts with `Library/`, their `My files/`, or
-// `Shared with me/` (agentPlace.ts) — and a route is answered in the section
-// its path is in. A path that starts with none of them is refused.
+// here is what it was allowed, and where is what it can see: for a personal
+// agent what its person can — every path starts with `Library/`, their
+// `My files/`, a private library's name or `Shared with me/` — and for a
+// workspace agent `Library/` and the private libraries it is on
+// (agentPlace.ts). A route is answered in the section its path is in. A
+// path that starts with none of them is refused.
 //
 // A route that reads section after section — a deep listing, a search, the
 // pages, what links to a document — opens as many as a request can and
 // answers `next` when there are more: the caller asks again with `after` set
 // to it (`cursorOf`, agentCall.ts).
 //
-//   POST   /api/agent/login       NO BEARER — {code, host?} → 201 {token, agent, workspace,
-//                                 version, limits}; 401 when the code is unknown, used or
-//                                 expired. One of the two routes above the gate (api.ts).
+//   POST   /api/agent/login       NO BEARER — {code, host?} → 201 {token, agent: {id, name, kind},
+//                                 scopes, workspace, version, limits}; 401 when the code is
+//                                 unknown, used or expired. One of the two routes above the
+//                                 gate (api.ts).
 //   DELETE /api/agent/login       this token revokes itself (204)
-//   GET    /api/agent/me          {agent, person: {id, name} | null, scopes, sections: [folder],
-//                                 workspace, version, limits}
+//   GET    /api/agent/me          {agent: {id, name, kind}, person: {id, name} | null, scopes,
+//                                 sections: [folder], workspace, version, limits}
+//
+// `kind` is "personal" or "workspace"; a workspace agent's `person` is null.
 //
 // `limits` (limits.ts) is what the CLI keeps its daily allowance by.
 //
@@ -41,19 +46,26 @@
 //   publish    PUT    /api/agent/pages              {path, slug?, title?, desc?, dryRun?}
 //              DELETE /api/agent/pages?path= | ?slug=  [&dry=1]
 //
-// And a person's side of it, beside the people routes. An agent is its
-// person's: only they add it, change it or log it in. An owner sees
-// everybody's and may remove any — the agent, or one machine — and to anyone
-// else an agent that is not theirs does not exist (404).
+// And a person's side of it, beside the people routes. A personal agent is
+// its person's: only they add it, change it or log it in. An owner sees
+// everybody's and may remove any — the agent, or one machine. A workspace
+// agent is nobody's, and an owner's to do all of that to. To anyone else an
+// agent they may not see does not exist (404).
 //
-//   POST   /api/auth/agents                    {name, scopes, codeHash, expiresAt} → 201 {agent}:
-//                                              an agent of the caller's own
-//   GET    /api/auth/agents                    {agents} — the caller's, and for an owner everyone's;
-//                                              each with whose it is (`memberId`, `mine`), its
-//                                              machines and, when the caller's, its pending code
-//   POST   /api/auth/agents/<id>               {name?, scopes?} — its person only (403)
+//   POST   /api/auth/agents                    {name, scopes, codeHash, expiresAt, workspace?} → 201
+//                                              {agent}: an agent of the caller's own, or with
+//                                              `workspace` a workspace agent — an owner's (403)
+//   GET    /api/auth/agents                    {agents, workspaceAgents?} — the caller's personal
+//                                              agents, for an owner everyone's, and for an owner
+//                                              alone the workspace agents; each with whose
+//                                              it is (`memberId`, null for a workspace agent;
+//                                              `mine`), its machines and, when the caller may log
+//                                              it in, its pending code
+//   POST   /api/auth/agents/<id>               {name?, scopes?} — its person only (403); a
+//                                              workspace agent, an owner
 //   POST   /api/auth/agents/<id>/code          {codeHash, expiresAt} → 201 {code}; replaces a pending
-//                                              one — its person only (403)
+//                                              one — its person only (403); a workspace agent, an
+//                                              owner
 //   DELETE /api/auth/agents/<id>               the agent and every token it holds (204)
 //   DELETE /api/auth/agents/<id>/tokens/<tid>  one machine (204)
 //
@@ -132,8 +144,11 @@ export async function agentLogin(request: Request, env: Env): Promise<Response> 
   }
   const { id, name, scopes } = result.agent;
   const [rest, limits] = await Promise.all([about(env), readLimits(env)]);
-  return json({ token: result.token, agent: { id, name }, scopes, ...rest, limits }, 201);
+  return json({ token: result.token, agent: { id, name, kind: kindOf(result.workspace) }, scopes, ...rest, limits }, 201);
 }
+
+/** What `agent.kind` says of an agent. */
+const kindOf = (workspace: boolean): "personal" | "workspace" => (workspace ? "workspace" : "personal");
 
 /* ---------- The routes an agent's token is answered on ---------- */
 
@@ -193,7 +208,7 @@ export async function handleAgent(
     if (method !== "GET") return methodNotAllowed();
     const [person, sections, rest, limits] = await Promise.all([places.who(), places.headings(), about(env), readLimits(env)]);
     return json({
-      agent: { id: who.id, name: who.name },
+      agent: { id: who.id, name: who.name, kind: kindOf(auth.agent.workspace) },
       person,
       scopes: who.scopes,
       // Where it can work, as the folders a path starts with: Library first.
@@ -211,7 +226,7 @@ export async function handleAgent(
   if (!who.scopes.includes(scope)) {
     return json(
       {
-        error: `this agent may not ${MAY[scope]} — its person can allow it in Doklin, under Agents`,
+        error: `this agent may not ${MAY[scope]} — ${auth.agent.workspace ? "an owner" : "its person"} can allow it in Doklin, under Agents`,
         need: scope,
         scopes: who.scopes,
       },
@@ -247,7 +262,8 @@ const codeHashOf = (raw: unknown): string | null => {
 };
 
 /** Everything under /api/auth/agents, for anyone who may have agents of
- *  their own — which the caller has checked (roles.ts). */
+ *  their own — which the caller has checked (roles.ts). Workspace agents are
+ *  answered to whoever may manage agents, and to nobody else. */
 export async function handleAgentAdmin(request: Request, env: Env, parts: string[], auth: Auth): Promise<Response> {
   const method = request.method;
   const id = parts[3];
@@ -257,8 +273,8 @@ export async function handleAgentAdmin(request: Request, env: Env, parts: string
 
   if (id === undefined) {
     if (method === "GET") {
-      const agents = await listAgents(env, auth.memberId, everyone);
-      return agents === null ? noDatabase() : json({ agents });
+      const lists = await listAgents(env, auth.memberId, everyone);
+      return lists === null ? noDatabase() : json(lists);
     }
     if (method !== "POST") return methodNotAllowed();
     const body = await readJsonObject(request);
@@ -271,7 +287,9 @@ export async function handleAgentAdmin(request: Request, env: Env, parts: string
     if (!codeHash) return badHash();
     const expiresAt = codeExpiry(body.expiresAt);
     if (expiresAt === null) return badExpiry();
-    const agent = await createAgent(env, auth.memberId, name, scopes, codeHash, expiresAt);
+    const workspace = body.workspace === true;
+    if (workspace && !everyone) return json({ error: "only an owner of this workspace makes a workspace agent" }, 403);
+    const agent = await createAgent(env, workspace ? null : auth.memberId, name, scopes, codeHash, expiresAt);
     return agent === null ? noDatabase() : json({ agent }, 201);
   }
 
@@ -279,10 +297,11 @@ export async function handleAgentAdmin(request: Request, env: Env, parts: string
   const noAgent = (): Response => json({ error: "no such agent" }, 404);
   // Whose it is decides everything below. Somebody else's is an owner's to
   // remove and nobody's to change: a new name or permission is its person's
-  // to give, and a login code is a way in as that person.
+  // to give, and a login code is a way in as that person. A workspace agent
+  // is an owner's to do anything to, and to nobody else there.
   const whose = await agentOwner(env, auth.memberId, id);
   if (whose === null) return noDatabase();
-  if (whose === "none" || (whose === "theirs" && !everyone)) return noAgent();
+  if (whose === "none" || ((whose === "theirs" || whose === "workspace") && !everyone)) return noAgent();
   const theirs = (): Response =>
     json({ error: "that agent is somebody else's — only they change it or log it in. An owner can remove it." }, 403);
 

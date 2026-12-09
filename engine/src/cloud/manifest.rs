@@ -275,6 +275,10 @@ pub struct SpaceEntry {
     /// people.
     #[serde(default)]
     pub members: Vec<String>,
+    /// The workspace agents on a private library, by agent id. Empty for
+    /// anything else.
+    #[serde(default)]
+    pub agents: Vec<String>,
     /// Everyone else who can open it, because they can open the section it
     /// sits in: its owner is one.
     #[serde(default)]

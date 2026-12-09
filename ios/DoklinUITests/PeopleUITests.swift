@@ -205,7 +205,7 @@ final class PeopleUITests: UITestCase {
 
         // Agents: one added, its login shown once, then removed.
         open("Your agents")
-        expect(text(containing: "None yet."), "no agents yet")
+        expect(marked("agents-empty"), "no agents yet")
         marked("agent-open").tap()
         type("Research bot", into: expect(marked("agent-name"), "the agent's name field"))
         record("an agent, being added")
@@ -217,7 +217,7 @@ final class PeopleUITests: UITestCase {
         XCTAssertTrue(bot.label.contains("read · comment · edit"), bot.label)
         reveal(marked("agent-remove-Research bot"), "Remove on the agent").tap()
         confirm("Remove")
-        expect(text(containing: "None yet."), "no agents once it is removed")
+        expect(marked("agents-empty"), "no agents once it is removed")
         back()
 
         // Here now: nobody else has the workspace open — then another device
