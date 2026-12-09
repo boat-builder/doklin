@@ -40,10 +40,18 @@
 // told (`unowned`, notifications.ts), and for those thirty days they can
 // take it over (`adoptTeam`) — the one thing anybody outside a private
 // library is ever told of it.
+//
+// A private library may also have workspace agents on it (agents.ts): a row
+// under the agent's own `a-` id, so it opens the library, and what sits in
+// it, exactly as a person on it does. Its people put one on and take it off;
+// nothing shared is ever shared with one. An agent is never somebody: every
+// rule above that asks whether a library still has anybody counts people
+// (`m-` ids) alone, so a library left with only an agent has nobody. `Space`
+// lists the two apart (`members`, `agents`).
 
 import type { Auth } from "./auth";
 import type { Env } from "./env";
-import { MANIFEST_KEY, MY_FILES_FOLDER, spacePrefix } from "./layout";
+import { AGENT_ID_RE, MANIFEST_KEY, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
 import { emptyManifest, type Manifest } from "./manifest";
 import { idsOf, withDb } from "./schema";
 import type { Space, SpaceKind, Unowned } from "./wire";
@@ -215,8 +223,13 @@ SELECT ${COLUMNS},
 
 const ids = (list: string | null): string[] => (list ?? "").split(",").filter(Boolean).sort();
 
+/** A row of `space_members` that is a person's, as a condition on its
+ *  `member_id` column: the rest are workspace agents'. */
+const A_PERSON = (column: string): string => `${column} LIKE 'm-%'`;
+
 export const toSpace = (r: SpaceRow): Space => {
-  const members = ids(r.members);
+  const on = ids(r.members);
+  const members = on.filter((id) => MEMBER_ID_RE.test(id));
   return {
     id: r.id,
     kind: r.kind === "private" || r.kind === "team" || r.kind === "document" ? r.kind : "folder",
@@ -227,7 +240,8 @@ export const toSpace = (r: SpaceRow): Space => {
     parent: r.parent ?? null,
     owner: r.root?.startsWith("p-") ? `m-${r.root.slice(2)}` : "",
     members,
-    above: ids(r.above).filter((id) => !members.includes(id)),
+    agents: on.filter((id) => AGENT_ID_RE.test(id)),
+    above: ids(r.above).filter((id) => MEMBER_ID_RE.test(id) && !members.includes(id)),
     ...(r.deleted_at == null ? {} : { deletedAt: Number(r.deleted_at) }),
   };
 };
@@ -335,6 +349,20 @@ async function peopleHere(db: D1Database, ids: readonly string[]): Promise<Set<s
     const chunk = ids.slice(i, i + IN_CHUNK);
     const { results } = await db
       .prepare(`SELECT id FROM members WHERE disabled = 0 AND id IN (${chunk.map(() => "?").join(", ")})`)
+      .bind(...chunk)
+      .all<{ id: string }>();
+    for (const r of results) here.add(r.id);
+  }
+  return here;
+}
+
+/** Which of these ids are workspace agents. */
+async function workspaceAgentsHere(db: D1Database, ids: readonly string[]): Promise<Set<string>> {
+  const here = new Set<string>();
+  for (let i = 0; i < ids.length; i += IN_CHUNK) {
+    const chunk = ids.slice(i, i + IN_CHUNK);
+    const { results } = await db
+      .prepare(`SELECT id FROM agents WHERE member_id IS NULL AND id IN (${chunk.map(() => "?").join(", ")})`)
       .bind(...chunk)
       .all<{ id: string }>();
     for (const r of results) here.add(r.id);
@@ -470,14 +498,15 @@ async function namedAlready(db: D1Database, me: string, name: string, but: strin
   return results.some((r) => r.name.toLowerCase() === name.toLowerCase());
 }
 
-/** What a private library is made from. The device that makes it mints `id`. */
+/** What a private library is made from. The device that makes it mints
+ *  `id`. `people` may name workspace agents too. */
 export type TeamAsk = { id: string; name: string; people: readonly string[] };
 
 /**
  * Make a private library: a section at the top of the workspace, with the
- * caller and whoever they named on it — who must already be people here.
- * `{ unknown }` lists the ids that are not, and nothing was made. "named"
- * when the caller already has one called that.
+ * caller and whoever they named on it — who must already be people here, or
+ * workspace agents. `{ unknown }` lists the ids that are neither, and nothing
+ * was made. "named" when the caller already has one called that.
  *
  * The same id from its maker again is the same library, with these people
  * added, while its maker is still on it. "taken" when the id is anybody
@@ -494,15 +523,17 @@ export async function createTeam(
   return withDb(env, async (db) => {
     const me = auth.memberId;
     const wanted = [...new Set(ask.people)].filter((id) => id !== me);
-    const here = await peopleHere(db, wanted);
-    const unknown = wanted.filter((id) => !here.has(id));
+    const here = await peopleHere(db, wanted.filter((id) => MEMBER_ID_RE.test(id)));
+    const bots = await workspaceAgentsHere(db, wanted.filter((id) => AGENT_ID_RE.test(id)));
+    const unknown = wanted.filter((id) => !here.has(id) && !bots.has(id));
     if (unknown.length > 0) return { unknown };
 
     const on = (person: string): D1PreparedStatement =>
       db
         .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
         .bind(person, ask.id, me, now);
-    const tell = tellShared(db, me, ask.id, wanted, now);
+    // An agent is never told anything.
+    const tell = tellShared(db, me, ask.id, [...here], now);
     const people = [...tell, ...wanted.map(on)];
     const there = await db
       .prepare(
@@ -584,6 +615,9 @@ export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): 
  * open it already: `told` is that row, or nothing. "missing" when that id is
  * not a person here; adding someone already on it changes nothing, and tells
  * nobody.
+ *
+ * Or put a workspace agent on a private library — on nothing else — which
+ * is told nothing: "missing" when that id is not one.
  */
 export async function addToSpace(
   env: Env,
@@ -592,6 +626,20 @@ export async function addToSpace(
   person: string,
   at = Date.now(),
 ): Promise<Shared | "missing" | null> {
+  if (AGENT_ID_RE.test(person)) {
+    if (space.kind !== "team") return "missing";
+    return withDb(env, async (db) => {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at)
+           SELECT id, ?2, ?3, ?4 FROM agents WHERE id = ?1 AND member_id IS NULL`,
+        )
+        .bind(person, space.id, auth.memberId, at)
+        .run();
+      const now = await readSpace(db, auth, space.id);
+      return now && now.agents.includes(person) ? { space: now, told: [] } : ("missing" as const);
+    });
+  }
   return withDb(env, async (db) => {
     const tell = tellShared(db, auth.memberId, space.id, space.above.includes(person) ? [] : [person], at);
     const batch = [
@@ -611,7 +659,8 @@ export async function addToSpace(
 }
 
 /**
- * Stop sharing something with a person — anyone on it, themselves included.
+ * Stop sharing something with a person — anyone on it, themselves included
+ * — or take a workspace agent off a private library.
  * "above" when they open it because they can open the section it sits in:
  * nothing in a folder is kept from that folder's people. What they had open
  * there stops being theirs in the same batch, and so does having been told
@@ -628,10 +677,19 @@ export async function removeFromSpace(
   space: Space,
   person: string,
 ): Promise<true | "missing" | "above" | "last" | null> {
+  if (AGENT_ID_RE.test(person)) {
+    if (!space.agents.includes(person)) return "missing";
+    const off = await withDb(env, (db) =>
+      db.prepare("DELETE FROM space_members WHERE space_id = ?1 AND member_id = ?2").bind(space.id, person).run(),
+    );
+    return off === null ? null : true;
+  }
   if (!space.members.includes(person)) return space.above.includes(person) ? "above" : "missing";
   return withDb(env, async (db) => {
     const team = space.kind === "team";
-    const another = team ? " AND EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = ?1 AND x.member_id <> ?2)" : "";
+    const another = team
+      ? ` AND EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = ?1 AND x.member_id <> ?2 AND ${A_PERSON("x.member_id")})`
+      : "";
     // The rest runs only once the person is off it.
     const off = "NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = ?1 AND x.member_id = ?2)";
     await db.batch([
@@ -758,8 +816,9 @@ export async function restoreSpace(env: Env, auth: Auth, space: Space): Promise<
 
 /* ---------- A private library with nobody ---------- */
 
-/** No one is on the space aliased `s`. */
-const NOBODY = "NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id)";
+/** No one is on the space aliased `s`: no person — an agent left on it is
+ *  nobody. */
+const NOBODY = `NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND ${A_PERSON("x.member_id")})`;
 
 /** The private libraries with nobody on them, as a condition on a row's
  *  `space_id`: what an `unowned` notification is about for as long as it
@@ -777,7 +836,7 @@ export const UNOWNED_SQL = `space_id IN (SELECT s.id FROM spaces s WHERE s.kind 
 export function emptiedBy(db: D1Database, person: string, here: string, now: number): D1PreparedStatement[] {
   const last = `s.kind = 'team' AND s.deleted_at IS NULL AND ?1 ${here}
        AND EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND x.member_id = ?1)
-       AND NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND x.member_id <> ?1)`;
+       AND NOT EXISTS (SELECT 1 FROM space_members x WHERE x.space_id = s.id AND x.member_id <> ?1 AND ${A_PERSON("x.member_id")})`;
   const emptied = `WITH RECURSIVE emptied(id) AS (
     SELECT s.id FROM spaces s WHERE ${last}
     UNION
@@ -823,7 +882,8 @@ export async function listUnowned(env: Env): Promise<Unowned[] | null> {
 /**
  * Take over a private library that has nobody: the caller — the superadmin,
  * as the route has checked — becomes its one person, and it is restored with
- * every share that was deleted with it. "none" for anything else: an id
+ * every share that was deleted with it, and with any workspace agent that
+ * was on it still on it. "none" for anything else: an id
  * nobody minted, a library that has people, one the sweep has erased. Asked
  * twice, the second is answered the library as it now is.
  */

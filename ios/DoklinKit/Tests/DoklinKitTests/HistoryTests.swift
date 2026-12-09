@@ -188,7 +188,7 @@ final class HistoryTests: XCTestCase {
         func space(_ id: String, _ kind: String, _ name: String, _ path: String) -> String {
             """
             {"id":"\(id)","kind":"\(kind)","name":"\(name)","path":"\(path)","by":"Ada","owner":"m-1","parent":"p-1","placed":true,
-             "members":[],"above":["m-1"],"deletedAt":null}
+             "members":[],"agents":[],"above":["m-1"],"deletedAt":null}
             """
         }
         let json = """

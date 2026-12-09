@@ -988,15 +988,16 @@ fn clean_scopes(scopes: Vec<String>) -> Vec<String> {
     KNOWN.iter().filter(|k| **k == "read" || scopes.iter().any(|s| s == *k)).map(|k| k.to_string()).collect()
 }
 
-/// This person's agents — and, for an owner, everybody's: whose each is,
-/// what it may do, the machines it is logged in on, and for one's own
-/// whether a login code is still waiting.
-pub async fn cloud_agents(core: &Arc<Core>, root: String) -> Result<Vec<remote::AgentRecord>, String> {
+/// This person's agents — and, for an owner, everybody's and the workspace
+/// agents: whose each is, what it may do, the machines it is logged in on,
+/// and for one they may log in whether a login code is still waiting.
+pub async fn cloud_agents(core: &Arc<Core>, root: String) -> Result<remote::AgentLists, String> {
     let call = workspace_call(core, &root)?;
     call.remote.list_agents().await.map_err(|e| describe_agents(&call.domain, e))
 }
 
-/// Add an agent of this person's own and mint the code its first machine
+/// Add an agent of this person's own — or, with `workspace`, a workspace
+/// agent, which only an owner makes — and mint the code its first machine
 /// logs in with. The line comes back once, in the answer, and nothing stores
 /// it.
 pub async fn cloud_agent_add(
@@ -1004,6 +1005,7 @@ pub async fn cloud_agent_add(
     root: String,
     name: String,
     scopes: Vec<String>,
+    workspace: bool,
 ) -> Result<AgentAdded, String> {
     let call = workspace_call(core, &root)?;
     let name = name.trim();
@@ -1013,14 +1015,15 @@ pub async fn cloud_agent_add(
     let (login, hash) = mint_agent_login(&call.endpoint);
     let agent = call
         .remote
-        .create_agent(name, &clean_scopes(scopes), &hash, login.expires_at)
+        .create_agent(name, &clean_scopes(scopes), &hash, login.expires_at, workspace)
         .await
         .map_err(|e| describe_agents(&call.domain, e))?;
     Ok(AgentAdded { agent, login })
 }
 
-/// A new login code for one of this person's agents — for another machine,
-/// or because the first one ran out. Whatever code it had stops working.
+/// A new login code for one of this person's agents, or as an owner a
+/// workspace agent — for another machine, or because the first one ran out.
+/// Whatever code it had stops working.
 pub async fn cloud_agent_code(core: &Arc<Core>, root: String, agent_id: String) -> Result<AgentLogin, String> {
     let call = workspace_call(core, &root)?;
     let (login, hash) = mint_agent_login(&call.endpoint);

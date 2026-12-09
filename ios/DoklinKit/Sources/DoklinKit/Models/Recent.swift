@@ -10,8 +10,9 @@ import Observation
 /* ---------- Who, in words ---------- */
 
 /// The name a change is signed with, as a person reads it: a person is
-/// their name, this person is "You", an agent is its person's first name and
-/// the name its person gave it — "Maya’s Research agent".
+/// their name, this person is "You", a personal agent is its person's first
+/// name and the name its person gave it — "Maya’s Research agent" — and a
+/// workspace agent, which is nobody's, its own name.
 public enum WhoWords {
     public static func isAgent(_ by: String) -> Bool { by.hasPrefix("a-") }
 
@@ -38,7 +39,7 @@ public enum WhoWords {
             return agentName
         }
         // Two people of one first name: the whole name, so it says whose.
-        let shared = people.contains { $0.id != person.id && $0.person == nil && firstName($0.name).lowercased() == first.lowercased() }
+        let shared = people.contains { $0.id != person.id && $0.isPerson && firstName($0.name).lowercased() == first.lowercased() }
         let owner = shared || first.isEmpty ? person.name : first
         return agentName.isEmpty ? "\(owner)’s agent" : "\(owner)’s \(agentName)"
     }

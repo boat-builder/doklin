@@ -17,9 +17,10 @@ enum LibrarySheet: Identifiable, Hashable {
     }
 }
 
-/// *New private library…*: a name and the people picked to be in it, in the
-/// words of the Mac's dialog (`LibraryWords`). Once it is made, Browse shows
-/// its heading, where the first note in it is made.
+/// *New private library…*: a name and the people picked to be in it, and
+/// any workspace agents to be on it, in the words of the Mac's dialog
+/// (`LibraryWords`). Once it is made, Browse shows its heading, where the
+/// first note in it is made.
 struct NewLibrarySheet: View {
     @State private var model: NewLibraryModel
     @Environment(\.dismiss) private var dismiss
@@ -54,10 +55,7 @@ struct NewLibrarySheet: View {
                             Hint(LibraryWords.alone(in: workspace.name))
                         }
                         ForEach(others) { member in
-                            Toggle(isOn: Binding(
-                                get: { model.picked.contains(member.id) },
-                                set: { on in if on { model.picked.insert(member.id) } else { model.picked.remove(member.id) } }
-                            )) {
+                            Toggle(isOn: picking(member.id)) {
                                 LibraryMemberLabel(member: member)
                             }
                             .disabled(model.busy)
@@ -65,6 +63,21 @@ struct NewLibrarySheet: View {
                         }
                     } else if model.problem == nil {
                         ProgressView()
+                    }
+                }
+                if !model.workspaceAgents.isEmpty {
+                    Section {
+                        ForEach(model.workspaceAgents) { agent in
+                            Toggle(isOn: picking(agent.id)) {
+                                NameLine(name: agent.name, tags: agent.tags)
+                            }
+                            .disabled(model.busy)
+                            .accessibilityIdentifier("library-pick-agent-\(agent.name)")
+                        }
+                    } header: {
+                        Text(LibraryWords.workspaceAgents)
+                    } footer: {
+                        if let warning = model.agentsWarning { Text(warning) }
                     }
                 }
                 Section {
@@ -99,6 +112,14 @@ struct NewLibrarySheet: View {
         }
     }
 
+    /// Whether somebody, or a workspace agent, is picked.
+    private func picking(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { model.picked.contains(id) },
+            set: { on in if on { model.picked.insert(id) } else { model.picked.remove(id) } }
+        )
+    }
+
     private func make() {
         Task {
             guard let made = await model.make() else { return }
@@ -110,7 +131,8 @@ struct NewLibrarySheet: View {
 }
 
 /// *People…* on a private library's heading: who is in it, adding somebody,
-/// taking somebody out, leaving it — in the words of the Mac's dialog
+/// taking somebody out, leaving it, and putting a workspace agent on it or
+/// taking one off — in the words of the Mac's dialog
 /// (`LibraryWords`). What it shows is read from the workspace's status, so a
 /// change shows as soon as the engine has it; when the library leaves this
 /// iPhone — left, deleted, or this person taken out of it — the sheet
@@ -152,6 +174,21 @@ struct LibraryPeopleSheet: View {
                             }
                         }
                     }
+                    ForEach(model.agents) { agent in
+                        HStack {
+                            NameLine(name: agent.name, tags: agent.tags)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("library-member-\(agent.name)")
+                            Spacer(minLength: 8)
+                            Button("Take out") {
+                                let asked = LibraryWords.takingOutAgent(agent.name, of: model.name)
+                                question = Question(asked.title, asked.body, button: asked.button) { await model.takeOut(agent.id) }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(model.busy)
+                            .accessibilityIdentifier("library-take-out-\(agent.name)")
+                        }
+                    }
                 }
 
                 Section("Add people") {
@@ -171,6 +208,26 @@ struct LibraryPeopleSheet: View {
                         }
                     } else if model.problem == nil {
                         ProgressView()
+                    }
+                }
+
+                if !model.agentsAddable.isEmpty {
+                    Section(LibraryWords.addWorkspaceAgent) {
+                        ForEach(model.agentsAddable) { agent in
+                            HStack {
+                                NameLine(name: agent.name, tags: agent.tags)
+                                Spacer(minLength: 8)
+                                Button("Add") {
+                                    let asked = LibraryWords.addingAgent(agent.name, to: model.name)
+                                    question = Question(asked.title, asked.body, button: asked.button, destructive: false) {
+                                        await model.add(agent.id)
+                                    }
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(model.busy)
+                                .accessibilityIdentifier("library-add-agent-\(agent.name)")
+                            }
+                        }
                     }
                 }
 

@@ -20,9 +20,10 @@
 // A bearer that starts `dka_` is an agent's (agents.ts) and resolves through
 // the agents' own table instead: the same one primary-key read, to a role the
 // sync API refuses outright. An agent is only ever answered on the document
-// API (agentApi.ts), within the permissions on its row, and its `memberId` is
-// the person it belongs to: every question of what it can see is asked as
-// that person.
+// API (agentApi.ts), within the permissions on its row. Its `memberId` is
+// what every question of what it can see is asked as: a personal agent's
+// person, and a workspace agent's own id — the id it is put on a private
+// library under (spaces.ts).
 //
 // The domain's key — the worker's env secret, `OWNER_TOKEN` — is not a
 // credential of anybody's and never authenticates. `isKey` recognizes it,
@@ -57,8 +58,9 @@ export type Auth = {
   /** A minted token's own id: which row of the devices list, or of an
    *  agent's machines, this credential is. */
   tokenId: string;
-  /** The person behind the credential — for an agent, the person it
-   *  belongs to. */
+  /** Who what the credential can see is asked as: the person behind it —
+   *  for a personal agent, the person it belongs to; for a workspace agent,
+   *  which belongs to nobody, its own `a-` id. */
   memberId: string;
   /** The person's address; null for an agent, which has none. */
   email: string | null;
@@ -67,10 +69,10 @@ export type Auth = {
   deviceId: string | null;
   /**
    * Set exactly when `role` is "agent": the id it signs what it changes with,
-   * and what its person ticked for it. Null for people — a person's token is
-   * not a limited account, so there is nothing to list.
+   * what it was allowed, and whether it is a workspace agent. Null for people
+   * — a person's token is not a limited account, so there is nothing to list.
    */
-  agent: { id: string; scopes: readonly Scope[] } | null;
+  agent: { id: string; scopes: readonly Scope[]; workspace: boolean } | null;
   /** The credential is a browser's sign-in, which came by its cookie. It is
    *  answered on the browser version's routes and no others (web.ts). */
   browser: boolean;
@@ -178,11 +180,11 @@ export async function authenticate(request: Request, env: Env): Promise<Auth | "
     return {
       role: "agent",
       tokenId: agent.tokenId,
-      memberId: agent.memberId,
+      memberId: agent.memberId ?? agent.agentId,
       email: null,
       name: agent.name,
       deviceId,
-      agent: { id: agent.agentId, scopes: agent.scopes },
+      agent: { id: agent.agentId, scopes: agent.scopes, workspace: agent.memberId === null },
       browser: false,
     };
   }

@@ -97,7 +97,7 @@ export function noSuchTag(name: string, list: readonly TagDef[]): Refusal {
   return new Refusal(
     400,
     known.length === 0
-      ? "this workspace has no tags yet — people make them in Doklin's Settings, and doklin tags add makes one (ask your person first)"
+      ? "this workspace has no tags yet — people make them in Doklin's Settings, and doklin tags add makes one (ask the person you work for first)"
       : `there is no tag called "${name}" — the tags are ${orList(known)} (doklin tags lists their values)`,
     { code: "no_tag", tags: known },
   );
@@ -111,7 +111,7 @@ export function valueRefusal(def: TagDef, value: string): Refusal | null {
   if (def.values.some((v) => same(v, value))) return null;
   return new Refusal(
     400,
-    `${def.name} takes ${orList(def.values)}, not "${value}" — use one of those, or add it first with doklin tags add ${quoteArg(def.name)} ${quoteArg(value)} (ask your person if you aren't sure)`,
+    `${def.name} takes ${orList(def.values)}, not "${value}" — use one of those, or add it first with doklin tags add ${quoteArg(def.name)} ${quoteArg(value)} (ask the person you work for if you aren't sure)`,
     { code: "tag_value", tag: def.name, values: def.values },
   );
 }

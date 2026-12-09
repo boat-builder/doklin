@@ -634,7 +634,7 @@ await check("login: the line the owner hands over logs this machine in — the a
   const entry = creds.workspaces[0];
   return {
     "exit 0": r.code === 0,
-    "the answer": same(r.json, { workspace: r.json.workspace, agent: { id: editor.id, name: "Editor bot" }, scopes: ALL_SCOPES, endpoint: BASE }) && r.json.workspace.name === "Notes",
+    "the answer": same(r.json, { workspace: r.json.workspace, agent: { id: editor.id, name: "Editor bot", kind: "personal" }, scopes: ALL_SCOPES, endpoint: BASE }) && r.json.workspace.name === "Notes",
     "nothing printed is the token": !r.out.includes("dka_") && !r.err.includes("dka_"),
     "one request: POST login": same(asked(from), ["POST login → 201"]),
     "it carried no bearer": sent.headers.authorization === undefined,
@@ -742,7 +742,7 @@ await check("whoami: the workspace, the agent, what it may do, the sections it s
   const readerMe = (await doklin(readerBox, ["whoami"])).json;
   return {
     "exit 0": piped.code === 0 && flagged.code === 0,
-    who: same(me.agent, { id: editor.id, name: "Editor bot" }) && me.workspace.name === "Notes",
+    who: same(me.agent, { id: editor.id, name: "Editor bot", kind: "personal" }) && me.workspace.name === "Notes",
     "what it may do": same(me.scopes, ALL_SCOPES) && same(readerMe.scopes, ["read"]) && readerMe.agent.name === "Reader bot",
     // Sherin's My files is a section of hers, so her agents see it too. Nothing is shared with her yet.
     "the sections it sees, Library first": same(me.sections, ["Library", "My files"]) && same(readerMe.sections, me.sections),

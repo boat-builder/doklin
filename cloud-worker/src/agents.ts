@@ -13,14 +13,20 @@
 //   token   one per machine the bot is logged in on, `dka_` + 256 bits.
 //           Stored only as sha256(token), so revoking one is deleting one row.
 //
-// An agent belongs to the person who connected it, and sees what they see:
-// Library, their My files, what is shared with them —
-// asked of the same rows a person's own token is asked of, on every request.
-// Its permissions limit what it may do there; they never widen where.
-//
-// So an agent is one person's, and a login code for it is a way in as that
-// person: only they add it, change it or make it a code. An owner may remove
+// An agent is one of two kinds. A personal agent belongs to the person who
+// connected it, and sees what they see: Library, their My files, what is
+// shared with them — asked of the same rows a person's own token is asked
+// of, on every request. So a login code for one is a way in as that person:
+// only they add it, change it or make it a code. An owner may remove
 // anybody's, and that is all an owner may do to one that is not theirs.
+//
+// A workspace agent belongs to nobody (`member_id` NULL): it is for a bot
+// whose login many people use, which must never see anybody's My files. It
+// sees Library and the private libraries it has been put on, under its own
+// id, as a person is put on one (spaces.ts) — and what sits in those. Owners
+// make it, change it, log it in and remove it.
+//
+// Either way its permissions limit what it may do; they never widen where.
 //
 // An agent is not a member on purpose. A member is a person keyed by an
 // email and may use the whole sync API; an agent has no address, holds
@@ -52,10 +58,11 @@ export type AgentMachine = { id: string; host: string; createdAt: number };
 /** A login code nobody has traded in yet. Never the code. */
 export type AgentCode = { id: string; createdAt: number; expiresAt: number };
 
-/** An agent as the Agents view lists it. `memberId` is whose it is, and
- *  `mine` whether that is the caller. */
+/** An agent as the Agents view lists it. `memberId` is whose it is — null
+ *  for a workspace agent, which is nobody's — and `mine` whether that is the
+ *  caller. */
 export type AgentListed = Agent & {
-  memberId: string;
+  memberId: string | null;
   mine: boolean;
   machines: AgentMachine[];
   code: AgentCode | null;
@@ -68,8 +75,9 @@ export type AgentIdentity = {
   name: string;
   scopes: Scope[];
   lastUsedAt: number | null;
-  /** The person it belongs to, as their own token names them. */
-  memberId: string;
+  /** The person it belongs to, as their own token names them; null for a
+   *  workspace agent. */
+  memberId: string | null;
 };
 
 /** Whether agent `a` is the caller's (their member id bound as ?1). */
@@ -159,7 +167,7 @@ export async function resolveAgentToken(env: Env, bearerHash: string): Promise<A
         name: string;
         scopes: string;
         last_used_at: number | null;
-        member_id: string;
+        member_id: string | null;
       }>();
     if (!row) return "nobody" as const;
     return {
@@ -188,11 +196,11 @@ export async function touchAgent(env: Env, identity: AgentIdentity, now = Date.n
 
 /* ---------- Its person's side ---------- */
 
-/** Add an agent that belongs to `owner` (a member id), with the first login
- *  code already on it. */
+/** Add an agent that belongs to `owner` (a member id) — a workspace agent
+ *  when `owner` is null — with the first login code already on it. */
 export async function createAgent(
   env: Env,
-  owner: string,
+  owner: string | null,
   name: string,
   scopes: Scope[],
   codeHash: string,
@@ -212,32 +220,35 @@ export async function createAgent(
         .prepare("INSERT OR REPLACE INTO agent_codes (hash, id, agent_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
         .bind(codeHash, code.id, agent.id, now, expiresAt),
     ]);
-    return { ...agent, memberId: owner, mine: true, machines: [], code };
+    return { ...agent, memberId: owner, mine: owner !== null, machines: [], code };
   });
 }
 
 /**
- * The caller's agents — everybody's, with `everyone` — each with the
- * machines it is logged in on and, for the caller's own, its pending code.
+ * The Agents view's lists: the caller's personal agents — everybody's, with
+ * `everyone` — and, with `everyone` alone, the workspace agents. Each with
+ * the machines it is logged in on and, for one the caller may log in (their
+ * own, or a workspace agent), its pending code. `workspaceAgents` is absent
+ * for somebody who may not manage those.
  */
 export async function listAgents(
   env: Env,
   caller: string,
   everyone: boolean,
   now = Date.now(),
-): Promise<AgentListed[] | null> {
+): Promise<{ agents: AgentListed[]; workspaceAgents?: AgentListed[] } | null> {
   return withDb(env, async (db) => {
     const [agents, tokens, codes] = await db.batch<Record<string, unknown>>([
       db
         .prepare(
-          `SELECT a.id, a.name, a.scopes, a.created_at, a.last_used_at, a.member_id AS owner, ${MINE_SQL} AS mine
+          `SELECT a.id, a.name, a.scopes, a.created_at, a.last_used_at, a.member_id AS owner, COALESCE(${MINE_SQL}, 0) AS mine
              FROM agents a WHERE ?2 = 1 OR ${MINE_SQL} ORDER BY a.created_at, a.id`,
         )
         .bind(caller, everyone ? 1 : 0),
       db.prepare("SELECT id, agent_id, host, created_at FROM agent_tokens ORDER BY created_at, id"),
       db.prepare("SELECT id, agent_id, created_at, expires_at FROM agent_codes WHERE expires_at > ? ORDER BY created_at, id").bind(now),
     ]);
-    return (agents.results as (AgentRow & { owner: string; mine: number })[]).map((row) => {
+    const listed = (agents.results as (AgentRow & { owner: string | null; mine: number })[]).map((row): AgentListed => {
       const mine = Number(row.mine) !== 0;
       return {
         ...toAgent(row),
@@ -247,23 +258,34 @@ export async function listAgents(
           .filter((t) => t.agent_id === row.id)
           .map((t) => ({ id: String(t.id), host: String(t.host), createdAt: Number(t.created_at) })),
         // Whether somebody else's agent has a code waiting is theirs to know.
-        code: mine
-          ? (codes.results
-              .filter((c) => c.agent_id === row.id)
-              .map((c) => ({ id: String(c.id), createdAt: Number(c.created_at), expiresAt: Number(c.expires_at) }))
-              .at(-1) ?? null)
-          : null,
+        code:
+          mine || row.owner === null
+            ? (codes.results
+                .filter((c) => c.agent_id === row.id)
+                .map((c) => ({ id: String(c.id), createdAt: Number(c.created_at), expiresAt: Number(c.expires_at) }))
+                .at(-1) ?? null)
+            : null,
       };
     });
+    const personal = listed.filter((a) => a.memberId !== null);
+    return everyone ? { agents: personal, workspaceAgents: listed.filter((a) => a.memberId === null) } : { agents: personal };
   });
 }
 
-/** Whose agent this is, to the caller: "mine", "theirs", or "none" when
- *  there is no such agent. */
-export async function agentOwner(env: Env, caller: string, id: string): Promise<"mine" | "theirs" | "none" | null> {
+/** Whose agent this is, to the caller: "mine", "theirs", "workspace" for
+ *  one that is nobody's, or "none" when there is no such agent. */
+export async function agentOwner(
+  env: Env,
+  caller: string,
+  id: string,
+): Promise<"mine" | "theirs" | "workspace" | "none" | null> {
   return withDb(env, async (db) => {
-    const row = await db.prepare(`SELECT ${MINE_SQL} AS mine FROM agents a WHERE a.id = ?2`).bind(caller, id).first<{ mine: number }>();
+    const row = await db
+      .prepare(`SELECT a.member_id AS owner, ${MINE_SQL} AS mine FROM agents a WHERE a.id = ?2`)
+      .bind(caller, id)
+      .first<{ owner: string | null; mine: number | null }>();
     if (!row) return "none" as const;
+    if (row.owner === null) return "workspace" as const;
     return Number(row.mine) !== 0 ? ("mine" as const) : ("theirs" as const);
   });
 }
@@ -308,13 +330,15 @@ export async function putAgentCode(
   });
 }
 
-/** Remove an agent and everything it can log in with, atomically. Spelled out
- *  rather than left to the cascade, for the reason members.ts gives. */
+/** Remove an agent and everything it can log in with, atomically — and a
+ *  workspace agent's place on every private library it was put on. Spelled
+ *  out rather than left to the cascade, for the reason members.ts gives. */
 export async function deleteAgent(env: Env, id: string): Promise<boolean | null> {
   return withDb(env, async (db) => {
     const results = await db.batch([
       db.prepare("DELETE FROM agent_tokens WHERE agent_id = ?").bind(id),
       db.prepare("DELETE FROM agent_codes WHERE agent_id = ?").bind(id),
+      db.prepare("DELETE FROM space_members WHERE member_id = ?").bind(id),
       db.prepare("DELETE FROM agents WHERE id = ?").bind(id),
     ]);
     return (results.at(-1)?.meta.changes ?? 0) > 0;
@@ -331,7 +355,7 @@ export async function deleteAgentToken(env: Env, agentId: string, tokenId: strin
 
 /* ---------- Logging in ---------- */
 
-export type LoggedIn = { token: string; tokenId: string; agent: Agent };
+export type LoggedIn = { token: string; tokenId: string; agent: Agent; workspace: boolean };
 
 /** What a login can come to. `null` from `redeemAgentCode` is the fourth
  *  answer: this domain has no database. */
@@ -359,9 +383,9 @@ export async function redeemAgentCode(
     if (!code) return "unknown" as LoginResult;
     if (Number(code.expires_at) <= now) return "expired" as LoginResult;
     const row = await db
-      .prepare("SELECT id, name, scopes, created_at, last_used_at FROM agents WHERE id = ?")
+      .prepare("SELECT id, name, scopes, created_at, last_used_at, member_id FROM agents WHERE id = ?")
       .bind(code.agent_id)
-      .first<AgentRow>();
+      .first<AgentRow & { member_id: string | null }>();
     if (!row) return "unknown" as LoginResult;
 
     const token = `${AGENT_TOKEN_PREFIX}${randomHex(32)}`;
@@ -370,7 +394,7 @@ export async function redeemAgentCode(
       .prepare("INSERT INTO agent_tokens (hash, id, agent_id, host, created_at) VALUES (?, ?, ?, ?, ?)")
       .bind(await sha256Hex(token), tokenId, row.id, validName(host, "A machine"), now)
       .run();
-    return { token, tokenId, agent: toAgent(row) } as LoginResult;
+    return { token, tokenId, agent: toAgent(row), workspace: row.member_id === null } as LoginResult;
   });
 }
 

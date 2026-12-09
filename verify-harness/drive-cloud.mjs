@@ -1601,6 +1601,59 @@ step(
     (await tid("person-m-bob").count()) === 1,
 );
 
+/* 24e — workspace agents, an owner's: a section of their own under the
+   person's agents, with its own door. One added is nobody's, its prompt says
+   it has no My files and asks where new work goes, a new code keeps that
+   prompt, and removing one says it comes off its libraries */
+const botHint = (await tid("workspace-agents-hint").textContent()).replace(/\s+/g, " ");
+const botEmpty = (await tid("workspace-agents-empty").count()) === 1;
+const grokWasPersonal = (await calls("cloud_agent_add"))[0].args.workspace === false;
+await tid("workspace-agent-open").click();
+await poll(async () => (await tid("agent-form").count()) === 1);
+const botFormTitle = (await tid("agent-form").locator(".cloud-card-title").textContent()).trim();
+const botFormHint = (await tid("agent-form").textContent()).replace(/\s+/g, " ");
+await tid("agent-name").fill("Ops desk");
+await tid("agent-save").click();
+await poll(async () => (await tid("agent-login").count()) === 1);
+const botAdd = await lastCall("cloud_agent_add");
+const botPrompt = await tid("agent-prompt").textContent();
+const botNew = await page.evaluate(() => window.__cloud.agents.list.at(-1));
+await tid("agent-login-done").click();
+await poll(async () => (await tid("workspace-agent-list").count()) === 1);
+const botListed =
+  (await tid("workspace-agent-list").locator(`[data-testid="agent-${botNew.id}"]`).count()) === 1 &&
+  (await tid("agent-list").locator(`[data-testid="agent-${botNew.id}"]`).count()) === 0 &&
+  (await tid("agent-code-" + botNew.id).count()) === 1 &&
+  (await tid("agent-edit-" + botNew.id).count()) === 1;
+await tid("agent-code-" + botNew.id).click();
+await poll(async () => (await tid("agent-login").count()) === 1);
+const botSecondPrompt = await tid("agent-prompt").textContent();
+await tid("agent-login-done").click();
+await tid("agent-remove-" + botNew.id).click();
+const botRemoveSays = (await tid("agent-" + botNew.id).locator(".cloud-inline-confirm").textContent()).replace(/\s+/g, " ");
+await tid("agent-remove-yes-" + botNew.id).click();
+await poll(async () => (await tid("agent-" + botNew.id).count()) === 0);
+step(
+  "Workspace agents (an owner): a section of their own with its door; one added is nobody's and listed there, not among yours; its prompt says it is a workspace agent with no My files and asks where new work goes, a new code keeps that; removing it says it comes off its libraries",
+  botHint.includes("Bots that are nobody’s") &&
+    botHint.includes("no one’s My files") &&
+    botEmpty &&
+    grokWasPersonal &&
+    botFormTitle === "Add a workspace agent" &&
+    botFormHint.includes("It sees Library and the private libraries their people add it to, and no one’s My files") &&
+    botAdd.args.workspace === true &&
+    botAdd.args.name === "Ops desk" &&
+    botNew.memberId === null &&
+    botPrompt.includes("You are a workspace agent: you belong to nobody.") &&
+    botPrompt.includes("You have no `My files/`.") &&
+    !botPrompt.includes("the person who gave you this") &&
+    botListed &&
+    botSecondPrompt.includes("You are a workspace agent") &&
+    botRemoveSays.includes("it comes off every library it is on") &&
+    (await lastCall("cloud_agent_remove")).args.agentId === botNew.id,
+  botHint.trim(),
+);
+
 /* 25 — the same workspace on a Mac that joined with a code: who is here
    is everybody's to see, and nothing that is an owner's to do is offered —
    not in the panel (no worker update, no danger zone) and not in the view
@@ -1798,11 +1851,14 @@ const bobsAdd = await lastCall("cloud_agent_add");
 const bobsNew = await page.evaluate(() => window.__cloud.agents.list.at(-1));
 await tid("agent-login-done").click();
 step(
-  "Agents (a member): the tab lists this person's own agents — theirs to log in, edit and remove — and nobody else's; adding one makes it theirs",
+  "Agents (a member): the tab lists this person's own agents — theirs to log in, edit and remove — and nobody else's, and no workspace agents; adding one makes it theirs",
   bobsList &&
     bobsFormTitle === "Add an agent of your own" &&
     bobsAdd.args.name === "Bob’s second" &&
     bobsNew.memberId === "m-bob" &&
+    bobsAdd.args.workspace === false &&
+    (await tid("workspace-agent-open").count()) === 0 &&
+    (await tid("workspace-agents-hint").count()) === 0 &&
     (await tid("agent-list").locator(`[data-testid="agent-${bobsNew.id}"]`).count()) === 1,
   bobsOwn.replace(/\s+/g, " ").trim().slice(0, 120),
 );

@@ -321,14 +321,23 @@ export type AgentLoginPromptInput = {
   line: string;
   /** When the code in it stops working, in ms. */
   expiresAt: number;
+  /** A workspace agent's: nobody's, no My files. */
+  workspace: boolean;
 };
+
+/** Where an agent works and where its new work goes, by its kind. */
+const PERSONAL_SECTIONS =
+  "You see what the person who gave you this sees. Every path starts with its section: `Library/` is what everyone sees, `My files/` is theirs, `Shared with me/` is what others shared with them. Put anything new under `My files/` unless they tell you where it goes, and put a path with a space in quotes.";
+const WORKSPACE_SECTIONS =
+  "You are a workspace agent: you belong to nobody. Every path starts with its section: `Library/` is what everyone sees, and each private library you were added to is a section of its own — `doklin ls` lists them. You have no `My files/`. When nobody has said where something new goes, ask, since everyone can read `Library/`; and put a path with a space in quotes.";
 
 /** What a person hands an agent of theirs to log it in — pasted into its
  *  chat, or read by whoever sets its machine up. Short on purpose: what
  *  Doklin is, the two commands, what the address in the second one is, that
  *  every path starts with its section, and where its work goes when nobody
- *  says: the agent sees everything its person sees, so "under My files/" is
- *  an instruction here and nowhere a setting.
+ *  says: a personal agent sees everything its person sees, so "under My
+ *  files/" is an instruction here and nowhere a setting; a workspace agent
+ *  has no My files, and what it puts in Library everyone reads, so it asks.
  *  `doklin help agent` is the briefing; this only gets the agent that far.
  *  It carries the login code, which works once — the one prompt here with a
  *  secret in it besides setup's and recovery's. The iPhone hands out the same
@@ -343,7 +352,7 @@ The first command below installs \`doklin\` (skip it if it is already installed)
 ${CLI_INSTALL_LINE}
 ${i.line}
 
-You see what the person who gave you this sees. Every path starts with its section: \`Library/\` is what everyone sees, \`My files/\` is theirs, \`Shared with me/\` is what others shared with them. Put anything new under \`My files/\` unless they tell you where it goes, and put a path with a space in quotes.
+${i.workspace ? WORKSPACE_SECTIONS : PERSONAL_SECTIONS}
 
 Then run \`doklin help agent\` to see what you can do.`;
 }

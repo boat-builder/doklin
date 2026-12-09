@@ -592,6 +592,8 @@ pub struct Engine<R: Remote> {
     /// Agent id → its person's member id, from the same answer: whose agent
     /// changed something (`cloud_recent`).
     owners: BTreeMap<String, String>,
+    /// The workspace agents of that directory: nobody's, and never a person.
+    workspace_agents: BTreeSet<String>,
     /// The people of that directory who were removed: named still, and
     /// offered nowhere.
     gone: BTreeSet<String>,
@@ -717,6 +719,7 @@ impl<R: Remote> Engine<R> {
             superadmin: None,
             people: BTreeMap::new(),
             owners: BTreeMap::new(),
+            workspace_agents: BTreeSet::new(),
             gone: BTreeSet::new(),
             people_at: None,
             people_asked: None,
@@ -1043,7 +1046,7 @@ impl<R: Remote> Engine<R> {
     }
 
     /// The directory as this engine holds it: people, and agents with whose
-    /// they are.
+    /// they are — or that they are nobody's.
     fn people_listed(&self) -> Vec<DirectoryPerson> {
         self.people
             .iter()
@@ -1051,6 +1054,7 @@ impl<R: Remote> Engine<R> {
                 id: id.clone(),
                 name: name.clone(),
                 person: self.owners.get(id).cloned(),
+                workspace_agent: self.workspace_agents.contains(id),
                 gone: self.gone.contains(id),
             })
             .collect()
@@ -1449,6 +1453,7 @@ impl<R: Remote> Engine<R> {
                     parent: entry.and_then(|s| s.parent.clone()),
                     placed: entry.is_some_and(SpaceEntry::placed),
                     members: entry.map(|s| s.members.clone()).unwrap_or_default(),
+                    agents: entry.map(|s| s.agents.clone()).unwrap_or_default(),
                     above: entry.map(|s| s.above.clone()).unwrap_or_default(),
                     deleted_at: None,
                 }
@@ -1465,6 +1470,7 @@ impl<R: Remote> Engine<R> {
                 parent: s.parent.clone(),
                 placed: s.placed(),
                 members: s.members.clone(),
+                agents: s.agents.clone(),
                 above: s.above.clone(),
                 deleted_at: s.deleted_at,
             });
@@ -1600,6 +1606,7 @@ impl<R: Remote> Engine<R> {
                 self.superadmin = meta.superadmin.map(|p| p.name);
                 self.push_on = meta.push;
                 self.owners = meta.people.iter().filter_map(|p| Some((p.id.clone(), p.person.clone()?))).collect();
+                self.workspace_agents = meta.people.iter().filter(|p| p.workspace_agent).map(|p| p.id.clone()).collect();
                 self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
                 self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
                 self.people_at = Some(Instant::now());
@@ -3302,6 +3309,7 @@ impl<R: Remote> Engine<R> {
                 self.forget_space(id).await;
             } else if let Some(entry) = self.spaces.iter_mut().flatten().find(|s| s.id == id) {
                 entry.members.retain(|m| m != member);
+                entry.agents.retain(|a| a != member);
             }
         }
         self.refresh_status();

@@ -379,14 +379,15 @@ function accessOf(ws: Workspace): CloudAccess {
     revokeDevice: (_root, tokenId) => removed(`/api/auth/devices/${row(tokenId)}`),
 
     async agents() {
-      return (await askJson<{ agents: CloudAgent[] }>("GET", "/api/auth/agents")).agents;
+      const lists = await askJson<{ agents: CloudAgent[]; workspaceAgents?: CloudAgent[] }>("GET", "/api/auth/agents");
+      return { agents: lists.agents, workspaceAgents: lists.workspaceAgents ?? null };
     },
-    async agentAdd(_root, name, scopes) {
+    async agentAdd(_root, name, scopes, workspace) {
       const called = name.trim();
       if (!called) throw new Error("Give the agent a name. It is what its comments and changes are signed with.");
       const made = await mintAgentLogin(here);
       const { agent } = await askJson<{ agent: CloudAgent }>("POST", "/api/auth/agents", {
-        body: { name: called, scopes: cleanScopes(scopes), codeHash: made.hash, expiresAt: made.expiresAt },
+        body: { name: called, scopes: cleanScopes(scopes), codeHash: made.hash, expiresAt: made.expiresAt, workspace },
       });
       // It has a name from now on, for whatever it changes.
       await ws.probe();

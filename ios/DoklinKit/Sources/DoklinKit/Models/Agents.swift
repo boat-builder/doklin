@@ -5,6 +5,12 @@
 // owner is also shown everyone else's, to log out or remove and nothing
 // more — a login code for somebody's agent would be a way in as them.
 //
+// An owner also keeps the workspace agents: bots that are nobody's, which
+// see Library and the private libraries their people add them to, and no
+// one's My files — for a bot many people use. Owners add, change, log in and
+// remove them; a library's people put one on it (`LibraryModel`). The
+// section shows when the domain lists them, which it does to an owner only.
+//
 // As with people, every list is asked of the domain and read again after a
 // change, and a login code made here is held only while it is on screen.
 
@@ -47,6 +53,9 @@ public enum AgentScope: String, CaseIterable, Identifiable, Sendable {
 }
 
 extension AgentRecord {
+    /// A workspace agent: nobody's.
+    public var isWorkspace: Bool { memberId == nil }
+
     public var picked: Set<AgentScope> { Set(scopes.compactMap(AgentScope.init(rawValue:))) }
     public var canPublish: Bool { scopes.contains(AgentScope.publish.rawValue) }
 
@@ -61,7 +70,7 @@ extension AgentRecord {
             ? "Not logged in anywhere"
             : "Logged in on \(machines.count) machine\(machines.count == 1 ? "" : "s")"
         if let used = lastUsedAt { words += " · last used \(Clock.ago(used, now: now))" }
-        if mine, let code, code.expiresAt > now {
+        if mine || isWorkspace, let code, code.expiresAt > now {
             words += " · a login code is waiting, for \(Clock.left(code.expiresAt, now: now)) more"
         }
         return words
@@ -70,12 +79,20 @@ extension AgentRecord {
 
 /// What a person hands an agent to log it in — pasted into its chat, or read
 /// by whoever sets its machine up: what Doklin is, the command that installs
-/// `doklin`, the login line, and where its work goes when nobody says.
-/// `buildAgentLoginPrompt` (src/cloudPrompts.ts) writes the same — change both.
+/// `doklin`, the login line, and where its work goes when nobody says: a
+/// personal agent's under My files, and a workspace agent, which has none,
+/// asks. `buildAgentLoginPrompt` (src/cloudPrompts.ts) writes the same —
+/// change both.
 public enum AgentPrompt {
     public static let installLine = "curl -fsSL https://github.com/boat-builder/doklin/releases/latest/download/install-doklin.sh | sh"
 
-    public static func login(domain: String, line: String, expiresAt: Int) -> String {
+    /// Where an agent works and where its new work goes, by its kind
+    /// (`PERSONAL_SECTIONS`, `WORKSPACE_SECTIONS`).
+    static let personalSections = "You see what the person who gave you this sees. Every path starts with its section: `Library/` is what everyone sees, `My files/` is theirs, `Shared with me/` is what others shared with them. Put anything new under `My files/` unless they tell you where it goes, and put a path with a space in quotes."
+    static let workspaceSections = "You are a workspace agent: you belong to nobody. Every path starts with its section: `Library/` is what everyone sees, and each private library you were added to is a section of its own — `doklin ls` lists them. You have no `My files/`. When nobody has said where something new goes, ask, since everyone can read `Library/`; and put a path with a space in quotes."
+
+    /// `workspace`: a workspace agent's — nobody's, no My files.
+    public static func login(domain: String, line: String, expiresAt: Int, workspace: Bool) -> String {
         // UTC and spelled out: the reader is on another machine, in no known zone.
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -90,7 +107,7 @@ public enum AgentPrompt {
         \(installLine)
         \(line)
 
-        You see what the person who gave you this sees. Every path starts with its section: `Library/` is what everyone sees, `My files/` is theirs, `Shared with me/` is what others shared with them. Put anything new under `My files/` unless they tell you where it goes, and put a path with a space in quotes.
+        \(workspace ? workspaceSections : personalSections)
 
         Then run `doklin help agent` to see what you can do.
         """
@@ -100,18 +117,21 @@ public enum AgentPrompt {
 /// A login just made for an agent: shown once.
 public struct AgentLoginShown: Identifiable, Sendable {
     public let name: String
+    /// A workspace agent's, whose prompt says it is nobody's.
+    public let workspace: Bool
     public let login: AgentLogin
 
     public var id: String { login.code }
 }
 
 /// The Agents screen: this person's agents (and, for an owner, everyone
-/// else's), the changes made to them, and a login while it is on screen.
+/// else's and the workspace agents), the changes made to them, and a login
+/// while it is on screen.
 @MainActor
 @Observable
 public final class AgentsModel {
     public let workspace: Workspace
-    public private(set) var agents: [AgentRecord]?
+    public private(set) var lists: AgentLists?
     /// Everyone on the workspace, for whose somebody else's agent is.
     public private(set) var people: People?
     public private(set) var phase: LoadPhase = .idle
@@ -126,30 +146,34 @@ public final class AgentsModel {
 
     private var root: JSONValue { .string(workspace.root) }
 
-    public var mine: [AgentRecord] { agents?.filter(\.mine) ?? [] }
+    public var mine: [AgentRecord] { lists?.agents.filter(\.mine) ?? [] }
 
     /// Everyone else's agents, for an owner; nobody else is shown them.
     public var others: [AgentRecord] {
         guard people?.may("agents.manage") == true else { return [] }
-        return agents?.filter { !$0.mine } ?? []
+        return lists?.agents.filter { !$0.mine } ?? []
     }
+
+    /// The workspace agents: nil for anyone but an owner, to whom the
+    /// domain lists them, and the section shows only then.
+    public var workspaceAgents: [AgentRecord]? { lists?.workspaceAgents }
 
     /// Whose an agent is, in words.
     public func whose(_ agent: AgentRecord) -> String {
-        people?.name(of: agent.memberId) ?? "somebody"
+        agent.memberId.flatMap { people?.name(of: $0) } ?? "somebody"
     }
 
     public func load() async {
-        if agents == nil { phase = .loading }
+        if lists == nil { phase = .loading }
         do {
-            async let listed: [AgentRecord] = Engine.shared.call("cloud_agents", ["root": root])
+            async let listed: AgentLists = Engine.shared.call("cloud_agents", ["root": root])
             async let everyone: People = Engine.shared.call("cloud_people", ["root": root])
-            agents = try await listed
+            lists = try await listed
             people = try? await everyone
             phase = .loaded
         } catch {
             let message = (error as? DoklinError)?.message ?? error.localizedDescription
-            if agents == nil { phase = .failed(message) } else { problem = message }
+            if lists == nil { phase = .failed(message) } else { problem = message }
         }
     }
 
@@ -168,16 +192,18 @@ public final class AgentsModel {
         return true
     }
 
-    /// Add an agent of this person's own, and make its first login. True
-    /// when it was added.
-    public func add(name: String, scopes: Set<AgentScope>) async -> Bool {
+    /// Add an agent of this person's own — or, `workspace`, a workspace
+    /// agent, an owner's to add — and make its first login. True when it
+    /// was added.
+    public func add(name: String, scopes: Set<AgentScope>, workspace: Bool) async -> Bool {
         await act {
             let added: AgentAdded = try await Engine.shared.call("cloud_agent_add", [
                 "root": root,
                 "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
                 "scopes": .strings(AgentScope.ordered(scopes)),
+                "workspace": .bool(workspace),
             ])
-            login = AgentLoginShown(name: added.agent.name, login: added.login)
+            login = AgentLoginShown(name: added.agent.name, workspace: workspace, login: added.login)
         }
     }
 
@@ -198,11 +224,12 @@ public final class AgentsModel {
     public func newLogin(for agent: AgentRecord) async {
         await act {
             let made: AgentLogin = try await Engine.shared.call("cloud_agent_code", ["root": root, "agentId": .string(agent.id)])
-            login = AgentLoginShown(name: agent.name, login: made)
+            login = AgentLoginShown(name: agent.name, workspace: agent.isWorkspace, login: made)
         }
     }
 
-    /// Every machine it is logged in on is refused from its next command.
+    /// Every machine it is logged in on is refused from its next command,
+    /// and a workspace agent comes off every library it is on.
     public func remove(_ agent: AgentRecord) async {
         await act { try await Engine.shared.run("cloud_agent_remove", ["root": root, "agentId": .string(agent.id)]) }
     }

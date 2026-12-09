@@ -806,7 +806,7 @@ public final class Workspace: Identifiable {
     public var knownDocuments: DocumentIndex? { documents.documents.isEmpty ? nil : documents }
     /// The workspace's people, then its agents, as the engine last listed
     /// them (`cloud_directory`): whom a mention can mean, and by what name.
-    public private(set) var directory: [DirectoryPerson] = []
+    public internal(set) var directory: [DirectoryPerson] = []
     /// Moves whenever something is marked read here, so the dots follow.
     public private(set) var reads = 0
 
@@ -854,10 +854,10 @@ public final class Workspace: Identifiable {
         if listed != directory { directory = listed }
     }
 
-    /// The people a mention can mean, each by their name now: nobody's agent
-    /// is one. Somebody removed is among them, `gone`.
+    /// The people a mention can mean, each by their name now: no agent of
+    /// either kind is one. Somebody removed is among them, `gone`.
     public var mentionable: [MentionPerson] {
-        directory.filter { $0.person == nil }.map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
+        directory.filter(\.isPerson).map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
     }
 
     /// Mark notifications read: these, or (nil) every one. Answers how many

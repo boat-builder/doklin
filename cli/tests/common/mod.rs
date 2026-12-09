@@ -83,6 +83,7 @@ pub fn doklin(home: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("DOKLIN_CONFIG_DIR")
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap()

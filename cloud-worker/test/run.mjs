@@ -3807,7 +3807,7 @@ await test("agents: the owner adds one with its first code; the code is redeemed
   const login = await loginWith(agentCode(body), "ci-runner-7");
   assert.equal(login.status, 201);
   assert.ok(/^dka_[a-f0-9]{64}$/.test(login.json.token), "256 bits behind a prefix that says what it is");
-  assert.deepEqual(login.json.agent, { id: agent.id, name: "Grok bot" });
+  assert.deepEqual(login.json.agent, { id: agent.id, name: "Grok bot", kind: "personal" });
   assert.deepEqual(login.json.scopes, ["read", "edit"]);
   assert.deepEqual(login.json.workspace, { id: here.id, name: here.name });
   assert.equal(login.json.version, workerVersion);
@@ -3889,7 +3889,7 @@ await test("agents: the owner adds one with its first code; the code is redeemed
   const { limits: meLimits, ...meRest } = me.json;
   assert.equal(meLimits.cliDaily, FREE_LIMITS.cliDaily, "the CLI's allowance, from the domain's plan");
   assert.deepEqual(meRest, {
-    agent: { id: agent.id, name: "Grok bot" },
+    agent: { id: agent.id, name: "Grok bot", kind: "personal" },
     // Whose it is — Sherin made it — and where it can work: every section
     // its person has, Library first.
     person: { id: maker.id, name: maker.name },
@@ -3932,7 +3932,7 @@ await test("agents: a rename and new permissions apply on the next request; a ma
   assert.equal(changed.status, 200);
   assert.deepEqual(changed.json, { updated: true });
   const now = (await me(bot.token)).json;
-  assert.deepEqual(now.agent, { id: bot.id, name: "Reviewer" }, "the same agent under its new name");
+  assert.deepEqual(now.agent, { id: bot.id, name: "Reviewer", kind: "personal" }, "the same agent under its new name");
   assert.deepEqual(now.scopes, ["read", "comment"]);
   const refused = await call("/api/agent/doc?path=Library/Somewhere/new&dry=1", { method: "PUT", token: bot.token, device: null, body: "# New\n" });
   assert.equal(refused.status, 403, "edit was unticked, so the very next write is refused");
@@ -6146,7 +6146,7 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
   assert.deepEqual([wrong.status, wrong.json.code, wrong.json.tag, wrong.json.values], [400, "tag_value", "status", ["Todo", "Doing", "Done"]]);
   assert.equal(
     wrong.json.error,
-    'status takes Todo, Doing or Done, not "Doinf" — use one of those, or add it first with doklin tags add status Doinf (ask your person if you aren\'t sure)',
+    'status takes Todo, Doing or Done, not "Doinf" — use one of those, or add it first with doklin tags add status Doinf (ask the person you work for if you aren\'t sure)',
   );
   assert.equal(entryAt(storedManifest(), "Work/new.md"), undefined, "nothing written");
   assert.equal((await api(docUrl("Library/Work/new", "", "&dry=1"), { method: "PUT", body: "---\nstatus: Doinf\n---\n" })).status, 400, "a dry run says the same");
@@ -8101,6 +8101,217 @@ await test("sections: a private library is a section at its own name — an agen
   await dailyRun();
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'team'"), 0);
   assert.deepEqual((await pat("/api/agent/me")).json.sections, ["Library", "My files", "Shared with me"]);
+  db.run("DELETE FROM notifications");
+});
+
+/* ---------- Workspace agents ---------- */
+
+// The agent the tests below make, and the libraries they put it on.
+let OPS_BOT;
+let FINANCE_ROOM;
+let OPS_ROOM;
+
+/** Make a workspace agent as an owner does, and log one machine in. */
+async function addWorkspaceAgent(token, name, scopes) {
+  const body = nextCodeBody();
+  const made = await call("/api/auth/agents", {
+    method: "POST",
+    token,
+    body: { name, scopes, codeHash: sha256(body), expiresAt: Date.now() + HOUR, workspace: true },
+  });
+  assert.equal(made.status, 201, made.text);
+  const login = await loginWith(agentCode(body), "slack-bot");
+  assert.equal(login.status, 201, login.text);
+  return { id: made.json.agent.id, name, token: login.json.token, scopes: login.json.scopes, login: login.json };
+}
+
+await test("workspace agents: an owner makes one that is nobody's — it sees Library and nothing of anybody's own; to a member it is not there to make, list or change, and the directory names it as nobody's", async () => {
+  const body = nextCodeBody();
+  const asked = { name: "Ops bot", scopes: ["comment", "edit"], codeHash: sha256(body), expiresAt: Date.now() + HOUR, workspace: true };
+  const refused = await call("/api/auth/agents", { method: "POST", token: MEMBER, body: asked });
+  assert.deepEqual([refused.status, refused.json.error], [403, "only an owner of this workspace makes a workspace agent"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM agents WHERE member_id IS NULL"), 0);
+
+  const ops = await addWorkspaceAgent(OWNER, "Ops bot", ["comment", "edit"]);
+  assert.equal(db.value("SELECT member_id FROM agents WHERE id = ?", ops.id), null, "it belongs to nobody");
+  assert.deepEqual(ops.login.agent, { id: ops.id, name: "Ops bot", kind: "workspace" });
+  const bot = as(ops);
+  const me = (await bot("/api/agent/me")).json;
+  assert.deepEqual([me.agent, me.person, me.sections], [{ id: ops.id, name: "Ops bot", kind: "workspace" }, null, ["Library"]]);
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'private' AND created_by = ?", ops.id), 0, "no My files is made for it");
+
+  // Listed to owners apart from everybody's own agents; to a member, not at all, and not there to change.
+  const owners = (await call("/api/auth/agents", { token: OWNER })).json;
+  assert.ok(!owners.agents.some((a) => a.id === ops.id));
+  const listed = owners.workspaceAgents.find((a) => a.id === ops.id);
+  assert.deepEqual([listed.memberId, listed.mine, listed.machines.map((m) => m.host)], [null, false, ["slack-bot"]]);
+  const members = (await call("/api/auth/agents", { token: MEMBER })).json;
+  assert.equal(members.workspaceAgents, undefined);
+  assert.ok(!members.agents.some((a) => a.id === ops.id));
+  for (const [method, path, sent] of [
+    ["POST", `/api/auth/agents/${ops.id}`, { name: "Mine now" }],
+    ["POST", `/api/auth/agents/${ops.id}/code`, { codeHash: sha256(nextCodeBody()), expiresAt: Date.now() + HOUR }],
+    ["DELETE", `/api/auth/agents/${ops.id}`, undefined],
+  ]) {
+    assert.equal((await call(path, { method, token: MEMBER, body: sent })).status, 404, `${method} ${path}`);
+  }
+  assert.equal(db.value("SELECT name FROM agents WHERE id = ?", ops.id), "Ops bot");
+
+  // Any owner renames it, changes what it may do and gives it a new code, which owners see waiting.
+  const renamed = await call(`/api/auth/agents/${ops.id}`, { method: "POST", token: OWNER, body: { name: "Ops & Finance bot", scopes: ["comment", "edit"] } });
+  assert.equal(renamed.status, 200, renamed.text);
+  const fresh = await newCode(ops.id, nextCodeBody());
+  assert.equal(fresh.status, 201, fresh.text);
+  assert.equal((await call("/api/auth/agents", { token: OWNER })).json.workspaceAgents.find((a) => a.id === ops.id).code.id, fresh.json.code.id);
+  assert.deepEqual((await call("/api/meta", { token: MEMBER })).json.people.find((p) => p.id === ops.id), {
+    id: ops.id,
+    name: "Ops & Finance bot",
+    workspaceAgent: true,
+  });
+  // A permission it lacks says who can allow it.
+  const publish = await bot("/api/agent/pages", { method: "PUT", body: { path: "Library/x" } });
+  assert.deepEqual([publish.status, publish.json.error], [403, "this agent may not publish or stop publishing — an owner can allow it in Doklin, under Agents"]);
+
+  // Library is everyone's, so it is its too.
+  assert.equal((await put(bot, "Library/Ops/runbook", "# Runbook\n\nThe kestrel step.\n")).status, 201);
+  // Nobody's My files, and nothing shared with it: each refused with its own sentence, and nothing written.
+  const before = db.value("SELECT COUNT(*) FROM spaces");
+  const mine = await put(bot, "My files/notes", "# Notes\n");
+  assert.deepEqual(
+    [mine.status, mine.json.error],
+    [400, "A workspace agent has no My files: it works in Library and the private libraries it was added to — `doklin ls` lists them."],
+  );
+  const shared = await bot(docUrl("Shared with me/Deals/x"));
+  assert.deepEqual(
+    [shared.status, shared.json.error],
+    [400, "Nothing is shared with a workspace agent: it works in Library and the private libraries it was added to — `doklin ls` lists them."],
+  );
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces"), before);
+  const lost = await bot(docUrl("Finance/q1"));
+  assert.deepEqual([lost.status, lost.json.error], [400, "Finance/q1 is in no section. Say which: Library/Finance/q1 (everyone)."]);
+  assert.deepEqual(
+    (await bot("/api/agent/tree?dir=")).json.sections,
+    [{ path: "Library", kind: "library" }],
+    "the workspace's listing is Library alone",
+  );
+  OPS_BOT = ops;
+});
+
+await test("workspace agents: a private library's people put one on it — it opens the library and what sits in it as they do, writes and comments under its own name, and is told nothing; it is never put on something shared, and a personal agent is never put on anything", async () => {
+  db.run("DELETE FROM notifications");
+  const bot = as(OPS_BOT);
+  const pat = as(PAT_BOT);
+  const search = async (api, q) => {
+    for (let round = 0; round < 6; round += 1) {
+      const res = await api(searchUrl(q));
+      if (res.status !== 202) return res.json.results.map((r) => r.path);
+    }
+    throw new Error("the search never finished indexing");
+  };
+  const finance = (await library(PAT.token, { name: "Finance", members: [ALICE.id] }, "d-pat")).json.space;
+  assert.equal((await put(pat, "Finance/q1", "# Q1\n\nThe osprey ledger.\n")).status, 201);
+  assert.equal((await put(pat, "My files/secret", "# Secret\n\nThe pangolin memo.\n")).status, 201);
+  assert.equal((await bot(docUrl("Finance/q1"))).status, 400, "before it is put on the library, no such folder");
+
+  const told = db.value("SELECT COUNT(*) FROM notifications");
+  const added = await call(`/api/spaces/${finance.id}/members/${OPS_BOT.id}`, { method: "PUT", token: PAT.token, device: "d-pat" });
+  assert.equal(added.status, 200, added.text);
+  assert.deepEqual([added.json.space.members, added.json.space.agents], [[ALICE.id, PAT.member.id].sort(), [OPS_BOT.id]], "its people, and the agent apart");
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications"), told, "an agent is told nothing, and nobody is told of it");
+  assert.deepEqual((await bot("/api/agent/me")).json.sections, ["Library", "Finance"]);
+  assert.deepEqual((await bot("/api/agent/tree?dir=")).json.sections, [
+    { path: "Library", kind: "library" },
+    { path: "Finance", kind: "team", people: [ALICE.name, "Pat"].sort() },
+  ]);
+  assert.equal((await bot(docUrl("Finance/q1"))).text, "# Q1\n\nThe osprey ledger.\n");
+
+  // It writes and comments under its own id and name.
+  assert.equal((await put(bot, "Finance/q2", "# Q2\n\nThe heron ledger.\n")).status, 201);
+  assert.equal(Object.values(spaceManifest(finance.id).files).find((f) => f.path === "q2.md").by, OPS_BOT.id);
+  const said = await bot("/api/agent/comments", { method: "POST", body: { path: "Finance/q1", on: "osprey ledger", body: "Reconciled." } });
+  assert.equal(said.status, 201, said.text);
+  const threads = (await pat("/api/agent/comments?path=Finance/q1")).json.threads;
+  assert.equal(threads.at(-1).comments.at(-1).author, "Ops & Finance bot");
+
+  // What sits in the library opens for it; what is anybody's own does not, nor is it found.
+  const pack = (await share(PAT.token, { name: "Board pack", members: [KIM.member.id], parent: finance.id })).json.space;
+  assert.deepEqual([pack.above, pack.agents], [[ALICE.id, PAT.member.id].sort(), []], "who opens it from above is people alone");
+  assert.equal((await put(pat, "Finance/Board pack/deck", "# Deck\n\nThe plover slide.\n")).status, 201);
+  assert.equal((await bot(docUrl("Finance/Board pack/deck"))).text, "# Deck\n\nThe plover slide.\n");
+  assert.deepEqual(await search(bot, "osprey"), ["Finance/q1"]);
+  assert.deepEqual(await search(bot, "plover"), ["Finance/Board pack/deck"]);
+  assert.deepEqual(await search(bot, "pangolin"), [], "Pat's My files is Pat's");
+
+  // Never put on something shared, nor made part of a share as it is made.
+  const onShare = await call(`/api/spaces/${pack.id}/members/${OPS_BOT.id}`, { method: "PUT", token: PAT.token, device: "d-pat" });
+  assert.deepEqual([onShare.status, onShare.json.error], [409, "A workspace agent is added to a private library, never to something shared."]);
+  const shareWith = await share(PAT.token, { name: "Side", members: [OPS_BOT.id] });
+  assert.deepEqual([shareWith.status, shareWith.json.error], [400, "A workspace agent is added to a private library, never to something shared."]);
+  // A personal agent is no workspace agent: it is never put on a library.
+  const personal = await call(`/api/spaces/${finance.id}/members/${PAT_BOT.id}`, { method: "PUT", token: PAT.token, device: "d-pat" });
+  assert.deepEqual([personal.status, personal.json.error], [404, "only a workspace agent can be added to a library"]);
+  const withPersonal = await library(PAT.token, { name: "Odd", members: [PAT_BOT.id] }, "d-pat");
+  assert.deepEqual([withPersonal.status, withPersonal.json.unknown], [400, [PAT_BOT.id]]);
+
+  // A library made with it on from the start.
+  const ops = await library(MEMBER, { name: "Ops", members: [OPS_BOT.id] });
+  assert.equal(ops.status, 201, ops.text);
+  assert.deepEqual([ops.json.space.members, ops.json.space.agents], [[ALICE.id], [OPS_BOT.id]]);
+  assert.deepEqual((await bot("/api/agent/me")).json.sections, ["Library", "Finance", "Ops"]);
+
+  // Taken off one by any of its people, it stops seeing it by its next request.
+  assert.equal((await call(`/api/spaces/${finance.id}/members/${OPS_BOT.id}`, { method: "DELETE", token: MEMBER })).status, 204);
+  assert.equal((await bot(docUrl("Finance/q1"))).status, 400);
+  assert.deepEqual((await bot("/api/agent/me")).json.sections, ["Library", "Ops"]);
+  const again = await call(`/api/spaces/${finance.id}/members/${OPS_BOT.id}`, { method: "DELETE", token: MEMBER });
+  assert.deepEqual([again.status, again.json.error], [404, "that agent is not on this library"]);
+  FINANCE_ROOM = finance;
+  OPS_ROOM = ops.json.space;
+});
+
+await test("workspace agents: an agent is nobody — a library's last person does not leave it for the agent, and removed from the workspace leaves it with nobody, deleted and the superadmin told; deleting the agent takes it off every library", async () => {
+  db.run("DELETE FROM notifications");
+  const bot = as(OPS_BOT);
+  // Alice is the one person on Ops, with the agent: she is its last person.
+  const leave = await call(`/api/spaces/${OPS_ROOM.id}/members/${ALICE.id}`, { method: "DELETE", token: MEMBER });
+  assert.deepEqual([leave.status, leave.json.error], [409, "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library."]);
+
+  // Lena's library, with the agent on it: removing Lena leaves it with nobody.
+  const LENA = await joinAs("lena@example.com", "Lena", "NNNNNNNNNNNNNNNNNNN1", "d-lena");
+  const room = (await library(LENA.token, { name: "Payroll", members: [OPS_BOT.id] }, "d-lena")).json.space;
+  assert.deepEqual((await bot("/api/agent/me")).json.sections, ["Library", "Ops", "Payroll"]);
+  assert.equal((await call(`/api/auth/members/${LENA.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
+  assert.notEqual(db.value("SELECT deleted_at FROM spaces WHERE id = ?", room.id), null, "a library with only an agent on it has nobody");
+  const sherin = (await call("/api/meta", { token: OWNER })).json.you.memberId;
+  assert.deepEqual(db.rows("SELECT member_id, kind FROM notifications WHERE space_id = ?", room.id), [{ member_id: sherin, kind: "unowned" }]);
+  assert.deepEqual((await bot("/api/agent/me")).json.sections, ["Library", "Ops"], "deleted, it is no section of the agent's either");
+  assert.ok((await call("/api/spaces/unowned", { token: OWNER })).json.libraries.some((u) => u.id === room.id));
+  // The superadmin takes it over: it comes back with them on it, and the agent still on it.
+  const adopted = await call(`/api/spaces/${room.id}/adopt`, { method: "POST", token: OWNER });
+  assert.equal(adopted.status, 200, adopted.text);
+  assert.deepEqual([adopted.json.space.members, adopted.json.space.agents], [[sherin], [OPS_BOT.id]]);
+  assert.deepEqual((await bot("/api/agent/me")).json.sections, ["Library", "Ops", "Payroll"]);
+
+  // Removing an owner leaves a workspace agent alone: it is nobody's.
+  assert.equal(db.value("SELECT COUNT(*) FROM agents WHERE id = ?", OPS_BOT.id), 1);
+
+  // Deleted, the agent is off every library at once, and its machines are refused.
+  assert.equal((await call(`/api/auth/agents/${OPS_BOT.id}`, { method: "DELETE", token: OWNER })).status, 204);
+  assert.equal(db.value("SELECT COUNT(*) FROM space_members WHERE member_id = ?", OPS_BOT.id), 0);
+  assert.equal((await bot("/api/agent/me")).status, 401);
+  assert.deepEqual((await mySpaces(MEMBER)).find((x) => x.id === OPS_ROOM.id).agents, []);
+
+  // What this made is erased, as the sweep would thirty days after it was deleted.
+  for (const [id, token] of [
+    [FINANCE_ROOM.id, PAT.token],
+    [OPS_ROOM.id, MEMBER],
+    [room.id, OWNER],
+  ]) {
+    assert.equal((await call(`/api/spaces/${id}`, { method: "DELETE", token })).status, 200, "kept when it holds something, erased now when not");
+  }
+  db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE deleted_at IS NOT NULL AND (id = ?2 OR parent = ?2)", 31 * DAY, FINANCE_ROOM.id);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'team'"), 0);
   db.run("DELETE FROM notifications");
 });
 

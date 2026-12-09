@@ -7,6 +7,12 @@
 // left with nobody, because its last person was removed from the workspace,
 // is the superadmin's to take over.
 //
+// A workspace agent — a bot that is nobody's (`AgentsModel`) — is put on a
+// library by its people, as a person is, and only after the sheet says that
+// everyone who uses the bot can then read the library. It is not one of the
+// library's people: the count leaves it out, it never keeps a library from
+// being its last person's, and it is never on a share.
+//
 // The rules and the words are the Mac's (src/LibraryDialog.tsx,
 // src/RecentlyDeleted.tsx, src/cloud.ts, src/App.tsx) — change both. What a
 // screen shows comes from the workspace's status, as Share's does: a person
@@ -58,6 +64,40 @@ public enum LibraryWords {
     /// What leaving one asks first (`ShareWords.leaving`).
     public static func leaving(_ name: String) -> ShareQuestion {
         ShareQuestion(title: "Leave “\(name)”?", body: ShareWords.leaving, button: "Leave")
+    }
+
+    /* ---------- Workspace agents on one ---------- */
+
+    /// The heading over the workspace agents a new one can be made with.
+    public static let workspaceAgents = "Workspace agents"
+    /// The heading over the workspace agents that can be put on one.
+    public static let addWorkspaceAgent = "Add a workspace agent"
+    /// What a workspace agent's row says after its name.
+    public static let workspaceAgentTag = "workspace agent"
+
+    /// "A", "A and B", "A, B and C".
+    static func listed(_ names: [String]) -> String {
+        guard let last = names.last, names.count > 1 else { return names.joined() }
+        return names.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    /// What is said under the workspace agents picked for one being made:
+    /// everyone who uses them can read what is in it
+    /// (`workspaceAgentWarning`, with no library).
+    public static func agentsReading(_ agents: [String]) -> String {
+        "Everyone who uses \(listed(agents)) will be able to read what is in it."
+    }
+
+    /// What putting a workspace agent on one asks first: the Mac's
+    /// `workspaceAgentWarning` for a library, its question the title and
+    /// the rest the body.
+    public static func addingAgent(_ agent: String, to name: String) -> ShareQuestion {
+        ShareQuestion(title: "Add \(agent) to “\(name)”?", body: agentsReading([agent]), button: "Add")
+    }
+
+    /// What taking a workspace agent off one asks first.
+    public static func takingOutAgent(_ agent: String, of name: String) -> ShareQuestion {
+        ShareQuestion(title: "Take \(agent) out of “\(name)”?", body: "It cannot open anything in it from its next command.", button: "Take out")
     }
 
     /* ---------- Its name ---------- */
@@ -202,13 +242,30 @@ public struct LibraryPerson: Identifiable, Equatable, Sendable {
     public var tags: [String] { you ? ["you"] : [] }
 }
 
-/// *New private library…*: a name, and the people picked to be in it with
-/// this person.
+/// A workspace agent on a private library, or one that can be put on it.
+public struct LibraryAgent: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+
+    /// What the row says after the name.
+    public var tags: [String] { [LibraryWords.workspaceAgentTag] }
+}
+
+extension Workspace {
+    /// The workspace agents there are, as the directory last listed them.
+    var libraryAgents: [LibraryAgent] {
+        directory.filter { $0.workspaceAgent && !$0.gone }.map { LibraryAgent(id: $0.id, name: $0.name) }
+    }
+}
+
+/// *New private library…*: a name, and the people — and workspace agents —
+/// picked to be in it with this person.
 @MainActor
 @Observable
 public final class NewLibraryModel {
     public let workspace: Workspace
     public var name = ""
+    /// The people and the workspace agents picked, by id.
     public var picked: Set<String> = []
     /// Everyone on the workspace; nil until the domain said.
     public private(set) var everyone: [MemberRecord]?
@@ -224,6 +281,16 @@ public final class NewLibraryModel {
     /// Everyone on the workspace but this person; nil until the domain said.
     public var others: [MemberRecord]? { everyone?.filter { $0.id != (meId ?? workspace.status?.meId) } }
 
+    /// The workspace agents it can be made with.
+    public var workspaceAgents: [LibraryAgent] { workspace.libraryAgents }
+
+    /// What is said once a workspace agent is picked: everyone who uses it
+    /// can read what is in the library. Nil while none is.
+    public var agentsWarning: String? {
+        let names = workspaceAgents.filter { picked.contains($0.id) }.map(\.name)
+        return names.isEmpty ? nil : LibraryWords.agentsReading(names)
+    }
+
     /// The name as it will be: what is typed, without the space around it.
     public var called: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -238,6 +305,7 @@ public final class NewLibraryModel {
         } catch {
             problem = (error as? DoklinError)?.message ?? error.localizedDescription
         }
+        await workspace.loadDirectory(fresh: true)
     }
 
     /// Make it. Answers the library, or nil with `problem` saying why not.
@@ -256,9 +324,10 @@ public final class NewLibraryModel {
 }
 
 /// *People…* on a private library's heading: who is in it, adding somebody,
-/// taking somebody out, leaving it. Read from the workspace's status, by the
-/// library's id, so the sheet follows it through a rename and closes when
-/// it is gone; names come from the People list.
+/// taking somebody out, leaving it, and the workspace agents on it. Read
+/// from the workspace's status, by the library's id, so the sheet follows
+/// it through a rename and closes when it is gone; names come from the
+/// People list, and an agent's from the directory.
 @MainActor
 @Observable
 public final class LibraryModel {
@@ -314,8 +383,21 @@ public final class LibraryModel {
         return (everyone ?? []).filter { !inIt.contains($0.id) }
     }
 
+    /// The workspace agents on it, listed after its people and never counted
+    /// among them.
+    public var agents: [LibraryAgent] {
+        let known = workspace.libraryAgents
+        return (library?.agents ?? []).map { id in LibraryAgent(id: id, name: known.first { $0.id == id }?.name ?? id) }
+    }
+
+    /// The workspace agents that are not on it.
+    public var agentsAddable: [LibraryAgent] {
+        let on = Set(library?.agents ?? [])
+        return workspace.libraryAgents.filter { !on.contains($0.id) }
+    }
+
     /// This person is its last: they cannot leave it, and the domain says
-    /// what they can do instead.
+    /// what they can do instead. A workspace agent on it does not count.
     public var alone: Bool { (library?.members.count ?? 0) <= 1 }
 
     public func load() async {
@@ -327,6 +409,7 @@ public final class LibraryModel {
             problem = (error as? DoklinError)?.message ?? error.localizedDescription
         }
         seen()
+        await workspace.loadDirectory(fresh: true)
     }
 
     /// What the status says of it now, kept for when it says nothing.
@@ -356,13 +439,14 @@ public final class LibraryModel {
         ])
     }
 
-    /// Put one more person in it.
+    /// Put one more person in it, or a workspace agent on it.
     public func add(_ memberId: String) async {
         guard let library else { return }
         await act { try await member(library, memberId, add: true) }
     }
 
-    /// Take somebody else out of it: their devices delete their copy.
+    /// Take somebody else out of it — their devices delete their copy — or
+    /// a workspace agent off it, which cannot open it from its next command.
     public func takeOut(_ memberId: String) async {
         guard let library else { return }
         await act { try await member(library, memberId, add: false) }

@@ -299,7 +299,7 @@ export async function getFind(c: Call): Promise<Response> {
     return json({ error: "a link names its workspace, its section and its file by their ids — pass them as the link has them" }, 400);
   }
   const nothing = json(
-    { error: "there is no page at that link this agent can open — it was deleted, or it is somewhere its person is not" },
+    { error: "there is no page at that link this agent can open — it was deleted, or it is somewhere this agent cannot see" },
     404,
   );
   const bound = await readWorkspace(c.env);
@@ -842,7 +842,7 @@ export async function deleteDoc(c: Call): Promise<Response> {
   const path = url.searchParams.get("path") ?? "";
   const flag = versionFlag(url.searchParams.get("v"));
   if (flag instanceof Refusal) return refuse(flag);
-  if (!flag && c.section?.kind === "document") return refuse(sharedStays(itemPath(c.section.share!), "delete"));
+  if (!flag && c.section?.kind === "document") return refuse(sharedStays(c, itemPath(c.section.share!), "delete"));
 
   const done = await change(
     c,
@@ -865,13 +865,19 @@ export async function deleteDoc(c: Call): Promise<Response> {
 
 /* ---------- Moving ---------- */
 
+/** Who does in Doklin what an agent may not: its person, and for a
+ *  workspace agent — which opens something shared only through a private
+ *  library it is on — that library's people. */
+const personOf = (c: Pick<Call, "auth">): string => (c.auth.agent?.workspace ? "one of the library's people" : "its person");
+
 /** What an agent is told when it would change who can open something shared. */
-function sharedStays(item: string, verb: "delete" | "move"): Refusal {
+function sharedStays(c: Pick<Call, "auth">, item: string, verb: "delete" | "move"): Refusal {
+  const who = personOf(c);
   return new Refusal(
     409,
     verb === "delete"
-      ? `"${item}" is shared with people — an agent does not delete something shared. Its person deletes it, or leaves it, in Doklin.`
-      : `"${item}" is shared with people — an agent renames it, or moves it inside the folder it sits in. Moving it anywhere else changes who can open it: its person does that in Doklin.`,
+      ? `"${item}" is shared with people — an agent does not delete something shared. ${c.auth.agent?.workspace ? "One of the library's people deletes it" : "Its person deletes it, or leaves it,"} in Doklin.`
+      : `"${item}" is shared with people — an agent renames it, or moves it inside the folder it sits in. Moving it anywhere else changes who can open it: ${who} does that in Doklin.`,
     { code: "shared" },
   );
 }
@@ -926,7 +932,7 @@ export async function postMove(c: Call): Promise<Response> {
     if (held) {
       return json(
         {
-          error: `"${from}" holds something shared — moving it to another section changes who can open that. Its person moves it in Doklin.`,
+          error: `"${from}" holds something shared — moving it to another section changes who can open that. ${c.auth.agent?.workspace ? "One of the library's people" : "Its person"} moves it in Doklin.`,
           code: "shared",
         },
         409,
@@ -999,7 +1005,7 @@ async function moveShared(c: Call, section: Section, share: Shared, rawTo: strin
     // The folder it goes to has to be one of the section it sits in.
     const there = dir === "" ? null : await c.places.at(dir, true);
     const sameSection = parent !== null && there !== null && typeof there !== "string" && !(there instanceof Refusal) && there.space === parent.space;
-    if (!sameSection) return refuse(sharedStays(item, "move"));
+    if (!sameSection) return refuse(sharedStays(c, item, "move"));
   }
   const renaming = name !== share.shown;
   if (!moving && !renaming) return json({ kind: section.kind, from: item, to: item, files: 0, moved: false });

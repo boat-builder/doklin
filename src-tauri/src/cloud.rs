@@ -6,7 +6,7 @@
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::invite::Pasted;
-use doklin_engine::cloud::remote::{AgentRecord, EveryPages, MemberRecord, UnownedLibrary};
+use doklin_engine::cloud::remote::{AgentLists, EveryPages, MemberRecord, UnownedLibrary};
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
@@ -116,7 +116,7 @@ pub(crate) async fn cloud_withdraw_invite(app: AppHandle, root: String, invite_i
 }
 
 #[tauri::command]
-pub(crate) async fn cloud_agents(app: AppHandle, root: String) -> Result<Vec<AgentRecord>, String> {
+pub(crate) async fn cloud_agents(app: AppHandle, root: String) -> Result<AgentLists, String> {
     cloud::cloud_agents(&core(&app)?, root).await
 }
 
@@ -126,8 +126,9 @@ pub(crate) async fn cloud_agent_add(
     root: String,
     name: String,
     scopes: Vec<String>,
+    workspace: bool,
 ) -> Result<AgentAdded, String> {
-    cloud::cloud_agent_add(&core(&app)?, root, name, scopes).await
+    cloud::cloud_agent_add(&core(&app)?, root, name, scopes, workspace).await
 }
 
 #[tauri::command]

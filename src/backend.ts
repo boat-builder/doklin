@@ -23,8 +23,8 @@
 import type {
   AgentScope,
   CloudAddressTakenEvent,
-  CloudAgent,
   CloudAgentAdded,
+  CloudAgentLists,
   CloudAgentLogin,
   CloudAppliedEvent,
   CloudConflictEvent,
@@ -472,10 +472,13 @@ export interface CloudAccess {
    *  very next request, and that device deletes its copy. */
   revokeDevice(root: string, tokenId: string): Promise<void>;
 
-  /** Every agent on this workspace: the owner's to see. */
-  agents(root: string): Promise<CloudAgent[]>;
-  /** Add an agent and mint the line its first machine logs in with. */
-  agentAdd(root: string, name: string, scopes: AgentScope[]): Promise<CloudAgentAdded>;
+  /** The agents this person sees: their own personal agents (an owner,
+   *  everyone's), and, to an owner, the workspace agents. */
+  agents(root: string): Promise<CloudAgentLists>;
+  /** Add an agent and mint the line its first machine logs in with: a
+   *  personal agent of this person's, or (`workspace`, an owner's to do) a
+   *  workspace agent. */
+  agentAdd(root: string, name: string, scopes: AgentScope[], workspace: boolean): Promise<CloudAgentAdded>;
   /** A new login code for an agent: for another machine, or after the last
    *  one ran out. Whatever code it had stops working. */
   agentCode(root: string, agentId: string): Promise<CloudAgentLogin>;

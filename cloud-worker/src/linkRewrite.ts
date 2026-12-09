@@ -92,8 +92,9 @@ export type Moved = { kind: "document" | "folder"; from: End; to: End };
 export type Relinker = {
   /** What the writes are signed with. */
   by: string;
-  /** The person: their own My files is written in beside Library. */
-  member: string;
+  /** The person: their own My files is written in beside Library. Null for
+   *  a workspace agent, which has none. */
+  member: string | null;
   /** Their own device, whose hold on a note does not leave it alone. */
   device: string | null;
 };
@@ -343,7 +344,7 @@ const openCalls = (space: string): number => (space === "" ? 3 : 2);
  *  thing is in now, and the mover's own My files beside Library. */
 function walkedBy(who: Relinker, to: Pick<End, "space" | "env">): { space: string; env: Env }[] {
   const walked = [{ space: to.space, env: to.env }];
-  if (to.space === "") {
+  if (to.space === "" && who.member !== null) {
     const mine = `p-${who.member.slice(2)}`;
     walked.push({ space: mine, env: spaceEnv(sharedEnv(to.env), { id: mine, kind: "private", parent: null }) });
   }

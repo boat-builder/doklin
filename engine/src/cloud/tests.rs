@@ -397,6 +397,7 @@ impl FakeWorker {
             parent: sp.parent.clone().filter(|_| self.places(id, person)),
             owner: if root.starts_with("p-") { format!("m-{}", &root[2..]) } else { String::new() },
             members: sp.members.iter().cloned().collect(),
+            agents: Vec::new(),
             above: above.into_iter().collect(),
             deleted_at: sp.deleted_at,
         }
@@ -696,12 +697,12 @@ impl Remote for FakeRemote {
                 .members
                 .values()
                 .map(|m| Person { id: m.id.clone(), name: m.name.clone(), ..Default::default() })
-                .chain(b.gone.iter().map(|(id, name)| Person { id: id.clone(), name: name.clone(), person: None, gone: true }))
+                .chain(b.gone.iter().map(|(id, name)| Person { id: id.clone(), name: name.clone(), gone: true, ..Default::default() }))
                 .chain(b.agents.iter().map(|(id, name)| Person {
                     id: id.clone(),
                     name: name.clone(),
                     person: b.superadmin.clone(),
-                    gone: false,
+                    ..Default::default()
                 }))
                 .collect();
             let limits = b.limits.clone();

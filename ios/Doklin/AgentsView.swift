@@ -3,8 +3,9 @@ import SwiftUI
 
 /// This person's agents — bots on other computers that work with the
 /// workspace through the `doklin` command line — and, for an owner, everyone
-/// else's, to log out or remove. Adding one ends in the prompt that logs it
-/// in, shown once.
+/// else's, to log out or remove, and the workspace agents, which are
+/// nobody's, kept as one's own are. Adding one ends in the prompt that logs
+/// it in, shown once.
 struct AgentsView: View {
     @State private var model: AgentsModel
     @State private var editing: AgentDraft?
@@ -19,7 +20,7 @@ struct AgentsView: View {
 
     var body: some View {
         Group {
-            if model.agents != nil {
+            if model.lists != nil {
                 list
             } else {
                 Asking(phase: model.phase, words: "Asking \(workspace.domain) about its agents…") { await model.load() }
@@ -54,7 +55,9 @@ struct AgentsView: View {
                 OnceCard(
                     title: "Log \(shown.name) in",
                     lead: "Give this to the agent — paste it into its chat and it sets itself up — or run the two commands in it on the machine the agent works from.",
-                    shown: AgentPrompt.login(domain: workspace.domain, line: shown.login.line, expiresAt: shown.login.expiresAt),
+                    shown: AgentPrompt.login(
+                        domain: workspace.domain, line: shown.login.line, expiresAt: shown.login.expiresAt, workspace: shown.workspace
+                    ),
                     long: true,
                     copyLabel: "Copy prompt",
                     words: [
@@ -66,30 +69,29 @@ struct AgentsView: View {
             Section {
                 Button("Add an agent") {
                     model.login = nil
-                    editing = AgentDraft()
+                    editing = AgentDraft(workspace: false)
                 }
                 .accessibilityIdentifier("agent-open")
+                if model.workspaceAgents != nil {
+                    Button("Add a workspace agent") {
+                        model.login = nil
+                        editing = AgentDraft(workspace: true)
+                    }
+                    .accessibilityIdentifier("workspace-agent-open")
+                }
             } footer: {
                 Text("A bot gets an identity of its own, which you can take back.")
             }
 
             if model.mine.isEmpty {
-                Section("Your agents · 0") { Hint("None yet.") }
+                Section("Your agents · 0") {
+                    Hint("None yet.")
+                        .accessibilityIdentifier("agents-empty")
+                }
             }
             ForEach(Array(model.mine.enumerated()), id: \.element.id) { index, agent in
                 Section {
-                    row(agent, whose: nil)
-                    machines(of: agent)
-                    Button("New login code") {
-                        editing = nil
-                        Task { await model.newLogin(for: agent) }
-                    }
-                    .disabled(model.busy)
-                    Button("Edit") {
-                        model.login = nil
-                        editing = AgentDraft(agent)
-                    }
-                    removeButton(agent)
+                    kept(agent)
                 } header: {
                     if index == 0 { Text("Your agents · \(model.mine.count)") }
                 }
@@ -108,9 +110,51 @@ struct AgentsView: View {
                     }
                 }
             }
+
+            if let bots = model.workspaceAgents {
+                if bots.isEmpty {
+                    Section {
+                        Hint("None yet.")
+                            .accessibilityIdentifier("workspace-agents-empty")
+                    } header: {
+                        Text("Workspace agents · 0")
+                    } footer: {
+                        Text(Self.workspaceHint)
+                    }
+                }
+                ForEach(Array(bots.enumerated()), id: \.element.id) { index, agent in
+                    Section {
+                        kept(agent)
+                    } header: {
+                        if index == 0 { Text("Workspace agents · \(bots.count)") }
+                    } footer: {
+                        if index == bots.count - 1 { Text(Self.workspaceHint) }
+                    }
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .refreshable { await model.load() }
+    }
+
+    /// What the Mac says under the workspace agents' heading.
+    private static let workspaceHint = "Bots that are nobody’s, for one many people use. Each sees Library and the private libraries their people add it to under People…, and no one’s My files. Owners add, change and remove them."
+
+    /// The rows of an agent this person keeps: their own, or, to an owner, a
+    /// workspace agent.
+    @ViewBuilder private func kept(_ agent: AgentRecord) -> some View {
+        row(agent, whose: nil)
+        machines(of: agent)
+        Button("New login code") {
+            editing = nil
+            Task { await model.newLogin(for: agent) }
+        }
+        .disabled(model.busy)
+        Button("Edit") {
+            model.login = nil
+            editing = AgentDraft(agent)
+        }
+        removeButton(agent)
     }
 
     private func row(_ agent: AgentRecord, whose: String?) -> some View {
@@ -152,7 +196,7 @@ struct AgentsView: View {
         Button("Remove", role: .destructive) {
             question = Question(
                 "Remove \(agent.name)?",
-                "Every machine it is logged in on is refused from its next command. What it wrote stays.",
+                "Every machine it is logged in on is refused from its next command\(agent.isWorkspace ? ", and it comes off every library it is on" : ""). What it wrote stays.",
                 button: "Remove"
             ) { await model.remove(agent) }
         }
@@ -166,13 +210,18 @@ struct AgentDraft: Identifiable {
     let id = UUID()
     /// The agent being changed; nil for a new one.
     var agent: AgentRecord?
+    /// A workspace agent: nobody's.
+    let workspace: Bool
     var name = ""
     var scopes = AgentScope.usual
 
-    init() {}
+    init(workspace: Bool) {
+        self.workspace = workspace
+    }
 
     init(_ agent: AgentRecord) {
         self.agent = agent
+        workspace = agent.isWorkspace
         name = agent.name
         scopes = agent.picked
     }
@@ -212,7 +261,7 @@ private struct AgentSheet: View {
                 } header: {
                     Text("It may")
                 } footer: {
-                    Text("The name is what its comments and changes are signed with. It sees what you see and no more, and the boxes are what it may do there: it cannot see or change who is on this workspace, its history or its settings, whatever is ticked. A change to the boxes reaches it on its next command.")
+                    Text("The name is what its comments and changes are signed with. \(draft.workspace ? "It sees Library and the private libraries their people add it to, and no one’s My files," : "It sees what you see and no more,") and the boxes are what it may do there: it cannot see or change who is on this workspace, its history or its settings, whatever is ticked. A change to the boxes reaches it on its next command.")
                 }
                 Section {
                     Button {
@@ -232,7 +281,7 @@ private struct AgentSheet: View {
                     if let failure { Text(failure).foregroundStyle(Theme.errorInk) }
                 }
             }
-            .navigationTitle(adding ? "Add an agent of your own" : "Edit this agent")
+            .navigationTitle(adding ? (draft.workspace ? "Add a workspace agent" : "Add an agent of your own") : "Edit this agent")
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(model.busy)
             .toolbar {
@@ -261,7 +310,7 @@ private struct AgentSheet: View {
         if let agent = draft.agent {
             done = await model.update(agent, name: draft.name, scopes: draft.scopes)
         } else {
-            done = await model.add(name: draft.name, scopes: draft.scopes)
+            done = await model.add(name: draft.name, scopes: draft.scopes, workspace: draft.workspace)
         }
         if done {
             dismiss()

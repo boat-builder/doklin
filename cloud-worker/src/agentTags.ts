@@ -57,7 +57,7 @@ export async function postTags(c: Call): Promise<Response> {
       const wrong = tagProblem(def, tags, had?.name);
       if (wrong) return new Refusal(400, wrong, { code: "tag_list" });
       if (!had && tags.length >= TAGS_MAX) {
-        return new Refusal(400, `this workspace has ${TAGS_MAX} tags, the most it can have — ask your person which to use`, { code: "tag_list" });
+        return new Refusal(400, `this workspace has ${TAGS_MAX} tags, the most it can have — ask the person you work for which to use`, { code: "tag_list" });
       }
       const value = { tag: def, added, ...(had ? {} : { created: true }), ...(added.length === 0 ? { unchanged: true } : {}) };
       return { tags: withTag(tags, had?.name ?? name, def), value };

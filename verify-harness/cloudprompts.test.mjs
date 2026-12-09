@@ -411,6 +411,7 @@ eq(
     domain: "notes.example.com",
     line: LINE,
     expiresAt: Date.UTC(2026, 10, 13, 6, 40, 59),
+    workspace: false,
   });
   const lines = p.split("\n");
   ok(p.startsWith("Doklin is a workspace of markdown and HTML documents."), "opens with what Doklin is");
@@ -442,6 +443,31 @@ eq(
   ok(!/wrangler|Cloudflare|token/i.test(p), "nothing about how the domain is run");
   const help = fs.readFileSync(path.join(repoRoot, "cli", "src", "help.rs"), "utf8");
   ok(/"agent" \| "agents" => AGENT/.test(help), "the briefing it points at exists");
+}
+
+// A workspace agent's: the same setup, and in place of whose eyes it has,
+// that it is nobody's, has no My files, finds its libraries with `doklin ls`,
+// and asks before it puts something new where everyone reads it.
+{
+  const LINE = "doklin login https://notes.example.com dkla-7QK2M-9XVR4-8TBHN-3WGYD";
+  const p = buildAgentLoginPrompt({
+    domain: "notes.example.com",
+    line: LINE,
+    expiresAt: Date.UTC(2026, 10, 13, 6, 40, 59),
+    workspace: true,
+  });
+  const lines = p.split("\n");
+  ok(p.startsWith("Doklin is a workspace of markdown and HTML documents."), "a workspace agent's opens the same way");
+  eq(lines.indexOf(LINE), lines.indexOf(CLI_INSTALL_LINE) + 1, "…with the same two commands");
+  ok(p.includes("You are a workspace agent: you belong to nobody."), "says it is nobody's");
+  ok(!p.includes("the person who gave you this"), "…and never that it sees what a person sees");
+  ok(p.includes("each private library you were added to is a section of its own — `doklin ls` lists them"), "its sections are Library and its libraries");
+  ok(p.includes("You have no `My files/`."), "…and no My files");
+  ok(!p.includes("Shared with me"), "…and nothing shared with it");
+  ok(p.includes("When nobody has said where something new goes, ask, since everyone can read `Library/`"), "asks where new work goes");
+  ok(p.endsWith("Then run `doklin help agent` to see what you can do."), "ends by pointing at the briefing");
+  eq(lines.filter((l) => l.trim()).length, 6, "as short: four paragraphs and two commands");
+  ok(p.length < 1000, "…and under 1000 characters");
 }
 
 /* ---------- the `doklin` installer ---------- */

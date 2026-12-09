@@ -434,8 +434,13 @@ export async function getLinks(c: Call): Promise<Response> {
 /* ---------- The links around a move ---------- */
 
 /** An agent, as who has links written: its person's My files is the one
- *  written in beside Library, and it holds no note open itself. */
-export const relinker = (c: Pick<Call, "who" | "auth">): Relinker => ({ by: c.who.id, member: c.auth.memberId, device: null });
+ *  written in beside Library (a workspace agent has none), and it holds no
+ *  note open itself. */
+export const relinker = (c: Pick<Call, "who" | "auth">): Relinker => ({
+  by: c.who.id,
+  member: c.auth.agent?.workspace ? null : c.auth.memberId,
+  device: null,
+});
 
 /** A move as `move` answers it (`kind`, `from`, `to`: paths as the agent's
  *  person names them, a document's without its extension), in the sections
