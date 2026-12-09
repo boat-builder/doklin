@@ -964,6 +964,8 @@ await check("write: the answer ends with what the text does in Doklin that its m
   const piped = await doklin(editorBox, ["write", "Library/Drive/Launch plan", "--if-rev", "1"], { input: table });
   const fixed = await doklin(editorBox, ["edit", "Library/Drive/Launch plan", "--find", "row: blue", "--replace", "row: purple"], { tty: true });
   const read = await doklin(editorBox, ["read", "Library/Drive/Launch plan"]);
+  // Gone again, so that what the checks after this one list is theirs.
+  const removed = await doklin(editorBox, ["rm", "Library/Drive/Launch plan"]);
   return {
     "the text answer says what was written, then the note": titled.code === 0 &&
       titled.out.startsWith(
@@ -973,6 +975,7 @@ await check("write: the answer ends with what the text does in Doklin that its m
       same(piped.json.notes, ['"<!-- row: blue -->" draws nothing: "blue" is not one of the colours, which are grey, red, orange, yellow, green, teal, purple and pink.']),
     "an edit that fixes it has nothing to say": fixed.code === 0 && fixed.out.trim() === "Changed 1 place in the markdown version of Library/Drive/Launch plan — revision 3.",
     "the text is what was sent": read.out === table.replace("row: blue", "row: purple"),
+    "and it is removed": removed.code === 0,
   };
 });
 
