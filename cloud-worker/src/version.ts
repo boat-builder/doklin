@@ -30,7 +30,7 @@ export const MANIFEST_VERSION = 6;
 // ("1.2.0") once every release has its own. "0.0.0" turns nobody away. Keep
 // each declaration on one line in exactly this shape: release.yml rewrites
 // them with /^export const MINIMUM_(APP|IOS) = "([^"]+)";$/m and reads them.
-export const MINIMUM_APP = "0.1.177";
+export const MINIMUM_APP = "0.1.204";
 export const MINIMUM_IOS = "0.1.0+12";
 
 // The first worker whose MINIMUM_IOS is an iPhone build that shows a private
