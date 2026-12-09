@@ -1,6 +1,7 @@
 name: ci
 
-# PR gate for what the release build can't catch until after merge:
+# PR gate for what the release build would otherwise catch only when a
+# release is cut, long after the merge:
 #   - eslint's react-hooks/rules-of-hooks (tsc is blind to hook-order bugs;
 #     one shipped in v0.1.24 and made the app unbootable for four releases)
 #   - the same tsc typecheck `pnpm build` runs, but before merge instead of
@@ -27,9 +28,10 @@ name: ci
 #     the iPhone app links: a crate with no Tauri in it, so its tests — the
 #     in-memory worker and the two-device matrix — run on Linux in a few
 #     minutes. Nothing else runs them before a release ships the engine
-# The Mac app's own Rust (src-tauri/) is deliberately not built here — it
-# would dominate the runtime and the release build covers it. The command
-# line is a small crate of its own and takes a minute.
+# The Mac app's own Rust (src-tauri/) is not built here — it needs a Mac and
+# would dominate the runtime: mac.yml builds and tests it on a PR that
+# touches it or the engine. The command line is a small crate of its own and
+# takes a minute.
 
 on:
   pull_request:
