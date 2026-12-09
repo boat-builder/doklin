@@ -11,7 +11,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 56;
+export const WORKER_VERSION = 57;
 
 // The manifest schema this worker understands.
 // A PUT carrying any other version is a 426 in both directions, with a
@@ -31,7 +31,7 @@ export const MANIFEST_VERSION = 6;
 // each declaration on one line in exactly this shape: release.yml rewrites
 // them with /^export const MINIMUM_(APP|IOS) = "([^"]+)";$/m and reads them.
 export const MINIMUM_APP = "0.1.204";
-export const MINIMUM_IOS = "0.1.0+12";
+export const MINIMUM_IOS = "0.1.0+17";
 
 // The first worker whose MINIMUM_IOS is an iPhone build that shows a private
 // library. An app offers *New Private Library…* only on a domain whose worker is at
