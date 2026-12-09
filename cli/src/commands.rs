@@ -662,7 +662,17 @@ fn wrote_words(v: &Value, dry: bool) -> String {
         out.push_str("\nIts html version is now behind: it was made from an older text. Rewrite it with --html, or remove it with `doklin rm --html`.");
     }
     out.push_str(&mention_words(v, dry));
+    out.push_str(&note_words(v));
     out
+}
+
+/// What a markdown write's answer notes of its text, each on a line of its
+/// own after the rest: what it does in Doklin that its Markdown doesn't say
+/// (a heading that is a second title, a table's comment that draws nothing).
+/// The worker writes the sentences (cloud-worker/src/agentNotes.ts), so one
+/// it adds later needs no new doklin.
+fn note_words(v: &Value) -> String {
+    v["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|note| format!("\n{}", note)).collect()
 }
 
 /// What a write or a comment says of the people it mentions, each on a line
@@ -1740,5 +1750,20 @@ mod tests {
         assert_eq!(unknown.value(), json!({ "rewritten": 0, "left": null }));
         // Something shared, renamed: its answer has no links to read.
         assert_eq!(Links::read(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_writes_notes_come_after_what_it_did_each_on_a_line_of_its_own() {
+        let noted = json!({
+            "path": "My files/plan", "version": "md", "rev": 1, "created": true,
+            "newMentions": ["Maya Chen"],
+            "notes": ["It opens with \"# plan\", its name again.", "A table here can take colours."],
+        });
+        assert_eq!(
+            wrote_words(&noted, false),
+            "Created the markdown version of My files/plan — revision 1.\nMentions Maya Chen, who is told if they can open it.\nIt opens with \"# plan\", its name again.\nA table here can take colours."
+        );
+        let quiet = json!({ "path": "My files/plan", "version": "md", "rev": 2, "created": false });
+        assert_eq!(wrote_words(&quiet, false), "Wrote the markdown version of My files/plan — revision 2.");
     }
 }

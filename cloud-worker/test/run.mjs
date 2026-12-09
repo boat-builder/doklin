@@ -4228,7 +4228,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   const api = as(bot);
   const start = storedManifest();
   const before = Date.now();
-  const text = "# Hello\n\nWritten by a bot — with ünïcode.\n";
+  const text = "Hello, written by a bot — with ünïcode.\n";
 
   const made = await api(docUrl("Library/Notes/hello"), { method: "PUT", body: text });
   assert.equal(made.status, 201);
@@ -4408,6 +4408,100 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(refused.status, 409);
   assert.ok(/open it in Doklin first/.test(refused.json.error));
   assert.equal(garbled.DATA.store.size, 1, "and no blob was left beside it");
+});
+
+await test("documents: a markdown write's answer notes what its text does in Doklin that its Markdown doesn't say — a second title, a table's comments, a callout or a drawing that won't draw — only where the write brought it in, and stores the text as sent", async () => {
+  await freshWorkspace({ "Notes/kept.md": "Kept.\n" });
+  const api = as(await addAgent("Noter", ["edit"]));
+  const write = (p, text, rev) => api(docUrl(p), { method: "PUT", body: text, headers: rev ? { "if-rev": String(rev) } : {} });
+
+  // A heading that says the name again, in any case and after the tags.
+  const same = "---\nstatus: Doing\n---\n# Launch  PLAN\n\nWe ship in June.\n";
+  const made = await write("Library/Notes/Launch plan", same);
+  assert.equal(made.status, 201, made.text);
+  assert.deepEqual(made.json.notes, [
+    'It opens with "# Launch  PLAN", its name again: the app already shows the name above the text as its title, so readers see it twice. Remove that line.',
+  ]);
+  assert.equal(textAt("Notes/Launch plan.md"), same, "a note only tells: the text is stored as it was sent");
+  const kept = await write("Library/Notes/Launch plan", `${same}\nAnd in July.\n`, 1);
+  assert.equal(kept.json.notes, undefined, "a heading the note already opened with is not this write's");
+  assert.equal((await write("Library/Notes/Launch plan", "We ship in June.\n", 2)).json.notes, undefined, "nor is taking it out");
+
+  // A heading that says more than the name: rename to it, or take it out.
+  const longer = await write("Library/Notes/plan", "# Launch plan for Q3\n\nWe ship in June.\n");
+  assert.deepEqual(longer.json.notes, [
+    'It opens with "# Launch plan for Q3", a second title under its name, "plan", which the app shows above the text as its title. If the heading is the better title, rename the document to it (doklin mv "Library/Notes/plan" "Library/Notes/Launch plan for Q3") and remove the line; if not, remove the line.',
+  ]);
+  const unnameable = await write("Library/Notes/odd", "# Q3: the plan\n\nText.\n");
+  assert.ok(unnameable.json.notes[0].includes("rename the document to it with doklin mv and remove the line"), "no command for a name a document can't have");
+  assert.equal((await write("Library/Notes/sections", "Intro.\n\n# Part one\n\nText.\n")).json.notes, undefined, "only a heading the text opens with is a title");
+  assert.equal((await api(docUrl("Library/Notes/plan", "html"), { method: "PUT", body: "<h1>Launch plan for Q3</h1>\n" })).json.notes, undefined, "an html page is its own");
+
+  // A note's first table: what a table can say, once.
+  const table = "Intro.\n\n| Task | Owner |\n| --- | --- |\n| Billing | Priya |\n";
+  const first = await write("Library/Notes/tasks", table);
+  assert.deepEqual(first.json.notes, [
+    "A table here can take colours, stripes and a frozen header row or first column, written as comments in its cells that other readers of Markdown don't show, such as <!-- row: red -->: doklin help tables.",
+  ]);
+  assert.equal((await write("Library/Notes/tasks", `${table}| Help | Sam |\n`, 1)).json.notes, undefined, "not for a table the note had");
+  assert.equal((await write("Library/Notes/coloured", "| Task <!-- table: striped --> | Owner |\n| --- | --- |\n| Billing <!-- row: red --> | Priya |\n")).json.notes, undefined, "nor for one that already says something");
+  assert.deepEqual(
+    (await write("Library/Notes/tried", "| Task | Owner |\n| --- | --- |\n| Billing <!-- row: navy --> | Priya |\n")).json.notes,
+    ['"<!-- row: navy -->" draws nothing: "navy" is not one of the colours, which are grey, red, orange, yellow, green, teal, purple and pink.'],
+    "nor for one that means to: what it got wrong is said instead",
+  );
+
+  // Comments that mean to say something of a table and don't.
+  const wrong = [
+    "| Task <!-- freeze: rows --> | Owner |",
+    "| --- | --- |",
+    "| Billing <!-- row: blue --> | Priya <!-- column: green --> |",
+    "| Help <!-- colour: red --> | Sam |",
+    "",
+    "Said outside it <!-- cell: red -->.",
+    "",
+    "`<!-- row: blue -->` in code is code.",
+    "",
+  ].join("\n");
+  const undrawn = await write("Library/Notes/tasks", wrong, 2);
+  assert.deepEqual(undrawn.json.notes, [
+    '"<!-- freeze: rows -->" draws nothing: freeze takes header or column.',
+    '"<!-- row: blue -->" draws nothing: "blue" is not one of the colours, which are grey, red, orange, yellow, green, teal, purple and pink.',
+    '"<!-- column: green -->" draws nothing: a column\'s colour is said in its header cell.',
+    "2 more table comments draw nothing either: doklin help tables.",
+  ]);
+  assert.equal(textAt("Notes/tasks.md"), wrong);
+  assert.equal((await write("Library/Notes/tasks", `${wrong}More words.\n`, 3)).json.notes, undefined, "what was there before is not this write's");
+
+  // Table comments a rewrite left out; a colour changed is no loss.
+  const colours = "| Task <!-- freeze: header --> | Owner |\n| --- | --- |\n| Billing <!-- row: red --> | Priya <!-- cell: green --> |\n| Help <!-- row: red --> | Sam |\n";
+  await write("Library/Notes/board", colours);
+  assert.equal((await write("Library/Notes/board", colours.replace("row: red", "row: teal"), 1)).json.notes, undefined);
+  const lost = await write("Library/Notes/board", "| Task | Owner |\n| --- | --- |\n| Billing | Priya |\n| Help <!-- row: red --> | Sam |\n", 2);
+  assert.deepEqual(lost.json.notes, [
+    "This write leaves out table comments the note had: <!-- freeze: header -->, <!-- row: teal --> and <!-- cell: green -->. What they coloured, striped or kept in view is gone with them; if that was not meant, put them back in their cells.",
+  ]);
+
+  // Callouts that stay quotes, and a drawing that stays its source.
+  const quotes = "> [!NOTE] Heads up\n> text\n\n> [!INFO]\n> text\n\n- item\n\n  > [!TIP]\n  > nested\n\n> [!WARNING]\n> fine\n";
+  assert.deepEqual((await write("Library/Notes/quotes", quotes)).json.notes, [
+    '"> [!NOTE] Heads up" stays a plain quote: a callout\'s marker is alone on its line, and its text goes on the "> " lines under it.',
+    '"> [!INFO]" stays a plain quote: a callout is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION].',
+    '"> [!TIP]" in a list or another quote stays a plain quote: a callout is never inside anything.',
+  ]);
+  const drawing = "```svg\n<svg><rect x=\"1\"/></svg>\n```\n";
+  assert.deepEqual((await write("Library/Notes/drawing", drawing)).json.notes, [
+    'A ```svg drawing shows as its source, not as a picture, until it is fixed: the <svg> needs a viewBox, such as viewBox="0 0 760 400". doklin help drawings says what one holds.',
+  ]);
+  assert.equal((await write("Library/Notes/drawing", `${drawing}\nA caption.\n`, 1)).json.notes, undefined, "one the write did not touch is not its");
+  assert.equal((await write("Library/Notes/fine", "```svg\n<svg viewBox=\"0 0 10 10\"><rect x=\"1\"/></svg>\n```\n")).json.notes, undefined);
+
+  // A dry run says the same, and writes nothing.
+  const etag = etagNow();
+  const dry = await api(docUrl("Library/Notes/Dry run", "", "&dry=1"), { method: "PUT", body: "# Dry run\n\nText.\n" });
+  assert.equal(dry.json.written, false);
+  assert.ok(dry.json.notes[0].startsWith('It opens with "# Dry run", its name again'));
+  assert.equal(etagNow(), etag);
 });
 
 await test("documents: one name, two versions — reading resolves, a flag or an extension picks, and only a write to an html-only document refuses to guess", async () => {

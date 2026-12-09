@@ -69,6 +69,7 @@ More
   doklin help publishing       what public means
   doklin help sections         Library, My files and Shared with me: who sees what
   doklin help writing          how a document reads well: its name, sections, callouts
+  doklin help tables           a table's colours, stripes and frozen header
   doklin help drawings         diagrams: how to draw one that reads well
   doklin help agent            a short brief for an AI agent using this
   doklin help <command>
@@ -345,7 +346,8 @@ Structure
   · The name is the title. The app shows a document's name above its text, and
     renaming one is changing its title, so name it the way a title reads:
     Library/Projects/Launch plan. The text starts with what it says, never with
-    a # line that repeats the name.
+    a # line: under the name, that is a second title. A write that opens with
+    one says so.
   · Sections are ## and ###: the app's outline ("On this page") is built from
     them, so a long document gets one for free.
   · Short paragraphs, one idea each. Lists for parallel items.
@@ -378,25 +380,8 @@ Callouts
     marker on its line; "> [!NOTE] A title" stays a plain quote.
 
 Tables
-  A table's colours are comments in its cells. GitHub and every other reader of
-  markdown show nothing for one, and a colour goes wherever its row goes.
-
-    | Task <!-- table: striped -->        | Owner | Status <!-- column: yellow --> |
-    | ----------------------------------- | ----- | ------------------------------ |
-    | Billing migration <!-- row: red --> | Priya | At risk                        |
-    | Help centre articles                | Sam   | Done <!-- cell: green -->      |
-
-    row: <colour>      the row, said in its first cell
-    column: <colour>   the column, said in its header cell
-    cell: <colour>     the one cell
-    table: striped     every second row shaded, said in the first header cell
-
-  · The colours: grey, red, orange, yellow, green, teal, purple, pink.
-  · To take a colour away, delete its comment. A row you move, sort or rewrite
-    keeps its colour as long as the comment stays in it.
-  · Colour sparingly. What a colour means is better said in a column too
-    (Status: At risk): a column sorts and is found by a search.
-  · A line break inside a cell is <br>.
+  An ordinary markdown table. Its colours, stripes and what a sheet of it keeps
+  in view are comments in its cells: doklin help tables.
 
 Pictures and pages
   · A diagram is a ```svg drawing: doklin help drawings.
@@ -544,6 +529,47 @@ used: the look is the document's. The boxes are placed for you, and a flowchart
 too wide to read on a phone is turned there (a row of boxes becomes a column),
 so when the arrangement itself matters, draw it."##;
 
+
+// What a table's comments say, and their colours and what a sheet keeps in
+// view, are src/tableColour.ts's (`TABLE_COLOURS`, `FROZEN`): change both.
+// A test below reads that file. The sentences a write answers about them are
+// cloud-worker/src/agentNotes.ts's.
+const TABLES: &str = r#"TABLES
+
+A table is an ordinary markdown table. A comment in one of its cells gives it
+what markdown has no words for: colours, stripes and, when it is opened as a
+sheet, a header row or first column that stays in view. GitHub and every other
+reader of markdown show nothing for a comment, so the table reads the same
+everywhere, and a colour goes wherever its row goes.
+
+    | Task <!-- table: striped -->        | Owner | Status <!-- column: yellow --> |
+    | ----------------------------------- | ----- | ------------------------------ |
+    | Billing migration <!-- row: red --> | Priya | At risk                        |
+    | Help centre articles                | Sam   | Done <!-- cell: green -->      |
+
+  row: <colour>      the row, said in its first cell
+  column: <colour>   the column, said in its header cell
+  cell: <colour>     the one cell
+  table: striped     every second row shaded, said in the first header cell
+  freeze: header     the header row stays in view while a sheet of the table
+                     scrolls down, said in the first header cell
+  freeze: column     the first column stays in view while it scrolls sideways,
+                     said in the first header cell
+
+  · The colours: grey, red, orange, yellow, green, teal, purple, pink.
+  · A cell's own colour wins over its row's, and a row's over its column's.
+  · Only a sheet keeps anything in view: a note and a public page draw the table
+    as any other. Nothing is frozen unless the table says so.
+  · To take a colour away, delete its comment. A row you move, sort or rewrite
+    keeps its colour as long as the comment stays in it, so write a table again
+    with its comments, not from its words alone.
+  · Colour sparingly. What a colour means is better said in a column too
+    (Status: At risk): a column sorts and is found by a search.
+  · A line break inside a cell is <br>.
+
+The answer to a write says when one of these comments draws nothing, and why,
+and when the write left out comments the table had."#;
+
 const AGENT: &str = r#"FOR AN AGENT
 
 You are working in a Doklin workspace: documents that people write and review in
@@ -592,8 +618,9 @@ What matters here
     of date: write it again, or remove it. The answer to your write tells you.
   · Text like {==these words==}{>>#c7k2x9<<} marks a comment. Keep it exactly as
     it is, or the write is refused (doklin help comments).
-  · A comment in a table's cell like <!-- row: red --> is a colour. Keep it with
-    its row or cell; write or delete one to set a colour (doklin help writing).
+  · A comment in a table's cell like <!-- row: red --> or <!-- freeze: header -->
+    is the table's colour, stripes or what a sheet of it keeps in view. Keep it
+    with its row or cell; write or delete one to change them (doklin help tables).
   · An html page's comments are on its words and its elements. When you write a
     page again, keep what they are on and the ids the page has; a write that
     takes a commented part away is refused, and says what to keep.
@@ -619,8 +646,11 @@ What matters here
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —
     follow doklin help drawings, and it reads like the rest of the document.
   · A document's name is its title: name a new one the way a title reads
-    ("My files/Launch plan"), and don't open its text with a # line that says
-    it again (doklin help writing).
+    ("My files/Launch plan"), and don't open its text with a # line, which is a
+    second title under it (doklin help writing).
+  · The answer to a markdown write may end with notes: what its text does in
+    Doklin that markdown doesn't say, such as a second title, or a table's
+    comment that draws nothing. Act on them.
   · To set something apart (a note, a warning), use a callout: "> [!NOTE]" on
     its own line, the text on the "> " lines after it (doklin help writing).
   · Removing has no undo here: only a person can restore what doklin rm <doc>
@@ -661,10 +691,11 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         "agent" | "agents" => AGENT,
         "drawings" | "drawing" | "diagrams" | "diagram" => DRAWINGS,
         "writing" | "callouts" | "callout" => WRITING,
+        "tables" | "table" | "colours" | "colors" | "colour" | "color" => TABLES,
         name => {
             let Some(found) = COMMANDS.iter().find(|c| c.name == name) else {
                 return Err(Failure::usage(format!(
-                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, drawings, agent, or a command's name",
+                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, agent, or a command's name",
                     name
                 )));
             };
@@ -733,4 +764,43 @@ fn wrap(text: &str, width: usize) -> String {
         lines.push(line);
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words a list of src/tableColour.ts holds, in its order:
+    /// `export const NAME = ["a", "b"] as const;`.
+    fn listed(source: &str, name: &str) -> Vec<String> {
+        let start = source.find(&format!("export const {} = [", name)).unwrap_or_else(|| panic!("src/tableColour.ts has no {}", name));
+        let list = &source[start..];
+        let list = &list[list.find('[').unwrap() + 1..list.find(']').unwrap()];
+        list.split(',').map(|word| word.trim().trim_matches('"').to_string()).filter(|word| !word.is_empty()).collect()
+    }
+
+    #[test]
+    fn the_tables_topic_says_the_colours_and_what_a_sheet_keeps_in_view_as_the_app_reads_them() {
+        let source = include_str!("../../src/tableColour.ts");
+        let colours = listed(source, "TABLE_COLOURS");
+        assert!(colours.len() > 1, "{:?}", colours);
+        let line = TABLES.lines().find(|l| l.contains("The colours:")).expect("the topic lists the colours");
+        assert_eq!(line.trim(), format!("· The colours: {}.", colours.join(", ")));
+        let frozen = listed(source, "FROZEN");
+        assert!(!frozen.is_empty());
+        for of in frozen {
+            assert!(TABLES.contains(&format!("  freeze: {} ", of)), "the topic says freeze: {}", of);
+        }
+    }
+
+    #[test]
+    fn every_topic_the_overview_names_has_a_page() {
+        for line in OVERVIEW.lines().filter_map(|l| l.trim_start().strip_prefix("doklin help ")) {
+            let topic = line.split_whitespace().next().unwrap();
+            if topic == "<command>" {
+                continue;
+            }
+            assert!(print(Some(topic)).is_ok(), "doklin help {}", topic);
+        }
+    }
 }

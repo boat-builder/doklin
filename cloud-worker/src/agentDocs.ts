@@ -68,6 +68,7 @@ import {
 } from "./documents";
 import type { Env } from "./env";
 import { PersonDocs, linksWritten, movedOf, relinker, sectionOfCall, shownNote } from "./agentLinks";
+import { notesOn } from "./agentNotes";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
@@ -654,10 +655,10 @@ async function writeVersion(
   const written = await linksWritten(person, { path: target, section }, text, { text: now, records: meta.links });
   // The people it mentions (agentPeople.ts): an html page's own text holds none.
   const people = await peopleWritten(directory, mentionsBefore({ md: current ? now : null, meta }), { md: written.text, meta }, proseOf(written.text));
-  const value: Written = {
-    ...(await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text))),
-    ...people.answer,
-  };
+  const done = await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text));
+  // What the text does in Doklin that its Markdown doesn't say (agentNotes.ts).
+  const notes = notesOn(current ? now : null, written.text, String(done.path));
+  const value: Written = { ...done, ...people.answer, ...(notes.length > 0 ? { notes } : {}) };
   const file = Object.keys(tx.files).find((fid) => tx.files[fid].path === target);
   if (file !== undefined && people.told.length > 0) value.told = { file, people: people.told };
   // The sidecar in the same write: what a note is linked by, and whom it

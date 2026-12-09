@@ -426,11 +426,13 @@ GET pages[?after=]  {pages: [{slug, url, kind: document|folder, path, title?, de
 GET tags  {tags: [{name, values, desc?}]}: Library's manifest's list
 edit:
 PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
-       file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?};
-       409 {rev}; 413 > 25 MB. Markdown: the sidecar's link and person records in the same commit
-       (cloud-people-agents.md, *Links between documents*). mentions: the people its text
+       file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?,
+       notes?}; 409 {rev}; 413 > 25 MB. Markdown: the sidecar's link and person records in the same
+       commit (cloud-people-agents.md, *Links between documents*). mentions: the people its text
        mentions, by name; newMentions: those of them who are told; notMentions: [{name, why}],
-       each `@` and name that is nobody's (two people of the name, somebody removed, an agent)
+       each `@` and name that is nobody's (two people of the name, somebody removed, an agent);
+       notes: sentences on what the text does in Doklin that its markdown doesn't say
+       (cloud-people-agents.md, *Notes on a write*)
 DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, stillPublic, threadsRemoved?};
        409 {code: "shared"} a shared document whole: it is its owner's to delete
 POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, tags, unchanged?}; a

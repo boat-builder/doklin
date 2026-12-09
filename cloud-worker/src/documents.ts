@@ -95,7 +95,7 @@ export function versionFlag(raw: unknown): Version | null | Refusal {
  *  `backup.7z`): a dot, then letters and digits with a letter among them. A
  *  dot in a document's own name is none: `Push test 17.06`, `v1.2`,
  *  `Notes for Dr. Lee`. */
-const hasExtension = (path: string): boolean => /[^.]\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]+$/.test(basename(path));
+export const hasExtension = (path: string): boolean => /[^.]\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]+$/.test(basename(path));
 
 /** The files that make up one document. `mds` is every markdown file with
  *  the stem — more than one is the ambiguous case; `md` is the one meant. */
