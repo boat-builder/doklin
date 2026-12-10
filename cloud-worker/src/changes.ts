@@ -79,10 +79,17 @@ export function versionPath(index: Index, at: Named, version: Version): string |
 
 /* ---------- Removing ---------- */
 
-/** How long after a change the same change from the same person is taken for
- *  it sent again: its asker was never answered — Cloudflare stopped the
- *  request, past its CPU limit, after it had landed — and asks again. */
+/** How long after a change the same change from the same person, sent
+ *  again, is taken for it: its asker was never answered — Cloudflare stopped
+ *  the request, past its CPU limit, after it had landed — and asks again. */
 export const AGAIN_MS = 10 * 60 * 1000;
+
+/** A request its client sends again because Cloudflare cut the one before it
+ *  off (`x-doklin-again: 1`, cli/src/http.rs ⇄ src/web/http.ts): only such a
+ *  request is answered by what the one before may have done. The same thing
+ *  asked anew is answered as things stand: a version removed a minute ago is
+ *  not there. */
+export const sentAgain = (request: Request): boolean => request.headers.get("x-doklin-again") === "1";
 
 /**
  * A removal asked again, when it finds nothing to remove: what the asker

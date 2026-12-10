@@ -675,9 +675,10 @@ to slow down, or today's Cloudflare requests are used up, 9 this doklin is too o
 for the domain. On 8, stop: wait as long as its sentence says before the next
 command, and never retry it in a loop. On 9, update doklin the way its sentence
 says, then run the command again. A request Cloudflare cuts off (on Workers
-Free, past the CPU it allows one) doklin asks again by itself; when it still
-fails, its sentence says so, and running the same command again is safe: a
-change that had landed is answered as it was, not made twice."#;
+Free, past the CPU it allows one) doklin asks again by itself, and a change
+that had landed is answered as it was, not made twice. When it still fails, its
+sentence says so: the change may have gone through, so look before running the
+command again."#;
 
 /// Print the overview, a topic, or one command's own help. A topic wins over
 /// a command of the same name: `doklin help comments` is how comments work,

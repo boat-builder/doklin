@@ -15,8 +15,8 @@
 // Workers Free, past 10 ms of CPU), and the domain is told (`x-doklin-cut`),
 // for the Cloud panel. One that is safe to send twice — a read, and the
 // changes the worker answers sent again as it answered them once (`again`) —
-// is sent again after a pause, three times at most, as doklin does
-// (cli/src/http.rs).
+// is sent again after a pause, three times at most, saying so
+// (`x-doklin-again: 1`), as doklin does (cli/src/http.rs).
 //
 // Every request also says which release this page is (`x-doklin-client`,
 // cloud-worker/src/clients.ts: change both). The page is the worker's own, so
@@ -231,7 +231,7 @@ const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 export async function send(method: string, path: string, ask: Ask = {}): Promise<Response> {
   const again = !ask.keepalive && (ask.again ?? (method === "GET" || method === "HEAD"));
   for (let times = 1; ; times++) {
-    const res = await sendOnce(method, path, ask);
+    const res = await sendOnce(method, path, ask, times > 1);
     if (!(await isCutOff(res))) return res;
     countCutOff(Date.now());
     const wait = CUT_OFF_PAUSES_MS[times - 1];
@@ -243,7 +243,9 @@ export async function send(method: string, path: string, ask: Ask = {}): Promise
   }
 }
 
-async function sendOnce(method: string, path: string, ask: Ask): Promise<Response> {
+/** `again`: sent again after a cut-off, which the worker is told — only
+ *  then is it answered by what the try before may have done. */
+async function sendOnce(method: string, path: string, ask: Ask, again: boolean): Promise<Response> {
   const now = Date.now();
   const used = readUsed(now);
   used.sent += 1;
@@ -251,6 +253,7 @@ async function sendOnce(method: string, path: string, ask: Ask): Promise<Respons
     "x-doklin-device": deviceId(),
     "x-doklin-client": `web/${RELEASE}`,
     ...ask.headers,
+    ...(again ? { "x-doklin-again": "1" } : {}),
   };
   if (now - used.told >= REPORT_EVERY_MS) {
     headers["x-doklin-used"] = String(used.sent);
@@ -295,7 +298,7 @@ async function refusalOf(res: Response): Promise<Refused> {
     ? "Cloudflare’s requests for today are used up."
     : cutOff
       ? cut.again
-        ? `Cloudflare cut this request off ${cut.times} times in a row. Try again in a moment.`
+        ? `Cloudflare cut this request off ${cut.times} times in a row. It may have gone through: look before you try again.`
         : "Cloudflare cut this request off before the domain could answer. It may have gone through: look before you try again."
       : typeof body?.error === "string"
         ? body.error

@@ -19,7 +19,20 @@
 // the manifest's it was made to. A browser that held `over` holds the
 // manifest still, with this one change in it, and asks for nothing.
 
-import { acrossCalls, copyTo, moveAcross, moveWithin, removeDocument, removeVersion, removedAgain, repointPages, unpublishedBy, versionPath, type MoveAsk } from "./changes";
+import {
+  acrossCalls,
+  copyTo,
+  moveAcross,
+  moveWithin,
+  removeDocument,
+  removeVersion,
+  removedAgain,
+  repointPages,
+  sentAgain,
+  unpublishedBy,
+  versionPath,
+  type MoveAsk,
+} from "./changes";
 import { Refusal, commit, contentHash, newFileId, type Committed, type Tx } from "./commit";
 import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
@@ -157,8 +170,8 @@ export async function deleteDoc(c: WebCall): Promise<Response> {
     const at = locate(tx.index, path, version);
     if (at instanceof Refusal) return at;
     const { doc } = at;
-    // Asked again by whoever removed it a moment ago: answered as it was.
-    const again = () => removedAgain(tx, { stem: doc.stem, version });
+    // Sent again by whoever removed it a moment ago: answered as it was.
+    const again = () => (sentAgain(c.request) ? removedAgain(tx, { stem: doc.stem, version }) : null);
     if (!docExists(doc)) return again() ?? new Refusal(404, `there is no document at "${path}"`);
     const gone = version && !(version === "md" ? doc.md : doc.html) ? again() : null;
     if (gone) return gone;
@@ -180,7 +193,9 @@ export async function deleteFolder(c: WebCall): Promise<Response> {
 
   const made = await change(c, where, async (tx) => {
     const inside = tx.index.under(path);
-    if (inside.length === 0) return removedAgain(tx, { folder: path }) ?? new Refusal(404, `there is no folder "${path}"`);
+    if (inside.length === 0) {
+      return (sentAgain(c.request) ? removedAgain(tx, { folder: path }) : null) ?? new Refusal(404, `there is no folder "${path}"`);
+    }
     for (const e of inside) tx.remove(e.fid);
     // The folder as it is spelled, which is not always how it was named;
     // and the pages of what was in it, which went with it.
@@ -266,7 +281,7 @@ export async function postMove(c: WebCall): Promise<Response> {
   });
   const again = async (refused: Refusal): Promise<Response> => {
     const answer =
-      refused.status === 404
+      refused.status === 404 && sentAgain(c.request)
         ? await movedAgain(
             { ...who, origin: c.url.origin },
             { space: source.space, env: source.env, paths: [ask.from, nameOf(ask.from).stem] },

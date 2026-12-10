@@ -133,6 +133,8 @@ fn a_request_cloudflare_cut_off_is_asked_again_after_a_pause_counted_and_said() 
     assert_eq!(cut(&heads[2]), Some(format!("{}:1", day).as_str()), "said with the next request");
     assert_eq!(cut(&heads[3]), Some(format!("{}:2", day).as_str()));
     assert_eq!(used(&heads[3]), Some("4"));
+    let again = |head: &str| head.lines().any(|l| l.trim() == "x-doklin-again: 1");
+    assert!(!again(&heads[1]) && again(&heads[2]) && again(&heads[3]), "a request sent again says so");
     // Said again with the counts, every 15 minutes, for the rest of the week.
     assert_eq!(doklin(&home, &["ls"]).status.code(), Some(0));
     assert_eq!(cut(&worker.heads()[4]), None, "within 15 minutes, nothing is reported");
@@ -162,7 +164,7 @@ fn cut_off_four_times_is_said_in_a_sentence_and_a_login_is_never_asked_again() {
     let said = refusal(&ls);
     assert!(
         said["error"].as_str().unwrap().starts_with(&format!(
-            "Cloudflare cut this request to {} off 4 times — on Workers Free a request may use 10 ms of CPU. Running the same command again is safe",
+            "Cloudflare cut this request to {} off 4 times — on Workers Free a request may use 10 ms of CPU. A change may have gone through before it was cut off: look before running the command again.",
             worker.domain()
         )),
         "{}",

@@ -14,6 +14,7 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - Minimums, first on every `/api` request, before the routes that take no bearer and before the key (`src/clients.ts`): a client older than `MINIMUM_APP` (a Mac, `cli/`) or `MINIMUM_IOS` (`ios/`, compared by version, then build when the minimum names one; no build is older than any) → `410 {error}`, a sentence saying how to update. A `web/` release other than the worker's own (its `package.json` version) is refused the same way, whatever the minimums: the page is the worker's, so it is a tab left open across an update, and a reload fixes it. No header, a header that reads as none of these, and `+dev` are answered. `410` is this refusal's only use; `426` is the manifest's.
 - `x-doklin-used: <integer>` — the caller's requests today (UTC day) on this domain; any authenticated route, at most every 15 min. Upserted after the answer (`ctx.waitUntil`) into `usage` under the caller's `tokenId`, replacing its last report; a report within a minute of the last is not written; a malformed header is ignored. `fleetToday` = today's sum.
 - `x-doklin-cut: <day>:<n>[,<day>:<n>…]` — the caller's requests Cloudflare cut off (*Sent again*), by UTC day (`floor(ms / 86400000)`), the last `CUT_OFF_DAYS` (7) days; sent with `x-doklin-used`, and on the request right after a cut-off. Upserted after the answer into `cut_offs` under the caller's `tokenId`, each day replacing its last report; days outside the week are passed over, and a header with a malformed pair is ignored whole.
+- `x-doklin-again: 1` — this request is one its client sends again because Cloudflare cut the one before it off (*Sent again*).
 - Loop catchers, right after `authenticate`: `DEVICE_LIMIT` (a person's device) and `AGENT_LIMIT` (an agent's machine), keyed by `tokenId`, numbers in `wrangler.toml`'s `[[ratelimits]]`. Over → `429 {error: "This device is sending too many requests — it will slow down by itself."}` + `Retry-After: 60`, before anything else is done (its `x-doklin-used` included). Approximate, a loop catcher only: the refused request has been counted against the account already. A binding the env lacks is not checked.
 - Bearer kinds (`src/auth.ts`): `OWNER_TOKEN` → **the key**, nobody's sign-in: `GET /api/meta` and `POST /api/auth/recover` only, `403` elsewhere (`handleKey`, `api.ts`). `dka_…` → `agent_tokens` → `agent`; `dkw_…` → a browser's sign-in, `401` as a bearer (*Browser version*); else `tokens` → the person's role, read every request: `superadmin` when the `superadmin` row names them, else `members.role` (`owner` | `member`).
 - Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
@@ -97,10 +98,15 @@ of its own (`names_code`, `engine/src/cloud/remote.rs` and `cli/src/http.rs`
 ⇄ `namesCode`, `src/web/http.ts`: **change all three**; the `1027` page the
 same way). The request may have landed before it was stopped, so `doklin`
 sends every request again after 1, 2 and 4 s (a login excepted), a browser
-its reads and the changes below (`Ask.again`), and the engine's next pass
-sends what it owes. Each client counts its cut-offs (`x-doklin-cut`).
+its reads and the changes below (`Ask.again`), each marked `x-doklin-again:
+1`, and the engine's next pass sends what it owes. Each client counts its
+cut-offs (`x-doklin-cut`).
 
-A change sent again is answered as it was the first time:
+A change sent again is answered as it was the first time. The rules for a
+move, a delete and a comment read what the try before may have done, so they
+apply only to a request marked as sent again (`sentAgain`): the same thing
+asked anew is answered as things stand — a version removed a minute ago is
+not there, and the same words said twice are two comments.
 
 - **A move** by a browser or an agent is noted in D1 `moves` just before its
   manifest write (`commit`'s `before`): from, to, kind, who, the answer. The

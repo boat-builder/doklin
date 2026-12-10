@@ -43,7 +43,7 @@
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import { itemPath, takenIn, type Section, type SectionRow, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
-import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, removedAgain, repointPages, versionPath } from "./changes";
+import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, removedAgain, repointPages, sentAgain, versionPath } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import {
   Index,
@@ -858,8 +858,8 @@ export async function deleteDoc(c: Call): Promise<Response> {
       const at = locate(tx.index, path, flag);
       if (at instanceof Refusal) return at;
       const { doc } = at;
-      // Asked again by whoever removed it a moment ago: answered as it was.
-      const again = () => (dry ? null : removedAgain(tx, { stem: doc.stem, version: flag }));
+      // Sent again by whoever removed it a moment ago: answered as it was.
+      const again = () => (dry || !sentAgain(c.request) ? null : removedAgain(tx, { stem: doc.stem, version: flag }));
       if (!docExists(doc)) return again() ?? new Refusal(404, `there is no document at "${path}"`);
       const gone = flag && !(flag === "md" ? doc.md : doc.html) ? again() : null;
       if (gone) return gone;
@@ -871,7 +871,8 @@ export async function deleteDoc(c: Call): Promise<Response> {
   );
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
-  return json({ ...done.value, ...(done.wrote ? {} : { removed: false }) });
+  // A removal sent again writes nothing either, and is answered as it was.
+  return json({ ...done.value, ...(dry ? { removed: false } : {}) });
 }
 
 /* ---------- Moving ---------- */
@@ -946,7 +947,7 @@ export async function postMove(c: Call): Promise<Response> {
     const was = storedPath(source, from, true);
     const now = storedPath(dest, to, true);
     const answer =
-      refused.status === 404 && !dryRun && was !== null && now !== null
+      refused.status === 404 && !dryRun && sentAgain(c.request) && was !== null && now !== null
         ? await movedAgain(
             { ...who, origin: c.url.origin },
             { space: source.space, env: source.env, paths: [was, nameOf(was).stem] },

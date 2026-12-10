@@ -21,7 +21,7 @@ import { change, notBound, openTree, refuse, type Call } from "./agentCall";
 import { documentAt } from "./agentDocs";
 import { PersonDocs, commentLinks, commentLinksWritten, sectionOfCall, type From } from "./agentLinks";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
-import { AGAIN_MS } from "./changes";
+import { AGAIN_MS, sentAgain } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import { askedVersion, versionFlag, type Doc, type Version } from "./documents";
 import { json, readJsonObject } from "./http";
@@ -351,8 +351,8 @@ export async function postComment(c: Call): Promise<Response> {
     // differ from its own round trip — and the app's next save of the
     // document would rewrite the sidecar to say so.
     const entry: CommentEntry = { author: sanitizeAuthor(who.name), at: Math.floor(tx.now / 1000) * 1000, body: said };
-    // The same comment asked again is not said twice.
-    const again = saidAgain(doc, open, thread ? { thread } : { on, version: asked ?? (doc.md ? "md" : "html") }, entry);
+    // The same comment sent again is not said twice.
+    const again = sentAgain(c.request) ? saidAgain(doc, open, thread ? { thread } : { on, version: asked ?? (doc.md ? "md" : "html") }, entry) : null;
     if (again) return { answer: again, told: null };
     const value = thread ? reply(doc, open, thread, entry) : await start(tx, doc, open, on, asked, entry);
     if (value instanceof Refusal) return value;

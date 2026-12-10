@@ -13,9 +13,9 @@
 //! Cloudflare's page for a request it cut off (error 1102: on Workers Free,
 //! past 10 ms of CPU) is asked again after a pause, three times at most, and
 //! counted (`x-doklin-cut`). Every request this program makes can be sent
-//! twice: a change cut off once it had landed is answered, sent again, as
-//! it was (cloud-worker/src/moves.ts and the routes beside it) — all but a
-//! login, whose code is spent once.
+//! twice: a change cut off once it had landed is answered, sent again
+//! (`x-doklin-again: 1`), as it was (cloud-worker/README.md *Sent again*) —
+//! all but a login, whose code is spent once.
 
 use std::collections::HashMap;
 use std::io::IsTerminal;
@@ -116,7 +116,13 @@ impl Client {
         let mut cut = 0;
         loop {
             let report = usage::count(self.domain(), reports)?;
-            let reply = self.once(method, &url, headers, body, report)?;
+            // Sent again after a cut-off, it says so: only then is it answered
+            // by what the try before may have done.
+            let mut sending = headers.to_vec();
+            if cut > 0 {
+                sending.push(("x-doklin-again", "1"));
+            }
+            let reply = self.once(method, &url, &sending, body, report)?;
             // Below 400 is an answer; the rest is a refusal, a wait or a limit.
             if reply.status < 400 {
                 return Ok(reply);
@@ -149,7 +155,7 @@ impl Client {
                                 )
                             } else {
                                 format!(
-                                    "Cloudflare cut this request to {} off {} times — on Workers Free a request may use 10 ms of CPU. Running the same command again is safe: what it changes is not changed twice. If it keeps happening, the workspace's Cloud panel counts it.",
+                                    "Cloudflare cut this request to {} off {} times — on Workers Free a request may use 10 ms of CPU. A change may have gone through before it was cut off: look before running the command again. If it keeps happening, the workspace's Cloud panel counts it.",
                                     self.domain(),
                                     cut + 1
                                 )
