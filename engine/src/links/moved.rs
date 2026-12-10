@@ -504,6 +504,29 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_to_a_name_with_a_hash_writes_the_links_to_it_percent_encoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "Library/Briefs/brief.md", "# Brief\n");
+        write(root, "Library/q1.md", "[brief](Briefs/brief.md#numbers) and [the brief](Briefs/brief.md)\n");
+        write(root, "Library/q1.meta.jsonl", &meta(&[("Briefs/brief.md", "f-brief")]));
+        let ask = moved(root, &[("Library/Briefs/brief.md", "f-brief")], &[("Library/Briefs/brief.md", "Library/Briefs/Brief #5?.md")]);
+        let did = rewrite(&Cache::default(), "/ws", &ask, &|_| {});
+        assert_eq!(did.written, ["Library/q1.md"]);
+        assert_eq!(read(root, "Library/q1.md"), "[Brief #5?](<Briefs/Brief %235%3F.md#numbers>) and [the brief](<Briefs/Brief %235%3F.md>)\n");
+        assert_eq!(read(root, "Library/q1.meta.jsonl"), meta(&[("Briefs/Brief #5?.md", "f-brief")]));
+        // And it links there still, for Linked from.
+        let ask = super::super::Ask {
+            workspace: "w-here".to_string(),
+            sections: vec![section(root, "", "Library"), section(root, "p-me", "My files")],
+            section: String::new(),
+            rel: "Briefs/Brief #5?.md".to_string(),
+            files: vec!["f-brief".to_string()],
+        };
+        assert_eq!(super::super::linkers(&Cache::default(), "/ws", &ask), ["Library/q1.md"]);
+    }
+
+    #[test]
     fn a_move_writes_a_notes_links_as_the_worker_writes_them() {
         let cases = fixture()["moved"].as_array().expect("moved").clone();
         assert!(cases.len() >= 30, "the cases were not read");

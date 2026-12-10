@@ -49,6 +49,7 @@ import { $ctx, $prose, $remark } from "@milkdown/kit/utils";
 import {
   documentName,
   fileByPath,
+  hrefOf,
   keyTarget,
   linkKey,
   linksToSave,
@@ -203,7 +204,7 @@ function readNote(tree: MdNode, ctx: Ctx) {
     for (const node of linkNodes(tree)) {
       const key = linkKey(node.url!)!;
       const target = paste.from === null ? null : keyTarget(key, paste.from);
-      const href = note && target ? relativePath(note.path, target) + destinationRest(node.url!) : node.url!;
+      const href = note && target ? hrefOf(relativePath(note.path, target)) + destinationRest(node.url!) : node.url!;
       node.url = href;
       const record = paste.records.find((r) => r.id === key);
       if (record) node.doklin = { file: record.file, made: true, href, words: plainText(node), wrote: null, said: null };
@@ -556,7 +557,7 @@ export function readsAs(ctx: Ctx, disk: { markdown: string } & NoteRecords, mine
 export function insertDocumentLink(view: EditorView, from: number, to: number, doc: WorkspaceDocument, ctx: LinkContext) {
   const { schema } = view.state;
   const words = documentName(doc.path);
-  const href = ctx.note ? relativePath(ctx.note.path, doc.path) : doc.path;
+  const href = hrefOf(ctx.note ? relativePath(ctx.note.path, doc.path) : doc.path);
   const doklin: LinkFile | null = doc.fileId ? { file: doc.fileId, made: true, href, words, wrote: null, said: null } : null;
   const link = schema.marks.link.create({ href, title: null, doklin });
   const around = view.state.doc.resolve(from).marks().filter((m) => m.type !== schema.marks.link);

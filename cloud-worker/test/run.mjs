@@ -7448,6 +7448,48 @@ await test("links: what a document links to and what links to it — as its agen
   assert.ok(db.value("SELECT COUNT(*) FROM links WHERE target = ?", entryAt(storedManifest(), "Other/renamed.md")[0]) >= 2);
 });
 
+await test("links: a name with a # or a ? is linked percent-encoded — a move writes it so, it is linked from and to, and a write that spells it as it is hears that the link opens nothing", async () => {
+  const pat = as(PAT_BOT);
+  assert.equal((await put(pat, "Library/Briefs/brief", "Numbers.\n")).status, 201);
+  const hub = "[brief](brief.md#numbers) and [the brief](brief.md)\n";
+  assert.equal((await put(pat, "Library/Briefs/hub", hub)).status, 201);
+  const [brief] = entryAt(storedManifest(), "Briefs/brief.md");
+
+  const moved = await pat("/api/agent/move", { method: "POST", body: { from: "Library/Briefs/brief", to: "Library/Briefs/Growth Intelligence Brief #5?" } });
+  assert.equal(moved.status, 200, moved.text);
+  assert.deepEqual(moved.json.links, { rewritten: 1, left: 0 });
+  assert.equal(
+    textAt("Briefs/hub.md"),
+    "[Growth Intelligence Brief #5?](<Growth Intelligence Brief %235%3F.md#numbers>) and [the brief](<Growth Intelligence Brief %235%3F.md>)\n",
+    "the # and the ? of its name are %23 and %3F; the heading after them stays",
+  );
+  assert.deepEqual(linkRecordsOf(textAt("Briefs/hub.meta.jsonl")), [{ id: "Growth Intelligence Brief #5?.md", file: brief }], "filed under the name");
+  assert.deepEqual((await pat(linksUrl("Library/Briefs/hub", "&from=1"))).json.from, [
+    { words: "Growth Intelligence Brief #5?", path: "Library/Briefs/Growth Intelligence Brief #5?" },
+    { words: "the brief", path: "Library/Briefs/Growth Intelligence Brief #5?" },
+  ]);
+  assert.deepEqual((await pat(linksUrl("Library/Briefs/Growth Intelligence Brief #5?", "&to=1"))).json.to, [{ path: "Library/Briefs/hub" }]);
+
+  // An agent's own link: written as the apps write it, it gets its record;
+  // spelled as the name is, it leads to "Growth Intelligence Brief " and the
+  // write says so, with the link that opens it.
+  const right = await put(pat, "Library/Briefs/right", "See [the brief](<Growth Intelligence Brief %235%3F.md>).\n");
+  assert.equal(right.status, 201, right.text);
+  assert.equal(right.json.notes, undefined);
+  assert.deepEqual(linkRecordsOf(textAt("Briefs/right.meta.jsonl")), [{ id: "Growth Intelligence Brief #5?.md", file: brief }]);
+  const spelled = "See [the brief](<Growth Intelligence Brief #5?.md>), [its numbers](<Growth Intelligence Brief %235%3F.md#numbers>) and [this](#see).\n";
+  const wrong = await put(pat, "Library/Briefs/wrong", spelled);
+  assert.equal(wrong.status, 201, wrong.text);
+  assert.deepEqual(wrong.json.notes, [
+    '[the brief](<Growth Intelligence Brief #5?.md>) opens no document: in a link\'s address # begins a heading and ? a query, so it leads to "Growth Intelligence Brief ". Write # as %23, ? as %3F and % as %25: [the brief](<Growth Intelligence Brief %235%3F.md>).',
+  ]);
+  assert.equal(textAt("Briefs/wrong.md"), spelled, "a note only tells: the text is stored as it was sent");
+  assert.deepEqual(linkRecordsOf(textAt("Briefs/wrong.meta.jsonl")), [{ id: "Growth Intelligence Brief #5?.md", file: brief }], "the one written right has its record");
+  const rev = Number((await pat(docUrl("Library/Briefs/wrong"))).headers.get("x-doklin-rev"));
+  const later = await pat(docUrl("Library/Briefs/wrong"), { method: "PUT", body: `${spelled}\nMore.\n`, headers: { "if-rev": String(rev) } });
+  assert.equal(later.json.notes, undefined, "a link the note already had is not this write's");
+});
+
 await test("links: a comment links a document as a note does — an agent's comment gets each link its record by its path, a read of the comments says what each opens now, as its person can open it, and a write of the text keeps the records comments go by", async () => {
   const [pat, alice] = [as(PAT_BOT), as(ALICE_BOT)];
   for (const [p, text] of [

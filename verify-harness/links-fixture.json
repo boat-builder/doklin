@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes, and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; `said` is the words of each comment on the note, where it has any; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen: `share` the share or the private library it is in, where the app names one), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on, `share` as for whoCanOpen), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/ (`key`, `target`, `relativePath`, `written`, `moved`, `inWords`, `sidecar`). Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes and the destination a note writes for it (`relativePath`: `href`, the path with `%`, `#` and `?` percent-encoded), and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; `said` is the words of each comment on the note, where it has any; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen: `share` the share or the private library it is in, where the app names one), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on, `share` as for whoCanOpen), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/ (`key`, `target`, `relativePath`, `written`, `moved`, `inWords`, `sidecar`). Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -36,6 +36,26 @@
     {
       "href": "100%.md",
       "key": "100%.md"
+    },
+    {
+      "href": "100%25 done.md",
+      "key": "100% done.md"
+    },
+    {
+      "href": "../Briefs/Growth Intelligence Brief %235.md",
+      "key": "../Briefs/Growth Intelligence Brief #5.md"
+    },
+    {
+      "href": "What next%3F.md#answers",
+      "key": "What next?.md"
+    },
+    {
+      "href": "%23launch/plan.md",
+      "key": "#launch/plan.md"
+    },
+    {
+      "href": "Growth Intelligence Brief #5.md",
+      "key": null
     },
     {
       "href": " page.HTML ",
@@ -128,32 +148,62 @@
     {
       "from": "Library/Roadmap/q1.md",
       "to": "Shared with me/Board/board-plan.md",
-      "path": "../../Shared with me/Board/board-plan.md"
+      "path": "../../Shared with me/Board/board-plan.md",
+      "href": "../../Shared with me/Board/board-plan.md"
     },
     {
       "from": "Library/Roadmap/q1.md",
       "to": "Library/Roadmap/plan.md",
-      "path": "plan.md"
+      "path": "plan.md",
+      "href": "plan.md"
     },
     {
       "from": "Library/Roadmap/q1.md",
       "to": "Library/Roadmap/old/plan.md",
-      "path": "old/plan.md"
+      "path": "old/plan.md",
+      "href": "old/plan.md"
     },
     {
       "from": "Library/Roadmap/q1.md",
       "to": "Library/GTM/launch-plan.md",
-      "path": "../GTM/launch-plan.md"
+      "path": "../GTM/launch-plan.md",
+      "href": "../GTM/launch-plan.md"
     },
     {
       "from": "Library/q1.md",
       "to": "Library/Roadmap/x.md",
-      "path": "Roadmap/x.md"
+      "path": "Roadmap/x.md",
+      "href": "Roadmap/x.md"
     },
     {
       "from": "My files/a/b/c.md",
       "to": "Library/x.md",
-      "path": "../../../Library/x.md"
+      "path": "../../../Library/x.md",
+      "href": "../../../Library/x.md"
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "to": "Library/Briefs/Growth Intelligence Brief #5.md",
+      "path": "../Briefs/Growth Intelligence Brief #5.md",
+      "href": "../Briefs/Growth Intelligence Brief %235.md"
+    },
+    {
+      "from": "Library/q1.md",
+      "to": "Library/Ask/What next?.md",
+      "path": "Ask/What next?.md",
+      "href": "Ask/What next%3F.md"
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "to": "Library/Roadmap/100% done.md",
+      "path": "100% done.md",
+      "href": "100%25 done.md"
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "to": "Library/#launch/a%20b?.md",
+      "path": "../#launch/a%20b?.md",
+      "href": "../%23launch/a%2520b%3F.md"
     }
   ],
   "documents": [
@@ -190,6 +240,11 @@
     {
       "path": "Library/moving.md",
       "fileId": "f-moving",
+      "section": null
+    },
+    {
+      "path": "Library/Briefs/Growth Intelligence Brief #5.md",
+      "fileId": "f-brief",
       "section": null
     }
   ],
@@ -446,6 +501,41 @@
       "by": "path",
       "opens": null,
       "shown": "launch-plan"
+    },
+    {
+      "about": "a # in a name, written %23: by its path",
+      "note": "Library/Roadmap/q1.md",
+      "records": [],
+      "href": "../Briefs/Growth Intelligence Brief %235.md",
+      "words": "Growth Intelligence Brief #5",
+      "by": "path",
+      "opens": "Library/Briefs/Growth Intelligence Brief #5.md",
+      "shown": "Growth Intelligence Brief #5"
+    },
+    {
+      "about": "a # in a name, written %23: by its record, which files the name decoded",
+      "note": "Library/Roadmap/q1.md",
+      "records": [
+        {
+          "id": "../Briefs/Brief 5.md",
+          "file": "f-brief"
+        }
+      ],
+      "href": "../Briefs/Brief 5.md",
+      "words": "Brief 5",
+      "by": "record",
+      "opens": "Library/Briefs/Growth Intelligence Brief #5.md",
+      "shown": "Growth Intelligence Brief #5"
+    },
+    {
+      "about": "a # written as it is begins a heading: what is before it names no document",
+      "note": "Library/Roadmap/q1.md",
+      "records": [],
+      "href": "../Briefs/Growth Intelligence Brief #5.md",
+      "words": "Growth Intelligence Brief #5",
+      "by": null,
+      "opens": null,
+      "shown": "Growth Intelligence Brief #5"
     }
   ],
   "written": [
@@ -1729,6 +1819,116 @@
         "text": "[plan-2026](archive/plan-2026.md)\n",
         "records": []
       }
+    },
+    {
+      "about": "a document renamed to a name with a # and a ?: each link writes them percent-encoded, a fragment after them kept",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "See [brief](../Briefs/brief.md#numbers) and [the brief](../Briefs/brief.md).\n",
+      "records": [
+        {
+          "id": "../Briefs/brief.md",
+          "file": "f-brief"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-brief",
+          "section": null,
+          "path": "Library/Briefs/brief.md",
+          "to": {
+            "path": "Library/Briefs/Brief #5 — what next?.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "See [Brief #5 — what next?](<../Briefs/Brief %235 — what next%3F.md#numbers>) and [the brief](<../Briefs/Brief %235 — what next%3F.md>).\n",
+        "records": [
+          {
+            "id": "../Briefs/Brief #5 — what next?.md",
+            "file": "f-brief"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a note whose links name a # and a ? moves: they are written from its new place, still percent-encoded",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null,
+        "to": {
+          "path": "Library/Archive/2026/q1.md",
+          "section": null
+        }
+      },
+      "md": "[Growth Intelligence Brief #5](<../Briefs/Growth Intelligence Brief %235.md>) and [What next?](<What next%3F.md>)\n",
+      "records": [
+        {
+          "id": "../Briefs/Growth Intelligence Brief #5.md",
+          "file": "f-brief"
+        },
+        {
+          "id": "What next?.md",
+          "file": "f-next"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-brief",
+          "section": null,
+          "path": "Library/Briefs/Growth Intelligence Brief #5.md"
+        },
+        {
+          "fileId": "f-next",
+          "section": null,
+          "path": "Library/Roadmap/What next?.md"
+        }
+      ],
+      "to": {
+        "text": "[Growth Intelligence Brief #5](<../../Briefs/Growth Intelligence Brief %235.md>) and [What next?](<../../Roadmap/What next%3F.md>)\n",
+        "records": [
+          {
+            "id": "../../Briefs/Growth Intelligence Brief #5.md",
+            "file": "f-brief"
+          },
+          {
+            "id": "../../Roadmap/What next?.md",
+            "file": "f-next"
+          }
+        ]
+      }
+    },
+    {
+      "about": "a folder renamed to a name with a #: a link by its path alone to a note with a % in its name gets its record and follows, every one of them encoded",
+      "note": {
+        "path": "Library/index.md",
+        "section": null
+      },
+      "md": "[100% done](<Notes/100%25 done.md>)\n",
+      "records": [],
+      "docs": [
+        {
+          "fileId": "f-done",
+          "section": null,
+          "path": "Library/Notes/100% done.md",
+          "to": {
+            "path": "Library/Notes #2/100% done.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "[100% done](<Notes %232/100%25 done.md>)\n",
+        "records": [
+          {
+            "id": "Notes #2/100% done.md",
+            "file": "f-done"
+          }
+        ]
+      }
     }
   ],
   "inWords": [
@@ -2117,7 +2317,7 @@
         "fileId": "f-pct",
         "section": null
       },
-      "link": "[100%](100%.md)",
+      "link": "[100%](100%25.md)",
       "record": {
         "id": "100%.md",
         "file": "f-pct"
@@ -2160,6 +2360,32 @@
       "record": {
         "id": "under_score*star.md",
         "file": "f-under"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Briefs/Growth Intelligence Brief #5.md",
+        "fileId": "f-brief",
+        "section": null
+      },
+      "link": "[Growth Intelligence Brief #5](<../Briefs/Growth Intelligence Brief %235.md>)",
+      "record": {
+        "id": "../Briefs/Growth Intelligence Brief #5.md",
+        "file": "f-brief"
+      }
+    },
+    {
+      "from": "Library/Roadmap/q1.md",
+      "doc": {
+        "path": "Library/Roadmap/What next?.md",
+        "fileId": "f-next",
+        "section": null
+      },
+      "link": "[What next?](<What next%3F.md>)",
+      "record": {
+        "id": "What next?.md",
+        "file": "f-next"
       }
     }
   ],
@@ -2433,6 +2659,25 @@
       ]
     },
     {
+      "about": "a comment's link to a name with a #, written %23, found by its path: filed under the name",
+      "note": [],
+      "bodies": [
+        "see [the brief](<../Briefs/Growth Intelligence Brief %235.md>), not [this](<../Briefs/Growth Intelligence Brief #5.md>)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "../Briefs/Growth Intelligence Brief #5.md",
+          "file": "f-brief"
+        }
+      ]
+    },
+    {
       "about": "sorted by id",
       "note": [
         {
@@ -2481,6 +2726,7 @@
         "Library/Roadmap/new.md",
         "Library/GTM/launch-plan-v2.md",
         "Shared with me/Board/board-plan.md",
+        "Library/Briefs/Growth Intelligence Brief #5.md",
         "Library/moving.md",
         "Shared with me/Board/moving.md",
         "My files/todo.md"

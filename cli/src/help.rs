@@ -183,8 +183,9 @@ A comment is one line of plain words. Two things in it are read:
   @Maya Chen                   mentions her, as in a document's text (doklin help
                                documents). The answer says who is newly mentioned.
   [plan](../Projects/plan.md)  links another document, as in a document's text: the
-                               path starts from the commented document's folder.
-                               The answer says what each link opens. A link keeps
+                               path starts from the commented document's folder,
+                               and a # in a name is %23 (doklin help agent). The
+                               answer says what each link opens. A link keeps
                                opening its document when that is renamed or moved.
 
 Nothing else in a comment is formatting. A comment is kept as it was written:
@@ -632,11 +633,13 @@ What matters here
     path: it opens in their Doklin app, for whoever can see the document. It is
     not public — publishing is. A rename or a move keeps the link.
   · Inside a document, link to another one with an ordinary markdown link and
-    the path from this document's folder: [plan](../Projects/plan.md). It keeps
-    working when that document is renamed or moved: a move writes the new path
-    into the notes that link to it. doklin links <doc> lists what a document
-    links to, and what links to it. A comment links a document the same way
-    (doklin help comments).
+    the path from this document's folder: [plan](../Projects/plan.md). A path
+    with a space goes in <…>. As in any address, # begins a heading, so a # in
+    a name is %23, a ? %3F and a % %25: [Brief #5](<Brief %235.md>).
+    It keeps working when that document is renamed or moved: a move writes the
+    new path into the notes that link to it. doklin links <doc> lists what a
+    document links to, and what links to it. A comment links a document the
+    same way (doklin help comments).
   · Set a document's tags with doklin tag <doc> status=Done, to a value that
     doklin tags lists. Never invent one: ask the person you work for, and add
     it with doklin tags add only when they agree (doklin help tags).

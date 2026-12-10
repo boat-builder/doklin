@@ -5,8 +5,10 @@
 // link that can't be opened is greyed and not followed by its path; a rename
 // while the note is open relinks it, outside the undo history; the `@` list
 // picks a document, says who can open one in a narrower section, and leaves
-// typed text alone; and a copy carries the links' records to a paste into a
-// note in another folder, while what other apps are given holds none of them.
+// typed text alone; a name with a # or a ? is written percent-encoded, after
+// a rename and from the list; and a copy carries the links' records to a
+// paste into a note in another folder, while what other apps are given holds
+// none of them.
 // And people (src/personNode.ts, src/docPeople.ts): a mention is a pill with
 // its person's name now, greyed for somebody removed; the list offers a
 // date, the people who can open the note, then everyone else, then
@@ -863,6 +865,37 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
   );
 }
 
+/* ---------- A name with a # or a ? ---------- */
+// Written as it is, a # in a destination begins a heading and a ? a query:
+// every destination the editor writes has them percent-encoded.
+{
+  await page.evaluate((docs) => window.__setDocs(docs), RENAMED.map((d) => (d.fileId === "f-notes" ? { ...d, path: "Library/Roadmap/Brief #5?.md" } : d)));
+  const renamed = await poll(async () => (await linksOf("q1")).find((l) => l.words === "Brief #5?"));
+  const now = await said("q1", "relinked");
+  step(
+    "a document renamed to a name with a # and a ?: its link writes them %23 and %3F, filed under the name",
+    renamed?.href === "Brief %235%3F.md" && now.md.includes("[Brief #5?](<Brief %235%3F.md>)") && now.records["Brief #5?.md"] === "f-notes",
+    `${JSON.stringify(renamed)} ${now.md.split("\n").find((l) => l.includes("Brief")) ?? ""}`,
+  );
+  await page.click(`${editor("q1")} a[href="Brief %235%3F.md"]`);
+  const opened = await page.evaluate(() => window.__said.q1.opened.at(-1));
+  step("and a click hands on that destination, which reads back as the name", JSON.stringify(opened) === JSON.stringify({ href: "Brief %235%3F.md", closed: false }), JSON.stringify(opened));
+
+  await page.click(`${editor("q1")} p:last-of-type`);
+  await page.keyboard.press("End");
+  await page.keyboard.type(" @brief");
+  await poll(async () => (await menu())?.[0]?.name === "Brief #5?");
+  await page.keyboard.press("Enter");
+  await poll(async () => !(await menu()));
+  await page.waitForTimeout(400);
+  const picked = await said("q1");
+  const last = picked.md.split("\n").filter((l) => l.startsWith("Last")).join(" ");
+  step("picked from the @ list, it is written the same way", last.endsWith("[Brief #5?](<Brief %235%3F.md>) "), JSON.stringify(last));
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.evaluate((docs) => window.__setDocs(docs), RENAMED);
+  await poll(async () => (await linksOf("q1")).some((l) => l.words === "notes"));
+}
+
 /* ---------- The iPhone's editor page, driven as the app drives it ---------- */
 {
   const phone = await browser.newPage({ viewport: { width: 390, height: 760 } });
@@ -922,6 +955,18 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
       now?.markdown === relinked.markdown &&
       JSON.stringify(now.links) === JSON.stringify(relinked.links),
     JSON.stringify(relinked),
+  );
+  await phone.evaluate(() =>
+    window.doklin.documents([
+      { path: "Library/GTM/Brief #5?.md", fileId: "f-launch", section: null },
+      { path: "Library/Roadmap/phone.md", fileId: "f-phone", section: null },
+    ]),
+  );
+  const hashed = await poll(() => phone.evaluate(() => window.doklinMessages.filter((m) => m.kind === "relinked")[1]));
+  step(
+    "renamed to a name with a # and a ?, its link writes them %23 and %3F, filed under the name",
+    hashed?.markdown.includes("[Brief #5?](<../GTM/Brief %235%3F.md>)") && hashed.links.some(([id, file]) => id === "../GTM/Brief #5?.md" && file === "f-launch"),
+    JSON.stringify(hashed),
   );
 
   // People: the page is handed whom the note can mention and who can open

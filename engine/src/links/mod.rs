@@ -404,6 +404,21 @@ mod tests {
     }
 
     #[test]
+    fn a_name_with_a_hash_or_a_question_mark_is_linked_percent_encoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "Library/Briefs/Growth Intelligence Brief #5?.md", "# Brief\n");
+        // By its path, as every app writes it, and by its record.
+        write(root, "Library/a.md", "[brief](<Briefs/Growth Intelligence Brief %235%3F.md#numbers>)\n");
+        write(root, "Library/b.md", "[brief](<Briefs/Brief 5.md>)\n");
+        write(root, "Library/b.meta.jsonl", &meta(&[("Briefs/Brief 5.md", "f-brief")]));
+        // Written as it is, its # begins a heading: no link to the brief.
+        write(root, "Library/c.md", "[brief](<Briefs/Growth Intelligence Brief #5?.md>)\n");
+        let found = linkers(&Cache::default(), "/ws", &asked(root, "", "Briefs/Growth Intelligence Brief #5?.md", &["f-brief"]));
+        assert_eq!(found, ["Library/a.md", "Library/b.md"]);
+    }
+
+    #[test]
     fn a_copy_link_names_its_file_in_its_own_workspace() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

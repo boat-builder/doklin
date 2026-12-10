@@ -13,14 +13,15 @@
 // (verify-harness/doclinks.test.mjs). The worker imports it too. The
 // iPhone has a port of it (ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift),
 // held to the same cases (verify-harness/links-fixture.json): its reader
-// resolves links with `linkKey`, `resolveLink` and `shownWords`; its
-// comments write and file theirs with `linksInWords`, `markdownDestination`,
-// `wordsLink`, `wordsRecord`, `opensForReaders` and `linksForSidecar`; and
-// the `@` list of a comment's field offers documents with `documentsFor`,
-// `sectionName`, `folderWithin`, `whoCanOpen` and `pickNotice`. Change both.
-// The engine has its own port of what it writes a note's links by after a
-// move (engine/src/links/), `linksInWords` and `linksForSidecar` among it,
-// held to the same cases: change both there too.
+// resolves links with `linkKey`, `resolveLink`, `shownWords` and `hrefOf`;
+// its comments write and file theirs with `linksInWords`, `hrefOf`,
+// `markdownDestination`, `wordsLink`, `wordsRecord`, `opensForReaders` and
+// `linksForSidecar`; and the `@` list of a comment's field offers documents
+// with `documentsFor`, `sectionName`, `folderWithin`, `whoCanOpen` and
+// `pickNotice`. Change both. The engine has its own port of what it writes
+// a note's links by after a move (engine/src/links/), `hrefOf`,
+// `linksInWords` and `linksForSidecar` among it, held to the same cases:
+// change both there too.
 
 import type { LinkRecord, PersonRecord } from "./metaFile";
 
@@ -147,8 +148,10 @@ export function keyTarget(key: string, from: string): string | null {
   return path === "" || path === ".." || path.startsWith("../") ? null : path;
 }
 
-/** The destination a note at `from` writes for the document at `to`: the
- *  path between their folders. Both are workspace-relative. */
+/** The path from the note at `from` to the document at `to`, between their
+ *  folders; both are workspace-relative. It is the key a link from one to
+ *  the other is filed under, and the destination the note writes for it is
+ *  this as `hrefOf` says it. */
 export function relativePath(from: string, to: string): string {
   const mine = folderOf(from).split("/").filter(Boolean);
   const theirs = to.split("/");
@@ -157,10 +160,23 @@ export function relativePath(from: string, to: string): string {
   return [...mine.slice(same).map(() => ".."), ...theirs.slice(same)].join("/");
 }
 
-/** A path as markdown writes it as a link's destination: inside `<…>` when
- *  it holds a space or anything else that would end it there. */
-export function markdownDestination(path: string): string {
-  return /[\s()<>]/.test(path) ? `<${path.replace(/[\\<>]/g, (c) => `\\${c}`)}>` : path;
+const ESCAPED: Record<string, string> = { "%": "%25", "#": "%23", "?": "%3F" };
+
+/** A path as a link's destination says it: `%`, `#` and `?` percent-encoded,
+ *  since in a destination `#` begins a heading, `?` a query and `%` an
+ *  escape, and a name may hold any of them (a note called "Brief #5"). So
+ *  `linkKey` reads the path back whatever it holds, and so does any other
+ *  reader of markdown. Nothing else is encoded: a space is markdown's to
+ *  write (`markdownDestination`). The engine's `href_of` and the iPhone's
+ *  `DocLinks.href(of:)` (Links.swift) are this: change all three. */
+export function hrefOf(path: string): string {
+  return path.replace(/[%#?]/g, (c) => ESCAPED[c]);
+}
+
+/** A destination as markdown writes it: inside `<…>` when it holds a space
+ *  or anything else that would end it there. */
+export function markdownDestination(href: string): string {
+  return /[\s()<>]/.test(href) ? `<${href.replace(/[\\<>]/g, (c) => `\\${c}`)}>` : href;
 }
 
 /** A document's name as a link to it says it: its file name without the
@@ -351,7 +367,7 @@ export function shownLink(from: string, link: { href: string; words: string }, d
   if (key === null) return link;
   const now = relativePath(from, doc.path);
   return {
-    href: now === key ? link.href : now + splitDestination(link.href.trim()).rest,
+    href: now === key ? link.href : hrefOf(now) + splitDestination(link.href.trim()).rest,
     words: isNamedLink(link.words, key) ? documentName(doc.path) : link.words,
   };
 }
@@ -463,14 +479,14 @@ function linkAt(text: string, at: number): FoundLink | null {
  *  name as the words, the path between the two as the destination. */
 export function wordsLink(from: string, doc: WorkspaceDocument): string {
   const words = documentName(doc.path).replace(/[\\[\]]/g, (c) => `\\${c}`);
-  return `[${words}](${markdownDestination(relativePath(from, doc.path))})`;
+  return `[${words}](${markdownDestination(hrefOf(relativePath(from, doc.path)))})`;
 }
 
 /** The record a document picked in a comment's box files, so that the link
  *  `wordsLink` writes is to that file whatever is at its path later; null
  *  for a document with no file id yet (never synced), which a path finds. */
 export function wordsRecord(from: string, doc: WorkspaceDocument): LinkRecord | null {
-  const id = linkKey(relativePath(from, doc.path));
+  const id = linkKey(hrefOf(relativePath(from, doc.path)));
   return id !== null && doc.fileId ? { id, file: doc.fileId } : null;
 }
 

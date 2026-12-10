@@ -4,7 +4,9 @@
 // Markdown, each written in a form other readers of Markdown ignore, and an
 // agent learns each one here, at the write where it first meets it: a
 // heading that is a second title, a table's colours, a callout or a drawing
-// that will not draw, table comments a rewrite left out. Nothing is said
+// that will not draw, table comments a rewrite left out; and a link whose
+// `#` or `?` cuts a document's name short, which no reader of Markdown
+// opens and which an agent rarely sees for itself. Nothing is said
 // otherwise, so none of it rides in an agent's context until it matters,
 // and every new conversation meets it the same way, since nothing is
 // remembered. A note only tells: the text is stored as it was sent.
@@ -22,15 +24,19 @@ import { Lexer, type Token, type Tokens } from "marked";
 import { leadTitle } from "./render";
 import { basename, dirOf } from "./workspace";
 import { hasExtension } from "./documents";
+import { linksIn } from "./noteLinks";
 import { CALLOUT_KINDS, parseCalloutMarker } from "../../src/calloutTypes";
 import { stripComments } from "../../src/criticMarkup";
 import { isDrawingLanguage, sanitizeDrawing } from "../../src/drawingSvg";
 import { splitFrontmatter } from "../../src/frontmatter";
+import { hrefOf, linkKey, markdownDestination } from "../../src/docLinks";
 import { FROZEN, TABLE_COLOURS, colourNamed, readMark, writeMark } from "../../src/tableColour";
 import { titleProblem } from "../../src/titleText";
 
 /** At most this many sentences about comments that draw nothing; the rest are counted. */
 const MAX_UNDRAWN = 3;
+/** At most this many sentences about links a `#` or a `?` cuts short. */
+const MAX_CUT = 3;
 
 /**
  * The notes on a markdown write: `before` is the note as stored (null for a
@@ -46,7 +52,49 @@ export function notesOn(before: string | null, after: string, path: string): str
   if (added.some((line) => mayNeedReading(line, drawn))) notes.push(...readNotes(before ?? "", after, added));
   const lost = lostNote(before ?? "", after);
   if (lost) notes.push(lost);
+  if (added.some((line) => line.includes("](") && /[#?]/.test(line))) notes.push(...cutNotes(after, added));
   return notes;
+}
+
+/* ---------- A link a # or a ? cuts short ----------
+
+   In a link's address `#` begins a heading and `?` a query, in Doklin as in
+   every reader of Markdown, so a link to a document whose name holds one
+   ("Brief #5") written as the name is spelled leads to the name before it,
+   which is no document, and opens nothing anywhere. Every app writes those
+   percent-encoded (`hrefOf`, src/docLinks.ts); the note gives the link as
+   they would. */
+
+function cutNotes(after: string, added: readonly string[]): string[] {
+  const notes: string[] = [];
+  for (const link of linksIn(after)) {
+    if (linkKey(link.href) !== null) continue;
+    const meant = uncut(link.href);
+    if (meant === null) continue;
+    const written = link.at ? after.slice(link.at.dest[0], link.at.dest[1]) : link.href;
+    if (!added.some((line) => line.includes(written))) continue;
+    const cut = link.href.trim().split(/[#?]/)[0];
+    const note = `[${link.words}](${written}) opens no document: in a link's address # begins a heading and ? a query, so it leads to "${cut}". Write # as %23, ? as %3F and % as %25: [${link.words}](${markdownDestination(meant)}).`;
+    if (!notes.includes(note)) notes.push(note);
+  }
+  if (notes.length > MAX_CUT) return [...notes.slice(0, MAX_CUT), `${notes.length - MAX_CUT} more links open no document for the same reason.`];
+  return notes;
+}
+
+/** The address `href` means when its `#` and `?` are part of the name: one
+ *  that names a document, or null. A `#` or `?` it starts with is a
+ *  heading or a query of the note itself. */
+function uncut(href: string): string | null {
+  const raw = href.trim();
+  if (!/[#?]/.test(raw) || /^[#?]/.test(raw)) return null;
+  let whole = raw;
+  try {
+    whole = decodeURIComponent(raw);
+  } catch {
+    // a malformed escape sequence: the name as written
+  }
+  const meant = hrefOf(whole);
+  return linkKey(meant) !== null ? meant : null;
 }
 
 /* ---------- A second title ----------

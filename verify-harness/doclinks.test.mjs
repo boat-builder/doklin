@@ -36,6 +36,7 @@ const {
   linkKey,
   keyTarget,
   relativePath,
+  hrefOf,
   markdownDestination,
   documentName,
   linkWords,
@@ -205,6 +206,8 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   for (const c of fx.relativePath) {
     assert.equal(relativePath(c.from, c.to), c.path, `relativePath ${c.from} → ${c.to}`);
     assert.equal(keyTarget(c.path, c.from), c.to, `and back: ${c.path} from ${c.from}`);
+    assert.equal(hrefOf(c.path), c.href, `the destination written for ${c.path}`);
+    assert.equal(linkKey(c.href), c.path, `and read back: ${c.href}`);
   }
   const index = indexDocuments(fx.documents);
   for (const c of fx.resolve) {
@@ -240,15 +243,12 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   // it one link, its words the document's name, its destination the key the
   // record is filed under, and the path it leads to the document's.
   const from = "Shared with me/Board/talk.md";
-  for (const name of ["plan", "my plan", "a [draft] (2)", "back\\slash", "we\\_ird <1>", "naïve 😀", "a)b(c", "]x[", "tab\there", "100%", "a#b"]) {
+  for (const name of ["plan", "my plan", "a [draft] (2)", "back\\slash", "we\\_ird <1>", "naïve 😀", "a)b(c", "]x[", "tab\there", "100%", "a#b", "what?", "%23 #5 %"]) {
     for (const folder of ["Shared with me/Board", "Library/Deep (old)/Down", "My files"]) {
       const doc = { path: `${folder}/${name}.md`, fileId: "f-1", section: null };
       const link = wordsLink(from, doc);
       const read = linksInWords(`see ${link} now`);
       assert.deepEqual(read.map((l) => [l.at, l.end, l.words]), [[4, 4 + link.length, name]], `read back whole: ${link}`);
-      // A `#` in a name is the one thing a destination can't say as it is:
-      // what follows it is not the path (the note's own links have this too).
-      if (name.includes("#")) continue;
       assert.equal(linkKey(read[0].href), wordsRecord(from, doc).id, `its key: ${link}`);
       assert.equal(keyTarget(linkKey(read[0].href), from), doc.path, `its document: ${link}`);
     }
@@ -336,6 +336,11 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   assert.equal(markdownDestination("../GTM/launch-plan.md"), "../GTM/launch-plan.md");
   assert.equal(markdownDestination("../My notes/a.md"), "<../My notes/a.md>");
   assert.equal(markdownDestination("a (draft).md"), "<a (draft).md>");
+  // A name with a #, a ? or a %: those are encoded, and only those.
+  assert.equal(hrefOf("../Briefs/Brief #5?.md"), "../Briefs/Brief %235%3F.md");
+  assert.equal(hrefOf("100%.md"), "100%25.md");
+  assert.equal(hrefOf("naïve 😀 (a)&b+c.md"), "naïve 😀 (a)&b+c.md");
+  assert.equal(markdownDestination(hrefOf("Brief #5.md")), "<Brief %235.md>");
   assert.equal(documentName("Library/GTM/launch-plan.md"), "launch-plan");
   assert.equal(documentName("page.html"), "page");
   assert.equal(linkWords("Q1 [draft]"), "Q1 \\[draft\\]");
@@ -446,6 +451,15 @@ const NOTE_IN = "Library/Roadmap/q1.md";
     href: "./../GTM/launch-final.md",
     words: "x",
   }, "a destination that already leads there is kept as written");
+  const brief = { path: "Library/GTM/Brief #5?.md", fileId: "f-launch", section: null };
+  assert.deepEqual(shownLink(from, { href: "../GTM/launch-plan.md#risks", words: "launch-plan" }, brief), {
+    href: "../GTM/Brief %235%3F.md#risks",
+    words: "Brief #5?",
+  }, "a # and a ? in its name now are percent-encoded, and the #… after them stays");
+  assert.deepEqual(shownLink(from, { href: "../GTM/Brief%20%235%3f.md", words: "x" }, brief), {
+    href: "../GTM/Brief%20%235%3f.md",
+    words: "x",
+  }, "and one encoded another way that leads there is kept as written");
 }
 
 /* ---------- The editor's records line ---------- */

@@ -21,7 +21,7 @@ final class LinksTests: XCTestCase {
 
     private struct Fixture: Decodable {
         struct Key: Decodable { let href: String; let key: String? }
-        struct Between: Decodable { let from: String; let to: String; let path: String }
+        struct Between: Decodable { let from: String; let to: String; let path: String; let href: String }
         struct Record: Decodable, Equatable { let id: String; let file: String }
         struct Resolve: Decodable {
             let about: String
@@ -95,7 +95,11 @@ final class LinksTests: XCTestCase {
         for c in Self.fixture.relativePath {
             XCTAssertEqual(DocLinks.relativePath(from: c.from, to: c.to), c.path, "\(c.from) → \(c.to)")
             XCTAssertEqual(DocLinks.keyTarget(c.path, from: c.from), c.to, "and back")
+            XCTAssertEqual(DocLinks.href(of: c.path), c.href, "the destination written for \(c.path)")
+            XCTAssertEqual(DocLinks.key(of: c.href), c.path, "and read back")
         }
+        XCTAssertEqual(DocLinks.href(of: "naïve 😀 (a)&b+c.md"), "naïve 😀 (a)&b+c.md", "only %, # and ? are encoded")
+        XCTAssertEqual(DocLinks.href(of: "#\u{20E3} keycap.md"), "%23\u{20E3} keycap.md", "by its scalars, as the Mac counts them")
     }
 
     func testALinkOpensAndShowsWhatItDoesOnTheMac() {
@@ -126,11 +130,14 @@ final class LinksTests: XCTestCase {
         > Read [launch-plan](../GTM/launch-plan.md) first.
 
         - [board-plan](../Board/board-plan.md)
+
+        [Brief 5](<../Briefs/Brief 5.md#numbers>)
         """
         let filed = records([
             .init(id: "../GTM/launch-plan.md", file: "f-launch"),
             .init(id: "plan.md", file: "f-gone"),
             .init(id: "../Board/board-plan.md", file: "f-board"),
+            .init(id: "../Briefs/Brief 5.md", file: "f-brief"),
         ])
         let shown = DocLinks.resolving(MarkdownDocument.parse(source), in: note, records: filed, documents: index)
         guard case .paragraph(let words)? = shown.blocks.first?.block else { return XCTFail("a paragraph") }
@@ -145,8 +152,17 @@ final class LinksTests: XCTestCase {
         ])
         XCTAssertEqual(words.runs.first { $0.closed }?.text, "the ", "a closed link's words, as saved")
         XCTAssertNil(words.runs.first { $0.closed }?.link)
-        guard case .list(let list)? = shown.blocks.last?.block, case .paragraph(let item)? = list.items.first?.blocks.first?.block else {
+        guard case .list(let list)? = shown.blocks.dropLast().last?.block, case .paragraph(let item)? = list.items.first?.blocks.first?.block else {
             return XCTFail("a list")
+        }
+        guard case .paragraph(let brief)? = shown.blocks.last?.block else { return XCTFail("a paragraph") }
+        XCTAssertEqual(
+            brief,
+            [.link(destination: "../Briefs/Growth Intelligence Brief %235.md#numbers", children: [.text("Growth Intelligence Brief #5")])],
+            "a # in the name it has now is written %23, and is read back as the name"
+        )
+        if case .link(let destination, _)? = brief.first {
+            XCTAssertEqual(DocLinks.target(of: destination, from: note), .document("Library/Briefs/Growth Intelligence Brief #5.md"))
         }
         // In another section, wherever the fixture has it: two folders up from the note.
         let board = Self.fixture.documents.first { $0.fileId == "f-board" }?.path ?? ""
