@@ -8,7 +8,6 @@
 
 import { spaceAt } from "./addresses";
 import { Refusal, commit } from "./commit";
-import { Index } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_DESC_LEN, MAX_TITLE_LEN, SLUG_RE } from "./layout";
 import { cleanText, pageTarget, publish, slugProblem } from "./publishing";
@@ -31,7 +30,7 @@ export async function putPage(c: WebCall): Promise<Response> {
   if (where instanceof Refusal) return refuse(where);
 
   const done = await commit(where.env, c.auth.memberId, async (tx) => {
-    const found = pageTarget(new Index(tx.files), path);
+    const found = pageTarget(tx.index, path);
     if (found instanceof Refusal) return found;
     return publish(tx, found, { wanted, title, desc }, c.url.origin);
   });
@@ -51,7 +50,7 @@ export async function deletePage(c: WebCall): Promise<Response> {
   if (where instanceof Refusal) return refuse(where.status === 404 ? nothing : where);
 
   const done = await commit(where.env, c.auth.memberId, async (tx) => {
-    const map = tx.m.public ?? {};
+    const map = tx.public;
     if (!map[slug]) return nothing;
     delete map[slug];
     tx.touch();
@@ -76,7 +75,7 @@ export async function putHome(c: WebCall): Promise<Response> {
   const elsewhere = slug === null ? null : await spaceAt(c.env, slug);
 
   const done = await commit(shared.env, c.auth.memberId, async (tx) => {
-    const map = tx.m.public ?? {};
+    const map = tx.public;
     if (slug !== null && !map[slug]) {
       return elsewhere
         ? new Refusal(409, "The home page is chosen from Library.")
@@ -85,8 +84,8 @@ export async function putHome(c: WebCall): Promise<Response> {
     for (const [at, entry] of Object.entries(map)) {
       const home = at === slug;
       if ((entry.root === true) === home) continue;
-      if (home) entry.root = true;
-      else delete entry.root;
+      const { root: _root, ...rest } = entry;
+      map[at] = home ? { ...rest, root: true } : rest;
       tx.touch();
     }
     return { home: slug };

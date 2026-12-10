@@ -93,7 +93,7 @@ const MANIFEST_VERSION = Number(
 );
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 15;
+const D1_SCHEMA = 16;
 const D1_TABLES = [
   "addresses",
   "agent_codes",
@@ -292,7 +292,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(db.queries, [], "a migrated isolate's probe asks the database nothing");
 });
 
-await test("d1: a database at schema 9 takes steps 10 to 15 — settings, usage, links, tags, notifications and push_devices made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
+await test("d1: a database at schema 9 takes steps 10 to 16 — settings, usage, links, tags, notifications and push_devices made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
   const at9 = new FakeD1();
   const probe = (isolate) =>
     isolate.fetch(new Request("https://nine.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
@@ -312,6 +312,9 @@ await test("d1: a database at schema 9 takes steps 10 to 15 — settings, usage,
   at9.run(
     "CREATE TABLE presence (device_id TEXT PRIMARY KEY, member_id TEXT, device_name TEXT NOT NULL, space_id TEXT NOT NULL DEFAULT '', path TEXT, ts INTEGER NOT NULL)",
   );
+  at9.run("DROP TABLE search_state");
+  at9.run("CREATE TABLE search_state (space_id TEXT PRIMARY KEY, etag TEXT NOT NULL, held TEXT NOT NULL)");
+  at9.run("ALTER TABLE search_text DROP COLUMN signature");
   at9.run("DROP INDEX spaces_by_parent");
   at9.run("ALTER TABLE spaces DROP COLUMN parent");
   at9.run("ALTER TABLE spaces DROP COLUMN deleted_at");
@@ -334,6 +337,47 @@ await test("d1: a database at schema 9 takes steps 10 to 15 — settings, usage,
   at9.run("UPDATE meta SET schema_version = 12 WHERE key = 'schema'");
   assert.equal((await (await probe(await anotherIsolate("nine-c"))).json()).d1, D1_SCHEMA);
   assert.equal(at9.rows("PRAGMA table_info(spaces)").filter((c) => c.name === "parent" || c.name === "deleted_at").length, 2);
+});
+
+await test("d1: a database at schema 15 moves what each mirror row was read from onto the row — nothing is read again, and the map of every row goes", async () => {
+  const at15 = new FakeD1();
+  const probe = (isolate) =>
+    isolate.fetch(new Request("https://fifteen.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
+      OWNER_TOKEN: KEY,
+      DATA: new FakeR2(),
+      DB: at15,
+    });
+  assert.equal((await (await probe(await anotherIsolate("fifteen-a"))).json()).d1, D1_SCHEMA);
+  // The mirror as schema 15 kept it: its rows, and one map per section of what each was read from.
+  at15.run("DROP TABLE search_state");
+  at15.run("CREATE TABLE search_state (space_id TEXT PRIMARY KEY, etag TEXT NOT NULL, held TEXT NOT NULL)");
+  at15.run("ALTER TABLE search_text DROP COLUMN signature");
+  at15.run("UPDATE meta SET schema_version = 15 WHERE key = 'schema'");
+  for (const [space, fid] of [["", "f-a"], ["", "f-b"], ["p-1", "f-c"], ["s-2", "f-d"]]) {
+    at15.run("INSERT INTO search_text (space_id, fid, folded) VALUES (?, ?, ?)", space, fid, `text of ${fid}`);
+  }
+  at15.run("INSERT INTO search_state VALUES ('', 'e-shared', ?)", JSON.stringify({ "f-a": "r2.aa.", "f-b": "r2.bb.cc", "f-gone": "r2.zz." }));
+  at15.run("INSERT INTO search_state VALUES ('p-1', 'e-mine', ?)", JSON.stringify({ "f-c": "r2.cc." }));
+  at15.run("INSERT INTO search_state VALUES ('s-2', '', 'not a map')");
+
+  assert.equal((await (await probe(await anotherIsolate("fifteen-b"))).json()).d1, D1_SCHEMA, "the probe ran the step");
+  assert.deepEqual(
+    at15.rows("SELECT space_id, fid, signature, folded FROM search_text ORDER BY space_id, fid"),
+    [
+      { space_id: "", fid: "f-a", signature: "r2.aa.", folded: "text of f-a" },
+      { space_id: "", fid: "f-b", signature: "r2.bb.cc", folded: "text of f-b" },
+      { space_id: "p-1", fid: "f-c", signature: "r2.cc.", folded: "text of f-c" },
+      { space_id: "s-2", fid: "f-d", signature: null, folded: "text of f-d" },
+    ],
+    "each row says what it was read from; one a map couldn't say is read again",
+  );
+  assert.deepEqual(
+    at15.rows("PRAGMA table_info(search_state)").map((c) => c.name),
+    ["space_id", "etag"],
+    "the map of every row is gone",
+  );
+  assert.deepEqual(at15.rows("SELECT space_id, etag FROM search_state ORDER BY space_id").map((r) => r.etag), ["e-shared", "e-mine", ""]);
+
 });
 
 await test("key: the domain's key is no sign-in — it trades, once, for the superadmin's own device", async () => {

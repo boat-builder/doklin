@@ -86,10 +86,10 @@ export function publish(
   ask: { wanted: string; title?: string; desc?: string },
   origin: string,
 ): (Record<string, unknown> & { slug: string; created: boolean }) | Refusal {
-  const map = (tx.m.public ??= {});
+  const map = tx.public;
   const existing = pageOf(map, found);
   if (ask.wanted && map[ask.wanted] && ask.wanted !== existing) {
-    const other = tx.files[map[ask.wanted].file]?.path;
+    const other = tx.file(map[ask.wanted].file)?.path;
     return new Refusal(409, `"${ask.wanted}" is already the address of ${other ? nameOf(other).stem : "another page"}`, { code: "slug_taken" });
   }
   let slug = ask.wanted || existing;

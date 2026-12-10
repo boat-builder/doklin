@@ -47,11 +47,11 @@ export function changeTagList<T>(
     sharedEnv(env),
     by,
     async (tx) => {
-      const now = tx.m.tags ?? [];
+      const now = [...(tx.tags ?? [])];
       const done = change(now);
       if (done instanceof Refusal) return done;
       if (JSON.stringify(done.tags) !== JSON.stringify(now)) {
-        tx.m.tags = done.tags;
+        tx.tags = done.tags;
         tx.touch();
       }
       return done.value;

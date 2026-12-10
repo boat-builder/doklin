@@ -22,7 +22,7 @@ import { documentAt } from "./agentDocs";
 import { PersonDocs, commentLinks, commentLinksWritten, sectionOfCall, type From } from "./agentLinks";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { Refusal, newFileId, type Tx } from "./commit";
-import { Index, askedVersion, versionFlag, type Doc, type Version } from "./documents";
+import { askedVersion, versionFlag, type Doc, type Version } from "./documents";
 import { json, readJsonObject } from "./http";
 import { ANCHOR_TEXT_LEN } from "../../src/htmlComments";
 import { elementsStartingWith, elementsWithId, idsAround, normalizeText, placeOf, readPage, type HtmlElement } from "./htmlText";
@@ -162,7 +162,7 @@ export async function getComments(c: Call): Promise<Response> {
   const path = url.searchParams.get("path") ?? "";
   const ws = await openTree(c);
   if (!ws) return notBound();
-  const doc = documentAt(new Index(ws.manifest.files), path);
+  const doc = documentAt(ws.index, path);
   if (doc instanceof Refusal) return refuse(doc);
   const text = async (e: Doc["md"]): Promise<string | null> => {
     if (!e) return null;
@@ -175,7 +175,7 @@ export async function getComments(c: Call): Promise<Response> {
   // A comment's words are as it was written; what its links open now is
   // said beside them.
   const said = threads.flatMap((t) => t.comments);
-  const links = await commentLinks(new PersonDocs(c).own(ws.manifest.files), placeOfDoc(doc), said.map((s) => s.body), meta.links);
+  const links = await commentLinks(new PersonDocs(c).own(ws.index), placeOfDoc(doc), said.map((s) => s.body), meta.links);
   said.forEach((s, i) => {
     if (links[i].length > 0) s.links = links[i];
   });
@@ -340,7 +340,7 @@ export async function postComment(c: Call): Promise<Response> {
   // once for every attempt too, but for the comment's own section.
   const person = new PersonDocs(c);
   const done = await change(c, async (tx) => {
-    const doc = documentAt(new Index(tx.files), path);
+    const doc = documentAt(tx.index, path);
     if (doc instanceof Refusal) return doc;
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;
@@ -356,7 +356,7 @@ export async function postComment(c: Call): Promise<Response> {
     const people = await peopleWritten(directory, before, { md: value.md, meta: open.meta }, said);
     open.meta.people = people.records;
     // The documents it links (agentLinks.ts).
-    const linked = await commentLinksWritten(person.own(tx.files), { path: placeOfDoc(doc), section: sectionOfCall(c) }, open.meta, said);
+    const linked = await commentLinksWritten(person.own(tx.index), { path: placeOfDoc(doc), section: sectionOfCall(c) }, open.meta, said);
     open.meta.links = linked.records;
     await saveThreads(tx, doc, value.md, open.meta);
     const file = doc.md?.fid ?? doc.html?.fid;
@@ -452,7 +452,7 @@ export async function deleteComment(c: Call): Promise<Response> {
   if (!id) return json({ error: "say which thread" }, 400);
 
   const done = await change(c, async (tx) => {
-    const doc = documentAt(new Index(tx.files), path);
+    const doc = documentAt(tx.index, path);
     if (doc instanceof Refusal) return doc;
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;

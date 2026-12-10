@@ -9,7 +9,7 @@ import { commit, type Committed, type Refusal, type Tx } from "./commit";
 import type { Env } from "./env";
 import { json } from "./http";
 import type { Manifest } from "./manifest";
-import { mounted } from "./mount";
+import type { Index } from "./documents";
 import { MAX_SECTIONS_READ } from "./spaces";
 import { openWorkspace } from "./workspace";
 
@@ -50,11 +50,12 @@ export const inSection = (c: Call, section: Section): Call => ({
   section,
 });
 
-/** The tree a call is in, under the names its caller uses — or null when the
- *  domain holds no workspace. */
-export async function openTree(c: Pick<Call, "env" | "mount" | "named">): Promise<{ etag: string; manifest: Manifest } | null> {
+/** The tree a call is in: its files under the names its caller uses, and
+ *  the section's manifest as it stores it — or null when the domain holds no
+ *  workspace. */
+export async function openTree(c: Pick<Call, "env" | "mount" | "named">): Promise<{ etag: string; index: Index; manifest: Manifest } | null> {
   const ws = await openWorkspace(c.env);
-  return ws ? { etag: ws.etag, manifest: mounted(ws.manifest, c) } : null;
+  return ws ? { etag: ws.etag, index: ws.tree(c), manifest: ws.manifest } : null;
 }
 
 /** `commit` in the section a call is in, signed with its agent. */

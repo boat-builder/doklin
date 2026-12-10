@@ -8,8 +8,10 @@
 
 import { readWorkspace } from "./bucket";
 import type { Env } from "./env";
-import { MANIFEST_KEY, blobKey, isDocument, syncs, validPath } from "./layout";
+import { CHECKED, MANIFEST_KEY, blobKey, isDocument, syncs, validPath } from "./layout";
+import { ChangedIndex, FileIndex, mountedIndex, type Index } from "./documents";
 import type { Manifest, ManifestFile, Mount, PublicEntry } from "./manifest";
+import type { At } from "./mount";
 import { spaceOf } from "./spaces";
 import { MANIFEST_VERSION } from "./version";
 import type { WorkspaceRecord } from "./wire";
@@ -123,20 +125,139 @@ const isTag = (t: unknown): t is TagDef =>
   t.values.every((x) => typeof x === "string") &&
   (t.desc === undefined || typeof t.desc === "string");
 
-type Loaded = {
-  etag: string;
-  manifest: Manifest;
-  record: WorkspaceRecord | null;
-  byPath: Map<string, string>;
-  /** Lowercased path → fid: the workspace lives on a case-insensitive disk, and so do typed URLs. */
-  byLowerPath: Map<string, string>;
-};
+/**
+ * One version of a section's manifest, read once. Everything a request asks
+ * of it — a read, the change a write makes, the links and the search index
+ * after it — and every request after while the isolate holds it, shares this
+ * one parse and this one index: a request goes over the file list once, to
+ * index it, and not at all when the isolate has already. It is never
+ * changed: a change is made on top of it (commit.ts), and the manifest that
+ * stores is the next one (`remember`).
+ */
+export class Snapshot {
+  private read?: Manifest;
+  private indexed?: FileIndex | ChangedIndex;
+  private buried?: { count: number; oldest: number };
 
-// The isolate's copies, by space ("" the shared workspace): each re-read only
-// when its manifest's etag moved. Bounded, oldest out first; the shared
-// workspace's is asked for on every public request and never goes.
-const memos = new Map<string, Loaded>();
+  constructor(
+    readonly etag: string,
+    /** The manifest as its bytes parse: a `Manifest` once it is `checked`. */
+    readonly stored: unknown,
+    /** Whether it keeps this worker's rules: marked by it (`CHECKED`), or checked whole since. */
+    readonly checked: boolean,
+    index?: FileIndex | ChangedIndex,
+    tombstones?: { count: number; oldest: number },
+  ) {
+    this.indexed = index;
+    this.buried = tombstones;
+  }
+
+  /** The manifest as a reader trusts it: itself, once it is checked; else
+   *  what of it reads (`readManifest`). */
+  get manifest(): Manifest {
+    return (this.read ??= this.checked ? (this.stored as Manifest) : readManifest(this.stored));
+  }
+
+  /** Its files by path and by folder (documents.ts), in the form it stores them. */
+  get index(): FileIndex | ChangedIndex {
+    return (this.indexed ??= new FileIndex(this.manifest.files));
+  }
+
+  /** How many tombstones it holds, and the oldest one's time: what a change
+   *  needs to age them out (commit.ts). Infinity when there are none. */
+  get tombstones(): { count: number; oldest: number } {
+    if (!this.buried) {
+      let count = 0;
+      let oldest = Infinity;
+      const all = this.manifest.tombstones ?? {};
+      for (const fid of Object.keys(all)) {
+        count += 1;
+        oldest = Math.min(oldest, all[fid].ts ?? 0);
+      }
+      this.buried = { count, oldest };
+    }
+    return this.buried;
+  }
+}
+
+type Held = { snapshot: Snapshot; record?: WorkspaceRecord | null };
+
+// The isolate's copies, by space ("" the shared workspace): each read again
+// only when its manifest's etag moved, and not even then when this isolate
+// stored that manifest itself (`remember`). Bounded, oldest out first; the
+// shared workspace's is asked for on every public request and never goes.
+const memos = new Map<string, Held>();
 const MAX_MEMOS = 16;
+
+function hold(space: string, held: Held): void {
+  memos.delete(space);
+  memos.set(space, held);
+  if (memos.size > MAX_MEMOS) {
+    for (const key of memos.keys()) {
+      if (key === "") continue;
+      memos.delete(key);
+      break;
+    }
+  }
+}
+
+/**
+ * The manifest `env` is scoped to as it is now, read once per version of it:
+ * one `head` for its etag when this isolate holds a copy, the body only when
+ * the etag moved past it. Null when there is none.
+ */
+export async function snapshotOf(env: Env): Promise<Snapshot | null> {
+  return (await held(env))?.snapshot ?? null;
+}
+
+async function held(env: Env): Promise<Held | null> {
+  const space = spaceOf(env);
+  const memo = memos.get(space);
+  if (memo) {
+    const head = await env.DATA.head(MANIFEST_KEY);
+    if (!head) return null;
+    if (head.etag === memo.snapshot.etag) return memo;
+  }
+  const obj = await env.DATA.get(MANIFEST_KEY);
+  if (!obj) return null;
+  let parsed: unknown = null;
+  try {
+    parsed = await obj.json();
+  } catch {
+    parsed = null;
+  }
+  const fresh: Held = { snapshot: new Snapshot(obj.etag, parsed, obj.customMetadata?.checked === CHECKED) };
+  hold(space, fresh);
+  return fresh;
+}
+
+/** A manifest found to keep this worker's rules after all (commit.ts): the
+ *  snapshot it is, from now on. */
+export function checkedNow(env: Env, snapshot: Snapshot): Snapshot {
+  const now = new Snapshot(snapshot.etag, snapshot.stored, true);
+  const memo = memos.get(spaceOf(env));
+  if (memo?.snapshot === snapshot) hold(spaceOf(env), { ...memo, snapshot: now });
+  return now;
+}
+
+/**
+ * The manifest this isolate has just stored, as the version it now holds:
+ * whatever reads it next — the rest of the request that wrote it, or the
+ * next request — has it parsed and indexed already. `index` is the index of
+ * what was written (documents.ts, `settled`).
+ */
+export function remember(
+  env: Env,
+  etag: string,
+  manifest: Manifest,
+  index?: FileIndex | ChangedIndex,
+  tombstones?: { count: number; oldest: number },
+): Snapshot {
+  const space = spaceOf(env);
+  const snapshot = new Snapshot(etag, manifest, true, index, tombstones);
+  hold(space, { snapshot, record: memos.get(space)?.record });
+  return snapshot;
+}
 
 /**
  * The synced tree `env` is scoped to, or null when there is none — a domain
@@ -145,55 +266,38 @@ const MAX_MEMOS = 16;
  */
 export async function openWorkspace(env: Env, site?: string): Promise<Workspace | null> {
   const space = spaceOf(env);
-  const head = await env.DATA.head(MANIFEST_KEY);
-  if (!head) return null;
-  let memo = memos.get(space);
-  if (!memo || memo.etag !== head.etag) {
-    const obj = await env.DATA.get(MANIFEST_KEY);
-    if (!obj) return null;
-    let parsed: unknown = null;
-    try {
-      parsed = await obj.json();
-    } catch {
-      parsed = null;
-    }
-    const manifest = readManifest(parsed);
-    const byPath = new Map<string, string>();
-    const byLowerPath = new Map<string, string>();
-    for (const [fid, f] of Object.entries(manifest.files)) {
-      byPath.set(f.path, fid);
-      if (!byLowerPath.has(f.path.toLowerCase())) byLowerPath.set(f.path.toLowerCase(), fid);
-    }
-    memo = { etag: obj.etag, manifest, record: space ? null : await readWorkspace(env), byPath, byLowerPath };
-    memos.delete(space);
-    memos.set(space, memo);
-    if (memos.size > MAX_MEMOS) {
-      for (const key of memos.keys()) {
-        if (key === "") continue;
-        memos.delete(key);
-        break;
-      }
-    }
-  }
-  return new Workspace(env, memo, site);
+  const memo = await held(env);
+  if (!memo) return null;
+  if (memo.record === undefined) memo.record = space ? null : await readWorkspace(env);
+  return new Workspace(env, memo.snapshot, memo.record, site);
 }
 
 export class Workspace {
   readonly etag: string;
   readonly manifest: Manifest;
-  readonly record: WorkspaceRecord | null;
   /** The space this is; "" the shared workspace. */
   readonly space: string;
 
   constructor(
     private readonly env: Env,
-    private readonly loaded: Loaded,
+    readonly snapshot: Snapshot,
+    readonly record: WorkspaceRecord | null,
     private readonly site?: string,
   ) {
-    this.etag = loaded.etag;
-    this.manifest = loaded.manifest;
-    this.record = loaded.record;
+    this.etag = snapshot.etag;
+    this.manifest = snapshot.manifest;
     this.space = spaceOf(env);
+  }
+
+  /** Its files by path and by folder, as the section stores them: indexed
+   *  the first time anything asks, once for each version of the manifest. */
+  get index(): Index {
+    return this.snapshot.index;
+  }
+
+  /** Its files under the names `at` says paths by (mount.ts). */
+  tree(at: At): Index {
+    return mountedIndex(this.index, at);
   }
 
   /** The workspace's name: the one it was opened under, else the manifest's, else the binding's. */
@@ -201,15 +305,13 @@ export class Workspace {
     return this.site?.trim() || this.manifest.name?.trim() || this.record?.name.trim() || "Notes";
   }
 
-  /** The file at a workspace-relative path — exact first, then case-insensitive. */
+  /** The file at a workspace-relative path, whatever its case. */
   fileAt(path: string): Located | null {
-    const fid = this.loaded.byPath.get(path) ?? this.loaded.byLowerPath.get(path.toLowerCase());
-    return fid ? { fid, file: this.manifest.files[fid] } : null;
+    return this.index.at(path);
   }
 
   file(fid: string): Located | null {
-    const file = this.manifest.files[fid];
-    return file ? { fid, file } : null;
+    return this.index.file(fid);
   }
 
   /** The note at a URL-ish path with its markdown extension dropped, trying each extension the app opens. */

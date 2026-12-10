@@ -801,7 +801,7 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   for its own change, over the list as it is then: the later change wins.
 - Other `version` → `426`, sentence names which side is behind.
 
-## D1 (`src/schema.ts`, schema 15)
+## D1 (`src/schema.ts`, schema 16)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -815,8 +815,9 @@ leases       ((space_id, path) PK, path lowercased, device_id, member_id, device
 agents       (id a-…, name, scopes, created_at, last_used_at, member_id)
 agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expires_at)
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
-search_text  ((space_id, fid) PK, folded)   space_id '' = shared; md file id, else html; NULL past 1 MB
-search_state (space_id PK, etag, held)      held = {"<fid>": "<text hash>.<sidecar hash>"}, for every table
+search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md file id, else html;
+             signature = what the row (and its links and tags) was read from; folded NULL past 1 MB
+search_state (space_id PK, etag)            the manifest etag the mirror was last whole at ('' not)
 links        ((space_id, fid, target) PK)  a note's md file id → each file it links to; '' shared; by target
 tags         ((space_id, fid, name) PK, value, folded)  a note's md file id → each pair of its block;
              name and folded lower-cased; by (space_id, name, folded)

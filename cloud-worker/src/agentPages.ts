@@ -16,7 +16,7 @@ import { spaceAt, spacesWithPages } from "./addresses";
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import type { Section } from "./agentPlace";
 import { Refusal, type Committed, type Tx } from "./commit";
-import { Index, nameOf } from "./documents";
+import { nameOf, type Index } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_DESC_LEN, MAX_TITLE_LEN, SLUG_RE } from "./layout";
 import type { Manifest } from "./manifest";
@@ -44,14 +44,14 @@ export async function getPages(c: Call): Promise<Response> {
       if (section.space === "") return notBound();
       continue;
     }
-    pages.push(...pagesOf(tree.manifest, url.origin, names));
+    pages.push(...pagesOf(tree.manifest, tree.index, url.origin, names));
   }
   pages.sort((a, b) => String(a.slug).localeCompare(String(b.slug)));
   // More sections than one request opens: the rest are the next request's.
   return json({ pages, ...(after + page.length < publishing.length ? { next: after + page.length } : {}) });
 }
 
-function pagesOf(m: Manifest, origin: string, names: ReadonlyMap<string, string>): Record<string, unknown>[] {
+function pagesOf(m: Manifest, index: Index, origin: string, names: ReadonlyMap<string, string>): Record<string, unknown>[] {
   return Object.keys(m.public ?? {})
     .sort()
     .map((slug) => {
@@ -59,7 +59,7 @@ function pagesOf(m: Manifest, origin: string, names: ReadonlyMap<string, string>
       return {
         slug,
         url: `${origin}/${slug}`,
-        path: nameOf(m.files[e.file].path).stem,
+        path: nameOf(index.file(e.file)!.file.path).stem,
         ...(e.title ? { title: e.title } : {}),
         ...(e.desc ? { desc: e.desc } : {}),
         ...(e.root ? { home: true } : {}),
@@ -85,7 +85,7 @@ export async function putPage(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const found = pageTarget(new Index(tx.files), path);
+      const found = pageTarget(tx.index, path);
       if (found instanceof Refusal) return found;
       return publish(tx, found, { wanted, title, desc }, url.origin);
     },
@@ -121,7 +121,7 @@ export async function deletePage(c: Call): Promise<Response> {
     const done = await change(
       at,
       async (tx) => {
-        const map = tx.m.public ?? {};
+        const map = tx.public;
         const slugs = slug ? (map[slug] ? [slug] : []) : slugsFor(tx, path);
         if (slugs instanceof Refusal) return slugs;
         if (slugs.length === 0) {
@@ -164,8 +164,8 @@ export async function deletePage(c: Call): Promise<Response> {
  * hand.
  */
 function slugsFor(tx: Tx, raw: string): string[] | Refusal {
-  const map = tx.m.public ?? {};
-  const found = pageTarget(new Index(tx.files), raw);
+  const map = tx.public;
+  const found = pageTarget(tx.index, raw);
   if (!(found instanceof Refusal)) {
     const own = Object.keys(map).filter((slug) => found.fids.includes(map[slug].file));
     if (own.length > 0) return own;
