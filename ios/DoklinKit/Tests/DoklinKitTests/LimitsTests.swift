@@ -101,7 +101,7 @@ final class LimitsTests: XCTestCase {
     }
 
     func testWhereAPageStandsWhileTheLimitsHold() throws {
-        let page = PublicPage(slug: "plan", kind: .file, path: "Library/plan.md", title: nil, desc: nil, by: "Ada", at: 1, alive: true, root: false)
+        let page = PublicPage(slug: "plan", path: "Library/plan.md", title: nil, desc: nil, by: "Ada", at: 1, root: false)
         // New documents held for a yes hold nothing else: edits go out.
         let asking = try status(phase: "pending-adds", pendingAdds: 212, usage: usage())
         XCTAssertEqual(Publishing.state(of: page, in: asking, pending: true), .updating)

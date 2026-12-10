@@ -1311,16 +1311,3 @@ export function livePathsOf(s: CloudStatus | null): Set<string> {
   for (const rel of publishedByPath(s).keys()) out.add(`${s.root}/${rel}`);
   return out;
 }
-
-/** A slug to suggest for a name: lowercase, dashes for anything else, never shorter than the grammar allows.
- *  The iPhone suggests the same (Publishing.swift `suggestSlug`) — change both. */
-export function suggestSlug(name: string): string {
-  const base = name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-  const padded = base.length >= 3 ? base : `${base}${base ? "-" : ""}notes`;
-  return RESERVED_SLUGS.has(padded) ? `${padded}-notes` : padded;
-}

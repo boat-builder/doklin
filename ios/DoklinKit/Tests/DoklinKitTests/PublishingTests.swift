@@ -17,25 +17,21 @@ final class PublishingTests: XCTestCase {
     }
 
     private let pages = """
-    [{"slug":"plan","kind":"file","path":"Library/Projects/plan.md","title":null,"desc":null,"by":"Ada","at":1000,"alive":true,"root":false},
-     {"slug":"projects","kind":"dir","path":"Library/Projects","title":"Our projects","desc":null,"by":"Bo","at":1000,"alive":true,"root":false},
-     {"slug":"all","kind":"dir","path":"Library","title":null,"desc":null,"by":"","at":1000,"alive":true,"root":true},
-     {"slug":"mine","kind":"dir","path":"My files","title":null,"desc":null,"by":"Ada","at":1000,"alive":true,"root":false},
-     {"slug":"gone","kind":"file","path":"Library/Old.md","title":null,"desc":null,"by":"Ada","at":1000,"alive":false,"root":false}]
+    [{"slug":"plan","path":"Library/Projects/plan.md","title":null,"desc":null,"by":"Ada","at":1000,"root":false},
+     {"slug":"roadmap","path":"Library/Projects/Roadmap/Ship.html","title":"Our roadmap","desc":null,"by":"Bo","at":1000,"root":true},
+     {"slug":"diary","path":"My files/diary.md","title":null,"desc":null,"by":"","at":1000,"root":false}]
     """
 
     func testWhereAPageStands() throws {
         let idle = try status(pages: pages)
-        let plan = Publishing.page(for: "Library/Projects/plan.md", kind: .file, in: idle)
-        let gone = Publishing.page(for: "Library/Old.md", kind: .file, in: idle)
+        let plan = Publishing.page(for: "Library/Projects/plan.md", in: idle)
+        XCTAssertNil(Publishing.page(for: "Library/Projects", in: idle), "a folder has no page")
         XCTAssertEqual(Publishing.state(of: nil, in: idle, pending: false), .unpublished)
         XCTAssertEqual(Publishing.state(of: plan, in: idle, pending: false), .live)
         XCTAssertEqual(Publishing.state(of: plan, in: idle, pending: true), .updating)
-        XCTAssertEqual(Publishing.state(of: gone, in: idle, pending: false), .offline)
         XCTAssertEqual(Publishing.state(of: plan, in: try status(phase: "paused", pages: pages), pending: true), .stale)
         XCTAssertEqual(Publishing.state(of: plan, in: try status(phase: "revoked", pages: pages), pending: false), .offline)
         XCTAssertNil(Publishing.reason(.live, in: idle, now: 0))
-        XCTAssertEqual(Publishing.reason(.offline, in: idle, now: 0), "The page answers Not found until this note is synced.")
         XCTAssertEqual(
             Publishing.reason(.offline, in: try status(phase: "revoked"), now: 0),
             "notes.example.com doesn’t accept this iPhone’s sign-in, so it can’t update the page."
@@ -53,42 +49,40 @@ final class PublishingTests: XCTestCase {
         XCTAssertEqual(PageState.stale.heading, "isn’t updating")
     }
 
-    func testAddresses() throws {
+    func testAddressesAndWhatADeleteStops() throws {
         let s = try status(pages: pages)
-        let projects = try XCTUnwrap(Publishing.page(for: "Library/Projects", kind: .dir, in: s))
-        XCTAssertEqual(Publishing.url(of: projects, in: s), "https://notes.example.com/projects")
-        XCTAssertEqual(
-            Publishing.url(of: "Library/Projects/Roadmap/Ship the boat.MD", inside: projects, in: s),
-            "https://notes.example.com/projects/Roadmap/Ship%20the%20boat"
-        )
-        // A note is public on its own page first, then inside each folder, the closest first.
-        XCTAssertEqual(Publishing.places(of: "Library/Projects/plan.md", in: s).map(\.url), [
-            "https://notes.example.com/plan",
-            "https://notes.example.com/projects/plan",
-            "https://notes.example.com/all/Projects/plan",
-        ])
-        XCTAssertEqual(Publishing.places(of: "Library/Projects/plan.md", in: s).map(\.nested), [false, true, true])
-        // The whole of Library holds nothing of My files'.
-        XCTAssertEqual(Publishing.places(of: "My files/diary.md", in: s).map(\.url), ["https://notes.example.com/mine/diary"])
+        let plan = try XCTUnwrap(Publishing.page(for: "Library/Projects/plan.md", in: s))
+        XCTAssertEqual(Publishing.url(of: plan, in: s), "https://notes.example.com/plan")
+        // A page lives as long as its document: either of its versions, or
+        // everything under a folder.
+        XCTAssertEqual(Publishing.pagesGoing("Library/Projects/plan.html", folder: false, in: s).map(\.slug), ["plan"])
+        XCTAssertEqual(Publishing.pagesGoing("Library/Projects/PLAN.md", folder: false, in: s).map(\.slug), ["plan"])
+        XCTAssertEqual(Publishing.pagesGoing("Library/Projects", folder: true, in: s).map(\.slug), ["plan", "roadmap"])
+        XCTAssertEqual(Publishing.pagesGoing("Library/Project", folder: true, in: s).map(\.slug), [])
+        XCTAssertEqual(Publishing.pagesGoing("Library/Projects/other.md", folder: false, in: s).map(\.slug), [])
+        // The Mac's words (src/App.tsx `pagesGoingLine`).
+        XCTAssertEqual(Publishing.pagesGoingLine([plan], in: s), "The public page at notes.example.com/plan stops working.")
+        XCTAssertEqual(Publishing.pagesGoingLine(s.public, in: s), "3 public pages in it stop working.")
+        XCTAssertNil(Publishing.pagesGoingLine([], in: s))
     }
 
     func testHowAPageIsSaid() throws {
         let s = try status(pages: pages)
-        let plan = try XCTUnwrap(Publishing.page(for: "Library/Projects/plan.md", kind: .file, in: s))
-        let projects = try XCTUnwrap(Publishing.page(for: "Library/Projects", kind: .dir, in: s))
-        let all = try XCTUnwrap(Publishing.page(for: "Library", kind: .dir, in: s))
+        let plan = try XCTUnwrap(Publishing.page(for: "Library/Projects/plan.md", in: s))
+        let roadmap = try XCTUnwrap(Publishing.page(for: "Library/Projects/Roadmap/Ship.html", in: s))
+        let diary = try XCTUnwrap(Publishing.page(for: "My files/diary.md", in: s))
         XCTAssertEqual(Publishing.name(of: plan), "plan")
-        XCTAssertEqual(Publishing.name(of: projects), "Our projects")
-        XCTAssertEqual(Publishing.name(of: all), "Library")
+        XCTAssertEqual(Publishing.name(of: roadmap), "Our roadmap")
+        XCTAssertEqual(Publishing.name(of: diary), "diary")
         XCTAssertEqual(Publishing.byline(of: plan, in: s, now: 61_000), "Published 1 min ago by you")
-        XCTAssertEqual(Publishing.byline(of: projects, in: s, now: 61_000), "Published by Bo · 1 min ago")
+        XCTAssertEqual(Publishing.byline(of: roadmap, in: s, now: 61_000), "Published by Bo · 1 min ago")
         XCTAssertEqual(Publishing.detail(of: plan, now: 61_000), "Library/Projects/plan.md · /plan · Ada · 1 min ago")
-        XCTAssertEqual(Publishing.detail(of: all, now: 61_000), "Library · /all · someone · 1 min ago")
+        XCTAssertEqual(Publishing.detail(of: diary, now: 61_000), "My files/diary.md · /diary · someone · 1 min ago")
         XCTAssertEqual(Publishing.slug(typed: "  My-Page \n"), "my-page")
         XCTAssertNil(Publishing.slug(typed: "   "))
     }
 
-    /// The Mac's `slugProblem` and `suggestSlug` (src/cloud.ts), case for case.
+    /// The Mac's `slugProblem` (src/cloud.ts), case for case.
     func testTypedAddresses() {
         let grammar = "An address is 3 to 64 characters: lowercase letters, digits and dashes, starting with a letter or digit."
         XCTAssertNil(Publishing.slugProblem("my-plan"))
@@ -104,13 +98,6 @@ final class PublishingTests: XCTestCase {
         XCTAssertEqual(Publishing.slugProblem("API"), "“api” is taken by the site itself.")
         XCTAssertEqual(Publishing.slugProblem("join"), "“join” is taken by the site itself.")
         XCTAssertEqual(Publishing.slugProblem("app"), "“app” is taken by the site itself.")
-
-        let suggested: [(String, String)] = [
-            ("Notes", "notes"), ("Q3 Plans & Ideas", "q3-plans-ideas"), ("Café Menü", "cafe-menu"), ("AI", "ai-notes"),
-            ("", "notes"), ("api", "api-notes"), ("App", "app-notes"), ("---", "notes"), ("日本語 notes", "notes"), ("Ünïcødé — Straße", "u-ni-c-de-stra-e"),
-            (String(repeating: "a", count: 63) + " b", String(repeating: "a", count: 63) + "-"),
-        ]
-        for (name, slug) in suggested { XCTAssertEqual(Publishing.suggestSlug(name), slug, name) }
     }
 
     func testWhenACommentWasWritten() throws {

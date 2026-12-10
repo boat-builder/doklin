@@ -231,23 +231,16 @@ public struct UnownedLibrary: Decodable, Equatable, Sendable, Identifiable {
     public let deletedAt: Int
 }
 
-public enum PublicKind: String, Decodable, Sendable {
-    case file
-    case dir
-}
-
-/// A public address as this device believes it is.
+/// A public address as this device believes it is: the page of one
+/// document, which lives as long as the document does.
 public struct PublicPage: Decodable, Equatable, Sendable, Identifiable {
     public let slug: String
-    public let kind: PublicKind
-    /// Workspace-relative; `Library` is the whole of it, for a folder page.
+    /// The document it shows, workspace-relative.
     public let path: String
     public let title: String?
     public let desc: String?
     public let by: String
     public let at: Int
-    /// False when its file is gone, or no synced file is under its folder.
-    public let alive: Bool
     /// The page the domain's own address shows.
     public let root: Bool
 
@@ -614,7 +607,6 @@ public struct EveryPages: Decodable, Equatable, Sendable {
 
 public struct EveryPage: Decodable, Equatable, Sendable, Identifiable {
     public let slug: String
-    public let kind: PublicKind
     public let title: String
     public let by: String
     public let at: Int

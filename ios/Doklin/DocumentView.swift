@@ -77,7 +77,7 @@ struct DocumentView: View {
                 })
             }
             .sheet(isPresented: $publishing) {
-                PublishView(workspace: workspace, path: model.path, kind: .file) { route.append(.publishedPages) }
+                PublishView(workspace: workspace, path: model.path) { route.append(.publishedPages) }
             }
             .sheet(item: $sharing) { target in
                 ShareSheet(workspace: workspace, target: target)
