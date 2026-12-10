@@ -41,6 +41,7 @@ use super::manifest::{
 use super::mentions::MENTION_DOCS;
 use super::merge::conflict_copy_path;
 use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
+use super::BUNDLED_WORKER_VERSION;
 use super::push::{self, SharedPush};
 use super::remote::{
     Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
@@ -563,7 +564,8 @@ pub struct Engine<R: Remote> {
     last_sync_ms: Option<u64>,
     paused: bool,
     /// Set when the worker answered `426`: the worker version we saw it at.
-    /// Cycles stop until `/api/meta` reports a newer worker.
+    /// Cycles stop until `/api/meta` reports a newer worker, or the one this
+    /// app was built with (`worker_caught_up`).
     outdated: Option<u32>,
     /// Set when the worker answered `410`: this app is older than the domain
     /// answers. Cycles stop until a probe is answered — after the update,
@@ -1609,7 +1611,7 @@ impl<R: Remote> Engine<R> {
                 self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
                 self.people_at = Some(Instant::now());
                 if let Some(seen_at) = self.outdated {
-                    if meta.version > seen_at {
+                    if worker_caught_up(meta.version, seen_at) {
                         self.outdated = None;
                     }
                 }
@@ -4434,6 +4436,16 @@ impl<R: Remote> Engine<R> {
 }
 
 /// A number in [0, 1), for the retry clock's jitter.
+/// Whether the worker `/api/meta` reports takes what this app writes again,
+/// after a `426` heard while it was at `seen_at`: a newer one than that, or
+/// the one this app was built with. Seen at that one already means the `426`
+/// came from an isolate still running the worker before an update — for a
+/// minute or so after one, Cloudflare answers some requests with either — so
+/// waiting for a newer one would wait for a release.
+fn worker_caught_up(now: u32, seen_at: u32) -> bool {
+    now > seen_at || now >= BUNDLED_WORKER_VERSION
+}
+
 fn unit_random() -> f64 {
     let mut buf = [0u8; 4];
     let _ = getrandom::getrandom(&mut buf);
