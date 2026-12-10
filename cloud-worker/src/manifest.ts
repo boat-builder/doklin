@@ -198,7 +198,8 @@ function validatePublic(map: unknown, files: Record<string, unknown>, of: Manife
     const e = map[slug];
     if (!isObject(e)) return `invalid public entry: ${slug}`;
     if (typeof e.file !== "string" || !ID_RE.test(e.file)) return `invalid file for ${slug}`;
-    const file = Object.hasOwn(files, e.file) ? files[e.file] : undefined;
+    // Read by the browser version too, which is built for an older library.
+    const file = Object.prototype.hasOwnProperty.call(files, e.file) ? files[e.file] : undefined;
     if (!isObject(file)) return `the page at ${slug} shows a file that is not here`;
     if (typeof file.path !== "string" || !isDocument(file.path)) return `a page shows a document, and "${String(file.path)}" is not one`;
     if (!optionalText(e.title, MAX_TITLE_LEN)) return `invalid title for ${slug}`;

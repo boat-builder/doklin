@@ -3,7 +3,7 @@
 // its sections, when it is connected.
 // Everything it shows derives from the workspace's status (the public map as
 // the engine believes it, this Mac's queued edits included): a note is
-// published exactly when the map holds a file entry for its path.
+// published exactly when the map holds a page of it.
 //
 // The chip says where the note's own page stands, in five states
 // (src/cloud.ts pageState): Publish, Live, Updating, Not updating and Page
@@ -19,7 +19,6 @@ import {
   pageState,
   pageStateLine,
   pageUrl,
-  placesOf,
   slugProblem,
   timeAgo,
   type CloudStatus,
@@ -129,8 +128,7 @@ export default function LiveChip({
   const [confirmStop, setConfirmStop] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  const page = cloud ? pageForPath(cloud, rel, "file") : null;
-  const nested = cloud ? placesOf(cloud, rel).filter((p) => p.nested) : [];
+  const page = cloud ? pageForPath(cloud, rel) : null;
 
   // An edit saved here is on its way to the page until a sync completes
   // after it. A tab switch starts over: the chip is about the open note.
@@ -187,17 +185,6 @@ export default function LiveChip({
   const typedProblem = typed ? slugProblem(typed) : null;
   const title = stemOf(absPath);
 
-  const nestedLines = (lead: string) =>
-    cloud &&
-    nested.map((p) => (
-      <p className="publish-meta" key={p.page.slug} data-testid="publish-nested">
-        {lead} “{p.page.title || basename(p.page.path) || cloud.name}”:{" "}
-        <button className="publish-link" onClick={() => onOpenExternal(p.url)}>
-          {p.url.replace(/^https?:\/\//, "")}
-        </button>
-      </p>
-    ));
-
   let body: React.ReactNode;
   if (!cloud) {
     body = (
@@ -247,7 +234,6 @@ export default function LiveChip({
           />
         </div>
         {typedProblem && <div className="modal-error">{typedProblem}</div>}
-        {nestedLines("Already public inside")}
         <div className="modal-buttons">
           <button
             className="modal-btn is-primary"
@@ -308,7 +294,6 @@ export default function LiveChip({
           </span>
           . Anyone with the link can read it; it’s hidden from search engines.
         </p>
-        {nestedLines("Also inside")}
         {confirmStop ? (
           <div className="live-acts">
             <span className="live-confirm">Stop publishing? The link stops working.</span>

@@ -61,14 +61,12 @@ export type CloudUsage = {
   lifted: boolean;
 };
 
-export type PublicKind = "file" | "dir";
-
 /** One published page, as the engine believes it (the manifest plus this
- *  Mac's not-yet-synced edits). */
+ *  Mac's not-yet-synced edits). Only a document has a page, and it lives as
+ *  long as its document: deleting the document stops it. */
 export type PublicPage = {
   slug: string;
-  kind: PublicKind;
-  /** Workspace-relative: `Library` for the whole shared section. */
+  /** The document it shows, workspace-relative. */
   path: string;
   title: string | null;
   desc: string | null;
@@ -77,9 +75,6 @@ export type PublicPage = {
    *  in the frontend holds a second answer to "who is m-1a2b3c4d". */
   by: string;
   at: number;
-  /** False when the file is gone (the page 404s until stopped or the file
-   *  returns), or when no synced file lives under a folder page. */
-  alive: boolean;
   root: boolean;
 };
 
@@ -616,7 +611,6 @@ export type CloudRemovedEvent = { root: string; name: string; domain: string; de
  *  and nothing of the section it was published from. */
 export type EveryPage = {
   slug: string;
-  kind: PublicKind;
   title: string;
   /** Who published it, as a name. */
   by: string;
@@ -1168,15 +1162,14 @@ export function syncWords(s: CloudStatus): { tone: SyncTone; text: string } {
  *  from here are still on their way. `stale`: sync has stopped short of the
  *  page (offline, paused, a held deletion, a worker that needs updating,
  *  today's requests used up, an error), so it keeps what it had. Held new
- *  documents stop nothing else: edits still go out. `offline`: the page
- *  itself is down (this Mac's token isn't accepted, or the note is not in
- *  the sync, so the address answers Not found). The iPhone decides the same
- *  (Publishing.swift) — change both. */
+ *  documents stop nothing else: edits still go out. `offline`: the domain
+ *  doesn't accept this Mac's token, so it can't update the page. The iPhone
+ *  decides the same (Publishing.swift) — change both. */
 export type PageState = "publish" | "live" | "updating" | "stale" | "offline";
 
 export function pageState(s: CloudStatus | null, page: PublicPage | null, pending: boolean): PageState {
   if (!s || !page) return "publish";
-  if (s.phase === "revoked" || !page.alive) return "offline";
+  if (s.phase === "revoked") return "offline";
   if (s.phase !== "idle" && s.phase !== "syncing" && s.phase !== "pending-adds") return "stale";
   return pending ? "updating" : "live";
 }
@@ -1191,9 +1184,7 @@ export function pageStateLine(s: CloudStatus, state: PageState, now = Date.now()
     case "updating":
       return "Your latest changes appear once synced.";
     case "offline":
-      return s.phase === "revoked"
-        ? `${s.domain} doesn't accept this Mac's token, so it can't update the page.`
-        : "The page answers Not found until this note is synced.";
+      return `${s.domain} doesn't accept this Mac's token, so it can't update the page.`;
     case "stale":
       switch (s.phase) {
         case "offline":
@@ -1300,53 +1291,20 @@ export function relPathIn(root: string, abs: string): string | null {
 /** The address of a public page: its slug under the domain. */
 export const pageUrl = (s: CloudStatus, page: PublicPage): string => `${s.endpoint}/${page.slug}`;
 
-/**
- * The address of a note inside a published folder — Notion-style: the
- * folder's slug, then the path relative to the folder with the markdown
- * extension dropped and every segment percent-encoded.
- */
-export function nestedUrl(s: CloudStatus, dir: PublicPage, rel: string): string {
-  const inner = rel.slice(dir.path.length + 1);
-  const shown = inner.replace(MD_EXT_RE, "");
-  return `${s.endpoint}/${dir.slug}/${shown.split("/").map(encodeURIComponent).join("/")}`;
+/** The page published for exactly this document, if any. */
+export function pageForPath(s: CloudStatus, rel: string): PublicPage | null {
+  return s.public.find((p) => p.path === rel) ?? null;
 }
 
-const covers = (dir: PublicPage, rel: string): boolean => dir.kind === "dir" && rel.startsWith(`${dir.path}/`);
-
-/** The page published for exactly this path, of this kind, if any. */
-export function pageForPath(s: CloudStatus, rel: string, kind: PublicKind): PublicPage | null {
-  return s.public.find((p) => p.kind === kind && p.path === rel) ?? null;
-}
-
-/** The closest published folder covering a path (a folder counts as covering itself only through its own page). */
-export function folderCovering(s: CloudStatus, rel: string): PublicPage | null {
-  const dirs = s.public.filter((p) => covers(p, rel)).sort((a, b) => b.path.length - a.path.length);
-  return dirs[0] ?? null;
-}
-
-/** One way a file is reachable: its own page, or a folder page's nested address. */
-export type PublicPlace = { page: PublicPage; url: string; nested: boolean };
-
-/** Everywhere a file is public, its own page first. */
-export function placesOf(s: CloudStatus, rel: string): PublicPlace[] {
-  const out: PublicPlace[] = [];
-  const own = pageForPath(s, rel, "file");
-  if (own) out.push({ page: own, url: pageUrl(s, own), nested: false });
-  for (const dir of s.public.filter((p) => covers(p, rel)).sort((a, b) => b.path.length - a.path.length)) {
-    out.push({ page: dir, url: nestedUrl(s, dir, rel), nested: true });
-  }
-  return out;
-}
-
-/** The pages with a page of their own, by workspace-relative path — the sidebar's dots. */
+/** The documents with a page, by workspace-relative path — the sidebar's dots. */
 export function publishedByPath(s: CloudStatus | null): Map<string, PublicPage> {
   const out = new Map<string, PublicPage>();
   for (const p of s?.public ?? []) if (!out.has(p.path)) out.set(p.path, p);
   return out;
 }
 
-/** The absolute paths with a page of their own in this status (none when the
- *  workspace isn't connected). */
+/** The absolute paths with a page in this status (none when the workspace
+ *  isn't connected). */
 export function livePathsOf(s: CloudStatus | null): Set<string> {
   const out = new Set<string>();
   if (!s) return out;

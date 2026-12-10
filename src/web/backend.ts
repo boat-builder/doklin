@@ -257,9 +257,11 @@ function cloudOf(ws: Workspace, saving: Saving): Cloud {
     },
 
     async publish(path, opts = {}) {
+      // A document made a moment ago is the workspace's once it has been sent.
+      if (!ws.stored(path)) await saving.flush(path);
       const place = placed(path);
       const made = await askJson<{ slug: string }>("PUT", "/api/web/pages", {
-        body: { space: place.space, path: place.path, kind: ws.stored(path) ? "document" : "folder", ...opts },
+        body: { space: place.space, path: place.path, ...opts },
       });
       await ws.reread([place.space]);
       return made.slug;

@@ -63,7 +63,6 @@ import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
-import PublishFolder from "./PublishFolder";
 import PublishedPages from "./PublishedPages";
 import WorkerUpdate from "./WorkerUpdate";
 import HistoryRail from "./HistoryRail";
@@ -609,7 +608,36 @@ type Question = { title: string; body: string; confirm: string; answer: (yes: bo
 type DeletedRecord = {
   undo: () => Promise<Restored>;
   openPaths: string[];
+  /** The pages that stopped with it, each with the absolute path of its
+   *  document, to publish again at the same addresses. */
+  pages: { abs: string; page: PublicPage }[];
 };
+
+/** The pages a delete of `target` stops: a page lives as long as its
+ *  document, so the document's own (either of its versions), or every one
+ *  under a folder. The iPhone says the same (`pagesGoing`, EntryActions.swift
+ *  — change both). */
+function pagesGoing(cloud: CloudStatus | null, target: string, kind: "file" | "dir"): { abs: string; page: PublicPage }[] {
+  if (!cloud) return [];
+  const stem = documentStem(target).toLowerCase();
+  return cloud.public
+    .map((page) => ({ abs: `${cloud.root}/${page.path}`, page }))
+    .filter(({ abs }) => (kind === "dir" ? abs.startsWith(`${target}/`) : documentStem(abs).toLowerCase() === stem));
+}
+
+/** What a delete says of the pages it stops, as a sentence: before it, when
+ *  it is asked first, or after — empty when it stops none. `many`: more than
+ *  one thing is deleted. */
+function pagesGoingLine(cloud: CloudStatus | null, going: { page: PublicPage }[], after: boolean, many: boolean): string {
+  if (!cloud || going.length === 0) return "";
+  const at = `${cloud.domain}/${going[0].page.slug}`;
+  if (after) {
+    return going.length === 1 ? `Its public page at ${at} stopped with it.` : `${going.length} public pages stopped with it.`;
+  }
+  return going.length === 1
+    ? `The public page at ${at} stops working.`
+    : `${going.length} public pages in ${many ? "them" : "it"} stop working.`;
+}
 const THEME_LABEL: Record<Theme, string> = {
   system: "System",
   light: "Light",
@@ -1448,10 +1476,8 @@ export default function App() {
     (id: number) => setToasts((ts) => ts.filter((t) => t.id !== id)),
     [],
   );
-  // Publishing: the folder dialog (a folder, or Library's for the whole
-  // shared section) and the list of every published page. The Live chip
-  // lives in the title row (LiveChip).
-  const [publishFolder, setPublishFolder] = useState<string | null>(null);
+  // Publishing: the list of every published page. The Live chip lives in
+  // the title row (LiveChip).
   const [publishedOpen, setPublishedOpen] = useState(false);
   // Stopping from the sidebar is immediate and undoable: the toast's Undo
   // publishes the same path again under the same slug.
@@ -4599,6 +4625,8 @@ export default function App() {
   // delete can be taken back the backend hands over how (on a Mac: straight
   // back out of the Trash, leaving no stale copy), and undoDelete keeps it.
   // Any tabs on the entry (or inside it, for a folder) are closed first.
+  // ⌘Z's undo of the latest delete, for the toast a delete leaves (set below).
+  const undoDeleteRef = useRef<() => Promise<void>>(async () => {});
   const deleteEntry = useCallback(
     async (target: string, kind: "file" | "dir") => {
       // Close affected tabs first (flushing their content while the files still
@@ -4610,6 +4638,7 @@ export default function App() {
           (t.path === target || (kind === "dir" && t.path.startsWith(target + "/"))),
       );
       for (const t of affected) await closeTab(t.id);
+      const going = pagesGoing(cloudForRootRef.current, target, kind);
       let removed: Removed;
       try {
         removed = await backend.documents.remove(target, kind);
@@ -4625,7 +4654,15 @@ export default function App() {
         alert(`Deleted ${basename(target)} but not its ${PART_LABEL[left.part]}.\n${left.error}`);
       }
       if (removed.undo) {
-        deletedStackRef.current.push({ undo: removed.undo, openPaths: affected.map((t) => t.path) });
+        deletedStackRef.current.push({ undo: removed.undo, openPaths: affected.map((t) => t.path), pages: going });
+        // Where a delete is not asked first, what it stopped is said after.
+        const line = pagesGoingLine(cloudForRootRef.current, going, true, false);
+        if (line) {
+          pushToast("info", `Deleted “${basename(documentStem(target))}”. ${line}`, {
+            label: "Undo",
+            run: () => void undoDeleteRef.current(),
+          });
+        }
       }
       const sels = sidebarSelectionRef.current;
       const kept = sels.filter(
@@ -4634,7 +4671,7 @@ export default function App() {
       if (kept.length !== sels.length) selectSidebarEntries(kept);
       setTreeRefreshToken((t) => t + 1);
     },
-    [closeTab, selectSidebarEntries],
+    [closeTab, selectSidebarEntries, pushToast],
   );
 
   // Undo the most recent delete (⌘Z outside the editor): put the entry, and
@@ -4651,7 +4688,14 @@ export default function App() {
     if (!restored) return;
     setTreeRefreshToken((t) => t + 1);
     for (const p of entry.openPaths) await openTab(p);
-  }, [openTab]);
+    // The pages it stopped answer again, at the addresses they had.
+    for (const { abs, page } of entry.pages) {
+      await backend.cloud
+        .publish(abs, { slug: page.slug, title: page.title ?? undefined, desc: page.desc ?? undefined })
+        .catch((e) => pushToast("error", `Couldn't publish ${basename(documentStem(abs))} again: ${errText(e)}`));
+    }
+  }, [openTab, pushToast]);
+  undoDeleteRef.current = undoDelete;
 
   // Things moved on disk, each path to `remap(path)`: repoint every piece of
   // state that keys off an old path — open tabs, the active document's
@@ -5421,13 +5465,15 @@ export default function App() {
         const [first] = outer;
         const one = outer.length === 1;
         const name = first.kind === "file" ? basename(first.path).replace(/\.(md|markdown|mdown|mkd|html)$/i, "") : basename(first.path);
+        const going = outer.flatMap((en) => pagesGoing(cloud, en.path, en.kind));
+        const pagesLine = pagesGoingLine(cloud, going, false, !one);
         const sure = await askUser({
           title: one ? `Delete “${name}”?` : `Delete ${outer.length} items?`,
           body: `${
             !one ? "They are" : first.kind === "dir" ? "The folder and everything in it are" : "It is"
           } deleted for everyone who can open ${one ? "it" : "them"}, and this ${backend.device} can’t bring ${
             one ? "it" : "them"
-          } back.`,
+          } back.${pagesLine ? ` ${pagesLine}` : ""}`,
           confirm: "Delete",
         });
         if (!sure) return;
@@ -6528,7 +6574,6 @@ export default function App() {
       if (here) {
         setCloudPanelOpen(false);
         setPublishedOpen(false);
-        setPublishFolder(null);
         setAccessTab(null);
         setShareTarget(null);
         setLibraryDialog(null);
@@ -8021,7 +8066,6 @@ export default function App() {
           workspaces={myWorkspaces}
           onOpenWorkspace={(root) => void openWorkspace(root)}
           onJoinWorkspace={onJoinWorkspace}
-          onPublishFolder={cloudForRoot ? (dir) => setPublishFolder(dir) : undefined}
           onStopPublishing={cloudForRoot ? stopPublishing : undefined}
           onCopyLink={(url) => void navigator.clipboard.writeText(url).catch(() => {})}
           onCopyPageLink={cloudForRoot ? (path) => void copyPageLink(path) : undefined}
@@ -8286,14 +8330,6 @@ export default function App() {
           onOpenExternal={openExternal}
         />
       )}
-      {publishFolder && cloudForRoot && (
-        <PublishFolder
-          cloud={cloudForRoot}
-          dir={publishFolder}
-          onClose={() => setPublishFolder(null)}
-          onOpenExternal={openExternal}
-        />
-      )}
       {publishedOpen && cloudForRoot && (
         <PublishedPages
           cloud={cloudForRoot}
@@ -8302,10 +8338,6 @@ export default function App() {
           onOpenFile={(p) => {
             setPublishedOpen(false);
             void openTab(p);
-          }}
-          onEditFolder={(dir) => {
-            setPublishedOpen(false);
-            setPublishFolder(dir);
           }}
         />
       )}

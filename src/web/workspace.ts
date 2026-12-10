@@ -825,27 +825,24 @@ export class Workspace {
   private pages(): PublicPage[] {
     const pages: PublicPage[] = [];
     for (const section of this.sections.values()) {
+      const files = section.manifest.files ?? {};
       for (const [slug, e] of Object.entries(section.manifest.public ?? {})) {
-        // The engine's rule (`public_pages`, engine/src/cloud/unit.rs): a file's
-        // page is up while the file is; a folder's while a document is under it.
-        const alive =
-          e.kind === "file"
-            ? e.file in (section.manifest.files ?? {})
-            : e.path === "" || [...section.files.keys()].some((p) => p.startsWith(`${e.path}/`));
+        // A page of a file the manifest does not hold is no page here, as
+        // on a Mac (`effective_public`, engine/src/cloud/unit.rs).
+        const file = Object.prototype.hasOwnProperty.call(files, e.file) ? files[e.file] : undefined;
+        if (!file) continue;
         pages.push({
           slug,
-          kind: e.kind,
-          path: shownPath(section.at, e.path),
+          path: shownPath(section.at, file.path),
           title: e.title ?? null,
           desc: e.desc ?? null,
           by: this.nameOf(e.by),
           at: e.at,
-          alive,
           root: e.root === true,
         });
       }
     }
-    return pages;
+    return pages.sort((a, b) => a.path.localeCompare(b.path) || a.slug.localeCompare(b.slug));
   }
 
   /** The section whose public map holds an address: its id, "" for the
