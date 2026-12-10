@@ -51,7 +51,7 @@
 
 import type { Auth } from "./auth";
 import type { Env } from "./env";
-import { AGENT_ID_RE, MANIFEST_KEY, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
+import { AGENT_ID_RE, MANIFEST_KEY, MEMBER_ID_RE, MY_FILES_FOLDER, manifestMetadata, spacePrefix } from "./layout";
 import { emptyManifest, type Manifest } from "./manifest";
 import { idsOf, withDb } from "./schema";
 import type { Space, SpaceKind, Unowned } from "./wire";
@@ -304,10 +304,7 @@ export async function openDeleted(env: Env, auth: Auth, id: string): Promise<Spa
  */
 async function makeManifest(env: Env, id: string, name: string): Promise<string | null> {
   const bucket = bucketOf(env, id);
-  const made = await bucket.put(MANIFEST_KEY, JSON.stringify(emptyManifest(name)), {
-    httpMetadata: { contentType: "application/json" },
-    onlyIf: { etagDoesNotMatch: "*" },
-  });
+  const made = await bucket.put(MANIFEST_KEY, JSON.stringify(emptyManifest(name)), { ...manifestMetadata(), onlyIf: { etagDoesNotMatch: "*" } });
   return made?.etag ?? (await bucket.head(MANIFEST_KEY))?.etag ?? null;
 }
 

@@ -21,9 +21,27 @@
 // read and rewritten with no CAS is not.
 
 import { isBoardsFile } from "../../src/boards";
+import { WORKER_VERSION } from "./version";
 
 export const WORKSPACE_KEY = "workspace.json";
 export const MANIFEST_KEY = "manifest.json";
+
+/**
+ * What this worker marks every manifest it stores with — its own writes, and
+ * a device's PUT once that has passed the whole check (`customMetadata`): that
+ * these bytes keep this worker's rules (manifest.ts). A manifest marked so is
+ * not checked whole again: a change checks what it changed (commit.ts). Any
+ * other mark, or none — a manifest an older worker stored, or a newer one —
+ * and it is checked whole once, by the first change made to it. A worker
+ * that changes a rule changes its `WORKER_VERSION` (version.ts), and so the
+ * mark with it.
+ */
+export const CHECKED = String(WORKER_VERSION);
+/** The metadata a manifest is stored with. */
+export const manifestMetadata = (): { httpMetadata: { contentType: string }; customMetadata: Record<string, string> } => ({
+  httpMetadata: { contentType: "application/json" },
+  customMetadata: { checked: CHECKED },
+});
 export const BLOBS_PREFIX = "blobs/";
 export const VERSIONS_PREFIX = "versions/";
 export const VERSIONS_INDEX_KEY = "versions/index.json";

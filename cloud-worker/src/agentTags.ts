@@ -20,7 +20,7 @@
 import { change, refuse, type Call } from "./agentCall";
 import { finish } from "./agentDocs";
 import { Refusal } from "./commit";
-import { Index, docExists, locate } from "./documents";
+import { docExists, locate } from "./documents";
 import { json, readJsonObject } from "./http";
 import { mirrorAfter } from "./search";
 import { changeTagList, noSuchTag, readTagList, valueRefusal } from "./tagList";
@@ -99,8 +99,7 @@ export async function postTag(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const index = new Index(tx.files);
-      const at = locate(index, path, null);
+      const at = locate(tx.index, path, null);
       if (at instanceof Refusal) return at;
       const { doc } = at;
       if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);

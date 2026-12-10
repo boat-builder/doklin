@@ -44,7 +44,7 @@ export type NotePlace = { path: string; section: string | null };
 /** The id a walk gives the document at `path` (where it was before the move)
  *  when it has none. */
 export const standIn = (path: string): string => `\u0000${path.toLowerCase()}`;
-const isStandIn = (file: string): boolean => file.startsWith("\u0000");
+export const isStandIn = (file: string): boolean => file.startsWith("\u0000");
 
 /**
  * A note's text and the records its sidecar is to hold, once something

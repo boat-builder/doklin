@@ -194,6 +194,7 @@ import {
   BLOB_HASH_RE,
   ID_RE,
   MANIFEST_KEY,
+  manifestMetadata,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
   MEMBER_ID_RE,
@@ -264,7 +265,7 @@ import { WORKER_VERSION } from "./version";
 import type { MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
 import { browserMay, handleWeb, signIn } from "./web";
 import { handleVersions } from "./versions";
-import { openWorkspace } from "./workspace";
+import { openWorkspace, remember } from "./workspace";
 
 const JSON_OBJECT = { httpMetadata: { contentType: "application/json" } };
 
@@ -811,10 +812,7 @@ async function bindWorkspace(request: Request, env: Env, auth: Auth): Promise<Re
   if (bound) return json({ error: "already bound", workspace: bound }, 409);
 
   let manifestEtag: string;
-  const created = await env.DATA.put(MANIFEST_KEY, JSON.stringify(emptyManifest(name)), {
-    ...JSON_OBJECT,
-    onlyIf: { etagDoesNotMatch: "*" },
-  });
+  const created = await env.DATA.put(MANIFEST_KEY, JSON.stringify(emptyManifest(name)), { ...manifestMetadata(), onlyIf: { etagDoesNotMatch: "*" } });
   if (created) {
     manifestEtag = created.etag;
   } else {
@@ -1218,7 +1216,7 @@ async function putManifest(request: Request, env: Env): Promise<Response> {
   const inSpace = of !== "library";
   const problem = validateManifest(data, of);
   if (problem) return json({ error: problem.error }, problem.status);
-  if (takesShared(env, data as Manifest)) return json({ error: NOT_YOURS_TO_TAKE }, 409);
+  if (takesShared(env, { size: Object.keys((data as Manifest).files).length })) return json({ error: NOT_YOURS_TO_TAKE }, 409);
 
   // Its addresses are claimed before it is stored (addresses.ts). A database
   // that cannot answer does not hold up the shared workspace; a space is its
@@ -1227,7 +1225,8 @@ async function putManifest(request: Request, env: Env): Promise<Response> {
   if (claim === null && inSpace) return noDatabase();
   if (claim && claim.taken.length > 0) return json(takenError(claim.taken), 409);
 
-  const put = await env.DATA.put(MANIFEST_KEY, text, { ...JSON_OBJECT, onlyIf: { etagMatches: baseEtag } });
+  // Checked whole, so marked: a change made to it checks only what it changes.
+  const put = await env.DATA.put(MANIFEST_KEY, text, { ...manifestMetadata(), onlyIf: { etagMatches: baseEtag } });
   if (!put) {
     // Lost the race (or the domain is not bound). Tell the loser where the
     // manifest is now so its next attempt starts from reality.
@@ -1236,6 +1235,8 @@ async function putManifest(request: Request, env: Env): Promise<Response> {
     return json({ error: "manifest changed", etag: current.etag }, 412, { "x-manifest-etag": current.etag });
   }
   if (claim) await releaseAddresses(env, claim.stale);
+  // What was stored is in hand, parsed: whatever reads it next here need not again.
+  remember(env, put.etag, data as Manifest);
   await noteEtag(env, put.etag, data as Manifest);
   return json({ etag: put.etag, seq: (data as Manifest).seq }, 200, { "x-manifest-etag": put.etag });
 }

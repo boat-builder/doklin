@@ -6,9 +6,10 @@
 // agent of theirs types, they are `My files/notes/plan.md` and
 // `Library/notes/plan.md`. The document API works on the second form
 // throughout — its lookups, its refusals and its answers all carry the path
-// as typed — so a section's manifest is handed to it mounted: every path
-// under the folder the section is at. A change made to the mounted copy is
-// taken back to the stored form before it is checked and written (commit.ts).
+// as typed — so a section's files are handed to it mounted: every path under
+// the folder the section is at, translated as it is asked for and never
+// copied (`MountedIndex`, documents.ts). A change made under those names is
+// taken back to the stored form as it is made (commit.ts).
 //
 // A shared folder is mounted at the folder it is: `My files/Work/Plans` for
 // its owner, `Shared with me/Plans` for the people it is shared with. A
@@ -20,7 +21,6 @@
 // A browser names a section's paths as the section stores them, and mounts
 // every one at "" (webCall.ts): "" is the stored form itself.
 
-import type { Manifest, ManifestFile, Mount, Tombstone } from "./manifest";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /** Where a section's paths are, as its person names them. */
@@ -65,44 +65,3 @@ export function storedPath(at: At, path: string, self: boolean): string | null {
   return at.named ? renamed(rest, at.named.shown, at.named.stored) : rest;
 }
 
-const plain = (at: At): boolean => at.mount === "" && !at.named;
-
-/** A copy of a section's manifest with every path as its person names it. */
-export function mounted(m: Manifest, at: At): Manifest {
-  if (plain(at)) return m;
-  const files: Record<string, ManifestFile> = {};
-  for (const [fid, f] of Object.entries(m.files)) files[fid] = { ...f, path: shownPath(at, f.path) };
-  const tombstones: Record<string, Tombstone> = {};
-  for (const [fid, t] of Object.entries(m.tombstones ?? {})) tombstones[fid] = { ...t, path: shownPath(at, t.path) };
-  const mounts: Record<string, Mount> = {};
-  for (const [id, mount] of Object.entries(m.mounts ?? {})) mounts[id] = { ...mount, dir: shownPath(at, mount.dir) };
-  return { ...m, files, tombstones, mounts };
-}
-
-/**
- * A mounted manifest as its section stores it. `{ outside }` names the first
- * path that is not under the folder the section is at: a change that would
- * put something there is not one this section can hold.
- */
-export function unmounted(m: Manifest, at: At): Manifest | { outside: string } {
-  if (plain(at)) return m;
-  const files: Record<string, ManifestFile> = {};
-  for (const [fid, f] of Object.entries(m.files)) {
-    const path = storedPath(at, f.path, false);
-    if (path === null) return { outside: f.path };
-    files[fid] = { ...f, path };
-  }
-  const tombstones: Record<string, Tombstone> = {};
-  for (const [fid, t] of Object.entries(m.tombstones ?? {})) {
-    const path = storedPath(at, t.path, false);
-    if (path === null) return { outside: t.path };
-    tombstones[fid] = { ...t, path };
-  }
-  const mounts: Record<string, Mount> = {};
-  for (const [id, mount] of Object.entries(m.mounts ?? {})) {
-    const dir = storedPath(at, mount.dir, true);
-    if (dir === null) return { outside: mount.dir };
-    mounts[id] = { ...mount, dir };
-  }
-  return { ...m, files, tombstones, ...(m.mounts === undefined ? {} : { mounts }) };
-}

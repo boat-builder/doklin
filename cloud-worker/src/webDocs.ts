@@ -21,7 +21,7 @@
 
 import { acrossCalls, copyTo, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, unpublishedBy, versionPath, type MoveAsk } from "./changes";
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { Index, docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
+import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
 import { indexBeforeMove, linksAfterMove, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
@@ -98,7 +98,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
   const opened: { fid?: string } = {};
 
   const made = await change(c, where, async (tx) => {
-    const index = new Index(tx.files);
+    const index = tx.index;
     const at = locate(index, path, null);
     if (at instanceof Refusal) return at;
     const { doc } = at;
@@ -149,7 +149,7 @@ export async function deleteDoc(c: WebCall): Promise<Response> {
   if (version instanceof Refusal) return refuse(version);
 
   const made = await change(c, where, async (tx) => {
-    const at = locate(new Index(tx.files), path, version);
+    const at = locate(tx.index, path, version);
     if (at instanceof Refusal) return at;
     if (!docExists(at.doc)) return new Refusal(404, `there is no document at "${path}"`);
     return version ? removeVersion(tx, at.doc, version) : removeDocument(tx, at.doc, c.url.origin);
@@ -169,7 +169,7 @@ export async function deleteFolder(c: WebCall): Promise<Response> {
   if (problem) return json({ error: problem }, 400);
 
   const made = await change(c, where, async (tx) => {
-    const inside = new Index(tx.files).under(path);
+    const inside = tx.index.under(path);
     if (inside.length === 0) return new Refusal(404, `there is no folder "${path}"`);
     for (const e of inside) tx.remove(e.fid);
     // The folder as it is spelled, which is not always how it was named;
@@ -410,7 +410,7 @@ export async function getLinks(c: WebCall): Promise<Response> {
   const path = q.get("path") ?? "";
   const ws = await openWorkspace(where.env);
   if (!ws) return json({ error: where.space === "" ? "this domain holds no workspace yet" : `there is no document at "${path}"` }, 404);
-  const at = locate(new Index(ws.manifest.files), path, null);
+  const at = locate(ws.index, path, null);
   if (at instanceof Refusal) return refuse(at);
   if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
   const targets = [at.doc.md?.fid, at.doc.html?.fid].filter((fid): fid is string => fid !== undefined);

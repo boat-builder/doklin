@@ -45,6 +45,11 @@ type Step = {
   /** Columns a table that holds something gains: each added only after the
    *  runner has looked and found it missing, then `sql` runs. */
   columns?: readonly { table: string; name: string; type: string }[];
+  /** Columns a table loses once `sql` has moved what they held: each dropped
+   *  only after the runner has looked and found it there, in one transaction
+   *  with the bump. With every one of them gone, what they held has moved,
+   *  and `sql` is not run again. */
+  drops?: readonly { table: string; name: string }[];
 };
 
 /** Where a database starts once `meta` exists: Doklin's, and empty. */
@@ -98,8 +103,8 @@ const STEPS: readonly Step[] = [
     // this" is one scan instead of a blob read per document, and a search
     // reads only the text its caller's person may read. `search_state` is the
     // manifest etag each space's mirror was last whole at, and `held` — a
-    // JSON map of file id to the content hashes each row was read from.
-    // Derived data, all of it: a wipe empties it and the next search fills
+    // JSON map of file id to the content hashes each row was read from, until
+    // step 16 moved those onto the rows. Derived data, all of it: a wipe empties it and the next search fills
     // it again.
     //
     // Spaces: a person's My files, or something shared, is a small
@@ -290,8 +295,8 @@ const STEPS: readonly Step[] = [
     // note and file it links to, in the section the note is in, so "what
     // links to this" is one look-up by target, filtered by the sections the
     // asker can see. Derived, like the search mirror beside it: the same
-    // catch-up fills both, `search_state.held` says what is current for
-    // both, and a wipe empties it.
+    // catch-up fills both, the signature it records says what is current
+    // for both, and a wipe empties it.
     to: 11,
     tables: ["links"],
     sql: [
@@ -396,6 +401,29 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS push_devices_by_member ON push_devices(member_id)`,
     ],
   },
+  {
+    // What each row of the search mirror was read from (search.ts,
+    // `Searchable.signature`) is on the row itself, no longer in one map of
+    // every row in `search_state.held`: a change the worker makes compares
+    // and rewrites the rows of the documents it touched, and nothing reads,
+    // copies or writes a record of every document in the section — which was
+    // a row of D1's two megabytes at most besides. The signatures move onto
+    // the rows, so no mirror is read again; a row left without one is read
+    // again by the next catch-up.
+    to: 16,
+    tables: [],
+    columns: [{ table: "search_text", name: "signature", type: "TEXT" }],
+    sql: [
+      `WITH held AS MATERIALIZED (
+         SELECT s.space_id, j.key AS fid, j.value
+           FROM search_state s, json_each(CASE WHEN json_valid(s.held) THEN s.held ELSE '{}' END) j
+       )
+       UPDATE search_text SET signature = held.value FROM held
+        WHERE held.space_id = search_text.space_id AND held.fid = search_text.fid AND search_text.signature IS NULL
+          AND (SELECT schema_version FROM meta WHERE key = 'schema') = 15`,
+    ],
+    drops: [{ table: "search_state", name: "held" }],
+  },
 ];
 
 /** What a fully migrated database reports. */
@@ -424,18 +452,15 @@ export async function ensureSchema(env: Env): Promise<number | null> {
     let version = await bootstrap(db);
     for (const step of STEPS) {
       if (version >= step.to) continue;
-      for (const column of step.columns ?? []) {
-        // The names come from STEPS, never from a request.
-        const { results } = await db.prepare(`PRAGMA table_info(${column.table})`).all<{ name: string }>();
-        if (results.some((c) => c.name === column.name)) continue;
-        await db.prepare(`ALTER TABLE ${column.table} ADD COLUMN ${column.name} ${column.type}`).run();
+      try {
+        version = (await takeStep(db, step, version)) ? step.to : await readVersion(db);
+      } catch (e) {
+        // A step another isolate has taken can fail here — a statement that
+        // names a column it has dropped. Where it reached is where this one
+        // goes on from; a step nobody has taken is a database that can't.
+        version = await readVersion(db);
+        if (version < step.to) throw e;
       }
-      for (const sql of step.sql) await db.prepare(sql).run();
-      const bump = await db
-        .prepare("UPDATE meta SET schema_version = ? WHERE key = 'schema' AND schema_version = ?")
-        .bind(step.to, version)
-        .run();
-      version = bump.meta.changes === 1 ? step.to : await readVersion(db);
       // Another isolate is mid-migration and holds the step: leave the rest
       // to it rather than racing ahead of a version that hasn't landed.
       if (version < step.to) break;
@@ -489,6 +514,27 @@ export async function wipeSchema(env: Env): Promise<number | null> {
     return null;
   }
   return version;
+}
+
+/** Run `step` on a database at `version`: whether this isolate's bump
+ *  landed, which it does for exactly one of them. */
+async function takeStep(db: D1Database, step: Step, version: number): Promise<boolean> {
+  const has = async (table: string, name: string): Promise<boolean> => {
+    // The names come from STEPS, never from a request.
+    const { results } = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    return results.some((c) => c.name === name);
+  };
+  for (const column of step.columns ?? []) {
+    if (!(await has(column.table, column.name))) await db.prepare(`ALTER TABLE ${column.table} ADD COLUMN ${column.name} ${column.type}`).run();
+  }
+  const drops: D1PreparedStatement[] = [];
+  for (const column of step.drops ?? []) {
+    if (await has(column.table, column.name)) drops.push(db.prepare(`ALTER TABLE ${column.table} DROP COLUMN ${column.name}`));
+  }
+  if (!step.drops?.length || drops.length > 0) for (const sql of step.sql) await db.prepare(sql).run();
+  const bump = db.prepare("UPDATE meta SET schema_version = ? WHERE key = 'schema' AND schema_version = ?").bind(step.to, version);
+  const answers = await db.batch([...drops, bump]);
+  return answers.at(-1)?.meta.changes === 1;
 }
 
 /** `meta` itself, created outside the step list because the runner reads its

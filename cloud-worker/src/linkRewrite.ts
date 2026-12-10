@@ -51,17 +51,16 @@
 // it writes them where their documents are.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { Index, nameOf, type Entry } from "./documents";
+import { ChangedIndex, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { blobKey, contentTypeOf } from "./layout";
-import type { ManifestFile } from "./manifest";
-import { afterMove, standIn, type NotePlace } from "./movedLinks";
+import { afterMove, isStandIn, standIn, type NotePlace } from "./movedLinks";
 import { withDb } from "./schema";
 import { catchUpOpen, linkMount, mirrorAfter, type OpenSection } from "./search";
 import { kindOf, sharedEnv, spaceEnv } from "./spaces";
 import type { LinksAnswer } from "./wire";
 import { isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
-import { indexDocuments, relativePath, type DocumentIndex, type WorkspaceDocument } from "../../src/docLinks";
+import { relativePath, type DocumentIndex, type WorkspaceDocument } from "../../src/docLinks";
 import { emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
 
 /** Calls to the bucket a round may make when it is all its request does… */
@@ -104,8 +103,6 @@ const NONE: LinksAnswer = { rewritten: 0, left: 0 };
 /** Nobody can say yet: the asker asks again. */
 const UNKNOWN: LinksAnswer = { rewritten: 0, left: null };
 
-type Files = Record<string, ManifestFile>;
-
 /** A file of what moved: where it is now, and where it was, each as its
  *  section stores it. */
 type Step = { now: string; was: string };
@@ -118,9 +115,8 @@ function swapped(path: string, a: string, b: string): string {
 }
 
 /** The files of the document or the folder at `at`. */
-function partsAt(files: Files, kind: Moved["kind"], at: string): Entry[] {
-  const index = new Index(files);
-  if (kind === "folder") return at === "" ? Object.entries(files).map(([fid, file]) => ({ fid, file })) : index.under(at);
+function partsAt(index: Index, kind: Moved["kind"], at: string): Entry[] {
+  if (kind === "folder") return at === "" ? index.all() : index.under(at);
   const doc = index.doc(at);
   return [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
 }
@@ -140,8 +136,9 @@ type Around = {
   from: string;
   to: string;
   steps: ReadonlyMap<string, Step>;
-  /** Every section in hand, as it is once the move is made: by space. */
-  files: Map<string, Files>;
+  /** Every section in hand, as it is once the move is made: by space, each
+   *  in the form it stores its paths. */
+  files: Map<string, Index>;
   /** The ones of them that are private libraries. */
   tops: ReadonlySet<string>;
 };
@@ -156,30 +153,91 @@ function wasAt(around: Around, space: string, fid: string, path: string): { spac
  * The documents a note in `viewer` can link to, before the move or after
  * it. A note's html version is given a stand-in id (movedLinks.ts): the one
  * it has where it was, in both lists, so a link to it by its path follows it.
+ * Looked up as a link asks for one (`DocumentIndex`, src/docLinks.ts): a
+ * note's links cost what they name, never a walk over every section's
+ * files. Only the list itself is all of them.
  */
 function documents(around: Around, viewer: string, when: "before" | "after"): DocumentIndex {
-  const list: WorkspaceDocument[] = [];
-  for (const [space, files] of around.files) {
-    const notes = new Set(
-      Object.values(files)
-        .filter((f) => isMarkdownPath(f.path))
-        .map((f) => nameOf(f.path).stem.toLowerCase()),
-    );
-    for (const [fid, f] of Object.entries(files)) {
-      const md = isMarkdownPath(f.path);
-      if (!md && !isHtmlPath(f.path)) continue;
-      const was = wasAt(around, space, fid, f.path);
-      const at = when === "before" ? was : { space, path: f.path };
-      if (!sees(viewer, at.space, around.tops)) continue;
-      const rendition = !md && notes.has(nameOf(f.path).stem.toLowerCase());
-      list.push({
-        path: placed(at.space, at.path, around.tops),
-        fileId: rendition ? standIn(placed(was.space, was.path, around.tops)) : fid,
-        section: at.space || null,
-      });
+  /** The document `e` of `space` is, as `viewer` sees it then — or none. */
+  const documentOf = (space: string, e: Entry | null): WorkspaceDocument | undefined => {
+    if (!e) return undefined;
+    const md = isMarkdownPath(e.file.path);
+    if (!md && !isHtmlPath(e.file.path)) return undefined;
+    const was = wasAt(around, space, e.fid, e.file.path);
+    const at = when === "before" ? was : { space, path: e.file.path };
+    if (!sees(viewer, at.space, around.tops)) return undefined;
+    const rendition = !md && around.files.get(space)!.doc(nameOf(e.file.path).stem).md !== null;
+    return {
+      path: placed(at.space, at.path, around.tops),
+      fileId: rendition ? standIn(placed(was.space, was.path, around.tops)) : e.fid,
+      section: at.space || null,
+    };
+  };
+  // Where each file that moved was, by its path there, lower-cased.
+  let wasHere: Map<string, string> | undefined;
+  const movedFrom = (path: string): string | undefined => {
+    wasHere ??= new Map([...around.steps].map(([fid, step]) => [step.was.toLowerCase(), fid]));
+    return wasHere.get(path);
+  };
+  /** The file at a placed path, lower-cased, before the move: one that moved
+   *  away from it, or one that is there still and did not move. */
+  const wasAtPath = (key: string): { space: string; e: Entry } | null => {
+    for (const [space, index] of around.files) {
+      const mount = `${linkMount(space, around.tops.has(space)).toLowerCase()}/`;
+      if (!key.startsWith(mount) || !sees(viewer, space, around.tops)) continue;
+      const path = key.slice(mount.length);
+      const away = space === around.from ? movedFrom(path) : undefined;
+      if (away !== undefined) {
+        const e = around.files.get(around.to)!.file(away);
+        if (e) return { space: around.to, e };
+      }
+      const e = index.at(path);
+      if (e && !(space === around.to && around.steps.has(e.fid))) return { space, e };
     }
-  }
-  return indexDocuments(list);
+    return null;
+  };
+  /** The file at a placed path, lower-cased, once the move is made. */
+  const nowAtPath = (key: string): { space: string; e: Entry } | null => {
+    for (const [space, index] of around.files) {
+      const mount = `${linkMount(space, around.tops.has(space)).toLowerCase()}/`;
+      if (!key.startsWith(mount) || !sees(viewer, space, around.tops)) continue;
+      const e = index.at(key.slice(mount.length));
+      if (e) return { space, e };
+    }
+    return null;
+  };
+  const byPath = (key: string): WorkspaceDocument | undefined => {
+    const hit = when === "before" ? wasAtPath(key) : nowAtPath(key);
+    const doc = hit ? documentOf(hit.space, hit.e) : undefined;
+    return doc && doc.path.toLowerCase() === key ? doc : undefined;
+  };
+  const byId = (id: string): WorkspaceDocument | undefined => {
+    if (isStandIn(id)) {
+      // A note's html, by where it was.
+      const hit = wasAtPath(id.slice(1));
+      const doc = hit ? documentOf(hit.space, hit.e) : undefined;
+      return doc?.fileId === id ? doc : undefined;
+    }
+    let found: WorkspaceDocument | undefined;
+    for (const [space, index] of around.files) {
+      const doc = documentOf(space, index.file(id));
+      if (doc?.fileId === id && (!found || (doc.section ?? "") < (found.section ?? ""))) found = doc;
+    }
+    return found;
+  };
+  let list: WorkspaceDocument[] | undefined;
+  return {
+    get list(): WorkspaceDocument[] {
+      return (list ??= [...around.files].flatMap(([space, index]) =>
+        index.all().flatMap((e) => {
+          const doc = documentOf(space, e);
+          return doc ? [doc] : [];
+        }),
+      ));
+    },
+    byPath: { get: (key) => byPath(key.toLowerCase()), has: (key) => byPath(key.toLowerCase()) !== undefined },
+    byId: { get: byId, has: (id) => byId(id) !== undefined },
+  };
 }
 
 /** A note to look at: its section and its file there. */
@@ -201,8 +259,8 @@ export function staleNotes(rows: readonly { space: string; fid: string; target: 
   const find = (fid: string, from: string): { space: string; path: string } | null => {
     const first = [from, "", ...around.files.keys()];
     for (const space of first) {
-      const file = around.files.get(space)?.[fid];
-      if (file) return { space, path: file.path };
+      const file = around.files.get(space)?.file(fid);
+      if (file) return { space, path: file.file.path };
     }
     return null;
   };
@@ -213,7 +271,7 @@ export function staleNotes(rows: readonly { space: string; fid: string; target: 
   const stale = new Map<string, Candidate>();
   for (const row of rows) {
     if (!walked.includes(row.space) || stale.has(keyOf(row))) continue;
-    const note = around.files.get(row.space)?.[row.fid];
+    const note = around.files.get(row.space)?.file(row.fid)?.file;
     if (!note || !isMarkdownPath(note.path)) continue;
     const doc = find(row.target, row.space);
     if (!doc) continue;
@@ -249,7 +307,7 @@ class Calls {
 
   /** A file's text as the manifest in hand names it. */
   async text(tx: Tx, fid: string): Promise<string | null> {
-    const key = blobKey(fid, tx.files[fid].hash);
+    const key = blobKey(fid, tx.file(fid)!.hash);
     if (!this.read.has(key)) {
       this.left -= 1;
       this.read.set(key, await tx.readText(fid));
@@ -279,8 +337,8 @@ type Written = { looked: number; rewritten: number };
  * under.
  */
 async function writeNotes(tx: Tx, space: string, notes: readonly string[], around: Around, calls: Calls, known: Map<string, string>): Promise<Written> {
-  const here: Around = { ...around, files: new Map(around.files).set(space, tx.files) };
-  const index = new Index(tx.files);
+  const here: Around = { ...around, files: new Map(around.files).set(space, tx.index) };
+  const index = tx.index;
   const lists = new Map<string, DocumentIndex>();
   const docs = (viewer: string, when: "before" | "after"): DocumentIndex => {
     const key = `${when} ${viewer}`;
@@ -294,7 +352,7 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
   for (const fid of notes) {
     if (!calls.has(NOTE_CALLS)) break;
     done.looked += 1;
-    const file = tx.files[fid];
+    const file = tx.file(fid);
     // Gone, or no longer a note, since the index was read.
     if (!file || !isMarkdownPath(file.path)) continue;
     const text = await calls.text(tx, fid);
@@ -427,17 +485,17 @@ export async function rewriteLinks(
   // What moved: where each file is, and where it was.
   const steps = new Map<string, Step>();
   if (opts.dry) {
-    for (const e of partsAt(source.ws.manifest.files, moved.kind, from.path)) {
+    for (const e of partsAt(source.ws.index, moved.kind, from.path)) {
       steps.set(e.fid, { was: e.file.path, now: swapped(e.file.path, from.path, to.path) });
     }
   } else if (!across) {
-    for (const e of partsAt(there.ws.manifest.files, moved.kind, to.path)) {
+    for (const e of partsAt(there.ws.index, moved.kind, to.path)) {
       steps.set(e.fid, { now: e.file.path, was: swapped(e.file.path, to.path, from.path) });
     }
   } else {
     const left = source.ws.manifest.tombstones ?? {};
     const prefix = from.path === "" ? "" : `${from.path.toLowerCase()}${moved.kind === "folder" ? "/" : "."}`;
-    for (const e of partsAt(there.ws.manifest.files, moved.kind, to.path)) {
+    for (const e of partsAt(there.ws.index, moved.kind, to.path)) {
       const gone = left[e.fid];
       if (gone?.to === to.space && gone.path.toLowerCase().startsWith(prefix)) steps.set(e.fid, { now: e.file.path, was: gone.path });
     }
@@ -453,15 +511,15 @@ export async function rewriteLinks(
   const tops = new Set([...opened].filter(([, o]) => kindOf(o.env) === "team").map(([space]) => space));
 
   const around: Around = { from: from.space, to: to.space, steps, files: new Map(), tops };
-  for (const [space, section] of opened) around.files.set(space, section.ws.manifest.files);
+  for (const [space, section] of opened) around.files.set(space, section.ws.index);
   if (opts.dry) {
     // As the sections are once the move is made.
-    const leaving = { ...source.ws.manifest.files };
-    const arriving = across ? { ...there.ws.manifest.files } : leaving;
+    const leaving = new ChangedIndex(source.ws.index);
+    const arriving = across ? new ChangedIndex(there.ws.index) : leaving;
     for (const [fid, step] of steps) {
-      const file = leaving[fid];
-      delete leaving[fid];
-      arriving[fid] = { ...file, path: step.now };
+      const file = source.ws.index.file(fid)!.file;
+      leaving.set(fid, null);
+      arriving.set(fid, { ...file, path: step.now });
     }
     around.files.set(from.space, leaving);
     around.files.set(to.space, arriving);
@@ -528,7 +586,7 @@ export async function rewriteLinks(
   const leasedTo = (devices: readonly { space: string; path: string; device: string }[]): ((c: Candidate) => boolean) => {
     const held = new Set(devices.map((l) => `${l.space}/${l.path}`));
     return (c) => {
-      const path = around.files.get(c.space)![c.fid].path;
+      const path = around.files.get(c.space)!.file(c.fid)!.file.path;
       const was = wasAt(around, c.space, c.fid, path);
       return held.has(`${c.space}/${path.toLowerCase()}`) || held.has(`${was.space}/${was.path.toLowerCase()}`);
     };

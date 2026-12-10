@@ -22,7 +22,7 @@ export type Placing = { dir: string; was?: string };
  */
 export function setMount(env: Env, by: string, id: string, at: Placing): Promise<Committed<Mount> | Refusal> {
   return commit(env, by, async (tx) => {
-    const mounts = (tx.m.mounts ??= {});
+    const mounts = tx.mounts;
     const now = mounts[id];
     if (now && now.dir === at.dir && (at.was === undefined || now.was === at.was)) return now;
     const was = at.was ?? now?.was;
@@ -38,8 +38,8 @@ export function setMount(env: Env, by: string, id: string, at: Placing): Promise
  *  not there is read by nobody. */
 export async function dropMount(env: Env, parent: string, id: string): Promise<void> {
   await commit(spaceStore(env, parent), "", async (tx) => {
-    if (!tx.m.mounts?.[id]) return null;
-    delete tx.m.mounts[id];
+    if (!tx.mounts[id]) return null;
+    delete tx.mounts[id];
     tx.touch();
     return null;
   });

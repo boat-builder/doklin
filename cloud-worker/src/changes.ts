@@ -19,10 +19,9 @@
 // folder is in both places.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { Index, VERSION_WORD, basename, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Named, type Version } from "./documents";
+import { VERSION_WORD, basename, docExists, locate, nameOf, pathProblem, without, type Doc, type Entry, type Index, type Named, type Version } from "./documents";
 import { blobKey, contentTypeOf } from "./layout";
 import type { Manifest, PublicEntry } from "./manifest";
-import { mounted } from "./mount";
 import { mirrorAfter, type Known } from "./search";
 import type { Where } from "./spaces";
 import { openWorkspace } from "./workspace";
@@ -45,9 +44,9 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 /** Point every page that shows `from` at `to` instead — a document's page
  *  belongs to its markdown when it has one, and to its html when it has not. */
 export function repointPages(tx: Tx, from: string, to: Entry): void {
-  for (const entry of Object.values(tx.m.public ?? {})) {
+  for (const [slug, entry] of Object.entries(tx.public)) {
     if (entry.file !== from) continue;
-    entry.file = to.fid;
+    tx.public[slug] = { ...entry, file: to.fid };
     tx.touch();
   }
 }
@@ -241,30 +240,27 @@ const within = (path: string, folder: string): boolean =>
 
 /** Move or rename a document or a folder inside one section. */
 export function moveWithin(tx: Tx, ask: MoveAsk): Record<string, unknown> | Refusal {
-  const index = new Index(tx.files);
+  const index = tx.index;
   const picked = pick(index, ask.from, ask.what);
   if (picked instanceof Refusal) return picked;
   const { kind, moving } = picked;
 
-  const gone = new Set(moving.map((e) => e.fid));
-  const without = new Index(Object.fromEntries(Object.entries(tx.files).filter(([fid]) => !gone.has(fid))));
-  const routed = route(without, picked, ask.to, ask.into(index));
+  const there = without(index, moving.map((e) => e.fid));
+  const routed = route(there, picked, ask.to, ask.into(index));
   if (routed instanceof Refusal) return routed;
   const { plan, label } = routed;
   // Two folders are never made one: after a move, everything under where a
   // folder went is what moved, which is how the links around it are written
   // (`Moved`, linkRewrite.ts).
-  if (kind === "folder" && without.isFolder(label.to)) return new Refusal(409, `there is already a folder at "${label.to}"`);
+  if (kind === "folder" && there.isFolder(label.to)) return new Refusal(409, `there is already a folder at "${label.to}"`);
 
   // A page is its file's, by id, so it moves with it.
   for (const step of plan) tx.move(step.fid, step.to);
   if (kind === "folder") {
     // What is shared from inside it sits where its folder now is.
-    for (const mount of Object.values(tx.m.mounts ?? {})) {
+    for (const [id, mount] of Object.entries(tx.mounts)) {
       if (!within(mount.dir, label.from)) continue;
-      mount.dir = rebased(mount.dir, label.from, label.to);
-      mount.rev += 1;
-      mount.by = tx.by;
+      tx.mounts[id] = { ...mount, dir: rebased(mount.dir, label.from, label.to), rev: mount.rev + 1, by: tx.by };
       tx.touch();
     }
   }
@@ -300,7 +296,7 @@ function firstPart(moving: readonly Entry[]): Entry[] {
 async function lift(source: Where, ask: MoveAsk, limit: (files: number) => string): Promise<Lifted | Refusal> {
   const ws = await openWorkspace(source.env);
   if (!ws) return new Refusal(404, "this domain holds no workspace yet");
-  const whole = pick(new Index(mounted(ws.manifest, source).files), ask.from, ask.what);
+  const whole = pick(ws.tree(source), ask.from, ask.what);
   if (whole instanceof Refusal) return whole;
   const files = whole.moving.length;
   if (files > MAX_FILES_ACROSS && !(ask.parts && whole.kind === "folder")) return new Refusal(400, limit(files));
@@ -349,12 +345,12 @@ function land(
     dest.env,
     who.by,
     async (tx) => {
-      const index = new Index(tx.files);
+      const index = tx.index;
       const routed = route(index, lifted.picked, ask.to, ask.into(index));
       if (routed instanceof Refusal) return routed;
       const ids = new Map<string, string>();
       for (const step of routed.plan) {
-        const fid = keep && !tx.files[step.fid] ? step.fid : newFileId();
+        const fid = keep && !tx.file(step.fid) ? step.fid : newFileId();
         ids.set(step.fid, fid);
         await tx.write(fid, step.to, lifted.contents.get(step.fid)!, contentTypeOf(step.to));
       }
@@ -425,7 +421,7 @@ export async function moveAcross(
   // is not removed, because what arrived is not what it now says.
   const left = await change(source, async (tx) => {
     for (const e of picked.moving) {
-      const now = tx.files[e.fid];
+      const now = tx.file(e.fid);
       if (!now || now.hash !== e.file.hash || now.path !== e.file.path) {
         return new Refusal(
           409,
@@ -435,7 +431,7 @@ export async function moveAcross(
     }
     const gone = new Set(picked.moving.map((e) => e.fid));
     const pages: [string, PublicEntry][] = [];
-    const map = tx.m.public ?? {};
+    const map = tx.public;
     for (const [slug, entry] of Object.entries(map)) {
       if (!gone.has(entry.file)) continue;
       pages.push([slug, entry]);
@@ -459,13 +455,13 @@ export async function moveAcross(
   let unpublished: string[] = [];
   if (pages.length > 0) {
     const carried = await change(dest, async (tx) => {
-      const map = (tx.m.public ??= {});
+      const map = tx.public;
       for (const [slug, entry] of pages) {
         // The home page is chosen from Library.
         const { root: _root, ...kept } = entry;
         const common = dest.space === "" ? entry : kept;
         const fid = ids.get(entry.file);
-        if (!fid || !tx.files[fid]) continue;
+        if (!fid || !tx.file(fid)) continue;
         map[slug] = { ...common, file: fid };
       }
       tx.touch();

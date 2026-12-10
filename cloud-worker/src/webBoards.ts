@@ -15,10 +15,10 @@
 // board of 500 cards is one request, never one per card.
 
 import { Refusal, commit, newFileId } from "./commit";
-import { Index, pathProblem } from "./documents";
+import { pathProblem, type Index } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, contentTypeOf } from "./layout";
-import type { Manifest } from "./manifest";
+import type { Mount } from "./manifest";
 import { catchUpOpen, mirrorAfter, pairsIn } from "./search";
 import { kindOf, type Where } from "./spaces";
 import { readTagList } from "./tagList";
@@ -49,9 +49,9 @@ function boardFolder(where: Where, raw: unknown): string | Refusal {
 
 /** Whether `folder` is one of the section's: something is in it, a file or
  *  something shared that sits there. */
-function isFolderOf(m: Manifest, index: Index, folder: string): boolean {
+function isFolderOf(mounts: Readonly<Record<string, Mount>>, index: Index, folder: string): boolean {
   if (folder === "" || index.isFolder(folder)) return true;
-  return Object.values(m.mounts ?? {}).some((mount) => same(mount.dir, folder) || under(mount.dir, folder));
+  return Object.values(mounts).some((mount) => same(mount.dir, folder) || under(mount.dir, folder));
 }
 
 /** Why a board is not written over what is there now, or null. */
@@ -93,8 +93,8 @@ export async function putBoard(c: WebCall): Promise<Response> {
     where.env,
     c.auth.memberId,
     async (tx) => {
-      const index = new Index(tx.files);
-      if (!isFolderOf(tx.m, index, folder)) return new Refusal(400, `there is no folder "${folder}" here`);
+      const index = tx.index;
+      if (!isFolderOf(tx.mounts, index, folder)) return new Refusal(400, `there is no folder "${folder}" here`);
       const current = index.at(boardPath(folder));
       const moved = movedOn(ifRev, current?.file.rev ?? null);
       if (moved) return moved;
@@ -126,10 +126,10 @@ export async function deleteBoard(c: WebCall): Promise<Response> {
     where.env,
     c.auth.memberId,
     async (tx) => {
-      const current = new Index(tx.files).at(boardPath(folder));
+      const current = tx.index.at(boardPath(folder));
       if (!current) return new Refusal(404, folder === "" ? "this folder is not shown as a board" : `"${folder}" is not shown as a board`);
       tx.remove(current.fid);
-      return { tombstone: { fid: current.fid, ...tx.m.tombstones![current.fid] } };
+      return { tombstone: { fid: current.fid, ...tx.tombstone(current.fid) } };
     },
     { at: where },
   );
@@ -158,9 +158,9 @@ export async function getTags(c: WebCall): Promise<Response> {
   const ws = await openWorkspace(where.env);
   if (!ws) return where.space === "" ? json({ error: "this domain holds no workspace yet" }, 404) : json({ notes: {} });
 
-  const notes = Object.entries(ws.manifest.files)
-    .filter(([, f]) => isMarkdownPath(f.path) && same(dirOf(f.path), dir))
-    .map(([fid]) => fid);
+  const notes = (dir === "" ? ws.index.all() : ws.index.under(dir))
+    .filter(({ file }) => isMarkdownPath(file.path) && same(dirOf(file.path), dir))
+    .map(({ fid }) => fid);
   if (notes.length === 0) return json({ notes: {} });
   const list = await readTagList(c.env);
   if (list.length === 0) return json({ notes: Object.fromEntries(notes.map((fid) => [fid, []])) });

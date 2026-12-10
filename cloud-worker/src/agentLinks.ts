@@ -31,20 +31,19 @@ import { cursorOf, inSection, notBound, openTree, refuse, type Call } from "./ag
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
-import { Index, docExists, locate, nameOf, pathProblem, type Doc, type Entry } from "./documents";
+import { FileIndex, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { LIBRARY_FOLDER, blobKey } from "./layout";
 import { rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
-import type { ManifestFile } from "./manifest";
 import { storedPath } from "./mount";
 import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
 import { linkersOf } from "./search";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
+import { isHtmlPath, isMarkdownPath } from "./workspace";
 import {
   documentName,
   documentsOf,
-  indexDocuments,
   isNamedLink,
   keyTarget,
   linkKey,
@@ -64,9 +63,54 @@ import { pageLinkOf } from "../../src/pageLink";
  *  null for Library. */
 export const sectionOfCall = (c: Pick<Call, "env">): string | null => spaceOf(c.env) || null;
 
-/** One section's documents, under the names its person uses. */
-const documentsIn = (files: Record<string, ManifestFile>, section: string | null): WorkspaceDocument[] =>
-  documentsOf(Object.entries(files).map(([fid, f]) => ({ path: f.path, fileId: fid, section })));
+/** A section's files under the names its person uses, and the section a
+ *  document of it says it is in: null for Library. */
+type SectionFiles = { index: Index; section: string | null };
+
+/** The document `e` is, or none: a note, or an html page that is no note's
+ *  rendition — the rule a list of them is made by (`documentsOf`, src/docLinks.ts). */
+function documentOf(held: SectionFiles, e: Entry | null): WorkspaceDocument | undefined {
+  if (!e) return undefined;
+  const path = e.file.path;
+  if (!isMarkdownPath(path) && (!isHtmlPath(path) || held.index.doc(nameOf(path).stem).md)) return undefined;
+  return { path, fileId: e.fid, section: held.section };
+}
+
+/**
+ * The documents of `sections` as a link finds them (`DocumentIndex`,
+ * src/docLinks.ts): each looked up in its section's index as it is asked
+ * for, so a note's links cost what they name, never a walk over every file.
+ * Only the list itself — asked for a link to a note that is not there yet —
+ * is all of them.
+ */
+function documentIndex(sections: readonly SectionFiles[]): DocumentIndex {
+  let list: WorkspaceDocument[] | undefined;
+  const byPath = (key: string): WorkspaceDocument | undefined => {
+    for (const held of sections) {
+      const doc = documentOf(held, held.index.at(key));
+      if (doc) return doc;
+    }
+    return undefined;
+  };
+  const byId = (fid: string): WorkspaceDocument | undefined => {
+    let found: WorkspaceDocument | undefined;
+    for (const held of sections) {
+      const doc = documentOf(held, held.index.file(fid));
+      if (doc && (!found || (doc.section ?? "") < (found.section ?? ""))) found = doc;
+    }
+    return found;
+  };
+  return {
+    get list(): WorkspaceDocument[] {
+      return (list ??= documentsOf(sections.flatMap((s) => s.index.all().map((e) => ({ path: e.file.path, fileId: e.fid, section: s.section })))));
+    },
+    byPath: { get: byPath, has: (key) => byPath(key) !== undefined },
+    byId: { get: byId, has: (fid) => byId(fid) !== undefined },
+  };
+}
+
+/** A section that is not there: nothing in it. */
+const NOTHING: Index = new FileIndex({});
 
 /**
  * The documents an agent's person can open, read a section at a time as
@@ -76,25 +120,25 @@ const documentsIn = (files: Record<string, ManifestFile>, section: string | null
  */
 export class PersonDocs {
   /** By space, "" Library. */
-  private readonly held = new Map<string, WorkspaceDocument[]>();
+  private readonly held = new Map<string, SectionFiles>();
   private everywhere = false;
 
   constructor(private readonly c: Call) {}
 
   /** The call's own section as it is now: a write's, in the change it makes. */
-  own(files: Record<string, ManifestFile>): this {
-    this.held.set(spaceOf(this.c.env), documentsIn(files, sectionOfCall(this.c)));
+  own(index: Index): this {
+    this.held.set(spaceOf(this.c.env), { index, section: sectionOfCall(this.c) });
     return this;
   }
 
   private async load(section: Section): Promise<void> {
     if (this.held.has(section.space)) return;
     const tree = await openTree(inSection(this.c, section));
-    this.held.set(section.space, tree ? documentsIn(tree.manifest.files, section.space || null) : []);
+    this.held.set(section.space, { index: tree?.index ?? NOTHING, section: section.space || null });
   }
 
   private indexed(): DocumentIndex {
-    return indexDocuments([...this.held.values()].flat());
+    return documentIndex([...this.held.values()]);
   }
 
   /** The documents that cover `ids` and `paths` (paths as the person names
@@ -103,7 +147,7 @@ export class PersonDocs {
   async index(ids: readonly string[], paths: readonly string[]): Promise<DocumentIndex> {
     if (!this.held.has(spaceOf(this.c.env))) {
       const tree = await openTree(this.c);
-      this.held.set(spaceOf(this.c.env), tree ? documentsIn(tree.manifest.files, sectionOfCall(this.c)) : []);
+      this.held.set(spaceOf(this.c.env), { index: tree?.index ?? NOTHING, section: sectionOfCall(this.c) });
     }
     const library = await this.c.places.at(LIBRARY_FOLDER);
     if (!(library instanceof Refusal) && typeof library !== "string") await this.load(library);
@@ -297,7 +341,7 @@ const blobText = async (env: Env, e: Entry): Promise<string | null> => {
 /** Each link of a document's markdown to another document, in order, each
  *  said once: its text's, then its comments' (`linksInWords`), which link a
  *  document as the text does and go by the same records. */
-async function linksFrom(c: Call, doc: Doc, files: Record<string, ManifestFile>): Promise<From[] | Refusal> {
+async function linksFrom(c: Call, doc: Doc, files: Index): Promise<From[] | Refusal> {
   if (!doc.md) return [];
   const [text, metaText] = await Promise.all([blobText(c.env, doc.md), doc.meta ? blobText(c.env, doc.meta) : Promise.resolve(null)]);
   if (text === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
@@ -404,7 +448,7 @@ export async function getLinks(c: Call): Promise<Response> {
   const to = q.get("to") === "1";
   const tree = await openTree(c);
   if (!tree) return notBound();
-  const at = locate(new Index(tree.manifest.files), path, null);
+  const at = locate(tree.index, path, null);
   if (at instanceof Refusal) return refuse(at);
   if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
   const doc = at.doc;
@@ -424,7 +468,7 @@ export async function getLinks(c: Call): Promise<Response> {
     if (found.left.length > 0) answer.next = after + sections.length - found.left.length;
   }
   if (from || !to) {
-    const links = await linksFrom(c, doc, tree.manifest.files);
+    const links = await linksFrom(c, doc, tree.index);
     if (links instanceof Refusal) return refuse(links);
     answer.from = links;
   }

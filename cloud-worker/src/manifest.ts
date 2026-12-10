@@ -132,31 +132,52 @@ function documentStem(path: string): string {
 /** What a manifest naming a file outside `syncs` is told. */
 const unsynced = (path: string): string => `${UNSYNCED_SENTENCE} — "${path}" is neither`;
 
+/** What is wrong with one file of a manifest, or null: every rule but the
+ *  ones about the list as a whole. */
+function fileProblem(id: string, f: unknown): string | null {
+  if (!ID_RE.test(id)) return `invalid file id: ${id}`;
+  if (!isObject(f)) return `invalid file entry: ${id}`;
+  if (!validPath(f.path)) return `invalid path for ${id}`;
+  if (!syncs(f.path)) return unsynced(f.path);
+  if (!isCount(f.rev) || f.rev < 1) return `invalid rev for ${id}`;
+  if (typeof f.hash !== "string" || !BLOB_HASH_RE.test(f.hash)) return `invalid hash for ${id}`;
+  if (!isCount(f.size) || f.size > MAX_FILE_BYTES) return `invalid size for ${id}`;
+  if (f.mtime !== undefined && !isTime(f.mtime)) return `invalid mtime for ${id}`;
+  if (!isAuthor(f.by)) return `invalid by for ${id}`;
+  return null;
+}
+
+/** A board is a folder's, and nothing in a shared document's section is a folder. */
+const oneDocument = (paths: readonly string[]): boolean =>
+  !paths.some((p) => p.includes("/") || isBoardsFile(p)) && new Set(paths.map(documentStem)).size <= 1;
+
 function validateFiles(files: unknown, of: ManifestOf): string | null {
   if (!isObject(files)) return "files must be an object";
   const ids = Object.keys(files);
   if (ids.length > MAX_MANIFEST_FILES) return "too many files";
   const seenPaths = new Set<string>();
   for (const id of ids) {
-    if (!ID_RE.test(id)) return `invalid file id: ${id}`;
     const f = files[id];
-    if (!isObject(f)) return `invalid file entry: ${id}`;
-    if (!validPath(f.path)) return `invalid path for ${id}`;
-    if (!syncs(f.path)) return unsynced(f.path);
+    const problem = fileProblem(id, f);
+    if (problem) return problem;
     // Case-insensitive: the workspace lives on a case-insensitive disk.
-    const pathKey = f.path.toLowerCase();
-    if (seenPaths.has(pathKey)) return `duplicate path: ${f.path}`;
+    const pathKey = (f as ManifestFile).path.toLowerCase();
+    if (seenPaths.has(pathKey)) return `duplicate path: ${(f as ManifestFile).path}`;
     seenPaths.add(pathKey);
-    if (!isCount(f.rev) || f.rev < 1) return `invalid rev for ${id}`;
-    if (typeof f.hash !== "string" || !BLOB_HASH_RE.test(f.hash)) return `invalid hash for ${id}`;
-    if (!isCount(f.size) || f.size > MAX_FILE_BYTES) return `invalid size for ${id}`;
-    if (f.mtime !== undefined && !isTime(f.mtime)) return `invalid mtime for ${id}`;
-    if (!isAuthor(f.by)) return `invalid by for ${id}`;
   }
-  if (of === "document") {
-    // A board is a folder's, and nothing in a shared document's section is a folder.
-    const paths = [...seenPaths];
-    if (paths.some((p) => p.includes("/") || isBoardsFile(p)) || new Set(paths.map(documentStem)).size > 1) return ONE_DOCUMENT_SENTENCE;
+  if (of === "document" && !oneDocument([...seenPaths])) return ONE_DOCUMENT_SENTENCE;
+  return null;
+}
+
+function tombstoneProblem(id: string, t: unknown): string | null {
+  if (!ID_RE.test(id)) return `invalid tombstone id: ${id}`;
+  if (!isObject(t) || !validPath(t.path)) return `invalid tombstone for ${id}`;
+  if (!syncs(t.path)) return unsynced(t.path);
+  if (!isCount(t.rev)) return `invalid tombstone rev for ${id}`;
+  if (!isTime(t.ts)) return `invalid tombstone ts for ${id}`;
+  if (!isAuthor(t.by)) return `invalid tombstone by for ${id}`;
+  if (t.to !== undefined && t.to !== "" && !(typeof t.to === "string" && SPACE_ID_RE.test(t.to))) {
+    return `invalid tombstone to for ${id}`;
   }
   return null;
 }
@@ -167,16 +188,8 @@ function validateTombstones(tombstones: unknown): string | null {
   const ids = Object.keys(tombstones);
   if (ids.length > MAX_TOMBSTONES) return "too many tombstones";
   for (const id of ids) {
-    if (!ID_RE.test(id)) return `invalid tombstone id: ${id}`;
-    const t = tombstones[id];
-    if (!isObject(t) || !validPath(t.path)) return `invalid tombstone for ${id}`;
-    if (!syncs(t.path)) return unsynced(t.path);
-    if (!isCount(t.rev)) return `invalid tombstone rev for ${id}`;
-    if (!isTime(t.ts)) return `invalid tombstone ts for ${id}`;
-    if (!isAuthor(t.by)) return `invalid tombstone by for ${id}`;
-    if (t.to !== undefined && t.to !== "" && !(typeof t.to === "string" && SPACE_ID_RE.test(t.to))) {
-      return `invalid tombstone to for ${id}`;
-    }
+    const problem = tombstoneProblem(id, tombstones[id]);
+    if (problem) return problem;
   }
   return null;
 }
@@ -190,27 +203,47 @@ function validateTombstones(tombstones: unknown): string | null {
 function validatePublic(map: unknown, files: Record<string, unknown>, of: ManifestOf): string | null {
   if (map === undefined) return null;
   if (!isObject(map)) return "public must be an object";
+  return pagesProblem(map, files, of, () => true);
+}
+
+/** The public map's rules, each page held to them where `look` says: every
+ *  page, or the ones a change touched. The count and the roots are always
+ *  the whole map's. */
+function pagesProblem(
+  map: Record<string, unknown>,
+  files: Record<string, unknown>,
+  of: ManifestOf,
+  look: (slug: string, e: unknown) => boolean,
+): string | null {
   const slugs = Object.keys(map);
   if (slugs.length > MAX_PUBLIC_ENTRIES) return "too many public entries";
   let roots = 0;
   for (const slug of slugs) {
-    if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) return `invalid slug: ${slug}`;
     const e = map[slug];
-    if (!isObject(e)) return `invalid public entry: ${slug}`;
-    if (typeof e.file !== "string" || !ID_RE.test(e.file)) return `invalid file for ${slug}`;
-    // Read by the browser version too, which is built for an older library.
-    const file = Object.prototype.hasOwnProperty.call(files, e.file) ? files[e.file] : undefined;
-    if (!isObject(file)) return `the page at ${slug} shows a file that is not here`;
-    if (typeof file.path !== "string" || !isDocument(file.path)) return `a page shows a document, and "${String(file.path)}" is not one`;
-    if (!optionalText(e.title, MAX_TITLE_LEN)) return `invalid title for ${slug}`;
-    if (!optionalText(e.desc, MAX_DESC_LEN)) return `invalid desc for ${slug}`;
-    if (!isAuthor(e.by)) return `invalid by for ${slug}`;
-    if (!isTime(e.at)) return `invalid at for ${slug}`;
-    if (e.root !== undefined && typeof e.root !== "boolean") return `invalid root for ${slug}`;
-    if (e.root === true) roots += 1;
+    if (look(slug, e)) {
+      const problem = pageProblem(slug, e, files);
+      if (problem) return problem;
+    }
+    if (isObject(e) && e.root === true) roots += 1;
   }
   if (roots > 0 && of !== "library") return "The home page is chosen from Library.";
   if (roots > 1) return "more than one root page";
+  return null;
+}
+
+function pageProblem(slug: string, e: unknown, files: Record<string, unknown>): string | null {
+  if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) return `invalid slug: ${slug}`;
+  if (!isObject(e)) return `invalid public entry: ${slug}`;
+  if (typeof e.file !== "string" || !ID_RE.test(e.file)) return `invalid file for ${slug}`;
+  // Read by the browser version too, which is built for an older library.
+  const file = Object.prototype.hasOwnProperty.call(files, e.file) ? files[e.file] : undefined;
+  if (!isObject(file)) return `the page at ${slug} shows a file that is not here`;
+  if (typeof file.path !== "string" || !isDocument(file.path)) return `a page shows a document, and "${String(file.path)}" is not one`;
+  if (!optionalText(e.title, MAX_TITLE_LEN)) return `invalid title for ${slug}`;
+  if (!optionalText(e.desc, MAX_DESC_LEN)) return `invalid desc for ${slug}`;
+  if (!isAuthor(e.by)) return `invalid by for ${slug}`;
+  if (!isTime(e.at)) return `invalid at for ${slug}`;
+  if (e.root !== undefined && typeof e.root !== "boolean") return `invalid root for ${slug}`;
   return null;
 }
 
@@ -280,5 +313,57 @@ export function validateManifest(data: unknown, of: ManifestOf): ManifestProblem
     validatePublic(data.public, data.files as Record<string, unknown>, of) ??
     validateTags(data.tags, of) ??
     validateMounts(data.mounts, of);
+  return problem ? bad(problem) : null;
+}
+
+/**
+ * What a change made by this worker has to answer for (commit.ts): the
+ * files and tombstones it wrote, moved or removed, by id, each as it left
+ * it or null; the files as they are once it is made, by path; and which of
+ * the map, the tags and the mounts it touched.
+ */
+export type Change = {
+  files: ReadonlyMap<string, ManifestFile | null>;
+  tombstones: ReadonlyMap<string, Tombstone | null>;
+  /** The files once the change is made: the one at a path, whatever its case, and how many. */
+  index: { at(path: string): { fid: string } | null; readonly size: number };
+  /** How many tombstones there are once it is made. */
+  tombstoneCount: number;
+  pages: boolean;
+  tags: boolean;
+  mounts: boolean;
+};
+
+/**
+ * `validateManifest` for a change made to a manifest that already keeps
+ * every rule: the same rules, asked only of what the change touched — its
+ * files and tombstones, a page that shows one of its files, the tags or the
+ * mounts when it changed them — and of the counts. So a change costs what
+ * it touches, never the whole list; a device's PUT, which may have changed
+ * anything, is still checked whole. A shared document's section is, at
+ * three files at most: one rule there is about all of them.
+ */
+export function checkChange(base: Manifest, next: Manifest, change: Change, of: ManifestOf): ManifestProblem | null {
+  if (of === "document") return validateManifest(next, of);
+  const bad = (error: string): ManifestProblem => ({ status: 400, error });
+  if (!isCount(next.seq)) return bad("seq must be a non-negative integer");
+  if (change.index.size > MAX_MANIFEST_FILES) return bad("too many files");
+  for (const [id, f] of change.files) {
+    if (!f) continue;
+    const problem = fileProblem(id, f);
+    if (problem) return bad(problem);
+    if (change.index.at(f.path)?.fid !== id) return bad(`duplicate path: ${f.path}`);
+  }
+  if (change.tombstoneCount > MAX_TOMBSTONES) return bad("too many tombstones");
+  for (const [id, t] of change.tombstones) {
+    const problem = t ? tombstoneProblem(id, t) : null;
+    if (problem) return bad(problem);
+  }
+  if (change.pages || change.files.size > 0) {
+    const was = base.public ?? {};
+    const problem = pagesProblem(next.public ?? {}, next.files, of, (slug, e) => e !== was[slug] || (isObject(e) && change.files.has(String(e.file))));
+    if (problem) return bad(problem);
+  }
+  const problem = (change.tags ? validateTags(next.tags, of) : null) ?? (change.mounts ? validateMounts(next.mounts, of) : null);
   return problem ? bad(problem) : null;
 }

@@ -13,12 +13,11 @@
 import { releaseAddresses, spaceAt } from "./addresses";
 import { commit, Refusal } from "./commit";
 import type { Env } from "./env";
-import { MANIFEST_KEY } from "./layout";
-import type { Manifest, PublicEntry } from "./manifest";
+import type { PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
 import { withDb } from "./schema";
 import { sharedEnv, spaceStore } from "./spaces";
-import { basename, readManifest } from "./workspace";
+import { basename, snapshotOf } from "./workspace";
 
 export type EveryPage = {
   slug: string;
@@ -40,14 +39,8 @@ const DOC_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
  *  its document's name. A page is read as the worker reads every manifest:
  *  only while its document is there (workspace.ts). */
 async function readPublic(env: Env): Promise<Map<string, { entry: PublicEntry; title: string }> | null> {
-  const obj = await env.DATA.get(MANIFEST_KEY);
-  if (!obj) return null;
-  let m: Manifest;
-  try {
-    m = readManifest(await obj.json());
-  } catch {
-    return null;
-  }
+  const m = (await snapshotOf(env))?.manifest;
+  if (!m) return null;
   const out = new Map<string, { entry: PublicEntry; title: string }>();
   for (const [slug, entry] of Object.entries(m.public ?? {})) {
     out.set(slug, { entry, title: entry.title?.trim() || basename(m.files[entry.file].path).replace(DOC_EXT_RE, "") });
@@ -108,7 +101,7 @@ export async function takeDownPage(env: Env, by: string, slug: string): Promise<
   const holder = await spaceAt(shared, slug);
   const target = holder ? spaceStore(shared, holder) : shared;
   const done = await commit(target, by, async (tx) => {
-    const map = tx.m.public ?? {};
+    const map = tx.public;
     if (!map[slug]) return new Refusal(404, `nothing is published at "${slug}"`);
     delete map[slug];
     tx.touch();

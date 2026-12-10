@@ -800,8 +800,23 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   values, `desc` ≤ 1000 characters. Every writer keeps it as it found it but
   for its own change, over the list as it is then: the later change wins.
 - Other `version` → `426`, sentence names which side is behind.
+- **Checked once, then by what changed.** Every manifest the worker stores —
+  its own change, a device's PUT once it has passed the whole check, a bind's
+  empty one — carries `customMetadata.checked = <WORKER_VERSION>`
+  (`manifestMetadata`, `src/layout.ts`). A change over a manifest with this
+  worker's mark checks only what it touched (`checkChange`, the same rules as
+  the whole check, per entry); one without it (an older worker's, a newer
+  one's, written outside the worker) is checked whole by the first change
+  made to it. A rule that changes moves `WORKER_VERSION`, and so the mark.
+- **One parse a version** (`Snapshot`, `src/workspace.ts`): an isolate holds
+  each section's manifest parsed and indexed by etag (≤ 16 sections), asks the
+  bucket only for the etag (`head`) while it has it, and keeps what it stored
+  itself as the next version. A request reads what it touches through the
+  index (`Index`, `src/documents.ts`); only a search's names, a deep listing,
+  a device's PUT and a catch-up of the search mirror after a device's change
+  go over every file.
 
-## D1 (`src/schema.ts`, schema 15)
+## D1 (`src/schema.ts`, schema 16)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -815,8 +830,9 @@ leases       ((space_id, path) PK, path lowercased, device_id, member_id, device
 agents       (id a-…, name, scopes, created_at, last_used_at, member_id)
 agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expires_at)
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
-search_text  ((space_id, fid) PK, folded)   space_id '' = shared; md file id, else html; NULL past 1 MB
-search_state (space_id PK, etag, held)      held = {"<fid>": "<text hash>.<sidecar hash>"}, for every table
+search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md file id, else html;
+             signature = what the row (and its links and tags) was read from; folded NULL past 1 MB
+search_state (space_id PK, etag)            the manifest etag the mirror was last whole at ('' not)
 links        ((space_id, fid, target) PK)  a note's md file id → each file it links to; '' shared; by target
 tags         ((space_id, fid, name) PK, value, folded)  a note's md file id → each pair of its block;
              name and folded lower-cased; by (space_id, name, folded)

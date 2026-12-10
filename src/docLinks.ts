@@ -190,14 +190,19 @@ export function linkWords(name: string): string {
   return name.replace(/[\\[\]]/g, (c) => `\\${c}`);
 }
 
-/** The documents a link can open, by file id and by path. An id in two
- *  sections (a move between sections half done) is the shared section's,
- *  else the one in the lowest section id: every device answers alike, as
- *  `Engine::follow` does (engine/src/cloud/engine.rs). */
+/** What a document is found by: a `Map` is one, and so is the worker's,
+ *  which looks a document up in its section's index as it is asked for one
+ *  rather than listing them all first (cloud-worker/src/agentLinks.ts). */
+export type Lookup<V> = { get(key: string): V | undefined; has(key: string): boolean };
+
+/** The documents a link can open, by file id and by path (lower-cased). An
+ *  id in two sections (a move between sections half done) is the shared
+ *  section's, else the one in the lowest section id: every device answers
+ *  alike, as `Engine::follow` does (engine/src/cloud/engine.rs). */
 export type DocumentIndex = {
-  list: WorkspaceDocument[];
-  byId: Map<string, WorkspaceDocument>;
-  byPath: Map<string, WorkspaceDocument>;
+  readonly list: WorkspaceDocument[];
+  byId: Lookup<WorkspaceDocument>;
+  byPath: Lookup<WorkspaceDocument>;
 };
 
 export function indexDocuments(docs: WorkspaceDocument[]): DocumentIndex {

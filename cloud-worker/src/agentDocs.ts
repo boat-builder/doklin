@@ -85,7 +85,7 @@ import {
 import type { Manifest } from "./manifest";
 import { listDirectory } from "./members";
 import { tellAfter } from "./notifications";
-import { mounted, shownPath, storedPath } from "./mount";
+import { shownPath, storedPath } from "./mount";
 import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
@@ -190,7 +190,7 @@ export async function getTree(c: Call): Promise<Response> {
     }
     opened.push({ section: s, ws });
     const own = typeof at !== "string" && s.space === at.space;
-    const inside = listTree(mounted(ws.manifest, s), own ? dir : s.mount, own ? deep : s.kind !== "document");
+    const inside = listTree(ws.tree(s), own ? dir : s.mount, own ? deep : s.kind !== "document");
     for (const folder of inside.folders) if (!listing.folders.some((f) => sameName(f, folder))) listing.folders.push(folder);
     listing.documents.push(...inside.documents);
   }
@@ -337,10 +337,11 @@ export async function getFind(c: Call): Promise<Response> {
       continue;
     }
     if (file.path.toLowerCase().endsWith(META_SUFFIX) || isBoardsFile(file.path)) continue;
-    const files = mounted(ws.manifest, section).files;
-    const { stem } = nameOf(files[fid].path);
-    const alone = new Index(files).doc(stem).mds.length <= 1;
-    return json({ path: alone ? stem : files[fid].path });
+    const tree = ws.tree(section);
+    const shown = tree.file(fid)!.file.path;
+    const { stem } = nameOf(shown);
+    const alone = tree.doc(stem).mds.length <= 1;
+    return json({ path: alone ? stem : shown });
   }
   return nothing;
 }
@@ -415,8 +416,7 @@ export async function getDoc(c: Call): Promise<Response> {
   if (flag instanceof Refusal) return refuse(flag);
   const ws = await openTree(c);
   if (!ws) return notBound();
-  const index = new Index(ws.manifest.files);
-  const at = locate(index, path, flag);
+  const at = locate(ws.index, path, flag);
   if (at instanceof Refusal) return refuse(at);
 
   if (url.searchParams.get("info") === "1") {
@@ -431,7 +431,7 @@ export async function getDoc(c: Call): Promise<Response> {
     const records = parseEntityMeta((await blobText(env, at.doc.meta)) ?? "").links;
     const note = picked.entry.file.path;
     if (records.length > 0) {
-      const person = new PersonDocs(c).own(ws.manifest.files);
+      const person = new PersonDocs(c).own(ws.index);
       show = (text) => shownNote(person, note, text, records);
     }
   }
@@ -580,10 +580,9 @@ export async function putDoc(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const index = new Index(tx.files);
-      const at = locate(index, path, flag);
+      const at = locate(tx.index, path, flag);
       if (at instanceof Refusal) return at;
-      const value = await writeVersion(tx, index, at, bytes, pre, force, person.own(tx.files), sectionOfCall(c), tagList, directory);
+      const value = await writeVersion(tx, tx.index, at, bytes, pre, force, person.own(tx.index), sectionOfCall(c), tagList, directory);
       return value;
     },
     url.searchParams.get("dry") === "1",
@@ -658,7 +657,7 @@ async function writeVersion(
   // What the text does in Doklin that its Markdown doesn't say (agentNotes.ts).
   const notes = notesOn(current ? now : null, written.text, String(done.path));
   const value: Written = { ...done, ...people.answer, ...(notes.length > 0 ? { notes } : {}) };
-  const file = Object.keys(tx.files).find((fid) => tx.files[fid].path === target);
+  const file = tx.index.at(target)?.fid;
   if (file !== undefined && people.told.length > 0) value.told = { file, people: people.told };
   // The sidecar in the same write: what a note is linked by, and whom it
   // mentions, never land apart from its text. A record a comment's link
@@ -847,8 +846,7 @@ export async function deleteDoc(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const index = new Index(tx.files);
-      const at = locate(index, path, flag);
+      const at = locate(tx.index, path, flag);
       if (at instanceof Refusal) return at;
       const { doc } = at;
       if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);
@@ -928,7 +926,10 @@ export async function postMove(c: Call): Promise<Response> {
     // What is shared beneath a folder would go with it, to people who could
     // then open it — or away from people who can.
     const tree = await openTree(inSection(c, source));
-    const held = Object.entries(tree?.manifest.mounts ?? {}).find(([, m]) => sameName(m.dir, from) || under(m.dir, from));
+    const held = Object.values(tree?.manifest.mounts ?? {}).find((m) => {
+      const dir = shownPath(source, m.dir);
+      return sameName(dir, from) || under(dir, from);
+    });
     if (held) {
       return json(
         {
@@ -992,7 +993,7 @@ async function moveShared(c: Call, section: Section, share: Shared, rawTo: strin
     (all.some((s) => s.kind !== "document" && sameName(s.mount, to)) ||
       (parent !== null &&
         container !== null &&
-        (new Index(mounted(container.manifest, parent).files).isFolder(to) ||
+        (container.tree(parent).isFolder(to) ||
           all.some((s) => s.share && s.space !== section.space && under(itemPath(s.share), to)))));
   const into = rawTo.endsWith("/") || folderThere;
   const dir = into ? to : to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
@@ -1029,9 +1030,8 @@ async function moveShared(c: Call, section: Section, share: Shared, rawTo: strin
 
   if (moving && parent) {
     const placed = await change(inSection(c, parent), async (tx) => {
-      const mounts = (tx.m.mounts ??= {});
-      const now = mounts[share.space.id];
-      mounts[share.space.id] = { ...now, dir, rev: (now?.rev ?? 0) + 1, by: tx.by };
+      const now = tx.mounts[share.space.id];
+      tx.mounts[share.space.id] = { ...now, dir, rev: (now?.rev ?? 0) + 1, by: tx.by };
       tx.touch();
       return true;
     });
