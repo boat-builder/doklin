@@ -8616,6 +8616,263 @@ await test("read: a stored manifest is read as the worker trusts it — a pictur
 
 /* ---------- The daily sweep (sweep.ts) ---------- */
 
+/* ---------- What a request costs ---------- */
+
+await test("cost: at 4,900 files a request goes over the file list at most once — to read and index it, in an isolate that has not — and a write adds the one string it stores; nothing else walks every file, and a search reads every name once", async () => {
+  const N = 4900;
+  const files = {};
+  for (let i = 0; i < N; i++) files[`Bulk/f${i % 49}/note ${i}.md`] = `# Note ${i}\n\nWords of note ${i}, and [the first](<../f0/note 0.md>).\n`;
+  await freshWorkspace(files);
+  const bot = await addAgent("Counter", ["edit"]);
+  const api = as(bot);
+  const at = (i) => `Library/Bulk/f${i % 49}/note ${i}`;
+  // The search mirror and the links index, caught up a round a request.
+  let rounds = 0;
+  while ((await api(`/api/agent/search?q=${encodeURIComponent("note 1")}`)).status === 202) assert.ok((rounds += 1) < 400, "the mirror catches up");
+
+  // Every walk over a collection of half the files or more, and every parse
+  // or string of something manifest-sized, by where it was made.
+  const BIG = N / 2;
+  const seen = [];
+  let on = false;
+  const note = (what) => {
+    if (!on) return;
+    const frames = new Error().stack.split("\n").slice(3, 6).map((l) => l.trim().replace(/^at /, "").replace(/ \(.*$/, ""));
+    seen.push(`${what} <- ${frames.join(" < ")}`);
+  };
+  const restore = [];
+  const patch = (owner, name, wrap) => {
+    const orig = owner[name];
+    restore.push(() => (owner[name] = orig));
+    owner[name] = wrap(orig);
+  };
+  for (const name of ["entries", "keys", "values"]) {
+    patch(Object, name, (orig) => function (o) {
+      const r = orig(o);
+      if (r.length >= BIG) note(`Object.${name}`);
+      return r;
+    });
+  }
+  for (const C of [Map, Set]) {
+    for (const name of ["entries", "keys", "values", "forEach", Symbol.iterator]) {
+      if (!C.prototype[name]) continue;
+      patch(C.prototype, name, (orig) => function (...a) {
+        if (this.size >= BIG) note(`${C.name}.${String(name)}`);
+        return orig.apply(this, a);
+      });
+    }
+  }
+  patch(JSON, "parse", (orig) => function (t, r) {
+    if (typeof t === "string" && t.length > N * 50) note("JSON.parse");
+    return orig.call(this, t, r);
+  });
+  patch(JSON, "stringify", (orig) => function (...a) {
+    const out = orig.apply(this, a);
+    if (typeof out === "string" && out.length > N * 50) note("JSON.stringify");
+    return out;
+  });
+
+  let flip = 0;
+  const kinds = {
+    read: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(7))}&v=md`), 2, 0],
+    links: [() => api(`/api/agent/links?path=${encodeURIComponent(at(0))}&from=1&to=1`), 2, 0],
+    // A search is asked of every document's name: a walk of its own, once.
+    search: [() => api(`/api/agent/search?q=${encodeURIComponent("note 4321")}`), 4, 1],
+    write: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(8))}&force=1`, { method: "PUT", body: `# Note 8\n\nNew words ${(flip += 1)}.\n` }), 3, 1],
+    "dry move": [() => api("/api/agent/move", { method: "POST", body: { from: at(9), to: "Library/Bulk/f9/note nine", dryRun: true } }), 3, 1],
+    // A move, then the links to it: two manifests stored, each its string.
+    move: [() => api("/api/agent/move", { method: "POST", body: (flip += 1) % 2 ? { from: at(10), to: "Library/Bulk/f10/ten" } : { from: "Library/Bulk/f10/ten", to: at(10) } }), 4, 2],
+  };
+  const kept = worker;
+  try {
+    for (const [kind, [ask, cold, warm]] of Object.entries(kinds)) {
+      worker = await anotherIsolate(`cost-${kind}`);
+      for (const [when, most] of [["cold", cold], ["warm", warm]]) {
+        seen.length = 0;
+        on = true;
+        const res = await ask();
+        on = false;
+        assert.equal(res.status, 200, `${kind}: ${res.text}`);
+        assert.ok(seen.length <= most, `${kind}, ${when}: at most ${most}, and it went over everything ${seen.length} times:\n${seen.join("\n")}`);
+      }
+    }
+  } finally {
+    on = false;
+    worker = kept;
+    for (const undo of restore.reverse()) undo();
+  }
+});
+
+/* ---------- A change checks what it changed ---------- */
+
+// The change check (manifest.ts, `checkChange`) and the whole one beside it,
+// compiled from the worker's own modules: a change made over a manifest that
+// keeps every rule is refused by the one exactly when it is by the other.
+const checks = await (async () => {
+  const entry = path.join(workerDir, "src", "__checks.ts");
+  const out = await build({
+    configFile: false,
+    logLevel: "warn",
+    plugins: [
+      {
+        name: "checks-entry",
+        resolveId: (id) => (id === entry ? id : null),
+        load: (id) =>
+          id === entry
+            ? `export { checkChange, validateManifest } from "./manifest";\nexport { ChangedIndex, FileIndex } from "./documents";\n`
+            : null,
+      },
+    ],
+    build: { write: false, target: "es2022", lib: { entry, formats: ["es"], fileName: "checks" } },
+  });
+  const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
+  return import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+})();
+
+await test("change check: a change to a manifest that keeps every rule is refused by what it touched exactly when the whole manifest would be — files, clashes, tombstones, pages, tags and mounts", async () => {
+  const { checkChange, validateManifest, ChangedIndex, FileIndex } = checks;
+  // A fixed sequence, so a failure is the same failure every run.
+  let seed = 0x5eed;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+  const hex = (n) => Array.from({ length: n }, () => Math.floor(rand() * 16).toString(16)).join("");
+  const BY = "m-0000aaaa";
+  const entryOf = (p) => ({ path: p, rev: 1, hash: hex(64), size: 10, mtime: 1700000000000, by: BY });
+  const folders = ["", "notes", "notes/deep", "Plans", "plans/q3"];
+  const names = ["a.md", "B.md", "c.html", "a.meta.jsonl", "boards.json", "d.markdown", "e.png", "f.txt", ".hidden.md"];
+  const pathOf = () => {
+    const dir = pick(folders);
+    return dir ? `${dir}/${pick(names)}` : pick(names);
+  };
+  const synced = (p) => /\.(md|markdown|mdown|mkd|html|meta\.jsonl)$/i.test(p) || /(^|\/)boards\.json$/.test(p);
+  const isDoc = (p) => /\.(md|markdown|mdown|mkd|html)$/i.test(p);
+
+  /** A manifest that keeps every rule, for a section of kind `of`. */
+  const baseOf = (of) => {
+    const files = {};
+    const lower = new Set();
+    for (let i = 0; i < 24; i++) {
+      const p = pathOf();
+      if (!synced(p) || lower.has(p.toLowerCase())) continue;
+      lower.add(p.toLowerCase());
+      files[`f-${hex(12)}`] = entryOf(p);
+    }
+    const docs = Object.entries(files).filter(([, f]) => isDoc(f.path));
+    const pub = {};
+    for (const [fid] of docs.slice(0, 3)) pub[`page-${hex(6)}`] = { file: fid, by: BY, at: 1700000000000 };
+    if (of === "library" && docs.length > 0) pub["home-page"] = { file: docs[0][0], by: BY, at: 1700000000000, root: true };
+    const tombstones = { [`f-${hex(12)}`]: { path: "gone/old.md", rev: 2, ts: 1700000000000, by: BY } };
+    const m = { version: MANIFEST_VERSION, name: "Notes", seq: 3, files, tombstones, public: pub };
+    if (of === "library") m.tags = [{ name: "status", values: ["Doing", "Done"] }];
+    if (of === "private" || of === "team") m.mounts = { [`s-${hex(8)}`]: { dir: "notes", rev: 1, by: BY } };
+    return m;
+  };
+
+  /** One random step of a change, as the worker's transaction makes it (commit.ts): files and tombstones by
+   *  id as they are left, the public map copied when touched, the tags or the mounts replaced. */
+  const step = (m, c) => {
+    const fids = Object.keys(m.files);
+    const any = () => pick(fids);
+    const setFile = (fid, f) => {
+      if (f) m.files[fid] = f;
+      else delete m.files[fid];
+      c.index.set(fid, f);
+      c.files.set(fid, f);
+    };
+    const publicNow = () => {
+      if (!c.pages) m.public = { ...m.public };
+      c.pages = true;
+      return m.public;
+    };
+    switch (pick(["write", "write", "add", "add", "move", "move", "remove", "tomb", "revive", "page", "unpage", "tags", "mounts", "bad"])) {
+      case "write": {
+        const fid = any();
+        if (fid) setFile(fid, { ...m.files[fid], rev: m.files[fid].rev + 1, hash: hex(64) });
+        return;
+      }
+      case "add":
+        return setFile(`f-${hex(12)}`, entryOf(pathOf()));
+      case "move": {
+        const fid = any();
+        if (fid) setFile(fid, { ...m.files[fid], path: pathOf(), rev: m.files[fid].rev + 1 });
+        return;
+      }
+      case "remove": {
+        const fid = any();
+        if (!fid) return;
+        setFile(fid, null);
+        // Mostly as the transaction does, its pages with it; sometimes left, which no change may do.
+        if (rand() < 0.7) for (const [slug, e] of Object.entries(m.public)) if (e.file === fid) delete publicNow()[slug];
+        return;
+      }
+      case "tomb": {
+        const fid = `f-${hex(12)}`;
+        const t = { path: pathOf(), rev: 1, ts: 1700000000000, by: BY, ...(rand() < 0.2 ? { to: pick(["s-12345678", "nowhere", ""]) } : {}) };
+        m.tombstones = { ...m.tombstones, [fid]: t };
+        c.tombstones.set(fid, t);
+        return;
+      }
+      case "revive": {
+        const fid = pick(Object.keys(m.tombstones));
+        if (!fid) return;
+        m.tombstones = { ...m.tombstones };
+        delete m.tombstones[fid];
+        c.tombstones.set(fid, null);
+        return;
+      }
+      case "page": {
+        const fid = any();
+        if (fid) publicNow()[pick([`page-${hex(6)}`, "app", "x"])] = { file: fid, by: BY, at: 1700000000000, ...(rand() < 0.2 ? { root: true } : {}), ...(rand() < 0.1 ? { title: "t".repeat(400) } : {}) };
+        return;
+      }
+      case "unpage": {
+        const slug = pick(Object.keys(m.public));
+        if (slug) delete publicNow()[slug];
+        return;
+      }
+      case "tags":
+        m.tags = pick([[{ name: "status", values: ["Doing"] }], [{ name: "status", values: [] }, { name: "Status", values: [] }], [], undefined]);
+        c.tags = true;
+        return;
+      case "mounts":
+        m.mounts = pick([{}, { [`s-${hex(8)}`]: { dir: "plans", rev: 1, by: BY } }, { nonsense: { dir: "x", rev: 1, by: BY } }]);
+        c.mounts = true;
+        return;
+      case "bad": {
+        // A file no device would write: no hash to speak of, no author, or a path that is no path.
+        const fid = any();
+        if (fid) setFile(fid, pick([{ ...m.files[fid], hash: "nope" }, { ...m.files[fid], by: "nobody" }, { ...m.files[fid], path: "../up.md" }, { ...m.files[fid], rev: 0 }]));
+        return;
+      }
+    }
+  };
+
+  let refused = 0;
+  let kept = 0;
+  for (let round = 0; round < 1500; round++) {
+    const of = pick(["library", "private", "team", "folder"]);
+    const base = baseOf(of);
+    assert.equal(validateManifest(base, of), null, `the base keeps every rule: ${JSON.stringify(validateManifest(base, of))}`);
+    const next = { ...base, seq: base.seq + 1, files: { ...base.files } };
+    const change = { files: new Map(), tombstones: new Map(), index: new ChangedIndex(new FileIndex(base.files)), pages: false, tags: false, mounts: false };
+    const steps = 1 + Math.floor(rand() * 3);
+    for (let i = 0; i < steps; i++) step(next, change);
+    change.tombstoneCount = Object.keys(next.tombstones).length;
+    const whole = validateManifest(next, of);
+    const touched = checkChange(base, next, change, of);
+    assert.equal(touched === null, whole === null, `${of}: the change check says ${JSON.stringify(touched)}, the whole one ${JSON.stringify(whole)}`);
+    if (steps === 1) assert.deepEqual(touched, whole, "one step: the same sentence");
+    if (whole) refused += 1;
+    else kept += 1;
+  }
+  assert.ok(refused > 200 && kept > 200, `both kinds of change were made: ${refused} refused, ${kept} kept`);
+});
+
 await test("sweep: the cron deletes every copy its manifest does not name once it is a day old — replaced, deleted, never named — in every section; a fresh upload, a named copy, the version store and a section whose manifest can't be read are left alone", async () => {
   const DAY = 24 * 60 * 60 * 1000;
   const bucket = new FakeR2();

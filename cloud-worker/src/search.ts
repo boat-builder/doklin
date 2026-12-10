@@ -19,16 +19,20 @@
 //
 // A mirror is derived and lazy:
 //
-//   · `search_state.held` records, for every row, the content hashes it was
-//     read from. Comparing it with the manifest says what is stale in one
-//     row read; nothing is scanned to find out.
+//   · Each row records the content hashes it was read from (`signature`),
+//     and `search_state` the manifest etag every row was current at.
+//     Comparing them with the manifest says what is stale; no text is read
+//     to find out, and a mirror already at the manifest asks nothing more.
 //   · A search catches the mirror up before it answers. A few stale
 //     documents are read in the same request; more than that and the answer
 //     is `202` with how many are left, and the caller asks again.
 //   · A change the worker itself makes — an agent's, or a person's in a
-//     browser — catches up straight away, so they find what they just wrote. A change made on a Mac is caught up by
-//     the next search — deliberately not on the Mac's own manifest PUT, which
-//     would spend a database write on every save for a mirror nobody may ask.
+//     browser — catches up straight away, so they find what they just wrote:
+//     over a mirror that was current at the version the change was made to,
+//     by the rows of the documents it touched alone. A change made on a Mac
+//     is caught up by the next search, which compares every row —
+//     deliberately not on the Mac's own manifest PUT, which would spend a
+//     database write on every save for a mirror nobody may ask.
 //   · Until somebody searches there is no mirror, and nothing here costs
 //     anything.
 //
@@ -114,7 +118,7 @@ function searchableOf(index: Index, e: Entry | null): Searchable | null {
  *  it is asked for, and all of them — a walk — only when a catch-up or a
  *  search needs every one, and then once for each version of the section's
  *  manifest an isolate holds. */
-export type Searchables = { get(fid: string): Searchable | null; all(): ReadonlyMap<string, Searchable> };
+type Searchables = { get(fid: string): Searchable | null; all(): ReadonlyMap<string, Searchable> };
 
 const everySearchable = new WeakMap<Index, Map<string, Searchable>>();
 

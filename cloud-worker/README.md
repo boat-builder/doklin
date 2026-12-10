@@ -800,6 +800,21 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   values, `desc` ≤ 1000 characters. Every writer keeps it as it found it but
   for its own change, over the list as it is then: the later change wins.
 - Other `version` → `426`, sentence names which side is behind.
+- **Checked once, then by what changed.** Every manifest the worker stores —
+  its own change, a device's PUT once it has passed the whole check, a bind's
+  empty one — carries `customMetadata.checked = <WORKER_VERSION>`
+  (`manifestMetadata`, `src/layout.ts`). A change over a manifest with this
+  worker's mark checks only what it touched (`checkChange`, the same rules as
+  the whole check, per entry); one without it (an older worker's, a newer
+  one's, written outside the worker) is checked whole by the first change
+  made to it. A rule that changes moves `WORKER_VERSION`, and so the mark.
+- **One parse a version** (`Snapshot`, `src/workspace.ts`): an isolate holds
+  each section's manifest parsed and indexed by etag (≤ 16 sections), asks the
+  bucket only for the etag (`head`) while it has it, and keeps what it stored
+  itself as the next version. A request reads what it touches through the
+  index (`Index`, `src/documents.ts`); only a search's names, a deep listing,
+  a device's PUT and a catch-up of the search mirror after a device's change
+  go over every file.
 
 ## D1 (`src/schema.ts`, schema 16)
 

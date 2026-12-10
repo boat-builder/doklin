@@ -65,7 +65,7 @@ export const sectionOfCall = (c: Pick<Call, "env">): string | null => spaceOf(c.
 
 /** A section's files under the names its person uses, and the section a
  *  document of it says it is in: null for Library. */
-export type SectionFiles = { index: Index; section: string | null };
+type SectionFiles = { index: Index; section: string | null };
 
 /** The document `e` is, or none: a note, or an html page that is no note's
  *  rendition — the rule a list of them is made by (`documentsOf`, src/docLinks.ts). */
@@ -83,7 +83,7 @@ function documentOf(held: SectionFiles, e: Entry | null): WorkspaceDocument | un
  * Only the list itself — asked for a link to a note that is not there yet —
  * is all of them.
  */
-export function documentIndex(sections: readonly SectionFiles[]): DocumentIndex {
+function documentIndex(sections: readonly SectionFiles[]): DocumentIndex {
   let list: WorkspaceDocument[] | undefined;
   const byPath = (key: string): WorkspaceDocument | undefined => {
     for (const held of sections) {

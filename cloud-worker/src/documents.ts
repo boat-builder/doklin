@@ -322,8 +322,18 @@ export class ChangedIndex extends Index {
     const before = this.file(fid);
     const prev = this.changed.get(fid);
     if (prev) {
+      // Its path goes to another file the change put there too, if any: a
+      // clash the change check refuses, and never one it fails to see.
       const key = prev.path.toLowerCase();
-      if (this.byLower.get(key) === fid) this.byLower.delete(key);
+      if (this.byLower.get(key) === fid) {
+        this.byLower.delete(key);
+        for (const [other, f] of this.changed) {
+          if (other !== fid && f?.path.toLowerCase() === key) {
+            this.byLower.set(key, other);
+            break;
+          }
+        }
+      }
     }
     this.changed.set(fid, file);
     if (file) {

@@ -1,8 +1,9 @@
 // The worker's view of a synced tree — the shared workspace's, or one
-// space's, whichever the `Env` is scoped to (spaces.ts): the
-// manifest — one `head` per request for its etag, the body only when the
-// etag moved past the isolate's memoized copy — the files it lists by path
-// and by id, their blobs and a note's meta sidecar. Every public page is rendered from what comes
+// space's, whichever the `Env` is scoped to (spaces.ts): the manifest — a
+// `head` for its etag each time it is opened, the body only when the etag
+// moved past the version the isolate holds (`Snapshot`: parsed once, indexed
+// once) — the files it lists by path and by id, their blobs and a note's
+// meta sidecar. Every public page is rendered from what comes
 // through here, which is why nothing public is ever stored: a page can never
 // be staler than the sync, and never fresher. Nothing here writes.
 
@@ -54,7 +55,7 @@ const optText = (v: unknown): string | undefined => (typeof v === "string" ? v :
  * — yet nothing public, and nothing an agent reads, is ever anything but a
  * document: each of those reads documents alone (documents.ts).
  */
-export function readManifest(v: unknown): Manifest {
+function readManifest(v: unknown): Manifest {
   const manifest: Manifest = { version: MANIFEST_VERSION, seq: 0, files: {}, tombstones: {}, public: {} };
   if (!isObject(v)) return manifest;
   manifest.name = optText(v.name);
