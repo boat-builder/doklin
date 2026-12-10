@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::bus::EditBus;
+use super::BUNDLED_WORKER_VERSION;
 use super::config::{
     normalize_endpoint, read_cloud_file, read_marker, write_cloud_file, write_marker, CloudFile, Marker,
     WorkspaceEntry,
@@ -4708,6 +4709,31 @@ async fn a_426_pauses_with_the_right_phase() {
     assert_eq!(a.phase(), Phase::Idle);
     assert_eq!(a.status().worker_version, Some(2));
     assert_eq!(manifest_of(&be).files.len(), 2);
+}
+
+/// For a minute or so after a worker update, Cloudflare answers some
+/// requests with the worker before it: a save refused there (`426`) after
+/// `/api/meta` already said the new one is not a wait for a newer worker
+/// still. The one this app was built with answering meta again resumes it.
+#[tokio::test]
+async fn a_426_from_the_worker_before_an_update_ends_once_meta_says_the_app_s_own() {
+    let be = fake_worker();
+    be.lock().unwrap().worker_version = BUNDLED_WORKER_VERSION;
+    let mut a = device("Alice", &be);
+    a.engine.probe_worker().await;
+    be.lock().unwrap().schema = MANIFEST_VERSION - 1;
+    a.write("doc.md", "# doc\n");
+    a.cycle().await;
+    assert_eq!(a.phase(), Phase::WorkerOutdated, "refused by the worker before the update");
+    assert_eq!(a.status().worker_version, Some(BUNDLED_WORKER_VERSION));
+
+    // Every request reaches the new one now: the same version, answering
+    // meta again, is the one this app was built with.
+    be.lock().unwrap().schema = MANIFEST_VERSION;
+    a.engine.probe_worker().await;
+    a.cycle().await;
+    assert_eq!(a.phase(), Phase::Idle);
+    assert_eq!(manifest_of(&be).files.len(), 1);
 }
 
 /// A worker that marks this app too old (`410`) turns every request away:
