@@ -30,6 +30,7 @@ import {
   BUNDLED_WORKER_VERSION,
   PUSH_LABEL,
   addsQuestion,
+  cutOffLine,
   mayOn,
   phaseLine,
   planName,
@@ -318,6 +319,7 @@ export default function CloudPanel({
     const manages = domain != null && mayOn(cloud, "workspace.manage");
     const usage = usageState(cloud.usage);
     const plan = cloud.usage.plan;
+    const cutOffs = cutOffLine(cloud.usage);
     // Nothing held on this Mac's own allowance is nothing to say; everyone's
     // being near the limit is worth saying either way.
     const waits = usage.kind === "waits" && (usage.waiting > 0 || usage.cause === "fleet") ? usage : null;
@@ -582,6 +584,11 @@ export default function CloudPanel({
         <p className="cloud-hint" data-testid="usage-line">
           {usageLine(cloud.usage, device)}
         </p>
+        {cutOffs && (
+          <p className="cloud-hint" data-testid="cut-off-line">
+            {cutOffs}
+          </p>
+        )}
         {(manages || plan) && (
           <>
             <div className="cloud-plan-row" data-testid="plan-row">

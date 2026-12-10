@@ -194,6 +194,7 @@ struct SettingsView: View {
                     }
                 }
                 plan
+                cutOffs
                 tellsPhones
             } header: {
                 Text(workspace.domain)
@@ -329,6 +330,19 @@ struct SettingsView: View {
                     Label("Cloudflare plan", systemImage: "cloud")
                 }
             }
+        }
+    }
+
+    /// How many requests Cloudflare cut off, everyone's: only in a week that
+    /// had some.
+    @ViewBuilder private var cutOffs: some View {
+        if let status = workspace.status, let said = LimitWords.cutOffs(status.usage) {
+            LabeledContent {
+                Text(said)
+            } label: {
+                Label(LimitWords.cutOffsLabel, systemImage: "scissors")
+            }
+            .accessibilityIdentifier("settings-cut-offs")
         }
     }
 

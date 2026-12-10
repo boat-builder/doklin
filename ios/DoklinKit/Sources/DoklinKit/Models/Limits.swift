@@ -65,6 +65,18 @@ public enum LimitWords {
         return "This \(device) has sent its share of big changes for today. The rest go out \(after), so nothing else on this workspace slows down."
     }
 
+    /// What the settings call requests Cloudflare cut off, beside how many
+    /// (`cutOffs`): the Mac's Cloud panel line, "Cut off by Cloudflare: 2
+    /// today, 9 in the last 7 days" (`cutOffLine`, src/cloud.ts) — change both.
+    public static let cutOffsLabel = "Cut off by Cloudflare"
+
+    /// How many: "2 today, 9 in the last 7 days". None in a week with none,
+    /// or when the domain could not say.
+    public static func cutOffs(_ usage: CloudUsage, locale: Locale = .current) -> String? {
+        guard let week = usage.cutOffsWeek, week > 0 else { return nil }
+        return "\(count(usage.cutOffsToday ?? 0, locale: locale)) today, \(count(week, locale: locale)) in the last 7 days"
+    }
+
     /// What a plan is called: `Free`, `Workers Paid`.
     public static func plan(_ plan: CloudPlan) -> String {
         switch plan {

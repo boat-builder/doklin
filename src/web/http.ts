@@ -11,6 +11,13 @@
 // requests are capped a day, and a request it refuses has been counted
 // already.
 //
+// So is every request Cloudflare cut off before the worker could answer (on
+// Workers Free, past 10 ms of CPU), and the domain is told (`x-doklin-cut`),
+// for the Cloud panel. One that is safe to send twice — a read, and the
+// changes the worker answers sent again as it answered them once (`again`) —
+// is sent again after a pause, three times at most, as doklin does
+// (cli/src/http.rs).
+//
 // Every request also says which release this page is (`x-doklin-client`,
 // cloud-worker/src/clients.ts: change both). The page is the worker's own, so
 // a worker of another release refuses it with a 410: this tab was open
@@ -21,11 +28,18 @@ import { version as RELEASE } from "../../package.json";
 /** Where this browser keeps its device id: what presence, leases and the
  *  Devices list know it by. One per browser, shared by its tabs. */
 const DEVICE_KEY = "doklin:web:device";
-/** Today's requests: `{ day, sent, told }`. Shared by this browser's tabs. */
+/** Today's requests and this week's cut-offs: `{ day, sent, told, cut }`.
+ *  Shared by this browser's tabs. */
 const USED_KEY = "doklin:web:used";
 /** How often a request carries the count (`x-doklin-used`): `REPORT_EVERY_MS`, pace.rs. */
 const REPORT_EVERY_MS = 15 * 60 * 1000;
 const DAY_MS = 86_400_000;
+/** How many UTC days of cut-offs are kept and reported: today and the six
+ *  before (`CUT_OFF_DAYS`, cloud-worker/src/limits.ts). Change all. */
+const CUT_OFF_DAYS = 7;
+/** The pauses before a request Cloudflare cut off is sent again
+ *  (`CUT_OFF_PAUSES`, cli/src/http.rs). */
+const CUT_OFF_PAUSES_MS = [1000, 2000, 4000];
 
 const randomHex = (bytes: number): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -79,19 +93,36 @@ export function deviceName(): string {
   return system ? `${browser} on ${system}` : browser;
 }
 
-type Used = { day: number; sent: number; told: number };
+/** `cut` is this browser's requests Cloudflare cut off, by UTC day: the
+ *  last week's, kept across days. */
+type Used = { day: number; sent: number; told: number; cut: Record<string, number> };
 
 function readUsed(now: number): Used {
   const day = Math.floor(now / DAY_MS);
+  let u: Partial<Used> | null = null;
   try {
-    const u = JSON.parse(stored(USED_KEY) ?? "null") as Partial<Used> | null;
-    if (u && u.day === day && typeof u.sent === "number" && typeof u.told === "number") {
-      return { day, sent: u.sent, told: u.told };
-    }
+    u = JSON.parse(stored(USED_KEY) ?? "null") as Partial<Used> | null;
   } catch {
     // unreadable: the day starts over
   }
-  return { day, sent: 0, told: 0 };
+  const cut: Record<string, number> = {};
+  for (const [d, n] of Object.entries(u?.cut ?? {})) {
+    const at = Number(d);
+    if (Number.isInteger(at) && at <= day && at + CUT_OFF_DAYS > day && Number.isInteger(n) && n > 0) cut[d] = n;
+  }
+  if (u && u.day === day && typeof u.sent === "number" && typeof u.told === "number") {
+    return { day, sent: u.sent, told: u.told, cut };
+  }
+  return { day, sent: 0, told: 0, cut };
+}
+
+/** One more of this browser's requests cut off by Cloudflare. The next
+ *  request says so at once, not in 15 minutes. */
+function countCutOff(now: number): void {
+  const used = readUsed(now);
+  used.cut[used.day] = (used.cut[used.day] ?? 0) + 1;
+  used.told = 0;
+  store(USED_KEY, JSON.stringify(used));
 }
 
 /** This browser's requests to the domain today (UTC day). */
@@ -111,6 +142,10 @@ export class Refused extends Error {
     /** Cloudflare's own page for an account past its day's requests: nothing
      *  on the domain answers until 00:00 UTC. */
     readonly dailyLimit: boolean,
+    /** Cloudflare's own page for a request it cut off before the worker
+     *  answered: nothing is wrong with the domain, and asking again later
+     *  is answered. */
+    readonly cutOff: boolean = false,
   ) {
     super(message);
     this.name = "Refused";
@@ -144,15 +179,71 @@ export type Ask = {
   /** The request is to outlive the page that made it: one sent as the tab
    *  goes. A browser carries 64 KB of these at a time (`KEEPALIVE_BYTES`). */
   keepalive?: boolean;
+  /** Sent twice, the worker answers it as it answered it once — a save, a
+   *  move, a delete (cloud-worker/README.md, *Sent again*) — so one
+   *  Cloudflare cut off is sent again. A read always is. */
+  again?: boolean;
 };
 
 /** How much a request that outlives its page may carry: the browsers' limit
  *  is 64 KiB for all of a page's at once, headers aside. */
 export const KEEPALIVE_BYTES = 60_000;
 
+/** How many times Cloudflare cut a request off, by the answer it last gave,
+ *  and whether it was one sent again: what its refusal says. */
+const cutShort = new WeakMap<Response, { times: number; again: boolean }>();
+
+/** Whether a page names this error code: the number on its own ("error
+ *  code: 1102", "Error 1102"), not digits inside another, such as the page's
+ *  Ray ID. The engine and doklin know Cloudflare's pages the same way
+ *  (`names_code`, engine/src/cloud/remote.rs and cli/src/http.rs). Change
+ *  all three. */
+const namesCode = (text: string, code: string): boolean =>
+  new RegExp(`(^|[^0-9A-Za-z])${code}($|[^0-9A-Za-z])`).test(text);
+
+/** The worker's own answer, when the text is one: a JSON object. */
+function workerAnswer(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    // not the worker's own answer
+  }
+  return null;
+}
+
+/** Whether a refusal is Cloudflare's page for a request it cut off (error
+ *  1102). Its status is not documented, so it is known by what it says. */
+async function isCutOff(res: Response): Promise<boolean> {
+  if (res.ok || res.status === 304) return false;
+  const text = await res
+    .clone()
+    .text()
+    .catch(() => "");
+  return workerAnswer(text) === null && namesCode(text, "1102");
+}
+
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 /** One request to the worker. The answer is returned whatever its status;
- *  `Unreachable` is thrown when there is none. */
+ *  `Unreachable` is thrown when there is none. One Cloudflare cut off is
+ *  counted, and sent again after a pause when it is safe to (`Ask.again`). */
 export async function send(method: string, path: string, ask: Ask = {}): Promise<Response> {
+  const again = !ask.keepalive && (ask.again ?? (method === "GET" || method === "HEAD"));
+  for (let times = 1; ; times++) {
+    const res = await sendOnce(method, path, ask);
+    if (!(await isCutOff(res))) return res;
+    countCutOff(Date.now());
+    const wait = CUT_OFF_PAUSES_MS[times - 1];
+    if (!again || wait === undefined) {
+      cutShort.set(res, { times, again });
+      return res;
+    }
+    await pause(wait);
+  }
+}
+
+async function sendOnce(method: string, path: string, ask: Ask): Promise<Response> {
   const now = Date.now();
   const used = readUsed(now);
   used.sent += 1;
@@ -163,6 +254,8 @@ export async function send(method: string, path: string, ask: Ask = {}): Promise
   };
   if (now - used.told >= REPORT_EVERY_MS) {
     headers["x-doklin-used"] = String(used.sent);
+    const cut = Object.entries(used.cut).map(([day, n]) => `${day}:${n}`);
+    if (cut.length > 0) headers["x-doklin-cut"] = cut.join(",");
     used.told = now;
   }
   store(USED_KEY, JSON.stringify(used));
@@ -186,26 +279,27 @@ export async function send(method: string, path: string, ask: Ask = {}): Promise
   return res;
 }
 
-/** A refusal, read as the engine reads one (`expect_status`,
+/** A refusal, read as the engine reads one (`status_of`,
  *  engine/src/cloud/remote.rs): the worker's own sentence where the answer
  *  carries one. Cloudflare answers for an account past its daily requests
- *  before the worker runs, with a page of its own whose status is not
- *  documented, so that one is known by what it says ("1027"). */
+ *  before the worker runs, and for a request it cut off, with pages of its
+ *  own whose statuses are not documented, so those are known by what they
+ *  say (`namesCode`). */
 async function refusalOf(res: Response): Promise<Refused> {
   const text = await res.text().catch(() => "");
-  let body: Record<string, unknown> | null = null;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
-  } catch {
-    // not the worker's own answer
-  }
-  const dailyLimit = body === null && text.includes("1027");
+  const body = workerAnswer(text);
+  const dailyLimit = body === null && namesCode(text, "1027");
+  const cutOff = !dailyLimit && body === null && namesCode(text, "1102");
+  const cut = cutShort.get(res) ?? { times: 1, again: false };
   const said = dailyLimit
     ? "Cloudflare’s requests for today are used up."
-    : typeof body?.error === "string"
-      ? body.error
-      : `The domain answered ${res.status}.`;
+    : cutOff
+      ? cut.again
+        ? `Cloudflare cut this request off ${cut.times} times in a row. Try again in a moment.`
+        : "Cloudflare cut this request off before the domain could answer. It may have gone through: look before you try again."
+      : typeof body?.error === "string"
+        ? body.error
+        : `The domain answered ${res.status}.`;
   const wait = Number(res.headers.get("retry-after")?.trim());
   return new Refused(
     res.status,
@@ -213,6 +307,7 @@ async function refusalOf(res: Response): Promise<Refused> {
     body ?? {},
     Number.isFinite(wait) && wait > 0 ? wait : null,
     dailyLimit,
+    cutOff,
   );
 }
 

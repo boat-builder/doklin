@@ -130,7 +130,7 @@ async function onceIndexed<T>(path: string, body: unknown): Promise<T | null> {
   let last = Infinity;
   let stalled = 0;
   for (;;) {
-    const res = await ask("POST", path, { body });
+    const res = await ask("POST", path, { body, again: true });
     if (res.status !== 202) return (await res.json()) as T;
     const { pending } = (await res.json()) as SearchIndexing;
     stalled = pending < last ? 0 : stalled + 1;
@@ -451,8 +451,11 @@ export class Saving {
           // status says it is offline, and the save waits.
           const offline = e instanceof Unreachable;
           const limited = e instanceof Refused && e.dailyLimit;
+          // Cloudflare's page has a status of its own choosing; it is not the
+          // worker refusing the save, and the save goes again.
+          const cutOff = e instanceof Refused && e.cutOff;
           doc.error = offline ? null : `${basename(path)} isn’t saved yet. ${whyOf(e)}`;
-          doc.stuck = e instanceof Refused && e.status < 500 && e.status !== 429 && !limited;
+          doc.stuck = e instanceof Refused && e.status < 500 && e.status !== 429 && !limited && !cutOff;
           doc.retryAt = Date.now() + (offline ? RETRY_MS : limited ? RETRY_LIMITED_MS : RETRY_REFUSED_MS);
         },
       )
@@ -499,7 +502,7 @@ export class Saving {
       if (keepalive) this.aloft += size;
       let answer: SavedAnswer;
       try {
-        answer = await askJson<SavedAnswer>("PUT", url, { body, keepalive });
+        answer = await askJson<SavedAnswer>("PUT", url, { body, keepalive, again: true });
       } catch (e) {
         if (!(e instanceof Refused && e.status === 409)) throw e;
         // It moved on, and the manifest held here does not say so yet.
@@ -891,7 +894,7 @@ export class Saving {
     const answer = await askJson<SavedAnswer>(
       "PUT",
       `/api/web/doc?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`,
-      { body: { md: { text: "", ifRev: null } } },
+      { body: { md: { text: "", ifRev: null } }, again: true },
     );
     if (!answer.md) return;
     this.ws.keep(place.space, [answer.md], answer.etag, answer.over);
@@ -984,7 +987,7 @@ export class Saving {
       try {
         const made: MovedAnswer | null = wait ? await onceIndexed<MovedAnswer>("/api/web/move", { ...body, wait }) : null;
         wait &&= made !== null;
-        part = made ?? (await askJson<MovedAnswer>("POST", "/api/web/move", { body }));
+        part = made ?? (await askJson<MovedAnswer>("POST", "/api/web/move", { body, again: true }));
       } catch (e) {
         if (moved === 0) throw e;
         await this.ws.reread([a.space, b.space]).catch(() => {});
@@ -1162,7 +1165,9 @@ export class Saving {
     if (kind === "dir") this.ws.movedFolder(path, null);
     if (kind === "file" || this.ws.holdsFiles(path)) {
       const route = kind === "dir" ? "folder" : "doc";
-      await ask("DELETE", `/api/web/${route}?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`);
+      await ask("DELETE", `/api/web/${route}?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`, {
+        again: true,
+      });
       await this.ws.reread([place.space]);
     }
     // A deletion here is a tombstone, which each Mac moves to its own Trash:

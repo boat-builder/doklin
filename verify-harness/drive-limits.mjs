@@ -67,7 +67,7 @@ const RESUMES = (() => {
 const CLOCK = await page.evaluate((ms) => new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" }), RESUMES);
 const n = (x) => x.toLocaleString();
 
-const NORMAL = { mode: "normal", cause: null, today: 1240, fleetToday: 8900, cap: 100000, plan: "free", resumesAt: null, waiting: 0, liftable: false, lifted: false };
+const NORMAL = { mode: "normal", cause: null, today: 1240, fleetToday: 8900, cap: 100000, plan: "free", resumesAt: null, waiting: 0, liftable: false, lifted: false, cutOffsToday: 0, cutOffsWeek: 0 };
 const status = (over = {}, usage = {}) => ({
   root: "/docs",
   domain: "notes.example.com",
@@ -399,6 +399,25 @@ step(
     (await calls("cloud_confirm_adds"))[2].args.sync === true &&
     noEventCard === "300 new documents appeared. Sync them?",
   `${manyToast} | ${noEventCard}`,
+);
+
+/* 9 — requests Cloudflare cut off: everyone's, today and this week, in the
+   panel only in a week that had some */
+await setStatuses([status()]);
+await openPanel();
+await poll(async () => (await tid("usage-line").count()) === 1);
+const noneShown = (await tid("cut-off-line").count()) === 0;
+await setStatuses([status({}, { cutOffsToday: 2, cutOffsWeek: 1240 })]);
+await poll(async () => (await tid("cut-off-line").count()) === 1);
+const cutLine = await text("cut-off-line");
+await dialog("Cloud").screenshot({ path: SHOTS + "limits-09-cut-offs.png" });
+await setStatuses([status({}, { cutOffsToday: null, cutOffsWeek: null })]);
+const unsaid = await holds(async () => (await tid("cut-off-line").count()) === 0);
+await closePanel();
+step(
+  "panel: 'Cut off by Cloudflare: 2 today, 1,240 in the last 7 days' only in a week that had some, and not when the domain could not say",
+  noneShown && cutLine === `Cut off by Cloudflare: 2 today, ${n(1240)} in the last 7 days` && unsaid,
+  cutLine,
 );
 
 await browser.close();
