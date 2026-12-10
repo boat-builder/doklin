@@ -151,7 +151,7 @@ final class CommentsUITests: UITestCase {
         expect(app.buttons["Remove"], "Remove in its menu").tap()
         expect(text(containing: "4 public pages in it stop working."), "the pages that stop with the folder")
         record("a folder with pages, asked before it goes")
-        answer("Cancel")
+        self.answer("Cancel")
         XCTAssertTrue(marked("entry-Projects").exists, "the folder, still there")
 
         // Every published page of the workspace, the seed's among them, each
