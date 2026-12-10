@@ -3,8 +3,8 @@
 //!
 //! - `link_key` (`linkKey`): the key a link's record is filed under;
 //! - `key_target` (`keyTarget`): where a key leads from a note;
-//! - `relative_path` (`relativePath`): the address a note writes for a
-//!   document;
+//! - `relative_path` (`relativePath`): the path from a note to a document,
+//!   and `href_of` (`hrefOf`): the address a note writes for it;
 //! - `links_to_save` (`linksToSave`): what a save writes for a note's
 //!   links, its rules 2 to 4. Rule 1 is the editor's alone: a link somebody
 //!   just made there.
@@ -128,8 +128,9 @@ pub(super) fn folder_of(path: &str) -> &str {
     path.rfind('/').map_or("", |at| &path[..at])
 }
 
-/// The address a note at `from` writes for the document at `to`: the path
-/// between their folders.
+/// The path from the note at `from` to the document at `to`, between their
+/// folders: the key a link from one to the other is filed under, and the
+/// address the note writes for it as `href_of` says it.
 pub fn relative_path(from: &str, to: &str) -> String {
     let mine: Vec<&str> = folder_of(from).split('/').filter(|seg| !seg.is_empty()).collect();
     let theirs: Vec<&str> = to.split('/').collect();
@@ -142,16 +143,33 @@ pub fn relative_path(from: &str, to: &str) -> String {
     out.join("/")
 }
 
-/// A path as markdown writes it as a link's address: inside `<…>` when it
-/// holds a space or anything else that would end it there
-/// (`markdownDestination`).
-pub fn markdown_destination(path: &str) -> String {
-    if !path.chars().any(|c| is_js_space(c) || matches!(c, '(' | ')' | '<' | '>')) {
-        return path.to_string();
-    }
-    let mut out = String::with_capacity(path.len() + 2);
-    out.push('<');
+/// A path as a link's address says it (`hrefOf`): `%`, `#` and `?`
+/// percent-encoded, since in an address `#` begins a heading, `?` a query and
+/// `%` an escape, and a name may hold any of them. So `link_key` reads the
+/// path back whatever it holds. Nothing else is encoded: a space is
+/// markdown's to write (`markdown_destination`).
+pub fn href_of(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
     for c in path.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// An address as markdown writes it: inside `<…>` when it holds a space or
+/// anything else that would end it there (`markdownDestination`).
+pub fn markdown_destination(href: &str) -> String {
+    if !href.chars().any(|c| is_js_space(c) || matches!(c, '(' | ')' | '<' | '>')) {
+        return href.to_string();
+    }
+    let mut out = String::with_capacity(href.len() + 2);
+    out.push('<');
+    for c in href.chars() {
         if matches!(c, '\\' | '<' | '>') {
             out.push('\\');
         }
@@ -282,7 +300,7 @@ fn shown_link(from: &str, link: &Link, doc: &Doc) -> Link {
     let Some(key) = link_key(&link.href) else { return link.clone() };
     let now = relative_path(from, &doc.path);
     Link {
-        href: if now == key { link.href.clone() } else { format!("{now}{}", split_destination(js_trim(&link.href)).1) },
+        href: if now == key { link.href.clone() } else { format!("{}{}", href_of(&now), split_destination(js_trim(&link.href)).1) },
         words: if is_named(&link.words, &key) { document_name(&doc.path).to_string() } else { link.words.clone() },
     }
 }
@@ -375,6 +393,9 @@ mod tests {
             let path = relative_path(from, to);
             assert_eq!(path, case["path"].as_str().unwrap(), "{from} to {to}");
             assert_eq!(key_target(&path, from).as_deref(), Some(to), "and back");
+            let href = href_of(&path);
+            assert_eq!(href, case["href"].as_str().unwrap(), "the address written for {path}");
+            assert_eq!(link_key(&href).as_deref(), Some(path.as_str()), "and read back");
         }
     }
 
@@ -383,6 +404,10 @@ mod tests {
         assert_eq!(markdown_destination("../GTM/launch.md"), "../GTM/launch.md");
         assert_eq!(markdown_destination("my notes/a (draft).md"), "<my notes/a (draft).md>");
         assert_eq!(markdown_destination("a<b>\\c d.md"), "<a\\<b\\>\\\\c d.md>");
+        assert_eq!(href_of("../Briefs/Brief #5?.md"), "../Briefs/Brief %235%3F.md");
+        assert_eq!(href_of("100%.md"), "100%25.md");
+        assert_eq!(href_of("naïve 😀 (a)&b+c.md"), "naïve 😀 (a)&b+c.md");
+        assert_eq!(markdown_destination(&href_of("Brief #5.md")), "<Brief %235.md>");
         assert_eq!(label_of("a_b [c] *d* `e` <f> ~g~ \\"), "a\\_b \\[c\\] \\*d\\* \\`e\\` \\<f> \\~g\\~ \\\\");
         assert_eq!(document_name("Library/GTM/launch-plan.md"), "launch-plan");
         assert_eq!(document_name("page.HTML"), "page");

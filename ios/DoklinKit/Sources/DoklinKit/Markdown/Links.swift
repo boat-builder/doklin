@@ -10,8 +10,9 @@
 // comment's field offers documents as the note's does.
 //
 // A port of src/docLinks.ts: its resolving (`linkKey`, `resolveLink`,
-// `shownWords`), the links in a comment's words (`linksInWords`,
-// `wordsLink`, `wordsRecord`, `linksForSidecar`) and the `@` list's
+// `shownWords`), the destination a path is written as (`hrefOf`), the links
+// in a comment's words (`linksInWords`, `wordsLink`, `wordsRecord`,
+// `linksForSidecar`) and the `@` list's
 // documents (`documentsFor`, `sectionName`, `whoCanOpen`, `opensForReaders`,
 // `pickNotice`): change both; verify-harness/links-fixture.json holds them
 // to it.
@@ -126,14 +127,33 @@ public extension DocLinks {
         return path.isEmpty || path == ".." || path.hasPrefix("../") ? nil : path
     }
 
-    /// The destination the note at `from` writes for the document at `to`:
-    /// the path between their folders.
+    /// The path from the note at `from` to the document at `to`, between
+    /// their folders: the key a link from one to the other is filed under,
+    /// and the destination the note writes for it as `href(of:)` says it.
     static func relativePath(from: String, to: String) -> String {
         let mine = directory(of: from).split(separator: "/").map(String.init)
         let theirs = to.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         var same = 0
         while same < mine.count, same < theirs.count - 1, mine[same] == theirs[same] { same += 1 }
         return (Array(repeating: "..", count: mine.count - same) + theirs[same...]).joined(separator: "/")
+    }
+
+    /// A path as a link's destination says it (`hrefOf`): `%`, `#` and `?`
+    /// percent-encoded, since in a destination `#` begins a heading, `?` a
+    /// query and `%` an escape, and a name may hold any of them. So `key(of:)`
+    /// reads the path back whatever it holds. Nothing else is encoded: a
+    /// space is markdown's to write (`markdownDestination`).
+    static func href(of path: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in path.unicodeScalars {
+            switch scalar {
+            case "%": out.append(contentsOf: "%25".unicodeScalars)
+            case "#": out.append(contentsOf: "%23".unicodeScalars)
+            case "?": out.append(contentsOf: "%3F".unicodeScalars)
+            default: out.append(scalar)
+            }
+        }
+        return String(out)
     }
 
     /// What the link `href` in the note at `file` opens; nil for a link that
@@ -174,7 +194,7 @@ public extension DocLinks {
                     let rest = destination.drop { $0 != "#" && $0 != "?" }
                     let words = shownWords(children.plainText, .record(key: key, document: target))
                     let shown = words == children.plainText ? children : [.text(words)]
-                    return .link(destination: relativePath(from: file, to: target.path) + rest, children: shown)
+                    return .link(destination: href(of: relativePath(from: file, to: target.path)) + rest, children: shown)
                 default:
                     return node
                 }
@@ -337,11 +357,11 @@ public extension DocLinks {
         return FoundLink(at: at, end: i + 1, words: String(decoding: words, as: UTF16.self), href: String(decoding: href, as: UTF16.self))
     }
 
-    /// A path as markdown writes it as a link's destination: inside `<…>`
-    /// when it holds a space or anything else that would end it there.
-    static func markdownDestination(_ path: String) -> String {
-        let units = Array(path.utf16)
-        guard units.contains(where: { JSText.isSpace($0) || $0 == 0x28 || $0 == 0x29 || $0 == 0x3C || $0 == 0x3E }) else { return path }
+    /// A destination as markdown writes it: inside `<…>` when it holds a
+    /// space or anything else that would end it there.
+    static func markdownDestination(_ href: String) -> String {
+        let units = Array(href.utf16)
+        guard units.contains(where: { JSText.isSpace($0) || $0 == 0x28 || $0 == 0x29 || $0 == 0x3C || $0 == 0x3E }) else { return href }
         var out: [UInt16] = [0x3C]
         for unit in units {
             if unit == 0x5C || unit == 0x3C || unit == 0x3E { out.append(0x5C) }
@@ -360,7 +380,7 @@ public extension DocLinks {
             if unit == 0x5C || unit == 0x5B || unit == 0x5D { words.append(0x5C) }
             words.append(unit)
         }
-        return "[\(String(decoding: words, as: UTF16.self))](\(markdownDestination(relativePath(from: from, to: document.path))))"
+        return "[\(String(decoding: words, as: UTF16.self))](\(markdownDestination(href(of: relativePath(from: from, to: document.path)))))"
     }
 
     /// The record a document picked in a comment's field files, so that the
@@ -368,7 +388,7 @@ public extension DocLinks {
     /// later; nil for a document with no file id yet (never synced), which
     /// a path finds.
     static func wordsRecord(from: String, to document: WorkspaceDocument) -> LinkRecord? {
-        guard let id = key(of: relativePath(from: from, to: document.path)), let file = document.fileId, !file.isEmpty else { return nil }
+        guard let id = key(of: href(of: relativePath(from: from, to: document.path))), let file = document.fileId, !file.isEmpty else { return nil }
         return LinkRecord(id: JSString(id), file: JSString(file))
     }
 
