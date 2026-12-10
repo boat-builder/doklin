@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use super::manifest::{PublicKind, SpaceKind, Unread};
+use super::manifest::{SpaceKind, Unread};
 use super::pace::{Cause, Mode, Plan};
 use super::remote::{AgentRecord, DeviceRecord, InviteRecord, MemberRecord, NotificationKind, WorkspaceRecord};
 use super::tags::TagDef;
@@ -253,9 +253,7 @@ pub struct VersionsMirror {
 #[serde(rename_all = "camelCase")]
 pub struct PublicPage {
     pub slug: String,
-    pub kind: PublicKind,
-    /// Workspace-relative, whichever section the page is in: a folder page
-    /// of a section's whole folder is its name, `Library` or `Private`.
+    /// The document it shows, workspace-relative, whichever section it is in.
     pub path: String,
     pub title: Option<String>,
     pub desc: Option<String>,
@@ -264,10 +262,6 @@ pub struct PublicPage {
     /// surface has to hold a second answer to "who is m-1a2b3c4d".
     pub by: String,
     pub at: u64,
-    /// False when the page's file is gone (its page 404s until stopped or
-    /// the file returns) — or, for a folder, when no synced file lives
-    /// under it.
-    pub alive: bool,
     pub root: bool,
 }
 

@@ -18,9 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use super::engine::{PublishRequest, Trash};
 use super::manifest::{
-    clean_text, dedupe_paths, files_under, random_slug, unique_slug, valid_rel_path, valid_slug, Manifest,
-    ManifestFile, Mount, PublicEntry, PublicKind, SpaceKind, Target, Tombstone, MANIFEST_VERSION, MAX_DESC_LEN,
-    MAX_NAME_LEN, MAX_TITLE_LEN,
+    clean_text, dedupe_paths, random_slug, unique_slug, valid_rel_path, valid_slug, Manifest, ManifestFile, Mount,
+    PublicEntry, SpaceKind, Tombstone, MANIFEST_VERSION, MAX_DESC_LEN, MAX_NAME_LEN, MAX_TITLE_LEN,
 };
 use super::mentions::{counts_of, newly_mentioned};
 use super::merge::{conflict_copy_path, merge_texts, MergeOutcome};
@@ -81,9 +80,9 @@ pub enum PublicOp {
     Remove,
 }
 
+/// A page this device has queued, of the document at `path`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingPublic {
-    pub kind: PublicKind,
     /// The file id when it was known at queue time; resolved by path at
     /// fold time otherwise (a file created offline has no id yet).
     #[serde(default)]
@@ -695,11 +694,11 @@ impl<R: Remote> Unit<R> {
             self.owes = self.waiting > 0;
 
             // 3½. What the manifest would become, the public map folded in
-            //     (folders re-pointed, pages following renames, dead pages
-            //     re-bound, pending ops overlaid).
+            //     (the pages of files that went with them, pending ops
+            //     overlaid).
             let mut next = remote_manifest.clone();
             self.build_manifest(&mut next, &staged, ctx);
-            let mut folded = self.fold_public(&mut next, &remote_manifest, &staged, ctx);
+            let mut folded = self.fold_public(&mut next, &remote_manifest, ctx);
             for slug in &refused {
                 next.public.remove(slug);
             }
@@ -895,28 +894,16 @@ impl<R: Remote> Unit<R> {
     /// This section's public pages as this device believes them, with paths
     /// as the workspace spells them.
     pub(crate) fn public_pages(&self, people: &BTreeMap<String, String>) -> Vec<PublicPage> {
-        let m = &self.state.manifest;
         self.effective_public()
             .into_iter()
-            .map(|(slug, e)| {
-                let alive = match e.kind {
-                    PublicKind::File => match &e.file {
-                        Some(fid) => m.files.contains_key(fid) || self.state.files.contains_key(fid),
-                        None => true, // queued for a file that hasn't synced yet
-                    },
-                    PublicKind::Dir => e.path.is_empty() || files_under(m, &e.path).next().is_some(),
-                };
-                PublicPage {
-                    slug,
-                    kind: e.kind,
-                    path: self.ws_rel(&e.path),
-                    title: e.title,
-                    desc: e.desc,
-                    by: people.get(&e.by).cloned().unwrap_or(e.by),
-                    at: e.at,
-                    alive,
-                    root: e.root,
-                }
+            .map(|(slug, page)| PublicPage {
+                slug,
+                path: self.ws_rel(&page.path),
+                title: page.title,
+                desc: page.desc,
+                by: people.get(&page.by).cloned().unwrap_or(page.by),
+                at: page.at,
+                root: page.root,
             })
             .collect()
     }
@@ -992,47 +979,45 @@ impl<R: Remote> Unit<R> {
     /// The public map as this device believes it: the last applied manifest
     /// overlaid with the ops queued here — the same resolution `fold_public`
     /// will apply, so the frontend never sees its own fresh page as missing.
-    pub(crate) fn effective_public(&self) -> BTreeMap<String, PublicEntry> {
-        let mut map = self.state.manifest.public.clone();
+    /// A page of a file this device does not know is no page here.
+    pub(crate) fn effective_public(&self) -> BTreeMap<String, Page> {
+        let m = &self.state.manifest;
+        let path_of = |fid: &str| {
+            self.state.files.get(fid).map(|st| st.path.clone()).or_else(|| m.files.get(fid).map(|f| f.path.clone()))
+        };
+        let mut map: BTreeMap<String, Page> = m
+            .public
+            .iter()
+            .filter_map(|(slug, e)| {
+                let path = path_of(&e.file)?;
+                Some((slug.clone(), Page::of(Some(e.file.clone()), path, Kept::from(e))))
+            })
+            .collect();
         for (slug, op) in &self.state.public_ops {
             match op {
                 PublicOp::Remove => {
                     map.remove(slug);
                 }
                 PublicOp::Put(p) => {
-                    let file = match p.kind {
-                        PublicKind::File => p
-                            .file
-                            .clone()
-                            .filter(|f| self.state.files.contains_key(f))
-                            .or_else(|| self.file_id_at(&p.path)),
-                        PublicKind::Dir => None,
-                    };
-                    let target = match p.kind {
-                        PublicKind::File => file.clone().map(Target::File),
-                        PublicKind::Dir => Some(Target::Dir(p.path.clone())),
+                    let file = p.file.clone().filter(|f| path_of(f).is_some()).or_else(|| self.file_id_at(&p.path));
+                    let path = file.as_deref().and_then(path_of).unwrap_or_else(|| p.path.clone());
+                    let same = |e: &Page| match &file {
+                        Some(f) => e.file.as_ref() == Some(f),
+                        None => e.file.is_none() && e.path == path,
                     };
                     let mut at = slug.clone();
-                    let mut carried: Option<PublicEntry> = None;
-                    if let Some(t) = &target {
-                        let other = map
-                            .iter()
-                            .find(|(s, e)| *s != slug && e.target().as_ref() == Some(t))
-                            .map(|(s, _)| s.clone());
-                        if let Some(other) = other {
-                            if p.custom {
-                                carried = map.remove(&other);
-                            } else {
-                                at = other;
-                            }
+                    let mut carried: Option<Page> = None;
+                    let other = map.iter().find(|(s, e)| *s != slug && same(e)).map(|(s, _)| s.clone());
+                    if let Some(other) = other {
+                        if p.custom {
+                            carried = map.remove(&other);
+                        } else {
+                            at = other;
                         }
                     }
-                    let prev = map
-                        .get(&at)
-                        .filter(|e| target.is_some() && e.target() == target)
-                        .cloned()
-                        .or(carried);
-                    map.insert(at, merged_entry(p, file, prev));
+                    let prev = map.get(&at).filter(|e| same(e)).cloned().or(carried);
+                    let kept = merged(p, prev.as_ref().map(Kept::from));
+                    map.insert(at, Page::of(file, path, kept));
                 }
             }
         }
@@ -1659,7 +1644,6 @@ impl<R: Remote> Unit<R> {
         // (`forget_out_of_scope`), so leaving the manifest deletes nothing.
         next.files.retain(|_, f| crate::syncs(&f.path));
         next.tombstones.retain(|_, t| crate::syncs(&t.path));
-        next.public.retain(|_, e| e.kind != PublicKind::File || crate::syncs(&e.path));
 
         for push in &staged.pushes {
             let prev = next.files.get(&push.file_id);
@@ -1734,99 +1718,45 @@ impl<R: Remote> Unit<R> {
     }
 
     /// Fold this device's public-map bookkeeping into the manifest about to
-    /// be published. Four passes, in order:
-    ///   0. folder re-point — a folder page follows its folder when every
-    ///      file the folder held moved to one new prefix in this cycle.
-    ///   1. rename-follow — file pages are fileId-keyed, so a moved file
-    ///      carries its page; only the recorded path needs re-pointing.
-    ///   2. re-bind — a dead page (fileId gone) whose path holds a page-less
-    ///      file again (delete + recreate, an edit-beats-delete
-    ///      resurrection) adopts the new fileId, so the page keeps flowing.
-    ///   3. pending ops — the user's publish/unpublish/root edits, keyed by
+    /// be published. Two passes, in order:
+    ///   1. a page lives as long as its file. One whose file this write
+    ///      leaves out shows its document's other version when one is left —
+    ///      the markdown's page becoming the html's — and else goes with it, as
+    ///      the worker's removals do (`Tx.remove`, cloud-worker/src/commit.ts).
+    ///      A page is by file id, so a rename or a move carries it.
+    ///   2. pending ops — the user's publish/unpublish/root edits, keyed by
     ///      slug; one whose address another section here still has to give
-    ///      up waits (`Ctx::releasing`). A custom slug another device took first yields (`-2`, `-3`,
-    ///      …); a random slug for a target already published yields to the
-    ///      existing page instead of doubling it.
+    ///      up waits (`Ctx::releasing`), and one of a document that went
+    ///      before its file landed is dropped. A custom slug another device
+    ///      took first yields (`-2`, `-3`, …); a random slug for a file
+    ///      already published yields to the existing page instead of
+    ///      doubling it.
     /// Returns the ops that made it in; the caller clears them only once the
     /// CAS carrying them wins.
-    fn fold_public(&self, next: &mut Manifest, remote: &Manifest, staged: &Staged, ctx: &Ctx<'_>) -> Folded {
+    fn fold_public(&self, next: &mut Manifest, remote: &Manifest, ctx: &Ctx<'_>) -> Folded {
         let mut folded = Folded::default();
 
-        // 0. Folder re-point. A file moved and edited in one revision moved.
-        let moves: HashMap<&str, &str> = staged
-            .moves
+        // 1. The pages of files that are gone.
+        let orphaned: Vec<(String, String)> = next
+            .public
             .iter()
-            .map(|m| (m.file_id.as_str(), m.to.as_str()))
-            .chain(
-                staged
-                    .pushes
-                    .iter()
-                    .filter(|p| remote.files.get(&p.file_id).is_some_and(|f| f.path != p.path))
-                    .map(|p| (p.file_id.as_str(), p.path.as_str())),
-            )
+            .filter(|(_, e)| !next.files.get(&e.file).is_some_and(|f| crate::is_document(&f.path)))
+            .map(|(slug, e)| (slug.clone(), e.file.clone()))
             .collect();
-        if !moves.is_empty() {
-            let dirs: Vec<(String, String)> = next
-                .public
-                .iter()
-                .filter(|(_, e)| e.kind == PublicKind::Dir && !e.path.is_empty())
-                .map(|(s, e)| (s.clone(), e.path.clone()))
-                .collect();
-            for (slug, dir) in dirs {
-                if let Some(new_dir) = moved_folder(&dir, remote, &moves) {
+        for (slug, fid) in orphaned {
+            match remote.files.get(&fid).and_then(|f| other_version(next, &f.path)) {
+                Some(other) => {
                     if let Some(e) = next.public.get_mut(&slug) {
-                        e.path = new_dir;
+                        e.file = other;
                     }
                 }
-            }
-        }
-
-        // 1. Rename-follow.
-        let live: Vec<(String, String)> = next
-            .public
-            .iter()
-            .filter(|(_, e)| e.kind == PublicKind::File)
-            .filter_map(|(s, e)| {
-                let fid = e.file.as_ref()?;
-                next.files.get(fid).map(|f| (s.clone(), f.path.clone()))
-            })
-            .collect();
-        for (slug, path) in live {
-            if let Some(e) = next.public.get_mut(&slug) {
-                e.path = path;
-            }
-        }
-
-        // 2. Re-bind.
-        let mut referenced: HashSet<String> = next
-            .public
-            .values()
-            .filter_map(|e| e.file.clone())
-            .collect();
-        let dead: Vec<(String, String)> = next
-            .public
-            .iter()
-            .filter(|(_, e)| {
-                e.kind == PublicKind::File
-                    && e.file.as_ref().map(|f| !next.files.contains_key(f)).unwrap_or(true)
-            })
-            .map(|(s, e)| (s.clone(), e.path.clone()))
-            .collect();
-        for (slug, path) in dead {
-            let adopt = next
-                .files
-                .iter()
-                .find(|(lfid, lf)| lf.path == path && !referenced.contains(*lfid))
-                .map(|(lfid, _)| lfid.clone());
-            if let Some(lfid) = adopt {
-                referenced.insert(lfid.clone());
-                if let Some(e) = next.public.get_mut(&slug) {
-                    e.file = Some(lfid);
+                None => {
+                    next.public.remove(&slug);
                 }
             }
         }
 
-        // 3. Pending ops.
+        // 2. Pending ops.
         let mut renamed: HashMap<String, String> = HashMap::new();
         for (slug, op) in &self.state.public_ops {
             match op {
@@ -1841,42 +1771,27 @@ impl<R: Remote> Unit<R> {
                     if ctx.releasing.contains(slug) {
                         continue;
                     }
-                    let resolved: Option<(Option<String>, String)> = match p.kind {
-                        PublicKind::Dir => Some((None, p.path.clone())),
-                        PublicKind::File => {
-                            if let Some(fid) = p.file.as_ref().filter(|f| next.files.contains_key(*f)) {
-                                Some((Some(fid.clone()), next.files[fid].path.clone()))
-                            } else if let Some((fid, _)) = next.files.iter().find(|(_, f)| f.path == p.path) {
-                                Some((Some(fid.clone()), p.path.clone()))
-                            } else if let Some(existing) = next
-                                .public
-                                .get(slug)
-                                .filter(|e| e.kind == PublicKind::File && e.path == p.path && e.file.is_some())
-                            {
-                                // No live file, but the page exists dead at
-                                // this path: update it in place.
-                                Some((existing.file.clone(), p.path.clone()))
-                            } else {
-                                None
-                            }
+                    let file = p
+                        .file
+                        .as_ref()
+                        .filter(|f| next.files.contains_key(*f))
+                        .cloned()
+                        .or_else(|| next.files.iter().find(|(_, f)| f.path == p.path).map(|(fid, _)| fid.clone()));
+                    let Some(file) = file else {
+                        // The file hasn't landed in the manifest yet: the op
+                        // rides a later cycle while its document is here. One
+                        // deleted first has nothing left to publish.
+                        if !self.root.join(&p.path).is_file() {
+                            folded.slugs.push(slug.clone());
                         }
-                    };
-                    // The file hasn't landed in the manifest yet: the op
-                    // stays pending and rides a later cycle.
-                    let Some((file, path)) = resolved else { continue };
-                    let target = match p.kind {
-                        PublicKind::File => Target::File(file.clone().unwrap_or_default()),
-                        PublicKind::Dir => Target::Dir(path.clone()),
+                        continue;
                     };
 
                     let mut final_slug = slug.clone();
                     let mut carried: Option<PublicEntry> = None;
                     // The same page under another slug?
-                    let other = next
-                        .public
-                        .iter()
-                        .find(|(s, e)| *s != slug && e.target().as_ref() == Some(&target))
-                        .map(|(s, _)| s.clone());
+                    let other =
+                        next.public.iter().find(|(s, e)| *s != slug && e.file == file).map(|(s, _)| s.clone());
                     if let Some(other) = other {
                         if p.custom {
                             // The user re-keyed the page: the old slug goes,
@@ -1887,14 +1802,18 @@ impl<R: Remote> Unit<R> {
                         }
                     }
                     // The slug taken by a different page (a custom-slug race)?
-                    if next.public.get(&final_slug).map(|e| e.target().as_ref() != Some(&target)).unwrap_or(false) {
+                    if next.public.get(&final_slug).is_some_and(|e| e.file != file) {
                         final_slug = unique_slug(&final_slug, |s| next.public.contains_key(s));
                     }
                     if final_slug != *slug {
                         renamed.insert(slug.clone(), final_slug.clone());
                     }
                     let prev = next.public.remove(&final_slug).or(carried);
-                    next.public.insert(final_slug, merged_entry(p, file, prev));
+                    let kept = merged(p, prev.as_ref().map(Kept::from));
+                    next.public.insert(
+                        final_slug,
+                        PublicEntry { file, title: kept.title, desc: kept.desc, root: kept.root, by: kept.by, at: kept.at },
+                    );
                     folded.slugs.push(slug.clone());
                 }
             }
@@ -2143,13 +2062,13 @@ impl<R: Remote> Unit<R> {
         ids
     }
 
-    /// Queue "publish this file or folder": validates the slug locally,
-    /// checks uniqueness against the manifest — instantly, no network — and
-    /// answers with the slug the page will have (barring a race another
-    /// device wins first; then the status shows the final slug). `req.rel` is
-    /// relative to this unit; `elsewhere` is every address the workspace's
-    /// other sections hold on this Mac. An address held by a section this
-    /// Mac is not in is the domain's to refuse, when the manifest is stored.
+    /// Queue "publish this document": validates the slug locally, checks
+    /// uniqueness against the manifest — instantly, no network — and answers
+    /// with the slug the page will have (barring a race another device wins
+    /// first; then the status shows the final slug). `req.rel` is relative to
+    /// this unit; `elsewhere` is every address the workspace's other sections
+    /// hold on this Mac. An address held by a section this Mac is not in is
+    /// the domain's to refuse, when the manifest is stored.
     pub(crate) fn queue_publish(
         &mut self,
         req: PublishRequest,
@@ -2157,34 +2076,21 @@ impl<R: Remote> Unit<R> {
         elsewhere: &BTreeSet<String>,
     ) -> Result<String, String> {
         let rel = req.rel.trim_matches('/').to_string();
-        match req.kind {
-            PublicKind::File if !valid_rel_path(&rel) => return Err("that path can't be published".into()),
-            PublicKind::File if !crate::is_document(&rel) => {
-                return Err("Only markdown and html documents can be published.".into())
-            }
-            PublicKind::Dir if !rel.is_empty() && !valid_rel_path(&rel) => {
-                return Err("that folder can't be published".into())
-            }
-            _ => {}
+        if !valid_rel_path(&rel) {
+            return Err("that path can't be published".into());
         }
-        let file = match req.kind {
-            PublicKind::File => self.file_id_at(&rel),
-            PublicKind::Dir => None,
-        };
-        let target = match req.kind {
-            PublicKind::File => file.clone().map(Target::File),
-            PublicKind::Dir => Some(Target::Dir(rel.clone())),
-        };
+        if !crate::is_document(&rel) {
+            return Err("Only markdown and html documents can be published.".into());
+        }
+        let file = self.file_id_at(&rel);
         let effective = self.effective_public();
-        // The page this target already has, if any: by identity, or — for a
-        // file that hasn't synced yet — by path.
-        let existing = effective
-            .iter()
-            .find(|(_, e)| match &target {
-                Some(t) => e.target().as_ref() == Some(t),
-                None => e.kind == PublicKind::File && e.path == rel,
-            })
-            .map(|(s, _)| s.clone());
+        // The page this document already has, if any: by its file, or — for
+        // a file that hasn't synced yet — by path.
+        let same = |e: &Page| match &file {
+            Some(f) => e.file.as_ref() == Some(f),
+            None => e.file.is_none() && e.path == rel,
+        };
+        let existing = effective.iter().find(|(_, e)| same(e)).map(|(s, _)| s.clone());
 
         let custom = req.slug.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
         let slug = if custom {
@@ -2195,14 +2101,8 @@ impl<R: Remote> Unit<R> {
                         .into(),
                 );
             }
-            if let Some(e) = effective.get(&s) {
-                let same = match &target {
-                    Some(t) => e.target().as_ref() == Some(t),
-                    None => e.kind == PublicKind::File && e.path == rel,
-                };
-                if !same {
-                    return Err(format!("\"{}\" is already the address of {}", s, describe(e, &self.ws_rel(&e.path))));
-                }
+            if let Some(e) = effective.get(&s).filter(|e| !same(e)) {
+                return Err(format!("\"{}\" is already the address of {}", s, self.ws_rel(&e.path)));
             }
             if elsewhere.contains(&s) {
                 return Err(format!("\"{}\" is already the address of another page", s));
@@ -2215,7 +2115,6 @@ impl<R: Remote> Unit<R> {
         };
 
         let op = PendingPublic {
-            kind: req.kind,
             file,
             path: rel,
             title: clean_text(req.title.as_deref(), MAX_TITLE_LEN),
@@ -2281,70 +2180,74 @@ fn moved_to(path: &str, moves: &[(String, String)]) -> Option<String> {
     (at != path).then_some(at)
 }
 
-/// Where folder `dir` went, if every file it held (in `remote`, the manifest
-/// before this cycle's moves) moved to one new prefix in `moves`.
-fn moved_folder(dir: &str, remote: &Manifest, moves: &HashMap<&str, &str>) -> Option<String> {
-    let prefix = format!("{}/", dir);
-    let mut target: Option<String> = None;
-    let mut held = 0usize;
-    for (fid, f) in remote.files.iter().filter(|(_, f)| f.path.starts_with(&prefix)) {
-        held += 1;
-        let new_path = moves.get(fid.as_str())?; // not every file moved → no re-point
-        let rest = &f.path[prefix.len()..];
-        let new_dir = new_path.strip_suffix(rest)?.strip_suffix('/')?;
-        if new_dir.is_empty() {
-            return None;
-        }
-        match &target {
-            None => target = Some(new_dir.to_string()),
-            Some(t) if t == new_dir => {}
-            Some(_) => return None,
-        }
-    }
-    if held == 0 {
-        return None;
-    }
-    target.filter(|t| t != dir)
+/// A page as this device believes it (`Unit::effective_public`): the file it
+/// shows — none yet for a document published before it first synced — and
+/// that file's path in this section.
+#[derive(Clone, Debug)]
+pub(crate) struct Page {
+    pub file: Option<String>,
+    pub path: String,
+    pub title: Option<String>,
+    pub desc: Option<String>,
+    pub root: bool,
+    pub by: String,
+    pub at: u64,
 }
 
-/// The entry a pending op produces, keeping what an update shouldn't reset
-/// (`root`, `at`, `by`) from the page it updates.
-fn merged_entry(p: &PendingPublic, file: Option<String>, prev: Option<PublicEntry>) -> PublicEntry {
-    let (title, desc) = match &prev {
-        Some(e) => (
-            match &p.title {
-                Some(t) => Some(t.clone()),
-                None => e.title.clone(),
-            },
-            match &p.desc {
-                Some(d) => Some(d.clone()),
-                None => e.desc.clone(),
-            },
-        ),
-        None => (p.title.clone(), p.desc.clone()),
-    };
-    PublicEntry {
-        kind: p.kind,
-        file: match p.kind {
-            PublicKind::File => file,
-            PublicKind::Dir => None,
+impl Page {
+    fn of(file: Option<String>, path: String, kept: Kept) -> Page {
+        Page { file, path, title: kept.title, desc: kept.desc, root: kept.root, by: kept.by, at: kept.at }
+    }
+}
+
+/// What a page is besides the file it shows.
+struct Kept {
+    title: Option<String>,
+    desc: Option<String>,
+    root: bool,
+    by: String,
+    at: u64,
+}
+
+impl From<&PublicEntry> for Kept {
+    fn from(e: &PublicEntry) -> Kept {
+        Kept { title: e.title.clone(), desc: e.desc.clone(), root: e.root, by: e.by.clone(), at: e.at }
+    }
+}
+
+impl From<&Page> for Kept {
+    fn from(e: &Page) -> Kept {
+        Kept { title: e.title.clone(), desc: e.desc.clone(), root: e.root, by: e.by.clone(), at: e.at }
+    }
+}
+
+/// What a pending op makes of the page it updates, keeping what an update
+/// shouldn't reset (`root`, `at`, `by`), and its title and description unless
+/// the op names new ones.
+fn merged(p: &PendingPublic, prev: Option<Kept>) -> Kept {
+    match prev {
+        Some(e) => Kept {
+            title: p.title.clone().or(e.title),
+            desc: p.desc.clone().or(e.desc),
+            root: e.root,
+            by: e.by,
+            at: e.at,
         },
-        path: p.path.clone(),
-        title,
-        desc,
-        root: prev.as_ref().map(|e| e.root).unwrap_or(false),
-        by: prev.as_ref().map(|e| e.by.clone()).unwrap_or_else(|| p.by.clone()),
-        at: prev.as_ref().map(|e| e.at).unwrap_or(p.at),
+        None => Kept { title: p.title.clone(), desc: p.desc.clone(), root: false, by: p.by.clone(), at: p.at },
     }
 }
 
-/// What a page is of, named by its workspace-relative path: a section's
-/// whole folder by the section's name.
-fn describe(e: &PublicEntry, ws_path: &str) -> String {
-    match e.kind {
-        PublicKind::Dir if !e.path.is_empty() => format!("the folder {}", ws_path),
-        _ => ws_path.to_string(),
-    }
+/// The file of `next` that is the other version of the document `path` was
+/// one of — its markdown, else its html — or none when it was the only one.
+/// Two files are one document when they share a sidecar (`sidecar_of`), in
+/// any case.
+fn other_version(next: &Manifest, path: &str) -> Option<String> {
+    let key = sidecar_of(path).to_lowercase();
+    next.files
+        .iter()
+        .filter(|(_, f)| f.path != path && crate::is_document(&f.path) && sidecar_of(&f.path).to_lowercase() == key)
+        .min_by_key(|(_, f)| f.path.to_ascii_lowercase().ends_with(".html"))
+        .map(|(fid, _)| fid.clone())
 }
 
 /// A lock that a panic elsewhere has not made useless: the pacer holds
@@ -2353,11 +2256,12 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Whether a manifest names only what syncs.
+/// Whether a manifest names only what syncs, and each page a document it
+/// holds.
 fn in_scope(m: &Manifest) -> bool {
     m.files.values().all(|f| crate::syncs(&f.path))
         && m.tombstones.values().all(|t| crate::syncs(&t.path))
-        && m.public.values().all(|e| e.kind != PublicKind::File || crate::syncs(&e.path))
+        && m.public.values().all(|e| m.files.get(&e.file).is_some_and(|f| crate::is_document(&f.path)))
 }
 
 /// Forget every file a unit's state holds that does not sync — its record

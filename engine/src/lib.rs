@@ -54,7 +54,8 @@ pub fn syncs(rel: &str) -> bool {
 
 /// Whether `rel` is a document: a markdown or html file. Of the files that
 /// sync, only a document is shared, published or linked to by itself; a
-/// sidecar is its document's, and `boards.json` its folder's.
+/// sidecar is its document's, and `boards.json` its folder's. Mirrored by the
+/// worker (`isDocument`, cloud-worker/src/layout.ts): change both.
 pub fn is_document(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
     DOCUMENT_SUFFIXES.iter().any(|suffix| name.len() > suffix.len() && name.ends_with(suffix))
