@@ -322,12 +322,12 @@ fn unknown_issuer(e: &ureq::Error) -> bool {
 enum Answer {
     /// Cloudflare's own page for an account past today's requests (error
     /// 1027). Its status is not documented, so it is known by its body: not
-    /// JSON, and it names the error.
+    /// JSON, and it names the error (`names_code`).
     DailyLimit,
     /// Cloudflare's own page for a request it cut off (error 1102: past the
     /// CPU or memory a request may use), known the same way. The engine and
-    /// the browser know it so too (engine/src/cloud/remote.rs, `cut_off`;
-    /// src/web/http.ts, `refusalOf`). Change all three.
+    /// the browser know both so too (engine/src/cloud/remote.rs,
+    /// `names_code`; src/web/http.ts, `namesCode`). Change all three.
     CutOff,
     /// `429`: wait this long, then ask once more.
     SlowDown(Duration),
@@ -335,12 +335,22 @@ enum Answer {
     Refusal,
 }
 
+/// Whether a page names this error code: the number on its own ("error
+/// code: 1102", "Error 1102"), not digits inside another, such as the page's
+/// Ray ID.
+fn names_code(body: &[u8], code: &[u8]) -> bool {
+    let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric());
+    body.windows(code.len())
+        .enumerate()
+        .any(|(at, w)| w == code && !word(at.checked_sub(1).and_then(|i| body.get(i))) && !word(body.get(at + code.len())))
+}
+
 fn classify(status: u16, retry_after: Option<&str>, body: &[u8]) -> Answer {
     let page = serde_json::from_slice::<Value>(body).is_err();
-    if page && body.windows(4).any(|w| w == b"1027") {
+    if page && names_code(body, b"1027") {
         return Answer::DailyLimit;
     }
-    if page && body.windows(4).any(|w| w == b"1102") {
+    if page && names_code(body, b"1102") {
         return Answer::CutOff;
     }
     if status == 429 {
@@ -438,6 +448,8 @@ mod tests {
         let page = b"<!DOCTYPE html><html><head><title>Worker exceeded resource limits | Error 1102</title></head></html>";
         assert_eq!(classify(503, None, page), Answer::CutOff);
         assert_eq!(classify(409, None, br#"{"error":"the document is at revision 1102 now"}"#), Answer::Refusal, "the worker's own words are its own");
+        let other = b"<html><title>Error 1101 | Worker threw exception</title><p>Ray ID: 8f1102ab1027cd34</p></html>";
+        assert_eq!(classify(500, None, other), Answer::Refusal, "digits inside the Ray ID name nothing");
     }
 
     #[test]

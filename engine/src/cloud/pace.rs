@@ -31,6 +31,7 @@
 //! (`HttpRemote::auth` calls `Usage::count`), per UTC day, persisted beside
 //! the workspace's sync state so a restart does not start the day again.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,6 +56,10 @@ pub(crate) const MIN_BATCH: usize = 25;
 /// How often a request carries this device's count (`x-doklin-used`).
 const REPORT_EVERY_MS: u64 = 15 * 60 * 1000;
 const DAY_MS: u64 = 86_400_000;
+/// How many UTC days of cut-offs are kept and reported: today and the six
+/// before (`CUT_OFF_DAYS`, cloud-worker/src/limits.ts; doklin and the
+/// browser keep it too). Change all: `every_client_keeps_the_worker_s_week_of_cut_offs`.
+const CUT_OFF_DAYS: u64 = 7;
 
 /* ---------- The worker's numbers ---------- */
 
@@ -96,6 +101,13 @@ pub struct Limits {
     /// not say.
     #[serde(default)]
     pub fleet_today: Option<u64>,
+    /// Everyone's requests Cloudflare cut off, as they reported them
+    /// (`x-doklin-cut`): today, and over the last 7 UTC days. `None` when
+    /// the database could not say, or the worker is one that does not.
+    #[serde(default)]
+    pub cut_offs_today: Option<u64>,
+    #[serde(default)]
+    pub cut_offs_week: Option<u64>,
 }
 
 /* ---------- The counter ---------- */
@@ -111,6 +123,19 @@ struct Day {
     /// The UTC day this device's person lifted its bulk wait for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lifted: Option<u64>,
+    /// This device's requests Cloudflare cut off, by UTC day: the last
+    /// week's, kept across days.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cut_offs: BTreeMap<u64, u64>,
+}
+
+/// What a request carries of this device's counts, when a report is due:
+/// its requests today (`x-doklin-used`), and its requests cut off by day
+/// this week (`x-doklin-cut`, none when there were none).
+#[derive(Debug, PartialEq)]
+pub struct Report {
+    pub used: u64,
+    pub cut: Option<String>,
 }
 
 #[derive(Default)]
@@ -146,26 +171,40 @@ impl Usage {
         let mut counter = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let day = today();
         if counter.now.day != day {
-            counter.now = Day { day, ..Default::default() };
+            let mut cut_offs = std::mem::take(&mut counter.now.cut_offs);
+            cut_offs.retain(|&d, _| d <= day && d + CUT_OFF_DAYS > day);
+            counter.now = Day { day, cut_offs, ..Default::default() };
             counter.dirty = true;
         }
         f(&mut counter)
     }
 
-    /// One more request. Answers the count to report when a report is due —
-    /// what the request carries as `x-doklin-used`. A counter nobody keeps (a
-    /// remote made for one command) never reports: it shares the engine's
-    /// token, and the domain keeps one count per token — the engine's.
-    pub fn count(&self) -> Option<u64> {
+    /// One more request. Answers what to report when a report is due — what
+    /// the request carries as `x-doklin-used` and `x-doklin-cut`. A counter
+    /// nobody keeps (a remote made for one command) never reports: it shares
+    /// the engine's token, and the domain keeps one count per token — the
+    /// engine's.
+    pub fn count(&self) -> Option<Report> {
         self.with(|c| {
             c.now.requests += 1;
             c.dirty = true;
             let at = now_ms();
             if c.path.is_some() && at.saturating_sub(c.now.reported_at) >= REPORT_EVERY_MS {
                 c.now.reported_at = at;
-                return Some(c.now.requests);
+                let cut = c.now.cut_offs.iter().map(|(day, n)| format!("{}:{}", day, n)).collect::<Vec<_>>().join(",");
+                return Some(Report { used: c.now.requests, cut: (!cut.is_empty()).then_some(cut) });
             }
             None
+        })
+    }
+
+    /// One more of this device's requests cut off by Cloudflare. The next
+    /// request says so at once, not in 15 minutes.
+    pub fn cut_off(&self) {
+        self.with(|c| {
+            *c.now.cut_offs.entry(c.now.day).or_default() += 1;
+            c.now.reported_at = 0;
+            c.dirty = true;
         })
     }
 
@@ -241,6 +280,14 @@ impl Pacer {
 
     pub(crate) fn fleet_today(&self) -> Option<u64> {
         self.limits.as_ref().and_then(|l| l.fleet_today).filter(|_| self.fleet_day == today())
+    }
+
+    /// Everyone's requests Cloudflare cut off, today and over the last 7
+    /// days, as the domain last said. Today's is yesterday's until it says
+    /// again, so it is none then.
+    pub(crate) fn cut_offs(&self) -> (Option<u64>, Option<u64>) {
+        let Some(limits) = &self.limits else { return (None, None) };
+        (limits.cut_offs_today.filter(|_| self.fleet_day == today()), limits.cut_offs_week)
     }
 
     /// Where today's spending puts this device.

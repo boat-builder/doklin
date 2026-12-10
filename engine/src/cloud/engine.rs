@@ -1540,6 +1540,7 @@ impl<R: Remote> Engine<R> {
         let pacer = lock(&self.pacer);
         let (mode, cause) = pacer.mode();
         let limits = pacer.limits();
+        let (cut_offs_today, cut_offs_week) = pacer.cut_offs();
         let resumes_at = match &self.limited {
             Some(limited) => Some(limited.until_ms),
             None => (mode != Mode::Normal).then(next_midnight_ms),
@@ -1555,6 +1556,8 @@ impl<R: Remote> Engine<R> {
             waiting: self.units.values().map(|u| u.waiting).sum(),
             liftable: pacer.liftable(),
             lifted: pacer.lifted(),
+            cut_offs_today,
+            cut_offs_week,
         }
     }
 
@@ -1901,8 +1904,9 @@ impl<R: Remote> Engine<R> {
         }
         match self.remote.tell_mentioned(&items).await {
             Ok(()) => {}
-            // Not said yet: it stays owed.
-            Err(RemoteError::Offline(_)) => return,
+            // Not said yet, or not known to be: it stays owed. Said twice
+            // is the same unread mention, its time moved.
+            Err(RemoteError::Offline(_) | RemoteError::CutOff) => return,
             Err(e) if e.about_this_device() => {
                 self.heard_failure(&e);
                 return;
@@ -1946,10 +1950,16 @@ impl<R: Remote> Engine<R> {
             // Heard from the domain, which is all it wants this Mac to know:
             // the retry clock does the slowing down. It says nothing of why
             // sync is stopped, when it is: an update, or the day's limit.
-            RemoteError::Slowed(_) if self.waiting_on_update() || self.limited.is_some() => {}
+            RemoteError::Slowed(_) | RemoteError::CutOff if self.waiting_on_update() || self.limited.is_some() => {}
             RemoteError::Slowed(_) => self.set_status(
                 self.settled_phase(),
                 Some(format!("The domain asked this {} to slow down.", self.cfg.device_kind)),
+            ),
+            // Cloudflare's, not the domain's: what was sent is sent again by
+            // the next pass, and the Cloud panel counts how often.
+            RemoteError::CutOff => self.set_status(
+                self.settled_phase(),
+                Some("Cloudflare cut a request off before it finished. Sync tries again in a moment.".into()),
             ),
             e => self.set_status(Phase::Error, Some(e.to_string())),
         }
@@ -2338,7 +2348,7 @@ impl<R: Remote> Engine<R> {
         if !list.iter().any(|s| s.kind == SpaceKind::Private) && self.private_refusals < 3 {
             match self.remote.ensure_private().await {
                 Ok(mine) => list.push(mine),
-                Err(RemoteError::Offline(_)) => {}
+                Err(RemoteError::Offline(_) | RemoteError::CutOff) => {}
                 Err(RemoteError::Removed) => {
                     self.heard_removed();
                     return;
@@ -3138,7 +3148,9 @@ impl<R: Remote> Engine<R> {
                 let _ = std::fs::remove_file(self.pending_share_path());
                 Some(entry)
             }
-            Err(RemoteError::Offline(_) | RemoteError::Slowed(_) | RemoteError::DailyLimit) => None,
+            Err(
+                RemoteError::Offline(_) | RemoteError::Slowed(_) | RemoteError::DailyLimit | RemoteError::CutOff,
+            ) => None,
             // Refused: the item is not there to share any more, or not this
             // person's to. Nothing was made, and nothing is owed.
             Err(_) => {

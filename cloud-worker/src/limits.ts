@@ -70,7 +70,9 @@ export const UNKNOWN_LIMITS: Limits = limitsFor("free");
 /** The UTC day a moment is in — what `usage.day` holds and the reset is at. */
 export const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
-/** How many UTC days a cut-off is counted for: today and the six before. */
+/** How many UTC days a cut-off is counted for: today and the six before.
+ *  Every client keeps as many (pace.rs, cli/src/usage.rs, src/web/http.ts):
+ *  change all, as a test in the engine holds them. */
 export const CUT_OFF_DAYS = 7;
 
 /** The three reads `limits` is made of. They ride any batch a route already

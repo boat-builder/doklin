@@ -32,7 +32,8 @@ const FILE: &str = "usage.json";
 const REPORT_EVERY_MS: u64 = 15 * 60 * 1000;
 
 /// How many UTC days of cut-offs are kept and reported: today and the six
-/// before (`CUT_OFF_DAYS`, cloud-worker/src/limits.ts). Change both.
+/// before (`CUT_OFF_DAYS`, cloud-worker/src/limits.ts; the engine and the
+/// browser keep it too). Change all: a test in the engine holds them.
 const CUT_OFF_DAYS: u64 = 7;
 
 /// What a request carries of this machine's counts, when it is one that
