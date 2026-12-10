@@ -53,7 +53,9 @@ jobs:
   app:
     name: iOS app (core tests + simulator build)
     runs-on: macos-15
-    timeout-minutes: 75
+    # The limit stops a run that hangs, not a slow runner: a whole run
+    # takes about an hour on a quick one and a fifth longer on a slow one.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 

@@ -96,10 +96,14 @@ class UITestCase: XCTestCase {
         return expect(button, what, timeout: 5, file: file, line: line)
     }
 
-    /// Tap a row of a list for what it opens, and wait for that. The bar
-    /// over the tabs holds a list up while it has something to say, and a
-    /// list at its end slides down when the bar leaves: a tap that lands
-    /// while it slides opens nothing. A person taps again, and so does this.
+    /// Tap a row of a list for what it opens, or a button for what it does,
+    /// and wait for that. The bar over the tabs holds a list up while it has
+    /// something to say, and a list at its end slides down when the bar
+    /// leaves: a tap that lands while it slides opens nothing. A button in a
+    /// sheet can take a tap and do nothing too, as Add on a library's
+    /// people once did. A person taps again, and so does this: only on
+    /// something that is gone, or disabled while it works, once it has
+    /// taken a tap.
     @discardableResult
     func tap(
         _ row: XCUIElement, _ name: String, for opened: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line
