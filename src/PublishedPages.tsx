@@ -1,10 +1,8 @@
 // Every published page you can open — from Library, your My files and what
-// is shared with you:
-// folders above files (the engine's order), path · slug · by / when, copy /
-// open / stop, "Use as home page", and a "file missing" flag on an entry
-// whose file is gone (the page 404s until the file returns or the entry is
-// stopped — stopping is explicit). Reached from the Cloud
-// panel and from the Publish popover.
+// is shared with you: by path (the engine's order), path · slug · by / when,
+// copy / open / stop, and "Use as home page". A page lives as long as its
+// document, so every one here opens. Reached from the Cloud panel and from
+// the Publish popover.
 //
 // An owner also sees the rest: every address on the domain that some other
 // section published. Of those the domain tells only what the address itself
@@ -36,14 +34,6 @@ function CloseIcon() {
   );
 }
 
-function FolderIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-    </svg>
-  );
-}
-
 function PageIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -58,15 +48,12 @@ export default function PublishedPages({
   onClose,
   onOpenExternal,
   onOpenFile,
-  onEditFolder,
 }: {
   cloud: CloudStatus;
   onClose: () => void;
   onOpenExternal: (url: string) => void;
   /** Open a published note in a tab (absolute path). */
   onOpenFile: (path: string) => void;
-  /** The folder dialog for a published folder (absolute path). */
-  onEditFolder: (dir: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -122,8 +109,7 @@ export default function PublishedPages({
   }, []);
 
   const abs = (page: PublicPage) => `${cloud.root}/${page.path}`;
-  const nameOf = (page: PublicPage) =>
-    page.title?.trim() || (page.kind === "dir" ? basename(page.path) : stemOf(page.path));
+  const nameOf = (page: PublicPage) => page.title?.trim() || stemOf(page.path);
   const pages = cloud.public;
   // The ones published from a section this Mac's person is not in.
   const elsewhere = (every?.pages ?? []).filter((p) => !p.shared && !pages.some((mine) => mine.slug === p.slug));
@@ -140,32 +126,22 @@ export default function PublishedPages({
         <div className="cloud-body">
           {pages.length === 0 ? (
             <p className="cloud-hint" data-testid="published-empty">
-              Nothing is published yet. Use the Publish pill on a note, or “Publish folder…” in the sidebar.
+              Nothing is published yet. Use the Publish pill on a note.
             </p>
           ) : (
             <ul className="published-list" data-testid="published-list">
               {pages.map((page) => {
                 const url = pageUrl(cloud, page);
-                const openable = page.kind === "file" && page.alive;
                 return (
                   <li className="published-row" key={page.slug} data-testid="published-row" data-slug={page.slug}>
                     <div className="published-row-main">
-                      <span className="published-row-icon">{page.kind === "dir" ? <FolderIcon /> : <PageIcon />}</span>
-                      {openable ? (
-                        <button className="published-row-name" title={abs(page)} onClick={() => onOpenFile(abs(page))}>
-                          {nameOf(page)}
-                        </button>
-                      ) : (
-                        <span className="published-row-name" title={abs(page)}>
-                          {nameOf(page)}
-                        </span>
-                      )}
+                      <span className="published-row-icon">
+                        <PageIcon />
+                      </span>
+                      <button className="published-row-name" title={abs(page)} onClick={() => onOpenFile(abs(page))}>
+                        {nameOf(page)}
+                      </button>
                       {page.root && <span className="published-badge">Home page</span>}
-                      {!page.alive && (
-                        <span className="published-badge is-warn" data-testid="published-missing">
-                          {page.kind === "dir" ? "empty folder" : "file missing"}
-                        </span>
-                      )}
                     </div>
                     <div className="published-row-sub">
                       {page.path} · /{page.slug} · {page.by || "someone"} · {timeAgo(page.at, now)}
@@ -177,11 +153,6 @@ export default function PublishedPages({
                       <button className="modal-btn" onClick={() => onOpenExternal(url)}>
                         Open
                       </button>
-                      {page.kind === "dir" && (
-                        <button className="modal-btn" data-testid="published-edit" onClick={() => onEditFolder(abs(page))}>
-                          Edit
-                        </button>
-                      )}
                       {/* The home page is chosen from what everyone has. */}
                       {placeOf(cloud, page.path).kind === "library" && (
                         <button
@@ -238,7 +209,9 @@ export default function PublishedPages({
                   return (
                     <li className="published-row" key={page.slug} data-testid="published-elsewhere-row" data-slug={page.slug}>
                       <div className="published-row-main">
-                        <span className="published-row-icon">{page.kind === "dir" ? <FolderIcon /> : <PageIcon />}</span>
+                        <span className="published-row-icon">
+                          <PageIcon />
+                        </span>
                         <span className="published-row-name">{page.title || page.slug}</span>
                       </div>
                       <div className="published-row-sub">

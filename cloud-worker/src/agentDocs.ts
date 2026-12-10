@@ -43,7 +43,7 @@
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import { itemPath, takenIn, type Section, type SectionRow, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
-import { acrossCalls, keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath } from "./changes";
+import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import {
   Index,
@@ -584,7 +584,6 @@ export async function putDoc(c: Call): Promise<Response> {
       const at = locate(index, path, flag);
       if (at instanceof Refusal) return at;
       const value = await writeVersion(tx, index, at, bytes, pre, force, person.own(tx.files), sectionOfCall(c), tagList, directory);
-      if (!(value instanceof Refusal)) keepPublic(tx);
       return value;
     },
     url.searchParams.get("dry") === "1",

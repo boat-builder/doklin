@@ -1,8 +1,8 @@
 // Publishing, for an agent.
 //
 //   GET    /api/agent/pages[?after=]
-//   PUT    /api/agent/pages           {path, slug?, title?, desc?, dryRun?}
-//   DELETE /api/agent/pages?path= | ?slug=  [&dry=1]
+//   PUT    /api/agent/pages           {path, slug?, title?, desc?, dryRun?}  a document
+//   DELETE /api/agent/pages?path= | ?slug=  [&dry=1]  a document's pages, or an address
 //
 // What publishing is, and the rules an entry keeps, are publishing.ts's:
 // a person in a browser publishes through the same ones.
@@ -16,29 +16,13 @@ import { spaceAt, spacesWithPages } from "./addresses";
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import type { Section } from "./agentPlace";
 import { Refusal, type Committed, type Tx } from "./commit";
-import { Index, nameOf, pathProblem } from "./documents";
+import { Index, nameOf } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_DESC_LEN, MAX_TITLE_LEN, SLUG_RE } from "./layout";
 import type { Manifest } from "./manifest";
 import { listDirectory } from "./members";
-import { cleanText, documentTarget, folderTarget, publish, sameTarget, slugProblem, type Found } from "./publishing";
+import { cleanText, pageTarget, publish, slugProblem } from "./publishing";
 import { mirrorAfter } from "./search";
-
-/**
- * What a path means to publishing. A trailing slash says "the folder";
- * otherwise a document, then a folder — the order a path is read in
- * everywhere else. A section's own folder is the whole section: `Library/`
- * is everything everyone sees. A picture or a PDF is refused by `locate`:
- * nothing but documents syncs, so there is nothing else to show.
- */
-function targetAt(index: Index, raw: string): Found | Refusal {
-  const asFolder = raw.endsWith("/");
-  const path = raw.replace(/^\/+|\/+$/g, "");
-  const problem = pathProblem(path);
-  if (problem) return new Refusal(400, problem);
-  const found = (asFolder ? null : documentTarget(index, path)) ?? folderTarget(index, path);
-  return found ?? new Refusal(404, `there is nothing at "${path}" to publish`);
-}
 
 /* ---------- What is public ---------- */
 
@@ -72,19 +56,15 @@ function pagesOf(m: Manifest, origin: string, names: ReadonlyMap<string, string>
     .sort()
     .map((slug) => {
       const e = m.public![slug];
-      const live = e.kind === "file" ? m.files[e.file] : undefined;
       return {
         slug,
         url: `${origin}/${slug}`,
-        kind: e.kind === "dir" ? "folder" : "document",
-        path: e.kind === "dir" ? e.path : nameOf(live?.path ?? e.path).stem,
+        path: nameOf(m.files[e.file].path).stem,
         ...(e.title ? { title: e.title } : {}),
         ...(e.desc ? { desc: e.desc } : {}),
         ...(e.root ? { home: true } : {}),
         ...(e.by ? { by: e.by, ...(names.has(e.by) ? { byName: names.get(e.by) } : {}) } : {}),
         at: e.at,
-        // A page outlives its file: it answers 404 until the file is back.
-        ...(e.kind === "file" && !live ? { missing: true } : {}),
       };
     });
 }
@@ -105,10 +85,9 @@ export async function putPage(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const index = new Index(tx.files);
-      const found = targetAt(index, path);
+      const found = pageTarget(new Index(tx.files), path);
       if (found instanceof Refusal) return found;
-      return publish(tx, index, found, { wanted, title, desc }, url.origin);
+      return publish(tx, found, { wanted, title, desc }, url.origin);
     },
     body.dryRun === true,
   );
@@ -127,7 +106,7 @@ export async function deletePage(c: Call): Promise<Response> {
   const { url, places } = c;
   const slugParam = (url.searchParams.get("slug") ?? "").trim().toLowerCase();
   const path = url.searchParams.get("path") ?? "";
-  if (!slugParam && !path) return json({ error: "say which page — a document, a folder or an address" }, 400);
+  if (!slugParam && !path) return json({ error: "say which page — a document or an address" }, 400);
   const dryRun = url.searchParams.get("dry") === "1";
 
   /** The section of this agent's person that holds an address — Library
@@ -180,28 +159,19 @@ export async function deletePage(c: Call): Promise<Response> {
 }
 
 /**
- * The pages a path names. A document or a folder that is published comes
- * first; then a page whose document is gone, by the path it remembers; and
- * last the word itself as an address — so `unpublish` takes whichever of the
- * three the caller has in hand.
+ * The pages a path names: the document's, else the word itself as an
+ * address — so `unpublish` takes whichever of the two the caller has in
+ * hand.
  */
 function slugsFor(tx: Tx, raw: string): string[] | Refusal {
   const map = tx.m.public ?? {};
-  const index = new Index(tx.files);
-  const found = targetAt(index, raw);
+  const found = pageTarget(new Index(tx.files), raw);
   if (!(found instanceof Refusal)) {
-    const hits = Object.keys(map).filter((slug) => sameTarget(map[slug], found.target, found.fids));
-    if (hits.length > 0) return hits;
+    const own = Object.keys(map).filter((slug) => found.fids.includes(map[slug].file));
+    if (own.length > 0) return own;
   } else if (found.status === 400) {
     return found;
   }
-  const path = raw.replace(/^\/+|\/+$/g, "");
-  const stem = nameOf(path).stem.toLowerCase();
-  const dead = Object.keys(map).filter((slug) => {
-    const e = map[slug];
-    return e.kind === "file" && !tx.files[e.file] && nameOf(e.path).stem.toLowerCase() === stem;
-  });
-  if (dead.length > 0) return dead;
-  const asSlug = path.toLowerCase();
+  const asSlug = raw.replace(/^\/+|\/+$/g, "").toLowerCase();
   return map[asSlug] ? [asSlug] : [];
 }

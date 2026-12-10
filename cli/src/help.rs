@@ -51,8 +51,8 @@ Changing
   comment <doc>                start a comment thread         --on "…" -m "…"
   reply <doc> <thread>         answer a thread                -m "…"
   comment rm <doc> <thread>    remove a thread
-  publish <doc or folder>      make it public                 [--slug s] [--title t] [--desc d]
-  unpublish <doc, folder or address>
+  publish <doc>                make it public                 [--slug s] [--title t] [--desc d]
+  unpublish <doc or address>
 
 This Mac
   open [path or link…]         open files, folders or links here in the Doklin app; no login
@@ -232,8 +232,6 @@ has the address can read it. There is no login.
 
   doklin publish Library/Projects/plan                prints the address
   doklin publish Library/Projects/plan --slug plan    choose the last part of the address
-  doklin publish Library/Projects/                    a folder: every document in it
-  doklin publish Library/Projects/ --dry-run          list what that would make public
   doklin published                                    everything that is public now
   doklin unpublish Library/Projects/plan              stop
 
@@ -241,11 +239,12 @@ The page is the document, live: a change shows on the page as soon as it is made
 A document with an html version shows that first, with a switch to the markdown.
 Comments are never shown.
 
-Publishing a folder publishes everything in it, and whatever is added to it later.
-Look at --dry-run before you do it.
+Only a document is published, one at a time: a folder has no page. To make
+several public, publish each.
 
-Removing a document does not unpublish it. Its address answers "not found" until
-the document is back, and then shows it again. Stop publishing with `unpublish`.
+A page lives as long as its document. Removing the document stops its page, and
+restoring the document does not bring the page back: publish it again. A rename
+or a move keeps the address.
 
 This machine can publish only if its agent may: `doklin whoami` says what it may
 do. Publishing does not change who can open the document in the workspace: a page
@@ -641,8 +640,8 @@ What matters here
   · Set a document's tags with doklin tag <doc> status=Done, to a value that
     doklin tags lists. Never invent one: ask the person you work for, and add
     it with doklin tags add only when they agree (doklin help tags).
-  · Publishing makes a document readable by anyone. Do it only when asked, and
-    look at a folder with --dry-run first (doklin help publishing).
+  · Publishing makes a document readable by anyone. Do it only when asked
+    (doklin help publishing).
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —
     follow doklin help drawings, and it reads like the rest of the document.
   · A document's name is its title: name a new one the way a title reads
@@ -736,7 +735,7 @@ fn options_of(command: &str) -> &'static str {
         }
         "links" => "  --from         only what the document links to\n  --to           only the documents that link to it",
         "publish" => {
-            "  --slug <s>     the last part of the address (default: a random one)\n  --title <t>    the page's title, where it differs from the document's\n  --desc <d>     its description, for link previews\n  --dry-run      list what would become public"
+            "  --slug <s>     the last part of the address (default: a random one)\n  --title <t>    the page's title, where it differs from the document's\n  --desc <d>     its description, for link previews\n  --dry-run      say the address it would have"
         }
         "ls" => {
             "  --deep         everything beneath the folder, not only what is directly in it\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value. Repeat it for\n                 several"

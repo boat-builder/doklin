@@ -35,7 +35,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::manifest::{
-    lease_key, valid_rel_path, Beat, LeaseEntry, Manifest, PollResponse, PublicKind, SpaceEntry,
+    lease_key, valid_rel_path, Beat, LeaseEntry, Manifest, PollResponse, SpaceEntry,
     SpaceKind, Unread,
 };
 use super::mentions::MENTION_DOCS;
@@ -152,10 +152,8 @@ fn space_states(cfg: &EngineConfig) -> Vec<String> {
 /* ---------- Commands ---------- */
 
 pub struct PublishRequest {
-    /// Workspace-relative; a section's own folder (`Library`) publishes the
-    /// whole section as a folder.
+    /// The document's path, workspace-relative.
     pub rel: String,
-    pub kind: PublicKind,
     pub slug: Option<String>,
     pub title: Option<String>,
     pub desc: Option<String>,
@@ -1422,11 +1420,8 @@ impl<R: Remote> Engine<R> {
 
     fn public_pages(&self) -> Vec<PublicPage> {
         let mut pages: Vec<PublicPage> = self.units.values().flat_map(|unit| unit.public_pages(&self.people)).collect();
-        // Folders above files, then by path — the Published list's order.
-        pages.sort_by(|a, b| {
-            let rank = |p: &PublicPage| if p.kind == PublicKind::Dir { 0 } else { 1 };
-            rank(a).cmp(&rank(b)).then_with(|| a.path.cmp(&b.path)).then_with(|| a.slug.cmp(&b.slug))
-        });
+        // By path — the Published list's order.
+        pages.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.slug.cmp(&b.slug)));
         pages
     }
 
@@ -2220,7 +2215,6 @@ impl<R: Remote> Engine<R> {
     /// A published file that changed section on this Mac keeps its address:
     /// the section it left queues giving the address up, the one it went to
     /// queues asking for it — which waits for the first (`Ctx::releasing`).
-    /// A published folder whose every file went the same way does the same.
     fn carry_pages(&mut self, moves: &[CrossMove]) {
         let mut carried: Vec<(String, String, String, PendingPublic)> = Vec::new(); // (from, to, slug, page)
         for (from, unit) in &self.units {
@@ -2233,18 +2227,9 @@ impl<R: Remote> Engine<R> {
                 continue;
             }
             for (slug, entry) in unit.effective_public() {
-                let went: Option<(String, String)> = match entry.kind {
-                    PublicKind::File => entry
-                        .file
-                        .as_deref()
-                        .and_then(|fid| out.get(fid))
-                        .map(|(to, path)| (to.to_string(), path.to_string())),
-                    PublicKind::Dir if entry.path.is_empty() => None,
-                    PublicKind::Dir => folder_went(&entry.path, &unit.state.manifest, &out),
-                };
-                let Some((to, path)) = went else { continue };
+                let Some((to, path)) = entry.file.as_deref().and_then(|fid| out.get(fid)) else { continue };
+                let (to, path) = (to.to_string(), path.to_string());
                 let page = PendingPublic {
-                    kind: entry.kind,
                     file: None,
                     path,
                     title: entry.title.clone(),
@@ -3538,15 +3523,10 @@ impl<R: Remote> Engine<R> {
 
     /* ----- the public map: queued ops ----- */
 
-    /// Queue "publish this file or folder" in whichever section holds it.
+    /// Queue "publish this document" in whichever section holds it.
     pub(crate) fn queue_publish(&mut self, req: PublishRequest) -> Result<String, String> {
         let ws_rel = req.rel.trim_matches('/').to_string();
-        let Some((id, rel)) = self.place(&ws_rel) else {
-            return Err(match req.kind {
-                PublicKind::File => "that path can't be published".to_string(),
-                PublicKind::Dir => "that folder can't be published".to_string(),
-            });
-        };
+        let Some((id, rel)) = self.place(&ws_rel) else { return Err("that path can't be published".to_string()) };
         let elsewhere: BTreeSet<String> = self
             .units
             .iter()
@@ -4564,25 +4544,6 @@ fn pair_moves(surveys: &BTreeMap<String, Survey>, said: &[SaidAcross]) -> Vec<Cr
         }
     }
     moves
-}
-
-/// Where folder `dir` of a unit went, if every file its manifest held under
-/// it moved to one folder of one other unit: that unit, and the folder there
-/// (`""` when the folder became the unit's own root).
-fn folder_went(dir: &str, manifest: &Manifest, out: &HashMap<&str, (&str, &str)>) -> Option<(String, String)> {
-    let prefix = format!("{}/", dir);
-    let mut target: Option<(String, String)> = None;
-    for (fid, file) in manifest.files.iter().filter(|(_, f)| f.path.starts_with(&prefix)) {
-        let (to, new_path) = out.get(fid.as_str())?; // not every file moved → the page stays
-        let rest = &file.path[prefix.len()..];
-        let new_dir = if *new_path == rest { "" } else { new_path.strip_suffix(rest)?.strip_suffix('/')? };
-        match &target {
-            None => target = Some((to.to_string(), new_dir.to_string())),
-            Some((t, d)) if t == to && d == new_dir => {}
-            Some(_) => return None,
-        }
-    }
-    target
 }
 
 /// What became of a file another Mac moved into `dest`, a section this Mac

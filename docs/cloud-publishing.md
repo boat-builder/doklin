@@ -6,19 +6,19 @@ worker renders synced blobs on request. See also [cloud.md](cloud.md).
 
 ## The map
 
-- A file entry holds the fileId (a rename carries the page) and a `path` snapshot (a deleted-and-recreated file at that path re-binds). It names a document's file — its markdown, else its html: a page of anything else is refused (`syncs`, `layout.ts`), so a picture or a PDF is never a page. A folder entry (`""` = whole workspace) publishes every note under it — no membership list; the engine re-points it when all its files moved to one new prefix in one cycle.
-- An entry outlives its file: 404 while gone, back when the file is; stopping is explicit. `root: true` whose file is gone → `/` serves the landing page.
-- Offline publishing: the engine queues `public_ops` in its state and `fold_public` folds them into the next won CAS (re-point renames, re-bind dead entries, apply ops, re-point folders).
+- An entry is `{file, title?, desc?, root?, by, at}`: the fileId of a document's file, its markdown, else its html. A rename or a move carries the page. Only a document has a page: a folder, a section, a picture or a PDF never does (`pageTarget`, `publishing.ts`; `queue_publish`, `unit.rs`).
+- **A page lives as long as its file.** Every writer takes a file's pages out in the same write that removes the file, or moves them onto the document's other version when it keeps one (`Tx.remove`, `commit.ts`; `fold_public`, `unit.rs`). The worker refuses a manifest whose page names a file it does not hold, or one that is no document. A document made again at the same path, or restored, is public only once it is published again. With no `root` entry, `/` serves the landing page.
+- Every surface says which pages a delete stops: the Mac and the iPhone in the question or the toast (the Mac's Undo publishes them again at the same addresses: `pagesGoing`, `App.tsx` ⇄ `Publishing.swift`, **change both**), the browser in its question, the worker's own removals in `unpublished`, and the CLI's `rm`.
+- Offline publishing: the engine queues `public_ops` in its state and `fold_public` folds them into the next won CAS: the pages of files that are gone first, then the ops. An op whose document was deleted before it synced is dropped.
 - Slug grammar `^[a-z0-9][a-z0-9-]{2,63}$` and reserved words live in `layout.ts`, `manifest.rs`, `src/cloud.ts` and the iPhone's `Publishing.swift`; the random-slug alphabet (8 of `abcdefghjkmnpqrstuvwxyz23456789`) in `manifest.rs` and `publishing.ts`. **Change all.** `app` is reserved for the browser version: every public address starts with a slug, so nothing is ever published under `/app`. Custom slugs are checked against the manifest locally; two devices racing one slug: the loser gets a suffix.
 - Anyone who may write the manifest may publish: members always (from a browser too, `webPages.ts`), agents with `publish` — from any section their person can see, into that section's map. The rules an entry keeps are written once for the worker's own publishing (`publishing.ts`).
-- `CloudStatus.public` = manifest + unsynced ops, of every section this Mac holds; `alive` false when the file is gone or a folder holds no synced file.
+- `CloudStatus.public` = manifest + unsynced ops, of every section this Mac holds, by path.
 - Each section has its own map. The page at `/` is chosen from the shared workspace's only; a space's map naming a `root` is refused.
 - An owner can stop any page on the domain (`/api/pages`), but only a person in its section can open or re-publish its file.
 
 ## Addresses
 
-- `/<slug>`; inside a folder `/<dirSlug>/<rel>` (markdown extension dropped, segments percent-encoded, case-insensitive). An html document serves by its exact path; nothing else does — a workspace holds only documents, so there is no picture or PDF to serve. A subfolder is not a page.
-- A note can answer on its own slug and inside a published folder at once. `PublicMap.urlFor` prefers the folder the page was reached through, then the file's own slug, then the closest published folder (deepest first).
+- `/<slug>`, and nothing under it but `/<slug>/raw`. A document has at most the addresses of its own pages; `PublicMap.urlFor` is its first.
 - `<stem>.html` beside a note is its rendition: framed by default, `?v=md` the markdown, `/raw` verbatim. html serves under `Content-Security-Policy: sandbox allow-scripts allow-popups`.
 
 ## Rendering (`cloud-worker/src/`)
@@ -41,7 +41,7 @@ The files pages ask for — fonts, icons, `og.png`, `robots.txt`, the page's two
 
 HTML written into a note's markdown is drawn as written, on the origin the workspace's API answers on. What keeps it from acting is the page policy (`pagePolicy`, `public.ts`), not the renderer.
 
-- Every page the worker draws — note, framed rendition, folder, landing, 404 — is served under one `Content-Security-Policy`: `default-src 'none'`; `script-src` the full addresses of the page's two modules (`flowchart.js`, `tables.js`) and nothing else; `style-src 'unsafe-inline'` (the inline sheet, `<col style>`); pictures, media and frames from anywhere; `form-action 'none'`; `base-uri 'none'`. An html document keeps its `sandbox` instead, never both.
+- Every page the worker draws — note, framed rendition, landing, 404 — is served under one `Content-Security-Policy`: `default-src 'none'`; `script-src` the full addresses of the page's two modules (`flowchart.js`, `tables.js`) and nothing else; `style-src 'unsafe-inline'` (the inline sheet, `<col style>`); pictures, media and frames from anywhere; `form-action 'none'`; `base-uri 'none'`. An html document keeps its `sandbox` instead, never both.
 - No page carries an inline script, and none may: `script-src` has no hash, nonce or `'self'`. Browser code a page needs goes in one of its modules, built by `scripts/bundle-worker.mjs` from `cloud-worker/web/*-entry.ts`; a new one is a new address in `pagePolicy` and a new cache rule in `_headers`. `'self'` would let a note run any script the domain serves.
 - The policy is set on the way out (`deliver`), never where a page is drawn: it names the request's origin, and the cache key names no host.
 - Every answer of the worker's (`index.ts`) and every static file (`_headers`) is `X-Content-Type-Options: nosniff`, so a stored file is never loaded as a script or a stylesheet.

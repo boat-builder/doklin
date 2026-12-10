@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 
 /// Every page published from what this person can open — Library, their
-/// My files, what is shared with them — with each
-/// address to copy, share or open, the home page, and the way to stop one.
+/// My files, what is shared with them — with each address to copy, share or
+/// open, the home page, and the way to stop one. A page lives as long as its
+/// document, so every one here opens.
 /// An owner also sees what was published from sections they are not in,
 /// and can take any of it down.
 struct PublishedPagesView: View {
@@ -16,7 +17,6 @@ struct PublishedPagesView: View {
     @State private var every: EveryPageModel
     @State private var stopping: PublicPage?
     @State private var takingDown: EveryPage?
-    @State private var editing: PublicPage?
     @State private var copied: String?
     @State private var failure: String?
 
@@ -34,7 +34,7 @@ struct PublishedPagesView: View {
         List {
             Section {
                 if pages.isEmpty {
-                    Text("Nothing is published yet. Choose Publish… in a note’s menu, or press and hold a folder and choose Publish folder…")
+                    Text("Nothing is published yet. Choose Publish… in a note’s menu.")
                         .font(.callout)
                         .foregroundStyle(Theme.text2)
                         .accessibilityIdentifier("published-empty")
@@ -59,9 +59,6 @@ struct PublishedPagesView: View {
             await workspace.syncNow()
             await every.load()
         }
-        .sheet(item: $editing) { page in
-            PublishView(workspace: workspace, path: page.path, kind: .dir)
-        }
         .confirmationDialog(
             "Stop publishing “\(stopping.map { Publishing.name(of: $0) } ?? "")”?",
             isPresented: shown($stopping),
@@ -70,7 +67,7 @@ struct PublishedPagesView: View {
             Button("Stop", role: .destructive) { stop() }
             Button("Cancel", role: .cancel) { stopping = nil }
         } message: {
-            Text(stopping?.kind == .dir ? "Every address under it stops working." : "The link stops working.")
+            Text("The link stops working.")
         }
         .confirmationDialog(
             "Take down “\(takingDown.map { $0.title.isEmpty ? $0.slug : $0.title } ?? "")”?",
@@ -96,9 +93,8 @@ struct PublishedPagesView: View {
     /* ---------- A page of this person's ---------- */
 
     private func row(_ page: PublicPage) -> some View {
-        let openable = page.kind == .file && page.alive
-        return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: page.kind == .dir ? "folder" : "doc.text")
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "doc.text")
                 .foregroundStyle(Theme.text3)
                 .frame(width: 22)
                 .padding(.top, 2)
@@ -108,7 +104,6 @@ struct PublishedPagesView: View {
                         .foregroundStyle(Theme.text1)
                         .lineLimit(1)
                     if page.root { badge("Home page", Theme.accentWash, Theme.text1) }
-                    if !page.alive { badge(page.kind == .dir ? "empty folder" : "file missing", Theme.sunken, Theme.warnInk) }
                 }
                 Text(Publishing.detail(of: page, now: now))
                     .font(.footnote)
@@ -117,9 +112,7 @@ struct PublishedPagesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture {
-                if openable { route.append(.document(page.path)) }
-            }
+            .onTapGesture { route.append(.document(page.path)) }
             actions(page)
         }
         .accessibilityElement(children: .contain)
@@ -140,13 +133,6 @@ struct PublishedPagesView: View {
         return Menu {
             addressActions(url, slug: page.slug)
             if workspace.mayPublish {
-                if page.kind == .dir {
-                    Button {
-                        editing = page
-                    } label: {
-                        Label("Edit publishing…", systemImage: "pencil")
-                    }
-                }
                 // The home page is chosen from what everyone has.
                 if workspace.place(of: page.path) == .library {
                     Button {
@@ -202,7 +188,7 @@ struct PublishedPagesView: View {
             }
             ForEach(every.elsewhere) { page in
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: page.kind == .dir ? "folder" : "doc.text")
+                    Image(systemName: "doc.text")
                         .foregroundStyle(Theme.text3)
                         .frame(width: 22)
                         .padding(.top, 2)

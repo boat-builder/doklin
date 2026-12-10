@@ -175,7 +175,6 @@ struct SettingsView: View {
     /// What has not synced would go with the copy: asked once more.
     @State private var confirmingUnsynced = false
     @State private var leaving = false
-    @State private var publishingLibrary = false
     @State private var failure: String?
     @State private var question: Question?
     /// *Show banners*, as the engine last said: nil until it has.
@@ -227,13 +226,6 @@ struct SettingsView: View {
             }
             Section("Pages and history") {
                 row("Published pages", "globe", .publishedPages, count: workspace.status?.public.count)
-                if workspace.mayPublish {
-                    Button {
-                        publishingLibrary = true
-                    } label: {
-                        Label(workspace.pages(of: TreeModel.libraryFolder).contains { $0.kind == .dir } ? "Edit Library’s page…" : "Publish Library…", systemImage: "network")
-                    }
-                }
                 row("Workspace history", "clock.arrow.circlepath", .history(.timeline))
                 row("Recently deleted", "trash", .history(.deleted))
             }
@@ -253,9 +245,6 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { banners = await device.banners() }
         .onChange(of: workspace.status?.push.on) { _, _ in telling = nil }
-        .sheet(isPresented: $publishingLibrary) {
-            PublishView(workspace: workspace, path: TreeModel.libraryFolder, kind: .dir) { path.append(.publishedPages) }
-        }
         .confirmationDialog(
             "Remove \(workspace.name) from this \(device.kind)?",
             isPresented: $confirmingLeave,

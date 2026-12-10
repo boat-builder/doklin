@@ -2,13 +2,13 @@
 // space's, whichever the `Env` is scoped to (spaces.ts): the
 // manifest — one `head` per request for its etag, the body only when the
 // etag moved past the isolate's memoized copy — the files it lists by path
-// and by id, their blobs, the notes under a folder and a note's meta sidecar. Every public page is rendered from what comes
+// and by id, their blobs and a note's meta sidecar. Every public page is rendered from what comes
 // through here, which is why nothing public is ever stored: a page can never
 // be staler than the sync, and never fresher. Nothing here writes.
 
 import { readWorkspace } from "./bucket";
 import type { Env } from "./env";
-import { MANIFEST_KEY, blobKey, syncs, validPath } from "./layout";
+import { MANIFEST_KEY, blobKey, isDocument, syncs, validPath } from "./layout";
 import type { Manifest, ManifestFile, Mount, PublicEntry } from "./manifest";
 import { spaceOf } from "./spaces";
 import { MANIFEST_VERSION } from "./version";
@@ -45,13 +45,14 @@ const optText = (v: unknown): string | undefined => (typeof v === "string" ? v :
 /**
  * The manifest as the reader trusts it. Every PUT was shape-checked, but a
  * page must never 500 on someone else's bytes: anything unreadable simply
- * reads as absent. So does a file outside `syncs` (layout.ts), and a page of
- * one, should a stored manifest still list it. A folder's `boards.json` syncs
+ * reads as absent. So does a file outside `syncs` (layout.ts), and a page
+ * that shows no document of this manifest, should a stored manifest still
+ * list one. A folder's `boards.json` syncs
  * and is read here — a move or a copy of its folder carries it (changes.ts)
  * — yet nothing public, and nothing an agent reads, is ever anything but a
  * document: each of those reads documents alone (documents.ts).
  */
-function readManifest(v: unknown): Manifest {
+export function readManifest(v: unknown): Manifest {
   const manifest: Manifest = { version: MANIFEST_VERSION, seq: 0, files: {}, tombstones: {}, public: {} };
   if (!isObject(v)) return manifest;
   manifest.name = optText(v.name);
@@ -73,18 +74,17 @@ function readManifest(v: unknown): Manifest {
     const map: Record<string, PublicEntry> = {};
     for (const [slug, e] of Object.entries(v.public)) {
       if (!isObject(e)) continue;
-      const common = {
+      // A page is its document's, and is read only while the document is.
+      const file = typeof e.file === "string" && Object.hasOwn(manifest.files, e.file) ? e.file : null;
+      if (!file || !isDocument(manifest.files[file].path)) continue;
+      map[slug] = {
+        file,
         title: optText(e.title),
         desc: optText(e.desc),
         root: e.root === true,
         by: typeof e.by === "string" ? e.by : "",
         at: num(e.at),
       };
-      if (e.kind === "file" && typeof e.file === "string" && validPath(e.path) && syncs(e.path)) {
-        map[slug] = { kind: "file", file: e.file, path: e.path, ...common };
-      } else if (e.kind === "dir" && typeof e.path === "string" && (e.path === "" || validPath(e.path))) {
-        map[slug] = { kind: "dir", path: e.path, ...common };
-      }
     }
     manifest.public = map;
   }
@@ -232,19 +232,6 @@ export class Workspace {
   /** A blob, streamed, with the content type it was uploaded with. */
   async bytes(loc: Located): Promise<R2ObjectBody | null> {
     return this.env.DATA.get(blobKey(loc.fid, loc.file.hash));
-  }
-
-  /** Every note under a folder ("" is the whole workspace), deepest paths included, in path order. */
-  children(dir: string): Located[] {
-    const prefix = dir ? `${dir}/` : "";
-    const out: Located[] = [];
-    for (const [fid, file] of Object.entries(this.manifest.files)) {
-      if (!isMarkdownPath(file.path)) continue;
-      if (prefix && !file.path.startsWith(prefix)) continue;
-      out.push({ fid, file });
-    }
-    out.sort((a, b) => a.file.path.localeCompare(b.file.path, undefined, { sensitivity: "base" }));
-    return out;
   }
 
   /** A note's meta sidecar (`<stem>.meta.jsonl`), or null when it has none. */

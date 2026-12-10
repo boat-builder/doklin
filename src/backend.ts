@@ -309,7 +309,7 @@ export interface Cloud {
    *  nothing here. */
   follow(url: string): Promise<string | null>;
 
-  /** Publish a file or a folder (the path decides); resolves to the slug.
+  /** Publish a document (only a document has a page); resolves to the slug.
    *  Rejects when the address asked for is another page's, where the backend
    *  knows at once (`CloudSync.onAddressTaken` is where it does not). */
   publish(path: string, opts?: { slug?: string; title?: string; desc?: string }): Promise<string>;

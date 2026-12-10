@@ -1,5 +1,6 @@
-// Publishing: a note, a page or a folder given an address on the domain
-// that anyone with the link can read. Nothing is pushed — the worker draws
+// Publishing: a document given an address on the domain that anyone with
+// the link can read. Only a document has a page, and it lives as long as the
+// document: deleting it stops the page. Nothing is pushed — the worker draws
 // the page from the synced files when it is asked for — so publishing is an
 // entry in the workspace's public map, which the engine queues and syncs
 // like a file (`cloud_publish`, `cloud_unpublish`, `cloud_set_root`). What
@@ -22,7 +23,8 @@ public enum PageState: Equatable, Sendable {
     case updating
     /// Sync has stopped short of the page, so it keeps what it had.
     case stale
-    /// The page itself is down: the address answers Not found.
+    /// The domain doesn't take this device's sign-in, so it can't update
+    /// the page.
     case offline
 
     /// What the page is, in a word or two: the Mac's Live chip.
@@ -54,53 +56,16 @@ public enum Publishing {
         "\(status.endpoint)/\(page.slug)"
     }
 
-    /// The address of a note inside a published folder: the folder's slug,
-    /// then the path inside it without the markdown extension, each part
-    /// percent-encoded.
-    public static func url(of rel: String, inside folder: PublicPage, in status: CloudStatus) -> String {
-        let inner = String(decoding: Array(rel.utf16).dropFirst(folder.path.utf16.count + 1), as: UTF16.self)
-        let shown = MarkdownExtension.strip(inner)
-        let encoded = shown.split(separator: "/", omittingEmptySubsequences: false).map { encodeURIComponent(String($0)) }
-        return "\(status.endpoint)/\(folder.slug)/\(encoded.joined(separator: "/"))"
-    }
-
-    /// `encodeURIComponent`: everything but letters, digits and `-_.!~*'()`.
-    static func encodeURIComponent(_ text: String) -> String {
-        var allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
-        allowed.insert(charactersIn: "-_.!~*'()")
-        return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
-    }
-
-    /// The page published for exactly this path, of this kind.
-    public static func page(for rel: String, kind: PublicKind, in status: CloudStatus) -> PublicPage? {
-        status.public.first { $0.kind == kind && $0.path == rel }
-    }
-
-    /// One way a file can be read on the web: its own page, or inside a
-    /// published folder.
-    public struct Place: Equatable, Sendable {
-        public let page: PublicPage
-        public let url: String
-        public let nested: Bool
-    }
-
-    /// Everywhere a file is public: its own page first, then the folders
-    /// that hold it, the closest first.
-    public static func places(of rel: String, in status: CloudStatus) -> [Place] {
-        var out: [Place] = []
-        if let own = page(for: rel, kind: .file, in: status) { out.append(Place(page: own, url: url(of: own, in: status), nested: false)) }
-        let folders = status.public
-            .filter { $0.kind == .dir && rel.utf16.starts(with: ($0.path + "/").utf16) }
-            .sorted { $0.path.utf16.count > $1.path.utf16.count }
-        for folder in folders { out.append(Place(page: folder, url: url(of: rel, inside: folder, in: status), nested: true)) }
-        return out
+    /// The page published for exactly this document.
+    public static func page(for rel: String, in status: CloudStatus) -> PublicPage? {
+        status.public.first { $0.path == rel }
     }
 
     /// Where a document's own page stands. `pending`: it changed here since
     /// the last sync.
     public static func state(of page: PublicPage?, in status: CloudStatus?, pending: Bool) -> PageState {
         guard let status, let page else { return .unpublished }
-        if status.phase == .revoked || !page.alive { return .offline }
+        if status.phase == .revoked { return .offline }
         // New documents held for a yes hold nothing else: edits go out.
         if status.phase != .idle, status.phase != .syncing, status.phase != .pendingAdds { return .stale }
         return pending ? .updating : .live
@@ -113,9 +78,7 @@ public enum Publishing {
         case .unpublished, .live: return nil
         case .updating: return "Your latest changes appear once synced."
         case .offline:
-            return status.phase == .revoked
-                ? "\(status.domain) doesn’t accept this iPhone’s sign-in, so it can’t update the page."
-                : "The page answers Not found until this note is synced."
+            return "\(status.domain) doesn’t accept this iPhone’s sign-in, so it can’t update the page."
         case .stale:
             switch status.phase {
             case .offline:
@@ -132,12 +95,29 @@ public enum Publishing {
     }
 
 
-    /// What a page is called in a list: its title, else its file's or
-    /// folder's name — `Library` for the whole of it.
+    /// What a page is called in a list: its title, else its document's name.
     public static func name(of page: PublicPage) -> String {
         if let title = page.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
-        if page.kind == .dir { return DocLinks.name(of: page.path) }
         return DocLinks.stem(of: DocLinks.name(of: page.path))
+    }
+
+    /// The pages a delete of `path` stops: a page lives as long as its
+    /// document, so the document's own (either of its versions), or every
+    /// one under a folder — src/App.tsx `pagesGoing`, change both.
+    public static func pagesGoing(_ path: String, folder: Bool, in status: CloudStatus) -> [PublicPage] {
+        let stem = DocLinks.stem(of: path).lowercased()
+        return status.public.filter { page in
+            folder ? page.path.utf16.starts(with: (path + "/").utf16) : DocLinks.stem(of: page.path).lowercased() == stem
+        }
+    }
+
+    /// What a delete asked first says of the pages it stops, in a sentence;
+    /// nil when it stops none — the Mac's words (src/App.tsx `pagesGoingLine`).
+    public static func pagesGoingLine(_ going: [PublicPage], in status: CloudStatus) -> String? {
+        guard let first = going.first else { return nil }
+        return going.count == 1
+            ? "The public page at \(status.domain)/\(first.slug) stops working."
+            : "\(going.count) public pages in it stop working."
     }
 
     /// Who published it and when, for this device: "Published 3 min ago by
@@ -180,52 +160,18 @@ public enum Publishing {
         if reservedSlugs.contains(slug) { return "“\(slug)” is taken by the site itself." }
         return nil
     }
-
-    /// An address to offer for a name: lowercase, a dash for anything else,
-    /// never shorter than an address can be — src/cloud.ts `suggestSlug`,
-    /// change both.
-    public static func suggestSlug(_ name: String) -> String {
-        var base = ""
-        var dashed = false
-        for scalar in name.lowercased().decomposedStringWithCompatibilityMapping.unicodeScalars {
-            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
-                base.unicodeScalars.append(scalar)
-                dashed = false
-            } else if !dashed {
-                base += "-"
-                dashed = true
-            }
-        }
-        while base.hasPrefix("-") { base.removeFirst() }
-        while base.hasSuffix("-") { base.removeLast() }
-        base = String(base.prefix(64))
-        let padded = base.count >= 3 ? base : base + (base.isEmpty ? "" : "-") + "notes"
-        return reservedSlugs.contains(padded) ? padded + "-notes" : padded
-    }
-}
-
-private enum MarkdownExtension {
-    static let pattern = try! NSRegularExpression(pattern: "\\.(md|markdown|mdown|mkd)\\z", options: .caseInsensitive)
-
-    static func strip(_ path: String) -> String {
-        pattern.stringByReplacingMatches(in: path, range: NSRange(location: 0, length: (path as NSString).length), withTemplate: "")
-    }
 }
 
 /* ---------- Asking the engine ---------- */
 
 extension Workspace {
-    /// Publish a note, a page or a folder (`Library` is the whole of it).
-    /// `slug` nil keeps its address, or picks a random one for a new page;
-    /// a page already public at another address moves to this one. Works
-    /// offline: the engine sends it with the next sync. Answers the address's
-    /// slug.
+    /// Publish a document. `slug` nil keeps its address, or picks a random
+    /// one for a new page; a page already public at another address moves
+    /// to this one, keeping its title and description. Works offline: the
+    /// engine sends it with the next sync. Answers the address's slug.
     @discardableResult
-    public func publish(_ path: String, slug: String?, title: String? = nil, desc: String? = nil) async throws -> String {
-        try await Engine.shared.call(
-            "cloud_publish",
-            ["path": .string(files.absolute(path)), "slug": .optional(slug), "title": .optional(title), "desc": .optional(desc)]
-        )
+    public func publish(_ path: String, slug: String?) async throws -> String {
+        try await Engine.shared.call("cloud_publish", ["path": .string(files.absolute(path)), "slug": .optional(slug)])
     }
 
     /// Stop a page: its address stops working.
@@ -247,18 +193,6 @@ extension Workspace {
         guard let modified = (try? FileManager.default.attributesOfItem(atPath: files.absolute(path)))?[.modificationDate] as? Date
         else { return false }
         return Int(modified.timeIntervalSince1970 * 1000) > (status?.lastSyncMs ?? 0)
-    }
-
-    /// How many notes a folder page would show: every note under the folder.
-    public func notes(under dir: String) -> Int {
-        let entries = (try? files.list(dir)) ?? []
-        return entries.reduce(0) { count, entry in
-            switch entry {
-            case .folder(let path): return count + notes(under: path)
-            case .document(let row): return count + (FileKind.of(row.path) == .markdown ? 1 : 0)
-            case .file: return count
-            }
-        }
     }
 }
 

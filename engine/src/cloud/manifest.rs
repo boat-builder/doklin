@@ -137,24 +137,18 @@ pub struct Tombstone {
     pub to: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PublicKind {
-    File,
-    Dir,
-}
-
-/// One public page. A file entry references the file id — a rename carries
-/// the page for free — and snapshots the path, so a file deleted and
-/// recreated at the same path can be re-bound; a folder entry is keyed by
-/// path (`""` is the section's whole folder) and exposes every note under it.
-/// `root` on at most one entry makes it the page at `/`.
+/// One public page: the page of one document, by the id of the file it
+/// shows — its markdown, else its html — so a rename or a move carries it.
+/// A page lives as long as its file: whoever removes a file removes its pages
+/// in the same write (`fold_public`), and the worker refuses a manifest that
+/// names a file it does not hold (`PublicEntry`, cloud-worker/src/manifest.ts
+/// — change both). `root` on at most one entry makes it the page at `/`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublicEntry {
-    pub kind: PublicKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-    pub path: String,
+    /// Empty only in an entry of an older manifest that named no file — a
+    /// folder's page — which no file is, so the next write drops it.
+    #[serde(default)]
+    pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,24 +157,6 @@ pub struct PublicEntry {
     pub root: bool,
     pub by: String,
     pub at: u64,
-}
-
-/// What a public entry exposes — the identity two entries are compared by.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Target {
-    File(String),
-    Dir(String),
-}
-
-impl PublicEntry {
-    /// A file entry with no file id yet (queued before its file synced) has
-    /// no target to compare — `None`.
-    pub fn target(&self) -> Option<Target> {
-        match self.kind {
-            PublicKind::File => self.file.clone().map(Target::File),
-            PublicKind::Dir => Some(Target::Dir(self.path.clone())),
-        }
-    }
 }
 
 /// `GET /api/poll`, or the `POST` that carries a beat: whether the manifest
@@ -538,8 +514,3 @@ pub fn dedupe_paths(m: &mut Manifest) {
     }
 }
 
-/// Every manifest file living under `dir` (`""` = all of them).
-pub fn files_under<'a>(m: &'a Manifest, dir: &str) -> impl Iterator<Item = (&'a String, &'a ManifestFile)> {
-    let prefix = if dir.is_empty() { String::new() } else { format!("{}/", dir) };
-    m.files.iter().filter(move |(_, f)| prefix.is_empty() || f.path.starts_with(&prefix))
-}

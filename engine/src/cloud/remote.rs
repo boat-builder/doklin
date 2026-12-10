@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::manifest::{Beat, Manifest, PollResponse, PublicKind, SpaceEntry, SpaceKind};
+use super::manifest::{Beat, Manifest, PollResponse, SpaceEntry, SpaceKind};
 use super::pace::{Limits, Usage};
 use super::push::SignUp;
 use super::versions::VersionsIndex;
@@ -352,7 +352,6 @@ pub struct AgentCode {
 #[serde(rename_all = "camelCase")]
 pub struct EveryPage {
     pub slug: String,
-    pub kind: PublicKind,
     #[serde(default)]
     pub title: String,
     /// Who published it, as a name.

@@ -1,8 +1,7 @@
 // The renderer: marked with
 // the app's own reading CSS, light and dark, column widths from the meta
-// sidecar as a <colgroup>, links between public notes rewritten, the folder
-// table of contents, the MD/HTML pill, the "back to the folder" crumb, and
-// the tags that name the page's modules. Pure string work: what feeds it
+// sidecar as a <colgroup>, links between public notes rewritten, the MD/HTML
+// pill, and the tags that name the page's modules. Pure string work: what feeds it
 // (pages.ts) does the reading.
 //
 // Everything renders without JavaScript, and no page carries a script of its
@@ -329,14 +328,6 @@ ${FAVICON_LINKS}
 <meta name="twitter:image" content="${origin}/og.png">`;
 }
 
-export type Crumb = { href: string; label: string };
-
-/** "← Folder", pinned top-left on a note reached through a published folder. */
-const crumbHtml = (crumb: Crumb | null): string =>
-  crumb
-    ? `<a class="home-crumb" href="${escapeHtml(crumb.href)}"><span class="home-crumb-arrow">←</span><span class="home-crumb-label">${escapeHtml(crumb.label)}</span></a>`
-    : "";
-
 /**
  * The MD/HTML pill, when a note has both versions: the html rendition is the
  * default (the polished, human-facing document) at the page's own URL, the
@@ -355,7 +346,6 @@ const footerHtml = (hostname: string): string =>
 
 export type NotePageInputs = {
   meta: PageMeta;
-  crumb: Crumb | null;
   /** Whether the note has an html rendition — the pill shows when it does. */
   hasHtml: boolean;
   /** The title drawn above the body, or null when the body opens with its own H1. */
@@ -374,7 +364,6 @@ ${FONT_PRELOAD}
 <style>${PAGE_CSS}</style>
 </head>
 <body>
-${crumbHtml(p.crumb)}
 ${p.hasHtml ? pillHtml(p.meta.pageUrl, "md") : ""}
 <main class="doc">
 ${p.heading === null ? "" : `<h1>${escapeHtml(p.heading)}</h1>\n`}${p.bodyHtml}
@@ -395,7 +384,7 @@ ${[
  * lose the meta tags, the pill and the sandbox — its scripts run under an
  * opaque origin inside the iframe.
  */
-export function framedPageHtml(p: { meta: PageMeta; crumb: Crumb | null; hasMd: boolean; rawUrl: string }): string {
+export function framedPageHtml(p: { meta: PageMeta; hasMd: boolean; rawUrl: string }): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -403,131 +392,8 @@ ${headHtml(p.meta)}
 <style>${PAGE_CSS}${FRAME_CSS}</style>
 </head>
 <body>
-${crumbHtml(p.crumb)}
 ${p.hasMd ? pillHtml(p.meta.pageUrl, "html") : ""}
 <iframe class="raw-frame" src="${escapeHtml(p.rawUrl)}" sandbox="allow-scripts allow-popups" title="${escapeHtml(p.meta.title)}"></iframe>
-</body>
-</html>`;
-}
-
-/* ---------- The folder table of contents ---------- */
-
-export type TocItem = { title: string; path: string; href: string };
-
-type TocNode = { dirs: Map<string, TocNode>; files: TocItem[] };
-
-/** Pages per folder before the table of contents becomes a tree instead of cards. */
-const TOC_CARDS_MAX = 8;
-
-function buildTree(items: TocItem[]): TocNode {
-  const root: TocNode = { dirs: new Map(), files: [] };
-  for (const it of items) {
-    const segs = it.path.split("/").filter(Boolean);
-    let node = root;
-    for (const seg of segs.slice(0, -1)) {
-      if (!node.dirs.has(seg)) node.dirs.set(seg, { dirs: new Map(), files: [] });
-      node = node.dirs.get(seg)!;
-    }
-    node.files.push(it);
-  }
-  return root;
-}
-
-const countTreePages = (node: TocNode): number =>
-  node.files.length + [...node.dirs.values()].reduce((n, d) => n + countTreePages(d), 0);
-const countTreeDirs = (node: TocNode): number =>
-  node.dirs.size + [...node.dirs.values()].reduce((n, d) => n + countTreeDirs(d), 0);
-
-// Stroke-only glyphs matching the desktop sidebar's icons.
-const TOC_PAGE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>`;
-const TOC_DIR_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
-const TOC_CHEVRON = `<svg class="toc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>`;
-const TOC_ARROW = `<svg class="toc-page-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>`;
-
-const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
-
-// Directories first, then pages, both alphabetical — the sidebar's order.
-// Top-level folders start open, deeper ones closed (native <details>, so
-// large trees stay scannable without any script).
-function renderTocLevel(node: TocNode, depth: number): string {
-  const dirs = [...node.dirs.entries()].sort((a, b) => byName(a[0], b[0]));
-  const files = [...node.files].sort((a, b) => byName(a.title, b.title));
-  const parts: string[] = [];
-  for (const [name, child] of dirs) {
-    parts.push(`<details class="toc-dir"${depth === 0 ? " open" : ""}>
-<summary><span class="toc-icon">${TOC_DIR_ICON}</span><span class="toc-dir-name">${escapeHtml(name)}</span><span class="toc-count">${countTreePages(child)}</span>${TOC_CHEVRON}</summary>
-<div class="toc-children">${renderTocLevel(child, depth + 1)}</div>
-</details>`);
-  }
-  for (const f of files) {
-    parts.push(
-      `<a class="toc-page" href="${escapeHtml(f.href)}"><span class="toc-icon">${TOC_PAGE_ICON}</span><span class="toc-page-title">${escapeHtml(f.title)}</span>${TOC_ARROW}</a>`,
-    );
-  }
-  return parts.join("\n");
-}
-
-// The small-folder TOC: every page as one card, flat, sorted by where it
-// lives and then by name; each card wears its folder path as a subtitle.
-function renderTocCards(items: TocItem[]): string {
-  const dirOf = (p: string) => p.split("/").slice(0, -1).join("/");
-  const sorted = [...items].sort((a, b) => byName(dirOf(a.path), dirOf(b.path)) || byName(a.title, b.title));
-  return sorted
-    .map((it) => {
-      const dir = dirOf(it.path).split("/").filter(Boolean).join(" / ");
-      return `<a class="toc-card" href="${escapeHtml(it.href)}"><span class="toc-icon">${TOC_PAGE_ICON}</span><span class="toc-card-text"><span class="toc-card-title">${escapeHtml(it.title)}</span>${
-        dir ? `<span class="toc-card-path">${escapeHtml(dir)}</span>` : ""
-      }</span>${TOC_ARROW}</a>`;
-    })
-    .join("\n");
-}
-
-export type TocPageInputs = {
-  meta: PageMeta;
-  title: string;
-  /** The owner's description, or nothing. */
-  description: string;
-  items: TocItem[];
-  /** "Updated Sep 2, 2026", when the folder's newest note carries a time. */
-  updatedLabel: string | null;
-};
-
-export function tocPageHtml(p: TocPageInputs): string {
-  const count = p.items.length;
-  const tree = buildTree(p.items);
-  const useCards = count > 0 && count <= TOC_CARDS_MAX;
-  const toc =
-    count === 0
-      ? `<div class="toc-empty">Nothing here yet.</div>`
-      : useCards
-        ? renderTocCards(p.items)
-        : renderTocLevel(tree, 0);
-  const dirCount = useCards ? 0 : countTreeDirs(tree);
-  const sep = `<span class="toc-meta-sep" aria-hidden="true"></span>`;
-  const metaLine = [
-    `${count} ${count === 1 ? "page" : "pages"}`,
-    ...(dirCount > 0 ? [`${dirCount} ${dirCount === 1 ? "folder" : "folders"}`] : []),
-    ...(p.updatedLabel ? [`Updated ${escapeHtml(p.updatedLabel)}`] : []),
-  ].join(sep);
-  return `<!doctype html>
-<html lang="en">
-<head>
-${headHtml(p.meta)}
-${FONT_PRELOAD}
-<style>${PAGE_CSS}</style>
-</head>
-<body>
-<main class="doc toc">
-<header class="toc-head">
-<h1 class="toc-title">${escapeHtml(p.title)}</h1>
-${p.description ? `<p class="toc-desc">${escapeHtml(p.description)}</p>` : ""}
-<p class="toc-meta">${metaLine}</p>
-</header>
-<nav class="toc-tree${useCards ? " toc-cards" : ""}" aria-label="Pages">
-${toc}
-</nav>
-</main>
-${footerHtml(p.meta.hostname)}
 </body>
 </html>`;
 }
@@ -571,8 +437,8 @@ const moduleScript = (path: string): string => `<script type="module" src="${pat
 // below restate the app's DOCUMENT rules (App.css: the editor's type, rhythm,
 // links, quotes, code, tables and figures) for
 // marked's plain HTML, so a published note and the note in the app read as
-// one document. The chrome around the document — the crumb, the MD/HTML
-// pill, the footer — is the app's UI face at its UI sizes.
+// one document. The chrome around the document — the MD/HTML pill, the
+// footer — is the app's UI face at its UI sizes.
 const PAGE_CSS = `${PAGE_THEME}
 * { box-sizing: border-box; }
 /* The document flows vertically and never scrolls sideways — like the app's
@@ -782,14 +648,16 @@ ${TABLE_COLOURS.map((colour) => `.doc [${COLOUR_ATTR}="${colour}"] { --dk-tint: 
   align-items: center;
   gap: 8px;
 }
-.view-pill, .home-crumb {
+.view-pill {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
   border-radius: var(--r-md);
   background: color-mix(in srgb, var(--raised) 82%, transparent);
   box-shadow: var(--shadow-card), 0 0 0 1px var(--border);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
-.view-pill { display: flex; gap: 2px; padding: 3px; }
 .view-seg {
   padding: 4px 10px;
   border-radius: var(--r-sm);
@@ -802,28 +670,6 @@ ${TABLE_COLOURS.map((colour) => `.doc [${COLOUR_ATTR}="${colour}"] { --dk-tint: 
 }
 .view-seg:hover { color: var(--text-1); }
 .view-seg.is-active { background: var(--hover); color: var(--text-1); }
-/* "Back to the folder" crumb on notes reached through a published folder —
-   the pill's mirror image, pinned top-left. */
-.home-crumb {
-  position: fixed;
-  top: 14px;
-  left: 14px;
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 40vw;
-  height: 32px;
-  padding: 0 12px 0 10px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-2);
-  text-decoration: none;
-  transition: color var(--dur-fast);
-}
-.home-crumb:hover { color: var(--text-1); }
-.home-crumb-arrow { font-weight: 400; flex: none; }
-.home-crumb-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 footer {
   width: 100%;
   max-width: 1080px;
@@ -835,195 +681,10 @@ footer {
 }
 footer a { color: var(--text-2); text-decoration: none; }
 footer a:hover { color: var(--accent); }
-/* ---- The folder page ----
-   A quiet editorial cover — the title in the document serif, an optional
-   description, a hairline rule — over a list of rows in the UI face.
-   Directories are native <details> rows with a count and a turning chevron. */
-main.doc.toc { max-width: 680px; font-family: var(--font-ui); font-size: var(--fs-lg); line-height: 1.5; }
-.toc-head { padding: 34px 0 24px; border-bottom: 1px solid var(--border); }
-.doc h1.toc-title {
-  margin: 0;
-  padding: 0;
-  font-family: var(--font-heading);
-  font-size: clamp(30px, 5.4vw, 40px);
-  line-height: 1.15;
-  font-weight: var(--doc-heading-weight);
-  letter-spacing: var(--doc-h1-track);
-}
-.doc p.toc-desc {
-  margin: 12px 0 0;
-  padding: 0;
-  max-width: 40rem;
-  font-family: var(--font-serif);
-  font-size: 19px;
-  line-height: 1.5;
-  color: var(--text-2);
-}
-.doc p.toc-meta {
-  margin: 16px 0 0;
-  padding: 0;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-.toc-meta-sep {
-  display: inline-block;
-  width: 3px;
-  height: 3px;
-  margin: 0 8px;
-  vertical-align: 2.5px;
-  border-radius: 50%;
-  background: var(--text-3);
-}
-.toc-tree { margin-top: 20px; display: flex; flex-direction: column; gap: 2px; }
-.toc-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex: none;
-  border-radius: var(--r-sm);
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  color: var(--text-3);
-  transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
-}
-.toc-icon svg { width: 16px; height: 16px; }
-.doc .toc-page, .toc-dir > summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: var(--r-md);
-  color: var(--text-1);
-  text-decoration: none;
-  font-size: var(--fs-lg);
-  transition: background var(--dur-fast);
-}
-.doc .toc-page { font-weight: 500; }
-.doc .toc-page:hover, .toc-dir > summary:hover { background: var(--hover); }
-.doc .toc-page:hover .toc-icon, .toc-dir > summary:hover .toc-icon { background: var(--raised); color: var(--text-1); }
-.toc-page-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toc-page-arrow {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  margin-left: auto;
-  color: var(--text-3);
-  opacity: 0;
-  transform: translateX(-4px);
-  transition: opacity var(--dur-fast), transform var(--dur-fast), color var(--dur-fast);
-}
-.doc .toc-page:hover .toc-page-arrow, .doc .toc-card:hover .toc-page-arrow { opacity: 1; transform: none; color: var(--accent); }
-.toc-dir { margin: 0; }
-.toc-dir > summary {
-  cursor: pointer;
-  list-style: none;
-  font-weight: 600;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.toc-dir > summary::-webkit-details-marker { display: none; }
-.toc-dir-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toc-count {
-  margin-left: auto;
-  flex: none;
-  min-width: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-.toc-dir > summary .toc-chevron {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  color: var(--text-3);
-  transition: transform var(--dur);
-}
-.toc-dir[open] > summary .toc-chevron { transform: rotate(90deg); }
-.toc-children {
-  margin: 2px 0 6px 27px;
-  padding-left: 13px;
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.toc-empty {
-  margin-top: 20px;
-  padding: 44px 24px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--r-lg);
-  text-align: center;
-  font-size: var(--fs-md);
-  color: var(--text-3);
-}
-/* Small folders (≤ TOC_CARDS_MAX pages) list every page as a raised card. */
-.toc-cards { gap: 10px; }
-.doc .toc-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-radius: var(--r-lg);
-  background: var(--raised);
-  box-shadow: var(--shadow-card), 0 0 0 1px var(--border);
-  color: var(--text-1);
-  text-decoration: none;
-  transition: box-shadow var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
-}
-.doc .toc-card:hover {
-  box-shadow: var(--shadow-card-hover), 0 0 0 1px var(--border-strong);
-  transform: translateY(-1px);
-}
-.doc .toc-card:hover .toc-icon { background: var(--accent-wash); border-color: transparent; color: var(--accent); }
-.toc-card .toc-icon { width: 36px; height: 36px; border-radius: var(--r-md); }
-.toc-card .toc-icon svg { width: 17px; height: 17px; }
-.toc-card-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.toc-card-title {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.toc-card-path {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A quiet staggered rise on load. Top-level rows only, delays capped. */
-@media (prefers-reduced-motion: no-preference) {
-  .toc-head, .toc-tree > * { animation: toc-enter 0.4s cubic-bezier(0.16, 1, 0.3, 1) both; }
-  .toc-tree > *:nth-child(1) { animation-delay: 60ms; }
-  .toc-tree > *:nth-child(2) { animation-delay: 95ms; }
-  .toc-tree > *:nth-child(3) { animation-delay: 130ms; }
-  .toc-tree > *:nth-child(4) { animation-delay: 165ms; }
-  .toc-tree > *:nth-child(5) { animation-delay: 200ms; }
-  .toc-tree > *:nth-child(6) { animation-delay: 235ms; }
-  .toc-tree > *:nth-child(7) { animation-delay: 270ms; }
-  .toc-tree > *:nth-child(n + 8) { animation-delay: 300ms; }
-}
-@keyframes toc-enter {
-  from { opacity: 0; transform: translateY(7px); }
-}
 `;
 
-/* The framed rendition: it owns the whole viewport; only the pill and the
-   crumb float above it. A rendition paints its own page on white, as it
+/* The framed rendition: it owns the whole viewport; only the pill floats
+   above it. A rendition paints its own page on white, as it
    does in the app. */
 const FRAME_CSS = `
 html, body { height: 100%; overflow: hidden; }

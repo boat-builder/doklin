@@ -6,8 +6,8 @@
 // picked and written as words, a document picked and written as a link,
 // shown as one once sent, and followed); a
 // note published once its address can be one, its address seen, and
-// stopped; a folder offered an address made of its name; every published
-// page listed, and the home page moved.
+// stopped; a folder asked before it goes says which pages stop with it;
+// every published page listed, and the home page moved.
 
 import XCTest
 
@@ -143,42 +143,26 @@ final class CommentsUITests: UITestCase {
         app.buttons["Done"].tap()
         back()
 
-        // A folder not yet public is offered an address made of its name,
-        // and none at all is not one.
+        // A folder with public pages inside says, before it goes, that they
+        // stop with it: a page lives as long as its note. Asked, and left.
         // Out from under the bars first: what another journey left in
         // Library can leave Projects under the navigation bar.
-        reveal(marked("entry-Projects"), "the Projects folder").tap()
-        reveal(marked("entry-Roadmap"), "the Roadmap folder, opened in place").press(forDuration: 1.2)
-        expect(app.buttons["Publish folder…"], "Publish folder… in its menu").tap()
-        let folderAddress = expect(marked("publish-slug"), "the folder's address field")
-        XCTAssertEqual(folderAddress.value as? String, "roadmap", "the address offered for Roadmap")
-        expect(text(containing: "/roadmap · a note at"), "where the folder's pages will be")
-        record("a folder, about to be published")
-        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7), into: folderAddress)
-        expect(text(containing: "An address is 3 to 64 characters"), "why no address is not one")
-        XCTAssertFalse(marked("publish-go").isEnabled, "Publish folder, with no address")
-        record("a folder, with no address")
-        app.buttons["Done"].tap()
+        reveal(marked("entry-Projects"), "the Projects folder").press(forDuration: 1.2)
+        expect(app.buttons["Remove"], "Remove in its menu").tap()
+        expect(text(containing: "4 public pages in it stop working."), "the pages that stop with the folder")
+        record("a folder with pages, asked before it goes")
+        self.answer("Cancel")
+        XCTAssertTrue(marked("entry-Projects").exists, "the folder, still there")
 
-        // Every published page of the workspace, the seed's among them.
+        // Every published page of the workspace, the seed's among them, each
+        // a note's.
         setting("Published pages")
         expect(marked("page-home"), "the home page")
         expect(marked("page-plan"), "the plan's page")
-        expect(marked("page-projects"), "the Projects folder's page")
-        expect(text(containing: "file missing"), "the page whose file is gone")
+        expect(marked("page-status").staticTexts["Status"], "the status note's page, by its own title")
         expect(text(containing: "Home page"), "the home page's badge")
         XCTAssertFalse(marked("page-phone-scratch").exists, "the stopped page is still listed")
         record("published pages")
-
-        // A folder's page: its address, title and description, to change.
-        marked("page-menu-projects").tap()
-        expect(app.buttons["Edit publishing…"], "Edit publishing… for the folder").tap()
-        expect(text(containing: "“Projects” is live"), "the folder's page, live")
-        expect(marked("publish-title"), "the folder page's title")
-        expect(text(containing: "notes is public, every note in it"), "what the folder page shows")
-        expect(text(containing: "/projects · a note at"), "where the folder's pages are")
-        record("a folder's page")
-        app.buttons["Done"].tap()
 
         // The plan becomes the domain's home page, and back. Its row is
         // further down the list than the screen reaches.

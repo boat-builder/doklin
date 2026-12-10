@@ -5,7 +5,7 @@
 // different readers. What then happens to the manifest is one thing, and it
 // is here, once: removing a document or one of its versions, moving a
 // document or a folder — inside a section, or from one to another — and
-// keeping the public map true after any of them.
+// what each does to the pages of what it touches.
 //
 // Everything here goes through `commit` (commit.ts), so a document's files
 // land in one manifest write or not at all. A move from one section to
@@ -40,56 +40,29 @@ export type Mover = {
 
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-/* ---------- The public map follows the files ---------- */
-
-/**
- * Keep the public map true after a change, the way the engine does on every
- * manifest it writes (`fold_public`, engine/src/cloud/engine.rs):
- *
- *   · a page's path snapshot follows its file when the file moved;
- *   · a page whose file is gone adopts a file that now sits at its path —
- *     which is what brings a page back when its document is recreated.
- */
-export function keepPublic(tx: Tx): void {
-  const map = tx.m.public;
-  if (!map) return;
-  const referenced = new Set<string>();
-  for (const entry of Object.values(map)) {
-    if (entry.kind !== "file") continue;
-    referenced.add(entry.file);
-    const live = tx.files[entry.file];
-    if (live && live.path !== entry.path) {
-      entry.path = live.path;
-      tx.touch();
-    }
-  }
-  for (const entry of Object.values(map)) {
-    if (entry.kind !== "file" || tx.files[entry.file]) continue;
-    const adopt = Object.entries(tx.files).find(([fid, f]) => f.path === entry.path && !referenced.has(fid));
-    if (!adopt) continue;
-    referenced.add(adopt[0]);
-    entry.file = adopt[0];
-    tx.touch();
-  }
-}
+/* ---------- The pages of what changes ---------- */
 
 /** Point every page that shows `from` at `to` instead — a document's page
  *  belongs to its markdown when it has one, and to its html when it has not. */
 export function repointPages(tx: Tx, from: string, to: Entry): void {
   for (const entry of Object.values(tx.m.public ?? {})) {
-    if (entry.kind !== "file" || entry.file !== from) continue;
+    if (entry.file !== from) continue;
     entry.file = to.fid;
-    entry.path = to.file.path;
     tx.touch();
   }
 }
 
-/** The addresses that point at `fids` by a page of their own. */
+/** The addresses that show `fids`. */
 export const ownPages = (m: Manifest, origin: string, fids: readonly string[]): string[] =>
   Object.entries(m.public ?? {})
-    .filter(([, e]) => e.kind === "file" && fids.includes(e.file))
+    .filter(([, e]) => fids.includes(e.file))
     .map(([slug]) => `${origin}/${slug}`)
     .sort();
+
+/** The addresses a change stopped by removing what they showed, said in an
+ *  answer only when there are some (`Tx.unpublished`, commit.ts). */
+export const unpublishedBy = (tx: Tx, origin: string): { unpublished?: string[] } =>
+  tx.unpublished.length > 0 ? { unpublished: tx.unpublished.map((slug) => `${origin}/${slug}`).sort() } : {};
 
 /* ---------- Writing ---------- */
 
@@ -110,14 +83,13 @@ export function versionPath(index: Index, at: Named, version: Version): string |
 /** Remove a document whole: both versions and its comments. */
 export function removeDocument(tx: Tx, doc: Doc, origin: string): Record<string, unknown> {
   const parts = [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
-  const fids = [doc.md?.fid, doc.html?.fid].filter((f): f is string => f !== undefined);
   for (const part of parts) tx.remove(part.fid);
   return {
     kind: "document",
     path: doc.stem,
     versions: [...(doc.md ? ["md"] : []), ...(doc.html ? ["html"] : [])],
-    // A page outlives its document on purpose.
-    stillPublic: ownPages(tx.m, origin, fids),
+    // Its pages went with it.
+    ...unpublishedBy(tx, origin),
   };
 }
 
@@ -147,11 +119,12 @@ export async function removeVersion(tx: Tx, doc: Doc, version: Version): Promise
     if (metaIsEmpty(meta)) tx.remove(doc.meta.fid);
     else await tx.write(doc.meta.fid, doc.meta.file.path, new TextEncoder().encode(serializeEntityMeta(meta)), contentTypeOf(doc.meta.file.path));
   }
-  tx.remove(entry.fid);
   // A page that showed this file shows the document's other version now —
   // the markdown's page becoming the html's is the usual case, and a page a
-  // Mac left on the html while the document had both is the other.
+  // Mac left on the html while the document had both is the other. Before
+  // the file goes, or its page would go with it.
   repointPages(tx, entry.fid, other);
+  tx.remove(entry.fid);
   return { kind: "document", path: doc.stem, versions: [version], ...(threads > 0 ? { threadsRemoved: threads } : {}) };
 }
 
@@ -262,7 +235,7 @@ function route(there: Index, picked: Picked, to: string, into: boolean): Route |
   return { plan, label };
 }
 
-/** Whether a published folder's path is the moved folder, or beneath it. */
+/** Whether a share's folder is the moved folder, or beneath it. */
 const within = (path: string, folder: string): boolean =>
   sameName(path, folder) || path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
 
@@ -283,15 +256,10 @@ export function moveWithin(tx: Tx, ask: MoveAsk): Record<string, unknown> | Refu
   // (`Moved`, linkRewrite.ts).
   if (kind === "folder" && without.isFolder(label.to)) return new Refusal(409, `there is already a folder at "${label.to}"`);
 
+  // A page is its file's, by id, so it moves with it.
   for (const step of plan) tx.move(step.fid, step.to);
   if (kind === "folder") {
-    // A published folder follows its folder; so does one published beneath it.
-    for (const entry of Object.values(tx.m.public ?? {})) {
-      if (entry.kind !== "dir" || !within(entry.path, label.from)) continue;
-      entry.path = rebased(entry.path, label.from, label.to);
-      tx.touch();
-    }
-    // And what is shared from inside it sits where its folder now is.
+    // What is shared from inside it sits where its folder now is.
     for (const mount of Object.values(tx.m.mounts ?? {})) {
       if (!within(mount.dir, label.from)) continue;
       mount.dir = rebased(mount.dir, label.from, label.to);
@@ -300,7 +268,6 @@ export function moveWithin(tx: Tx, ask: MoveAsk): Record<string, unknown> | Refu
       tx.touch();
     }
   }
-  keepPublic(tx);
   return { kind, ...label, files: plan.length };
 }
 
@@ -391,7 +358,6 @@ function land(
         ids.set(step.fid, fid);
         await tx.write(fid, step.to, lifted.contents.get(step.fid)!, contentTypeOf(step.to));
       }
-      keepPublic(tx);
       return { label: routed.label, ids: [...ids] };
     },
     { dryRun, at: dest },
@@ -457,7 +423,6 @@ export async function moveAcross(
 
   // Then out of where it was — as it was read: a file that changed meanwhile
   // is not removed, because what arrived is not what it now says.
-  const folder = picked.kind === "folder";
   const left = await change(source, async (tx) => {
     for (const e of picked.moving) {
       const now = tx.files[e.fid];
@@ -472,7 +437,7 @@ export async function moveAcross(
     const pages: [string, PublicEntry][] = [];
     const map = tx.m.public ?? {};
     for (const [slug, entry] of Object.entries(map)) {
-      if (entry.kind === "file" ? !gone.has(entry.file) : !(folder && within(entry.path, label.from))) continue;
+      if (!gone.has(entry.file)) continue;
       pages.push([slug, entry]);
       delete map[slug];
     }
@@ -499,14 +464,9 @@ export async function moveAcross(
         // The home page is chosen from Library.
         const { root: _root, ...kept } = entry;
         const common = dest.space === "" ? entry : kept;
-        if (entry.kind === "file") {
-          const fid = ids.get(entry.file);
-          const file = fid ? tx.files[fid] : undefined;
-          if (!fid || !file) continue;
-          map[slug] = { ...common, kind: "file", file: fid, path: file.path };
-        } else {
-          map[slug] = { ...common, kind: "dir", path: rebased(entry.path, label.from, label.to) };
-        }
+        const fid = ids.get(entry.file);
+        if (!fid || !tx.files[fid]) continue;
+        map[slug] = { ...common, file: fid };
       }
       tx.touch();
       return true;

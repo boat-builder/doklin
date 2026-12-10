@@ -211,10 +211,8 @@ type Props = {
   // With a folder, that section's.
   deletedCount?: number;
   onRecentlyDeleted?: (dir?: string) => void;
-  // Publishing: the folder dialog for a folder (Library's own, for the whole
-  // shared section), stopping a page, and copying a page's public link.
-  // Offered only in a connected workspace.
-  onPublishFolder?: (dir: string) => void;
+  // Publishing: stopping a page, and copying a page's public link. Offered
+  // only in a connected workspace.
   onStopPublishing?: (page: PublicPage) => void;
   onCopyLink?: (url: string) => void;
   // *Copy link*: a link that opens a file in Doklin, for anybody who can see
@@ -444,7 +442,6 @@ export default function Sidebar({
   onWorkspaceHistory,
   deletedCount = 0,
   onRecentlyDeleted,
-  onPublishFolder,
   onStopPublishing,
   onCopyLink,
   onCopyPageLink,
@@ -1393,8 +1390,7 @@ export default function Sidebar({
     }
     return out;
   }, [cloud, root]);
-  // Rows with a page of their own, by absolute path (Library's folder when
-  // the whole shared section is a folder page).
+  // The documents with a page, by absolute path.
   const publishedByAbs = useMemo(() => {
     const out = new Map<string, PublicPage>();
     for (const [rel, page] of publishedByPath(cloud)) out.set(`${root}/${rel}`, page);
@@ -1530,32 +1526,13 @@ export default function Sidebar({
     if (ownHistory && onRecentlyDeleted) {
       items.push({ label: "Recently deleted…", onClick: () => onRecentlyDeleted(target.path) });
     }
-    // Publishing: a folder (Library's own, for the whole shared section)
-    // publishes every note in it; a note published on its own offers its
-    // link and its stop here — publishing one is the pill's job. The
-    // workspace's top is in no section, and publishes nothing.
-    if (cloud && target.kind !== "root") {
-      const targetPath = target.path;
-      const page = publishedByAbs.get(targetPath) ?? null;
-      if (target.kind !== "file") {
-        const folderPage = page?.kind === "dir" ? page : null;
-        if (onPublishFolder) {
-          items.push({
-            label: folderPage ? "Edit publishing…" : libraryTarget ? "Publish Library…" : "Publish folder…",
-            onClick: () => onPublishFolder(targetPath),
-          });
-        }
-        if (folderPage && onCopyLink) {
-          items.push({ label: "Copy public link", onClick: () => onCopyLink(pageUrl(cloud, folderPage)) });
-        }
-        if (folderPage && onStopPublishing) {
-          items.push({ label: "Stop publishing", danger: true, onClick: () => onStopPublishing(folderPage) });
-        }
-      } else if (page?.kind === "file") {
-        if (onCopyLink) items.push({ label: "Copy public link", onClick: () => onCopyLink(pageUrl(cloud, page)) });
-        if (onStopPublishing) {
-          items.push({ label: "Stop publishing", danger: true, onClick: () => onStopPublishing(page) });
-        }
+    // Publishing: a published note offers its link and its stop here —
+    // publishing one is the pill's job. Only a document has a page.
+    const page = cloud && target.kind === "file" ? publishedByAbs.get(target.path) ?? null : null;
+    if (cloud && page) {
+      if (onCopyLink) items.push({ label: "Copy public link", onClick: () => onCopyLink(pageUrl(cloud, page)) });
+      if (onStopPublishing) {
+        items.push({ label: "Stop publishing", danger: true, onClick: () => onStopPublishing(page) });
       }
     }
     // Cut/Copy/Paste, VS Code's explorer trio. Paste lands where New Document
@@ -1621,8 +1598,7 @@ export default function Sidebar({
     onRecentlyDeleted,
     deletedCount,
     publishedByAbs,
-    onPublishFolder,
-    onStopPublishing,
+      onStopPublishing,
     onCopyLink,
     onCopyPageLink,
     onCopyAgentPath,
@@ -2508,9 +2484,7 @@ function TreeItem({
           </span>
           {loose && <NowhereMark line={loose} />}
           {shareMark && <SharedMark mark={shareMark} />}
-          {page?.kind === "file" && (
-            <span className="tree-published" title={`Published at /${page.slug}`} data-testid="tree-published" />
-          )}
+          {page && <span className="tree-published" title={`Published at /${page.slug}`} data-testid="tree-published" />}
           {editors && (
             <Facepile
               names={editors}
@@ -2580,13 +2554,6 @@ function TreeItem({
           <span className="tree-label tree-dir-label">{node.name}</span>
           {loose && <NowhereMark line={loose} />}
           {shareMark && <SharedMark mark={shareMark} />}
-          {published.get(node.path)?.kind === "dir" && (
-            <span
-              className="tree-published"
-              title={`Published folder at /${published.get(node.path)!.slug}`}
-              data-testid="tree-published"
-            />
-          )}
         </button>
       )}
       {isOpen && (

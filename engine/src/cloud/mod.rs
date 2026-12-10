@@ -80,7 +80,7 @@ use config::{
     state_dir, write_cloud_file, write_marker, DeviceIdentity, Marker, WorkspaceEntry,
 };
 use engine::{Engine, EngineCmd, EngineConfig, Exit, PublishRequest, SpacesChanged, Trash};
-use manifest::{clean_name, PublicKind};
+use manifest::clean_name;
 use push::{Push, PushDevice, SharedPush};
 use remote::{HttpRemote, Remote as _, UnownedLibrary};
 use scan::{rel_path, write_json};
@@ -1499,9 +1499,8 @@ pub fn cloud_take_over(core: &Arc<Core>, root: String, path: String) -> Result<(
     })
 }
 
-/// Publish a file or a folder (`path` decides which — a directory publishes
-/// as a folder page). Answers the slug; the page is queued and rides the
-/// next won CAS, so publishing works offline.
+/// Publish a document. Answers the slug; the page is queued and rides the
+/// next won CAS, so publishing works offline. A folder has no page.
 pub async fn cloud_publish(
     core: &Arc<Core>,
     path: String,
@@ -1509,11 +1508,13 @@ pub async fn cloud_publish(
     title: Option<String>,
     desc: Option<String>,
 ) -> Result<String, String> {
-    let kind = if Path::new(&path).is_dir() { PublicKind::Dir } else { PublicKind::File };
+    if Path::new(&path).is_dir() {
+        return Err("Only a document has a page — publish the documents in this folder one at a time.".into());
+    }
     let (tx, rel) = with_inner(core, |inner| {
         route(inner, &path).ok_or_else(|| "that path isn't in a connected workspace".to_string())
     })?;
-    ask(tx, |reply| EngineCmd::Publish { req: PublishRequest { rel, kind, slug, title, desc }, reply }).await
+    ask(tx, |reply| EngineCmd::Publish { req: PublishRequest { rel, slug, title, desc }, reply }).await
 }
 
 pub async fn cloud_unpublish(core: &Arc<Core>, root: String, slug: String) -> Result<(), String> {

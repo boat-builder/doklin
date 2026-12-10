@@ -12,49 +12,6 @@ final class HistoryUITests: UITestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
     }
 
-    /// Wait for something to go.
-    private func expectGone(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
-        if XCTWaiter().wait(for: [gone], timeout: timeout) != .completed {
-            record("still there — \(what)")
-            XCTFail("\(what) never went", file: file, line: line)
-        }
-    }
-
-    /// Answer a question just asked with one of its buttons — the last of
-    /// that name on screen, which is the question's. A question with no
-    /// Cancel of its own goes with a tap away from it.
-    private func answer(_ button: String) {
-        let inSheet = app.sheets.buttons[button]
-        if inSheet.waitForExistence(timeout: 5) {
-            inSheet.tap()
-            return
-        }
-        let named = app.buttons.matching(identifier: button)
-        if named.count > 0 {
-            named.element(boundBy: named.count - 1).tap()
-        } else if button == "Cancel" {
-            tapAway(from: app.popovers.firstMatch)
-            expectGone(app.popovers.firstMatch, "the question, after a tap away from it")
-        } else {
-            record("no \(button) to answer with")
-            XCTFail("the question has no \(button)")
-        }
-    }
-
-    /// A tap outside a question drawn as a popover, which shuts it: in the
-    /// larger space above or below it, wherever iOS puts it — iOS 27 draws
-    /// it over the top of the screen.
-    private func tapAway(from popover: XCUIElement) {
-        let screen = app.windows.firstMatch.frame
-        var y = screen.height * 0.08
-        if popover.exists {
-            let shown = popover.frame
-            y = shown.minY > screen.maxY - shown.maxY ? shown.minY / 2 : (shown.maxY + screen.maxY) / 2
-        }
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
-    }
-
     /// The toast's Undo, which takes the toast away as it runs. A tap on it
     /// can be lost: the toast stays as it was, with nothing undone. Tap
     /// again while Undo is still offered.

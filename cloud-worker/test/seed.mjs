@@ -176,24 +176,16 @@ export const SEED_BY = "m-5eed0001";
 
 /** The public map over those files. */
 export const SEED_PUBLIC = {
-  home: { kind: "file", file: fidOf("Home.md"), path: "Home.md", root: true, by: SEED_BY, at: 1757000000000 },
-  plan: { kind: "file", file: fidOf("Projects/plan.md"), path: "Projects/plan.md", by: SEED_BY, at: 1757000001000 },
-  projects: {
-    kind: "dir",
-    path: "Projects",
-    title: "Projects",
-    desc: "Everything we're building",
-    by: SEED_BY,
-    at: 1757000002000,
-  },
-  ship: { kind: "file", file: fidOf("Projects/Roadmap/Ship the boat.md"), path: "Projects/Roadmap/Ship the boat.md", by: SEED_BY, at: 1757000003000 },
-  ideas: { kind: "file", file: fidOf("Ideas.md"), path: "Ideas.md", by: SEED_BY, at: 1757000003000 },
-  sizes: { kind: "file", file: fidOf("Sizes.md"), path: "Sizes.md", by: SEED_BY, at: 1757000003000 },
-  colours: { kind: "file", file: fidOf("Colours.md"), path: "Colours.md", by: SEED_BY, at: 1757000003000 },
-  comments: { kind: "file", file: fidOf("Comments.md"), path: "Comments.md", by: SEED_BY, at: 1757000003000 },
-  diagram: { kind: "file", file: fidOf("Diagram.md"), path: "Diagram.md", by: SEED_BY, at: 1757000003000 },
-  // Deleted last week; the page 404s until the file is back. Kept on purpose.
-  ghost: { kind: "file", file: "f-gone", path: "Old.md", by: SEED_BY, at: 1757000003000 },
+  home: { file: fidOf("Home.md"), root: true, by: SEED_BY, at: 1757000000000 },
+  plan: { file: fidOf("Projects/plan.md"), by: SEED_BY, at: 1757000001000 },
+  status: { file: fidOf("Projects/status.md"), title: "Status", desc: "Where things stand", by: SEED_BY, at: 1757000002000 },
+  ship: { file: fidOf("Projects/Roadmap/Ship the boat.md"), by: SEED_BY, at: 1757000003000 },
+  launch: { file: fidOf("Projects/Roadmap/Launch.md"), by: SEED_BY, at: 1757000003000 },
+  ideas: { file: fidOf("Ideas.md"), by: SEED_BY, at: 1757000003000 },
+  sizes: { file: fidOf("Sizes.md"), by: SEED_BY, at: 1757000003000 },
+  colours: { file: fidOf("Colours.md"), by: SEED_BY, at: 1757000003000 },
+  comments: { file: fidOf("Comments.md"), by: SEED_BY, at: 1757000003000 },
+  diagram: { file: fidOf("Diagram.md"), by: SEED_BY, at: 1757000003000 },
 };
 
 const contentTypeOf = (path) =>

@@ -19,7 +19,7 @@
 // the manifest's it was made to. A browser that held `over` holds the
 // manifest still, with this one change in it, and asks for nothing.
 
-import { acrossCalls, copyTo, keepPublic, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath, type MoveAsk } from "./changes";
+import { acrossCalls, copyTo, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, unpublishedBy, versionPath, type MoveAsk } from "./changes";
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
 import { Index, docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
@@ -129,7 +129,6 @@ export async function putDoc(c: WebCall): Promise<Response> {
       const fid = doc.meta?.fid ?? newFileId();
       comments = { fid, file: await tx.write(fid, target, meta.bytes, contentTypeOf(target)) };
     }
-    keepPublic(tx);
     opened.fid = (text ?? primaryOf(doc))?.fid;
     return { ...(text ? { md: savedAs(text) } : {}), ...(comments ? { meta: savedAs(comments) } : {}) };
   });
@@ -173,8 +172,9 @@ export async function deleteFolder(c: WebCall): Promise<Response> {
     const inside = new Index(tx.files).under(path);
     if (inside.length === 0) return new Refusal(404, `there is no folder "${path}"`);
     for (const e of inside) tx.remove(e.fid);
-    // The folder as it is spelled, which is not always how it was named.
-    return { kind: "folder", path: inside[0].file.path.slice(0, path.length), files: inside.length };
+    // The folder as it is spelled, which is not always how it was named;
+    // and the pages of what was in it, which went with it.
+    return { kind: "folder", path: inside[0].file.path.slice(0, path.length), files: inside.length, ...unpublishedBy(tx, c.url.origin) };
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);

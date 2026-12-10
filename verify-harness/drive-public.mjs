@@ -5,15 +5,13 @@
 // kept in view by the page's tables module, a wide one scrolled sideways on a
 // phone: these in WebKit too where it is installed, since the header's copy
 // is laid out by the page and engines differ there), the MD/HTML pill and
-// the sandboxed rendition, a folder's
-// table of contents, a nested note with its crumb, a note whose frontmatter
-// is left off its page, a flowchart drawn by the page's module (the same
+// the sandboxed rendition, a note published with its own title and
+// description, a note whose frontmatter is left off its page, a flowchart drawn by the page's module (the same
 // picture in light and in dark, laid out for the column on a phone, its
 // source with scripts off) beside another kind of diagram left as its
 // source, the app's own type and palettes, HTML written into a note refused
 // by the page's policy, links between notes, the root page, a picture in the
-// workspace shown as its alt text, an html document by its exact path, and a
-// 404. Run:
+// workspace shown as its alt text, and a 404. Run:
 //
 //   node verify-harness/serve-worker.mjs --no-app &     # bundles the worker, seeds, serves :8787
 //   node verify-harness/drive-public.mjs
@@ -277,28 +275,20 @@ step(
 );
 await page.screenshot({ path: SHOTS + "public-02-rendition.png" });
 
-/* 3 — the folder page: cards for a handful of notes */
-await page.goto(`${BASE}/projects`);
-await poll(async () => (await page.locator(".toc-card").count()) === 5);
-const tocTitle = await page.locator(".toc-title").textContent();
-const cardPath = await page.locator(".toc-card", { hasText: "Ship the boat" }).locator(".toc-card-path").textContent();
-await page.locator(".toc-card", { hasText: "status" }).click();
-await poll(async () => (await page.locator("main.doc h1").textContent()) === "Status");
+/* 3 — a note published with its own title and description: what a tab and
+   a link preview read */
+await page.goto(`${BASE}/status`);
+await poll(async () => (await page.locator("main.doc h1").count()) === 1);
+const statusDescription = await page.locator('meta[name="description"]').getAttribute("content");
 step(
-  "the folder page: the owner's title, five cards, a card wears its subfolder; a card opens the nested note",
-  tocTitle === "Projects" && cardPath === "Roadmap" && page.url().endsWith("/projects/status"),
-  `${tocTitle} · ${cardPath}`,
+  "a note's own title and description: the tab's title and the line a link preview reads",
+  (await page.title()) === "Status" && statusDescription === "Where things stand" && (await page.locator("main.doc h1").textContent()) === "Status",
+  `${await page.title()} · ${statusDescription}`,
 );
-await page.screenshot({ path: SHOTS + "public-03-toc.png" });
-
-/* 4 — the crumb on a nested note leads back to the folder */
-const crumbLabel = await page.locator(".home-crumb-label").textContent();
-await page.locator(".home-crumb").click();
-await poll(async () => (await page.locator(".toc-title").count()) === 1);
-step("the crumb: '← Projects' on a nested note goes back to the folder page", crumbLabel === "Projects" && page.url().endsWith("/projects"));
+await page.screenshot({ path: SHOTS + "public-03-titled.png" });
 
 /* 5 — a note that opens with a frontmatter block: the page is its name and its body */
-await page.goto(`${BASE}/projects/Roadmap/Ship%20the%20boat`);
+await page.goto(`${BASE}/ship`);
 await poll(async () => (await page.locator("main.doc p").count()) === 1);
 const shipText = (await page.locator("main.doc").innerText()).trim();
 const shipRules = await page.locator("main.doc hr").count();
@@ -548,7 +538,7 @@ step(
   "the root page: Home at /, links rewritten to public addresses, an unpublished target left as text",
   (await page.locator("main.doc h1").textContent()) === "Home" &&
     planHref === "/plan" &&
-    statusHref === "/projects/status" &&
+    statusHref === "/status" &&
     scratchLinks === 0,
   `${planHref} ${statusHref}`,
 );
@@ -565,42 +555,31 @@ step(
   `${JSON.stringify(imgSrcs)} · ${JSON.stringify(homeText.split("\n").at(-1))}`,
 );
 
-/* 7b — a published folder serves an html document by its exact path, and nothing else */
-const byPath = await page.goto(`${BASE}/projects/plan.html`);
-const byPathCsp = byPath.headers()["content-security-policy"];
-const byPathType = byPath.headers()["content-type"];
-const rendered = await page.locator("#rendered").count();
-const pic = await page.goto(`${BASE}/projects/assets/pic.png`);
-const picHeading = await page.locator("h1").textContent();
-step(
-  "a published folder: an html document answers at its exact path, sandboxed; /projects/assets/pic.png is the 404 page",
-  byPath.status() === 200 &&
-    /^text\/html/.test(byPathType ?? "") &&
-    byPathCsp === "sandbox allow-scripts allow-popups" &&
-    rendered === 1 &&
-    pic.status() === 404 &&
-    picHeading === "Nothing here",
-  `${byPath.status()} ${byPathType} · ${pic.status()}`,
-);
-
 /* 8 — what isn't there */
 const missing = await page.goto(`${BASE}/nope`);
-const sub = await page.goto(`${BASE}/projects/Roadmap`);
+const missingHeading = await page.locator("h1").textContent();
+const folder = await page.goto(`${BASE}/projects`);
+const folderHeading = await page.locator("h1").textContent();
+const under = await page.goto(`${BASE}/plan/Roadmap`);
 step(
-  "404: an unknown slug and a subfolder inside a published folder both get the 404 page",
-  missing.status() === 404 && sub.status() === 404 && (await page.locator("h1").textContent()) === "Nothing here",
+  "404: an unknown address, a folder's name, and a path under a note's address all get the 404 page — only a document has a page",
+  missing.status() === 404 &&
+    folder.status() === 404 &&
+    under.status() === 404 &&
+    [missingHeading, folderHeading, await page.locator("h1").textContent()].every((h) => h === "Nothing here"),
+  `${missing.status()} ${folder.status()} ${under.status()}`,
 );
 
 /* 9 — the policy refuses nothing a page of the worker's own asks for */
 const asked = {};
-for (const path of ["/sizes", "/plan", "/plan?v=md", "/projects", "/projects/status", "/home", "/", "/nope"]) {
+for (const path of ["/sizes", "/plan", "/plan?v=md", "/status", "/ship", "/home", "/", "/nope"]) {
   await page.goto(`${BASE}${path}`);
   await page.evaluate(() => document.fonts.ready);
   const refused = await refusedOn(page);
   if (refused.length > 0) asked[path] = refused;
 }
 step(
-  "the policy refuses nothing of the worker's own: a note, a framed rendition, a folder, the root and the 404 load their styles, fonts, pictures and frame",
+  "the policy refuses nothing of the worker's own: a note, a framed rendition, the root and the 404 load their styles, fonts, pictures and frame",
   Object.keys(asked).length === 0,
   JSON.stringify(asked),
 );

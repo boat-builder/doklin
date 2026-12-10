@@ -2170,10 +2170,9 @@ impl Device {
     fn page(&self, slug: &str) -> Option<PublicPage> {
         self.pages().into_iter().find(|p| p.slug == slug)
     }
-    fn publish(&mut self, rel: &str, kind: PublicKind, slug: Option<&str>) -> Result<String, String> {
+    fn publish(&mut self, rel: &str, slug: Option<&str>) -> Result<String, String> {
         self.engine.queue_publish(PublishRequest {
             rel: self.ws(rel),
-            kind,
             slug: slug.map(String::from),
             title: None,
             desc: None,
@@ -2257,16 +2256,6 @@ impl Device {
     fn device_id(&self) -> String {
         self.engine.device_id_for_test().to_string()
     }
-
-    fn publish_folder(&mut self, rel: &str, slug: &str, title: &str, desc: &str) -> Result<String, String> {
-        self.engine.queue_publish(PublishRequest {
-            rel: self.ws(rel),
-            kind: PublicKind::Dir,
-            slug: Some(slug.into()),
-            title: Some(title.into()),
-            desc: Some(desc.into()),
-        })
-    }
 }
 
 fn manifest_of(be: &SharedWorker) -> Manifest {
@@ -2275,6 +2264,12 @@ fn manifest_of(be: &SharedWorker) -> Manifest {
 
 fn public_of(be: &SharedWorker) -> BTreeMap<String, PublicEntry> {
     manifest_of(be).public
+}
+
+/// The path of the file the page at `slug` shows, as the manifest has it.
+fn page_path(be: &SharedWorker, slug: &str) -> String {
+    let m = manifest_of(be);
+    m.files[&m.public[slug].file].path.clone()
 }
 
 /* ---------- The sync matrix (ported) ---------- */
@@ -2813,7 +2808,7 @@ async fn renamed_and_edited_outside_the_app_a_note_is_a_new_document() {
 }
 
 /// A folder the app renamed takes every file in it along, the one edited
-/// on the way as well, and a page of the folder follows it.
+/// on the way as well, and the page of a document in it follows it.
 #[tokio::test]
 async fn a_folder_renamed_in_the_app_with_an_edit_inside_keeps_every_id() {
     let be = fake_worker();
@@ -2822,7 +2817,7 @@ async fn a_folder_renamed_in_the_app_with_an_edit_inside_keeps_every_id() {
     a.write("Plans/a.md", "# a\n");
     a.write("Plans/b.md", "# b\n");
     a.engine.probe_worker().await;
-    a.publish_folder("Plans", "plans", "Plans", "What we're building").unwrap();
+    a.publish("Plans/b.md", Some("plans")).unwrap();
     a.cycle().await;
     b.cycle().await;
     let (fa, fb) = (fid_at(&be, "Plans/a.md"), fid_at(&be, "Plans/b.md"));
@@ -2833,7 +2828,7 @@ async fn a_folder_renamed_in_the_app_with_an_edit_inside_keeps_every_id() {
     assert_eq!(fid_at(&be, "Roadmap/a.md"), fa);
     assert_eq!(fid_at(&be, "Roadmap/b.md"), fb);
     assert!(manifest_of(&be).tombstones.is_empty());
-    assert_eq!(public_of(&be)["plans"].path, "Roadmap");
+    assert_eq!(page_path(&be, "plans"), "Roadmap/b.md");
 
     b.cycle().await;
     assert_eq!(b.files(), vec!["Roadmap/a.md".to_string(), "Roadmap/b.md".to_string()]);
@@ -3031,11 +3026,10 @@ async fn publish_mirrors_to_the_other_device() {
     a.cycle().await;
     b.cycle().await;
 
-    let slug = a.publish("doc.md", PublicKind::File, None).unwrap();
+    let slug = a.publish("doc.md", None).unwrap();
     assert!(valid_slug(&slug) && slug.len() == RANDOM_SLUG_LEN, "a random slug: {}", slug);
     // Visible at once, before any CAS.
     let page = a.page(&slug).expect("queued page shows in the effective view");
-    assert!(page.alive);
     assert_eq!(page.path, "Library/doc.md");
 
     a.cycle().await;
@@ -3044,9 +3038,7 @@ async fn publish_mirrors_to_the_other_device() {
         let public = public_of(&be);
         assert_eq!(public.len(), 1);
         let e = &public[&slug];
-        assert_eq!(e.kind, PublicKind::File);
-        assert!(manifest_of(&be).files.contains_key(e.file.as_ref().unwrap()));
-        assert_eq!(e.path, "doc.md");
+        assert_eq!(e.file, fid_at(&be, "doc.md"));
         assert_eq!(e.by, ADA);
     }
 
@@ -3055,11 +3047,10 @@ async fn publish_mirrors_to_the_other_device() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].slug, slug);
     assert_eq!(seen[0].path, "Library/doc.md");
-    assert!(seen[0].alive);
     assert_eq!(seen[0].by, "Ada");
 
     // Publishing it again from Bob keeps the one page.
-    assert_eq!(b.publish("doc.md", PublicKind::File, None).unwrap(), slug);
+    assert_eq!(b.publish("doc.md", None).unwrap(), slug);
 }
 
 #[tokio::test]
@@ -3070,24 +3061,23 @@ async fn page_follows_rename_and_survives_lost_cas() {
     a.write("doc.md", "# doc\n");
     a.write("other.md", "# other\n");
     a.engine.probe_worker().await;
-    a.publish("doc.md", PublicKind::File, Some("page1")).unwrap();
+    a.publish("doc.md", Some("page1")).unwrap();
     a.cycle().await;
     b.cycle().await;
 
-    // Bob renames the published file — no ops anywhere, the page is
-    // fileId-keyed and only its recorded path re-points.
+    // Bob renames the published file — no ops anywhere: the page is its
+    // file's, by id.
+    let fid = fid_at(&be, "doc.md");
     b.rename("doc.md", "sub/renamed.md");
     b.cycle().await;
-    {
-        let public = public_of(&be);
-        assert_eq!(public["page1"].path, "sub/renamed.md");
-    }
+    assert_eq!(public_of(&be)["page1"].file, fid);
+    assert_eq!(page_path(&be, "page1"), "sub/renamed.md");
     a.cycle().await;
     assert_eq!(a.page("page1").unwrap().path, "Library/sub/renamed.md");
 
     // A publish queued behind a lost CAS lands on the retry, on top of
     // whatever the winner wrote.
-    a.publish("other.md", PublicKind::File, Some("page2")).unwrap();
+    a.publish("other.md", Some("page2")).unwrap();
     {
         let mut be2 = be.lock().unwrap();
         let mut raced = be2.manifest.clone();
@@ -3099,7 +3089,7 @@ async fn page_follows_rename_and_survives_lost_cas() {
     let m = manifest_of(&be);
     assert_eq!(m.name, "Raced", "the racer's write must survive");
     assert_eq!(m.public.len(), 2);
-    assert_eq!(m.public["page2"].path, "other.md");
+    assert_eq!(page_path(&be, "page2"), "other.md");
 }
 
 #[tokio::test]
@@ -3110,7 +3100,7 @@ async fn publish_only_change_commits_once_then_stays_quiet() {
     a.cycle().await;
 
     let before = be.lock().unwrap().put_manifest_calls;
-    a.publish("doc.md", PublicKind::File, Some("page1")).unwrap();
+    a.publish("doc.md", Some("page1")).unwrap();
     a.cycle().await;
     let after_op = be.lock().unwrap().put_manifest_calls;
     assert_eq!(after_op, before + 1, "a publish alone must still commit");
@@ -3119,104 +3109,137 @@ async fn publish_only_change_commits_once_then_stays_quiet() {
     assert_eq!(be.lock().unwrap().put_manifest_calls, after_op, "a no-op cycle must not CAS");
 }
 
+/// A page lives as long as its document: deleted, the document takes its
+/// page with it in the same write, everywhere — and a document made again at
+/// its path is a new one, with no page.
 #[tokio::test]
-async fn deleted_file_page_goes_dead_then_rebinds_on_recreate() {
-    let be = fake_worker();
-    let mut a = device("Alice", &be);
-    a.write("doc.md", "# doc\n");
-    a.engine.probe_worker().await;
-    a.publish("doc.md", PublicKind::File, Some("page1")).unwrap();
-    a.cycle().await;
-    let old_fid = public_of(&be)["page1"].file.clone().unwrap();
-
-    // Delete: the file tombstones, the page stays (it lives until stopped
-    // explicitly) — flagged dead, so the Published list can say so.
-    a.delete("doc.md");
-    a.cycle().await;
-    {
-        let m = manifest_of(&be);
-        assert!(m.files.is_empty());
-        assert_eq!(m.public.len(), 1);
-        assert_eq!(m.public["page1"].path, "doc.md");
-        assert_eq!(m.public["page1"].file.as_deref(), Some(old_fid.as_str()));
-    }
-    let page = a.page("page1").unwrap();
-    assert!(!page.alive);
-
-    // Recreate at the same path: the page adopts the new fileId and keeps
-    // flowing.
-    a.write("doc.md", "# reborn\n");
-    a.cycle().await;
-    let m = manifest_of(&be);
-    assert_eq!(m.public.len(), 1);
-    let fid = m.public["page1"].file.clone().unwrap();
-    assert_ne!(fid, old_fid, "recreated file gets a fresh fileId");
-    assert!(m.files.contains_key(&fid));
-    assert!(a.page("page1").unwrap().alive);
-}
-
-#[tokio::test]
-async fn folder_page_repoints_when_the_folder_moves() {
+async fn a_deleted_document_takes_its_page_with_it() {
     let be = fake_worker();
     let mut a = device("Alice", &be);
     let mut b = device("Bob", &be);
-    a.write("Projects/Roadmap/a.md", "# a\n");
-    a.write("Projects/Roadmap/b.md", "# b\n");
-    a.write("Other.md", "# other\n");
+    a.write("doc.md", "# doc\n");
+    a.write("keep.md", "# keep\n");
     a.engine.probe_worker().await;
-    a.publish_folder("Projects/Roadmap", "roadmap", "Roadmap", "What we're building").unwrap();
+    a.publish("doc.md", Some("page1")).unwrap();
+    a.publish("keep.md", Some("page2")).unwrap();
     a.cycle().await;
     b.cycle().await;
-    {
-        let e = &public_of(&be)["roadmap"];
-        assert_eq!(e.kind, PublicKind::Dir);
-        assert_eq!(e.path, "Projects/Roadmap");
-        assert_eq!(e.title.as_deref(), Some("Roadmap"));
-        assert_eq!(e.desc.as_deref(), Some("What we're building"));
-    }
-    assert!(b.page("roadmap").unwrap().alive);
+    assert!(b.page("page1").is_some());
 
-    // The folder moves wholesale: every file it held moved to one prefix.
-    std::fs::rename(a.abs("Projects/Roadmap"), a.abs("Projects/Plans")).unwrap();
+    a.delete("doc.md");
     a.cycle().await;
-    assert_eq!(public_of(&be)["roadmap"].path, "Projects/Plans");
+    let m = manifest_of(&be);
+    assert!(m.files.values().all(|f| f.path != "doc.md"));
+    assert_eq!(m.public.keys().collect::<Vec<_>>(), vec!["page2"], "in the write that removed its file");
+    assert!(a.page("page1").is_none());
     b.cycle().await;
-    let page = b.page("roadmap").unwrap();
-    assert_eq!(page.path, "Library/Projects/Plans");
-    assert!(page.alive);
-    assert_eq!(b.read("Projects/Plans/a.md").as_deref(), Some("# a\n"));
+    assert!(b.page("page1").is_none(), "and gone from every device");
+    assert!(b.page("page2").is_some());
 
-    // A move with an edit inside is not a whole-folder move: the page stays
-    // where it was, and reads as dead until the user re-points it.
-    std::fs::rename(a.abs("Projects/Plans"), a.abs("Projects/Later")).unwrap();
-    a.write("Projects/Later/a.md", "# a, edited on the way\n");
+    a.write("doc.md", "# reborn\n");
     a.cycle().await;
-    assert_eq!(public_of(&be)["roadmap"].path, "Projects/Plans");
-    assert!(!a.page("roadmap").unwrap().alive);
+    assert_eq!(public_of(&be).len(), 1, "a new document at its path has no page");
 }
 
+/// A document of two versions keeps its page while one is left: removing
+/// the version the page shows moves the page to the other, as the worker's
+/// `removeVersion` does; removing the last takes it.
 #[tokio::test]
-async fn publish_for_missing_file_waits_but_shows_in_effective_view() {
+async fn a_page_moves_to_the_version_left_and_goes_with_the_last() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.write("deck.md", "# Deck\n");
+    a.write("deck.html", "<h1>Deck</h1>\n");
+    a.engine.probe_worker().await;
+    a.publish("deck.md", Some("deck")).unwrap();
+    a.cycle().await;
+    let html = fid_at(&be, "deck.html");
+
+    a.delete("deck.md");
+    a.cycle().await;
+    assert_eq!(public_of(&be)["deck"].file, html);
+    assert_eq!(a.page("deck").unwrap().path, "Library/deck.html");
+
+    a.delete("deck.html");
+    a.cycle().await;
+    assert!(public_of(&be).is_empty());
+}
+
+/// A page queued for a document that is deleted before its file ever
+/// synced has nothing to publish, and is dropped.
+#[tokio::test]
+async fn a_page_queued_for_a_document_deleted_before_it_synced_is_dropped() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.write("doc.md", "# doc\n");
+    a.cycle().await;
+    a.write("draft.md", "# draft\n");
+    a.publish("draft.md", Some("draft")).unwrap();
+    assert!(a.page("draft").is_some());
+    a.delete("draft.md");
+    a.cycle().await;
+    assert!(a.engine.library().state.public_ops.is_empty());
+    assert!(a.page("draft").is_none());
+    assert!(public_of(&be).is_empty());
+}
+
+/// Only a document has a page: a folder is refused, here and by the command
+/// every app publishes through (`cloud_publish`).
+#[tokio::test]
+async fn a_folder_has_no_page() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.write("Projects/Roadmap/a.md", "# a\n");
+    a.cycle().await;
+    let refused = a.publish("Projects/Roadmap", Some("roadmap")).unwrap_err();
+    assert_eq!(refused, "Only markdown and html documents can be published.");
+    assert!(a.page("roadmap").is_none());
+}
+
+/// A manifest of the version before this one may still hold a folder's page,
+/// which names no file. It is no page here, and the first write leaves it
+/// out, at this version.
+#[tokio::test]
+async fn an_older_manifests_folder_page_is_left_out_by_the_first_write() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.write("Projects/a.md", "# a\n");
+    a.write("doc.md", "# doc\n");
+    a.engine.probe_worker().await;
+    a.publish("doc.md", Some("doc")).unwrap();
+    a.cycle().await;
+    {
+        let mut w = be.lock().unwrap();
+        let mut older: serde_json::Value = serde_json::to_value(&w.manifest).unwrap();
+        older["version"] = serde_json::json!(MANIFEST_VERSION - 1);
+        older["public"]["projects"] =
+            serde_json::json!({ "kind": "dir", "path": "Projects", "by": ADA, "at": 1757000000000u64 });
+        w.manifest = serde_json::from_value(older).unwrap();
+        w.manifest.seq += 1;
+        w.etag += 1;
+    }
+    a.cycle().await;
+    assert!(a.page("projects").is_none());
+    let m = manifest_of(&be);
+    assert_eq!(m.version, MANIFEST_VERSION);
+    assert_eq!(m.public.keys().collect::<Vec<_>>(), vec!["doc"]);
+}
+
+/// A document published before its file first synced: the page shows at
+/// once, and lands in the write that brings the file.
+#[tokio::test]
+async fn a_page_of_a_document_not_synced_yet_shows_at_once_and_lands_with_it() {
     let be = fake_worker();
     let mut a = device("Alice", &be);
     a.write("doc.md", "# doc\n");
     a.cycle().await;
 
-    let before = be.lock().unwrap().put_manifest_calls;
-    a.publish("later.md", PublicKind::File, Some("later")).unwrap();
-    a.cycle().await;
-    // Nothing to bind to yet: no CAS wasted, op still queued — but the
-    // status already reports it, so the frontend sees the user's page.
-    assert_eq!(be.lock().unwrap().put_manifest_calls, before);
-    assert_eq!(a.engine.library().state.public_ops.len(), 1);
-    assert!(a.page("later").is_some());
-
     a.write("later.md", "# here now\n");
+    a.publish("later.md", Some("later")).unwrap();
+    assert_eq!(a.page("later").unwrap().path, "Library/later.md", "before any write");
     a.cycle().await;
     assert!(a.engine.library().state.public_ops.is_empty());
-    let public = public_of(&be);
-    assert_eq!(public["later"].path, "later.md");
-    assert!(manifest_of(&be).files.contains_key(public["later"].file.as_ref().unwrap()));
+    assert_eq!(page_path(&be, "later"), "later.md");
 }
 
 #[tokio::test]
@@ -3227,8 +3250,8 @@ async fn root_page_is_one_entry_and_clears() {
     a.write("home.md", "# home\n");
     a.write("about.md", "# about\n");
     a.engine.probe_worker().await;
-    a.publish("home.md", PublicKind::File, Some("home")).unwrap();
-    a.publish("about.md", PublicKind::File, Some("about")).unwrap();
+    a.publish("home.md", Some("home")).unwrap();
+    a.publish("about.md", Some("about")).unwrap();
     a.engine.queue_set_root(Some("home".into())).unwrap();
     assert!(a.page("home").unwrap().root, "the root shows before the CAS");
     a.cycle().await;
@@ -3254,7 +3277,7 @@ async fn root_page_is_one_entry_and_clears() {
     b.engine.queue_set_root(Some("home".into())).unwrap();
     b.cycle().await;
     let at = public_of(&be)["home"].at;
-    assert_eq!(b.publish("home.md", PublicKind::File, Some("start")).unwrap(), "start");
+    assert_eq!(b.publish("home.md", Some("start")).unwrap(), "start");
     assert!(b.page("start").unwrap().root, "the effective view carries it too");
     assert!(b.page("home").is_none());
     b.cycle().await;
@@ -3262,7 +3285,7 @@ async fn root_page_is_one_entry_and_clears() {
     assert!(!public.contains_key("home"));
     assert!(public["start"].root);
     assert_eq!(public["start"].at, at);
-    assert_eq!(public["start"].path, "home.md");
+    assert_eq!(page_path(&be, "start"), "home.md");
 }
 
 #[tokio::test]
@@ -3272,7 +3295,7 @@ async fn unpublish_removes_the_page_everywhere() {
     let mut b = device("Bob", &be);
     a.write("doc.md", "# doc\n");
     a.engine.probe_worker().await;
-    a.publish("doc.md", PublicKind::File, Some("page1")).unwrap();
+    a.publish("doc.md", Some("page1")).unwrap();
     a.cycle().await;
     b.cycle().await;
     assert!(b.page("page1").is_some());
@@ -3298,18 +3321,17 @@ async fn custom_slug_race_suffixes_the_loser() {
 
     // Alice takes "plan" for a.md; Bob, not having pulled, takes "plan" for
     // b.md. Bob's fold finds the slug taken by another page and yields.
-    assert_eq!(a.publish("a.md", PublicKind::File, Some("plan")).unwrap(), "plan");
+    assert_eq!(a.publish("a.md", Some("plan")).unwrap(), "plan");
     a.cycle().await;
-    assert_eq!(b.publish("b.md", PublicKind::File, Some("plan")).unwrap(), "plan");
+    assert_eq!(b.publish("b.md", Some("plan")).unwrap(), "plan");
     b.cycle().await;
-    let public = public_of(&be);
-    assert_eq!(public["plan"].path, "a.md");
-    assert_eq!(public["plan-2"].path, "b.md");
+    assert_eq!(page_path(&be, "plan"), "a.md");
+    assert_eq!(page_path(&be, "plan-2"), "b.md");
     assert!(b.engine.library().state.public_ops.is_empty());
     assert_eq!(b.page("plan-2").unwrap().path, "Library/b.md", "bob's status tells him his final slug");
 
     // A local check catches the taken slug once the device has pulled.
-    assert!(a.publish("b.md", PublicKind::File, Some("plan")).is_err());
+    assert!(a.publish("b.md", Some("plan")).is_err());
 
     // A random slug for a page another device already published yields to
     // that page rather than doubling it.
@@ -3318,12 +3340,12 @@ async fn custom_slug_race_suffixes_the_loser() {
     let mut d = device("Dan", &be);
     d.write("a.md", "# a\n");
     d.engine.probe_worker().await;
-    let random = d.publish("a.md", PublicKind::File, None).unwrap();
+    let random = d.publish("a.md", None).unwrap();
     assert_ne!(random, "plan");
     d.cycle().await;
     let public = public_of(&be);
     assert_eq!(public.len(), 2, "no duplicate page for a.md");
-    assert_eq!(public["plan"].path, "a.md");
+    assert_eq!(page_path(&be, "plan"), "a.md");
     assert!(d.engine.library().state.public_ops.is_empty());
     let _ = c;
 }
@@ -3855,7 +3877,7 @@ async fn work_is_signed_with_the_person_the_domain_says_this_mac_is() {
     a.engine.probe_worker().await;
     a.write("doc.md", "written by a person\n");
     a.cycle().await;
-    a.publish("doc.md", PublicKind::File, Some("the-doc")).unwrap();
+    a.publish("doc.md", Some("the-doc")).unwrap();
     a.cycle().await;
 
     let m = manifest_of(&be);
@@ -3985,7 +4007,7 @@ async fn a_manifest_naming_a_stranger_asks_the_domain_once_who_they_are() {
     // And it is shown exactly as it stands rather than becoming "someone":
     // the app never invents an author it does not have.
     a.write("mine.md", "mine again\n");
-    a.publish("mine.md", PublicKind::File, Some("mine")).unwrap();
+    a.publish("mine.md", Some("mine")).unwrap();
     a.cycle().await;
     assert_eq!(a.status().me, ada, "the directory went, and Ada's name with it");
     assert_eq!(a.status().public[0].by, ada);
@@ -5539,37 +5561,16 @@ fn manifest_wire_shape_matches_the_worker() {
     let mut m = Manifest { name: "Notes".into(), seq: 3, ..Default::default() };
     m.public.insert(
         "home".into(),
-        PublicEntry {
-            kind: PublicKind::File,
-            file: Some("f-1".into()),
-            path: "Home.md".into(),
-            title: None,
-            desc: None,
-            root: true,
-            by: "Alice".into(),
-            at: 5,
-        },
+        PublicEntry { file: "f-1".into(), title: None, desc: None, root: true, by: "Alice".into(), at: 5 },
     );
     m.public.insert(
         "docs".into(),
-        PublicEntry {
-            kind: PublicKind::Dir,
-            file: None,
-            path: "".into(),
-            title: Some("Docs".into()),
-            desc: None,
-            root: false,
-            by: "Alice".into(),
-            at: 6,
-        },
+        PublicEntry { file: "f-2".into(), title: Some("Docs".into()), desc: None, root: false, by: "Alice".into(), at: 6 },
     );
     let v = serde_json::to_value(&m).unwrap();
     assert_eq!(v["version"], MANIFEST_VERSION);
-    assert_eq!(v["public"]["home"]["kind"], "file");
-    assert_eq!(v["public"]["home"]["root"], true);
-    assert!(v["public"]["home"].get("title").is_none(), "absent, not null");
-    assert_eq!(v["public"]["docs"]["kind"], "dir");
-    assert!(v["public"]["docs"].get("file").is_none());
+    assert_eq!(v["public"]["home"], serde_json::json!({ "file": "f-1", "root": true, "by": "Alice", "at": 5 }), "absent, not null");
+    assert_eq!(v["public"]["docs"]["title"], "Docs");
     assert!(v["public"]["docs"].get("root").is_none(), "false is omitted");
     let back: Manifest = serde_json::from_value(v).unwrap();
     assert_eq!(back, m);
@@ -6230,7 +6231,8 @@ impl WorkerTx {
         self.dirty = true;
     }
 
-    /// `Tx.remove`: the entry goes, a tombstone one revision on stays.
+    /// `Tx.remove`: the entry goes, and its pages with it; a tombstone one
+    /// revision on stays.
     fn remove(&mut self, fid: &str) {
         self.gone(fid, None);
     }
@@ -6243,6 +6245,7 @@ impl WorkerTx {
 
     fn gone(&mut self, fid: &str, to: Option<String>) {
         let Some(f) = self.m.files.remove(fid) else { return };
+        self.m.public.retain(|_, e| e.file != fid);
         self.m.tombstones.insert(
             fid.to_string(),
             Tombstone { path: f.path, rev: f.rev + 1, ts: self.now, by: self.by.clone(), to },
@@ -6250,44 +6253,7 @@ impl WorkerTx {
         self.dirty = true;
     }
 
-    /// `keepPublic` (cloud-worker/src/agentDocs.ts) — the worker's half of
-    /// the engine's `fold_public`: a page's path follows its file, and a
-    /// page whose file is gone adopts a page-less file now at its path.
-    fn keep_public(&mut self) {
-        let mut referenced: BTreeSet<String> = BTreeSet::new();
-        for e in self.m.public.values_mut().filter(|e| e.kind == PublicKind::File) {
-            let Some(fid) = e.file.clone() else { continue };
-            if let Some(live) = self.m.files.get(&fid).filter(|live| live.path != e.path) {
-                e.path = live.path.clone();
-                self.dirty = true;
-            }
-            referenced.insert(fid);
-        }
-        let dead: Vec<(String, String)> = self
-            .m
-            .public
-            .iter()
-            .filter(|(_, e)| e.kind == PublicKind::File)
-            .filter(|(_, e)| e.file.as_ref().map(|f| !self.m.files.contains_key(f)).unwrap_or(true))
-            .map(|(slug, e)| (slug.clone(), e.path.clone()))
-            .collect();
-        for (slug, path) in dead {
-            let adopt = self
-                .m
-                .files
-                .iter()
-                .find(|(fid, f)| f.path == path && !referenced.contains(*fid))
-                .map(|(fid, _)| fid.clone());
-            if let Some(fid) = adopt {
-                referenced.insert(fid.clone());
-                self.m.public.get_mut(&slug).unwrap().file = Some(fid);
-                self.dirty = true;
-            }
-        }
-    }
-
-    /// `postMove` on a folder: every file inside moves, a published folder
-    /// at or beneath it follows, and the file pages are kept true.
+    /// `postMove` on a folder: every file inside moves, its pages with it.
     fn move_folder(&mut self, from: &str, to: &str) {
         let prefix = format!("{}/", from);
         let inside: Vec<(String, String)> = self
@@ -6300,24 +6266,14 @@ impl WorkerTx {
         for (fid, dest) in inside {
             self.mv(&fid, &dest);
         }
-        for e in self.m.public.values_mut().filter(|e| e.kind == PublicKind::Dir) {
-            if e.path == from || e.path.starts_with(&prefix) {
-                e.path = format!("{}{}", to, &e.path[from.len()..]);
-                self.dirty = true;
-            }
-        }
-        self.keep_public();
     }
 
     /// `publish` on one document (cloud-worker/src/agentPages.ts).
     fn publish(&mut self, slug: &str, fid: &str) {
-        let path = self.m.files[fid].path.clone();
         self.m.public.insert(
             slug.to_string(),
             PublicEntry {
-                kind: PublicKind::File,
-                file: Some(fid.to_string()),
-                path,
+                file: fid.to_string(),
                 title: None,
                 desc: None,
                 root: false,
@@ -6331,10 +6287,8 @@ impl WorkerTx {
     /// `repointPages`: a document's page belongs to its markdown when it has
     /// one, and to its html when it has not.
     fn repoint_pages(&mut self, from: &str, to: &str) {
-        let path = self.m.files[to].path.clone();
-        for e in self.m.public.values_mut().filter(|e| e.file.as_deref() == Some(from)) {
-            e.file = Some(to.to_string());
-            e.path = path.clone();
+        for e in self.m.public.values_mut().filter(|e| e.file == from) {
+            e.file = to.to_string();
             self.dirty = true;
         }
     }
@@ -6898,9 +6852,9 @@ async fn an_agent_the_directory_cannot_name_is_shown_as_its_id_and_asked_about_o
 
 /* ----- the public map rides the same write ----- */
 
-/// A page follows its document. The worker re-points the path it snapshots
-/// in the very write that moves the file (`keepPublic`), so the map a Mac
-/// reads is already true and `fold_public` finds nothing to add.
+/// A page follows its document: it is the file's, by id, so the worker's
+/// move of the file is all the write there is, and `fold_public` finds
+/// nothing to add.
 #[tokio::test]
 async fn a_page_follows_a_document_the_worker_moved_and_no_mac_has_to_say_so() {
     let be = fake_worker();
@@ -6908,35 +6862,25 @@ async fn a_page_follows_a_document_the_worker_moved_and_no_mac_has_to_say_so() {
     let mut b = device("Bob", &be);
     a.write("doc.md", "# doc\n");
     a.engine.probe_worker().await;
-    a.publish("doc.md", PublicKind::File, Some("page1")).unwrap();
+    a.publish("doc.md", Some("page1")).unwrap();
     a.cycle().await;
     b.cycle().await;
     let fid = fid_at(&be, "doc.md");
 
-    worker_writes(&be, |tx| {
-        tx.mv(&fid, "sub/renamed.md");
-        tx.keep_public();
-    });
+    worker_writes(&be, |tx| tx.mv(&fid, "sub/renamed.md"));
     let entry = public_of(&be)["page1"].clone();
-    assert_eq!(
-        (entry.file.as_deref(), entry.path.as_str(), entry.by.as_str()),
-        (Some(fid.as_str()), "sub/renamed.md", ADA),
-        "the same page, still its publisher's, at the new path"
-    );
+    assert_eq!((entry.file.as_str(), entry.by.as_str()), (fid.as_str(), ADA), "the same page, still its publisher's");
 
     for d in [&mut a, &mut b] {
         applies_quietly(d, &be).await;
-        let page = d.page("page1").unwrap();
-        assert_eq!(page.path, "Library/sub/renamed.md");
-        assert!(page.alive);
+        assert_eq!(d.page("page1").unwrap().path, "Library/sub/renamed.md");
     }
     assert_eq!(public_of(&be)["page1"], entry);
 }
 
-/// A published folder follows its folder: every file inside moves in the one
-/// write, and the folder's entry with them.
+/// The worker's move of a folder carries the page of every document in it.
 #[tokio::test]
-async fn a_folder_page_follows_a_folder_the_worker_moved() {
+async fn a_page_follows_its_document_in_a_folder_the_worker_moved() {
     let be = fake_worker();
     let mut a = device("Alice", &be);
     let mut b = device("Bob", &be);
@@ -6944,21 +6888,18 @@ async fn a_folder_page_follows_a_folder_the_worker_moved() {
     a.write("Projects/Roadmap/b.md", "# b\n");
     a.write("Other.md", "# other\n");
     a.engine.probe_worker().await;
-    a.publish_folder("Projects/Roadmap", "roadmap", "Roadmap", "What we're building").unwrap();
+    a.publish("Projects/Roadmap/a.md", Some("roadmap")).unwrap();
     a.cycle().await;
     b.cycle().await;
 
     let gets = be.lock().unwrap().blob_gets;
     worker_writes(&be, |tx| tx.move_folder("Projects/Roadmap", "Projects/Plans"));
     let entry = public_of(&be)["roadmap"].clone();
-    assert_eq!((entry.kind, entry.path.as_str()), (PublicKind::Dir, "Projects/Plans"));
-    assert_eq!(entry.title.as_deref(), Some("Roadmap"));
+    assert_eq!(page_path(&be, "roadmap"), "Projects/Plans/a.md");
 
     for d in [&mut a, &mut b] {
         applies_quietly(d, &be).await;
-        let page = d.page("roadmap").unwrap();
-        assert_eq!(page.path, "Library/Projects/Plans");
-        assert!(page.alive);
+        assert_eq!(d.page("roadmap").unwrap().path, "Library/Projects/Plans/a.md");
         assert_eq!(d.files(), vec!["Other.md", "Projects/Plans/a.md", "Projects/Plans/b.md"]);
     }
     assert_eq!(be.lock().unwrap().blob_gets, gets);
@@ -6966,10 +6907,11 @@ async fn a_folder_page_follows_a_folder_the_worker_moved() {
 }
 
 /// What an agent publishes is a page like any other, under the agent's name
-/// in the Published list. It outlives its document — dead, not gone — and
-/// comes back when the worker writes a document at that path again.
+/// in the Published list. It lives as long as its document: the worker's
+/// removal takes it in the same write, and a document written at that path
+/// again is a new one, with no page.
 #[tokio::test]
-async fn a_page_the_agent_published_is_named_after_it_and_outlives_its_document() {
+async fn a_page_the_agent_published_is_named_after_it_and_goes_with_its_document() {
     let be = fake_worker();
     be.lock().unwrap().agents.insert(AGENT.into(), "Grok bot".into());
     let mut a = device("Alice", &be);
@@ -6980,25 +6922,18 @@ async fn a_page_the_agent_published_is_named_after_it_and_outlives_its_document(
     worker_writes(&be, |tx| tx.publish("launch", &fid));
     applies_quietly(&mut a, &be).await;
     let page = a.page("launch").unwrap();
-    assert_eq!((page.path.as_str(), page.by.as_str(), page.alive), ("Library/doc.md", "Grok bot", true));
+    assert_eq!((page.path.as_str(), page.by.as_str()), ("Library/doc.md", "Grok bot"));
 
     worker_writes(&be, |tx| tx.remove(&fid));
+    assert!(public_of(&be).is_empty());
     applies_quietly(&mut a, &be).await;
     assert!(a.read("doc.md").is_none());
-    let page = a.page("launch").unwrap();
-    assert_eq!((page.path.as_str(), page.alive), ("Library/doc.md", false));
-    assert_eq!(public_of(&be)["launch"].file.as_deref(), Some(fid.as_str()));
+    assert!(a.page("launch").is_none());
 
-    let reborn = worker_writes(&be, |tx| {
-        let fid = tx.create("doc.md", "# reborn\n");
-        tx.keep_public();
-        fid
-    });
-    assert_eq!(public_of(&be)["launch"].file.as_deref(), Some(reborn.as_str()));
+    worker_writes(&be, |tx| tx.create("doc.md", "# reborn\n"));
     applies_quietly(&mut a, &be).await;
     assert_eq!(a.read("doc.md").as_deref(), Some("# reborn\n"));
-    assert!(a.page("launch").unwrap().alive);
-    assert_eq!(public_of(&be)["launch"].by, AGENT, "the page is still its publisher's");
+    assert!(a.page("launch").is_none());
 }
 
 /// An html-only document that gains its markdown: the page becomes the
@@ -7009,10 +6944,10 @@ async fn a_page_moves_to_the_markdown_an_html_only_document_gains() {
     let mut a = device("Alice", &be);
     a.write("deck.html", "<h1>Deck</h1>\n");
     a.engine.probe_worker().await;
-    a.publish("deck.html", PublicKind::File, Some("deck")).unwrap();
+    a.publish("deck.html", Some("deck")).unwrap();
     a.cycle().await;
     let html = fid_at(&be, "deck.html");
-    assert_eq!(public_of(&be)["deck"].file.as_deref(), Some(html.as_str()));
+    assert_eq!(public_of(&be)["deck"].file, html);
 
     let md = worker_writes(&be, |tx| {
         let md = tx.create("deck.md", "# Deck\n");
@@ -7021,9 +6956,8 @@ async fn a_page_moves_to_the_markdown_an_html_only_document_gains() {
     });
     applies_quietly(&mut a, &be).await;
     assert_eq!(a.files(), vec!["deck.html", "deck.md"]);
-    let page = a.page("deck").unwrap();
-    assert_eq!((page.path.as_str(), page.alive), ("Library/deck.md", true));
-    assert_eq!(public_of(&be)["deck"].file.as_deref(), Some(md.as_str()));
+    assert_eq!(a.page("deck").unwrap().path, "Library/deck.md");
+    assert_eq!(public_of(&be)["deck"].file, md);
 }
 
 /* ----- the race for the manifest ----- */
@@ -7792,7 +7726,7 @@ async fn a_document_called_boards_is_shared_without_its_folders_board() {
     // By itself a board is no document: it is not shared, published or linked to.
     let refused = alice.engine.share(&alice.abs("My files/Work/boards.json"), &[]).await.unwrap_err();
     assert_eq!(refused, "Only a folder, or a markdown or html document, can be shared.");
-    let refused = alice.publish("My files/Work/boards.json", PublicKind::File, None).unwrap_err();
+    let refused = alice.publish("My files/Work/boards.json", None).unwrap_err();
     assert_eq!(refused, "Only markdown and html documents can be published.");
 }
 
@@ -8828,7 +8762,7 @@ async fn a_published_note_keeps_its_address_when_it_changes_section() {
     let mut alice = person(&be, "Alice").await;
     alice.write("note.md", "# a note\n");
     alice.sync().await;
-    alice.publish("note.md", PublicKind::File, Some("the-note")).unwrap();
+    alice.publish("note.md", Some("the-note")).unwrap();
     alice.cycle().await;
     assert!(public_of(&be).contains_key("the-note"));
 
@@ -8837,10 +8771,8 @@ async fn a_published_note_keeps_its_address_when_it_changes_section() {
     assert!(!public_of(&be).contains_key("the-note"), "Library let go of it");
     let hers = manifest_in(&be, &private_of(&alice));
     let page = hers.public.get("the-note").expect("her My files holds the address now");
-    assert_eq!(page.path, "note.md");
-    assert_eq!(page.file.as_deref(), hers.files.iter().find(|(_, f)| f.path == "note.md").map(|(fid, _)| fid.as_str()));
+    assert_eq!(hers.files[&page.file].path, "note.md");
     assert_eq!(alice.page("the-note").unwrap().path, "My files/note.md", "one list, paths as the workspace spells them");
-    assert!(alice.page("the-note").unwrap().alive);
     assert_eq!(alice.phase(), Phase::Idle);
     assert!(alice.events.of(EV_ADDRESS_TAKEN).is_empty());
 
@@ -8865,14 +8797,14 @@ async fn an_address_another_section_holds_is_refused_and_said_so() {
     bob.sync().await;
     bob.write("My files/mine.md", "bob's\n");
     bob.cycle().await;
-    bob.publish("My files/mine.md", PublicKind::File, Some("bobs-page")).unwrap();
+    bob.publish("My files/mine.md", Some("bobs-page")).unwrap();
     bob.cycle().await;
     assert!(manifest_in(&be, &private_of(&bob)).public.contains_key("bobs-page"));
 
     alice.write("a.md", "alice's\n");
     alice.write("b.md", "also hers\n");
     alice.sync().await;
-    assert_eq!(alice.publish("a.md", PublicKind::File, Some("bobs-page")).unwrap(), "bobs-page");
+    assert_eq!(alice.publish("a.md", Some("bobs-page")).unwrap(), "bobs-page");
     alice.write("c.md", "written meanwhile\n");
     alice.cycle().await;
     let taken = alice.events.of(EV_ADDRESS_TAKEN);
@@ -8884,14 +8816,14 @@ async fn an_address_another_section_holds_is_refused_and_said_so() {
     assert!(paths(&manifest_of(&be)).contains(&"c.md".to_string()), "the rest of the cycle landed");
 
     // On her own Mac the answer is immediate.
-    alice.publish("b.md", PublicKind::File, Some("hers")).unwrap();
+    alice.publish("b.md", Some("hers")).unwrap();
     alice.cycle().await;
     alice.write("My files/x.md", "x\n");
     alice.cycle().await;
-    let refused = alice.publish("My files/x.md", PublicKind::File, Some("hers")).unwrap_err();
+    let refused = alice.publish("My files/x.md", Some("hers")).unwrap_err();
     assert!(refused.contains("already the address"), "{refused}");
     assert!(alice.engine.queue_set_root(Some("hers".into())).is_ok());
-    alice.publish("My files/x.md", PublicKind::File, Some("only-hers")).unwrap();
+    alice.publish("My files/x.md", Some("only-hers")).unwrap();
     alice.cycle().await;
     let no_home = alice.engine.queue_set_root(Some("only-hers".into())).unwrap_err();
     assert!(no_home.contains("chosen from Library"), "{no_home}");
@@ -9076,7 +9008,7 @@ async fn my_files_is_found_however_the_disk_spells_it() {
     open(&mut alice, "my files/diary.md");
     alice.engine.poll_for_test().await;
     assert!(alice.holds("my files/diary.md"));
-    assert_eq!(alice.publish("my files/diary.md", PublicKind::File, Some("diary")).unwrap(), "diary");
+    assert_eq!(alice.publish("my files/diary.md", Some("diary")).unwrap(), "diary");
     alice.cycle().await;
     assert_eq!(alice.page("diary").unwrap().path, "my files/diary.md");
 }
@@ -10552,9 +10484,9 @@ async fn a_picture_cannot_be_published() {
     a.write("pic.png", "png\n");
     a.write("page.html", "<p>page</p>\n");
     a.cycle().await;
-    let refused = a.publish("pic.png", PublicKind::File, None).unwrap_err();
+    let refused = a.publish("pic.png", None).unwrap_err();
     assert_eq!(refused, "Only markdown and html documents can be published.");
-    assert!(a.publish("page.html", PublicKind::File, None).is_ok());
+    assert!(a.publish("page.html", None).is_ok());
 }
 
 /// What changed lately: every section's documents by when their content

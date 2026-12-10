@@ -7379,11 +7379,6 @@ body.tree-dragging.tree-drag-invalid * {
   outline: none;
 }
 
-.publish-meta {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
 .publish-link {
   align-self: flex-start;
   padding: 0;
@@ -7483,11 +7478,6 @@ button.published-row-name:hover {
   line-height: 16px;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
-}
-
-.published-badge.is-warn {
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-  color: var(--warn-ink);
 }
 
 .published-row-actions {

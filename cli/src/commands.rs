@@ -1027,35 +1027,45 @@ pub fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             row.insert("restore".to_string(), Value::String(RESTORE.to_string()));
         }
     }
-    ctx.answer(&v, || {
-        let verb = if ctx.dry_run { "Would remove" } else { "Removed" };
-        let mut out = if let Some(version) = version {
-            format!("{} the {} version of {}.", verb, version_word(version), text(&v, "path"))
-        } else {
-            let versions: Vec<String> = strings(&v["versions"]).iter().map(|x| version_word(x).to_string()).collect();
-            format!("{} the document {} ({}), and its comments.", verb, text(&v, "path"), list(&versions))
-        };
-        if let Some(n) = v.get("threadsRemoved").and_then(Value::as_u64) {
-            out.push_str(&format!("\n{} on that version went with it.", capitalize(&plural(n as usize, "comment thread", "comment threads"))));
-        }
-        let still = strings(&v["stillPublic"]);
-        if !still.is_empty() {
-            out.push_str(&format!(
-                "\nIt stays published at {} — the page answers 404 until the document is back. Stop with `doklin unpublish`.",
-                still.join(", ")
-            ));
-        }
-        out.push('\n');
-        out.push_str(if ctx.dry_run { RESTORE_DRY } else { RESTORE });
-        out
-    });
+    ctx.answer(&v, || removed_words(&v, version, ctx.dry_run));
     Ok(())
+}
+
+/// What `rm` says it did: the document or its version, the comments that
+/// went with it, the pages that stopped, and who can bring it back.
+fn removed_words(v: &Value, version: Option<&str>, dry: bool) -> String {
+    let verb = if dry { "Would remove" } else { "Removed" };
+    let mut out = if let Some(version) = version {
+        format!("{} the {} version of {}.", verb, version_word(version), text(v, "path"))
+    } else {
+        let versions: Vec<String> = strings(&v["versions"]).iter().map(|x| version_word(x).to_string()).collect();
+        format!("{} the document {} ({}), and its comments.", verb, text(v, "path"), list(&versions))
+    };
+    if let Some(n) = v.get("threadsRemoved").and_then(Value::as_u64) {
+        out.push_str(&format!("\n{} on that version went with it.", capitalize(&plural(n as usize, "comment thread", "comment threads"))));
+    }
+    // A page lives as long as its document: what stopped is said, since a
+    // restore does not bring it back.
+    let stopped = strings(&v["unpublished"]);
+    if !stopped.is_empty() {
+        let one = stopped.len() == 1;
+        out.push_str(&format!(
+            "\n{} at {} {} with it; restoring the document does not bring {} back.",
+            if one { "Its public page" } else { "Its public pages" },
+            list(&stopped),
+            if dry { "would stop" } else { "stopped" },
+            if one { "it" } else { "them" },
+        ));
+    }
+    out.push('\n');
+    out.push_str(if dry { RESTORE_DRY } else { RESTORE });
+    out
 }
 
 /* ---------- publish, unpublish, published ---------- */
 
 pub fn publish(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
-    let path = args.need(0, "what to publish — doklin publish <doc or folder>")?;
+    let path = args.need(0, "what to publish — doklin publish <doc>")?;
     args.at_most(1)?;
     let s = session(ctx)?;
     let mut body = json!({ "path": path, "dryRun": ctx.dry_run });
@@ -1066,43 +1076,18 @@ pub fn publish(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     }
     let v = s.client.send("PUT", "pages", &[], &[], Some(Body::Json(&body)))?.json()?;
     ctx.answer(&v, || {
-        let docs = strings(&v["documents"]);
-        let created = v["created"].as_bool().unwrap_or(false);
-        let folder = text(&v, "kind") == "folder";
-        let name = if folder {
-            format!("the folder {}", text(&v, "path"))
-        } else {
-            text(&v, "path").to_string()
-        };
-        let mut out = match (ctx.dry_run, created) {
-            (true, _) => format!("Would publish {} at {}", name, text(&v, "url")),
-            (false, true) => format!("Published {} at {}", name, text(&v, "url")),
-            (false, false) => format!("{} is published at {}", capitalize(&name), text(&v, "url")),
-        };
-        if folder {
-            out.push_str(&format!(
-                " — {} {} public:",
-                plural(docs.len(), "document", "documents"),
-                match (ctx.dry_run, docs.len() == 1) {
-                    (true, _) => "would be",
-                    (false, true) => "is",
-                    (false, false) => "are",
-                }
-            ));
-            for doc in docs.iter().take(40) {
-                out.push_str(&format!("\n  {}", doc));
-            }
-            if docs.len() > 40 {
-                out.push_str(&format!("\n  … and {} more", docs.len() - 40));
-            }
+        let (name, url) = (text(&v, "path"), text(&v, "url"));
+        match (ctx.dry_run, v["created"].as_bool().unwrap_or(false)) {
+            (true, _) => format!("Would publish {} at {}", name, url),
+            (false, true) => format!("Published {} at {}", name, url),
+            (false, false) => format!("{} is published at {}", name, url),
         }
-        out
     });
     Ok(())
 }
 
 pub fn unpublish(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
-    let target = args.need(0, "which page — doklin unpublish <doc, folder or address>")?;
+    let target = args.need(0, "which page — doklin unpublish <doc or address>")?;
     args.at_most(1)?;
     let s = session(ctx)?;
     let mut query = vec![(if args.has("slug") { "slug" } else { "path" }, target)];
@@ -1129,22 +1114,15 @@ pub fn published(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         pages
             .iter()
             .map(|p| {
-                let what = match text(p, "kind") {
-                    "folder" => format!("folder {}/", text(p, "path")),
-                    _ => text(p, "path").to_string(),
-                };
                 let mut notes = Vec::new();
                 if p.get("home").is_some() {
                     notes.push("the home page".to_string());
-                }
-                if p.get("missing").is_some() {
-                    notes.push("its document is gone, so it answers 404".to_string());
                 }
                 if let Some(who) = p.get("byName").and_then(Value::as_str).or_else(|| p.get("by").and_then(Value::as_str)) {
                     notes.push(format!("published by {}", who));
                 }
                 let notes = if notes.is_empty() { String::new() } else { format!("  ({})", notes.join("; ")) };
-                format!("{}  {}{}", text(p, "url"), what, notes)
+                format!("{}  {}{}", text(p, "url"), text(p, "path"), notes)
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -1595,7 +1573,7 @@ mod tests {
         let v = LINKED.all(&[("path", "Library/a")], |q| domain.ask(q)).unwrap();
         assert_eq!(v, json!({ "path": "Library/a", "to": [{ "path": "Library/b" }, { "path": "My files/z" }], "from": from }));
 
-        let page = |slug: &str| json!({ "slug": slug, "url": format!("https://notes.example.com/{}", slug), "kind": "document", "path": "Library/Zed" });
+        let page = |slug: &str| json!({ "slug": slug, "url": format!("https://notes.example.com/{}", slug), "path": "Library/Zed" });
         let domain = Scripted::new(&[json!({ "pages": [page("plan")], "next": 9 }), json!({ "pages": [page("home")] })]);
         let v = PUBLIC.all(&[], |q| domain.ask(q)).unwrap();
         assert_eq!(*domain.asked.borrow(), ["", "after=9"]);
@@ -1681,6 +1659,22 @@ mod tests {
         assert_eq!(words(json!({ "path": "Founders", "kind": "team", "people": [] })), "Founders/  (a private library)");
         assert_eq!(words(json!({ "path": "Shared with me", "kind": "shared" })), "Shared with me/  (what others shared with your person)");
         assert_eq!(words(json!({ "path": "Later", "kind": "something new" })), "Later/", "a kind a newer worker has is still its folder");
+    }
+
+    #[test]
+    fn a_removal_says_which_public_pages_stopped_with_it() {
+        let gone = json!({ "kind": "document", "path": "Library/plan", "versions": ["md", "html"], "unpublished": ["https://notes.example.com/plan"] });
+        assert_eq!(
+            removed_words(&gone, None, false),
+            format!("Removed the document Library/plan (markdown and html), and its comments.\nIts public page at https://notes.example.com/plan stopped with it; restoring the document does not bring it back.\n{}", RESTORE)
+        );
+        let both = json!({ "kind": "document", "path": "Library/plan", "versions": ["md"], "unpublished": ["https://notes.example.com/a", "https://notes.example.com/b"] });
+        assert_eq!(
+            removed_words(&both, None, true),
+            format!("Would remove the document Library/plan (markdown), and its comments.\nIts public pages at https://notes.example.com/a and https://notes.example.com/b would stop with it; restoring the document does not bring them back.\n{}", RESTORE_DRY)
+        );
+        let quiet = json!({ "kind": "document", "path": "Library/plan", "versions": ["md"] });
+        assert_eq!(removed_words(&quiet, None, false), format!("Removed the document Library/plan (markdown), and its comments.\n{}", RESTORE));
     }
 
     #[test]

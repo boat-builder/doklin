@@ -400,10 +400,11 @@ step(
 await page.keyboard.press("Escape");
 await poll(async () => (await tid("publish-pop").count()) === 0);
 
-/* 9b2 — the chip's five states, in words: Live with its address (and the
-   tab's glyph), Not updating while sync is stopped short of the page, Page
-   offline when the page itself is down, and Updating while an edit made here
-   is on its way — which lasts past the save, until a sync completes after it */
+/* 9b2 — the chip's states, in words: Live with its address (and the tab's
+   glyph), Not updating while sync is stopped short of the page, Page offline
+   when the domain doesn't take this Mac's sign-in, and Updating while an
+   edit made here is on its way — which lasts past the save, until a sync
+   completes after it */
 const currentStatus = () => page.evaluate(() => window.__cloud.statuses[0]);
 const patchStatus = async (over) => setStatuses([{ ...(await currentStatus()), ...over }]);
 const chipState = () => tid("live-chip").getAttribute("data-state");
@@ -428,11 +429,8 @@ const stale = await reasonOf();
 await patchStatus({ phase: "revoked" });
 await poll(async () => (await chipState()) === "offline");
 const revokedText = await chipText();
-const livePublic = (await currentStatus()).public;
-await patchStatus({ phase: "idle", public: livePublic.map((p) => ({ ...p, alive: false })) });
-await poll(async () => (await chipState()) === "offline");
-const gone = await reasonOf();
-await patchStatus({ public: livePublic });
+const revoked = await reasonOf();
+await patchStatus({ phase: "idle" });
 await poll(async () => (await chipState()) === "live");
 await page.locator(".milkdown .ProseMirror").first().click();
 await page.keyboard.press("ControlOrMeta+End");
@@ -445,7 +443,7 @@ const updatingAfterSave = (await chipState()) === "updating";
 await patchStatus({ lastSyncMs: Date.now() });
 await poll(async () => (await chipState()) === "live");
 step(
-  "chip states: Live /team-notes (the address its tooltip, the tab's glyph); paused → Not updating and why; revoked, or a page whose note isn't synced → Page offline; an edit → Updating, past the save, until a sync completes after it",
+  "chip states: Live /team-notes (the address its tooltip, the tab's glyph); paused → Not updating and why; revoked → Page offline, and why; an edit → Updating, past the save, until a sync completes after it",
   liveText === "Live/team-notes" &&
     liveTitle === "https://notes.example.com/team-notes" &&
     liveHead.heading.includes("“notes” is live") &&
@@ -455,7 +453,7 @@ step(
     stale.reason.includes("paused") &&
     stale.heading.includes("isn’t updating") &&
     revokedText === "Page offline" &&
-    gone.reason.includes("Not found") &&
+    revoked.reason.includes("doesn't accept this Mac's token") &&
     updatingText === "Updating" &&
     updating.reason === "Your latest changes appear once synced." &&
     updatingAfterSave &&
@@ -468,46 +466,37 @@ step(
 );
 await page.screenshot({ path: SHOTS + "cloud-09b-chip.png" });
 
-/* 9c — the folder dialog from the sidebar */
+/* 9c — a folder has no page: its menu offers none, and a note in it is
+   published on its own */
 await page.locator('[data-tree-path="/docs/Library/Projects"]').click({ button: "right" });
-await poll(async () => (await page.locator(".sidebar-menu-item", { hasText: "Publish folder…" }).count()) === 1);
-await page.locator(".sidebar-menu-item", { hasText: "Publish folder…" }).click();
-await poll(async () => (await dialog("Publish folder").count()) === 1);
-const suggested = await tid("folder-slug").inputValue();
-const folderCount = await tid("folder-count").textContent();
-await tid("folder-title").fill("Projects");
-await tid("folder-desc").fill("What we're building");
-await tid("folder-publish").click();
-await poll(async () => (await dialog("Publish folder").count()) === 0);
-const folderCall = await lastCall("cloud_publish");
-await poll(async () => (await page.locator('[data-tree-path="/docs/Library/Projects"] [data-testid="tree-published"]').count()) === 1);
-step(
-  "folder dialog: a slug suggested from the folder's name, the note count, title and description; Publish sends the folder's path; the folder row gets a dot",
-  suggested === "projects" &&
-    folderCount.includes("1 note") &&
-    folderCall.args.path === "/docs/Library/Projects" &&
-    folderCall.args.slug === "projects" &&
-    folderCall.args.title === "Projects" &&
-    folderCall.args.desc === "What we're building",
-  `${suggested} · ${folderCount}`,
-);
-
-/* 9d — a note inside the published folder: the pill knows its nested address */
+await poll(async () => (await page.locator(".sidebar-menu-item").count()) > 0);
+const folderMenu = await page.locator(".sidebar-menu-item").allTextContents();
+await page.keyboard.press("Escape");
 await page.locator('[data-tree-path="/docs/Library/Projects"]').click(); // folders start closed
 await page.locator('[data-tree-path="/docs/Library/Projects/plan.md"]').click();
 await poll(async () => (await page.locator(".ProseMirror h1").first().textContent())?.includes("Plan"));
 await poll(async () => (await tid("live-chip").getAttribute("data-state")) === "publish");
 await tid("live-chip").click();
-await poll(async () => (await tid("publish-nested").count()) === 1);
-step(
-  "chip (inside a published folder): not published on its own, but 'Already public inside Projects' at the nested address",
-  (await tid("publish-nested").textContent()).includes("notes.example.com/projects/plan"),
-);
+await poll(async () => (await tid("publish-go").count()) === 1);
+await tid("publish-go").click();
+await poll(async () => (await tid("live-chip").getAttribute("data-state")) === "live");
+const planCall = await lastCall("cloud_publish");
+const planSlug = (await tid("publish-url").textContent()).split("/").pop();
 await page.keyboard.press("Escape");
 await poll(async () => (await tid("publish-pop").count()) === 0);
-await page.screenshot({ path: SHOTS + "cloud-10-folder-published.png" });
+await poll(async () => (await page.locator('[data-tree-path="/docs/Library/Projects/plan.md"] [data-testid="tree-published"]').count()) === 1);
+step(
+  "a folder has no page: its menu offers no Publish, and the note inside it is published on its own; the folder's row gets no dot",
+  folderMenu.length > 0 &&
+    !folderMenu.some((t) => /publish/i.test(t)) &&
+    planCall.args.path === "/docs/Library/Projects/plan.md" &&
+    /^[a-z0-9]{8}$/.test(planSlug) &&
+    (await page.locator('[data-tree-path="/docs/Library/Projects"] [data-testid="tree-published"]').count()) === 0,
+  folderMenu.join(" · "),
+);
+await page.screenshot({ path: SHOTS + "cloud-10-note-in-folder-published.png" });
 
-/* 9e — the published list: folders first, home page, stop */
+/* 9d — the published list: one row per note, by path, home page, stop */
 await tid("sync-status").click();
 await poll(async () => (await tid("published-pages").count()) === 1);
 const doorText = await tid("published-pages").textContent();
@@ -519,19 +508,44 @@ const notesRow = page.locator('[data-testid="published-row"][data-slug="team-not
 await notesRow.locator('[data-testid="published-home"]').click();
 await poll(async () => (await lastCall("cloud_set_root")).args.slug === "team-notes");
 await poll(async () => (await notesRow.locator(".published-badge", { hasText: "Home page" }).count()) === 1);
-const projectsRow = page.locator('[data-testid="published-row"][data-slug="projects"]');
-await projectsRow.locator('[data-testid="published-stop"]').click();
-await projectsRow.locator('[data-testid="published-stop-yes"]').click();
-await poll(async () => (await lastCall("cloud_unpublish")).args.slug === "projects");
-await poll(async () => (await tid("published-row").count()) === 1);
 step(
-  "published list: the panel's door counts 2, folders sort first, Use as home page sets the root, Stop asks then removes the folder",
-  doorText === "Published pages (2)" && rowSlugs.join(",") === "projects,team-notes",
+  "published list: the panel's door counts 2, a row for each note in the order of its path, Use as home page sets the root",
+  doorText === "Published pages (2)" && rowSlugs.join(",") === `${planSlug},team-notes`,
   `${doorText} · ${rowSlugs.join(",")}`,
 );
 await page.screenshot({ path: SHOTS + "cloud-11-published-list.png" });
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Published pages").count()) === 0);
+await tid("sync-status").click();
+await poll(async () => (await dialog("Cloud").count()) === 1);
+await page.keyboard.press("Escape");
+await poll(async () => (await dialog("Cloud").count()) === 0);
+
+/* 9e — deleting a folder stops the pages in it, says so, and its Undo
+   brings them back at the same addresses */
+const trashedBefore = await page.evaluate(() => window.__trashed.length);
+await page.locator('[data-tree-path="/docs/Library/Projects"]').click({ button: "right" });
+await poll(async () => (await page.locator(".sidebar-menu-item", { hasText: "Delete" }).count()) === 1);
+await page.locator(".sidebar-menu-item", { hasText: "Delete" }).click();
+await poll(async () => (await page.locator(".toast", { hasText: "Deleted “Projects”" }).count()) === 1);
+const deleteToast = await page.locator(".toast", { hasText: "Deleted “Projects”" }).textContent();
+const trashed = await page.evaluate((from) => window.__trashed.slice(from), trashedBefore);
+await poll(async () => !(await currentStatus()).public.some((p) => p.slug === planSlug));
+const publishesBefore = (await calls("cloud_publish")).length;
+await page.locator(".toast", { hasText: "Deleted “Projects”" }).locator(".toast-btn", { hasText: "Undo" }).click();
+await poll(async () => (await calls("cloud_publish")).length === publishesBefore + 1);
+const republished = await lastCall("cloud_publish");
+await poll(async () => (await currentStatus()).public.some((p) => p.slug === planSlug));
+step(
+  "delete: a folder with a page in it goes to the Trash and the toast names the page that stopped; Undo puts it back and publishes the note again at the same address",
+  trashed.includes("/docs/Library/Projects") &&
+    deleteToast.includes(`Its public page at notes.example.com/${planSlug} stopped with it.`) &&
+    republished.args.path === "/docs/Library/Projects/plan.md" &&
+    republished.args.slug === planSlug &&
+    (await page.evaluate(() => window.__untrashed.includes("/docs/Library/Projects"))),
+  deleteToast,
+);
+await page.screenshot({ path: SHOTS + "cloud-11b-delete-toast.png" });
 
 /* 9f — the sidebar's Stop publishing is immediate and undoable */
 await page.locator('[data-tree-path="/docs/Library/notes.md"]').click({ button: "right" });
@@ -545,8 +559,7 @@ await poll(async () => (await lastCall("cloud_publish")).args.slug === "team-not
 await poll(async () => (await page.locator('[data-tree-path="/docs/Library/notes.md"] [data-testid="tree-published"]').count()) === 1);
 step(
   "sidebar: Stop publishing stops at once and the toast's Undo brings the page back under the same slug",
-  stopToast.includes("Stopped publishing notes.md") &&
-    (await page.locator('[data-tree-path="/docs/Library/Projects"] [data-testid="tree-published"]').count()) === 0,
+  stopToast.includes("Stopped publishing notes.md"),
   stopToast,
 );
 await page.locator('[data-tree-path="/docs/Library/notes.md"]').click();

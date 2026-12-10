@@ -28,7 +28,6 @@ final class EntryActing {
     /// A private library deleted here a moment ago: the way back is offered
     /// at once.
     var deletedLibrary: SpaceStatus?
-    var publishing: PublishTarget?
     /// A folder whose notes are about to be shown as a board, by a tag
     /// asked for first.
     var boarding: String?
@@ -189,9 +188,6 @@ struct EntryActionsHost: ViewModifier {
                 }
             }
             .asking($acting.question)
-            .sheet(item: $acting.publishing) { target in
-                PublishView(workspace: workspace, path: target.path, kind: target.kind) { open(.publishedPages) }
-            }
             .alert("That did not work", isPresented: shown(\.failure)) {
                 Button("OK", role: .cancel) { acting.failure = nil }
             } message: {
@@ -204,11 +200,20 @@ struct EntryActionsHost: ViewModifier {
     }
 
     private var removingWords: String {
-        if case .folder(let dir) = acting.removing {
+        guard let entry = acting.removing else { return "" }
+        let words: String
+        var folder = false
+        if case .folder(let dir) = entry {
+            folder = true
             let count = workspace.files.count(under: dir)
-            return count == 0 ? "The folder is empty." : "The \(count) file\(count == 1 ? "" : "s") in it go from every device that has \(workspace.name). History keeps them, under Recently deleted."
+            words = count == 0 ? "The folder is empty." : "The \(count) file\(count == 1 ? "" : "s") in it go from every device that has \(workspace.name). History keeps them, under Recently deleted."
+        } else {
+            words = "It goes from every device that has \(workspace.name). Its history keeps it, under Recently deleted."
         }
-        return "It goes from every device that has \(workspace.name). Its history keeps it, under Recently deleted."
+        // A page lives as long as its document: what stops with it is said.
+        guard let status = workspace.status else { return words }
+        let going = Publishing.pagesGoing(entry.path, folder: folder, in: status)
+        return Publishing.pagesGoingLine(going, in: status).map { "\(words) \($0)" } ?? words
     }
 
     private func makeNote(in dir: String) {
@@ -383,14 +388,6 @@ struct EntryMenu: View {
                 acting.copying = entry
             } label: {
                 Label("Copy to My files", systemImage: "doc.on.doc")
-            }
-        }
-        if case .folder(let dir) = entry, workspace.mayPublish, workspace.status != nil, workspace.place(of: dir) != .nowhere {
-            Button {
-                acting.publishing = PublishTarget(path: dir, kind: .dir)
-            } label: {
-                let published = workspace.pages(of: dir).contains { $0.kind == .dir }
-                Label(published ? "Edit publishing…" : "Publish folder…", systemImage: "globe")
             }
         }
         if mayChange {

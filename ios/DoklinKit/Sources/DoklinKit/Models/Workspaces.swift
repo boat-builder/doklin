@@ -1068,7 +1068,7 @@ public final class Workspace: Identifiable {
         return status?.leases.first { $0.path == key }
     }
 
-    /// The public pages of a document or folder.
+    /// The public pages of a document.
     public func pages(of path: String) -> [PublicPage] {
         status?.public.filter { $0.path == path } ?? []
     }
