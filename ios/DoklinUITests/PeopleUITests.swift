@@ -417,8 +417,7 @@ final class PeopleUITests: UITestCase {
         // Its people, from the menu on its heading: Sherin and Bea. Cy is
         // added, and taken out again.
         reveal(marked("library-menu"), "the menu on the library's heading").tap()
-        expect(app.buttons["People…"], "People in the library's menu").tap()
-        expect(words("2 people are in it"), "Sherin and Bea, in the library")
+        tap(app.buttons["People…"], "People in the library's menu", for: words("2 people are in it"), "Sherin and Bea, in the library")
         expect(marked("library-member-Bea"), "Bea, in the library")
         tap(marked("library-add-cy@example.com"), "Add, on Cy", for: words("3 people are in it"), "Cy, added to the library")
         record("the library's people")
