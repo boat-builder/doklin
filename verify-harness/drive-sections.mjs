@@ -305,8 +305,8 @@ step(
 );
 
 /* 2c — Library's heading carries what all of Library has: its history
-       (Library's own store), and publishing it. Nothing in Library is shared
-       on its own: it is everyone's. */
+       (Library's own store). A section has no page: only a document does.
+       Nothing in Library is shared on its own: it is everyone's. */
 const libraryMenu = await menuOn(tid("section-library-toggle"));
 await pick("Library history");
 await poll(async () => (await tid("workspace-history").count()) === 1);
@@ -314,36 +314,22 @@ const libraryHistoryRoot = (await versionCalls("versions_snapshots")).at(-1).arg
 const libraryHistoryTitle = (await tid("workspace-history").locator(".modal-title").textContent()).trim();
 await page.keyboard.press("Escape");
 await poll(async () => (await tid("workspace-history").count()) === 0);
-await menuOn(tid("section-library-toggle"));
-await pick("Publish Library");
-await poll(async () => (await dialog("Publish folder").count()) === 1);
-await poll(async () => /\d/.test(await tid("folder-count").textContent()));
-const libraryCount = await tid("folder-count").textContent();
-await tid("folder-publish").click();
-await poll(async () => (await dialog("Publish folder").count()) === 0);
-const libraryPublish = (await lastCall("cloud_publish")).args;
 const libraryNoteMenu = await menuOn(row("/docs/Library/notes.md"));
 await closeMenu();
 const libraryFolderMenu = await menuOn(row("/docs/Library/Projects"));
 await closeMenu();
 step(
-  "Library's heading: Library history… over Library's own store, Publish Library… with its notes counted; a note or a folder in Library has no Share…",
+  "Library's heading: Library history… over Library's own store, and nothing to publish; a note or a folder in Library has no Share…, and a folder no Publish",
   libraryMenu.includes("Library history…") &&
-    libraryMenu.includes("Publish Library…") &&
-    !libraryMenu.some((t) => /workspace/i.test(t)) &&
+    !libraryMenu.some((t) => /workspace|publish/i.test(t)) &&
     libraryHistoryRoot === "/docs/Library" &&
     libraryHistoryTitle === "Library history" &&
-    libraryCount.startsWith("Library — 4 notes will be public") &&
-    libraryPublish.path === "/docs/Library" &&
     !libraryNoteMenu.includes("Share…") &&
     !libraryFolderMenu.includes("Share…") &&
+    !libraryFolderMenu.some((t) => /publish/i.test(t)) &&
     (await tid("share-chip").count()) === 0,
-  `${libraryMenu.join(" · ")} // ${libraryCount.slice(0, 40)}`,
+  libraryMenu.join(" · "),
 );
-await page.evaluate(() => {
-  const s = window.__cloud.statuses[0];
-  window.__setStatuses([{ ...s, public: [] }]);
-});
 
 /* 2d — a new note lands in Library, whatever would have put it at the
        workspace's top: nothing selected, or a stray selected. It is made
@@ -795,7 +781,7 @@ step(
        of which they can take down. The home page is one of Library's. */
 await page.evaluate(() => {
   const s = window.__cloud.statuses[0];
-  const page = (slug, path) => ({ slug, kind: "file", path, title: null, desc: null, by: "Sherin", at: Date.now(), alive: true, root: false });
+  const page = (slug, path) => ({ slug, path, title: null, desc: null, by: "Sherin", at: Date.now(), root: false });
   window.__setStatuses([{ ...s, public: [page("notes", "Library/notes.md"), page("third", "My files/third.md")] }]);
 });
 await tid("sync-status").click();

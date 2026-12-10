@@ -1396,14 +1396,18 @@ async function driveRest(name) {
     taken && (await storedAt(BETA)) !== null && !Object.values((await (await owner("/api/manifest")).json()).public ?? {}).some((e) => e.path === BETA),
     `${asked(from, "PUT", "/api/web/pages").map((a) => `${a.status} ${a.slug}`).join(", ")} — ${(await page.locator('[data-testid="publish-pop"]').innerText().catch(() => "")).replace(/\s+/g, " ")}`,
   );
+  const BETA_SLUG = `beta-${name}`;
+  await page.locator('[data-testid="publish-slug"]').fill(BETA_SLUG);
+  await page.locator('[data-testid="publish-go"]').click();
+  say("…and one that is free is taken", await until(async () => (await publicPage(`/${BETA_SLUG}`)).status === 200, 15_000));
   await page.keyboard.press("Escape");
 
-  const FOLDER = `rest-${name}`;
-  await pick(DIR, "Publish folder…");
-  await page.locator('[data-testid="folder-slug"]').fill(FOLDER);
-  await page.locator('[data-testid="folder-publish"]').click();
-  const folderLive = await until(async () => (await publicPage(`/${FOLDER}/Beta`)).status === 200, 15_000);
-  say("a folder is published, and a note in it answers under the folder's address", folderLive);
+  // A folder has no page: its menu offers none.
+  await row(DIR).click({ button: "right" });
+  await page.locator(".sidebar-menu-item").first().waitFor({ timeout: 10_000 }).catch(() => {});
+  const folderMenu = await page.locator(".sidebar-menu-item").allTextContents();
+  await page.keyboard.press("Escape");
+  say("a folder has no page to publish", folderMenu.length > 0 && !folderMenu.some((t) => /publish/i.test(t)), folderMenu.join(" · "));
 
   await page.locator(".settings-fab").click();
   await page.locator('[data-testid="settings-cloud"]').click();
@@ -1411,21 +1415,21 @@ async function driveRest(name) {
   await page.locator('[data-testid="published-pages"]').click();
   const pageRow = (slug) => page.locator(`[data-testid="published-row"][data-slug="${slug}"]`);
   await pageRow(SLUG).waitFor({ timeout: 10_000 });
-  say("the list of pages has both", (await pageRow(FOLDER).count()) === 1);
+  say("the list of pages has both", (await pageRow(BETA_SLUG).count()) === 1);
   await pageRow(SLUG).locator('[data-testid="published-home"]').click();
   const home = await until(async () => (await (await publicPage("/")).text()).includes(WORD), 15_000);
   say("a page is made the domain's home page", home);
   await pageRow(SLUG).locator('[data-testid="published-home"]').click();
   say("and unmade", await until(async () => !(await (await publicPage("/")).text()).includes(WORD), 15_000));
   from = answered.length;
-  await pageRow(FOLDER).locator('[data-testid="published-stop"]').click();
+  await pageRow(SLUG).locator('[data-testid="published-stop"]').click();
   await page.locator('[data-testid="published-stop-yes"]').click();
-  const stopped = await until(async () => (await publicPage(`/${FOLDER}/Beta`)).status === 404, 15_000);
-  const gone = await until(async () => (await pageRow(FOLDER).count()) === 0, 10_000);
+  const stopped = await until(async () => (await publicPage(`/${SLUG}`)).status === 404, 15_000);
+  const gone = await until(async () => (await pageRow(SLUG).count()) === 0, 10_000);
   say(
     "a page is stopped, and its address stops answering",
     stopped && gone,
-    `${asked(from, "DELETE", "/api/web/pages").map((a) => a.status).join(", ")}; the address answers ${(await publicPage(`/${FOLDER}/Beta`)).status}; ${await pageRow(FOLDER).count()} row(s)`,
+    `${asked(from, "DELETE", "/api/web/pages").map((a) => a.status).join(", ")}; the address answers ${(await publicPage(`/${SLUG}`)).status}; ${await pageRow(SLUG).count()} row(s)`,
   );
   // The pages of sections this person is not in are listed under the rest;
   // here there are none, and what matters is that the domain was asked.
@@ -1437,7 +1441,7 @@ async function driveRest(name) {
   );
   await page.keyboard.press("Escape");
 
-  /* 5 — a delete is asked first */
+  /* 5 — a delete is asked first, and says which page stops with it */
   stage = "a delete is asked first";
   await pick(BETA, "Delete");
   const question = page.locator('[data-testid="question-prompt"]');
@@ -1445,10 +1449,18 @@ async function driveRest(name) {
   const words = (await question.innerText()).replace(/\s+/g, " ");
   await page.locator('[data-testid="question-no"]').click();
   await sleep(500);
-  say("a delete that cannot be taken back is asked first, and Cancel deletes nothing", /Delete “Beta”\?/.test(words) && /this browser can’t bring it back/.test(words) && (await storedAt(BETA)) !== null, words);
+  say(
+    "a delete that cannot be taken back is asked first, says the page that stops with it, and Cancel deletes nothing",
+    /Delete “Beta”\?/.test(words) && /this browser can’t bring it back/.test(words) && new RegExp(`The public page at \\S+/${BETA_SLUG} stops working\\.`).test(words) && (await storedAt(BETA)) !== null && (await publicPage(`/${BETA_SLUG}`)).status === 200,
+    words,
+  );
   await pick(BETA, "Delete");
   await page.locator('[data-testid="question-yes"]').click();
   say("Delete deletes it", (await until(async () => (await storedAt(BETA)) === null, 15_000)) && (await until(async () => (await row(BETA).count()) === 0, 10_000)));
+  say(
+    "…and its page with it: the address answers 404, and the domain holds no page for it",
+    (await until(async () => (await publicPage(`/${BETA_SLUG}`)).status === 404, 15_000)) && !((await (await owner("/api/manifest")).json()).public ?? {})[BETA_SLUG],
+  );
 
   /* 6 — the panel, and the way out */
   stage = "the panel, and the way out";

@@ -784,7 +784,7 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   `engine/src/lib.rs`, **change both**), or the PUT is refused (`400`, a
   sentence): so whoever removes a file removes its pages in the same write
   (the engine's `fold_public`, the worker's `Tx.remove`), and a removal's
-  answer names them (`unpublished`). There are no folder pages.
+  answer names them (`unpublished`). A folder has no page.
 - Only documents, and boards: every file and tombstone names a path `syncs`
   takes (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change both**): the last
   segment, ASCII-lowercased, longer than and ending in `.md` `.markdown`

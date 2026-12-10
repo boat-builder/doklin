@@ -807,7 +807,7 @@ await check("info: a document's versions, comment threads, link and public addre
   return {
     "a document": plan.kind === "document" && plan.path === "Library/Projects/plan" && plan.md.rev === 1 && plan.html.rev === 1 && plan.comments === 0,
     "each version's size": plan.md.size === Buffer.byteLength(SEED_FILES["Projects/plan.md"]) && plan.html.size === Buffer.byteLength(SEED_FILES["Projects/plan.html"]),
-    "its addresses: its own page, and inside the published folder": same(plan.public, [`${WORKER}/plan`, `${WORKER}/projects/plan`]),
+    "its address: its own page": same(plan.public, [`${WORKER}/plan`]),
     "Home is public at / and /home": same(home.public, [`${WORKER}/`, `${WORKER}/home`]),
     "Scratch is not public": scratch.public === undefined,
     "its link, as the app copies it: the markdown's": plan.link === `https://doklin.cc/open#d=${encodeURIComponent(DOMAIN)}&w=${ws}&f=${fidOf("Projects/plan.md")}`,
@@ -1293,45 +1293,38 @@ await check("publish: a document gets an address that answers at once; publishin
   const mine = bySlug(alphaPage.slug);
   const addresses = (await doklin(editorBox, ["info", "Library/Drive/alpha"])).json.public;
   return {
-    "the answer": first.code === 0 && /^[a-z2-9]{8}$/.test(alphaPage.slug) && same(first.json, { slug: alphaPage.slug, url: `${WORKER}/${alphaPage.slug}`, kind: "document", path: "Library/Drive/alpha", documents: ["Library/Drive/alpha"], created: true }),
+    "the answer": first.code === 0 && /^[a-z2-9]{8}$/.test(alphaPage.slug) && same(first.json, { slug: alphaPage.slug, url: `${WORKER}/${alphaPage.slug}`, path: "Library/Drive/alpha", created: true }),
     "publishing answered 201": asked(from)[0] === "PUT pages → 201",
     "the address answers": page.status === 200,
     "again is the same page, and nothing is written": again.code === 0 && again.json.slug === alphaPage.slug && again.json.created === false && again.json.written === false,
     "--slug chooses the address": named.code === 0 && named.json.slug === "beta-page" && named.json.url === `${WORKER}/beta-page` && betaPage.status === 200,
     "--title is the page's title": (await betaPage.text()).includes("Beta, in public"),
-    "published lists it, with who and when": mine.kind === "document" && mine.path === "Library/Drive/alpha" && mine.url === alphaPage.url && mine.by === editor.id && mine.byName === "Editor bot" && Math.abs(Date.now() - mine.at) < 60_000,
+    "published lists it, with who and when": mine.path === "Library/Drive/alpha" && mine.url === alphaPage.url && mine.by === editor.id && mine.byName === "Editor bot" && Math.abs(Date.now() - mine.at) < 60_000,
     "…and its title and description": bySlug("beta-page").title === "Beta, in public" && bySlug("beta-page").desc === "What beta is about",
-    "the pages that were there": bySlug("home").home === true && bySlug("ghost").missing === true && bySlug("projects").kind === "folder" && bySlug("projects").path === "Library/Projects",
+    "the pages that were there, each a document's": bySlug("home").home === true && bySlug("plan").path === "Library/Projects/plan" && bySlug("status").title === "Status" && pages.every((p) => typeof p.path === "string" && p.kind === undefined),
     "info shows the address": same(addresses, [alphaPage.url]),
   };
 });
 
-await check("publish: an address already taken is a conflict (exit 5); one that is no address is bad usage; nothing to publish is exit 3; a folder is looked at with --dry-run, then published", async () => {
+await check("publish: an address already taken is a conflict (exit 5); one that is no address is bad usage; nothing to publish is exit 3; a folder has no page, and is told so", async () => {
   const taken = await doklin(editorBox, ["publish", "Library/Drive/page", "--slug", "plan"]);
   const bad = await doklin(editorBox, ["publish", "Library/Drive/page", "--slug", "No Such Address!"]);
   const missing = await doklin(editorBox, ["publish", "Library/Nope"]);
-  const dry = await doklin(editorBox, ["publish", "Library/Drive/", "--dry-run", "--slug", "drive"]);
-  const before = (await published()).some((p) => p.slug === "drive");
-  const real = await doklin(editorBox, ["publish", "Library/Drive/", "--slug", "drive"]);
-  const after = (await published()).find((p) => p.slug === "drive") ?? {};
-  const addresses = (await doklin(editorBox, ["info", "Library/Drive/alpha"])).json.public;
-  const whole = await doklin(editorBox, ["publish", "Library/", "--dry-run"]);
-  const wholeWords = (await doklin(editorBox, ["publish", "Library/", "--dry-run"], { tty: true })).out;
-  // Every document in the folder, the html-only one among them.
-  const inFolder = ["Library/Drive/Café notes ☕", "Library/Drive/alpha", "Library/Drive/beta", "Library/Drive/page", "Library/Drive/poster"];
+  const before = (await published()).map((p) => p.slug);
+  const folder = await doklin(editorBox, ["publish", "Library/Drive/", "--slug", "drive"]);
+  const bare = await doklin(editorBox, ["publish", "Library/Drive"]);
+  const section = await doklin(editorBox, ["publish", "Library/", "--dry-run"]);
+  const after = (await published()).map((p) => p.slug);
+  const words = (await doklin(editorBox, ["publish", "Library/Drive/alpha"], { tty: true })).out;
   return {
     "an address that is taken": refused(taken, 5, /"plan" is already the address of/) && taken.problem.code === "slug_taken",
     "something that is no address": refused(bad, 2, /an address is 3 to 64 characters/),
-    "nothing there to publish": refused(missing, 3, /nothing at "Library\/Nope" to publish/),
-    "--dry-run lists every document that would become public": dry.code === 0 && dry.json.kind === "folder" && dry.json.path === "Library/Drive" && dry.json.written === false && same([...dry.json.documents].sort(), inFolder),
-    "…and publishes nothing": before === false,
-    "the folder is published": real.code === 0 && real.json.created === true && real.json.url === `${WORKER}/drive` && same([...real.json.documents].sort(), inFolder),
-    "published lists the folder": after.kind === "folder" && after.path === "Library/Drive" && after.byName === "Editor bot",
-    // In the order of their addresses, and the page's own is a random one.
-    "a document in it has two addresses now": same([...addresses].sort(), [alphaPage.url, `${WORKER}/drive/alpha`].sort()),
-    "the address inside the folder answers": (await fetch(`${WORKER}/drive/beta`)).status === 200,
-    "Library/ is every document everyone sees, and nothing of My files'": whole.code === 0 && whole.json.kind === "folder" && whole.json.path === "Library" && whole.json.written === false && whole.json.documents.includes("Library/Home") && inFolder.every((d) => whole.json.documents.includes(d)) && whole.json.documents.every((d) => d.startsWith("Library/")),
-    "…and a person reads it as the folder it is": /Would publish the folder Library at http:\S+ — \d+ documents would be public:\n  Library\/Colours\n/.test(wholeWords),
+    "nothing there to publish": refused(missing, 3, /there is no document at "Library\/Nope" to publish/),
+    "a folder is no page": refused(folder, 2, /^"Library\/Drive" is a folder, and only a document has a page — publish or stop the documents in it one at a time$/),
+    "…named without its slash too": refused(bare, 2, /^"Library\/Drive" is a folder/),
+    "…nor is a section": refused(section, 2, /^"Library" is a folder/),
+    "nothing was published": same(after, before),
+    "a person reads where it is": words === `Library/Drive/alpha is published at ${alphaPage.url}\n`,
   };
 });
 
@@ -1422,7 +1415,7 @@ await check("a dot in a document's own name is no extension: every command takes
   };
 });
 
-await check("rm: one version with --html or --md, never the last; the whole document with its comments; --dry-run only says; a page outlives its document; a plain file is refused", async () => {
+await check("rm: one version with --html or --md, never the last; the whole document with its comments and its page; --dry-run only says; a plain file is refused", async () => {
   const RESTORE = "doklin cannot bring it back. A person can, in the Doklin app: Recently deleted lists it for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash.";
   const rmHelp = await doklin(editorBox, ["help", "rm"]);
   const dry = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--html", "--dry-run"]);
@@ -1431,33 +1424,35 @@ await check("rm: one version with --html or --md, never the last; the whole docu
   const last = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--md"]);
   const noHtml = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--html"]);
   const dryWhole = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--dry-run"]);
+  const dryWords = (await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2", "--dry-run"], { tty: true })).out;
   const stillThere = (await doklin(editorBox, ["info", "Library/Drive/Old/alpha2"])).code === 0;
+  const stillUp = (await fetch(alphaPage.url)).status;
   const whole = await doklin(editorBox, ["rm", "Library/Drive/Old/alpha2.md"]);
   const gone = await doklin(editorBox, ["read", "Library/Drive/Old/alpha2"]);
   const page = await fetch(alphaPage.url);
-  const listed = (await published()).find((p) => p.slug === alphaPage.slug) ?? {};
+  const listed = (await published()).find((p) => p.slug === alphaPage.slug);
   return {
     "--dry-run says what would go": dry.code === 0 && same(dry.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["html"], threadsRemoved: 1, removed: false }),
     "--html removes the html, and the threads that were on it": html.code === 0 && same(html.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["html"], threadsRemoved: 1, restore: RESTORE }),
     "the document keeps its markdown": info.md.file === "alpha2.md" && info.html === undefined && info.comments === 0,
     "the last version cannot go that way": refused(last, 5, /only version/) && last.problem.code === "last_version",
     "a version that is not there is exit 3": refused(noHtml, 3, /no html version/),
-    "rm --dry-run of the document": dryWhole.code === 0 && dryWhole.json.removed === false && stillThere,
-    "the whole document, by either name": whole.code === 0 && same(whole.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["md"], stillPublic: [alphaPage.url], restore: RESTORE }),
+    "rm --dry-run of the document says its page would stop, and stops nothing": dryWhole.code === 0 && dryWhole.json.removed === false && same(dryWhole.json.unpublished, [alphaPage.url]) && stillThere && stillUp === 200,
+    "the whole document, by either name, and the page that stopped with it": whole.code === 0 && same(whole.json, { kind: "document", path: "Library/Drive/Old/alpha2", versions: ["md"], unpublished: [alphaPage.url], restore: RESTORE }),
     "and says who can bring it back, as rm's help does": /only a person can restore it, in the Doklin app/.test(String(rmHelp.out).replace(/\s+/g, " ")),
     "it is gone": refused(gone, 3),
-    "its page answers 404 and is listed as missing": page.status === 404 && listed.missing === true && listed.path === "Library/Drive/Old/alpha2",
+    "its page went with it: the address answers 404 and is listed no more": page.status === 404 && listed === undefined,
     "a plain file is bad usage": refused(await doklin(editorBox, ["rm", "Library/Drive/Old/data.csv", "--json"]), 2, /Doklin syncs markdown and html documents only — "data\.csv" is neither/),
     "what is not there is exit 3": refused(await doklin(editorBox, ["rm", "Library/Nope"]), 3, /there is no document at "Library\/Nope"/),
+    "a person reads which page would stop, and that a restore does not bring it back": dryWords.includes(`\nIts public page at ${alphaPage.url} would stop with it; restoring the document does not bring it back.\n`),
   };
 });
 
-await check("unpublish: by the document, by the folder, by the address, and by the name of a document that is gone; what is not published is exit 3; --dry-run only says", async () => {
+await check("unpublish: by the document, by the address; a folder has no page to stop; what is not published is exit 3; --dry-run only says", async () => {
   const dry = await doklin(editorBox, ["unpublish", "Library/Drive/Old/gamma", "--dry-run"]);
   const stillUp = (await fetch(`${WORKER}/beta-page`)).status;
   const byDocument = await doklin(editorBox, ["unpublish", "Library/Drive/Old/gamma.md"]);
   const down = (await fetch(`${WORKER}/beta-page`)).status;
-  const dead = await doklin(editorBox, ["unpublish", "Library/Drive/Old/alpha2"]);
   const byFolder = await doklin(editorBox, ["unpublish", "Library/Drive/", "--json"]);
   await doklin(editorBox, ["publish", "Library/Drive/page", "--slug", "page-two"]);
   const byAddress = await doklin(editorBox, ["unpublish", "page-two", "--slug"]);
@@ -1467,12 +1462,11 @@ await check("unpublish: by the document, by the folder, by the address, and by t
   return {
     "--dry-run says what would stop": dry.code === 0 && same(dry.json, { stopped: [{ slug: "beta-page", url: `${WORKER}/beta-page` }], written: false }) && stillUp === 200,
     "by the document": byDocument.code === 0 && same(byDocument.json, { stopped: [{ slug: "beta-page", url: `${WORKER}/beta-page` }] }) && down === 404,
-    "by the name of a document that is gone": dead.code === 0 && same(dead.json.stopped, [alphaPage]),
-    "by the folder": byFolder.code === 0 && same(byFolder.json.stopped, [{ slug: "drive", url: `${WORKER}/drive` }]),
+    "a folder has no page to stop": refused(byFolder, 2, /^"Library\/Drive" is a folder, and only a document has a page/),
     "by the address, with --slug": byAddress.code === 0 && byAddress.json.stopped[0].slug === "page-two",
     "by the address alone": byWord.code === 0 && byWord.json.stopped[0].slug === "page-three",
-    "none of them is listed any more": !slugs.some((s) => ["beta-page", "drive", "page-two", "page-three", alphaPage.slug].includes(s)),
-    "the pages that were there still are": ["home", "plan", "projects", "ghost"].every((s) => slugs.includes(s)),
+    "none of them is listed any more": !slugs.some((s) => ["beta-page", "page-two", "page-three", alphaPage.slug].includes(s)),
+    "the pages that were there still are": ["home", "plan", "status"].every((s) => slugs.includes(s)),
     "a document that is not published is exit 3": refused(await doklin(editorBox, ["unpublish", "Library/Scratch"]), 3, /"Library\/Scratch" is not published/),
     "an address nothing is published at is exit 3": refused(await doklin(editorBox, ["unpublish", "nothing-here", "--slug"]), 3, /nothing is published at "nothing-here"/),
   };
@@ -1820,7 +1814,7 @@ if (!canTty) {
     const comment = await t(["comment", "Library/Drive/typed", "--on", "By machine", "-m", "Really?"]);
     const comments = await t(["comments", "Library/Drive/typed"]);
     const mv = await t(["mv", "Library/Drive/typed", "Library/Drive/typed-2", "--dry-run"]);
-    const publish = await t(["publish", "Library/Drive/", "--dry-run"]);
+    const publish = await t(["publish", "Library/Drive/typed", "--dry-run"]);
     const pages = await t(["published"]);
     const search = await t(["search", "by machine"]);
     const rmDry = await t(["rm", "Library/Drive/typed", "--dry-run"]);
@@ -1843,8 +1837,8 @@ if (!canTty) {
       comment: /Started thread #\S+ on "By machine", line 3 in Library\/Drive\/typed\./.test(comment.out),
       comments: /#\S+  markdown, line 3 — on "By machine"/.test(comments.out) && /Terminal bot · \d{4}-\d\d-\d\d \d\d:\d\d UTC: Really\?/.test(comments.out),
       "mv --dry-run": mv.out.includes("Would move the document Library/Drive/typed to Library/Drive/typed-2 (2 files)."),
-      "publish --dry-run": /Would publish the folder Library\/Drive at http:\S+ — \d+ documents would be public:/.test(publish.out) && publish.out.includes("\n  Library/Drive/typed\n"),
-      published: /\/home  Library\/Home  \(the home page; published by /.test(pages.out) && pages.out.includes("its document is gone, so it answers 404"),
+      "publish --dry-run": /^Would publish Library\/Drive\/typed at http:\S+\n$/.test(publish.out),
+      published: /\/home  Library\/Home  \(the home page; published by /.test(pages.out) && /\/status  Library\/Projects\/status  \(published by /.test(pages.out),
       search: search.out.includes("Library/Drive/typed\n  3: By machine.") && search.out.includes("1 document."),
       "rm --dry-run": rmDry.out.includes("Would remove the document Library/Drive/typed (markdown), and its comments.\nRemoving it cannot be undone from here: only a person can restore it, in the Doklin app (doklin help rm).") && !rmDry.out.includes("Trash"),
       rm: rm.out.includes("Removed the document Library/Drive/typed (markdown), and its comments.") && rm.out.includes("keeps a copy in its Trash"),
@@ -1880,8 +1874,9 @@ if (!canTty) {
     const again = await t(["publish", "Library/Pair"]);
     const mv = await t(["mv", "Library/Pair", "Library/Drive/Pair"]);
     const rmHtml = await t(["rm", "Library/Drive/Pair", "--html"]);
-    const rm = await t(["rm", "Library/Drive/Pair"]);
     const unpublish = await t(["unpublish", "pair-page", "--slug"]);
+    await t(["publish", "Library/Drive/Pair", "--slug", "pair-page"]);
+    const rm = await t(["rm", "Library/Drive/Pair"]);
     const file = await t(["info", "Library/Projects/assets/pic.png"]);
     const nothing = await t(["search", "qqzzxxqq"]);
     // Forty-five more documents from a Mac: the next search has reading to do first.
@@ -1906,7 +1901,7 @@ if (!canTty) {
       "publish again": again.out.includes(`Library/Pair is published at ${WORKER}/pair-page`),
       mv: mv.out.includes("Moved the document Library/Pair to Library/Drive/Pair (3 files)."),
       "rm --html": rmHtml.out.includes("Removed the html version of Library/Drive/Pair.") && rmHtml.out.includes("1 comment thread on that version went with it."),
-      "rm, of something published": rm.out.includes(`It stays published at ${WORKER}/pair-page — the page answers 404 until the document is back. Stop with \`doklin unpublish\`.`),
+      "rm, of something published": rm.out.includes(`\nIts public page at ${WORKER}/pair-page stopped with it; restoring the document does not bring it back.\n`),
       unpublish: unpublish.out.includes(`Stopped publishing ${WORKER}/pair-page.`),
       "a plain file, refused in a sentence": file.code === 2 && file.out.includes('doklin: Doklin syncs markdown and html documents only — "pic.png" is neither. Name a document: plan, plan.md or plan.html.'),
       "nothing found": nothing.code === 0 && nothing.out.includes('Nothing has "qqzzxxqq" in its name or its text.'),
@@ -2079,7 +2074,7 @@ await check("many sections: everything shared is a section, and a request opens 
     "a search is read in two pages": foundPages === 2,
     "…and adds them up": found.code === 0 && found.json.total === 14 && found.json.next === undefined && found.json.truncated === undefined && same(found.json.results.map((r) => r.path), paths),
     "what links to a document is looked for in every section": linkedPages === 2 && linked.json.next === undefined && paths.every((p) => linkers.includes(p)) && inOrder(linkers),
-    "the public pages of every section": pagesPages === 2 && pages.json.next === undefined && names.slice(0, 9).every((n) => slugs.includes(`tide-${n}`)) && ["home", "plan", "projects"].every((s) => slugs.includes(s)) && inOrder(slugs),
+    "the public pages of every section": pagesPages === 2 && pages.json.next === undefined && names.slice(0, 9).every((n) => slugs.includes(`tide-${n}`)) && ["home", "plan", "status"].every((s) => slugs.includes(s)) && inOrder(slugs),
   };
   if (canTty) {
     const row = (await doklin(editorBox, ["ls", "My files/many"], { tty: true })).out;
