@@ -91,7 +91,7 @@ fn a_search_waits_for_the_index_on_any_page_and_adds_the_pages_up() {
 
 #[test]
 fn links_and_published_follow_it_too_and_a_cursor_that_stands_still_is_exit_1() {
-    let page = |slug: &str| json!({ "slug": slug, "url": format!("http://notes.test/{}", slug), "kind": "document", "path": "Library/Home", "at": 1 });
+    let page = |slug: &str| json!({ "slug": slug, "url": format!("http://notes.test/{}", slug), "path": "Library/Home", "at": 1 });
     let (home, worker) = logged_in(
         "links",
         vec![
