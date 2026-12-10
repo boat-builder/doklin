@@ -1,37 +1,15 @@
 // What a public URL resolves to, read from the synced tree and handed to the
 // renderer: a note (its blob, frontmatter left off, comments stripped, widths
 // and link records from its sidecar, links resolved against the public
-// map), its html
-// rendition framed or raw, a folder's table of contents, or an html document
-// inside a published folder served by exact path. Nothing else is served:
-// a workspace holds only documents (`syncs`, layout.ts). public.ts decides
-// which of these a request means; render.ts turns the result into HTML.
+// map), or its html rendition framed or raw. Nothing else is served: a page
+// shows one document (manifest.ts). public.ts decides which of these a
+// request means; render.ts turns the result into HTML.
 
 import { WEB_TAG } from "./assets";
 import { notFoundPage } from "./static";
-import { nestedUrl, type DirPage, type PublicMap } from "./publicMap";
-import {
-  deriveDescription,
-  framedPageHtml,
-  leadTitle,
-  markdownHtml,
-  notePageHtml,
-  tocPageHtml,
-  type Crumb,
-  type LinkOutcome,
-  type PageMeta,
-  type TocItem,
-} from "./render";
-import {
-  basename,
-  dirOf,
-  htmlSiblingOf,
-  isHtmlPath,
-  isMarkdownPath,
-  stemOf,
-  type Located,
-  type Workspace,
-} from "./workspace";
+import type { PublicMap } from "./publicMap";
+import { deriveDescription, framedPageHtml, leadTitle, markdownHtml, notePageHtml, type LinkOutcome, type PageMeta } from "./render";
+import { basename, dirOf, htmlSiblingOf, isHtmlPath, isMarkdownPath, stemOf, type Located, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
 import { documentName, isNamedLink, linkKey, normalizePath } from "../../src/docLinks";
 import { splitFrontmatter } from "../../src/frontmatter";
@@ -63,12 +41,9 @@ export type Linked = {
 
 export type NoteOptions = {
   url: URL;
-  /** The canonical path of this page ("/", "/<slug>", "/<dirSlug>/<rel>"). */
+  /** The canonical path of this page ("/" or "/<slug>"). */
   pagePath: string;
-  /** The folder page this note was reached through, if any: links prefer staying inside it. */
-  dirSlug: string | null;
-  crumb: Crumb | null;
-  /** The public entry's own title and description, when the note has an entry of its own. */
+  /** The page's own title and description, when its publisher gave them. */
   title?: string;
   desc?: string;
   /** "md" forces the markdown rendering of a note that has an html rendition. */
@@ -95,7 +70,7 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
       pageUrl,
       ogType: "article",
     };
-    return html(framedPageHtml({ meta, crumb: o.crumb, hasMd: false, rawUrl }));
+    return html(framedPageHtml({ meta, hasMd: false, rawUrl }));
   }
   if (!isMarkdownPath(path)) return notFoundPage();
 
@@ -114,17 +89,17 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
   const meta: PageMeta = { title, description, hostname: o.url.hostname, pageUrl, ogType: "article" };
 
   if (hasHtml && o.view !== "md") {
-    return html(framedPageHtml({ meta, crumb: o.crumb, hasMd: true, rawUrl }));
+    return html(framedPageHtml({ meta, hasMd: true, rawUrl }));
   }
 
   const sidecar = await ws.meta(stemOf(path));
-  const links = linkResolver(linked, dirOf(path), o.dirSlug, sidecar?.links ?? []);
+  const links = linkResolver(linked, dirOf(path), sidecar?.links ?? []);
   const bodyHtml = markdownHtml(body, { tcols: sidecar?.tcols ?? [], links });
   // The name above a note in the app is its file's, so a note seldom opens
   // with a heading of its own: the page draws its title there instead. One
   // that does keeps its own, so the page never says it twice.
   const heading = lead ? null : title;
-  return html(notePageHtml({ meta, crumb: o.crumb, hasHtml, heading, bodyHtml, webTag: WEB_TAG }));
+  return html(notePageHtml({ meta, hasHtml, heading, bodyHtml, webTag: WEB_TAG }));
 }
 
 /** Resolve a link written inside a note (`./plan.md`, `../x/y.md`) to a workspace path, or null when it isn't one. */
@@ -155,10 +130,9 @@ function documentOf(ws: Workspace, fid: string): Located | null {
 }
 
 /**
- * A link in a public page is rewritten to its document's public URL when
- * that is public — inside this published folder, on its own slug, or inside
- * another — and dropped to its words otherwise. Anything that isn't a link
- * to a document is left alone.
+ * A link in a public page is rewritten to its document's page when it has
+ * one, and dropped to its words otherwise. Anything that isn't a link to a
+ * document is left alone.
  *
  * A link with a record (`link`, src/metaFile.ts) goes by its file id, never
  * by its path, and a named one shows its document's name now. So does a
@@ -166,11 +140,11 @@ function documentOf(ws: Workspace, fid: string): Located | null {
  * outsider is taken to the page, not to doklin.cc. A link without a record
  * goes by its path, inside this page's own section.
  */
-function linkResolver(linked: Linked, fromDir: string, dirSlug: string | null, records: LinkRecord[]) {
+function linkResolver(linked: Linked, fromDir: string, records: LinkRecord[]) {
   const { ws, pub, library } = linked;
   const byId = (fid: string): { path: string; url: string | null } | null => {
     const own = documentOf(ws, fid);
-    if (own) return { path: own.file.path, url: pub.urlFor(own.file.path, dirSlug) };
+    if (own) return { path: own.file.path, url: pub.urlFor(own.file.path) };
     const shared = library ? documentOf(library.ws, fid) : null;
     return shared && library ? { path: shared.file.path, url: library.pub.urlFor(shared.file.path) } : null;
   };
@@ -196,13 +170,8 @@ function linkResolver(linked: Linked, fromDir: string, dirSlug: string | null, r
     // document has a page: a link to a sidecar or a board's file is words.
     const exact = ws.fileAt(target.path);
     const file = (exact && documentOf(ws, exact.fid)) ?? ws.noteAt(target.path);
-    if (file) {
-      const url = pub.urlFor(file.file.path, dirSlug);
-      return url ? { kind: "rewrite", href: `${url}${target.fragment}` } : { kind: "text" };
-    }
-    const folder = pub.dirPage(target.path);
-    if (folder) return { kind: "rewrite", href: `/${folder.slug}${target.fragment}` };
-    return { kind: "text" };
+    const url = file ? pub.urlFor(file.file.path) : null;
+    return url ? { kind: "rewrite", href: `${url}${target.fragment}` } : { kind: "text" };
   };
 }
 
@@ -217,13 +186,12 @@ export async function rawRendition(ws: Workspace, loc: Located): Promise<Respons
 }
 
 /**
- * An html document served as itself: a note's rendition, or an html page in
- * a published folder by its exact path. Under a sandbox, so its scripts run
- * under an opaque origin whether it is framed by the note's page or opened
- * directly. Any other file is not served: a note's picture is its alt text
+ * An html document served as itself: a note's rendition, or a published
+ * html document's own. Under a sandbox, so its scripts run under an opaque
+ * origin whether it is framed by the note's page or opened directly. Any other file is not served: a note's picture is its alt text
  * (render.ts), because pictures stay on the device that has them.
  */
-export async function htmlFile(ws: Workspace, loc: Located): Promise<Response> {
+async function htmlFile(ws: Workspace, loc: Located): Promise<Response> {
   if (!isHtmlPath(loc.file.path)) return notFoundPage();
   const obj = await ws.bytes(loc);
   if (!obj) return notFoundPage();
@@ -236,35 +204,4 @@ export async function htmlFile(ws: Workspace, loc: Located): Promise<Response> {
       "content-security-policy": "sandbox allow-scripts allow-popups",
     },
   });
-}
-
-/* ---------- Folders ---------- */
-
-/** A folder page's heading: the owner's title, else the folder's name, else the workspace's. */
-export const dirTitle = (ws: Workspace, dir: DirPage): string =>
-  dir.entry.title?.trim() || basename(dir.entry.path) || ws.name;
-
-/** A published folder: every note under it, as a table of contents at Notion-style nested URLs. */
-export function tocPage(ws: Workspace, dir: DirPage, o: { url: URL; pagePath: string }): Response {
-  const notes = ws.children(dir.entry.path);
-  const prefix = dir.entry.path ? `${dir.entry.path}/` : "";
-  const items: TocItem[] = notes.map((loc) => {
-    const rel = loc.file.path.slice(prefix.length);
-    return { title: stemOf(basename(rel)), path: rel, href: nestedUrl(dir, loc.file.path) };
-  });
-  const newest = notes.reduce((n, loc) => Math.max(n, loc.file.mtime ?? 0), 0);
-  const updatedLabel =
-    newest > 0
-      ? new Date(newest).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })
-      : null;
-  const title = dirTitle(ws, dir);
-  const description = dir.entry.desc?.trim() ?? "";
-  const meta: PageMeta = {
-    title,
-    description: description || `${items.length} ${items.length === 1 ? "page" : "pages"} on ${o.url.hostname}`,
-    hostname: o.url.hostname,
-    pageUrl: `${o.url.origin}${o.pagePath}`,
-    ogType: "website",
-  };
-  return html(tocPageHtml({ meta, title, description, items, updatedLabel }));
 }

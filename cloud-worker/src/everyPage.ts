@@ -5,7 +5,7 @@
 // private, though: its address answers the whole internet. So an owner is
 // told what the internet is told — the address, the page's title, who
 // published it and when — and nothing more: not which section it is in, not
-// the file's path, not whether its file is still there.
+// the file's path.
 //
 // Taking a page down edits that section's public map the way one of its own
 // people would (commit.ts), so their Macs hear of it as any other change.
@@ -18,11 +18,10 @@ import type { Manifest, PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
 import { withDb } from "./schema";
 import { sharedEnv, spaceStore } from "./spaces";
-import { basename } from "./workspace";
+import { basename, readManifest } from "./workspace";
 
 export type EveryPage = {
   slug: string;
-  kind: "file" | "dir";
   title: string;
   /** Who published it, as a name; "" when nobody signed it. */
   by: string;
@@ -37,22 +36,24 @@ const MAX_SPACES_READ = 40;
 
 const DOC_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 
-async function readPublic(env: Env): Promise<{ name: string; map: Record<string, PublicEntry> } | null> {
+/** A section's pages, each with the title it goes by: its publisher's, else
+ *  its document's name. A page is read as the worker reads every manifest:
+ *  only while its document is there (workspace.ts). */
+async function readPublic(env: Env): Promise<Map<string, { entry: PublicEntry; title: string }> | null> {
   const obj = await env.DATA.get(MANIFEST_KEY);
   if (!obj) return null;
+  let m: Manifest;
   try {
-    const m = (await obj.json()) as Manifest;
-    return { name: m.name ?? "", map: m.public ?? {} };
+    m = readManifest(await obj.json());
   } catch {
     return null;
   }
+  const out = new Map<string, { entry: PublicEntry; title: string }>();
+  for (const [slug, entry] of Object.entries(m.public ?? {})) {
+    out.set(slug, { entry, title: entry.title?.trim() || basename(m.files[entry.file].path).replace(DOC_EXT_RE, "") });
+  }
+  return out;
 }
-
-/** What the page calls itself when its publisher gave it no title: the
- *  document's name, the folder's, or — for a whole section — the section's. */
-const titleOf = (entry: PublicEntry, sectionName: string): string =>
-  entry.title?.trim() ||
-  (entry.kind === "file" ? basename(entry.path).replace(DOC_EXT_RE, "") : basename(entry.path) || sectionName);
 
 /**
  * Every page the domain serves. `truncated` when more spaces hold addresses
@@ -71,10 +72,9 @@ export async function listEveryPage(env: Env): Promise<{ pages: EveryPage[]; tru
   });
   if (rows === null) return null;
   const names = new Map((await listDirectory(shared))?.map((p) => [p.id, p.name]) ?? []);
-  const page = (slug: string, entry: PublicEntry, sectionName: string, isShared: boolean): EveryPage => ({
+  const page = (slug: string, { entry, title }: { entry: PublicEntry; title: string }, isShared: boolean): EveryPage => ({
     slug,
-    kind: entry.kind,
-    title: titleOf(entry, sectionName),
+    title,
     by: entry.by ? (names.get(entry.by) ?? entry.by) : "",
     at: entry.at,
     shared: isShared,
@@ -83,8 +83,7 @@ export async function listEveryPage(env: Env): Promise<{ pages: EveryPage[]; tru
   const pages: EveryPage[] = [];
   // The shared map is the truth about what the shared workspace serves: its
   // claims in the registry are best effort (addresses.ts).
-  const own = await readPublic(shared);
-  for (const [slug, entry] of Object.entries(own?.map ?? {})) pages.push(page(slug, entry, own?.name ?? "", true));
+  for (const [slug, found] of (await readPublic(shared)) ?? []) pages.push(page(slug, found, true));
 
   const bySpace = new Map<string, string[]>();
   for (const row of rows) bySpace.set(row.space_id, [...(bySpace.get(row.space_id) ?? []), row.slug]);
@@ -92,8 +91,8 @@ export async function listEveryPage(env: Env): Promise<{ pages: EveryPage[]; tru
   for (const id of spaces.slice(0, MAX_SPACES_READ)) {
     const theirs = await readPublic(spaceStore(shared, id));
     for (const slug of bySpace.get(id) ?? []) {
-      const entry = theirs?.map[slug];
-      if (entry) pages.push(page(slug, entry, theirs.name, false));
+      const found = theirs?.get(slug);
+      if (found) pages.push(page(slug, found, false));
     }
   }
   pages.sort((a, b) => a.slug.localeCompare(b.slug));

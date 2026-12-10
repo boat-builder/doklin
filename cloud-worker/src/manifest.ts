@@ -26,6 +26,7 @@ import {
   SLUG_RE,
   SPACE_ID_RE,
   UNSYNCED_SENTENCE,
+  isDocument,
   syncs,
   validPath,
 } from "./layout";
@@ -50,33 +51,21 @@ export type ManifestFile = {
 export type Tombstone = { path: string; rev: number; ts: number; by: string; to?: string };
 
 /**
- * The public map, keyed by slug. A file entry references the fileId (so a
- * rename carries the page for free) and snapshots the path (so a file
- * deleted and recreated at the same path can be re-bound); a folder entry is
- * keyed by path and exposes every note under it. `root` on at most one
- * entry makes it the page at `/`.
+ * The public map, keyed by slug. Each entry is the page of one document, by
+ * the id of the file it shows — its markdown, else its html — so a rename
+ * carries the page. A page lives as long as its file: whoever removes a file
+ * removes its pages in the same write, and a PUT naming a file the manifest
+ * does not hold is refused. `root` on at most one entry makes it the page at
+ * `/`.
  */
-export type PublicEntry =
-  | {
-      kind: "file";
-      file: string;
-      path: string;
-      title?: string;
-      desc?: string;
-      root?: boolean;
-      by: string;
-      at: number;
-    }
-  | {
-      kind: "dir";
-      /** "" is the workspace root itself. */
-      path: string;
-      title?: string;
-      desc?: string;
-      root?: boolean;
-      by: string;
-      at: number;
-    };
+export type PublicEntry = {
+  file: string;
+  title?: string;
+  desc?: string;
+  root?: boolean;
+  by: string;
+  at: number;
+};
 
 /**
  * Where a share sits in the section it is in, keyed by the share's id. Who
@@ -193,14 +182,12 @@ function validateTombstones(tombstones: unknown): string | null {
 }
 
 /**
- * The public map: slug grammar, reserved words, kinds, well-formed
- * references, at most one root. References are checked for shape, not for
- * existence: an entry deliberately outlives its file (the page 404s while
- * the file is gone and comes back when the file does), and a folder entry
- * may cover a folder that is empty now. The page at `/` is the shared
- * workspace's to name: a space's map has none.
+ * The public map: slug grammar, reserved words, at most one root, and each
+ * page a page of a document the manifest holds — never of a sidecar or a
+ * board's file, and never of a file that is gone. The page at `/` is the
+ * shared workspace's to name: a space's map has none.
  */
-function validatePublic(map: unknown, of: ManifestOf): string | null {
+function validatePublic(map: unknown, files: Record<string, unknown>, of: ManifestOf): string | null {
   if (map === undefined) return null;
   if (!isObject(map)) return "public must be an object";
   const slugs = Object.keys(map);
@@ -210,19 +197,10 @@ function validatePublic(map: unknown, of: ManifestOf): string | null {
     if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) return `invalid slug: ${slug}`;
     const e = map[slug];
     if (!isObject(e)) return `invalid public entry: ${slug}`;
-    if (e.kind === "file") {
-      if (typeof e.file !== "string" || !ID_RE.test(e.file)) return `invalid file for ${slug}`;
-      if (!validPath(e.path)) return `invalid path for ${slug}`;
-      if (!syncs(e.path)) return unsynced(e.path);
-      if (isBoardsFile(e.path)) return `a page shows a document or a folder, and "${e.path}" is neither`;
-    } else if (e.kind === "dir") {
-      if (typeof e.path !== "string" || (e.path !== "" && !validPath(e.path))) {
-        return `invalid path for ${slug}`;
-      }
-      if (of === "document") return ONE_DOCUMENT_SENTENCE;
-    } else {
-      return `invalid kind for ${slug}`;
-    }
+    if (typeof e.file !== "string" || !ID_RE.test(e.file)) return `invalid file for ${slug}`;
+    const file = Object.hasOwn(files, e.file) ? files[e.file] : undefined;
+    if (!isObject(file)) return `the page at ${slug} shows a file that is not here`;
+    if (typeof file.path !== "string" || !isDocument(file.path)) return `a page shows a document, and "${String(file.path)}" is not one`;
     if (!optionalText(e.title, MAX_TITLE_LEN)) return `invalid title for ${slug}`;
     if (!optionalText(e.desc, MAX_DESC_LEN)) return `invalid desc for ${slug}`;
     if (!isAuthor(e.by)) return `invalid by for ${slug}`;
@@ -298,28 +276,8 @@ export function validateManifest(data: unknown, of: ManifestOf): ManifestProblem
   const problem =
     validateFiles(data.files, of) ??
     validateTombstones(data.tombstones) ??
-    validatePublic(data.public, of) ??
+    validatePublic(data.public, data.files as Record<string, unknown>, of) ??
     validateTags(data.tags, of) ??
     validateMounts(data.mounts, of);
   return problem ? bad(problem) : null;
-}
-
-/**
- * `data` without the files, tombstones and pages of a file that `syncs`
- * says no to — what the worker's own write makes of a stored manifest that
- * still lists one (commit.ts), so that the write cleans it, as the engine's
- * does (`build_manifest`). An entry this cannot read is left for
- * `validateManifest` to refuse.
- */
-export function withoutUnsynced(data: unknown): unknown {
-  if (!isObject(data)) return data;
-  const keep = (map: unknown, kept: (e: Record<string, unknown>) => boolean): unknown =>
-    isObject(map) ? Object.fromEntries(Object.entries(map).filter(([, e]) => !isObject(e) || kept(e))) : map;
-  const synced = (e: Record<string, unknown>): boolean => typeof e.path !== "string" || syncs(e.path);
-  return {
-    ...data,
-    files: keep(data.files, synced),
-    ...(data.tombstones === undefined ? {} : { tombstones: keep(data.tombstones, synced) }),
-    ...(data.public === undefined ? {} : { public: keep(data.public, (e) => e.kind !== "file" || synced(e)) }),
-  };
 }

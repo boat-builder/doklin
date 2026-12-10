@@ -15,12 +15,11 @@
 //   · a move changes `path` and bumps `rev`, and keeps the hash — a Mac
 //     renames in place when the bytes did not change;
 //   · a delete removes the entry and leaves a tombstone one revision on, so a
-//     Mac moves its clean copy to the Trash and keeps an edited one;
+//     Mac moves its clean copy to the Trash and keeps an edited one — and
+//     takes the file's pages with it, as the engine's does: a page lives as
+//     long as its file (manifest.ts);
 //   · `seq` goes up by one, and the manifest still passes `validateManifest`
 //     — the same check a Mac's PUT goes through;
-//   · nothing outside `syncs` (layout.ts) is in it: a file, tombstone or page
-//     of one that the stored manifest still lists is left out, as the engine
-//     leaves it out of the manifests it writes;
 //   · an address the change adds to the public map is claimed before the
 //     manifest is stored, and one it drops is let go after (addresses.ts).
 //
@@ -38,7 +37,7 @@ import { claimAddresses, releaseAddresses, takenError, type Claim } from "./addr
 import { randomHex, sha256Hex } from "./crypto";
 import type { Env } from "./env";
 import { MANIFEST_KEY, MAX_FILE_BYTES, MAX_MANIFEST_BYTES, blobKey } from "./layout";
-import { validateManifest, withoutUnsynced, type Manifest, type ManifestFile } from "./manifest";
+import { validateManifest, type Manifest, type ManifestFile } from "./manifest";
 import { mounted, unmounted, type At } from "./mount";
 import { kindOf, noteEtag, spaceOf } from "./spaces";
 
@@ -146,14 +145,25 @@ export class Tx {
     this.dirty = true;
   }
 
-  /** Delete a file, leaving the tombstone a Mac honours. With `to` it was
-   *  not deleted but moved to another section — that space's id, "" for the
+  /** The addresses this change stopped by removing the files they showed. */
+  readonly unpublished: string[] = [];
+
+  /** Delete a file, leaving the tombstone a Mac honours, and stop its pages:
+   *  a page lives as long as its file, as the engine keeps it
+   *  (`build_manifest`, engine/src/cloud/unit.rs). With `to` it was not
+   *  deleted but moved to another section — that space's id, "" for the
    *  shared workspace — which is what a Mac's own move across sections
-   *  writes (`Tombstone::to`, engine/src/cloud/manifest.rs). */
+   *  writes (`Tombstone::to`, engine/src/cloud/manifest.rs); a page that
+   *  goes with it is that move's to carry (changes.ts). */
   remove(fid: string, to?: string): void {
     const file = this.m.files[fid];
     if (!file) return;
     delete this.m.files[fid];
+    for (const [slug, page] of Object.entries(this.m.public ?? {})) {
+      if (page.file !== fid) continue;
+      delete this.m.public![slug];
+      this.unpublished.push(slug);
+    }
     this.m.tombstones ??= {};
     this.m.tombstones[fid] = {
       path: file.path,
@@ -239,15 +249,14 @@ export async function commit<T>(
     } catch {
       raw = null;
     }
-    const parsed = withoutUnsynced(raw);
-    if (validateManifest(parsed, of) !== null) {
+    if (validateManifest(raw, of) !== null) {
       return new Refusal(409, "this workspace's manifest is not one this worker can change — open it in Doklin first");
     }
-    const tx = new Tx(env, mounted(parsed as Manifest, at), by);
+    const parsed = raw as Manifest;
+    const addresses = new Set(Object.keys(parsed.public ?? {}));
+    const tx = new Tx(env, mounted(parsed, at), by);
     const before = named(tx.m);
     lastSeen = before;
-    // As stored: a page left out above is an address this write gives up.
-    const addresses = new Set(Object.keys((raw as Manifest).public ?? {}));
 
     const value = await change(tx);
     if (value instanceof Refusal) {
@@ -256,7 +265,7 @@ export async function commit<T>(
     }
     if (!tx.changed) {
       await sweep(before);
-      return { value, etag: obj.etag, over: obj.etag, manifest: parsed as Manifest, wrote: false };
+      return { value, etag: obj.etag, over: obj.etag, manifest: parsed, wrote: false };
     }
 
     const next = unmounted(tx.m, at);

@@ -32,7 +32,6 @@
 
 import type { Env } from "./env";
 import { BLOBS_PREFIX, MANIFEST_KEY, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
-import { withoutUnsynced } from "./manifest";
 import { withDb } from "./schema";
 import { dropMount } from "./mounts";
 import { eraseSpace, parentIdOf, spaceStore } from "./spaces";
@@ -224,16 +223,15 @@ async function sweepSection(env: Env, now: number, budget: Budget, report: Sweep
 
 /**
  * The copies a section's manifest points at — `blobs/<fileId>/<hash>` for
- * every file it holds, read as the worker reads a manifest (a file outside
- * what syncs is not held). No manifest names none; one that cannot be read
- * is null, and its section is left alone rather than swept on a guess.
+ * every file it holds. No manifest names none; one that cannot be read is
+ * null, and its section is left alone rather than swept on a guess.
  */
 async function namedCopies(env: Env): Promise<Set<string> | null> {
   const obj = await env.DATA.get(MANIFEST_KEY);
   if (!obj) return new Set();
   let data: unknown;
   try {
-    data = withoutUnsynced(await obj.json());
+    data = await obj.json();
   } catch {
     return null;
   }

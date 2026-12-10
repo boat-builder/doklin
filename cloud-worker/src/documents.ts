@@ -17,8 +17,7 @@
 import { Refusal } from "./commit";
 import { UNSYNCED_SENTENCE, validPath } from "./layout";
 import type { Manifest, ManifestFile } from "./manifest";
-import { nestedUrl } from "./publicMap";
-import { MD_EXT_RE, basename, dirOf, isHtmlPath, isMarkdownPath } from "./workspace";
+import { MD_EXT_RE, basename, dirOf, isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { META_SUFFIX } from "../../src/metaFile";
 
@@ -291,26 +290,17 @@ export function htmlBehind(doc: Doc): boolean {
 }
 
 /**
- * Every address a document is public at: a page of its own, the domain root
- * when that page is the home page, and its place inside each published folder
- * that covers it. Its two versions share one address.
+ * Every address a document is public at: its pages, and the domain root when
+ * one of them is the home page. Its two versions share one address.
  */
 export function addressesOf(m: Manifest, origin: string, doc: Doc): string[] {
-  const primary = primaryOf(doc);
-  if (!primary) return [];
-  const path = primary.file.path;
   const fids = [doc.md?.fid, doc.html?.fid].filter((f): f is string => f !== undefined);
   const out: string[] = [];
   for (const slug of Object.keys(m.public ?? {}).sort()) {
     const entry = m.public![slug];
-    if (entry.kind === "file") {
-      if (!fids.includes(entry.file)) continue;
-      if (entry.root) out.push(`${origin}/`);
-      out.push(`${origin}/${slug}`);
-    } else if (entry.path === "" || path.startsWith(`${entry.path}/`)) {
-      // A note at its name, an html document at its exact path (pages.ts).
-      if (isMarkdownPath(path) || isHtmlPath(path)) out.push(`${origin}${nestedUrl({ slug, entry }, path)}`);
-    }
+    if (!fids.includes(entry.file)) continue;
+    if (entry.root) out.push(`${origin}/`);
+    out.push(`${origin}/${slug}`);
   }
   return out;
 }
@@ -326,22 +316,6 @@ export function docRow(doc: Doc): DocRow {
 
 const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: "base" });
 
-/** Every document under a folder ("" is the whole workspace), sidecars folded away. */
-export function documentsUnder(index: Index, dir: string): Doc[] {
-  const prefix = dir ? `${dir.toLowerCase()}/` : "";
-  const seen = new Set<string>();
-  const out: Doc[] = [];
-  for (const f of Object.values(index.files)) {
-    const lower = f.path.toLowerCase();
-    if (prefix && !lower.startsWith(prefix)) continue;
-    if (!isMarkdownPath(f.path) && !isHtmlPath(f.path)) continue;
-    const { stem } = nameOf(f.path);
-    if (seen.has(stem.toLowerCase())) continue;
-    seen.add(stem.toLowerCase());
-    out.push(index.doc(stem));
-  }
-  return out.sort((a, b) => byName(a.stem, b.stem));
-}
 
 /**
  * What a folder holds: its folders and its documents. Not deep, only what

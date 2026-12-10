@@ -148,10 +148,19 @@ export const MAX_VERSION_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 export const MAX_VERSION_BLOB_BYTES = MAX_FILE_BYTES;
 export const MAX_VERSION_SNAPSHOTS = 2000;
 
-/** What a file's name has to end in for Doklin to sync it: a markdown or an
- *  html document, or a document's comments (`<stem>.meta.jsonl`). Lowercased
- *  ASCII-only, as the engine lowercases it. */
-const SYNCED_SUFFIXES = [".md", ".markdown", ".mdown", ".mkd", ".html", ".meta.jsonl"] as const;
+/** What a document's name ends in: markdown or html. Lowercased ASCII-only,
+ *  as the engine lowercases it (`DOCUMENT_SUFFIXES`, engine/src/lib.rs —
+ *  change both). */
+const DOCUMENT_SUFFIXES = [".md", ".markdown", ".mdown", ".mkd", ".html"] as const;
+
+/** What a file's name has to end in for Doklin to sync it: a document, or a
+ *  document's comments (`<stem>.meta.jsonl`). */
+const SYNCED_SUFFIXES = [...DOCUMENT_SUFFIXES, ".meta.jsonl"] as const;
+
+const endsIn = (path: string, suffixes: readonly string[]): boolean => {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return suffixes.some((suffix) => name.length > suffix.length && name.endsWith(suffix));
+};
 
 /**
  * Whether Doklin syncs the file at `path`: a document, a document's
@@ -165,10 +174,14 @@ const SYNCED_SUFFIXES = [".md", ".markdown", ".mdown", ".mkd", ".html", ".meta.j
  * only the apps read it, and no agent surface shows it (documents.ts).
  */
 export function syncs(path: string): boolean {
-  if (isBoardsFile(path)) return true;
-  const name = path.slice(path.lastIndexOf("/") + 1).replace(/[A-Z]/g, (c) => c.toLowerCase());
-  return SYNCED_SUFFIXES.some((suffix) => name.length > suffix.length && name.endsWith(suffix));
+  return isBoardsFile(path) || endsIn(path, SYNCED_SUFFIXES);
 }
+
+/** Whether the file at `path` is a document: a markdown or an html file. Of
+ *  the files that sync, only a document has a page; a sidecar is its
+ *  document's, and `boards.json` its folder's (`is_document`,
+ *  engine/src/lib.rs — change both). */
+export const isDocument = (path: string): boolean => endsIn(path, DOCUMENT_SUFFIXES);
 
 /** What each kind of file that syncs is stored as. */
 const CONTENT_TYPES: Record<string, string> = {

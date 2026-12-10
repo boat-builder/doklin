@@ -20,7 +20,7 @@
 // A browser names a section's paths as the section stores them, and mounts
 // every one at "" (webCall.ts): "" is the stored form itself.
 
-import type { Manifest, ManifestFile, Mount, PublicEntry, Tombstone } from "./manifest";
+import type { Manifest, ManifestFile, Mount, Tombstone } from "./manifest";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /** Where a section's paths are, as its person names them. */
@@ -46,8 +46,8 @@ function renamed(name: string, from: string, to: string): string {
   return same(stem, from) ? `${to}${rest}` : name;
 }
 
-/** `path` as its person names it. The section itself — a published folder's
- *  `""`, a share at its top — is the folder the section is at. */
+/** `path` as its person names it. The section itself — `""`, as a share at
+ *  its top says it — is the folder the section is at. */
 export function shownPath(at: At, path: string): string {
   const said = at.named && path !== "" ? renamed(path, at.named.stored, at.named.shown) : path;
   if (at.mount === "") return said;
@@ -74,11 +74,9 @@ export function mounted(m: Manifest, at: At): Manifest {
   for (const [fid, f] of Object.entries(m.files)) files[fid] = { ...f, path: shownPath(at, f.path) };
   const tombstones: Record<string, Tombstone> = {};
   for (const [fid, t] of Object.entries(m.tombstones ?? {})) tombstones[fid] = { ...t, path: shownPath(at, t.path) };
-  const map: Record<string, PublicEntry> = {};
-  for (const [slug, e] of Object.entries(m.public ?? {})) map[slug] = { ...e, path: shownPath(at, e.path) };
   const mounts: Record<string, Mount> = {};
   for (const [id, mount] of Object.entries(m.mounts ?? {})) mounts[id] = { ...mount, dir: shownPath(at, mount.dir) };
-  return { ...m, files, tombstones, public: map, mounts };
+  return { ...m, files, tombstones, mounts };
 }
 
 /**
@@ -100,17 +98,11 @@ export function unmounted(m: Manifest, at: At): Manifest | { outside: string } {
     if (path === null) return { outside: t.path };
     tombstones[fid] = { ...t, path };
   }
-  const map: Record<string, PublicEntry> = {};
-  for (const [slug, e] of Object.entries(m.public ?? {})) {
-    const path = storedPath(at, e.path, e.kind === "dir");
-    if (path === null) return { outside: e.path };
-    map[slug] = { ...e, path };
-  }
   const mounts: Record<string, Mount> = {};
   for (const [id, mount] of Object.entries(m.mounts ?? {})) {
     const dir = storedPath(at, mount.dir, true);
     if (dir === null) return { outside: mount.dir };
     mounts[id] = { ...mount, dir };
   }
-  return { ...m, files, tombstones, public: map, ...(m.mounts === undefined ? {} : { mounts }) };
+  return { ...m, files, tombstones, ...(m.mounts === undefined ? {} : { mounts }) };
 }

@@ -5,11 +5,8 @@
 // the space the address registry names (addresses.ts):
 //
 //   GET /                        the root page when the map names one, else the landing page
-//   GET /<slug>                  a published note (html rendition when it has one; ?v=md the markdown)
+//   GET /<slug>                  a published document (html rendition when it has one; ?v=md the markdown)
 //   GET /<slug>/raw              the html rendition verbatim, sandboxed (what the framed page loads)
-//   GET /<dirSlug>               a published folder: its table of contents
-//   GET /<dirSlug>/<rel/path>    a note inside it (`.md` dropped, segments percent-encoded), its
-//                                rendition at …/raw, or an html document by exact path
 //
 // The files pages ask for never reach the worker: Cloudflare serves them
 // from the web directory deployed beside it (scripts/bundle-worker.mjs),
@@ -30,13 +27,13 @@
 import { spaceAt } from "./addresses";
 import { WEB_TAG } from "./assets";
 import type { Env } from "./env";
-import { RESERVED_SLUGS, SLUG_RE, validPath } from "./layout";
-import { dirTitle, htmlFile, notePage, rawRendition, tocPage, type Linked } from "./pages";
-import { PublicMap, nestedUrl, type DirPage, type Page } from "./publicMap";
+import { RESERVED_SLUGS, SLUG_RE } from "./layout";
+import { notePage, rawRendition, type Linked } from "./pages";
+import { PublicMap, type Page } from "./publicMap";
 import { flowchartModulePath, tablesModulePath } from "./render";
 import { landingPage, notFoundPage } from "./static";
 import { spaceStore } from "./spaces";
-import { isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
+import { openWorkspace, type Workspace } from "./workspace";
 
 /* ---------- The cache ----------
 
@@ -202,18 +199,10 @@ async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Respon
   if (!segs) return notFoundPage();
   const view = url.searchParams.get("v") === "md" ? "md" : "auto";
 
-  if (segs.length === 0) {
-    // The root page — unless the map names none, or names a file that is
-    // gone: the domain root then falls back to the landing page instead of
-    // 404ing the whole site (the page itself still 404s under its slug).
-    const dangling = pub.root?.entry.kind === "file" && !ws.file(pub.root.entry.file);
-    if (!pub.root || dangling) return landingPage(ws.name);
-    return pageResponse(linked, pub.root, [], url, view, true);
-  }
+  if (segs.length === 0) return pub.root ? pageResponse(linked, pub.root, [], url, view, true) : landingPage(ws.name);
   // The root page's own rendition: `/raw` is reserved, so it can't be a slug.
   if (segs.length === 1 && segs[0] === "raw") {
-    if (!pub.root || pub.root.entry.kind !== "file") return notFoundPage();
-    const loc = ws.file(pub.root.entry.file);
+    const loc = pub.root ? ws.file(pub.root.entry.file) : null;
     return loc ? rawRendition(ws, loc) : notFoundPage();
   }
   const page = pub.page(segs[0]);
@@ -221,7 +210,7 @@ async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Respon
   return pageResponse(linked, page, segs.slice(1), url, view, false);
 }
 
-/** A public entry at `/<slug>` (or at `/`, when it is the root page), plus whatever comes after. */
+/** A page at `/<slug>` (or at `/`, when it is the root page), plus whatever comes after. */
 async function pageResponse(
   linked: Linked,
   page: Page,
@@ -231,48 +220,17 @@ async function pageResponse(
   atRoot: boolean,
 ): Promise<Response> {
   const { ws } = linked;
-  const own = atRoot ? "/" : `/${page.slug}`;
-  if (page.entry.kind === "file") {
-    // The entry outlives its file by design: while the file is gone, so is the page.
-    const loc = ws.file(page.entry.file);
-    if (!loc) return notFoundPage();
-    if (rest.length === 0) {
-      return notePage(linked, loc, {
-        url,
-        pagePath: own,
-        dirSlug: null,
-        crumb: null,
-        title: page.entry.title,
-        desc: page.entry.desc,
-        view,
-      });
-    }
-    if (rest.length === 1 && rest[0] === "raw") return rawRendition(ws, loc);
-    return notFoundPage();
-  }
-
-  const dir: DirPage = { slug: page.slug, entry: page.entry };
-  if (rest.length === 0) return tocPage(ws, dir, { url, pagePath: own });
-
-  // Inside the folder: a note (its extension dropped), its rendition at
-  // …/raw, or an html document by its exact path.
-  const wantRaw = rest.length >= 2 && rest[rest.length - 1] === "raw";
-  const inner = wantRaw ? rest.slice(0, -1) : rest;
-  const relPath = inner.join("/");
-  const full = dir.entry.path ? `${dir.entry.path}/${relPath}` : relPath;
-  if (!validPath(full)) return notFoundPage();
-  const note = ws.noteAt(full) ?? (isMarkdownPath(full) ? ws.fileAt(full) : null);
-  if (note) {
-    if (wantRaw) return rawRendition(ws, note);
-    return notePage(linked, note, {
+  const loc = ws.file(page.entry.file);
+  if (!loc) return notFoundPage();
+  if (rest.length === 0) {
+    return notePage(linked, loc, {
       url,
-      pagePath: nestedUrl(dir, note.file.path),
-      dirSlug: dir.slug,
-      crumb: { href: atRoot ? "/" : own, label: dirTitle(ws, dir) },
+      pagePath: atRoot ? "/" : `/${page.slug}`,
+      title: page.entry.title,
+      desc: page.entry.desc,
       view,
     });
   }
-  if (wantRaw) return notFoundPage();
-  const exact = ws.fileAt(full);
-  return exact ? htmlFile(ws, exact) : notFoundPage();
+  if (rest.length === 1 && rest[0] === "raw") return rawRendition(ws, loc);
+  return notFoundPage();
 }

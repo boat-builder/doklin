@@ -288,13 +288,13 @@ DELETE /api/push  → 204: no longer, however often it is said
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
 
 ```
-GET    /api/pages  {pages: [{slug, kind, title, by, at, shared}], truncated}
+GET    /api/pages  {pages: [{slug, title, by, at, shared}], truncated}
 DELETE /api/pages/<slug>  204; 404 nothing is published there
 ```
 
 Every page the domain serves, whichever space published it. Of a page in a
 space it says only what the address tells anyone: `title` (the entry's, else
-the file's or folder's name, else the space's), `by` as a name, `at`. Never
+the document's name, else the space's), `by` as a name, `at`. Never
 the space, the path or the file. `shared` = in the shared workspace.
 `truncated`: more spaces hold addresses than one request reads (40). The
 `DELETE` edits that space's public map through `commit`.
@@ -421,8 +421,7 @@ GET search?q=&dir=&limit=[&where=][&after=]  {query, dir, where?, results: [{pat
 GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words, closed: true}], to?: [{path}],
     next?} | 202 {indexing, pending}; neither flag = both. from: the markdown's links to
     documents; to: the documents this agent's person can open that link here (D1 `links`)
-GET pages[?after=]  {pages: [{slug, url, kind: document|folder, path, title?, desc?, home?, by?, byName?,
-    at, missing?}], next?}
+GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
 GET tags  {tags: [{name, values, desc?}]}: Library's manifest's list
 edit:
 PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
@@ -433,7 +432,8 @@ PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → 
        each `@` and name that is nobody's (two people of the name, somebody removed, an agent);
        notes: sentences on what the text does in Doklin that its markdown doesn't say
        (cloud-people-agents.md, *Notes on a write*)
-DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, stillPublic, threadsRemoved?};
+DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, unpublished?, threadsRemoved?};
+       unpublished: the addresses of its pages, which went with it (a version's page moves to the other)
        409 {code: "shared"} a shared document whole: it is its owner's to delete
 POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, tags, unchanged?}; a
        note's markdown
@@ -450,7 +450,7 @@ POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a se
        is a folder that holds shares. A folder never moves onto another → 409. Between two
        sections: ≤ 16 files,
        written where they go (the ids they had) before they are removed with a tombstone `to`;
-       pages re-claimed after, and `unpublished` lists addresses that could not be
+       pages re-claimed after, and `unpublished` lists addresses that could not be carried
 POST   links {from, to, kind: "document"|"folder", after?}  the next round of the links around a
        move that was made: `from` and `to` as `move` answered them → {rewritten, left, next?,
        skipped?} | 202 {indexing, pending}; 404 nothing is at `to`
@@ -461,9 +461,8 @@ POST   comments {path, on, body, v?} → 201 {path, thread, version, on, line?|t
        and links? of it, as GET comments answers them
 DELETE comments?path=&thread= → {path, thread, version, removed}
 publish:
-PUT    pages {path, slug?, title?, desc?}  document or folder/; a section's own folder is the
-       whole section (`Library/` → path "Library", stored as "") → 201 {slug, url, kind,
-       path, documents, created}
+PUT    pages {path, slug?, title?, desc?}  a document → 201 {slug, url, path, created}; a folder,
+       or a path ending in /, → 400 with a sentence: only a document has a page
 DELETE pages?path= | ?slug= → {stopped: [...]}; a path in no section that is an address is
        stopped as one
 ```
@@ -549,8 +548,9 @@ PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [
        page is never written here (400). The same bytes are no revision: etag = over. mentions:
        whom the save newly mentions, told of the document's file once it has landed
        (*Notifications*); not a list of strings → 400
-DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409)
-DELETE folder?space=&path=  every file under it, its board's too → {kind: "folder", path, files}; 404 none
+DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409); as the
+       document API's, unpublished? the addresses of the pages that went with it
+DELETE folder?space=&path=  every file under it, its board's too → {kind: "folder", path, files, unpublished?}; 404 none
 POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder", wait?} →
        {kind, from, to, files, links?}; with `wait`, 202 {indexing, pending} and nothing moved
        (*The links around a move*); to exactly `to`, never "into it", and a folder never onto another
@@ -583,8 +583,8 @@ GET    search?q=&limit=&tag=&after=  every section the person can open, as many 
        truncated?, notSearched?: [{space, path}], next?}; `next` is the `after` of the request that
        goes on. 202 {indexing, pending}. tag=name:value | name (repeatable):
        only those notes; q may then be empty, and every such note is listed
-PUT    pages  {space?, path, kind, slug?, title?, desc?} → 201|200 {slug, url, kind, path, documents,
-       created}; path "" + folder = the whole section
+PUT    pages  {space?, path, slug?, title?, desc?} → 201|200 {slug, url, path, created}: a document;
+       a folder → 400, as the document API's
 DELETE pages?slug=  in whichever section of theirs holds it; elsewhere or nowhere → 404
 PUT    home  {slug | null} → {home}; a page of the shared workspace (another section's → 409)
 PUT    tags  {at, tag: {name, values, desc?}} → {tags, etag}: the tag that was `at` (any case), or a
@@ -594,8 +594,8 @@ DELETE tags?name=  → {tags, etag}; 404 none of that name
 ```
 
 Shared with the document API, never copied: `commit.ts`; `changes.ts`
-(removing a document or a version, moving in and across sections, copying,
-`keepPublic`); `publishing.ts`; `search.ts` (`searchIn`).
+(removing a document or a version, moving in and across sections, copying);
+`publishing.ts`; `search.ts` (`searchIn`).
 
 ## The links around a move (`src/linkRewrite.ts`, `src/movedLinks.ts`)
 
@@ -671,8 +671,7 @@ in `src/web/merge.ts`).
 
 **Agents never see it.** No agent surface shows it: `tree` (a folder holding
 nothing else is no folder), `find`, search and its indexes (`search_text`,
-`links`, `tags`), tags, comments, links, publishing, and a published folder's
-pages. It has no document's name, so every route that reads or writes a
+`links`, `tags`), tags, comments, links and publishing. It has no document's name, so every route that reads or writes a
 document refuses it (`400`, the unsynced sentence). A browser writes it
 through `PUT|DELETE /api/web/board` alone. A section's own top holds one only
 in a shared folder, whose top is a folder where it sits.
@@ -683,9 +682,6 @@ in a shared folder, whose top is a folder where it sits.
 /                       root page if mapped and its file exists, else landing page
 /<slug>                 note: <stem>.html framed when present, else markdown; ?v=md markdown
 /<slug>/raw             html rendition verbatim, CSP sandbox
-/<dirSlug>              folder table of contents
-/<dirSlug>/<rel/path>   nested note (md extension dropped, case-insensitive), …/raw, or an html document
-                        by exact path; nothing else is served
                         a slug the shared map lacks is looked up in `addresses` and served from
                         that space (cache key carries its etag and id); held by nobody → 404, uncached
 anything else            404 page
@@ -741,18 +737,17 @@ Caps: file 25 MB; manifest 4 MB, 5000 files, 10,000 tombstones, 5000 public
 entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
 `^[a-z0-9][a-z0-9_-]{2,63}$`.
 
-## Manifest v6 (`src/manifest.ts` ⇄ `engine/src/cloud/manifest.rs`)
+## Manifest v7 (`src/manifest.ts` ⇄ `engine/src/cloud/manifest.rs`)
 
 ```json
 {
-  "version": 6, "name": "Notes", "seq": 812,
+  "version": 7, "name": "Notes", "seq": 812,
   "files": { "f-3kq8x1": { "path": "Projects/plan.md", "rev": 7, "hash": "9c1e…", "size": 4310,
                             "mtime": 1757000000000, "by": "m-1a2b3c4d" } },
   "tombstones": { "f-old": { "path": "Scratch.md", "rev": 3, "ts": 1756800000000, "by": "m-1a2b3c4d" } },
   "public": {
-    "k7m2p9qx": { "kind": "file", "file": "f-3kq8x1", "path": "Projects/plan.md", "by": "…", "at": 1757000000000 },
-    "roadmap":  { "kind": "dir", "path": "Projects/Roadmap", "title": "Roadmap", "desc": "…", "by": "…", "at": 1757000000000 },
-    "home":     { "kind": "file", "file": "f-77a1b2", "path": "Home.md", "root": true, "by": "…", "at": 1757000000000 }
+    "k7m2p9qx": { "file": "f-3kq8x1", "title": "The plan", "desc": "…", "by": "…", "at": 1757000000000 },
+    "home":     { "file": "f-77a1b2", "root": true, "by": "…", "at": 1757000000000 }
   },
   "tags": [
     { "name": "status", "values": ["Todo", "Doing", "Done"], "desc": "Where a task stands." }
@@ -781,16 +776,23 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   with a sentence).
 - PUT checks ids, hashes, relative paths (no traversal), one path per file
   case-insensitively, rev/size ranges, slug grammar and reserved words,
-  reference shape, ≤ 1 `root` (none in a space), `mounts`' shape. Never existence. Merge semantics are the engine's.
-- Only documents, and boards: every file, tombstone and `file` public entry
-  names a path `syncs` takes (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change
-  both**): the last segment, ASCII-lowercased, longer than and ending in `.md`
-  `.markdown` `.mdown` `.mkd` `.html` or `.meta.jsonl`, or exactly
-  `boards.json`. Anything else → `400` with a sentence. A `file` public entry
-  never names a `boards.json` (`400`): a page shows a document or a folder.
-  The worker's own writes (`src/commit.ts`) leave out such entries a stored
-  manifest still has — giving up the address of a page they drop — and every
-  read (`src/workspace.ts`) treats them as absent.
+  ≤ 1 `root` (none in a space), `mounts`' shape. Merge semantics are the engine's.
+- **A page lives as long as its file.** A public entry is one document's
+  page, by the id of its markdown file, else its html (`file`): a rename or a
+  move carries it, and nothing else names a path. Its file is in `files` and
+  is a document (`isDocument`, `src/layout.ts` ⇄ `is_document`,
+  `engine/src/lib.rs`, **change both**), or the PUT is refused (`400`, a
+  sentence): so whoever removes a file removes its pages in the same write
+  (the engine's `fold_public`, the worker's `Tx.remove`), and a removal's
+  answer names them (`unpublished`). There are no folder pages.
+- Only documents, and boards: every file and tombstone names a path `syncs`
+  takes (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change both**): the last
+  segment, ASCII-lowercased, longer than and ending in `.md` `.markdown`
+  `.mdown` `.mkd` `.html` or `.meta.jsonl`, or exactly `boards.json`.
+  Anything else → `400` with a sentence. Every read (`src/workspace.ts`)
+  treats such an entry a stored manifest still has as absent, and a page
+  that shows no document of it too; the worker never writes over a stored
+  manifest a PUT would refuse (`409`, a sentence: a device rewrites it first).
 - `tags` is the workspace's tag list, in order, Library's manifest's alone
   (another section's with any → `400`). PUT holds it to the app's rules (`listProblem`,
   `src/tags.ts` ⇄ `engine/src/cloud/tags.rs`, **change both**): each name and

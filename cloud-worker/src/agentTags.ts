@@ -19,7 +19,6 @@
 
 import { change, refuse, type Call } from "./agentCall";
 import { finish } from "./agentDocs";
-import { keepPublic } from "./changes";
 import { Refusal } from "./commit";
 import { Index, docExists, locate } from "./documents";
 import { json, readJsonObject } from "./http";
@@ -113,7 +112,6 @@ export async function postTag(c: Call): Promise<Response> {
       let text = now;
       for (const { def, value } of changes) text = writeTag(text, def.name, value === null ? null : { name: def.name, value });
       const written = await finish(tx, doc, "md", doc.md, doc.md.file.path, new TextEncoder().encode(text));
-      keepPublic(tx);
       return { path: written.path, version: "md", rev: written.rev, tags: noteTags(text, list), ...(written.unchanged ? { unchanged: true } : {}) };
     },
     body.dryRun === true,

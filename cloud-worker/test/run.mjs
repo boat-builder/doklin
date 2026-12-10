@@ -1310,16 +1310,15 @@ await test("manifest: validation rejects traversal, duplicate paths, bad revs an
   assert.equal(await currentEtag(), etag, "nothing invalid landed");
 });
 
-await test("manifest: only documents sync, and a folder's boards.json — a file, a tombstone or a page of anything else is refused with a sentence, and a board's file has no page", async () => {
+await test("manifest: only documents sync, and a folder's boards.json — a file or a tombstone of anything else is refused with a sentence, and only a document has a page", async () => {
   const etag = await currentEtag();
   const doc = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1") };
   const tomb = (p) => ({ "f-old01": { path: p, rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } });
-  const page = (p) => ({ pic: { kind: "file", file: "f-pic01", path: p, by: "m-1a2b3c4d", at: 1757000000000 } });
+  const page = (file) => ({ pic: { file, by: "m-1a2b3c4d", at: 1757000000000 } });
   for (const p of ["Projects/chart.png", "deck.PDF", "tools/run.py", "notes.txt", "Projects/plan.md.bak", "Projects/.md", "data.jsonl", "README", "board.json", "Work/my boards.json", "boards.json.bak", "Work/boards.jsonl"]) {
     for (const body of [
       manifest(3, { ...doc, "f-pic01": fileEntry(p, 1, "pic") }),
       manifest(3, doc, { tombstones: tomb(p) }),
-      manifest(3, doc, { public: page(p) }),
     ]) {
       const res = await putManifest(body, etag);
       assert.equal(res.status, 400, `${p}: ${res.text}`);
@@ -1340,7 +1339,7 @@ await test("manifest: only documents sync, and a folder's boards.json — a file
   assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: OWNER })).status, 200);
   assert.equal(await currentEtag(), etag, "nothing outside the rule landed");
 
-  // Every kind of name that does sync, whatever its case; a folder page names a folder, whatever is in its name.
+  // Every kind of name that does sync, whatever its case.
   const synced = manifest(3, {
     "f-md0001": fileEntry("a.md", 1, "a"),
     "f-md0002": fileEntry("b.MARKDOWN", 1, "b"),
@@ -1351,11 +1350,13 @@ await test("manifest: only documents sync, and a folder's boards.json — a file
     "f-me0002": fileEntry("Old/B.META.JSONL", 1, "g"),
     "f-bo0001": fileEntry("Work/boards.json", 1, "h"),
     "f-bo0002": fileEntry("BOARDS.JSON", 1, "i"),
-  }, { tombstones: { ...tomb("gone.md"), "f-bo0003": { path: "Old/Boards.Json", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } }, public: { assets: { kind: "dir", path: "Projects/v1.2", by: "m-1a2b3c4d", at: 1757000000000 } } });
-  // A board's file syncs, and is no page: a page shows a document or a folder.
-  const boardPage = await putManifest({ ...synced, public: page("Work/boards.json") }, etag);
-  assert.equal(boardPage.status, 400);
-  assert.equal(boardPage.json.error, 'a page shows a document or a folder, and "Work/boards.json" is neither');
+  }, { tombstones: { ...tomb("gone.md"), "f-bo0003": { path: "Old/Boards.Json", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } }, public: { ...page("f-md0002"), html: { file: "f-ht0001", by: "m-1a2b3c4d", at: 1757000000000 } } });
+  // A board's file and a sidecar sync, and are no page: a page shows a document.
+  for (const [fid, path] of [["f-bo0001", "Work/boards.json"], ["f-me0002", "Old/B.META.JSONL"]]) {
+    const notADocument = await putManifest({ ...synced, public: page(fid) }, etag);
+    assert.equal(notADocument.status, 400);
+    assert.equal(notADocument.json.error, `a page shows a document, and "${path}" is not one`);
+  }
   const ok = await putManifest(synced, etag);
   assert.equal(ok.status, 200, ok.text);
   assert.equal((await putManifest(manifest(4, {}))).status, 200);
@@ -1430,7 +1431,6 @@ await test("manifest: Library names its folders what it likes and holds no share
     [manifest(2, { "f-pl0001": fileEntry("Work/Plan.md", 1, "p") }), "a folder"],
     [manifest(2, { "f-bo0001": fileEntry("Boards.md", 1, "p"), "f-bo0002": fileEntry("boards.json", 1, "b") }), "a board, which is a folder's, even beside a document of its name"],
     [manifest(2, one, { mounts: { "s-0a1b2c3d": mount } }), "a share inside it"],
-    [manifest(2, one, { public: { plans: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1757000000000 } } }), "a published folder"],
   ]) {
     const res = await put(doc.id, body);
     assert.equal(res.status, 400, what);
@@ -1447,26 +1447,22 @@ await test("manifest: Library names its folders what it likes and holds no share
   assert.notEqual(await currentEtag(), etag);
 });
 
-await test("manifest: the public map — slug grammar, reserved words, kinds, references, one root; an entry may outlive its file", async () => {
-  const files = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1"), "f-home": fileEntry("Home.md", 1, "home") };
+await test("manifest: the public map — slug grammar, reserved words, a page of a document the manifest holds, one root; no page outlives its file", async () => {
+  const files = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1"), "f-home": fileEntry("Home.md", 1, "home"), "f-meta": fileEntry("Projects/plan.meta.jsonl", 1, "c") };
   const good = manifest(4, files, {
     public: {
-      k7m2p9qx: { kind: "file", file: "f-doc1", path: "Projects/plan.md", by: "m-1a2b3c4d", at: 1757000000000 },
-      roadmap: { kind: "dir", path: "Projects/Roadmap", title: "Roadmap", desc: "What we're building", by: "a-1a2b3c4d", at: 1757000000000 },
-      everything: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1757000000000 },
-      home: { kind: "file", file: "f-home", path: "Home.md", root: true, by: "m-1a2b3c4d", at: 1757000000000 },
-      // Deleted last week; the page 404s until the file is back. Kept on purpose.
-      ghost: { kind: "file", file: "f-gone", path: "Scratch.md", by: "m-1a2b3c4d", at: 1757000000000 },
+      k7m2p9qx: { file: "f-doc1", title: "The plan", desc: "What we're building", by: "a-1a2b3c4d", at: 1757000000000 },
+      home: { file: "f-home", root: true, by: "m-1a2b3c4d", at: 1757000000000 },
     },
   });
   const ok = await putManifest(good);
   assert.equal(ok.status, 200, ok.text);
   const stored = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  assert.equal(Object.keys(stored.public).length, 5);
+  assert.deepEqual(Object.keys(stored.public).sort(), ["home", "k7m2p9qx"]);
 
   const etag = await currentEtag();
   const withPublic = (pub) => manifest(5, files, { public: pub });
-  const entry = { kind: "file", file: "f-doc1", path: "Projects/plan.md", by: "m-1a2b3c4d", at: 1757000000000 };
+  const entry = { file: "f-doc1", by: "m-1a2b3c4d", at: 1757000000000 };
   const { at: _at, ...undated } = entry;
   const bad = [
     [withPublic({ AB: entry }), /slug/],
@@ -1474,18 +1470,18 @@ await test("manifest: the public map — slug grammar, reserved words, kinds, re
     [withPublic({ "has_underscore": entry }), /slug/],
     [withPublic({ api: entry }), /slug/],
     [withPublic({ join: entry }), /slug/],
-    [withPublic({ page: { ...entry, kind: "folder" } }), /kind/],
     [withPublic({ page: { ...entry, file: "Not An Id" } }), /file/],
-    [withPublic({ page: { ...entry, path: "../plan.md" } }), /path/],
-    [withPublic({ page: { kind: "dir", path: "a/../b" } }), /path/],
-    [withPublic({ page: { kind: "dir", path: 7 } }), /path/],
+    [withPublic({ page: { path: "Projects", by: "m-1a2b3c4d", at: 1757000000000 } }), /file/],
+    // Deleted: its page went with it, and a page of a file that is gone is no page.
+    [withPublic({ ghost: { ...entry, file: "f-gone" } }), /^the page at ghost shows a file that is not here$/],
+    [withPublic({ page: { ...entry, file: "f-meta" } }), /^a page shows a document, and "Projects\/plan.meta.jsonl" is not one$/],
     [withPublic({ page: { ...entry, title: "t".repeat(301) } }), /title/],
     [withPublic({ page: { ...entry, desc: "d".repeat(601) } }), /desc/],
     [withPublic({ page: { ...entry, root: "yes" } }), /root/],
     [withPublic({ page: { ...entry, at: -1 } }), /at/],
     [withPublic({ page: undated }), /at/],
     [withPublic({ page: { ...entry, by: "Sherin's MacBook Pro" } }), /by/],
-    [withPublic({ one: { ...entry, root: true }, two: { kind: "dir", path: "", root: true, by: "m-1a2b3c4d", at: 1757000000000 } }), /root/],
+    [withPublic({ one: { ...entry, root: true }, two: { file: "f-home", root: true, by: "m-1a2b3c4d", at: 1757000000000 } }), /root/],
     [withPublic([]), /public/],
   ];
   for (const [body, message] of bad) {
@@ -2212,7 +2208,7 @@ await test("spaces: a space syncs like the workspace does — its own manifest, 
     method: "PUT",
     token: MEMBER,
     headers: { "x-base-etag": etag1 },
-    body: { ...next, seq: 2, public: { front: { kind: "dir", path: "", root: true, by: "m-1a2b3c4d", at: 1757000000000 } } },
+    body: { ...next, seq: 2, public: { front: { file: "f-budget01", root: true, by: "m-1a2b3c4d", at: 1757000000000 } } },
   });
   assert.equal(home.status, 400);
   assert.ok(/home page/.test(home.json.error));
@@ -2428,7 +2424,7 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
     method: "PUT",
     token: MEMBER,
     headers: { "x-base-etag": held0.headers.get("x-manifest-etag") },
-    body: manifest(1, { "f-plan0001": fileEntry("Plan.md", 1, body) }, { name: "Q3", mounts: held0.json.mounts, public: { "q3-plan": { kind: "file", file: "f-plan0001", path: "Plan.md", by: ALICE.id, at: 1757000000000 } } }),
+    body: manifest(1, { "f-plan0001": fileEntry("Plan.md", 1, body) }, { name: "Q3", mounts: held0.json.mounts, public: { "q3-plan": { file: "f-plan0001", by: ALICE.id, at: 1757000000000 } } }),
   });
   assert.equal(put.status, 200, put.text);
   assert.equal((await call("/q3-plan", { device: null })).status, 200, "its page answers");
@@ -3186,7 +3182,7 @@ await test(`the browser version: ${bundlePath ? "its page, scripts and frame pag
   assert.ok(frame.text.includes("frame-html") && frame.text.includes("frame-ready"), "it asks for the markup and becomes it");
 });
 
-await test(`public: the landing page; robots, icons, the OG image, fonts and the page's modules (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); an empty folder page; anything else a 404 page`, async () => {
+await test(`public: the landing page; robots, icons, the OG image, fonts and the page's modules (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); anything else a 404 page`, async () => {
   // The map the validation test left names a root page whose blob never
   // arrived: the domain root IS that page, and it is not there yet.
   const root = await pub("/");
@@ -3213,12 +3209,8 @@ await test(`public: the landing page; robots, icons, the OG image, fonts and the
 
   if (bundlePath) await webDirectory(fonts);
 
-  // The map the validation test left: a folder page over a folder with
-  // nothing in it, and a note whose blob was never uploaded.
-  const empty = await pub("/roadmap");
-  assert.equal(empty.status, 200);
-  assert.ok(empty.text.includes('<h1 class="toc-title">Roadmap</h1>') && empty.text.includes("Nothing here yet."));
-  for (const p of ["/k7m2p9qx", "/roadmap/plan", "/k7m2p9qx/raw", "/nope", "/__web/x/app.js", "/raw"]) {
+  // The map the validation test left: a note whose blob was never uploaded.
+  for (const p of ["/k7m2p9qx", "/k7m2p9qx/plan", "/k7m2p9qx/raw", "/nope", "/__web/x/app.js", "/raw"]) {
     const res = await pub(p);
     assert.equal(res.status, 404, p);
     assert.ok(res.text.includes("Nothing here"), p);
@@ -3244,7 +3236,7 @@ await test("public: the seed workspace loads through the API — blobs upload, t
   assert.equal(stored.files[fidOf("Sizes.md")].path, "Sizes.md");
 });
 
-await test("public: a published note renders from its blob — title, noindex, description, the document; the pill only with a rendition; what isn't published, or is gone, is a 404", async () => {
+await test("public: a published note renders from its blob — title, noindex, description, the document; the pill only with a rendition; what isn't published is a 404", async () => {
   const page = await pub("/sizes");
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type"), /text\/html/);
@@ -3261,10 +3253,9 @@ await test("public: a published note renders from its blob — title, noindex, d
   assert.ok(page.text.includes('published via <a href="/">notes.example.com</a>'));
   assert.equal((await pub("/sizes/raw")).status, 404, "no rendition to serve");
   assert.equal((await pub("/sizes/anything")).status, 404);
-  assert.equal((await pub("/scratch")).status, 404, "synced but never published");
-  const ghost = await pub("/ghost");
-  assert.equal(ghost.status, 404, "an entry whose file is gone");
-  assert.ok(ghost.text.includes("Nothing here"));
+  const scratch = await pub("/scratch");
+  assert.equal(scratch.status, 404, "synced but never published");
+  assert.ok(scratch.text.includes("Nothing here"));
   const head = await rawGet("/sizes", { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(head.bytes.length, 0);
@@ -3295,57 +3286,22 @@ await test("public: a note with an html rendition leads with it, framed and sand
   assert.equal(raw.headers.get("x-robots-tag"), "noindex");
 });
 
-await test("public: a folder page lists every note under it; nested URLs render with the crumb; an html document inside serves by exact path; anything else, or a path that walks out, is a 404", async () => {
-  const toc = await pub("/projects");
-  assert.equal(toc.status, 200);
-  assert.ok(toc.text.includes('<h1 class="toc-title">Projects</h1>'));
-  assert.ok(toc.text.includes('<p class="toc-desc">Everything we&#39;re building</p>'));
-  assert.ok(toc.text.includes("5 pages"), toc.text.match(/toc-meta">[^<]*/)?.[0]);
-  for (const href of [
-    "/projects/plan",
-    "/projects/status",
-    "/projects/Roadmap/Ship%20the%20boat",
-    "/projects/Roadmap/Paint%20it",
-    "/projects/Roadmap/Launch",
-  ]) {
-    assert.ok(toc.text.includes(`href="${href}"`), href);
-  }
-  assert.ok(toc.text.includes('class="toc-tree toc-cards"'), "a handful of pages lists as cards");
-  assert.ok(toc.text.includes('<span class="toc-card-path">Roadmap</span>'), "a card wears its folder");
-  assert.ok(toc.text.includes('<meta property="og:type" content="website">'));
-
-  const nested = await pub("/projects/plan?v=md");
-  assert.equal(nested.status, 200);
-  assert.ok(nested.text.includes('<a class="home-crumb" href="/projects">'), "the crumb points at the folder");
-  assert.ok(nested.text.includes('<span class="home-crumb-label">Projects</span>'));
-  assert.ok(nested.text.includes('href="https://notes.example.com/projects/plan?v=md"'), "the pill keeps the nested address");
-  assert.ok((await pub("/projects/plan")).text.includes('src="/projects/plan/raw"'), "the framed rendition loads from the nested address");
-  assert.equal((await pub("/projects/plan/raw")).text, SEED_FILES["Projects/plan.html"]);
-  assert.equal((await pub("/projects/PLAN?v=md")).status, 200, "paths match case-insensitively, like the disk they live on");
-  assert.equal((await pub("/projects/plan.md?v=md")).status, 200, "the extension may be spelled out");
-  assert.ok(!(await pub("/plan?v=md")).text.includes('<a class="home-crumb"'), "reached on its own slug, a note has no crumb");
-
-  const unheaded = await pub("/projects/Roadmap/Ship%20the%20boat");
+await test("public: a page is one document at its own address — a note without a heading is named after its file; a folder is no page, and anything under an address but its rendition, or a path that walks out, is a 404", async () => {
+  const unheaded = await pub("/ship");
   assert.equal(unheaded.status, 200);
   assert.ok(unheaded.text.includes("<title>Ship the boat</title>"), "a note without a heading is named after its file");
   assert.ok(unheaded.text.includes('<main class="doc">\n<h1>Ship the boat</h1>\n'), "and its name is drawn above it, as the app draws it");
   assert.ok(unheaded.text.includes("The hull is done."));
 
-  const rendition = await rawGet("/projects/plan.html");
-  assert.equal(rendition.status, 200, "an html file by its exact path");
-  assert.match(rendition.headers.get("content-type"), /text\/html/);
-  assert.equal(rendition.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups");
-  assert.equal(rendition.bytes.toString("utf8"), SEED_FILES["Projects/plan.html"]);
-
   for (const p of [
-    "/projects/assets/pic.png",
-    "/projects/Roadmap",
-    "/projects/nope",
-    "/projects/plan/nope",
-    "/projects/%2e%2e/Home",
-    "/projects/Roadmap%2FLaunch",
-    "/projects//plan",
-    "/projects/plan/raw/raw",
+    "/projects",
+    "/projects/plan",
+    "/plan/nope",
+    "/plan/status",
+    "/plan.html",
+    "/plan%2Fraw",
+    "/plan//raw",
+    "/plan/raw/raw",
   ]) {
     assert.equal((await pub(p)).status, 404, p);
   }
@@ -3358,7 +3314,7 @@ await test("public: a note's frontmatter block is left off its page; a note that
   assert.ok(!ship.text.includes("<hr"), "the block never reaches marked");
   assert.ok(between(ship.text, '<main class="doc">\n<h1>Ship the boat</h1>\n<p>The hull is done.</p>', "</main>"), "the document is its name and the body alone");
   assert.ok(ship.text.includes('<meta name="description" content="The hull is done.">'), "and so is the description");
-  const launch = await pub("/projects/Roadmap/Launch");
+  const launch = await pub("/launch");
   assert.ok(between(launch.text, "<hr>", "<p>We launched.</p>"), "a rule with no closing fence is the note's own");
 });
 
@@ -3370,7 +3326,7 @@ await test("public: every page wears the app's own theme — its tokens light an
   const dark = { sheet: value('[data-theme="dark"]', "--sheet"), link: value('[data-theme="dark"]', "--link") };
   const paper = value('[data-theme="paper"]', "--sheet");
   assert.notEqual(light.link, dark.link, "the file's two palettes differ, so the checks below mean something");
-  for (const p of ["/home", "/projects", "/plan", "/nope", "/"]) {
+  for (const p of ["/home", "/plan", "/nope", "/"]) {
     const res = await pub(p);
     const css = res.text.slice(res.text.indexOf("<style>"), res.text.indexOf("</style>"));
     const media = css.indexOf("@media (prefers-color-scheme: dark)");
@@ -3503,9 +3459,9 @@ await test("public: every page the worker draws goes out under the page policy, 
     ].join("; ");
   const HERE = "https://notes.example.com";
 
-  // A note, a framed rendition, a folder, a nested note, the root, a 404,
-  // and an asset path that reached the worker: one policy.
-  for (const p of ["/", "/home", "/sizes", "/plan", "/plan?v=md", "/projects", "/projects/status", "/diagram", "/nope", "/projects/nope", "/__web/x/app.js"]) {
+  // A note, a framed rendition, the root, a 404, and an asset path that
+  // reached the worker: one policy.
+  for (const p of ["/", "/home", "/sizes", "/plan", "/plan?v=md", "/diagram", "/nope", "/plan/nope", "/__web/x/app.js"]) {
     const res = await pub(p);
     assert.equal(res.headers.get("content-security-policy"), policy(HERE), p);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff", p);
@@ -3515,7 +3471,7 @@ await test("public: every page the worker draws goes out under the page policy, 
 
   // No page carries a script of its own: the only ones a page ever names
   // are the modules, each only where there is something for it to do.
-  for (const p of ["/", "/home", "/plan", "/plan?v=md", "/projects", "/nope"]) {
+  for (const p of ["/", "/home", "/plan", "/plan?v=md", "/nope"]) {
     assert.ok(!(await pub(p)).text.includes("<script"), `${p}: no script`);
   }
   assert.deepEqual((await pub("/sizes")).text.match(/<script\b[^>]*>/g), [`<script type="module" src="/__web/${webTag}/tables.js">`], "a table: the tables module alone");
@@ -3535,7 +3491,7 @@ await test("public: every page the worker draws goes out under the page policy, 
 
   // An html document is the author's page, not the worker's: its sandbox,
   // and never the page policy on top of it.
-  for (const p of ["/plan/raw", "/projects/plan/raw", "/projects/plan.html"]) {
+  for (const p of ["/plan/raw"]) {
     const res = await pub(p);
     assert.equal(res.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups", p);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff", p);
@@ -3575,11 +3531,11 @@ await test("public: every page the worker draws goes out under the page policy, 
   assert.equal((await pub("/home", { method: "POST", body: "x" })).headers.get("x-content-type-options"), "nosniff", "a 405");
 });
 
-await test("public: links between notes rewrite to public URLs — inside the folder they were reached through first — or fall back to text; a picture in the workspace is its alt text; other links and pictures stay", async () => {
+await test("public: links between notes rewrite to their pages or fall back to text; a picture in the workspace is its alt text; other links and pictures stay", async () => {
   const home = await pub("/home");
   assert.equal(home.status, 200);
-  assert.ok(home.text.includes('<a href="/plan">the plan</a>'), "a note with its own slug");
-  assert.ok(home.text.includes('<a href="/projects/status">status</a>'), "a note inside a published folder");
+  assert.ok(home.text.includes('<a href="/plan">the plan</a>'), "a note with a page");
+  assert.ok(home.text.includes('<a href="/status">status</a>'), "a note in a folder, at its own address");
   assert.ok(home.text.includes("or a scratch note;") && !home.text.includes("Scratch.md"), "an unpublished target is plain text");
   assert.ok(home.text.includes('<a href="https://github.com/boat-builder/doklin">source</a>'), "an external link stays");
   assert.ok(home.text.includes('<a href="#home">this page</a>'), "an anchor stays");
@@ -3587,12 +3543,12 @@ await test("public: links between notes rewrite to public URLs — inside the fo
   assert.ok(home.text.includes("a missing picture") && !home.text.includes("none.png"), "so is one that was never there");
   assert.ok(home.text.includes('<img src="https://example.com/sky.png" alt="a picture on the web">'), "a picture on the web is shown");
 
-  const status = await pub("/projects/status");
-  assert.ok(status.text.includes('<a href="/projects/plan">the plan</a>'), "from inside the folder, the folder's address wins over the note's own slug");
-  assert.ok(status.text.includes('<a href="/home">home</a>'), "a note outside the folder, on its own slug");
+  const status = await pub("/status");
+  assert.ok(status.text.includes('<a href="/plan">the plan</a>'), "a sibling, by its page");
+  assert.ok(status.text.includes('<a href="/home">home</a>'), "a link written with ../");
   const plan = await pub("/plan?v=md");
-  assert.ok(plan.text.includes('<a href="/projects/status">status</a>'), "reached on its own slug, a sibling links into the folder that holds it");
-  assert.ok(plan.text.includes('<a href="/ideas">ideas</a>'), "a link written with ../");
+  assert.ok(plan.text.includes('<a href="/status">status</a>'));
+  assert.ok(plan.text.includes('<a href="/ideas">ideas</a>'));
 });
 
 await test("public: the root page serves at /; renders cache under the manifest's etag and re-key when it moves; the landing page when the map names no root", async () => {
@@ -3648,13 +3604,18 @@ await test("public: the root page serves at /; renders cache under the manifest'
   assert.ok(landing.text.includes("<h1>Notes</h1>") && landing.text.includes("Download Doklin"));
   assert.equal((await pub("/home")).status, 200, "the page is still there under its slug");
 
-  // A root page whose file is gone from the manifest: the domain root falls
-  // back to the landing page rather than 404ing the whole site.
+  // The home page's document is deleted: no page outlives its file, so its
+  // page goes in the same write, and the domain root is the landing page.
   const now = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  const dangling = { ...now.public, home: { ...now.public.home, root: true, file: "f-gone" } };
-  assert.equal((await putManifest({ ...now, seq: now.seq + 1, public: dangling })).status, 200);
+  const { [fidOf("Home.md")]: home, ...files } = now.files;
+  const { home: _page, ...pages } = now.public;
+  const deleted = { ...now, seq: now.seq + 1, files, tombstones: { [fidOf("Home.md")]: { path: home.path, rev: home.rev + 1, ts: Date.now(), by: "m-1a2b3c4d" } } };
+  const kept = await putManifest({ ...deleted, public: { ...pages, home: { ...now.public.home, root: true } } });
+  assert.equal(kept.status, 400, "a page of a file that is gone is refused");
+  assert.equal(kept.json.error, "the page at home shows a file that is not here");
+  assert.equal((await putManifest({ ...deleted, public: pages })).status, 200);
   assert.ok((await pub("/")).text.includes("Download Doklin"), "the landing page");
-  assert.equal((await pub("/home")).status, 404, "the page itself is a 404 until the file is back");
+  assert.equal((await pub("/home")).status, 404, "nothing is published there now");
 });
 
 /* ---------- Agents ---------- */
@@ -4318,7 +4279,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   // Removing leaves the tombstone a Mac honours, one revision on.
   const gone = await api(docUrl("Library/Notes/hello"), { method: "DELETE" });
   assert.equal(gone.status, 200);
-  assert.deepEqual(gone.json, { kind: "document", path: "Library/Notes/hello", versions: ["md"], stillPublic: [] });
+  assert.deepEqual(gone.json, { kind: "document", path: "Library/Notes/hello", versions: ["md"] });
   const three = storedManifest();
   assert.equal(three.seq, start.seq + 3);
   assert.equal(three.files[fid], undefined);
@@ -4918,12 +4879,12 @@ await test("documents: a document moves and is removed whole — both versions a
 
   // Removing the document: every file it is, in one write, each with its tombstone.
   const dryRm = await api(docUrl("Library/Fleet/plan", "", "&dry=1"), { method: "DELETE" });
-  assert.deepEqual(dryRm.json, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"], stillPublic: [], removed: false });
+  assert.deepEqual(dryRm.json, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"], removed: false });
   const beforeRm = storedManifest();
   assert.ok(entryAt(beforeRm, "Fleet/plan.md"), "the dry run removed nothing");
   const rm = await api(docUrl("Library/Fleet/plan.md"), { method: "DELETE" });
   assert.equal(rm.status, 200);
-  assert.deepEqual(rm.json, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"], stillPublic: [] }, "plan.md with no flag means the document, as it does for a move");
+  assert.deepEqual(rm.json, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"] }, "plan.md with no flag means the document, as it does for a move");
   const afterRm = storedManifest();
   assert.equal(afterRm.seq, beforeRm.seq + 1);
   for (const [fid] of parts) {
@@ -5096,7 +5057,7 @@ await test("commit: what a change adds up to is checked the way a Mac's PUT is �
 
 /* ---------- The document API: publishing ---------- */
 
-await test("pages: publishing is an entry in the public map — it answers at once, keeps its first publisher, and follows its document through a move, a new version and a removal", async () => {
+await test("pages: publishing is an entry in the public map — it answers at once, keeps its first publisher, follows its document through a move and a new version, and goes with it when it is removed; a folder is no page", async () => {
   await freshWorkspace({
     "Pub/note.md": "# A note\n\nPublic words.\n",
     "Pub/page.html": "<h1>Only a page</h1>\n",
@@ -5120,9 +5081,9 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.equal(first.status, 201);
   const random = first.json.slug;
   assert.ok(/^[abcdefghjkmnpqrstuvwxyz23456789]{8}$/.test(random), "a random address with no look-alike characters");
-  assert.deepEqual(first.json, { slug: random, url: `${ORIGIN}/${random}`, kind: "document", path: "Library/Pub/note", documents: ["Library/Pub/note"], created: true });
+  assert.deepEqual(first.json, { slug: random, url: `${ORIGIN}/${random}`, path: "Library/Pub/note", created: true });
   const entry = storedManifest().public[random];
-  assert.deepEqual({ ...entry, at: 0 }, { kind: "file", file: fidAt("Pub/note.md"), path: "Pub/note.md", by: bot.id, at: 0 }, "the entry a Mac writes: the file's id, and a snapshot of its path");
+  assert.deepEqual({ ...entry, at: 0 }, { file: fidAt("Pub/note.md"), by: bot.id, at: 0 }, "the entry a Mac writes: the file's id");
   assert.ok(entry.at >= before && entry.at <= Date.now());
   const page = await pub(`/${random}`);
   assert.equal(page.status, 200, "nothing is uploaded or rendered ahead: the address answers the moment the entry lands");
@@ -5150,7 +5111,7 @@ await test("pages: publishing is an entry in the public map — it answers at on
   const taken = await publish({ path: "Library/Pub/pair", slug: "my-note" });
   assert.equal(taken.status, 409);
   assert.equal(taken.json.code, "slug_taken");
-  assert.ok(/already the address of Library\/Pub\/note.md/.test(taken.json.error));
+  assert.equal(taken.json.error, '"my-note" is already the address of Library/Pub/note');
   for (const slug of ["ab", "has space", "-leading", "api", "join", "a".repeat(65)]) {
     assert.equal((await publish({ path: "Library/Pub/pair", slug })).status, 400, `"${slug}" is not an address`);
   }
@@ -5171,7 +5132,6 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.deepEqual(listed[0], {
     slug: "my-note",
     url: `${ORIGIN}/my-note`,
-    kind: "document",
     path: "Library/Pub/note",
     title: "Retitled",
     desc: "What it says.",
@@ -5198,121 +5158,79 @@ await test("pages: publishing is an entry in the public map — it answers at on
   // The page follows its document when it moves.
   const noteFid = fidAt("Pub/note.md");
   assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Pub/note", to: "Library/Pub/renamed" } })).status, 200);
-  map = storedManifest().public;
-  assert.deepEqual([map["my-note"].file, map["my-note"].path], [noteFid, "Pub/renamed.md"], "the same file, and its new path in the same write");
+  assert.equal(storedManifest().public["my-note"].file, noteFid, "the same file: a page is its file's, wherever it is");
   assert.equal((await pub("/my-note")).status, 200);
   assert.equal((await pagesNow())[0].path, "Library/Pub/renamed");
 
   // A document's page is its markdown's when it has one, its html's when it has not.
   const pair = await publish({ path: "Library/Pub/pair.html", slug: "the-pair" });
-  assert.equal(pair.json.kind, "document");
+  assert.equal(pair.json.path, "Library/Pub/pair");
   assert.equal(storedManifest().public["the-pair"].file, fidAt("Pub/pair.md"), "typed as the html, published as the document");
   const htmlFid = fidAt("Pub/page.html");
   const only = await publish({ path: "Library/Pub/page", slug: "the-page" });
-  assert.deepEqual([only.status, only.json.kind, only.json.path], [201, "document", "Library/Pub/page"]);
-  map = storedManifest().public;
-  assert.deepEqual([map["the-page"].file, map["the-page"].path], [htmlFid, "Pub/page.html"]);
+  assert.deepEqual([only.status, only.json.path], [201, "Library/Pub/page"]);
+  assert.equal(storedManifest().public["the-page"].file, htmlFid);
   const htmlPage = await pub("/the-page");
   assert.equal(htmlPage.status, 200);
   assert.ok(!htmlPage.text.includes('<nav class="view-pill"'), "html only: nothing to switch to");
   // It gains a markdown version: the page becomes the markdown's, which is what gives it the switch.
   assert.equal((await api(docUrl("Library/Pub/page", "md"), { method: "PUT", body: "# Page, in markdown\n" })).status, 201);
-  map = storedManifest().public;
-  assert.deepEqual([map["the-page"].file, map["the-page"].path], [fidAt("Pub/page.md"), "Pub/page.md"]);
+  assert.equal(storedManifest().public["the-page"].file, fidAt("Pub/page.md"));
   assert.ok((await pub("/the-page")).text.includes('<nav class="view-pill"'), "both versions, and the pill between them");
   // And loses it again: back to the html.
-  assert.equal((await api(docUrl("Library/Pub/page", "md"), { method: "DELETE" })).status, 200);
-  map = storedManifest().public;
-  assert.deepEqual([map["the-page"].file, map["the-page"].path], [htmlFid, "Pub/page.html"]);
+  const lost = await api(docUrl("Library/Pub/page", "md"), { method: "DELETE" });
+  assert.equal(lost.status, 200);
+  assert.equal(lost.json.unpublished, undefined, "a document that keeps a version keeps its page");
+  assert.equal(storedManifest().public["the-page"].file, htmlFid);
   assert.equal((await pub("/the-page")).status, 200);
 
   // A page a Mac left on the html of a document that has both: when the html goes, the markdown is what it shows.
   await macWrite((m, put) => {
     put("Pub/left.md", "# Left behind\n");
     const leftHtml = put("Pub/left.html", "<h1>Left behind</h1>\n");
-    m.public["left-page"] = { kind: "file", file: leftHtml, path: "Pub/left.html", by: ALICE.id, at: 1757000000000 };
+    m.public["left-page"] = { file: leftHtml, by: ALICE.id, at: 1757000000000 };
   });
   assert.equal((await api(docUrl("Library/Pub/left", "html"), { method: "DELETE" })).status, 200);
-  map = storedManifest().public;
-  assert.deepEqual([map["left-page"].file, map["left-page"].path], [fidAt("Pub/left.md"), "Pub/left.md"]);
+  assert.equal(storedManifest().public["left-page"].file, fidAt("Pub/left.md"));
   assert.ok((await pub("/left-page")).text.includes("<h1>Left behind</h1>"), "the page did not die with the version");
   assert.equal((await unpublish("slug=left-page")).status, 200);
   assert.equal((await api(docUrl("Library/Pub/left"), { method: "DELETE" })).status, 200);
 
-  // A folder: everything in it. The dry run says what that is, and writes nothing.
-  const dryEtag = etagNow();
-  const dry = await publish({ path: "Library/Pub/Sub/", dryRun: true });
-  assert.equal(dry.status, 200);
-  assert.deepEqual(
-    { ...dry.json, slug: "", url: "" },
-    { slug: "", url: "", kind: "folder", path: "Library/Pub/Sub", documents: ["Library/Pub/Sub/Deep/deeper", "Library/Pub/Sub/inner", "Library/Pub/Sub/standalone"], created: true, written: false },
-    "every document that would become readable — an html-only one is served there too",
-  );
-  assert.equal(etagNow(), dryEtag);
-  const folder = await publish({ path: "Library/pub/sub/", slug: "sub-folder", title: "Sub" });
-  assert.deepEqual([folder.status, folder.json.kind, folder.json.path], [201, "folder", "Library/Pub/Sub"], "the folder as it is spelled, however it was typed");
-  map = storedManifest().public;
-  assert.deepEqual({ ...map["sub-folder"], at: 0 }, { kind: "dir", path: "Pub/Sub", title: "Sub", by: bot.id, at: 0 });
-  assert.ok((await pub("/sub-folder")).text.includes("inner"), "the folder's page lists its notes");
-  assert.ok((await pub("/sub-folder/inner")).text.includes("<h1>Inner</h1>"));
-  assert.equal((await rawGet("/sub-folder/standalone.html")).status, 200, "and the html-only document answers at its own name");
-  const deepFolder = await publish({ path: "Library/Pub/Sub/Deep", slug: "deep-folder" });
-  assert.deepEqual([deepFolder.status, deepFolder.json.kind, deepFolder.json.documents], [201, "folder", ["Library/Pub/Sub/Deep/deeper"]], "a folder named without its slash");
-  assert.equal((await publish({ path: "Library/Pub/Sub/", slug: "sub-folder" })).json.written, false);
-  // Whatever is then public under the folder is what the dry run named.
-  const under = new Map();
-  for (const d of (await api("/api/agent/tree?dir=Library/Pub/Sub&deep=1")).json.documents) {
-    under.set(d.path, (await api(docUrl(d.path, "", "&info=1"))).json.public ?? []);
+  // A folder is no page: only a document is published, one at a time.
+  const folderEtag = etagNow();
+  for (const path of ["Library/Pub/Sub/", "Library/pub/sub", "Library/Pub/Sub/Deep", "Library/"]) {
+    const refused = await publish({ path, slug: "sub-folder" });
+    assert.equal(refused.status, 400, path);
+    assert.match(refused.json.error, /is a folder, and only a document has a page — publish or stop the documents in it one at a time$/, path);
   }
-  assert.deepEqual([...under].filter(([, urls]) => urls.some((u) => u.startsWith(`${ORIGIN}/sub-folder/`))).map(([p]) => p), dry.json.documents);
-  assert.deepEqual(under.get("Library/Pub/Sub/Deep/deeper"), [`${ORIGIN}/deep-folder/deeper`, `${ORIGIN}/sub-folder/Deep/deeper`]);
-  assert.deepEqual(under.get("Library/Pub/Sub/standalone"), [`${ORIGIN}/sub-folder/standalone.html`]);
-  // Library's own folder is the whole shared section: everything everyone sees.
-  const allEtag = etagNow();
-  const all = await publish({ path: "Library/", dryRun: true });
-  assert.deepEqual([all.json.kind, all.json.path, all.json.written], ["folder", "Library", false]);
-  assert.deepEqual(all.json.documents, ["Library/Elsewhere/other", "Library/Pub/page", "Library/Pub/pair", "Library/Pub/renamed", "Library/Pub/Sub/Deep/deeper", "Library/Pub/Sub/inner", "Library/Pub/Sub/standalone"]);
-  assert.equal(etagNow(), allEtag);
   for (const path of ["", "/", "."]) {
     assert.equal((await publish({ path })).status, 400, `${JSON.stringify(path)} is no section: the workspace itself is not one page`);
   }
-  const whole = await publish({ path: "library", slug: "everything" });
-  assert.deepEqual([whole.status, whole.json.kind, whole.json.path], [201, "folder", "Library"], "named as it is spelled, however it was typed");
-  assert.deepEqual({ ...storedManifest().public.everything, at: 0 }, { kind: "dir", path: "", by: bot.id, at: 0 }, "the whole shared section, as a Mac stores it");
-  assert.equal((await pagesNow()).find((p) => p.slug === "everything").path, "Library");
-  assert.deepEqual((await unpublish("path=Library/")).json.stopped.map((s) => s.slug), ["everything"]);
+  assert.equal(etagNow(), folderEtag, "nothing was written");
 
-  // A published folder follows its folder — and so does one published beneath it, and a page inside it.
+  // A page inside a folder follows it when the folder moves.
   assert.equal((await publish({ path: "Library/Pub/Sub/inner", slug: "the-inner" })).status, 201);
   const innerFid = fidAt("Pub/Sub/inner.md");
   const movedFolder = await api("/api/agent/move", { method: "POST", body: { from: "Library/Pub/Sub/", to: "Library/Pub/Moved" } });
   assert.equal(movedFolder.status, 200);
-  map = storedManifest().public;
-  assert.equal(map["sub-folder"].path, "Pub/Moved");
-  assert.equal(map["deep-folder"].path, "Pub/Moved/Deep");
-  assert.deepEqual([map["the-inner"].file, map["the-inner"].path], [innerFid, "Pub/Moved/inner.md"]);
-  assert.ok((await pub("/sub-folder/inner")).text.includes("<h1>Inner</h1>"), "the same address, the folder's new place");
-  assert.ok((await pub("/deep-folder/deeper")).text.includes("<h1>Deeper</h1>"));
+  assert.equal(storedManifest().public["the-inner"].file, innerFid);
+  assert.ok((await pub("/the-inner")).text.includes("<h1>Inner</h1>"), "the same address, the document's new place");
 
-  // A removed document's page stays: it answers 404 until the document is back.
+  // A removed document's page goes with it, in the same write, and the answer says so.
   const removed = await api(docUrl("Library/Pub/renamed"), { method: "DELETE" });
-  assert.deepEqual(removed.json.stillPublic, [`${ORIGIN}/my-note`], "the removal says the address is still held");
-  map = storedManifest().public;
-  assert.deepEqual([map["my-note"].file, map["my-note"].path], [noteFid, "Pub/renamed.md"], "the entry outlives its file");
+  assert.deepEqual(removed.json.unpublished, [`${ORIGIN}/my-note`], "the removal says which address stopped");
+  assert.equal(storedManifest().public["my-note"], undefined, "no page outlives its file");
   assert.equal((await pub("/my-note")).status, 404);
-  const ghost = (await pagesNow()).find((p) => p.slug === "my-note");
-  assert.deepEqual([ghost.path, ghost.kind, ghost.missing], ["Library/Pub/renamed", "document", true]);
-  assert.equal((await publish({ path: "Library/Elsewhere/other", slug: "the-other" })).status, 201);
-  assert.deepEqual((await api(docUrl("Library/Elsewhere/other"), { method: "DELETE" })).json.stillPublic, [`${ORIGIN}/the-other`]);
-  // The document comes back at its path: the page adopts the new file.
+  assert.equal((await pagesNow()).find((p) => p.slug === "my-note"), undefined);
+  const other = await api(docUrl("Library/Elsewhere/other"), { method: "DELETE" });
+  assert.equal(other.json.unpublished, undefined, "a removal that stops nothing says nothing of pages");
+  // A document made again at that path is a new one: it is public once it is published again.
   assert.equal((await api(docUrl("Library/Pub/renamed"), { method: "PUT", body: "# Back again\n" })).status, 201);
-  map = storedManifest().public;
-  assert.equal(map["my-note"].file, fidAt("Pub/renamed.md"));
-  assert.notEqual(map["my-note"].file, noteFid);
+  assert.equal(storedManifest().public["my-note"], undefined);
+  assert.equal((await publish({ path: "Library/Pub/renamed", slug: "my-note" })).status, 201, "the address is free again");
   assert.ok((await pub("/my-note")).text.includes("<h1>Back again</h1>"));
-  assert.equal((await pagesNow()).find((p) => p.slug === "my-note").missing, undefined);
 
-  // Stopping: by the document, the folder, the address, or the path a dead page remembers.
+  // Stopping: by the document, or by the address.
   const stopEtag = etagNow();
   const dryStop = await unpublish("path=Library/Pub/renamed&dry=1");
   assert.deepEqual(dryStop.json, { stopped: [{ slug: "my-note", url: `${ORIGIN}/my-note` }], written: false });
@@ -5330,14 +5248,15 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.equal((await unpublish("slug=the-page")).status, 404);
   assert.equal((await unpublish("")).status, 400);
   assert.equal((await unpublish("path=Library/.hidden/x")).status, 400);
-  assert.deepEqual((await unpublish("path=deep-folder")).json.stopped.map((s) => s.slug), ["deep-folder"], "an address given where a path goes");
+  assert.deepEqual((await unpublish("path=the-inner")).json.stopped.map((s) => s.slug), ["the-inner"], "an address given where a path goes");
   const neither = await unpublish("path=no-such-page");
   assert.equal(neither.status, 400, "a word that is no address is a path, and a path needs its section");
   assert.match(neither.json.error, /^no-such-page is in no section\. Say which: Library\/no-such-page/);
-  assert.deepEqual((await unpublish("path=Library/Pub/Moved/")).json.stopped.map((s) => s.slug), ["sub-folder"], "a folder");
-  assert.deepEqual((await unpublish("path=Library/Elsewhere/other")).json.stopped.map((s) => s.slug), ["the-other"], "a page whose file is gone, by the path it remembers");
+  const folderStop = await unpublish("path=Library/Pub/Moved/");
+  assert.equal(folderStop.status, 400, "a folder has no page to stop");
+  assert.match(folderStop.json.error, /is a folder, and only a document has a page/);
   assert.equal((await unpublish("path=Library/Pub/pic.png")).status, 400, "a name that is no document's is said so");
-  assert.deepEqual(Object.keys(storedManifest().public).sort(), ["the-inner", "the-pair"]);
+  assert.deepEqual(Object.keys(storedManifest().public).sort(), ["the-pair"]);
 });
 
 /* ---------- The document API: comments ---------- */
@@ -6441,7 +6360,7 @@ await test("directory: /api/meta names agents beside people, so every Mac can pu
 await test("addresses: an address is one space's for the whole domain — the second claim is told it is taken — and a page is served from whichever space holds it", async () => {
   await freshWorkspace({ "Open/note.md": "# An open note\n", "Open/other.md": "# Another\n" });
   await macWrite((m) => {
-    m.public = { open: { kind: "file", file: entryAt(m, "Open/note.md")[0], path: "Open/note.md", by: ALICE.id, at: 1 } };
+    m.public = { open: { file: entryAt(m, "Open/note.md")[0], by: ALICE.id, at: 1 } };
   });
   assert.deepEqual(
     db.rows("SELECT slug, space_id FROM addresses ORDER BY slug"),
@@ -6463,7 +6382,7 @@ await test("addresses: an address is one space's for the whole domain — the se
     tombstones: {},
     public: pages,
   });
-  const page = { kind: "file", file: "f-budget02", path: "Budget.md", by: ALICE.id, at: 2 };
+  const page = { file: "f-budget02", by: ALICE.id, at: 2 };
   const store = (etag, body) => sp("/manifest", { method: "PUT", token: MEMBER, headers: { "x-base-etag": etag }, body });
   const put1 = await store(books.etag, withPages(1, { budget: page }));
   assert.equal(put1.status, 200, put1.text);
@@ -6478,7 +6397,8 @@ await test("addresses: an address is one space's for the whole domain — the se
   // The shared workspace cannot take an address a space holds — a Mac's write, or an agent's.
   const sharedEtag = await currentEtag();
   const cur = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  const clash = await putManifest({ ...cur, seq: cur.seq + 1, public: { ...cur.public, budget: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1757000000000 } } });
+  const otherPage = (m) => ({ file: entryAt(m, "Open/other.md")[0], by: "m-1a2b3c4d", at: 1757000000000 });
+  const clash = await putManifest({ ...cur, seq: cur.seq + 1, public: { ...cur.public, budget: otherPage(cur) } });
   assert.equal(clash.status, 409);
   assert.deepEqual(clash.json.taken, ["budget"]);
   assert.ok(/already taken/.test(clash.json.error));
@@ -6499,11 +6419,14 @@ await test("addresses: an address is one space's for the whole domain — the se
   assert.deepEqual(refused.json.taken, ["open"]);
   const jo = { token: JO.token, device: "d-jo" };
   const joPrivate = (await call("/api/spaces/private", { method: "PUT", ...jo })).json.space;
+  const joText = "# Jo's notes\n";
+  const joFiles = { "f-jonotes1": { path: "Notes.md", rev: 1, hash: blobHash(joText), size: Buffer.byteLength(joText), mtime: 1700000000000, by: JO.member.id } };
+  await spaceCall(joPrivate.id)(`/blobs/f-jonotes1/${blobHash(joText)}`, { method: "PUT", ...jo, body: joText, headers: { "content-type": "text/markdown" } });
   const second = await call(`/api/spaces/${joPrivate.id}/manifest`, {
     method: "PUT",
     ...jo,
     headers: { "x-base-etag": joPrivate.etag },
-    body: { version: MANIFEST_VERSION, name: "My files", seq: 1, files: {}, tombstones: {}, public: { budget: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1757000000000 } } },
+    body: { version: MANIFEST_VERSION, name: "My files", seq: 1, files: joFiles, tombstones: {}, public: { budget: { file: "f-jonotes1", by: JO.member.id, at: 1757000000000 } } },
   });
   assert.equal(second.status, 409, "the second claim is told it is taken");
   assert.deepEqual(second.json.taken, ["budget"]);
@@ -6535,9 +6458,9 @@ await test("addresses: an address is one space's for the whole domain — the se
       version: MANIFEST_VERSION,
       name: "My files",
       seq: 1,
-      files: {},
+      files: joFiles,
       tombstones: {},
-      public: { "jo-notes": { kind: "dir", path: "", by: JO.member.id, at: 3 } },
+      public: { "jo-notes": { file: "f-jonotes1", by: JO.member.id, at: 3 } },
     },
   });
   assert.equal(joPage.status, 200, joPage.text);
@@ -6546,17 +6469,17 @@ await test("addresses: an address is one space's for the whole domain — the se
   assert.equal((await call("/api/pages/jo-notes", { method: "DELETE", token: MEMBER })).status, 403);
   const every = (await call("/api/pages", { token: OWNER })).json;
   assert.deepEqual(
-    every.pages.map((p) => [p.slug, p.kind, p.title, p.by, p.shared]),
+    every.pages.map((p) => [p.slug, p.title, p.by, p.shared]),
     [
-      ["budget", "file", "Budget", ALICE.name, false],
-      ["jo-notes", "dir", "My files", JO.member.name, false],
-      ["open", "file", "note", ALICE.name, true],
+      ["budget", "Budget", ALICE.name, false],
+      ["jo-notes", "Notes", JO.member.name, false],
+      ["open", "note", ALICE.name, true],
     ],
     "the shared workspace's own pages come from its map, which is the truth even where the registry is not",
   );
   assert.equal(every.truncated, false);
   const told = JSON.stringify(every);
-  assert.ok(!told.includes(books.id) && !told.includes(joPrivate.id) && !told.includes("Budget.md"), "not which section, not the file's path");
+  assert.ok(!told.includes(books.id) && !told.includes(joPrivate.id) && !told.includes("Budget.md") && !told.includes("Notes.md"), "not which section, not the file's path");
   assert.equal((await call("/api/pages", { method: "POST", token: OWNER })).status, 405);
   assert.equal((await call("/api/pages/No%20Such", { method: "DELETE", token: OWNER })).status, 400);
 
@@ -6565,6 +6488,7 @@ await test("addresses: an address is one space's for the whole domain — the se
   assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'jo-notes'"), 0, "and the address is free");
   const joNow = await call(`/api/spaces/${joPrivate.id}/manifest`, { ...jo });
   assert.deepEqual(JSON.parse(joNow.text).public, {}, "her own Mac hears of it as any other change to her Private");
+  assert.ok(JSON.parse(joNow.text).files["f-jonotes1"], "the page stops, the note stays");
   assert.notEqual(joNow.headers.get("x-manifest-etag"), joPage.json.etag);
   assert.equal((await call("/api/pages/jo-notes", { method: "DELETE", token: OWNER })).status, 404, "nothing is published there now");
   // One of the shared workspace's own, the same way.
@@ -6584,7 +6508,7 @@ await test("addresses: an address is one space's for the whole domain — the se
   assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'budget'"), 0);
   assert.equal((await pub("/budget")).status, 404);
   const now = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  const taken = await putManifest({ ...now, seq: now.seq + 1, public: { ...now.public, budget: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1757000000000 } } });
+  const taken = await putManifest({ ...now, seq: now.seq + 1, public: { ...now.public, budget: otherPage(now) } });
   assert.equal(taken.status, 200, taken.text);
   assert.deepEqual(
     db.rows("SELECT slug FROM addresses WHERE space_id = '' ORDER BY slug").map((r) => r.slug),
@@ -6607,7 +6531,7 @@ await test("addresses: an address is one space's for the whole domain — the se
     token: OWNER,
     bindings: { OWNER_TOKEN: KEY, DATA: fake, DB: failingPast(/addresses/) },
     headers: { "x-base-etag": await currentEtag() },
-    body: { ...latest, seq: latest.seq + 1, public: { ...latest.public, quiet: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1757000000000 } } },
+    body: { ...latest, seq: latest.seq + 1, public: { ...latest.public, quiet: otherPage(latest) } },
   });
   assert.equal(unheard.status, 200, unheard.text);
   assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'quiet'"), 0);
@@ -6875,7 +6799,7 @@ await test("sections: comments and pages work in every section the person can se
   assert.equal(page.status, 201, page.text);
   assert.equal(page.json.path, "My files/notes/idea");
   assert.deepEqual(Object.keys(spaceManifest(mine).public), ["pats-idea"]);
-  assert.equal(spaceManifest(mine).public["pats-idea"].path, "notes/idea.md");
+  assert.equal(spaceManifest(mine).public["pats-idea"].file, entryAt(spaceManifest(mine), "notes/idea.md")[0]);
   assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'pats-idea'"), mine);
   assert.ok(!("pats-idea" in (storedManifest().public ?? {})), "the shared map does not name it");
   const served = await pub("/pats-idea");
@@ -6911,11 +6835,10 @@ await test("sections: comments and pages work in every section the person can se
   assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'pats-idea'"), 0, "and the address is free again");
   assert.equal((await pat("/api/agent/pages", { method: "PUT", body: { path: "My files/notes/idea", slug: "pats-idea" } })).status, 201);
   assert.equal((await stopBy(pat, `path=${encodeURIComponent("My files/notes/idea")}`)).status, 200, "by its document");
-  // A whole section is a folder like another.
+  // A folder has no page, and a whole section is a folder like another.
   const whole = await pat("/api/agent/pages", { method: "PUT", body: { path: "My files/", dryRun: true } });
-  assert.equal(whole.status, 200);
-  assert.equal(whole.json.path, "My files");
-  assert.deepEqual(whole.json.documents, ["My files/notes/idea"]);
+  assert.equal(whole.status, 400);
+  assert.equal(whole.json.error, '"My files" is a folder, and only a document has a page — publish or stop the documents in it one at a time');
 });
 
 await test("sections: search keeps a mirror per section — the workspace itself is every section its person can see, a folder only its own, and nobody's text is found by an agent that cannot read it", async () => {
@@ -7011,7 +6934,7 @@ await test("sections: a move between sections writes where it goes first and lea
   assert.equal(left.tombstones[oldFid].path, "notes/idea.md");
   // The page: out of My files' map, into Library's, at the same address.
   assert.deepEqual(Object.keys(left.public), []);
-  assert.deepEqual(shared.public["the-cove"], { ...shared.public["the-cove"], kind: "file", file: newFid, path: "Shared/idea.md" });
+  assert.equal(shared.public["the-cove"].file, newFid, "the same address, on the note's id");
   assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'the-cove'"), "");
   const page = await pub("/the-cove");
   assert.equal(page.status, 200, "and it answers from where the note is now");
@@ -8558,28 +8481,29 @@ await test("loop catchers: past its binding's limit a bearer is told 429 with Re
   assert.equal((await call("/api/poll", { token: OWNER, bindings: { ...env, DEVICE_LIMIT: broken } })).status, 200);
 });
 
-await test("commit: a stored manifest that still lists a picture — the file, its tombstone, its page — is read as if they were not there, and the worker's next write leaves them out and gives up the page's address", async () => {
+await test("read: a stored manifest is read as the worker trusts it — a picture, and a page that shows no document of it, are as if they were not there; and the worker never writes over one it would refuse", async () => {
   await freshWorkspace({ "Old/Home.md": "# Home\n\n![the chart](./chart.png)\n", "Old/keep.md": "# Keep\n" });
   const m = storedManifest();
   const homeFid = entryAt(m, "Old/Home.md")[0];
   const picHash = blobHash(PIXEL_PNG);
   m.files["f-legacypic"] = { path: "Old/chart.png", rev: 1, hash: picHash, size: PIXEL_PNG.length, mtime: 1757000000000, by: ALICE.id };
-  m.files["f-legacypdf"] = { path: "Only pictures/deck.pdf", rev: 1, hash: blobHash("pdf"), size: 3, mtime: 1757000000000, by: ALICE.id };
-  m.tombstones["f-legacyold"] = { path: "Old/gone.png", rev: 2, ts: Date.now(), by: ALICE.id };
   m.public = {
-    "old-pic": { kind: "file", file: "f-legacypic", path: "Old/chart.png", by: ALICE.id, at: 1757000000000 },
-    "old-home": { kind: "file", file: homeFid, path: "Old/Home.md", by: ALICE.id, at: 1757000000000 },
+    "old-pic": { file: "f-legacypic", by: ALICE.id, at: 1757000000000 },
+    "old-home": { file: homeFid, by: ALICE.id, at: 1757000000000 },
+    "old-gone": { file: "f-gone", by: ALICE.id, at: 1757000000000 },
     "old-folder": { kind: "dir", path: "Old", by: ALICE.id, at: 1757000000000 },
   };
   m.seq += 1;
   // Written straight to the bucket: no PUT takes it.
   await fake.put(`blobs/f-legacypic/${picHash}`, PIXEL_PNG, { httpMetadata: { contentType: "image/png" } });
   await fake.put("manifest.json", JSON.stringify(m));
-  db.run("INSERT OR IGNORE INTO addresses (slug, space_id) VALUES ('old-pic', ''), ('old-home', ''), ('old-folder', '')");
+  db.run("INSERT OR IGNORE INTO addresses (slug, space_id) VALUES ('old-pic', ''), ('old-home', ''), ('old-gone', ''), ('old-folder', '')");
 
   // Nothing reads them: not the public pages, not an agent.
   assert.equal((await pub("/old-pic")).status, 404, "a picture's own page is gone");
-  assert.equal((await rawGet("/old-folder/chart.png")).status, 404, "…and so is the picture by its path");
+  assert.equal((await pub("/old-gone")).status, 404, "a page of a file the manifest does not hold");
+  assert.equal((await pub("/old-folder")).status, 404, "an entry that names no file");
+  assert.equal((await rawGet("/old-folder/chart.png")).status, 404);
   const home = await pub("/old-home");
   assert.equal(home.status, 200);
   assert.ok(home.text.includes("the chart") && !home.text.includes("chart.png"), "a note's picture is its alt text");
@@ -8587,28 +8511,26 @@ await test("commit: a stored manifest that still lists a picture — the file, i
   const api = as(bot);
   const deep = (await api("/api/agent/tree?deep=1")).json;
   assert.deepEqual(deep.documents.map((d) => d.path), ["Library/Old/Home", "Library/Old/keep"]);
-  assert.ok(!deep.folders.includes("Library/Only pictures"), "a folder of nothing but pictures is no folder here");
-  assert.deepEqual((await api("/api/agent/pages")).json.pages.map((p) => p.slug), ["old-folder", "old-home"]);
-  // A change that writes nothing leaves the manifest as it is.
-  const etag = etagNow();
-  assert.equal((await api(docUrl("Library/Old/new", "", "&dry=1"), { method: "PUT", body: "# New\n" })).json.written, false);
-  assert.equal(etagNow(), etag);
+  assert.deepEqual((await api("/api/agent/pages")).json.pages.map((p) => p.slug), ["old-home"]);
+  assert.deepEqual(((await call("/api/pages", { token: OWNER })).json.pages ?? []).map((p) => p.slug).filter((slug) => slug.startsWith("old-")), ["old-home"]);
 
-  const wrote = await api(docUrl("Library/Old/new"), { method: "PUT", body: "# New\n" });
-  assert.equal(wrote.status, 201);
-  const after = storedManifest();
-  assert.equal(after.seq, m.seq + 1);
-  assert.deepEqual(pathsOf(after), ["Old/Home.md", "Old/keep.md", "Old/new.md"], "the picture and the PDF are left out");
-  assert.equal(after.tombstones["f-legacyold"], undefined, "…and so is the picture's tombstone");
-  assert.deepEqual(Object.keys(after.public).sort(), ["old-folder", "old-home"], "…and the picture's page");
-  assert.deepEqual(db.rows("SELECT slug FROM addresses WHERE slug LIKE 'old-%' ORDER BY slug").map((r) => r.slug), ["old-folder", "old-home"], "whose address is given up");
-  assert.ok(fake.store.has(`blobs/f-legacypic/${picHash}`), "its bytes are left for the collector: a write deletes only what it made");
-  assert.equal((await putManifest({ ...after, seq: after.seq + 1 })).status, 200, "what it wrote is a manifest a Mac's PUT takes");
+  // A manifest no PUT would take is not the worker's to write over: a device rewrites it first.
+  const etag = etagNow();
+  const refused = await api(docUrl("Library/Old/new"), { method: "PUT", body: "# New\n" });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.json.error, "this workspace's manifest is not one this worker can change — open it in Doklin first");
+  assert.equal(etagNow(), etag);
+  // …and once one has, the addresses it left out are given up.
+  const { "f-legacypic": _pic, ...files } = m.files;
+  const rewritten = await putManifest({ ...m, seq: m.seq + 1, files, public: { "old-home": m.public["old-home"] } }, etag);
+  assert.equal(rewritten.status, 200, rewritten.text);
+  assert.deepEqual(db.rows("SELECT slug FROM addresses WHERE slug LIKE 'old-%' ORDER BY slug").map((r) => r.slug), ["old-home"]);
+  assert.equal((await api(docUrl("Library/Old/new"), { method: "PUT", body: "# New\n" })).status, 201, "and the worker writes over it again");
 });
 
 /* ---------- The daily sweep (sweep.ts) ---------- */
 
-await test("sweep: the cron deletes every copy its manifest does not name once it is a day old — replaced, deleted, never named, a picture — in every section; a fresh upload, a named copy, the version store and a section whose manifest can't be read are left alone", async () => {
+await test("sweep: the cron deletes every copy its manifest does not name once it is a day old — replaced, deleted, never named — in every section; a fresh upload, a named copy, the version store and a section whose manifest can't be read are left alone", async () => {
   const DAY = 24 * 60 * 60 * 1000;
   const bucket = new FakeR2();
   const bindings = { ...env, DATA: bucket };
@@ -8621,12 +8543,11 @@ await test("sweep: the cron deletes every copy its manifest does not name once i
   const copy = (prefix, fid, seed) => `${prefix}blobs/${fid}/${blobHash(seed)}`;
 
   // The shared workspace.
-  await put("manifest.json", JSON.stringify(manifest(5, files([["f-plan", "Plan.md", "v2"], ["f-pic", "pic.png", "png"]]), { tombstones: { "f-gone": { path: "Gone.md", rev: 3, ts: 1, by: "m-x" } } })), 0);
+  await put("manifest.json", JSON.stringify(manifest(5, files([["f-plan", "Plan.md", "v2"]]), { tombstones: { "f-gone": { path: "Gone.md", rev: 3, ts: 1, by: "m-x" } } })), 0);
   await put(copy("", "f-plan", "v2"), "v2", old);
   await put(copy("", "f-plan", "v1"), "v1", old);
   await put(copy("", "f-gone", "gone"), "gone", old);
   await put(copy("", "f-runaway", "lost"), "lost", old);
-  await put(copy("", "f-pic", "png"), "png", old);
   await put(copy("", "f-new", "fresh"), "fresh", DAY - 60_000);
   await put("versions/blobs/" + "a".repeat(64), "kept by its own collector", old);
   // A person's Private, a restricted folder with no manifest yet, and one
@@ -8654,14 +8575,13 @@ await test("sweep: the cron deletes every copy its manifest does not name once i
   assert.ok(!has(copy("", "f-plan", "v1")), "a replaced version goes");
   assert.ok(!has(copy("", "f-gone", "gone")), "a deleted file's copy goes");
   assert.ok(!has(copy("", "f-runaway", "lost")), "an upload no manifest ever named goes");
-  assert.ok(!has(copy("", "f-pic", "png")), "a picture is not held, as the worker reads a manifest");
   assert.ok(has(copy("", "f-new", "fresh")), "an upload under a day old waits for its manifest");
   assert.ok(has("versions/blobs/" + "a".repeat(64)), "the version store is not the sweep's");
   assert.ok(has(copy(P, "f-mine", "m2")) && !has(copy(P, "f-mine", "m1")), "a space is swept against its own manifest");
   assert.ok(!has(copy(S, "f-half", "half")), "a section with no manifest names nothing");
   assert.ok(has(copy(BAD, "f-kept", "k")), "a manifest that can't be read leaves its section alone");
   assert.ok(has("manifest.json") && has(P + "manifest.json"), "nothing but copies is touched");
-  assert.deepEqual(logged, ["sweep: 6 copies deleted; 3 of 4 sections swept, 1 with an unreadable manifest left alone"]);
+  assert.deepEqual(logged, ["sweep: 5 copies deleted; 3 of 4 sections swept, 1 with an unreadable manifest left alone"]);
 
   // A second run finds nothing more.
   console.log = () => {};
@@ -9119,7 +9039,7 @@ await test("web: sharing is a browser's too — a folder of My files is shared w
   for (const fid of fids) assert.ok(there.files[fid], "every file under the id it had");
   // Its page keeps its address, in the section it now belongs to.
   assert.ok(!own.public?.["board-minutes"]);
-  assert.equal(there.public["board-minutes"].path, "n19.md");
+  assert.equal(there.public["board-minutes"].file, entryAt(there, "n19.md")[0]);
   assert.equal((await move(ask)).status, 404, "and nothing is left to ask for");
 
   // A folder that holds something shared moves, in its section, with it: the share sits where its folder now is.
@@ -10438,7 +10358,7 @@ await test("web: publishing from a browser is the same entry in the public map �
   assert.equal((await put("published/Notes/Aside.md", "# Aside\n")).status, 200);
   assert.equal((await put("Mine.md", "# Mine\n", `&space=${space}`)).status, 200);
 
-  const page = await publish({ path: "published/Handbook.md", kind: "document", title: "The handbook" });
+  const page = await publish({ path: "published/Handbook.md", title: "The handbook" });
   assert.equal(page.status, 201);
   assert.ok(/^[a-z0-9]{8}$/.test(page.json.slug), "an address nobody chose");
   assert.equal(page.json.url, `https://notes.example.com/${page.json.slug}`);
@@ -10446,35 +10366,36 @@ await test("web: publishing from a browser is the same entry in the public map �
   assert.equal(shown.status, 200, "it answers at once");
   assert.ok(shown.text.includes("From a browser."));
   const entry = (await sharedManifest()).public[page.json.slug];
-  assert.deepEqual([entry.kind, entry.path, entry.title], ["file", "published/Handbook.md", "The handbook"]);
+  assert.deepEqual([entry.file, entry.title], [entryAt(await sharedManifest(), "published/Handbook.md")[0], "The handbook"]);
   assert.equal(entry.by, (await browser("/api/meta", { cookie: WEB })).json.you.memberId);
 
   // The page it has, at an address of its own choosing.
-  const again = await publish({ path: "published/Handbook", kind: "document", slug: "Handbook" });
+  const again = await publish({ path: "published/Handbook", slug: "Handbook" });
   assert.deepEqual([again.status, again.json.slug, again.json.created], [200, "handbook", false]);
   assert.equal((await visit(`/${page.json.slug}`)).status, 404, "the old address is given up");
   assert.equal((await visit("/handbook")).status, 200);
   const rekeyed = (await sharedManifest()).public.handbook;
   assert.deepEqual([rekeyed.title, rekeyed.at, rekeyed.by], [entry.title, entry.at, entry.by], "its title, its first date and who published it stay");
 
-  const folder = await publish({ path: "published/Notes", kind: "folder", slug: "aside-notes" });
-  assert.equal(folder.status, 201);
-  assert.deepEqual(folder.json.documents, ["published/Notes/Aside"]);
-  assert.equal((await visit("/aside-notes/Aside")).status, 200);
+  // A folder is no page: each document in it is published on its own.
+  const folder = await publish({ path: "published/Notes", slug: "aside-notes" });
+  assert.deepEqual([folder.status, folder.json.error], [400, '"published/Notes" is a folder, and only a document has a page — publish or stop the documents in it one at a time']);
+  assert.equal((await publish({ path: "published/Notes/", slug: "aside-notes" })).status, 400, "nor is a path that ends in a slash");
+  assert.equal((await publish({ path: "published/Notes/Aside", slug: "aside-notes" })).status, 201);
+  assert.equal((await visit("/aside-notes")).status, 200);
 
   for (const [body, status, why] of [
-    [{ path: "published/Handbook.md", kind: "document", slug: "app" }, 400, "the browser version's own address"],
-    [{ path: "published/Handbook.md", kind: "document", slug: "api" }, 400, "a word Doklin keeps"],
-    [{ path: "published/Handbook.md", kind: "document", slug: "No" }, 400, "too short"],
-    [{ path: "published/Notes/Aside.md", kind: "document", slug: "handbook" }, 409, "another page's address"],
-    [{ path: "published/Nope.md", kind: "document" }, 404, "no such document"],
-    [{ path: "published/Nope", kind: "folder" }, 404, "no such folder"],
-    [{ path: "published/Handbook.md" }, 400, "the kind is said"],
-    [{ path: "", kind: "document" }, 400, "nothing named"],
+    [{ path: "published/Handbook.md", slug: "app" }, 400, "the browser version's own address"],
+    [{ path: "published/Handbook.md", slug: "api" }, 400, "a word Doklin keeps"],
+    [{ path: "published/Handbook.md", slug: "No" }, 400, "too short"],
+    [{ path: "published/Notes/Aside.md", slug: "handbook" }, 409, "another page's address"],
+    [{ path: "published/Nope.md" }, 404, "no such document"],
+    [{ path: "published/Nope" }, 404, "no such document, nor folder"],
+    [{ path: "" }, 400, "nothing named"],
   ]) {
     assert.equal((await publish(body)).status, status, why);
   }
-  const refused = await putManifest({ ...(await sharedManifest()), seq: (await sharedManifest()).seq + 1, public: { app: { kind: "dir", path: "", by: "m-1a2b3c4d", at: 1 } } });
+  const refused = await putManifest({ ...(await sharedManifest()), seq: (await sharedManifest()).seq + 1, public: { app: { file: entryAt(await sharedManifest(), "published/Handbook.md")[0], by: "m-1a2b3c4d", at: 1 } } });
   assert.equal(refused.status, 400, "nor may a Mac's manifest name it");
   // Nothing is published there, and nothing can be: beside a web directory
   // the address is the browser version's own page, and a path under it that
@@ -10502,11 +10423,11 @@ await test("web: publishing from a browser is the same entry in the public map �
   assert.equal(Object.values((await sharedManifest()).public).some((e) => e.root), false);
 
   // An owner's browser takes a page down as their Mac does, whoever published it.
-  assert.equal((await publish({ path: "published/Handbook.md", kind: "document", slug: "handbook" })).status, 200);
+  assert.equal((await publish({ path: "published/Handbook.md", slug: "handbook" })).status, 200);
   const listed = await browser("/api/pages", { cookie: WEB });
   assert.ok(listed.json.pages.some((p) => p.slug === "handbook" && p.shared), "every page on the domain, to an owner");
   assert.equal((await browser("/api/pages/aside-notes", { method: "DELETE", cookie: WEB })).status, 204);
-  assert.equal((await visit("/aside-notes/Aside")).status, 404);
+  assert.equal((await visit("/aside-notes")).status, 404);
   assert.equal((await browser("/api/pages/aside-notes", { method: "DELETE", cookie: WEB })).status, 404);
 
   // Stopping: in whichever section of theirs holds the address.
@@ -10518,8 +10439,21 @@ await test("web: publishing from a browser is the same entry in the public map �
   assert.equal((await stop("handbook")).status, 404);
   assert.equal((await stop("x")).status, 400);
   if (wasHome) assert.equal((await home(wasHome)).status, 200);
-  assert.equal((await browser("/api/web/folder?path=published", { method: "DELETE", cookie: WEB })).status, 200);
-  assert.equal((await browser(`/api/web/doc?path=Mine.md&space=${space}`, { method: "DELETE", cookie: WEB })).status, 200);
+
+  // Deleted, a document takes its pages with it — on its own or in a folder —
+  // and the answer says which addresses stopped.
+  assert.equal((await publish({ path: "published/Notes/Aside", slug: "aside-again" })).status, 201);
+  assert.equal((await publish({ space, path: "Mine.md", slug: "mine-again" })).status, 201);
+  const folderGone = await browser("/api/web/folder?path=published", { method: "DELETE", cookie: WEB });
+  assert.equal(folderGone.status, 200);
+  assert.deepEqual(folderGone.json.unpublished, ["https://notes.example.com/aside-again"]);
+  assert.equal((await visit("/aside-again")).status, 404);
+  assert.ok(!("aside-again" in (await sharedManifest()).public), "out of the map in the same write");
+  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'aside-again'"), 0, "and its address let go");
+  const docGone = await browser(`/api/web/doc?path=Mine.md&space=${space}`, { method: "DELETE", cookie: WEB });
+  assert.equal(docGone.status, 200);
+  assert.deepEqual(docGone.json.unpublished, ["https://notes.example.com/mine-again"]);
+  assert.equal((await visit("/mine-again")).status, 404);
 });
 
 /* ---------- Boards ---------- */
@@ -10543,7 +10477,7 @@ const caughtUp = async (ask) => {
 /** An agent of the owner's that may do everything. */
 let BOARD_BOT;
 
-await test("boards: a folder's boards.json syncs as a document does — a Mac's manifest, its bytes, a browser's reads, an agent's writes beside it — and no agent sees it: not tree, read, info, find, search, the tags index, comments, links, mv, or a published folder", async () => {
+await test("boards: a folder's boards.json syncs as a document does — a Mac's manifest, its bytes, a browser's reads, an agent's writes beside it — and no agent sees it: not tree, read, info, find, search, the tags index, comments, links, mv, or publishing", async () => {
   const KEPT = `,\n  "kumquat": "kumquat"`;
   await freshWorkspace({
     "Board/Fix.md": "---\nstatus: Doing\n---\n# Fix\n",
@@ -10616,16 +10550,11 @@ await test("boards: a folder's boards.json syncs as a document does — a Mac's 
   assert.equal(db.value("SELECT COUNT(*) FROM tags WHERE fid = ?", boardFid), 0, "the tags index holds nothing of it");
   assert.equal(db.value("SELECT COUNT(*) FROM links WHERE target = ?", boardFid), 0);
 
-  // A published folder lists its notes, not how it is shown.
-  const page = await api("/api/agent/pages", { method: "PUT", body: { path: "Library/Board/", slug: "the-board" } });
-  assert.equal(page.status, 201, page.text);
-  assert.deepEqual(page.json.documents, ["Library/Board/Fix", "Library/Board/Plain", "Library/Board/Sub/Deep", "Library/Board/Write"]);
-  const toc = await pub("/the-board");
-  assert.equal(toc.status, 200);
-  assert.ok(!toc.text.includes("boards.json") && !toc.text.includes("kumquat"), "the table of contents leaves it out");
-  assert.equal((await pub("/the-board/boards.json")).status, 404, "and the folder's address never serves it");
-  assert.equal((await pub("/the-board/Fix")).status, 200);
-  assert.equal((await api("/api/agent/pages?slug=the-board", { method: "DELETE" })).status, 200);
+  // Nor is it a page: only a document has one.
+  const page = await api("/api/agent/pages", { method: "PUT", body: { path: "Library/Board/boards.json", slug: "the-board" } });
+  assert.equal(page.status, 400, page.text);
+  assert.match(page.json.error, /^Doklin syncs markdown and html documents only — "boards\.json" is neither\./);
+  assert.equal((await pub("/the-board")).status, 404);
 
   // An agent's write beside it keeps it as it was.
   assert.equal((await put(api, "Library/Board/Fix", "---\nstatus: Done\n---\n# Fix\n", "&force=1")).status, 200);

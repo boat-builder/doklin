@@ -8,23 +8,20 @@
 
 import { spaceAt } from "./addresses";
 import { Refusal, commit } from "./commit";
-import { Index, pathProblem } from "./documents";
+import { Index } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_DESC_LEN, MAX_TITLE_LEN, SLUG_RE } from "./layout";
-import { cleanText, documentTarget, folderTarget, publish, slugProblem } from "./publishing";
+import { cleanText, pageTarget, publish, slugProblem } from "./publishing";
 import { mirrorAfter } from "./search";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
 
-/** Publish a document or a folder — "" is the whole section — or give the
- *  page it has another address, title or description. */
+/** Publish a document, or give the page it has another address, title or
+ *  description. */
 export async function putPage(c: WebCall): Promise<Response> {
   const body = await readJsonObject(c.request);
   if (!body) return json({ error: "invalid json body" }, 400);
-  const { kind } = body;
-  if (kind !== "document" && kind !== "folder") return json({ error: 'kind is "document" or "folder"' }, 400);
-  const path = trimSlashes(body.path);
-  const problem = path === "" ? (kind === "folder" ? null : "say what to publish") : pathProblem(path);
-  if (problem) return json({ error: problem }, 400);
+  const path = typeof body.path === "string" ? body.path : "";
+  if (trimSlashes(path) === "") return json({ error: "say which document to publish" }, 400);
   const wanted = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
   const unusable = wanted ? slugProblem(wanted) : null;
   if (unusable) return json({ error: unusable }, 400);
@@ -34,11 +31,9 @@ export async function putPage(c: WebCall): Promise<Response> {
   if (where instanceof Refusal) return refuse(where);
 
   const done = await commit(where.env, c.auth.memberId, async (tx) => {
-    const index = new Index(tx.files);
-    const found = kind === "folder" ? folderTarget(index, path) : documentTarget(index, path);
+    const found = pageTarget(new Index(tx.files), path);
     if (found instanceof Refusal) return found;
-    if (!found) return new Refusal(404, kind === "folder" ? `there is no folder "${path}"` : `there is no document at "${path}"`);
-    return publish(tx, index, found, { wanted, title, desc }, c.url.origin);
+    return publish(tx, found, { wanted, title, desc }, c.url.origin);
   });
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, done);
