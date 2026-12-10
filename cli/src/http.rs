@@ -9,6 +9,13 @@
 //! Every request is counted before it goes (usage.rs), and none goes past
 //! the domain's allowance. A `429` is waited out once; Cloudflare's page for
 //! an account past today's requests stops at once. Either is exit 8.
+//!
+//! Cloudflare's page for a request it cut off (error 1102: on Workers Free,
+//! past 10 ms of CPU) is asked again after a pause, three times at most, and
+//! counted (`x-doklin-cut`). Every request this program makes can be sent
+//! twice: a change cut off once it had landed is answered, sent again, as
+//! it was (cloud-worker/src/moves.ts and the routes beside it) — all but a
+//! login, whose code is spent once.
 
 use std::collections::HashMap;
 use std::io::IsTerminal;
@@ -27,6 +34,10 @@ const MAX_ANSWER_BYTES: u64 = 32 * 1024 * 1024;
 /// The longest a `429` is waited out before its one retry — and the wait
 /// when it says no time of its own.
 const MAX_WAIT: Duration = Duration::from_secs(60);
+
+/// The pauses before a request Cloudflare cut off is asked again: one for
+/// each time it is.
+const CUT_OFF_PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
 #[derive(Clone, Copy)]
 pub enum Body<'a> {
@@ -102,15 +113,59 @@ impl Client {
         // beside the new one's.
         let reports = self.token.is_some() && route != "login";
         let mut waited = false;
+        let mut cut = 0;
         loop {
-            let used = usage::count(self.domain(), reports)?;
-            let reply = self.once(method, &url, headers, body, used)?;
+            let report = usage::count(self.domain(), reports)?;
+            let reply = self.once(method, &url, headers, body, report)?;
             // Below 400 is an answer; the rest is a refusal, a wait or a limit.
             if reply.status < 400 {
                 return Ok(reply);
             }
             match classify(reply.status, reply.header("retry-after"), &reply.bytes) {
+                // A removal sent again that finds nothing there: the try that
+                // was cut off is the likeliest to have removed it.
+                Answer::Refusal if cut > 0 && method == "DELETE" && reply.status == 404 => {
+                    let failure = self.refusal(reply);
+                    return Err(Failure {
+                        message: format!(
+                            "{} — the try before, which Cloudflare cut off before it could answer, most likely removed it",
+                            failure.message
+                        ),
+                        ..failure
+                    });
+                }
                 Answer::Refusal => return Err(self.refusal(reply)),
+                Answer::CutOff => {
+                    // Counted whatever comes next: the domain's Cloud panel says how often.
+                    let _ = usage::count_cut_off(self.domain());
+                    let pause = CUT_OFF_PAUSES.get(cut).filter(|_| route != "login");
+                    let Some(&pause) = pause else {
+                        return Err(Failure {
+                            status: Some(reply.status),
+                            ..Failure::other(if route == "login" {
+                                format!(
+                                    "Cloudflare cut the login to {} off before it could answer — log in again; if the code is spent, ask for a new login line",
+                                    self.domain()
+                                )
+                            } else {
+                                format!(
+                                    "Cloudflare cut this request to {} off {} times — on Workers Free a request may use 10 ms of CPU. Running the same command again is safe: what it changes is not changed twice. If it keeps happening, the workspace's Cloud panel counts it.",
+                                    self.domain(),
+                                    cut + 1
+                                )
+                            })
+                        });
+                    };
+                    if std::io::stderr().is_terminal() {
+                        eprintln!(
+                            "doklin: Cloudflare cut that request to {} off (past the CPU it allows one) — asking again in {} s…",
+                            self.domain(),
+                            pause.as_secs()
+                        );
+                    }
+                    std::thread::sleep(pause);
+                    cut += 1;
+                }
                 Answer::DailyLimit => {
                     return Err(Failure {
                         status: Some(reply.status),
@@ -143,8 +198,8 @@ impl Client {
     }
 
     /// The request itself, once, and whatever the domain answered to it.
-    /// `used` is the count it reports, when it is the one that does.
-    fn once(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<Body>, used: Option<u64>) -> Result<Reply, Failure> {
+    /// `report` is the counts it carries, when it is the one that does.
+    fn once(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<Body>, report: Option<usage::Report>) -> Result<Reply, Failure> {
         let mut req = ureq::http::Request::builder()
             .method(method)
             .uri(url)
@@ -152,8 +207,11 @@ impl Client {
         if let Some(token) = &self.token {
             req = req.header("authorization", format!("Bearer {}", token));
         }
-        if let Some(n) = used {
-            req = req.header("x-doklin-used", n.to_string());
+        if let Some(report) = report {
+            req = req.header("x-doklin-used", report.used.to_string());
+            if let Some(cut) = report.cut {
+                req = req.header("x-doklin-cut", cut);
+            }
         }
         for (name, value) in headers {
             req = req.header(*name, *value);
@@ -266,6 +324,11 @@ enum Answer {
     /// 1027). Its status is not documented, so it is known by its body: not
     /// JSON, and it names the error.
     DailyLimit,
+    /// Cloudflare's own page for a request it cut off (error 1102: past the
+    /// CPU or memory a request may use), known the same way. The engine and
+    /// the browser know it so too (engine/src/cloud/remote.rs, `cut_off`;
+    /// src/web/http.ts, `refusalOf`). Change all three.
+    CutOff,
     /// `429`: wait this long, then ask once more.
     SlowDown(Duration),
     /// The worker's own refusal.
@@ -273,8 +336,12 @@ enum Answer {
 }
 
 fn classify(status: u16, retry_after: Option<&str>, body: &[u8]) -> Answer {
-    if serde_json::from_slice::<Value>(body).is_err() && body.windows(4).any(|w| w == b"1027") {
+    let page = serde_json::from_slice::<Value>(body).is_err();
+    if page && body.windows(4).any(|w| w == b"1027") {
         return Answer::DailyLimit;
+    }
+    if page && body.windows(4).any(|w| w == b"1102") {
+        return Answer::CutOff;
     }
     if status == 429 {
         let said = retry_after.and_then(|s| s.trim().parse::<u64>().ok()).map(Duration::from_secs);
@@ -361,6 +428,16 @@ mod tests {
         }
         let page = b"<!DOCTYPE html><html><head><title>Error 1027 | Worker exceeded free tier daily request limit</title></head></html>";
         assert_eq!(classify(429, Some("60"), page), Answer::DailyLimit, "never waited out: nothing changes before 00:00 UTC");
+    }
+
+    #[test]
+    fn cloudflare_s_cut_off_page_is_known_by_its_body_whatever_its_status() {
+        for status in [503, 500, 520] {
+            assert_eq!(classify(status, None, b"error code: 1102"), Answer::CutOff, "{}", status);
+        }
+        let page = b"<!DOCTYPE html><html><head><title>Worker exceeded resource limits | Error 1102</title></head></html>";
+        assert_eq!(classify(503, None, page), Answer::CutOff);
+        assert_eq!(classify(409, None, br#"{"error":"the document is at revision 1102 now"}"#), Answer::Refusal, "the worker's own words are its own");
     }
 
     #[test]
