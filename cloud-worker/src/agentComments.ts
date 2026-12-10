@@ -21,6 +21,7 @@ import { change, notBound, openTree, refuse, type Call } from "./agentCall";
 import { documentAt } from "./agentDocs";
 import { PersonDocs, commentLinks, commentLinksWritten, sectionOfCall, type From } from "./agentLinks";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
+import { AGAIN_MS } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import { askedVersion, versionFlag, type Doc, type Version } from "./documents";
 import { json, readJsonObject } from "./http";
@@ -350,6 +351,9 @@ export async function postComment(c: Call): Promise<Response> {
     // differ from its own round trip — and the app's next save of the
     // document would rewrite the sidecar to say so.
     const entry: CommentEntry = { author: sanitizeAuthor(who.name), at: Math.floor(tx.now / 1000) * 1000, body: said };
+    // The same comment asked again is not said twice.
+    const again = saidAgain(doc, open, thread ? { thread } : { on, version: asked ?? (doc.md ? "md" : "html") }, entry);
+    if (again) return { answer: again, told: null };
     const value = thread ? reply(doc, open, thread, entry) : await start(tx, doc, open, on, asked, entry);
     if (value instanceof Refusal) return value;
     // The people the comment mentions (agentPeople.ts), told of its document.
@@ -373,6 +377,46 @@ export async function postComment(c: Call): Promise<Response> {
 }
 
 type Changed = { md: string | null; answer: Record<string, unknown> };
+
+/**
+ * A comment asked again: the agent's same words a moment ago (`AGAIN_MS`),
+ * the last of the thread it answers — or, for a new thread, the one comment
+ * of a thread on the same words. That is the comment sent again: its answer
+ * never reached the agent, because Cloudflare stopped the request after it
+ * had landed. Answered as it was; null when there is no such comment.
+ */
+function saidAgain(
+  doc: Doc,
+  open: { md: string | null; meta: EntityMeta },
+  at: { thread: string } | { on: string; version: Version },
+  entry: CommentEntry,
+): Record<string, unknown> | null {
+  const same = (c: CommentEntry | undefined): boolean =>
+    c !== undefined && c.author === entry.author && c.body === entry.body && c.at >= entry.at - AGAIN_MS;
+  if ("thread" in at) {
+    const md = open.meta.mthreads.find((t) => t.id === at.thread);
+    const found = md ?? open.meta.hthreads.find((t) => t.id === at.thread);
+    return found && same(found.comments.at(-1))
+      ? { path: doc.stem, thread: at.thread, version: md ? "md" : "html", comments: found.comments.length }
+      : null;
+  }
+  const alone = (t: { comments: readonly CommentEntry[] }): boolean => t.comments.length === 1 && same(t.comments[0]);
+  if (at.version === "md") {
+    if (open.md === null) return null;
+    for (const m of open.md.matchAll(new RegExp(CRITIC_BLOCK_RE.source, "g"))) {
+      const id = parseSpans(m[2]).id;
+      const t = id === null || m[1] !== at.on ? undefined : open.meta.mthreads.find((t) => t.id === id);
+      if (t && alone(t)) return { path: doc.stem, thread: t.id, version: "md", on: at.on, line: lineAt(open.md, m.index) };
+    }
+    return null;
+  }
+  const byId = /^#(\S+)$/.exec(at.on.trim());
+  const words = normalizeText(at.on);
+  const t = open.meta.hthreads.find(
+    (t) => alone(t) && (byId ? (t.anchor.ids ?? []).includes(byId[1]) : normalizeText(t.anchor.text).startsWith(words)),
+  );
+  return t ? { path: doc.stem, thread: t.id, version: "html", on: t.anchor.text, tag: t.anchor.tag } : null;
+}
 
 function reply(doc: Doc, open: { md: string | null; meta: EntityMeta }, id: string, entry: CommentEntry): Changed | Refusal {
   const md = open.meta.mthreads.find((t) => t.id === id);

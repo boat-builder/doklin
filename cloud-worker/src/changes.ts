@@ -79,6 +79,36 @@ export function versionPath(index: Index, at: Named, version: Version): string |
 
 /* ---------- Removing ---------- */
 
+/** How long after a change the same change from the same person is taken for
+ *  it sent again: its asker was never answered — Cloudflare stopped the
+ *  request, past its CPU limit, after it had landed — and asks again. */
+export const AGAIN_MS = 10 * 60 * 1000;
+
+/**
+ * A removal asked again, when it finds nothing to remove: what the asker
+ * removed there a moment ago — the versions of the document at `stem` whose
+ * files it laid tombstones for (`version` alone, when one was named), or the
+ * files under the folder `folder` — answered as the removal was. Null when
+ * it removed nothing there.
+ */
+export function removedAgain(tx: Tx, at: { stem: string; version: Version | null } | { folder: string }): Record<string, unknown> | null {
+  const there = tx
+    .laidSince(tx.now - AGAIN_MS)
+    .filter((t) =>
+      "folder" in at
+        ? t.path.toLowerCase().startsWith(`${at.folder.toLowerCase()}/`)
+        : sameName(nameOf(t.path).stem, at.stem) && (at.version === null || nameOf(t.path).version === at.version),
+    );
+  // A removal lays its tombstones at one moment: the latest one there is it.
+  const latest = Math.max(...there.map((t) => t.ts ?? 0));
+  const removed = there.filter((t) => (t.ts ?? 0) === latest);
+  if (removed.length === 0) return null;
+  if ("folder" in at) return { kind: "folder", path: at.folder, files: removed.length };
+  const versions = new Set(removed.map((t) => nameOf(t.path).version));
+  const named = (["md", "html"] as const).filter((v) => versions.has(v));
+  return named.length > 0 ? { kind: "document", path: at.stem, versions: named } : null;
+}
+
 /** Remove a document whole: both versions and its comments. */
 export function removeDocument(tx: Tx, doc: Doc, origin: string): Record<string, unknown> {
   const parts = [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
@@ -332,7 +362,11 @@ function carried(lifted: Lifted, arrived: Committed<Landed>): Known {
  *  finds it — as a Mac's own move between sections does (`moved_in`,
  *  engine/src/cloud/unit.rs): change both. Only when the section already
  *  has a file by that id, from a move that stopped half done, does it get
- *  a new one. */
+ *  a new one — unless every one of them is there by its id, with the bytes
+ *  it has where it was, at the place this move puts it: that is this move
+ *  landed already, by the same request sent again once Cloudflare stopped
+ *  the first between its writes, and it goes on from there. `landing` is
+ *  the move's last step before it is stored (`commit`'s `before`). */
 function land(
   who: Mover,
   dest: Where,
@@ -340,12 +374,21 @@ function land(
   ask: MoveAsk,
   dryRun: boolean,
   keep: boolean,
+  landing?: (landed: Landed) => Promise<void>,
 ): Promise<Committed<Landed> | Refusal> {
   return commit(
     dest.env,
     who.by,
     async (tx) => {
       const index = tx.index;
+      const { moving } = lifted.picked;
+      const here = moving.map((e) => tx.file(e.fid));
+      if (keep && here.every((f, i) => f !== null && f.hash === moving[i].file.hash)) {
+        const routed = route(without(index, moving.map((e) => e.fid)), lifted.picked, ask.to, ask.into(index));
+        if (!(routed instanceof Refusal) && routed.plan.every((step) => sameName(tx.file(step.fid)?.path ?? "", step.to))) {
+          return { label: routed.label, ids: routed.plan.map((step): [string, string] => [step.fid, step.fid]) };
+        }
+      }
       const routed = route(index, lifted.picked, ask.to, ask.into(index));
       if (routed instanceof Refusal) return routed;
       const ids = new Map<string, string>();
@@ -356,8 +399,39 @@ function land(
       }
       return { label: routed.label, ids: [...ids] };
     },
-    { dryRun, at: dest },
+    { dryRun, at: dest, before: landing },
   );
+}
+
+/** What a move between sections notes of itself as it goes (moves.ts):
+ *  what it answers, before it lands where it goes; and the pages it takes
+ *  out of where it was, as they will be where it went, before they are
+ *  taken — null once they are there. */
+export type MoveNotes = {
+  landing(answer: Record<string, unknown>): Promise<void>;
+  pages(answer: Record<string, unknown>, pages: [string, PublicEntry][] | null): Promise<void>;
+};
+
+/** Put pages where what they show went, at the addresses they had: each
+ *  `entry.file` is the id of its file there. Answers the addresses that
+ *  could not be, which stopped. */
+export async function carryPages(who: Mover, dest: Where, pages: readonly [string, PublicEntry][]): Promise<string[]> {
+  if (pages.length === 0) return [];
+  const carried = await commit(
+    dest.env,
+    who.by,
+    async (tx) => {
+      const map = tx.public;
+      for (const [slug, entry] of pages) {
+        if (!tx.file(entry.file) || map[slug]?.file === entry.file) continue;
+        map[slug] = entry;
+        tx.touch();
+      }
+      return true;
+    },
+    { at: dest },
+  );
+  return carried instanceof Refusal ? pages.map(([slug]) => `${who.origin}/${slug}`).sort() : [];
 }
 
 /**
@@ -394,8 +468,8 @@ export async function moveAcross(
   dest: Where,
   ask: MoveAsk,
   dryRun = false,
+  notes?: MoveNotes,
 ): Promise<Record<string, unknown> | Refusal> {
-  const change = <T>(at: Where, fn: (tx: Tx) => Promise<T | Refusal>) => commit(at.env, who.by, fn, { at });
   const lifted = await lift(
     source,
     ask,
@@ -404,22 +478,34 @@ export async function moveAcross(
   if (lifted instanceof Refusal) return lifted;
   const { picked } = lifted;
 
-  // Where it goes, first.
-  const arrived = await land(who, dest, lifted, ask, dryRun, true);
-  if (arrived instanceof Refusal) return arrived;
-  const { label } = arrived.value;
-  const answer = {
+  const answerOf = ({ label }: Landed) => ({
     kind: picked.kind,
     ...label,
     files: picked.moving.length,
     ...(lifted.remaining > 0 ? { remaining: lifted.remaining } : {}),
-  };
+  });
+  // Where it goes, first.
+  const arrived = await land(who, dest, lifted, ask, dryRun, true, notes && ((landed) => notes.landing(answerOf(landed))));
+  if (arrived instanceof Refusal) return arrived;
+  const { label } = arrived.value;
+  const answer = answerOf(arrived.value);
   if (dryRun) return { ...answer, moved: false };
   await mirrorAfter({ env: dest.env, ctx: who.ctx }, arrived, carried(lifted, arrived));
 
+  // Its pages go with it, at the addresses they had: as they will be where
+  // it went, by the ids its files have there.
+  const ids = new Map(arrived.value.ids);
+  const there = (pages: readonly [string, PublicEntry][]): [string, PublicEntry][] =>
+    pages.flatMap(([slug, entry]): [string, PublicEntry][] => {
+      // The home page is chosen from Library.
+      const { root: _root, ...kept } = entry;
+      const fid = ids.get(entry.file);
+      return fid ? [[slug, { ...(dest.space === "" ? entry : kept), file: fid }]] : [];
+    });
+
   // Then out of where it was — as it was read: a file that changed meanwhile
   // is not removed, because what arrived is not what it now says.
-  const left = await change(source, async (tx) => {
+  const left = await commit(source.env, who.by, async (tx) => {
     for (const e of picked.moving) {
       const now = tx.file(e.fid);
       if (!now || now.hash !== e.file.hash || now.path !== e.file.path) {
@@ -439,7 +525,7 @@ export async function moveAcross(
     }
     for (const e of picked.moving) tx.remove(e.fid, dest.space);
     return pages;
-  });
+  }, { at: source, before: notes && ((pages) => (pages.length > 0 ? notes.pages(answer, there(pages)) : Promise.resolve())) });
   if (left instanceof Refusal) {
     if (left.status === 409) return left;
     return new Refusal(
@@ -449,26 +535,10 @@ export async function moveAcross(
   }
   await mirrorAfter({ env: source.env, ctx: who.ctx }, left);
 
-  // Its pages, at the addresses they had.
-  const ids = new Map(arrived.value.ids);
-  const pages = left.value;
-  let unpublished: string[] = [];
-  if (pages.length > 0) {
-    const carried = await change(dest, async (tx) => {
-      const map = tx.public;
-      for (const [slug, entry] of pages) {
-        // The home page is chosen from Library.
-        const { root: _root, ...kept } = entry;
-        const common = dest.space === "" ? entry : kept;
-        const fid = ids.get(entry.file);
-        if (!fid || !tx.file(fid)) continue;
-        map[slug] = { ...common, file: fid };
-      }
-      tx.touch();
-      return true;
-    });
-    if (carried instanceof Refusal) unpublished = pages.map(([slug]) => `${who.origin}/${slug}`).sort();
-  }
+  // Its pages, where it went.
+  const pages = there(left.value);
+  const unpublished = await carryPages(who, dest, pages);
+  if (pages.length > 0) await notes?.pages(answer, null);
   // Said, because nothing else would: an address stopped answering.
   return { ...answer, ...(unpublished.length > 0 ? { unpublished } : {}) };
 }

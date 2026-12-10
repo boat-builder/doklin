@@ -6,7 +6,9 @@
 // also carries `x-doklin-device` (attribution for presence and the binding)
 // and `x-doklin-client` (which app and version: an older one than the
 // minimums is turned away first, clients.ts);
-// now and then, `x-doklin-used` (the caller's requests today, limits.ts).
+// now and then, `x-doklin-used` (the caller's requests today, limits.ts),
+// and after one of its requests was cut off by Cloudflare, `x-doklin-cut`
+// (how many, by day).
 //
 // A bearer that sends too much is a loop, and is told so with a 429 before
 // anything else is done (`DEVICE_LIMIT`, `AGENT_LIMIT`).
@@ -188,7 +190,7 @@ import { ignoredName } from "./documents";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
-import { UNKNOWN_LIMITS, isPlan, readLimits, recordUsage, setPlan, usedOf } from "./limits";
+import { UNKNOWN_LIMITS, cutOffsOf, isPlan, readLimits, recordCutOffs, recordUsage, setPlan, usedOf } from "./limits";
 import {
   AGENT_ID_RE,
   BLOB_HASH_RE,
@@ -345,6 +347,12 @@ export async function handleApi(
   const used = usedOf(request);
   if (used !== null) {
     const report = recordUsage(env, auth.tokenId, used);
+    if (ctx) ctx.waitUntil(report);
+    else await report;
+  }
+  const cut = cutOffsOf(request);
+  if (cut !== null) {
+    const report = recordCutOffs(env, auth.tokenId, cut);
     if (ctx) ctx.waitUntil(report);
     else await report;
   }

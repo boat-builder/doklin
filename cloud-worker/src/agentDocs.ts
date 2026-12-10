@@ -43,7 +43,7 @@
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import { itemPath, takenIn, type Section, type SectionRow, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
-import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, versionPath } from "./changes";
+import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, removedAgain, repointPages, versionPath } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import {
   Index,
@@ -72,7 +72,8 @@ import { notesOn } from "./agentNotes";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
-import { indexBeforeMove, linksAfterMove } from "./linkRewrite";
+import { indexBeforeMove, linksAfterMove, movedAgain } from "./linkRewrite";
+import { moveNotes } from "./moves";
 import {
   ID_RE,
   MAX_FILE_BYTES,
@@ -624,8 +625,15 @@ async function writeVersion(
   }
   const current = version === "md" ? doc.md : doc.html;
   const label = `the ${VERSION_WORD[version]} version of ${doc.stem}`;
-  const refusal = checkRevision(pre, force, current, label);
-  if (refusal) return refusal;
+  const stale = checkRevision(pre, force, current, label);
+  if (stale) {
+    // A revision guards against writing over what somebody else wrote. A
+    // write that would change nothing writes over nothing: what it sends is
+    // what is stored — as it is when a write is sent again after Cloudflare
+    // stopped it once it had landed — and it is answered as unchanged.
+    const again = await writeVersion(tx, index, at, bytes, null, true, person, section, tagList, directory);
+    return again instanceof Refusal || tx.changed ? stale : again;
+  }
 
   const text = utf8(bytes);
   if (text === null) return new Refusal(400, `a ${VERSION_WORD[version]} version is text — that is not UTF-8`);
@@ -843,18 +851,23 @@ export async function deleteDoc(c: Call): Promise<Response> {
   if (flag instanceof Refusal) return refuse(flag);
   if (!flag && c.section?.kind === "document") return refuse(sharedStays(c, itemPath(c.section.share!), "delete"));
 
+  const dry = url.searchParams.get("dry") === "1";
   const done = await change(
     c,
     async (tx) => {
       const at = locate(tx.index, path, flag);
       if (at instanceof Refusal) return at;
       const { doc } = at;
-      if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);
+      // Asked again by whoever removed it a moment ago: answered as it was.
+      const again = () => (dry ? null : removedAgain(tx, { stem: doc.stem, version: flag }));
+      if (!docExists(doc)) return again() ?? new Refusal(404, `there is no document at "${path}"`);
+      const gone = flag && !(flag === "md" ? doc.md : doc.html) ? again() : null;
+      if (gone) return gone;
       // A version is removed only when the flag says so: `rm plan.md` means
       // the document, exactly as `mv plan.md` does.
       return flag ? removeVersion(tx, doc, flag) : removeDocument(tx, doc, url.origin);
     },
-    url.searchParams.get("dry") === "1",
+    dry,
   );
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
@@ -921,6 +934,28 @@ export async function postMove(c: Call): Promise<Response> {
   // also what an asker does once its waiting gets nowhere.
   const who = relinker(c);
   const indexed = (dest: Section) => (wait ? indexBeforeMove(who, source, dest, dryRun) : { spent: 0 });
+  // Each move is noted before it is stored, and one whose answer never
+  // reached the agent — Cloudflare stopped the request — is answered when
+  // it is asked again, though nothing is at `from` by then (moves.ts).
+  const notesTo = (dest: Section) =>
+    moveNotes(c.env, c.who.id, (answer) => {
+      const m = movedOf(answer.kind, answer.from, answer.to, source, dest);
+      return { kind: m.kind, from: { space: m.from.space, path: m.from.path }, to: { space: m.to.space, path: m.to.path } };
+    });
+  const again = async (refused: Refusal, dest: Section): Promise<Response> => {
+    const was = storedPath(source, from, true);
+    const now = storedPath(dest, to, true);
+    const answer =
+      refused.status === 404 && !dryRun && was !== null && now !== null
+        ? await movedAgain(
+            { ...who, origin: c.url.origin },
+            { space: source.space, env: source.env, paths: [was, nameOf(was).stem] },
+            { space: dest.space, env: dest.env, paths: [now, nameOf(now).stem] },
+            what === "folder" ? "folder" : undefined,
+          )
+        : null;
+    return answer ? json(answer) : refuse(refused);
+  };
 
   if (source.space !== dest.space) {
     // What is shared beneath a folder would go with it, to people who could
@@ -943,8 +978,15 @@ export async function postMove(c: Call): Promise<Response> {
     const ready = await indexed(dest);
     if ("indexing" in ready) return json({ indexing: true, pending: ready.indexing }, 202);
     // The mirrors are caught up before the answer, not after it: the links are read from them.
-    const moved = await moveAcross({ by: c.who.id, ctx: undefined, origin: c.url.origin }, source, dest, { from, to, what, into }, dryRun);
-    if (moved instanceof Refusal) return refuse(moved);
+    const moved = await moveAcross(
+      { by: c.who.id, ctx: undefined, origin: c.url.origin },
+      source,
+      dest,
+      { from, to, what, into },
+      dryRun,
+      notesTo(dest),
+    );
+    if (moved instanceof Refusal) return again(moved, dest);
     const links = await linksAfterMove(who, movedOf(moved.kind, moved.from, moved.to, source, dest), {
       dry: dryRun,
       spent: acrossCalls(moved.files) + ready.spent,
@@ -955,15 +997,16 @@ export async function postMove(c: Call): Promise<Response> {
   // in another case: that is a rename of its name, not a move inside itself.
   const into = (there: Index): boolean => rawTo.endsWith("/") || (!sameName(to, from) && (there.isFolder(to) || intoSection));
   const here = inSection(c, source);
-  const move = (dry: boolean) => change(here, async (tx) => moveWithin(tx, { from, to, what, into }), dry);
+  const notes = notesTo(source);
+  const move = (dry: boolean) => change(here, async (tx) => moveWithin(tx, { from, to, what, into }), dry, notes.landing);
   const ready = await indexed(source);
   if ("indexing" in ready) {
     // Not made yet — and one that would be refused is refused now, not after the wait.
     const would = await move(true);
-    return would instanceof Refusal ? refuse(would) : json({ indexing: true, pending: ready.indexing }, 202);
+    return would instanceof Refusal ? again(would, source) : json({ indexing: true, pending: ready.indexing }, 202);
   }
   const done = await move(dryRun);
-  if (done instanceof Refusal) return refuse(done);
+  if (done instanceof Refusal) return again(done, source);
   // A move changes no text, but it moves the etag the mirror is whole at:
   // before the answer, because the links around the move are read from it.
   await mirrorAfter({ env: here.env, ctx: undefined }, done);

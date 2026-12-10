@@ -114,6 +114,18 @@ export class Tx {
     return t ? { ...t, path: shownPath(this.at, t.path) } : null;
   }
 
+  /** The tombstones this change's signer laid by removing files — not by
+   *  moving them to another section — from `since` on, under the caller's
+   *  names: what a removal it made a moment ago left. Every tombstone is
+   *  looked at, so this is for a removal that found nothing to remove. */
+  laidSince(since: number): Tombstone[] {
+    const laid: Tombstone[] = [];
+    for (const t of Object.values(this.stored.tombstones ?? {})) {
+      if (t.by === this.by && (t.ts ?? 0) >= since && t.to === undefined) laid.push({ ...t, path: shownPath(this.at, t.path) });
+    }
+    return laid;
+  }
+
   /** Whether anything changed. A change that leaves the manifest as it found
    *  it is not written — no new etag, so no Mac wakes up for nothing. */
   get changed(): boolean {
@@ -181,7 +193,7 @@ export class Tx {
    * change is known to be wanted.
    */
   async write(fid: string, path: string, bytes: Uint8Array, contentType: string): Promise<Readonly<ManifestFile>> {
-    const hash = (await sha256Hex(bytes)).slice(0, 16);
+    const hash = await contentHash(bytes);
     const prev = this.made.file(fid)?.file;
     // The same bytes are not a new revision.
     if (prev && prev.hash === hash) return this.file(fid)!;
@@ -341,6 +353,10 @@ export const NOT_YOURS_TO_TAKE =
 export const takesShared = (env: Env, next: { readonly size: number }): boolean =>
   env.SPACE?.kind === "document" && !env.SPACE.placed && next.size === 0;
 
+/** What the manifest calls a file's content (`hash`): the first 16 hex
+ *  digits of its sha256. */
+export const contentHash = async (bytes: Uint8Array): Promise<string> => (await sha256Hex(bytes)).slice(0, 16);
+
 /** A fresh file id, as the engine mints one (`random_id("f")`, scan.rs). */
 export const newFileId = (): string => `f-${randomHex(6)}`;
 
@@ -368,13 +384,17 @@ export type Committed<T> = { value: T; etag: string; over: string; manifest: Man
  *
  * With `dryRun` the change is applied and checked and then thrown away: the
  * value says what would have happened. `at` is the folder the space is at,
- * as the caller names paths: the change sees every path under it.
+ * as the caller names paths: the change sees every path under it. `before`
+ * is the change's last step, once it is known to be wanted and before
+ * anything of it is stored: what is noted of a move (moves.ts). It runs
+ * again with an attempt that lost the race, so what it notes is replaced,
+ * never added to.
  */
 export async function commit<T>(
   env: Env,
   by: string,
   change: (tx: Tx) => Promise<T | Refusal>,
-  opts: { dryRun?: boolean; at?: At } = {},
+  opts: { dryRun?: boolean; at?: At; before?: (value: T) => Promise<void> } = {},
 ): Promise<Committed<T> | Refusal> {
   const at: At = opts.at ?? { mount: "" };
   /** Blobs this call created, as opposed to found already stored. */
@@ -467,6 +487,8 @@ export async function commit<T>(
         }
       }
     }
+
+    if (opts.before) await opts.before(value);
 
     // Content first, the manifest last: a manifest must never name a blob
     // that is not there. Content-addressed and create-only, so storing one

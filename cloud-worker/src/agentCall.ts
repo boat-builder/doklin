@@ -58,12 +58,14 @@ export async function openTree(c: Pick<Call, "env" | "mount" | "named">): Promis
   return ws ? { etag: ws.etag, index: ws.tree(c), manifest: ws.manifest } : null;
 }
 
-/** `commit` in the section a call is in, signed with its agent. */
+/** `commit` in the section a call is in, signed with its agent. `before`
+ *  is the change's last step before it is stored (commit.ts). */
 export const change = <T>(
   c: Pick<Call, "env" | "mount" | "named" | "who">,
   fn: (tx: Tx) => Promise<T | Refusal>,
   dryRun = false,
-): Promise<Committed<T> | Refusal> => commit(c.env, c.who.id, fn, { dryRun, at: c });
+  before?: (value: T) => Promise<void>,
+): Promise<Committed<T> | Refusal> => commit(c.env, c.who.id, fn, { dryRun, at: c, before });
 
 /** How many sections one request opens (`MAX_SECTIONS_READ`, and Library). */
 export const PAGE = 1 + MAX_SECTIONS_READ;
