@@ -556,7 +556,7 @@ struct DocumentView: View {
     /// The publish entry in words: the page's state and address, as the
     /// Mac's chip says them.
     private func publishWords(_ status: CloudStatus) -> String? {
-        guard let page = Publishing.page(for: model.path, kind: .file, in: status) else {
+        guard let page = Publishing.page(for: model.path, in: status) else {
             return workspace.mayPublish ? "Publish…" : nil
         }
         let state = Publishing.state(of: page, in: status, pending: workspace.changedSinceSync(model.path))
