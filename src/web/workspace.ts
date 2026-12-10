@@ -819,6 +819,8 @@ export class Workspace {
       waiting: 0,
       liftable: false,
       lifted: false,
+      cutOffsToday: l.cutOffsToday,
+      cutOffsWeek: l.cutOffsWeek,
     };
   }
 
@@ -1222,6 +1224,7 @@ export class Workspace {
     if (ids !== null && ids.length === 0) return this.unread.unread;
     const { unread } = await askJson<{ unread: number }>("POST", "/api/notifications/read", {
       body: ids === null ? { all: true } : { ids },
+      again: true,
     });
     this.heardUnread(unread);
     return unread;
@@ -1570,7 +1573,7 @@ export class Workspace {
         const beat = this.beatDue(now)
           ? { name: deviceName(), ...(editing ? { path: editing.path, space: editing.space } : {}), take: taking, ttl: this.beatTtl(now) }
           : null;
-        const poll = await askJson<PollAnswer>(beat ? "POST" : "GET", "/api/poll", beat ? { body: beat } : {});
+        const poll = await askJson<PollAnswer>(beat ? "POST" : "GET", "/api/poll", beat ? { body: beat, again: true } : {});
         if (beat) {
           // From when it was sent: the next is then owed a little early
           // rather than a poll late.
@@ -1590,6 +1593,9 @@ export class Workspace {
         } else if (e instanceof Refused && e.status === 429) {
           // Asked to slow down: nothing is wrong, it asks again later.
           this.waitUntil = Date.now() + (e.retryAfter ?? 60) * 1000;
+        } else if (e instanceof Refused && e.cutOff) {
+          // Cloudflare's, not the domain's: the next ask goes as it would
+          // have, and the Cloud panel counts it.
         } else if (!(e instanceof Refused && e.status === 401)) {
           this.phase = "error";
           this.error = e instanceof Error ? e.message : String(e);

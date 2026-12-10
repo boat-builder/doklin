@@ -176,6 +176,11 @@ pub struct UsageStatus {
     /// not lifted it today (`cloud_lift_wait`).
     pub liftable: bool,
     pub lifted: bool,
+    /// Everyone's requests Cloudflare cut off (past Workers Free's CPU),
+    /// today and over the last 7 days; None before the domain has said, or
+    /// from a worker that does not.
+    pub cut_offs_today: Option<u64>,
+    pub cut_offs_week: Option<u64>,
 }
 
 /// One section of the workspace beside Library, as this device has it: this

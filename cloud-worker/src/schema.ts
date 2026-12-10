@@ -424,14 +424,55 @@ const STEPS: readonly Step[] = [
     ],
     drops: [{ table: "search_state", name: "held" }],
   },
+  {
+    // The moves a browser or an agent asked for, each noted before it is
+    // stored (moves.ts): what the same move sent again is answered by —
+    // its asker cut off before the answer — and where the links around it
+    // are, written after it in rounds. A row per place a move went to, the
+    // latest move there, kept a day. A wipe empties it: a move of a
+    // workspace gone is nobody's.
+    //
+    // `cut_offs` holds each credential's own report of its requests
+    // Cloudflare cut off (`x-doklin-cut`, limits.ts): a row per token and
+    // UTC day, replaced by the next report, kept a week. Like `usage` it is
+    // the account's, so a wipe leaves it.
+    to: 17,
+    tables: ["moves"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS moves (
+         to_space   TEXT NOT NULL,              -- the section it went to: '' the shared workspace
+         to_key     TEXT NOT NULL,              -- its path there, lowercased: what a name is the same by
+         to_path    TEXT NOT NULL,              -- its path there, as stored: a document's without its extension
+         from_space TEXT NOT NULL,
+         from_key   TEXT NOT NULL,
+         from_path  TEXT NOT NULL,
+         kind       TEXT NOT NULL,              -- 'document' | 'folder'
+         by         TEXT NOT NULL,              -- who moved it: a member id, an agent's
+         answer     TEXT NOT NULL,              -- JSON: what the move answered, links aside
+         pages      TEXT,                       -- JSON: pages taken out of where it was, not yet where it is
+         at         INTEGER NOT NULL,           -- when it was noted
+         after      TEXT,                       -- where the next round of its links starts
+         done       INTEGER NOT NULL,           -- 1 once no link is left to write
+         PRIMARY KEY (to_space, to_key)
+       )`,
+      `CREATE INDEX IF NOT EXISTS moves_by_from ON moves(from_space, from_key, at)`,
+      `CREATE TABLE IF NOT EXISTS cut_offs (
+         who   TEXT NOT NULL,                   -- the token id, as in usage
+         day   INTEGER NOT NULL,                -- the UTC day, floor(ms / 86400000)
+         count INTEGER NOT NULL,                -- its requests cut off that day, as it reported them
+         PRIMARY KEY (who, day)
+       )`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */
 export const SCHEMA_VERSION = STEPS.at(-1)?.to ?? BASE_VERSION;
 
 /** Every table the steps list. The wipe empties these and leaves `meta`,
- *  which is the runner's own bookkeeping, and `spent_keys`, `settings` and
- *  `usage`, which are the domain's and its account's rather than anyone's. */
+ *  which is the runner's own bookkeeping, and `spent_keys`, `settings`,
+ *  `usage` and `cut_offs`, which are the domain's and its account's rather
+ *  than anyone's. */
 export const DATA_TABLES: readonly string[] = STEPS.flatMap((s) => s.tables);
 
 // Per isolate, not per request: the check costs one round trip the first time

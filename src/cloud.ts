@@ -59,6 +59,11 @@ export type CloudUsage = {
   liftable: boolean;
   /** This Mac's person lifted the wait for today. */
   lifted: boolean;
+  /** Everyone's requests Cloudflare cut off (on Workers Free, past 10 ms of
+   *  CPU), today and over the last 7 UTC days, as they reported them; null
+   *  when the domain could not say. */
+  cutOffsToday: number | null;
+  cutOffsWeek: number | null;
 };
 
 /** One published page, as the engine believes it (the manifest plus this
@@ -1053,6 +1058,15 @@ export function usageLine(u: CloudUsage, device: string): string {
   const mine = `This ${device} today: ${counted(u.today, "request", "requests")}`;
   if (u.fleetToday == null) return mine;
   return `${mine} · everyone ≈ ${u.fleetToday.toLocaleString()}${u.cap == null ? "" : ` of ${u.cap.toLocaleString()}`}`;
+}
+
+/** The Cloud panel's line for requests Cloudflare cut off: "Cut off by
+ *  Cloudflare: 2 today, 9 in the last 7 days". None in a week with none, or
+ *  when the domain could not say. The iPhone says the same
+ *  (ios/DoklinKit/Sources/DoklinKit/Models/Limits.swift) — change both. */
+export function cutOffLine(u: CloudUsage): string | null {
+  if (!u.cutOffsWeek) return null;
+  return `Cut off by Cloudflare: ${(u.cutOffsToday ?? 0).toLocaleString()} today, ${u.cutOffsWeek.toLocaleString()} in the last 7 days`;
 }
 
 /** The plan in words, as Cloudflare names it. */

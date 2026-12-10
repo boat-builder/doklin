@@ -93,17 +93,19 @@ const MANIFEST_VERSION = Number(
 );
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 16;
+const D1_SCHEMA = 17;
 const D1_TABLES = [
   "addresses",
   "agent_codes",
   "agent_tokens",
   "agents",
+  "cut_offs",
   "invites",
   "leases",
   "links",
   "members",
   "meta",
+  "moves",
   "notifications",
   "presence",
   "push_devices",
@@ -121,7 +123,8 @@ const D1_TABLES = [
 ];
 
 /** The numbers of the two plans (cloud-worker/src/limits.ts), as the plan
- *  fixes them. `fleetToday` is whatever was reported. */
+ *  fixes them. `fleetToday`, `cutOffsToday` and `cutOffsWeek` are whatever
+ *  was reported (`reported`). */
 const FREE_LIMITS = {
   plan: "free",
   cap: 100_000,
@@ -144,6 +147,9 @@ const PAID_LIMITS = {
   cliDaily: 50_000,
   manyNew: 200,
 };
+/** `limits` without what was reported, and what was. */
+const reported = ({ fleetToday, cutOffsToday, cutOffsWeek, ...plan }) => ({ plan, counts: { fleetToday, cutOffsToday, cutOffsWeek } });
+const NOTHING_SAID = { fleetToday: null, cutOffsToday: null, cutOffsWeek: null };
 
 /** The test database, failing every statement that matches `pattern` — what
  *  the best-effort parts of a request do when D1 errors past the sign-in. */
@@ -280,7 +286,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(
     db.tables(),
     D1_TABLES,
-    "people and the superadmin, who is here, what they hold, what they are told and which of their phones are, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, and the runner's own anchor",
+    "people and the superadmin, who is here, what they hold, what they are told and which of their phones are, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, the moves noted and the cut-offs reported, and the runner's own anchor",
   );
   assert.equal(db.value("SELECT schema_version FROM meta WHERE key = 'schema'"), D1_SCHEMA);
   assert.equal(db.rows("SELECT * FROM meta").length, 1, "one row, and re-running never adds another");
@@ -292,7 +298,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(db.queries, [], "a migrated isolate's probe asks the database nothing");
 });
 
-await test("d1: a database at schema 9 takes steps 10 to 16 — settings, usage, links, tags, notifications and push_devices made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
+await test("d1: a database at schema 9 takes steps 10 to 17 — settings, usage, links, tags, notifications, push_devices, moves and cut_offs made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
   const at9 = new FakeD1();
   const probe = (isolate) =>
     isolate.fetch(new Request("https://nine.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
@@ -3697,6 +3703,10 @@ async function addAgent(name, scopes) {
 /** One request the way an agent's machine makes it: its token, and no device. */
 const as = (agent) => (path, opts = {}) => call(path, { token: agent.token, device: null, ...opts });
 
+/** What a client sends with a request it sends again because Cloudflare cut
+ *  the one before off (`sentAgain`, changes.ts). */
+const AGAIN = { "x-doklin-again": "1" };
+
 /* What the bucket holds, read directly — never the worker's own answer. */
 const storedManifest = () => JSON.parse(fake.store.get("manifest.json").bytes.toString("utf8"));
 const etagNow = () => fake.store.get("manifest.json").etag;
@@ -3816,7 +3826,7 @@ await test("agents: the owner adds one with its first code; the code is redeemed
   assert.deepEqual(login.json.scopes, ["read", "edit"]);
   assert.deepEqual(login.json.workspace, { id: here.id, name: here.name });
   assert.equal(login.json.version, workerVersion);
-  assert.deepEqual({ ...login.json.limits, fleetToday: 0 }, { ...FREE_LIMITS, fleetToday: 0 }, "the limits the CLI keeps from its first answer on");
+  assert.deepEqual(reported(login.json.limits).plan, FREE_LIMITS, "the limits the CLI keeps from its first answer on");
   const token = login.json.token;
   assert.equal(db.value("SELECT hash FROM agent_tokens WHERE agent_id = ?", agent.id), sha256(token), "only the hash is kept");
   assert.equal(db.value("SELECT COUNT(*) FROM agent_codes WHERE agent_id = ?", agent.id), 0, "redeeming spends the code");
@@ -4903,7 +4913,15 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.ok(Object.values(afterHtml.tombstones).some((t) => t.path === "Fleet/draft.html"));
   assert.deepEqual(recordsOf(textAt("Fleet/draft.meta.jsonl")).map((r) => [r.t, r.id]), [["mthread", "aaa111"]], "the markdown's thread stays");
   assert.ok(textAt("Fleet/draft.md").includes("{>>#aaa111<<}"));
-  assert.equal((await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE" })).status, 404, "it has no html version now");
+  assert.equal((await api(docUrl("Library/Fleet/draft", "html", "&dry=1"), { method: "DELETE" })).status, 404, "it has no html version now");
+  // Asked anew, it is not there; sent again a moment later — Cloudflare
+  // stopped the first, and its answer never reached the agent — it is
+  // answered as it was, and nothing is removed.
+  const seq = storedManifest().seq;
+  assert.equal((await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE" })).status, 404, "asked anew: there is no html version");
+  const again = await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE", headers: AGAIN });
+  assert.deepEqual([again.status, again.json.versions, again.json.removed], [200, ["html"], undefined]);
+  assert.equal(storedManifest().seq, seq, "nothing written");
   const last = await api(docUrl("Library/Fleet/draft", "md"), { method: "DELETE" });
   assert.equal(last.status, 409, "the last version is not removed that way");
   assert.equal(last.json.code, "last_version");
@@ -4936,7 +4954,16 @@ await test("documents: a document moves and is removed whole — both versions a
     const tomb = afterRm.tombstones[fid];
     assert.deepEqual([tomb.path, tomb.rev, tomb.by], [beforeRm.files[fid].path, beforeRm.files[fid].rev + 1, bot.id]);
   }
-  assert.equal((await api(docUrl("Library/Fleet/plan"), { method: "DELETE" })).status, 404);
+  assert.equal((await api(docUrl("Library/Fleet/plan", "", "&dry=1"), { method: "DELETE" })).status, 404, "nothing is there to remove");
+  assert.equal((await api(docUrl("Library/Fleet/plan"), { method: "DELETE" })).status, 404, "asked anew, nothing is there");
+  // The same removal sent again — its answer never reached the agent — is
+  // answered as it was, and writes nothing.
+  const rmAgain = await api(docUrl("Library/Fleet/plan"), { method: "DELETE", headers: AGAIN });
+  assert.deepEqual([rmAgain.status, rmAgain.json], [200, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"] }]);
+  assert.equal(storedManifest().seq, afterRm.seq);
+  // By anyone else it is nothing there.
+  const other = await addAgent("Other remover", ["read", "edit"]);
+  assert.equal((await as(other)(docUrl("Library/Fleet/plan"), { method: "DELETE", headers: AGAIN })).status, 404, "by anyone else, nothing is there");
   assert.equal((await api("/api/agent/comments?path=Library/Fleet/plan")).status, 404, "and its comments are gone with it");
 });
 
@@ -7047,6 +7074,116 @@ await test("sections: a move between sections writes where it goes first and lea
   assert.equal((await move(reader, { from: "Library/Shared/idea", to: "My files/idea" })).status, 403);
 });
 
+/** The bucket, with Cloudflare stopping the request at the `nth` put of
+ *  `key` from now on: the put throws, as a request cut off past its CPU
+ *  limit is never answered by the worker. */
+function cutAt(key, nth = 1) {
+  let seen = 0;
+  const DATA = new Proxy(fake, {
+    get(target, name) {
+      const own = Reflect.get(target, name);
+      if (name !== "put") return typeof own === "function" ? own.bind(target) : own;
+      return async (k, ...rest) => {
+        if (k === key && ++seen === nth) throw new Error("exceededCpu");
+        return target.put(k, ...rest);
+      };
+    },
+  });
+  return { ...env, DATA };
+}
+
+await test("cut-offs: a change Cloudflare stopped once it had landed, sent again by whoever made it, is answered as it was — a move from where it went, with its links, a move between sections from the write it stopped at, a write of what is stored, a comment said once", async () => {
+  const pat = as(PAT_BOT);
+  const mine = privateOf(PAT);
+  const move = (body, opts = {}) => pat("/api/agent/move", { method: "POST", body, headers: AGAIN, ...opts });
+  const sent = async (res) => {
+    try {
+      return await res;
+    } catch {
+      return { status: "cut off" };
+    }
+  };
+
+  // Within a section: one write, and its links after it.
+  await put(pat, "My files/again/one", "# One\n");
+  await put(pat, "My files/again/linker", "# Linker\n\nSee [one](one.md).\n");
+  const first = await move({ from: "My files/again/one", to: "My files/again/two" }, { headers: {} });
+  assert.equal(first.status, 200, first.text);
+  assert.equal(first.json.links.rewritten, 1);
+  const seq = spaceManifest(mine).seq;
+  const again = await move({ from: "My files/again/one", to: "My files/again/two" });
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(again.json, { ...first.json, links: NO_LINKS }, "the move's own answer, and nothing left of its links");
+  assert.equal(spaceManifest(mine).seq, seq, "nothing written");
+  assert.equal((await move({ from: "My files/again/one", to: "My files/again/two" }, { headers: {} })).status, 404, "asked anew, nothing is there to move");
+  assert.equal((await move({ from: "My files/again/one", to: "My files/again/three" })).status, 404, "a move somewhere else is not the same move");
+  assert.equal((await move({ from: "My files/again/one", to: "My files/again/two", dryRun: true })).status, 404, "nor is a dry run");
+  const another = as(await addAgentFor(PAT.token, "Pat's other bot", ["edit"]));
+  assert.equal((await another("/api/agent/move", { method: "POST", body: { from: "My files/again/one", to: "My files/again/two" }, headers: AGAIN })).status, 404, "nor anybody else's");
+
+  // Between sections, stopped after it landed where it goes and before it
+  // left where it was: sent again, it goes on from there.
+  await put(pat, "My files/again/far", "# Far\n");
+  const [farFid] = entryAt(spaceManifest(mine), "again/far.md");
+  const cut = await sent(move({ from: "My files/again/far", to: "Library/Again/far" }, { bindings: cutAt(`spaces/${mine}/manifest.json`) }));
+  assert.notEqual(cut.status, 200);
+  assert.ok(entryAt(storedManifest(), "Again/far.md") && entryAt(spaceManifest(mine), "again/far.md"), "in both places");
+  const went = await move({ from: "My files/again/far", to: "Library/Again/far" });
+  assert.equal(went.status, 200, went.text);
+  assert.deepEqual(went.json, { kind: "document", from: "My files/again/far", to: "Library/Again/far", files: 1, links: NO_LINKS });
+  assert.equal(entryAt(storedManifest(), "Again/far.md")[0], farFid, "landed once, by its own id");
+  assert.equal(Object.values(storedManifest().files).filter((f) => f.path.startsWith("Again/far")).length, 1);
+  assert.equal(entryAt(spaceManifest(mine), "again/far.md"), undefined, "and gone from where it was");
+
+  // Stopped after it left where it was and before its page was carried:
+  // the page is put where it went when the move is sent again.
+  await put(pat, "My files/again/paged", "# Paged\n");
+  assert.equal((await pat("/api/agent/pages", { method: "PUT", body: { path: "My files/again/paged", slug: "cut-short" } })).status, 201);
+  const [pagedFid] = entryAt(spaceManifest(mine), "again/paged.md");
+  const cutLater = await sent(move({ from: "My files/again/paged", to: "Library/Again/paged" }, { bindings: cutAt("manifest.json", 2) }));
+  assert.notEqual(cutLater.status, 200);
+  assert.equal(storedManifest().public["cut-short"], undefined, "the page is in neither section");
+  assert.equal(spaceManifest(mine).public?.["cut-short"], undefined);
+  const paged = await move({ from: "My files/again/paged", to: "Library/Again/paged" });
+  assert.equal(paged.status, 200, paged.text);
+  assert.equal(paged.json.to, "Library/Again/paged");
+  assert.equal(storedManifest().public["cut-short"]?.file, pagedFid, "the page is where its note is");
+  assert.equal((await pub("/cut-short")).status, 200);
+
+  // A write sent again over the revision it was made over: what it sends is
+  // what is stored, so it writes over nothing.
+  const read = await pat(docUrl("Library/Again/far"));
+  const rev = read.headers.get("x-doklin-rev");
+  const wrote = await pat(docUrl("Library/Again/far"), { method: "PUT", body: "# Far\n\nFurther.\n", headers: { "if-rev": rev } });
+  assert.equal(wrote.status, 200, wrote.text);
+  const rewrote = await pat(docUrl("Library/Again/far"), { method: "PUT", body: "# Far\n\nFurther.\n", headers: { "if-rev": rev } });
+  assert.equal(rewrote.status, 200, rewrote.text);
+  assert.deepEqual([rewrote.json.rev, rewrote.json.unchanged], [wrote.json.rev, true]);
+  const stale = await pat(docUrl("Library/Again/far"), { method: "PUT", body: "# Far\n\nElsewhere.\n", headers: { "if-rev": rev } });
+  assert.equal(stale.status, 409, "anything else over that revision is refused, as ever");
+  const created = await pat(docUrl("Library/Again/fresh"), { method: "PUT", body: "# Fresh\n", headers: { "if-rev": "*" } });
+  assert.equal(created.status, 201);
+  const createdAgain = await pat(docUrl("Library/Again/fresh"), { method: "PUT", body: "# Fresh\n", headers: { "if-rev": "*" } });
+  assert.deepEqual([createdAgain.status, createdAgain.json.unchanged], [200, true], "nor is one that had to be new");
+
+  // A comment, and a reply, sent again: said once.
+  const comment = (body, headers = AGAIN) => pat("/api/agent/comments", { method: "POST", body, headers });
+  const started = await comment({ path: "Library/Again/far", on: "Further", body: "Further than what?" }, {});
+  assert.equal(started.status, 201, started.text);
+  const startedAgain = await comment({ path: "Library/Again/far", on: "Further", body: "Further than what?" });
+  assert.equal(startedAgain.status, 200, startedAgain.text);
+  assert.deepEqual([startedAgain.json.thread, startedAgain.json.on, startedAgain.json.line], [started.json.thread, "Further", started.json.line]);
+  const replied = await comment({ path: "Library/Again/far", thread: started.json.thread, body: "Than the shore." }, {});
+  const repliedAgain = await comment({ path: "Library/Again/far", thread: started.json.thread, body: "Than the shore." });
+  assert.deepEqual([replied.json.comments, repliedAgain.json.comments], [2, 2]);
+  const threads = (await pat(commentsUrl("Library/Again/far"))).json.threads;
+  assert.deepEqual(threads.map((t) => t.comments.map((c) => c.body)), [["Further than what?", "Than the shore."]]);
+  const otherWords = await comment({ path: "Library/Again/far", thread: started.json.thread, body: "And back." });
+  assert.equal(otherWords.json.comments, 3, "other words are another comment");
+  const anew = await comment({ path: "Library/Again/far", thread: started.json.thread, body: "And back." }, {});
+  assert.equal(anew.json.comments, 4, "the same words said anew are said again");
+});
+
 await test("sections: something shared is where it sits — a shared document is reached where its owner keeps it, and under Shared with me by the people it is shared with; an agent renames it and moves it inside its section, and does not delete it or move it anywhere else; many sections are read a page at a time", async () => {
   const [pat, quinn] = [as(PAT_BOT), as(QUINN_BOT)];
   const mine = privateOf(PAT);
@@ -8427,9 +8564,9 @@ await test("limits: the probe, every poll, and an agent's me and login carry the
   db.run("DELETE FROM settings");
   const bot = await addAgent("Counter", ["read"]);
   const free = (limits) => {
-    const { fleetToday, ...rest } = limits;
-    assert.deepEqual(rest, FREE_LIMITS);
-    assert.equal(typeof fleetToday, "number", "what everyone has reported today");
+    const { plan, counts } = reported(limits);
+    assert.deepEqual(plan, FREE_LIMITS);
+    for (const [name, n] of Object.entries(counts)) assert.equal(typeof n, "number", `${name}: what everyone has reported`);
   };
   free((await call("/api/meta", { token: OWNER })).json.limits);
   free((await call("/api/meta", { token: MEMBER, device: OTHER_DEVICE })).json.limits);
@@ -8451,9 +8588,9 @@ await test("limits: the probe, every poll, and an agent's me and login carry the
 
   const paid = await call("/api/settings/plan", { method: "PUT", token: OWNER, body: { plan: "paid" } });
   assert.equal(paid.status, 200);
-  const { fleetToday, ...paidRest } = paid.json.limits;
-  assert.deepEqual(paidRest, PAID_LIMITS, "the answer is the numbers the plan now has");
-  assert.equal(typeof fleetToday, "number");
+  const { plan: paidPlan, counts: paidCounts } = reported(paid.json.limits);
+  assert.deepEqual(paidPlan, PAID_LIMITS, "the answer is the numbers the plan now has");
+  assert.equal(typeof paidCounts.fleetToday, "number");
   assert.equal(db.value("SELECT value FROM settings WHERE key = 'plan'"), "paid");
   // Every device and agent hears it on its next request.
   assert.equal((await call("/api/poll", { token: MEMBER, device: OTHER_DEVICE })).json.limits.plan, "paid");
@@ -8468,8 +8605,8 @@ await test("limits: the probe, every poll, and an agent's me and login carry the
   // A database that cannot say: the Free numbers, and no fleet.
   const failing = { ...env, DB: failingPast(/settings|usage/) };
   const down = (await call("/api/poll", { token: MEMBER, device: OTHER_DEVICE, bindings: failing })).json.limits;
-  assert.deepEqual(down, { ...FREE_LIMITS, fleetToday: null });
-  assert.deepEqual((await call("/api/meta", { token: MEMBER, device: OTHER_DEVICE, bindings: failing })).json.limits, { ...FREE_LIMITS, fleetToday: null });
+  assert.deepEqual(down, { ...FREE_LIMITS, ...NOTHING_SAID });
+  assert.deepEqual((await call("/api/meta", { token: MEMBER, device: OTHER_DEVICE, bindings: failing })).json.limits, { ...FREE_LIMITS, ...NOTHING_SAID });
   assert.equal((await call("/api/settings/plan", { method: "PUT", token: OWNER, body: { plan: "paid" }, bindings: failing })).status, 503);
   assert.equal(db.value("SELECT value FROM settings WHERE key = 'plan'"), "free");
 });
@@ -8515,6 +8652,50 @@ await test("usage: x-doklin-used is the caller's own count of today — one row 
   // A bearer nobody holds reports nothing.
   await call("/api/poll", { token: "nobody", headers: used(999) });
   assert.equal(db.value("SELECT COUNT(*) FROM usage"), 3);
+});
+
+await test("cut-offs: x-doklin-cut is the caller's own count of its requests Cloudflare cut off, by UTC day — a row a credential and day, replaced, never added to, kept a week — and cutOffsToday and cutOffsWeek are everyone's sums; one that says nothing countable is ignored", async () => {
+  db.run("DELETE FROM cut_offs");
+  const bot = await addAgent("Cut short", ["read"]);
+  const ownerTid = await tokenIdOf(OWNER);
+  const botTid = db.value("SELECT id FROM agent_tokens WHERE agent_id = ?", bot.id);
+  const cut = (raw) => ({ "x-doklin-cut": raw });
+  const counts = (limits) => [limits.cutOffsToday, limits.cutOffsWeek];
+
+  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [0, 0], "none reported: none");
+  const first = await call("/api/poll", { token: OWNER, headers: cut(`${TODAY}:3,${TODAY - 2}:1`) });
+  assert.equal(first.status, 200);
+  assert.deepEqual(db.rows("SELECT who, day, count FROM cut_offs ORDER BY day"), [
+    { who: ownerTid, day: TODAY - 2, count: 1 },
+    { who: ownerTid, day: TODAY, count: 3 },
+  ]);
+  assert.deepEqual(counts(first.json.limits), [3, 4], "today's, and the week's with it");
+  const agentMe = await as(bot)("/api/agent/me", { headers: cut(`${TODAY}:2`) });
+  assert.deepEqual(counts(agentMe.json.limits), [5, 6], "a device's and an agent machine's, together");
+  assert.equal(db.value("SELECT count FROM cut_offs WHERE who = ?", botTid), 2);
+
+  // A report replaces the last one for its day, and is said again as often as it likes.
+  await call("/api/poll", { token: OWNER, headers: cut(`${TODAY}:4,${TODAY - 2}:1`) });
+  await call("/api/poll", { token: OWNER, headers: cut(`${TODAY}:4,${TODAY - 2}:1`) });
+  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [6, 7]);
+
+  // A day outside the week, or one still to come, is not counted.
+  await call("/api/poll", { token: OWNER, headers: cut(`${TODAY - 7}:9,${TODAY + 1}:9`) });
+  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [6, 7]);
+  // Not a count: ignored, and the request answered as ever.
+  for (const bad of ["lots", `${TODAY}`, `${TODAY}:-1`, `${TODAY}:1.5`, `${TODAY}:1:2`, `x:${TODAY}`, `${TODAY}:1234567`]) {
+    const res = await call("/api/poll", { token: OWNER, headers: cut(bad) });
+    assert.equal(res.status, 200, bad);
+  }
+  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [6, 7]);
+
+  // Past the week a row goes, with the next report.
+  db.run("INSERT INTO cut_offs (who, day, count) VALUES ('t-long-ago', ?, 50)", TODAY - 8);
+  await as(bot)("/api/agent/me", { headers: cut(`${TODAY}:2`) });
+  assert.equal(db.value("SELECT COUNT(*) FROM cut_offs WHERE who = 't-long-ago'"), 0);
+  // A bearer nobody holds reports nothing.
+  await call("/api/poll", { token: "nobody", headers: cut(`${TODAY}:99`) });
+  assert.equal(db.value("SELECT COUNT(*) FROM cut_offs"), 3);
 });
 
 /** A rate-limit binding that lets `n` requests a key through: the shape of
@@ -10235,7 +10416,8 @@ await test("push: nothing is sent where nobody signed up, to a device that signe
 await test("web: a document or a folder is moved to exactly where the browser said, removed whole or by one version, and a folder with everything under it", async () => {
   const save = (path, body, extra = "") => browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body });
   const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
-  const remove = (route, path, extra = "") => browser(`/api/web/${route}?path=${encodeURIComponent(path)}${extra}`, { method: "DELETE", cookie: WEB });
+  const remove = (route, path, extra = "", headers = {}) =>
+    browser(`/api/web/${route}?path=${encodeURIComponent(path)}${extra}`, { method: "DELETE", cookie: WEB, headers });
   const space = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
   for (const name of ["browser/Plan.md", "browser/Other.md", "browser/Sub/Deep.md"]) {
     assert.equal((await save(name, { md: { text: `# ${name}\n`, ifRev: null }, meta: { text: SIDECAR("m1", name), ifRev: null } })).status, 200);
@@ -10309,7 +10491,13 @@ await test("web: a document or a folder is moved to exactly where the browser sa
   assert.deepEqual([cleared.status, cleared.json.path, cleared.json.files], [200, "browser", before], "named in any case, answered as it is spelled");
   m = await sharedManifest();
   assert.equal(Object.values(m.files).filter((f) => f.path.startsWith("browser/")).length, 0);
-  assert.equal((await remove("folder", "browser")).status, 404, "a folder is its files");
+  assert.equal((await remove("folder", "browser")).status, 404, "asked anew, there is no such folder");
+  const clearedAgain = await remove("folder", "browser", "", AGAIN);
+  assert.deepEqual(
+    [clearedAgain.status, clearedAgain.json.files, clearedAgain.json.etag],
+    [200, before, clearedAgain.json.over],
+    "asked again — its answer never reached the browser — it is answered as it was, and nothing is written",
+  );
   assert.equal((await remove("doc", "Roadmap.md", `&space=${space}`)).status, 200);
   assert.equal((await remove("doc", "Diary.md", `&space=${space}`)).status, 200);
 });

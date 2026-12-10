@@ -103,3 +103,90 @@ fn cloudflare_s_daily_limit_is_exit_8_at_once() {
     assert!(said["error"].as_str().unwrap().starts_with(&format!("today's Cloudflare requests for {} are used up", worker.domain())), "{}", said);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+const CUT_OFF: &str = "error code: 1102";
+
+fn cut(head: &str) -> Option<&str> {
+    head.lines().find_map(|l| l.strip_prefix("x-doklin-cut:")).map(str::trim)
+}
+
+#[test]
+fn a_request_cloudflare_cut_off_is_asked_again_after_a_pause_counted_and_said() {
+    let home = home("cut-off");
+    let worker = Fake::serve(vec![
+        (201, "", login_answer_with(100, &["read", "edit"])),
+        (503, "", CUT_OFF.to_string()),
+        (503, "", CUT_OFF.to_string()),
+        (200, "", tree()),
+        (200, "", tree()),
+    ]);
+    assert_eq!(doklin(&home, &["login", &worker.endpoint, "dkla-TEST"]).status.code(), Some(0));
+    let ls = doklin(&home, &["ls"]);
+    assert_eq!(ls.status.code(), Some(0), "{}", String::from_utf8_lossy(&ls.stderr));
+    let heads = worker.heads();
+    assert_eq!(heads.len(), 4, "cut off twice, and answered the third time");
+    assert!(heads[1..].iter().all(|h| h.starts_with("get /api/agent/tree")));
+    let day = usage_of(&home)[worker.domain()]["day"].as_u64().unwrap();
+    assert_eq!(usage_of(&home)[worker.domain()]["cutOffs"][day.to_string()], 2);
+    assert_eq!(usage_of(&home)[worker.domain()]["requests"], 4, "each try is a request");
+    assert_eq!(cut(&heads[1]), None, "nothing cut off yet");
+    assert_eq!(cut(&heads[2]), Some(format!("{}:1", day).as_str()), "said with the next request");
+    assert_eq!(cut(&heads[3]), Some(format!("{}:2", day).as_str()));
+    assert_eq!(used(&heads[3]), Some("4"));
+    let again = |head: &str| head.lines().any(|l| l.trim() == "x-doklin-again: 1");
+    assert!(!again(&heads[1]) && again(&heads[2]) && again(&heads[3]), "a request sent again says so");
+    // Said again with the counts, every 15 minutes, for the rest of the week.
+    assert_eq!(doklin(&home, &["ls"]).status.code(), Some(0));
+    assert_eq!(cut(&worker.heads()[4]), None, "within 15 minutes, nothing is reported");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn cut_off_four_times_is_said_in_a_sentence_and_a_login_is_never_asked_again() {
+    let home = home("cut-off-four");
+    let worker = Fake::serve(vec![
+        (503, "", CUT_OFF.to_string()),
+        (201, "", login_answer_with(100, &["read", "edit"])),
+        (503, "", CUT_OFF.to_string()),
+        (503, "", CUT_OFF.to_string()),
+        (503, "", CUT_OFF.to_string()),
+        (503, "", CUT_OFF.to_string()),
+    ]);
+    let login = doklin(&home, &["login", &worker.endpoint, "dkla-TEST"]);
+    assert_eq!(login.status.code(), Some(1));
+    assert_eq!(worker.heads().len(), 1, "a login's code is spent once: never sent twice");
+    assert!(refusal(&login)["error"].as_str().unwrap().starts_with(&format!("Cloudflare cut the login to {} off", worker.domain())));
+    assert_eq!(doklin(&home, &["login", &worker.endpoint, "dkla-TEST"]).status.code(), Some(0));
+
+    let ls = doklin(&home, &["ls"]);
+    assert_eq!(ls.status.code(), Some(1));
+    assert_eq!(worker.heads().len(), 6, "asked three times more, and no more");
+    let said = refusal(&ls);
+    assert!(
+        said["error"].as_str().unwrap().starts_with(&format!(
+            "Cloudflare cut this request to {} off 4 times — on Workers Free a request may use 10 ms of CPU. A change may have gone through before it was cut off: look before running the command again.",
+            worker.domain()
+        )),
+        "{}",
+        said
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_removal_sent_again_that_finds_nothing_says_the_cut_off_try_most_likely_removed_it() {
+    let home = home("cut-off-rm");
+    let worker = Fake::serve(vec![
+        (201, "", login_answer_with(100, &["read", "edit"])),
+        (503, "", CUT_OFF.to_string()),
+        (404, "", json!({ "error": "Library/Plan has no thread #abc123" }).to_string()),
+    ]);
+    assert_eq!(doklin(&home, &["login", &worker.endpoint, "dkla-TEST"]).status.code(), Some(0));
+    let rm = doklin(&home, &["comment", "rm", "Library/Plan", "abc123"]);
+    assert_eq!(rm.status.code(), Some(3));
+    assert_eq!(
+        refusal(&rm)["error"],
+        "Library/Plan has no thread #abc123 — the try before, which Cloudflare cut off before it could answer, most likely removed it"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

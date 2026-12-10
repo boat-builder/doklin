@@ -158,6 +158,11 @@ public struct CloudUsage: Decodable, Equatable, Sendable {
     public let liftable: Bool
     /// This device's wait was lifted today (`cloud_lift_wait`).
     public let lifted: Bool
+    /// Everyone's requests Cloudflare cut off (on Workers Free, past 10 ms
+    /// of CPU), today and over the last 7 UTC days, as they reported them;
+    /// null when the domain could not say.
+    public let cutOffsToday: Int?
+    public let cutOffsWeek: Int?
 }
 
 public enum SpaceKind: String, Decodable, Sendable {

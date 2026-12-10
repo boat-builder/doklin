@@ -51,10 +51,12 @@
 // it writes them where their documents are.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { ChangedIndex, nameOf, type Entry, type Index } from "./documents";
+import { ChangedIndex, docExists, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { blobKey, contentTypeOf } from "./layout";
 import { afterMove, isStandIn, standIn, type NotePlace } from "./movedLinks";
+import { madeBefore, notePages, settleMove } from "./moves";
+import { carryPages } from "./changes";
 import { withDb } from "./schema";
 import { catchUpOpen, linkMount, mirrorAfter, type OpenSection } from "./search";
 import { kindOf, sharedEnv, spaceEnv } from "./spaces";
@@ -461,6 +463,17 @@ export async function rewriteLinks(
   moved: Moved,
   opts: { after?: string; dry?: boolean; calls?: number; indexReads?: number } = {},
 ): Promise<LinksAnswer | { indexing: number } | "nothing" | Refusal> {
+  const round = await roundOf(who, moved, opts);
+  // Where the links are, for the move asked again (moves.ts).
+  if (!opts.dry && typeof round === "object" && "left" in round) await settleMove(moved.to.env, moved.to, round);
+  return round;
+}
+
+async function roundOf(
+  who: Relinker,
+  moved: Moved,
+  opts: { after?: string; dry?: boolean; calls?: number; indexReads?: number },
+): Promise<LinksAnswer | { indexing: number } | "nothing" | Refusal> {
   const { from, to } = moved;
   // A shared document is one document: nothing in its section links by a path.
   if (kindOf(from.env) === "document" || kindOf(to.env) === "document") return NONE;
@@ -656,14 +669,65 @@ export async function rewriteLinks(
  * move's own between sections (`acrossCalls`, changes.ts), and the index's
  * before it (`indexBeforeMove`).
  */
-export async function linksAfterMove(who: Relinker, moved: Moved, opts: { dry?: boolean; spent?: number } = {}): Promise<LinksAnswer> {
+export async function linksAfterMove(
+  who: Relinker,
+  moved: Moved,
+  opts: { dry?: boolean; spent?: number; after?: string } = {},
+): Promise<LinksAnswer> {
   const calls = opts.dry ? ROUND_CALLS : ROUND_CALLS_AFTER_MOVE - (opts.spent ?? 0);
   if (calls < 2 + NOTE_CALLS) return UNKNOWN;
   try {
-    const round = await rewriteLinks(who, moved, { dry: opts.dry, calls, indexReads: opts.dry ? undefined : INDEX_READS_AFTER_MOVE });
+    const round = await rewriteLinks(who, moved, {
+      dry: opts.dry,
+      calls,
+      after: opts.after,
+      indexReads: opts.dry ? undefined : INDEX_READS_AFTER_MOVE,
+    });
     if (round === "nothing") return NONE;
     return round instanceof Refusal || "indexing" in round ? UNKNOWN : round;
   } catch {
     return UNKNOWN;
   }
+}
+
+/**
+ * The same move asked again by whoever made it (moves.ts): its answer never
+ * reached them — Cloudflare stopped the request, past its CPU limit — and
+ * now nothing is at `from`, because the move was made. Answered as the move
+ * was, with its links written on from where the last round left off, and
+ * the pages of a move between sections carried where it went when they had
+ * not been. Null when no such move is noted, or what it moved is no longer
+ * where it went. `paths` is what each end was asked as, as its section
+ * stores it — a document is noted without its extension, and a move into a
+ * folder names the folder — and `kind` what was asked to move, when the
+ * asker said.
+ */
+export async function movedAgain(
+  who: Relinker & { origin: string },
+  from: { space: string; env: Env; paths: string[] },
+  to: { space: string; env: Env; paths: string[] },
+  kind?: Moved["kind"],
+): Promise<Record<string, unknown> | null> {
+  const note = await madeBefore(from.env, who.by, from.space, from.paths);
+  if (!note || note.to.space !== to.space || (kind !== undefined && note.kind !== kind)) return null;
+  const went = note.to.path.toLowerCase();
+  const into = went.includes("/") ? went.slice(0, went.lastIndexOf("/")) : "";
+  if (!to.paths.some((p) => p.toLowerCase() === went || p.toLowerCase() === into)) return null;
+  const ws = await openWorkspace(to.env);
+  const there = ws && (note.kind === "document" ? docExists(ws.index.doc(note.to.path)) : ws.index.isFolder(note.to.path));
+  if (!there) return null;
+  let unpublished: string[] = [];
+  if (note.pages) {
+    unpublished = await carryPages({ by: who.by, ctx: undefined, origin: who.origin }, { space: to.space, mount: "", env: to.env }, note.pages);
+    await notePages(to.env, note.to, null);
+  }
+  const moved: Moved = {
+    kind: note.kind,
+    from: { space: from.space, env: from.env, path: note.from.path },
+    to: { space: to.space, env: to.env, path: note.to.path },
+  };
+  const links = note.done ? NONE : await linksAfterMove(who, moved, { after: note.after ?? undefined });
+  // Nothing is where it was, so nothing of it is left to move.
+  const { remaining: _remaining, ...answer } = note.answer;
+  return { ...answer, ...(unpublished.length > 0 ? { unpublished } : {}), links };
 }

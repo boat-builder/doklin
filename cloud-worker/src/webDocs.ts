@@ -19,12 +19,26 @@
 // the manifest's it was made to. A browser that held `over` holds the
 // manifest still, with this one change in it, and asks for nothing.
 
-import { acrossCalls, copyTo, moveAcross, moveWithin, removeDocument, removeVersion, repointPages, unpublishedBy, versionPath, type MoveAsk } from "./changes";
-import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
+import {
+  acrossCalls,
+  copyTo,
+  moveAcross,
+  moveWithin,
+  removeDocument,
+  removeVersion,
+  removedAgain,
+  repointPages,
+  sentAgain,
+  unpublishedBy,
+  versionPath,
+  type MoveAsk,
+} from "./changes";
+import { Refusal, commit, contentHash, newFileId, type Committed, type Tx } from "./commit";
 import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
-import { indexBeforeMove, linksAfterMove, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
+import { indexBeforeMove, linksAfterMove, movedAgain, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
+import { moveNotes } from "./moves";
 import { setMount } from "./mounts";
 import { tellAfter } from "./notifications";
 import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
@@ -35,9 +49,10 @@ import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
 import { openWorkspace } from "./workspace";
 import { META_SUFFIX } from "../../src/metaFile";
 
-/** `commit` in a section, signed with the person at the browser. */
-const change = <T>(c: WebCall, where: Where, fn: (tx: Tx) => Promise<T | Refusal>) =>
-  commit(where.env, c.auth.memberId, fn, { at: where });
+/** `commit` in a section, signed with the person at the browser. `before`
+ *  is the change's last step before it is stored (commit.ts). */
+const change = <T>(c: WebCall, where: Where, fn: (tx: Tx) => Promise<T | Refusal>, before?: (value: T) => Promise<void>) =>
+  commit(where.env, c.auth.memberId, fn, { at: where, before });
 
 /** What a change is answered with: what it did, and the two etags. */
 const answered = (made: Committed<Record<string, unknown>>): Response => json({ ...made.value, etag: made.etag, over: made.over });
@@ -61,10 +76,13 @@ function saveOf(raw: unknown, part: Part): Save | null | Refusal {
   return bytes.byteLength > MAX_FILE_BYTES ? new Refusal(413, "that is too large — a file may be 25 MB") : { bytes, ifRev };
 }
 
-/** Why a file is not written over what is there now, or null. */
-function movedOn(part: Part, ifRev: number | null, current: Entry | null): Refusal | null {
+/** Why a file is not written over what is there now, or null. A save of
+ *  what is stored already writes over nothing: it is the same save sent
+ *  again, once Cloudflare stopped it after it had landed, and it is saved. */
+async function movedOn(part: Part, save: Save, current: Entry | null): Promise<Refusal | null> {
+  const { ifRev } = save;
   const rev = current?.file.rev ?? null;
-  if (rev === ifRev) return null;
+  if (rev === ifRev || (current && current.file.hash === (await contentHash(save.bytes)))) return null;
   const it = part === "md" ? "this note" : "this document's comments";
   const how =
     rev === null
@@ -108,7 +126,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
       // The text of a document is its markdown. An html page is made
       // elsewhere and shown here.
       if (at.asked === "html") return new Refusal(400, "an html page is not edited in a browser — name the note");
-      const moved = movedOn("md", md.ifRev, doc.md);
+      const moved = await movedOn("md", md, doc.md);
       if (moved) return moved;
       const target = versionPath(index, at, "md");
       if (target instanceof Refusal) return target;
@@ -123,7 +141,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
     if (meta) {
       const whose = text ?? primaryOf(doc);
       if (!whose) return new Refusal(404, `there is no document at "${path}"`);
-      const moved = movedOn("meta", meta.ifRev, doc.meta);
+      const moved = await movedOn("meta", meta, doc.meta);
       if (moved) return moved;
       const target = doc.meta?.file.path ?? `${nameOf(whose.file.path).stem}${META_SUFFIX}`;
       const fid = doc.meta?.fid ?? newFileId();
@@ -151,8 +169,13 @@ export async function deleteDoc(c: WebCall): Promise<Response> {
   const made = await change(c, where, async (tx) => {
     const at = locate(tx.index, path, version);
     if (at instanceof Refusal) return at;
-    if (!docExists(at.doc)) return new Refusal(404, `there is no document at "${path}"`);
-    return version ? removeVersion(tx, at.doc, version) : removeDocument(tx, at.doc, c.url.origin);
+    const { doc } = at;
+    // Sent again by whoever removed it a moment ago: answered as it was.
+    const again = () => (sentAgain(c.request) ? removedAgain(tx, { stem: doc.stem, version }) : null);
+    if (!docExists(doc)) return again() ?? new Refusal(404, `there is no document at "${path}"`);
+    const gone = version && !(version === "md" ? doc.md : doc.html) ? again() : null;
+    if (gone) return gone;
+    return version ? removeVersion(tx, doc, version) : removeDocument(tx, doc, c.url.origin);
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
@@ -170,7 +193,9 @@ export async function deleteFolder(c: WebCall): Promise<Response> {
 
   const made = await change(c, where, async (tx) => {
     const inside = tx.index.under(path);
-    if (inside.length === 0) return new Refusal(404, `there is no folder "${path}"`);
+    if (inside.length === 0) {
+      return (sentAgain(c.request) ? removedAgain(tx, { folder: path }) : null) ?? new Refusal(404, `there is no folder "${path}"`);
+    }
     for (const e of inside) tx.remove(e.fid);
     // The folder as it is spelled, which is not always how it was named;
     // and the pages of what was in it, which went with it.
@@ -247,12 +272,31 @@ export async function postMove(c: WebCall): Promise<Response> {
   // a search's, and the browser asks again — without `wait` once the index
   // is getting nowhere, which moves at once (as the agents' route, agentDocs.ts).
   const who = relinker(c);
+  // Each move is noted before it is stored, and one whose answer never
+  // reached the browser — Cloudflare stopped the request — is answered when
+  // it is asked again, though nothing is at `from` by then (moves.ts).
+  const notes = moveNotes(c.env, c.auth.memberId, (answer) => {
+    const m = movedOf(answer.kind, answer.from, answer.to, source, dest);
+    return { kind: m.kind, from: { space: m.from.space, path: m.from.path }, to: { space: m.to.space, path: m.to.path } };
+  });
+  const again = async (refused: Refusal): Promise<Response> => {
+    const answer =
+      refused.status === 404 && sentAgain(c.request)
+        ? await movedAgain(
+            { ...who, origin: c.url.origin },
+            { space: source.space, env: source.env, paths: [ask.from, nameOf(ask.from).stem] },
+            { space: dest.space, env: dest.env, paths: [ask.to, nameOf(ask.to).stem] },
+            ask.what === "folder" ? "folder" : "document",
+          )
+        : null;
+    return answer ? json(answer) : refuse(refused);
+  };
   const ready = wait ? await indexBeforeMove(who, source, dest) : { spent: 0 };
   if (source.space !== dest.space) {
     if ("indexing" in ready) return json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
     // The mirrors are caught up before the answer, not after it: the links are read from them.
-    const moved = await moveAcross({ by: c.auth.memberId, ctx: undefined, origin: c.url.origin }, source, dest, ask);
-    if (moved instanceof Refusal) return refuse(moved);
+    const moved = await moveAcross({ by: c.auth.memberId, ctx: undefined, origin: c.url.origin }, source, dest, ask, false, notes);
+    if (moved instanceof Refusal) return again(moved);
     // A folder still on its way has its links written once all of it is there.
     if (moved.remaining !== undefined) return json(moved);
     const links = await linksAfterMove(who, movedOf(moved.kind, moved.from, moved.to, source, dest), { spent: acrossCalls(moved.files) + ready.spent });
@@ -261,10 +305,10 @@ export async function postMove(c: WebCall): Promise<Response> {
   if ("indexing" in ready) {
     // Not made yet — and one that would be refused is refused now, not after the wait.
     const would = await commit(source.env, c.auth.memberId, async (tx) => moveWithin(tx, ask), { dryRun: true, at: source });
-    return would instanceof Refusal ? refuse(would) : json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
+    return would instanceof Refusal ? again(would) : json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
   }
-  const made = await change(c, source, async (tx) => moveWithin(tx, ask));
-  if (made instanceof Refusal) return refuse(made);
+  const made = await change(c, source, async (tx) => moveWithin(tx, ask), notes.landing);
+  if (made instanceof Refusal) return again(made);
   // A move changes no text, but it moves the etag the mirror is whole at:
   // before the answer, because the links around the move are read from it.
   await mirrorAfter({ env: source.env, ctx: undefined }, made);

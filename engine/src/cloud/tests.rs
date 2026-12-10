@@ -24,7 +24,7 @@ use super::engine::{
 use super::flows::{bind_domain, seed_download, seed_upload, wipe_all, FlowError};
 use super::invite;
 use super::manifest::*;
-use super::pace::{Cause, Limits, Mode, Plan, Usage};
+use super::pace::{today, Cause, Limits, Mode, Plan, Report, Usage};
 use super::push::{Push, PushDevice, PushEnv, SharedPush, SignUp};
 use super::remote::*;
 use super::scan::{hash16, now_ms, random_id, scan_local, stat_pair, write_atomic};
@@ -124,6 +124,9 @@ struct FakeWorker {
     fail_manifest_puts: u32,
     /// The worker's loop catcher: this many requests are answered `429`.
     slowed: u32,
+    /// Cloudflare on Workers Free: this many requests are cut off before the
+    /// worker answers (error 1102).
+    cut_off: u32,
     /// A save that lands while a device is sending: (absolute path, text),
     /// written when the next blob or manifest put reaches the worker, as an
     /// editor's save lands while an upload is on its way.
@@ -482,6 +485,8 @@ fn free_limits() -> Limits {
         cli_daily: 5_000,
         many_new: 200,
         fleet_today: Some(0),
+        cut_offs_today: Some(0),
+        cut_offs_week: Some(0),
     }
 }
 
@@ -600,6 +605,12 @@ impl FakeRemote {
         if be.slowed > 0 {
             be.slowed -= 1;
             return Err(RemoteError::Slowed(60));
+        }
+        if be.cut_off > 0 {
+            be.cut_off -= 1;
+            // Counted where it is heard, as `HttpRemote::expect_status` counts it.
+            self.usage.cut_off();
+            return Err(RemoteError::CutOff);
         }
         Ok(())
     }
@@ -10384,6 +10395,88 @@ async fn a_429_says_so_and_leaves_the_phase() {
     assert!(matches!(a.engine.cycle().await, Err(RemoteError::Slowed(60))));
     assert_eq!(a.phase(), Phase::Idle);
     assert_eq!(a.status().error.as_deref(), Some("The domain asked this Mac to slow down."));
+}
+
+#[tokio::test]
+async fn a_request_cloudflare_cut_off_says_so_and_the_next_pass_sends_it() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.write("a.md", "a\n");
+    a.cycle().await;
+    be.lock().unwrap().cut_off = 1;
+    a.write("b.md", "b\n");
+    a.touch("b.md");
+    assert!(matches!(a.engine.cycle().await, Err(RemoteError::CutOff)));
+    assert_eq!(a.phase(), Phase::Idle, "not an error of the domain's: it goes again by itself");
+    assert_eq!(
+        a.status().error.as_deref(),
+        Some("Cloudflare cut a request off before it finished. Sync tries again in a moment.")
+    );
+    a.cycle().await;
+    assert!(manifest_of(&be).files.values().any(|f| f.path == "b.md"), "sent by the next pass");
+    assert_eq!(a.status().error, None);
+}
+
+#[tokio::test]
+async fn a_cut_off_is_counted_and_said_on_the_next_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = Usage::at(dir.path());
+    let first = usage.count().expect("the first request of a day reports");
+    assert_eq!(first, Report { used: 1, cut: None });
+    assert_eq!(usage.count(), None, "then every 15 minutes");
+    usage.cut_off();
+    usage.cut_off();
+    let said = usage.count().expect("a cut-off is said at once");
+    assert_eq!(said, Report { used: 3, cut: Some(format!("{}:2", today())) });
+    usage.save();
+    let again = Usage::at(dir.path());
+    again.cut_off();
+    let kept = again.count().unwrap();
+    assert_eq!(kept.cut, Some(format!("{}:3", today())), "kept across a restart");
+}
+
+#[tokio::test]
+async fn the_cloud_panel_has_everyone_s_cut_offs_as_the_domain_says_them() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    a.cycle().await;
+    assert_eq!((a.status().usage.cut_offs_today, a.status().usage.cut_offs_week), (Some(0), Some(0)));
+    be.lock().unwrap().limits = Some(Limits { cut_offs_today: Some(2), cut_offs_week: Some(9), ..free_limits() });
+    a.engine.poll_for_test().await;
+    let usage = a.status().usage;
+    assert_eq!((usage.cut_offs_today, usage.cut_offs_week), (Some(2), Some(9)));
+    // A worker from before the counts says nothing of them, and nothing is shown.
+    let old: Limits = serde_json::from_value(serde_json::json!({
+        "plan": "free", "cap": 100000, "bulkPerSecond": 4, "deviceBulk": 10000, "deviceCeiling": 15000,
+        "fleetBulkWaits": 60000, "fleetSlow": 85000, "cliDaily": 5000, "manyNew": 200, "fleetToday": 0,
+    }))
+    .unwrap();
+    assert_eq!(old, Limits { cut_offs_today: None, cut_offs_week: None, ..free_limits() });
+}
+
+/// Every client keeps the same week of cut-offs the worker counts, and knows
+/// Cloudflare's two pages by the same codes.
+#[test]
+fn every_client_keeps_the_worker_s_week_of_cut_offs() {
+    let says = |file: &str, source: &str, line: &str| assert!(source.contains(line), "{file} has no `{line}`: change all");
+    says("cloud-worker/src/limits.ts", include_str!("../../../cloud-worker/src/limits.ts"), "export const CUT_OFF_DAYS = 7;");
+    says("cli/src/usage.rs", include_str!("../../../cli/src/usage.rs"), "const CUT_OFF_DAYS: u64 = 7;");
+    says("src/web/http.ts", include_str!("../../../src/web/http.ts"), "const CUT_OFF_DAYS = 7;");
+    let cli = include_str!("../../../cli/src/http.rs");
+    let web = include_str!("../../../src/web/http.ts");
+    for code in ["1027", "1102"] {
+        says("cli/src/http.rs", cli, &format!("names_code(body, b\"{code}\")"));
+        says("src/web/http.ts", web, &format!("namesCode(text, \"{code}\")"));
+    }
+}
+
+#[test]
+fn cloudflare_s_pages_are_known_by_their_code_and_not_by_a_ray_id() {
+    assert!(names_code("error code: 1102", "1102"));
+    assert!(names_code("<title>Worker exceeded resource limits | Error 1102</title>", "1102"));
+    assert!(names_code("error code: 1027", "1027"));
+    assert!(!names_code("<title>Error 1101</title><p>Ray ID: 8f1102ab1027cd34</p>", "1102"));
+    assert!(!names_code("<p>Ray ID: 8f1102ab1027cd34</p>", "1027"));
 }
 
 #[tokio::test(start_paused = true)]

@@ -20,11 +20,12 @@ final class LimitsTests: XCTestCase {
 
     private func usage(
         mode: String = "normal", cause: String = "null", plan: String = "\"free\"", resumesAt: String = "null",
-        waiting: Int = 0, liftable: Bool = false, lifted: Bool = false
+        waiting: Int = 0, liftable: Bool = false, lifted: Bool = false, cutOffs: (today: String, week: String) = ("0", "0")
     ) -> String {
         """
         {"mode":"\(mode)","cause":\(cause),"today":1240,"fleetToday":8900,"cap":100000,"plan":\(plan),
-         "resumesAt":\(resumesAt),"waiting":\(waiting),"liftable":\(liftable),"lifted":\(lifted)}
+         "resumesAt":\(resumesAt),"waiting":\(waiting),"liftable":\(liftable),"lifted":\(lifted),
+         "cutOffsToday":\(cutOffs.today),"cutOffsWeek":\(cutOffs.week)}
         """
     }
 
@@ -36,7 +37,7 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(read.pendingAdds, 212)
         XCTAssertEqual(read.usage, CloudUsage(
             mode: .bulkWaits, cause: .device, today: 1240, fleetToday: 8900, cap: 100_000, plan: .paid,
-            resumesAt: 86_400_000, waiting: 412, liftable: true, lifted: false
+            resumesAt: 86_400_000, waiting: 412, liftable: true, lifted: false, cutOffsToday: 0, cutOffsWeek: 0
         ))
         XCTAssertEqual(try status(phase: "limited", usage: usage(plan: "null")).phase, .limited)
         XCTAssertNil(try status(usage: usage(plan: "null")).usage.plan)
@@ -94,6 +95,19 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(LimitWords.adds(1, in: [AddedFolder(path: "Library/x", count: 1)]), "1 new document appeared in Library/x. Sync it?")
         XCTAssertEqual(LimitWords.syncThem(212), "Sync them")
         XCTAssertEqual(LimitWords.syncThem(1), "Sync it")
+    }
+
+    func testTheCutOffsAsTheMacSaysThem() throws {
+        XCTAssertNil(LimitWords.cutOffs(try status(usage: usage()).usage), "a week with none says nothing")
+        XCTAssertNil(LimitWords.cutOffs(try status(usage: usage(cutOffs: ("null", "null"))).usage), "nor a domain that could not say")
+        let some = try status(usage: usage(cutOffs: ("2", "1240"))).usage
+        XCTAssertEqual(LimitWords.cutOffs(some, locale: english), "2 today, 1,240 in the last 7 days")
+        XCTAssertEqual(LimitWords.cutOffsLabel, "Cut off by Cloudflare")
+        // A worker from before the counts does not send them.
+        let older = try status(usage: """
+        {"mode":"normal","cause":null,"today":0,"fleetToday":null,"cap":null,"plan":null,"resumesAt":null,"waiting":0,"liftable":false,"lifted":false}
+        """).usage
+        XCTAssertNil(older.cutOffsWeek)
     }
 
     func testThePlan() {
