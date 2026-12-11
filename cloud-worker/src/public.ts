@@ -1,8 +1,8 @@
 // The public surface — no auth, GET/HEAD only.
-// Pages are resolved against a public map and rendered from synced blobs
-// (pages.ts), through a cache keyed by that manifest's etag. The map is the
-// shared workspace's own — or, for an address it does not hold, the map of
-// the space the address registry names (addresses.ts):
+// Pages are resolved against a section's pages and rendered from synced
+// blobs (pages.ts), through a cache keyed by that section's number. An
+// address is one section's, by its row (`pages`, files.ts): the shared
+// workspace's, or a space's:
 //
 //   GET /                        the root page when the map names one, else the landing page
 //   GET /<slug>                  a published document (html rendition when it has one; ?v=md the markdown)
@@ -24,25 +24,25 @@
 // Every page carries <meta name="robots" content="noindex">, and goes out
 // under the page policy below.
 
-import { spaceAt } from "./addresses";
 import { WEB_TAG } from "./assets";
 import type { Env } from "./env";
+import { pageAt } from "./files";
 import { RESERVED_SLUGS, SLUG_RE } from "./layout";
 import { notePage, rawRendition, type Linked } from "./pages";
 import { PublicMap, type Page } from "./publicMap";
 import { flowchartModulePath, tablesModulePath } from "./render";
 import { landingPage, notFoundPage } from "./static";
 import { spaceStore } from "./spaces";
-import { openWorkspace, type Workspace } from "./workspace";
+import { dbOf, openWorkspace, type Workspace } from "./workspace";
 
 /* ---------- The cache ----------
 
    A render is a handful of R2 reads.
    Rendered responses are kept in the Workers cache under a synthetic key
-   that carries the manifest's etag, so a manifest change gives every URL a
-   new key: a page is never served stale past one `head`, and old entries
-   age out on their own. Steady state per public request: one head, one
-   cache hit. The visitor's browser is told no-cache all the same — the
+   that carries the section's number, so a change there gives every URL a
+   new key: a page is never served stale past one read of the number, and
+   old entries age out on their own. Steady state per public request: a
+   read or two of D1, one cache hit. The visitor's browser is told no-cache all the same — the
    cache's day-long TTL is the worker's business, not the reader's. */
 
 const CACHE_TTL_S = 86400;
@@ -61,9 +61,9 @@ function cacheStore(): CacheLike | null {
 // The web tag rides in the key too: a cached page names its modules by it,
 // and a deploy that changes one serves no page asking for one that is
 // gone. A space's page links into Library as well as into its own
-// section (pages.ts, `Linked`), so its key names both manifests.
+// section (pages.ts, `Linked`), so its key names both numbers.
 const cacheKey = (ws: Workspace, shared: Workspace, url: URL): string =>
-  `https://cache.doklin/${WEB_TAG}/${ws.etag}${ws.space ? `@${ws.space}+${shared.etag}` : ""}${url.pathname}${url.search}`;
+  `https://cache.doklin/${WEB_TAG}/${ws.seq}${ws.space ? `@${ws.space}+${shared.seq}` : ""}${url.pathname}${url.search}`;
 
 const cacheable = (res: Response): boolean =>
   (res.status === 200 || res.status === 404) && !res.headers.has("set-cookie");
@@ -152,9 +152,10 @@ export async function handlePublic(
 /**
  * The workspace a path is served from. The shared one answers `/`, its own
  * addresses, and everything that could not be an address; an address it does
- * not hold is looked up once and served from the space that does. Null when
- * nobody holds it — a 404 that is never cached, because no manifest it could
- * be keyed by moves when some space later claims the address.
+ * not hold is served from the space that holds it. Null when nobody holds it
+ * — a 404 that is never cached, because no section it could be keyed by
+ * changes when some space later takes the address. A deleted share keeps
+ * its addresses, for the day it is restored, and answers at none of them.
  */
 async function serving(env: Env, shared: Workspace, url: URL): Promise<Workspace | null> {
   let slug: string;
@@ -163,9 +164,13 @@ async function serving(env: Env, shared: Workspace, url: URL): Promise<Workspace
   } catch {
     return shared;
   }
-  if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug) || Object.hasOwn(shared.manifest.public ?? {}, slug)) return shared;
-  const space = await spaceAt(env, slug);
-  return space ? openWorkspace(spaceStore(env, space), shared.name) : null;
+  if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) return shared;
+  const db = await dbOf(env);
+  const at = await pageAt(db, slug);
+  if (!at) return null;
+  if (at.space === "") return shared;
+  const live = await db.prepare("SELECT 1 FROM spaces WHERE id = ?1 AND deleted_at IS NULL").bind(at.space).first();
+  return live ? openWorkspace(spaceStore(env, at.space), shared.name) : null;
 }
 
 /** The path's segments, percent-decoded; null when one is malformed or would create a segment of its own. */
@@ -187,11 +192,11 @@ function decodeSegments(pathname: string): string[] | null {
 }
 
 async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Response> {
-  const pub = new PublicMap(ws);
+  const pub = await PublicMap.of(ws);
   const linked: Linked = {
     ws,
     pub,
-    library: ws.space === "" ? null : { ws: shared, pub: new PublicMap(shared) },
+    library: ws.space === "" ? null : { ws: shared, pub: await PublicMap.of(shared) },
     workspace: shared.record?.id ?? null,
     host: url.host.toLowerCase(),
   };
@@ -202,7 +207,7 @@ async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Respon
   if (segs.length === 0) return pub.root ? pageResponse(linked, pub.root, [], url, view, true) : landingPage(ws.name);
   // The root page's own rendition: `/raw` is reserved, so it can't be a slug.
   if (segs.length === 1 && segs[0] === "raw") {
-    const loc = pub.root ? ws.file(pub.root.entry.file) : null;
+    const loc = pub.root ? await ws.file(pub.root.entry.file) : null;
     return loc ? rawRendition(ws, loc) : notFoundPage();
   }
   const page = pub.page(segs[0]);
@@ -220,7 +225,7 @@ async function pageResponse(
   atRoot: boolean,
 ): Promise<Response> {
   const { ws } = linked;
-  const loc = ws.file(page.entry.file);
+  const loc = await ws.file(page.entry.file);
   if (!loc) return notFoundPage();
   if (rest.length === 0) {
     return notePage(linked, loc, {

@@ -607,7 +607,6 @@ public struct AgentAdded: Decodable, Sendable {
 /// `cloud_pages`: every public address of the domain this person may see.
 public struct EveryPages: Decodable, Equatable, Sendable {
     public let pages: [EveryPage]
-    public let truncated: Bool
 }
 
 public struct EveryPage: Decodable, Equatable, Sendable, Identifiable {

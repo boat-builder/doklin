@@ -6,6 +6,7 @@
 // request means; render.ts turns the result into HTML.
 
 import { WEB_TAG } from "./assets";
+import { fileOf } from "./files";
 import { notFoundPage } from "./static";
 import type { PublicMap } from "./publicMap";
 import { deriveDescription, framedPageHtml, leadTitle, markdownHtml, notePageHtml, type LinkOutcome, type PageMeta } from "./render";
@@ -76,7 +77,7 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
 
   const text = await ws.text(loc);
   if (text === null) return notFoundPage();
-  const sibling = ws.fileAt(htmlSiblingOf(path));
+  const sibling = await ws.fileAt(htmlSiblingOf(path));
   const hasHtml = sibling !== null;
 
   // The frontmatter is the business of agents and other tools, not of a
@@ -93,8 +94,8 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
   }
 
   const sidecar = await ws.meta(stemOf(path));
-  const links = linkResolver(linked, dirOf(path), sidecar?.links ?? []);
-  const bodyHtml = markdownHtml(body, { tcols: sidecar?.tcols ?? [], links });
+  const { links, prepare } = linkResolver(linked, dirOf(path), sidecar?.links ?? []);
+  const bodyHtml = await markdownHtml(body, { tcols: sidecar?.tcols ?? [], links, prepare });
   // The name above a note in the app is its file's, so a note seldom opens
   // with a heading of its own: the page draws its title there instead. One
   // that does keeps its own, so the page never says it twice.
@@ -123,11 +124,40 @@ function relativeTarget(href: string, fromDir: string): { path: string; fragment
   return { path, fragment };
 }
 
-/** The document a file id names in a tree, when it is one. */
-function documentOf(ws: Workspace, fid: string): Located | null {
-  const loc = ws.file(fid);
-  return loc && (isMarkdownPath(loc.file.path) || isHtmlPath(loc.file.path)) ? loc : null;
+/** Whether a file is a document: only a document has a page. */
+const isDocumentFile = (loc: Located | null): loc is Located => loc !== null && (isMarkdownPath(loc.file.path) || isHtmlPath(loc.file.path));
+
+/** What a section's links are looked up in, all at once (`prepare`). */
+class Lookups {
+  readonly byId = new Map<string, Located | null>();
+  readonly byPath = new Map<string, Located | null>();
+
+  constructor(private readonly ws: Workspace) {}
+
+  async load(fids: readonly string[], paths: readonly string[]): Promise<void> {
+    const ids = [...new Set(fids)];
+    const found = await this.ws.section.rows(ids);
+    for (const fid of ids) {
+      const row = found.get(fid);
+      this.byId.set(fid, row && !row.gone ? { fid, file: fileOf(row) } : null);
+    }
+    const asked = [...new Set(paths)];
+    const at = await this.ws.index.atAll(asked);
+    asked.forEach((p, i) => this.byPath.set(p.toLowerCase(), at[i]));
+  }
+
+  document(fid: string): Located | null {
+    const loc = this.byId.get(fid) ?? null;
+    return isDocumentFile(loc) ? loc : null;
+  }
+
+  at(path: string): Located | null {
+    return this.byPath.get(path.toLowerCase()) ?? null;
+  }
 }
+
+/** The paths a note linked without its extension could be, the way a wiki links. */
+const noteNames = (path: string): string[] => ["md", "markdown", "mdown", "mkd"].map((ext) => `${path}.${ext}`);
 
 /**
  * A link in a public page is rewritten to its document's page when it has
@@ -138,17 +168,40 @@ function documentOf(ws: Workspace, fid: string): Located | null {
  * by its path, and a named one shows its document's name now. So does a
  * *Copy link* to a page of this workspace, by the ids it carries: an
  * outsider is taken to the page, not to doklin.cc. A link without a record
- * goes by its path, inside this page's own section.
+ * goes by its path, inside this page's own section. Every document the
+ * note's links name is looked up before any is drawn (`prepare`).
  */
 function linkResolver(linked: Linked, fromDir: string, records: LinkRecord[]) {
   const { ws, pub, library } = linked;
-  const byId = (fid: string): { path: string; url: string | null } | null => {
-    const own = documentOf(ws, fid);
-    if (own) return { path: own.file.path, url: pub.urlFor(own.file.path) };
-    const shared = library ? documentOf(library.ws, fid) : null;
-    return shared && library ? { path: shared.file.path, url: library.pub.urlFor(shared.file.path) } : null;
+  const own = new Lookups(ws);
+  const shared = library ? new Lookups(library.ws) : null;
+  const prepare = async (hrefs: readonly string[]): Promise<void> => {
+    const fids: string[] = [];
+    const paths: string[] = [];
+    for (const href of hrefs) {
+      const page = pageLinkOf(href);
+      if (page) {
+        fids.push(page.file);
+        continue;
+      }
+      const key = linkKey(href);
+      const record = key === null ? undefined : records.find((r) => r.id === key);
+      if (key !== null && record) {
+        fids.push(record.file);
+        continue;
+      }
+      const target = relativeTarget(href, fromDir);
+      if (target) paths.push(target.path, ...noteNames(target.path));
+    }
+    await Promise.all([own.load(fids, paths), shared ? shared.load(fids, []) : Promise.resolve()]);
   };
-  return (href: string, words: string): LinkOutcome => {
+  const byId = (fid: string): { path: string; url: string | null } | null => {
+    const mine = own.document(fid);
+    if (mine) return { path: mine.file.path, url: pub.urlOf(mine.fid) };
+    const theirs = shared?.document(fid) ?? null;
+    return theirs && library ? { path: theirs.file.path, url: library.pub.urlOf(theirs.fid) } : null;
+  };
+  const links = (href: string, words: string): LinkOutcome => {
     const page = pageLinkOf(href);
     if (page) {
       if (page.domain !== linked.host || page.workspace === "" || page.workspace !== linked.workspace) return { kind: "keep" };
@@ -168,11 +221,12 @@ function linkResolver(linked: Linked, fromDir: string, records: LinkRecord[]) {
     if (!target) return { kind: "keep" };
     // A note linked without its extension, the way a wiki does. Only a
     // document has a page: a link to a sidecar or a board's file is words.
-    const exact = ws.fileAt(target.path);
-    const file = (exact && documentOf(ws, exact.fid)) ?? ws.noteAt(target.path);
-    const url = file ? pub.urlFor(file.file.path) : null;
+    const exact = own.at(target.path);
+    const file = isDocumentFile(exact) ? exact : (noteNames(target.path).map((p) => own.at(p)).find((e) => e !== null) ?? null);
+    const url = file ? pub.urlOf(file.fid) : null;
     return url ? { kind: "rewrite", href: `${url}${target.fragment}` } : { kind: "text" };
   };
+  return { links, prepare };
 }
 
 /* ---------- Renditions ---------- */
@@ -180,7 +234,7 @@ function linkResolver(linked: Linked, fromDir: string, records: LinkRecord[]) {
 /** The html rendition a note keeps beside it (or an html file itself), byte for byte, sandboxed. */
 export async function rawRendition(ws: Workspace, loc: Located): Promise<Response> {
   const path = loc.file.path;
-  const rendition = isHtmlPath(path) ? loc : ws.fileAt(htmlSiblingOf(path));
+  const rendition = isHtmlPath(path) ? loc : await ws.fileAt(htmlSiblingOf(path));
   if (!rendition) return notFoundPage();
   return htmlFile(ws, rendition);
 }

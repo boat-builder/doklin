@@ -1,8 +1,8 @@
 // The browser version — what a browser says to the worker.
 //
 // A browser is a device of its person's that holds no copy of the workspace.
-// It reads what a Mac reads — the poll, the manifests, the stored copies —
-// and it builds no manifest: what it changes, the worker writes for it
+// It reads what a Mac reads — the poll, the file lists, the stored copies —
+// and it sends no change set: what it changes, the worker writes for it
 // (commit.ts), the way it writes an agent's changes, so a Mac cannot tell
 // either from another Mac's.
 //
@@ -12,12 +12,12 @@
 // dry, and may never move a comment thread by writing content; a person has
 // the run of what they can see, and a thread is theirs to move or remove.
 // What the two share is beneath both — the commit, what a removal or a move
-// does to the manifest (changes.ts), publishing's rules (publishing.ts), the
+// does to a file list (changes.ts), publishing's rules (publishing.ts), the
 // search (search.ts).
 //
 // A section is named by its id — "" the shared workspace, a space's id
 // otherwise — and a path is as that section stores it: the browser holds
-// each section's manifest and speaks in its terms. No folder name stands for
+// each section's file list and speaks in its terms. No folder name stands for
 // a section here, as `My files/` does for an agent.
 //
 //   POST   /api/web/session            NO CREDENTIAL — {code, deviceId?, deviceName?} → 201
@@ -27,11 +27,11 @@
 //                                      to the app's own script (auth.ts, `ownScript`)
 //
 //   PUT    /api/web/doc?space=&path=   {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?} →
-//                                      {md?, meta?, etag, over}: a note and its comments in ONE
+//                                      {md?, meta?, seq}: a note and its comments in ONE
 //                                      write. `ifRev` is the revision that was read, or null for
 //                                      a file that must not exist yet. 409 {part, rev} when
 //                                      either moved on — and then nothing was written. `md` and
-//                                      `meta` are each {fid, …the file's entry in the manifest}.
+//                                      `meta` are each {fid, …the file's row in the list}.
 //                                      `mentions`: the member ids of the people the save newly
 //                                      mentions, who are told once it has landed
 //                                      (notifications.ts, `tellMentioned`)
@@ -59,18 +59,18 @@
 //                                      202 {indexing, pending} while the index catches up
 //   POST   /api/web/copy               the same body: the document or the folder again, at `to`,
 //                                      every file of it a new one. 16 files at most
-//   PUT    /api/web/mount?space=&id=   {dir, was?} → {etag, over}: where the share `id` sits in
-//                                      the section `space` it is in (the manifest's `mounts`):
+//   PUT    /api/web/mount?space=&id=   {dir, was?} → {seq}: where the share `id` sits in
+//                                      the section `space` it is in (the list's `mounts`):
 //                                      the folder its item is in, "" the top
-//   PUT    /api/web/board?space=&path= {text, ifRev} → {file, etag, over}: the folder `path`
+//   PUT    /api/web/board?space=&path= {text, ifRev} → {file, seq}: the folder `path`
 //                                      shown as a board — its `boards.json` (webBoards.ts), over
 //                                      the revision that was read, null when there is none yet.
 //                                      409 {rev} when it moved on, and nothing was written. `file`
-//                                      is {fid, …its entry in the manifest}. `path` "" only in a
+//                                      is {fid, …its row in the list}. `path` "" only in a
 //                                      shared folder, whose top is a folder where it sits
-//   DELETE /api/web/board?space=&path= → {tombstone, etag, over}: shown as a folder again — the
-//                                      file goes with a tombstone; `tombstone` is {fid, …its
-//                                      tombstone in the manifest}
+//   DELETE /api/web/board?space=&path= → {tombstone, seq}: shown as a folder again — the
+//                                      file goes; `tombstone` is {fid, …its gone row in the
+//                                      list}
 //   GET    /api/web/search?q=&limit=&tag=&after=   every section the person can open
 //                                      (search.ts), as many as a request opens: `next` is where
 //                                      the next request starts (`after`). 202 {indexing, pending}
@@ -87,14 +87,16 @@
 //   GET    /api/web/tags?space=&dir=   {notes: {<fid>: [{name, value}]}}: every note directly in
 //                                      the folder, with its pairs for the listed tags, in one
 //                                      request. 202 {indexing, pending} while the index catches up
-//   PUT    /api/web/tags               {at, tag: {name, values, desc?}} → {tags, etag}: the tag
+//   PUT    /api/web/tags               {at, tag: {name, values, desc?}} → {tags, seq}: the tag
 //                                      that was `at`, or a new one, is now `tag` (webTags.ts)
-//   DELETE /api/web/tags?name=         the tag leaves the list → {tags, etag}
+//   DELETE /api/web/tags?name=         the tag leaves the list → {tags, seq}
 //
-// A change to documents answers two etags beside what it did: `etag`, the
-// section's manifest once the change was made, and `over`, the manifest it
-// was made to. (A move between sections is more than one write and answers
-// neither.)
+// A change to documents answers `seq` beside what it did: the number the
+// section's list has once the change was made (files.ts). A browser that
+// held the number before it, `seq` − 1, holds the list still with this one
+// change in it, and asks for nothing; one that held another asks for what
+// changed since. (A move between sections is more than one change and
+// answers none.)
 //
 // A page's own people publish and stop it here. An owner's list of every
 // page on the domain, and taking one down whoever published it, are the
@@ -105,7 +107,7 @@
 // nothing else — and that is a property of the sign-in, not of the cookie: a
 // browser's token is refused as a bearer (auth.ts). What is left out is what
 // a browser has no use for, so a page that somehow ran script on this domain
-// could not reach it either: putting a manifest or a stored copy, the version
+// could not reach it either: sending a change set or a stored copy, the version
 // store, binding and erasing the domain, its plan.
 //
 // People, devices and agents are NOT left out: somebody with no Mac has only
@@ -120,7 +122,7 @@
 // renaming, moving, deleting and restoring it. Each is the route a Mac
 // calls, answered to the people who can open the share and to nobody else
 // (spaces.ts). What a Mac then does by syncing — the item's files leave the
-// section it sits in for the share's own, and that section's manifest says
+// section it sits in for the share's own, and that section's list says
 // where the share sits — a browser asks for: `/api/web/mount` says where,
 // then `/api/web/move` carries the files to the top of the share it just
 // made. Stopped halfway, the files not yet carried are still where only the
@@ -178,12 +180,12 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["GET", /^meta$/],
   ["GET", /^poll$/],
   ["POST", /^poll$/],
-  ["GET", /^manifest$/],
+  ["GET", /^files$/],
   ["GET", /^blobs\/[^/]+\/[^/]+$/],
   ["PUT", /^spaces\/private$/],
   ["GET", /^spaces\/unowned$/],
   ["POST", /^spaces\/[^/]+\/adopt$/],
-  ["GET", /^spaces\/[^/]+\/manifest$/],
+  ["GET", /^spaces\/[^/]+\/files$/],
   ["GET", /^spaces\/[^/]+\/blobs\/[^/]+\/[^/]+$/],
   ["POST", /^spaces$/],
   ["PATCH", /^spaces\/[^/]+$/],

@@ -10,13 +10,14 @@
 // notes with tags: no listing names the file, and it has no document's name,
 // so `locate` refuses it to every route that reads or writes one.
 //
-// Everything in this file is a pure reading of the manifest: which files make
-// up the document a path names, which version a request means, what a folder
-// holds. Nothing here reads a blob or writes anything.
+// Everything in this file is a reading of the section's file list (files.ts):
+// which files make up the document a path names, which version a request
+// means, what a folder holds. Nothing here reads a blob or writes anything.
 
 import { Refusal } from "./commit";
 import { UNSYNCED_SENTENCE, validPath } from "./layout";
-import type { Manifest, ManifestFile } from "./manifest";
+import { fileOf, type Row, type FileList } from "./files";
+import type { ManifestFile, PublicEntry } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
 import { MD_EXT_RE, basename, dirOf, isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
@@ -28,7 +29,7 @@ export const VERSION_WORD: Record<Version, string> = { md: "markdown", html: "ht
 export type Entry = { fid: string; file: ManifestFile };
 
 /** The extensions the app opens as a note, in the order it prefers them. */
-const MD_EXTENSIONS = ["md", "markdown", "mdown", "mkd"] as const;
+export const MD_EXTENSIONS = ["md", "markdown", "mdown", "mkd"] as const;
 
 /** Folder names a device's scan never descends into (`is_hidden_or_ignored`,
  *  engine/src/lib.rs; `isHiddenOrIgnored` in the iPhone app's Files.swift).
@@ -115,57 +116,72 @@ export const primaryOf = (doc: Doc): Entry | null => doc.md ?? doc.html;
 
 /* ---------- Finding files by path ---------- */
 
-/** A folder, as the files in it make one: a folder with nothing in it does
- *  not exist in a manifest. */
-type Folder = {
-  /** Its path as the first file under it spells it. */
-  spelled: string;
-  /** How many files are beneath it, at any depth. */
-  count: number;
-  /** The files directly in it, by id. */
-  files: string[];
-  /** The folders directly in it, lower-cased. */
-  folders: string[];
+const byKey = (a: Entry, b: Entry): number => {
+  const x = a.file.path.toLowerCase();
+  const y = b.file.path.toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
 };
 
 /**
- * The files of a manifest, findable the way a case-insensitive disk finds
+ * The files of a section, findable the way a case-insensitive disk finds
  * them: by path whatever its case, and by the folders they are in. A request
  * asks it again and again — which document a path names, what a folder
- * holds, how a folder is spelled — and none of those questions walks the
- * whole list. It is built once for a version of a manifest (`FileIndex`,
- * kept with it: workspace.ts), a change sees it with what the change did on
- * top (`ChangedIndex`, commit.ts), and a caller that names paths under the
- * folder a section is at sees it under those names (`MountedIndex`).
+ * holds, how a folder is spelled — and each question reads the rows it is
+ * about and no others: the section's own list in D1 (`StoredIndex`, over
+ * files.ts), a change made on top of it (`ChangedIndex`, commit.ts), and the
+ * same under the names of a caller that names paths under the folder a
+ * section is at (`MountedIndex`).
  */
 export abstract class Index {
   /** The file `fid`, or null when there is none. */
-  abstract file(fid: string): Entry | null;
-  /** The file at `path`, whatever the case it is typed in. */
-  abstract at(path: string): Entry | null;
-  /** How many files are beneath `dir`, at any depth. "" is no folder. */
-  abstract count(dir: string): number;
-  /** Every file under a folder, in the order the manifest lists them. */
-  abstract under(dir: string): Entry[];
-  /** How the files in the folder `dir` spell it, or null when it holds none. */
-  abstract spelling(dir: string): string | null;
+  async file(fid: string): Promise<Entry | null> {
+    return (await this.files([fid]))[0];
+  }
+  /** The files `fids`, null where there is none: one question, however many. */
+  abstract files(fids: readonly string[]): Promise<(Entry | null)[]>;
+  /** The files at `paths`, whatever the case each is typed in: one
+   *  question, however many paths. */
+  abstract atAll(paths: readonly string[]): Promise<(Entry | null)[]>;
+  /** Every file under a folder, by path. "" is no folder. */
+  abstract under(dir: string): Promise<Entry[]>;
+  /** The first file under the folder `dir` by path, leaving out `except`;
+   *  "" asks of the whole section. */
+  abstract first(dir: string, except?: ReadonlySet<string>): Promise<Entry | null>;
+  /** The files directly in the folder `dir` ("" the top), and for each
+   *  folder directly in it the first file beneath it by path. */
+  abstract children(dir: string): Promise<{ files: Entry[]; folders: Entry[] }>;
+  /** The files beneath `dir` ("" all of them) by path from the `offset`th
+   *  on: `limit` of them, and any more that a document's files would
+   *  otherwise be split by (`FileList.page`, files.ts). */
+  abstract page(dir: string, offset: number, limit: number): Promise<Entry[]>;
   /** How many files there are. */
   abstract get size(): number;
-  /** Every file. The one question that is about all of them. */
-  abstract all(): Entry[];
-  /** Where `fid` is in the manifest's order. */
-  abstract order(fid: string): number;
+  /** Every file: the one question about all of them, which a request asks
+   *  only of a section it lists whole. */
+  abstract all(): Promise<Entry[]>;
+
+  /** The file at `path`, whatever the case it is typed in. */
+  async at(path: string): Promise<Entry | null> {
+    return (await this.atAll([path]))[0];
+  }
 
   /** Whether anything lives under `dir` — which makes `dir` a folder. */
-  isFolder(dir: string): boolean {
-    return this.count(dir) > 0;
+  async isFolder(dir: string): Promise<boolean> {
+    return dir !== "" && (await this.first(dir)) !== null;
+  }
+
+  /** How the files in the folder `dir` spell it, or null when it holds none. */
+  async spelling(dir: string): Promise<string | null> {
+    const first = dir === "" ? null : await this.first(dir);
+    return first ? first.file.path.slice(0, dir.length) : null;
   }
 
   /** The document with this stem — which may turn out to have no files. */
-  doc(stem: string): Doc {
-    const mds = MD_EXTENSIONS.map((ext) => this.at(`${stem}.${ext}`)).filter((e): e is Entry => e !== null);
-    const html = this.at(`${stem}.html`);
-    const meta = this.at(`${stem}${META_SUFFIX}`);
+  async doc(stem: string): Promise<Doc> {
+    const found = await this.atAll([...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`, `${stem}${META_SUFFIX}`]);
+    const mds = found.slice(0, MD_EXTENSIONS.length).filter((e): e is Entry => e !== null);
+    const html = found[MD_EXTENSIONS.length];
+    const meta = found[MD_EXTENSIONS.length + 1];
     const known = mds[0] ?? html;
     return {
       stem: known ? nameOf(known.file.path).stem : stem,
@@ -180,14 +196,14 @@ export abstract class Index {
    * `path` with its folders spelled the way the workspace already spells
    * them: a new file typed under `projects/` goes into `Projects/` when that
    * is the folder there is. On a Mac's case-insensitive disk it would land
-   * there whatever the manifest said, and the engine — which matches paths
+   * there whatever the list said, and the engine — which matches paths
    * exactly — would have to rename it to agree. The name itself, and any
    * folder that does not exist yet, stay as typed.
    */
-  spelled(path: string): string {
+  async spelled(path: string): Promise<string> {
     const segs = path.split("/");
     for (let i = segs.length - 1; i >= 1; i -= 1) {
-      const spelled = this.spelling(segs.slice(0, i).join("/"));
+      const spelled = await this.spelling(segs.slice(0, i).join("/"));
       if (spelled !== null) return `${spelled}/${segs.slice(i).join("/")}`;
     }
     return path;
@@ -198,98 +214,85 @@ export abstract class Index {
    * folders, or a folder already has its name. Null when the place is free.
    * (A file already AT the path is the caller's question, not this one.)
    */
-  placeProblem(path: string): string | null {
+  async placeProblem(path: string): Promise<string | null> {
     const segs = path.split("/");
-    for (let i = 1; i < segs.length; i += 1) {
-      const dir = segs.slice(0, i).join("/");
-      const inTheWay = this.at(dir);
-      if (inTheWay) return `"${inTheWay.file.path}" is a file, so nothing can be put inside it`;
-    }
-    if (this.isFolder(path)) return `"${path}" is already a folder`;
+    const dirs = segs.slice(1).map((_, i) => segs.slice(0, i + 1).join("/"));
+    const inTheWay = (await this.atAll(dirs)).find((e): e is Entry => e !== null);
+    if (inTheWay) return `"${inTheWay.file.path}" is a file, so nothing can be put inside it`;
+    if (await this.isFolder(path)) return `"${path}" is already a folder`;
     return null;
   }
 }
 
-/** The index of a set of files, built in one walk over them. */
-export class FileIndex extends Index {
-  private readonly byLower = new Map<string, string>();
-  private readonly folders = new Map<string, Folder>();
-  /** Where each file is in the manifest's order, which `under` answers in. */
-  private readonly ordinal = new Map<string, number>();
+const entryOf = (r: Row): Entry => ({ fid: r.fid, file: fileOf(r) });
 
-  constructor(private readonly files: Readonly<Record<string, ManifestFile>>) {
+/** The folder directly in `dir` that `path`, beneath it, is in, as `path`
+ *  spells it. */
+const childFolder = (path: string, dir: string): string =>
+  path
+    .split("/")
+    .slice(0, (dir === "" ? 0 : dir.split("/").length) + 1)
+    .join("/");
+
+/** `limit` of `sorted` from the `offset`th on, and as many more as share
+ *  the start of the last one's name up to its first dot (`FileList.page`). */
+function pageOf(sorted: readonly Entry[], offset: number, limit: number): Entry[] {
+  const out = sorted.slice(offset, offset + limit);
+  if (out.length < limit) return out;
+  const last = out[out.length - 1].file.path.toLowerCase();
+  const slash = last.lastIndexOf("/");
+  const dot = last.indexOf(".", slash + 2);
+  const start = `${dot < 0 ? last : last.slice(0, dot)}.`;
+  for (const e of sorted.slice(offset + limit)) {
+    if (!e.file.path.toLowerCase().startsWith(start)) break;
+    out.push(e);
+  }
+  return out;
+}
+
+/** A section's own list, as one request reads it (files.ts): each question
+ *  reads the rows it is about, once. */
+export class StoredIndex extends Index {
+  constructor(readonly section: FileList) {
     super();
-    let n = 0;
-    for (const fid of Object.keys(files)) {
-      const path = files[fid].path;
-      const lower = path.toLowerCase();
-      if (!this.byLower.has(lower)) this.byLower.set(lower, fid);
-      this.ordinal.set(fid, n);
-      n += 1;
-      this.place(fid, path, lower);
-    }
   }
 
-  /** Put a file in the folder it is directly in and count it in each one
-   *  around that, making the ones that do not exist yet. */
-  private place(fid: string, path: string, lower: string): void {
-    // A lower-cased name is not always as long as the name.
-    const aligned = lower.length === path.length;
-    let made: string | null = null;
-    let direct = true;
-    for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
-      const key = aligned ? lower.slice(0, slash) : path.slice(0, slash).toLowerCase();
-      let folder = this.folders.get(key);
-      const fresh = folder === undefined;
-      if (folder === undefined) this.folders.set(key, (folder = { spelled: path.slice(0, slash), count: 0, files: [], folders: [] }));
-      folder.count += 1;
-      if (direct) folder.files.push(fid);
-      if (made !== null) folder.folders.push(made);
-      made = fresh ? key : null;
-      direct = false;
-    }
+  async files(fids: readonly string[]): Promise<(Entry | null)[]> {
+    const rows = await this.section.rows(fids);
+    return fids.map((fid) => {
+      const row = rows.get(fid);
+      return row && !row.gone ? entryOf(row) : null;
+    });
   }
 
-  file(fid: string): Entry | null {
-    return Object.hasOwn(this.files, fid) ? { fid, file: this.files[fid] } : null;
+  async atAll(paths: readonly string[]): Promise<(Entry | null)[]> {
+    return (await this.section.at(paths)).map((r) => (r ? entryOf(r) : null));
   }
 
-  at(path: string): Entry | null {
-    const fid = this.byLower.get(path.toLowerCase());
-    return fid ? { fid, file: this.files[fid] } : null;
+  async under(dir: string): Promise<Entry[]> {
+    return dir === "" ? [] : (await this.section.under(dir)).map(entryOf);
   }
 
-  count(dir: string): number {
-    return this.folders.get(dir.toLowerCase())?.count ?? 0;
+  async first(dir: string, except?: ReadonlySet<string>): Promise<Entry | null> {
+    const row = await this.section.first(dir, except);
+    return row ? entryOf(row) : null;
   }
 
-  under(dir: string): Entry[] {
-    const top = this.folders.get(dir.toLowerCase());
-    if (!top) return [];
-    const fids: string[] = [];
-    const visit = (folder: Folder): void => {
-      for (const fid of folder.files) fids.push(fid);
-      for (const key of folder.folders) visit(this.folders.get(key)!);
-    };
-    visit(top);
-    return fids.sort((a, b) => this.order(a) - this.order(b)).map((fid) => ({ fid, file: this.files[fid] }));
+  async children(dir: string): Promise<{ files: Entry[]; folders: Entry[] }> {
+    const { files, folders } = await this.section.children(dir);
+    return { files: files.map(entryOf), folders: folders.map(entryOf) };
   }
 
-  spelling(dir: string): string | null {
-    return this.folders.get(dir.toLowerCase())?.spelled ?? null;
+  async page(dir: string, offset: number, limit: number): Promise<Entry[]> {
+    return (await this.section.page(dir, offset, limit)).map(entryOf);
   }
 
   get size(): number {
-    return this.ordinal.size;
+    return this.section.head.files;
   }
 
-  all(): Entry[] {
-    return Object.keys(this.files).map((fid) => ({ fid, file: this.files[fid] }));
-  }
-
-  /** Where `fid` is in the manifest's order. */
-  order(fid: string): number {
-    return this.ordinal.get(fid) ?? Number.MAX_SAFE_INTEGER;
+  async all(): Promise<Entry[]> {
+    return (await this.section.under("")).map(entryOf);
   }
 }
 
@@ -297,42 +300,23 @@ export class FileIndex extends Index {
  * An index with a change on top of it, as the change goes: the files it
  * wrote and moved where they are now, the ones it removed gone. What it
  * asks costs what the change touched — the files it changed, and the
- * folders it asks about — never the whole list. Once the change is stored
- * it is the index of the manifest it stored, folded into the changes stored
- * before it (`settled`), and the next change goes on top of that.
+ * folders it asks about — never the whole list.
  */
 export class ChangedIndex extends Index {
   /** By id: the file as the change left it, null where it removed it. */
   private readonly changed = new Map<string, ManifestFile | null>();
   /** The changed files by path, lower-cased. */
   private readonly byLower = new Map<string, string>();
-  private files: number;
-
-  /** How many changed files are beneath this change, for when to build afresh. */
-  readonly depth: number;
+  private count: number;
 
   constructor(private readonly base: Index) {
     super();
-    this.depth = base instanceof ChangedIndex ? base.depth + base.changed.size : 0;
-    this.files = base.size;
-  }
-
-  /** The same index as one change over the index beneath every change: the
-   *  changes beneath this one and then its own, made again in that order. A
-   *  question asked of it goes one layer down, however many changes were
-   *  stored before it — not one layer for each. */
-  flattened(): ChangedIndex {
-    if (!(this.base instanceof ChangedIndex)) return this;
-    const below = this.base.flattened();
-    const out = new ChangedIndex(below.base);
-    for (const [fid, file] of below.changed) out.set(fid, file);
-    for (const [fid, file] of this.changed) out.set(fid, file);
-    return out;
+    this.count = base.size;
   }
 
   /** What the change did to `fid`: its file now, or null for removed. */
-  set(fid: string, file: ManifestFile | null): void {
-    const before = this.file(fid);
+  async set(fid: string, file: ManifestFile | null): Promise<void> {
+    const before = await this.file(fid);
     const prev = this.changed.get(fid);
     if (prev) {
       // Its path goes to another file the change put there too, if any: a
@@ -353,7 +337,7 @@ export class ChangedIndex extends Index {
       const key = file.path.toLowerCase();
       if (!this.byLower.has(key)) this.byLower.set(key, fid);
     }
-    this.files += (file ? 1 : 0) - (before ? 1 : 0);
+    this.count += (file ? 1 : 0) - (before ? 1 : 0);
   }
 
   /** Every file the change touched, by id: as it left it, or null. */
@@ -361,83 +345,87 @@ export class ChangedIndex extends Index {
     return this.changed;
   }
 
-  file(fid: string): Entry | null {
-    if (!this.changed.has(fid)) return this.base.file(fid);
-    const file = this.changed.get(fid);
-    return file ? { fid, file } : null;
+  async files(fids: readonly string[]): Promise<(Entry | null)[]> {
+    const below = await this.base.files(fids.filter((fid) => !this.changed.has(fid)));
+    let i = 0;
+    return fids.map((fid) => {
+      if (!this.changed.has(fid)) return below[i++];
+      const file = this.changed.get(fid);
+      return file ? { fid, file } : null;
+    });
   }
 
-  at(path: string): Entry | null {
-    const was = this.base.at(path);
-    if (was && !this.changed.has(was.fid)) return was;
-    const fid = this.byLower.get(path.toLowerCase());
-    return fid ? { fid, file: this.changed.get(fid)! } : null;
+  async atAll(paths: readonly string[]): Promise<(Entry | null)[]> {
+    const was = await this.base.atAll(paths);
+    return paths.map((path, i) => {
+      const hit = was[i];
+      if (hit && !this.changed.has(hit.fid)) return hit;
+      const fid = this.byLower.get(path.toLowerCase());
+      return fid ? { fid, file: this.changed.get(fid)! } : null;
+    });
   }
 
-  /** The changed files beneath `prefix` now, and how many of them were beneath it before. */
-  private around(prefix: string): { now: Entry[]; was: number } {
+  /** The changed files beneath `dir` now ("" every one). */
+  private around(dir: string): Entry[] {
+    const prefix = dir === "" ? "" : `${dir.toLowerCase()}/`;
     const now: Entry[] = [];
-    let was = 0;
-    for (const [fid, file] of this.changed) {
-      if (file && file.path.toLowerCase().startsWith(prefix)) now.push({ fid, file });
-      if (this.base.file(fid)?.file.path.toLowerCase().startsWith(prefix)) was += 1;
-    }
-    return { now, was };
+    for (const [fid, file] of this.changed) if (file && file.path.toLowerCase().startsWith(prefix)) now.push({ fid, file });
+    return now.sort(byKey);
   }
 
-  count(dir: string): number {
-    if (dir === "") return 0;
-    const { now, was } = this.around(`${dir.toLowerCase()}/`);
-    return this.base.count(dir) - was + now.length;
-  }
-
-  under(dir: string): Entry[] {
+  async under(dir: string): Promise<Entry[]> {
     if (dir === "") return [];
-    const kept = this.base.under(dir).filter((e) => !this.changed.has(e.fid));
-    const { now } = this.around(`${dir.toLowerCase()}/`);
-    return [...kept, ...now].sort((a, b) => this.order(a.fid) - this.order(b.fid));
+    const kept = (await this.base.under(dir)).filter((e) => !this.changed.has(e.fid));
+    return [...kept, ...this.around(dir)].sort(byKey);
   }
 
-  spelling(dir: string): string | null {
-    const { now, was } = this.around(`${dir.toLowerCase()}/`);
-    if (this.base.count(dir) > was) return this.base.spelling(dir);
-    return now.length > 0 ? now[0].file.path.slice(0, dir.length) : null;
+  async first(dir: string, except: ReadonlySet<string> = new Set()): Promise<Entry | null> {
+    const left = new Set([...except, ...this.changed.keys()]);
+    const kept = await this.base.first(dir, left);
+    const now = this.around(dir).find((e) => !except.has(e.fid)) ?? null;
+    if (!kept) return now;
+    if (!now) return kept;
+    return byKey(kept, now) <= 0 ? kept : now;
+  }
+
+  async children(dir: string): Promise<{ files: Entry[]; folders: Entry[] }> {
+    const below = await this.base.children(dir);
+    const files = below.files.filter((e) => !this.changed.has(e.fid));
+    const folders = new Map<string, Entry>();
+    for (const e of below.folders) {
+      const folder = childFolder(e.file.path, dir);
+      // A folder whose first file the change moved may hold others still.
+      const first = this.changed.has(e.fid) ? await this.first(folder) : e;
+      if (first) folders.set(folder.toLowerCase(), first);
+    }
+    for (const e of this.around(dir)) {
+      const folder = childFolder(e.file.path, dir);
+      if (folder.length === e.file.path.length) files.push(e);
+      else if (!folders.has(folder.toLowerCase())) folders.set(folder.toLowerCase(), e);
+    }
+    return { files, folders: [...folders.values()] };
+  }
+
+  async page(dir: string, offset: number, limit: number): Promise<Entry[]> {
+    return pageOf(dir === "" ? await this.all() : await this.under(dir), offset, limit);
   }
 
   get size(): number {
-    return this.files;
+    return this.count;
   }
 
-  all(): Entry[] {
-    const kept = this.base.all().filter((e) => !this.changed.has(e.fid));
+  async all(): Promise<Entry[]> {
+    const kept = (await this.base.all()).filter((e) => !this.changed.has(e.fid));
     const now = [...this.changed].flatMap(([fid, file]) => (file ? [{ fid, file }] : []));
-    return [...kept, ...now];
-  }
-
-  /** Where `fid` is in the manifest's order: where it was, or after all
-   *  that was there when the change made it. */
-  order(fid: string): number {
-    const was = this.base.order(fid);
-    return was !== Number.MAX_SAFE_INTEGER ? was : this.base.size + [...this.changed.keys()].indexOf(fid);
+    return [...kept, ...now].sort(byKey);
   }
 }
 
-/** How many changed files may lie on top of a built index before the next
- *  one is built afresh: a question about a folder goes over each of them. */
-const MAX_CHANGED = 256;
-
-/** The index of the manifest a change stored: the change and every one
- *  stored before it as one layer over the index last built — a layer for
- *  each would make every question as slow as the changes are many in this
- *  isolate — or, once they are many, built afresh. */
-export const settled = (index: ChangedIndex, files: Readonly<Record<string, ManifestFile>>): FileIndex | ChangedIndex =>
-  index.depth + index.changes.size > MAX_CHANGED ? new FileIndex(files) : index.flattened();
-
 /** `index` without the files `fids`: where they are not, as a move sees the
  *  place it moves them to. */
-export function without(index: Index, fids: Iterable<string>): Index {
+export async function without(index: Index, fids: Iterable<string>): Promise<Index> {
   const out = new ChangedIndex(index);
-  for (const fid of fids) out.set(fid, null);
+  for (const fid of fids) await out.set(fid, null);
   return out;
 }
 
@@ -463,44 +451,49 @@ export class MountedIndex extends Index {
     return { fid: e.fid, file };
   }
 
-  file(fid: string): Entry | null {
-    return this.show(this.inner.file(fid));
+  async files(fids: readonly string[]): Promise<(Entry | null)[]> {
+    return (await this.inner.files(fids)).map((e) => this.show(e));
   }
 
-  at(path: string): Entry | null {
-    const stored = storedPath(this.place, path, false);
-    return stored === null ? null : this.show(this.inner.at(stored));
+  async atAll(paths: readonly string[]): Promise<(Entry | null)[]> {
+    const stored = paths.map((p) => storedPath(this.place, p, false));
+    const asked = stored.filter((p): p is string => p !== null);
+    const found = await this.inner.atAll(asked);
+    let i = 0;
+    return stored.map((p) => (p === null ? null : this.show(found[i++])));
   }
 
-  count(dir: string): number {
-    const stored = storedPath(this.place, dir, true);
-    return stored === null ? 0 : stored === "" ? this.inner.size : this.inner.count(stored);
-  }
-
-  under(dir: string): Entry[] {
+  async under(dir: string): Promise<Entry[]> {
     const stored = storedPath(this.place, dir, true);
     if (stored === null) return [];
-    return (stored === "" ? this.inner.all() : this.inner.under(stored)).map((e) => this.show(e)!);
+    return (stored === "" ? await this.inner.all() : await this.inner.under(stored)).map((e) => this.show(e)!);
   }
 
-  spelling(dir: string): string | null {
+  async first(dir: string, except?: ReadonlySet<string>): Promise<Entry | null> {
     const stored = storedPath(this.place, dir, true);
     if (stored === null) return null;
-    if (stored === "") return this.inner.size > 0 ? this.place.mount : null;
-    const spelled = this.inner.spelling(stored);
-    return spelled === null ? null : shownPath(this.place, spelled);
+    return this.show(await this.inner.first(stored, except));
+  }
+
+  async children(dir: string): Promise<{ files: Entry[]; folders: Entry[] }> {
+    const stored = storedPath(this.place, dir, true);
+    if (stored === null) return { files: [], folders: [] };
+    const { files, folders } = await this.inner.children(stored);
+    return { files: files.map((e) => this.show(e)!), folders: folders.map((e) => this.show(e)!) };
+  }
+
+  async page(dir: string, offset: number, limit: number): Promise<Entry[]> {
+    const stored = storedPath(this.place, dir, true);
+    if (stored === null) return [];
+    return (await this.inner.page(stored, offset, limit)).map((e) => this.show(e)!);
   }
 
   get size(): number {
     return this.inner.size;
   }
 
-  all(): Entry[] {
-    return this.inner.all().map((e) => this.show(e)!);
-  }
-
-  order(fid: string): number {
-    return this.inner.order(fid);
+  async all(): Promise<Entry[]> {
+    return (await this.inner.all()).map((e) => this.show(e)!);
   }
 }
 
@@ -531,15 +524,15 @@ export type Named = {
  * `node.js.md`, or a folder called `acme.com`), or a version flag says it
  * is one.
  */
-export function locate(index: Index, path: string, flag: Version | null): Named | Refusal {
+export async function locate(index: Index, path: string, flag: Version | null): Promise<Named | Refusal> {
   const problem = pathProblem(path);
   if (problem) return new Refusal(400, problem);
   const named = nameOf(path);
   const asked = askedVersion(path, flag);
   if (asked instanceof Refusal) return asked;
-  const doc = index.doc(named.stem);
+  const doc = await index.doc(named.stem);
 
-  if (named.version === null && !asked && hasExtension(path) && !docExists(doc) && !index.isFolder(path)) {
+  if (named.version === null && !asked && hasExtension(path) && !docExists(doc) && !(await index.isFolder(path))) {
     return new Refusal(
       400,
       `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan, plan.md or plan.html. For a document really called "${basename(path)}", say which version: --md or --html.`,
@@ -607,11 +600,11 @@ export function htmlBehind(doc: Doc): boolean {
  * Every address a document is public at: its pages, and the domain root when
  * one of them is the home page. Its two versions share one address.
  */
-export function addressesOf(m: Manifest, origin: string, doc: Doc): string[] {
+export function addressesOf(pages: Readonly<Record<string, PublicEntry>>, origin: string, doc: Doc): string[] {
   const fids = [doc.md?.fid, doc.html?.fid].filter((f): f is string => f !== undefined);
   const out: string[] = [];
-  for (const slug of Object.keys(m.public ?? {}).sort()) {
-    const entry = m.public![slug];
+  for (const slug of Object.keys(pages).sort()) {
+    const entry = pages[slug];
     if (!fids.includes(entry.file)) continue;
     if (entry.root) out.push(`${origin}/`);
     out.push(`${origin}/${slug}`);
@@ -638,12 +631,40 @@ export const byName = (a: string, b: string): number => NAMES.compare(a, b);
 
 
 /**
- * What a folder holds: its folders and its documents. Not deep, only what
- * sits directly in it; deep, everything beneath it. Built from the manifest
- * alone, so it costs no blob read — and so a folder with nothing in it does
- * not exist here, because it does not exist there.
+ * What a folder holds: its folders and the documents directly in it. Built
+ * from the file list alone, so it costs no blob read — and so a folder with
+ * nothing in it does not exist here, because it does not exist there.
  */
-export function listTree(index: Index, dir: string, deep: boolean): Listing {
+export async function listFolder(index: Index, dir: string): Promise<Listing> {
+  const { files, folders } = await index.children(dir);
+  // A folder is known by its first file — and a board's file makes no
+  // folder by itself, so one known by it is asked again without.
+  const known: Entry[] = [];
+  for (const folder of folders) {
+    let first: Entry | null = folder;
+    const boards = new Set<string>();
+    while (first && isBoardsFile(first.file.path)) {
+      boards.add(first.fid);
+      first = await index.first(childFolder(folder.file.path, dir), boards);
+    }
+    if (first) known.push(first);
+  }
+  return listed(index, dir, false, [...known, ...files]);
+}
+
+/**
+ * Everything beneath a folder, a page at a time: the folders and the
+ * documents of `limit` files from the `offset`th on (`Index.page`). `files`
+ * is how many it read, which is where the next page begins.
+ */
+export async function listPage(index: Index, dir: string, offset: number, limit: number): Promise<{ listing: Listing; files: number }> {
+  const entries = await index.page(dir, offset, limit);
+  return { listing: await listed(index, dir, true, entries), files: entries.length };
+}
+
+/** A listing of `entries`, files beneath `dir`: deep, every folder and
+ *  document they are; else only what sits directly in it. */
+async function listed(index: Index, dir: string, deep: boolean, entries: readonly Entry[]): Promise<Listing> {
   const prefix = dir ? `${dir.toLowerCase()}/` : "";
   const folders = new Map<string, string>();
   // Each document's files as the one pass over the folder meets them, by
@@ -652,7 +673,7 @@ export function listTree(index: Index, dir: string, deep: boolean): Listing {
   const docs = new Map<string, { stem: string; mds: Map<string, Entry>; html: Entry | null } | null>();
   const others = new Map<string, string>();
 
-  for (const entry of dir ? index.under(dir) : index.all()) {
+  for (const entry of entries) {
     const { file } = entry;
     const path = file.path;
     // A board's file is the apps' alone: not a row, and no folder by itself.
@@ -693,7 +714,7 @@ export function listTree(index: Index, dir: string, deep: boolean): Listing {
   const documents: DocRow[] = [];
   for (const [key, found] of docs) {
     if (found === null) {
-      documents.push(docRow(index.doc(others.get(key)!)));
+      documents.push(docRow(await index.doc(others.get(key)!)));
       continue;
     }
     const mds = MD_EXTENSIONS.flatMap((ext) => found.mds.get(ext) ?? []);

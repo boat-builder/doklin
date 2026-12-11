@@ -35,7 +35,7 @@
 
 import { linkKey, linksForSidecar, linksToSave, markdownDestination, type DocumentIndex, type NoteLink } from "../../src/docLinks";
 import type { LinkRecord } from "../../src/metaFile";
-import { labelOf, linksIn, replaced } from "./noteLinks";
+import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
 
 /** Where a note is: its path as its links are written from, and its section
  *  (null: Library). */
@@ -59,8 +59,8 @@ export function afterMove(
   note: { before: NotePlace; after: NotePlace },
   stored: { text: string; records: readonly LinkRecord[]; said: readonly string[] },
   docs: { before: DocumentIndex; after: DocumentIndex },
+  links: readonly WrittenLink[] = linksIn(stored.text),
 ): { text: string; records: LinkRecord[] } | null {
-  const links = linksIn(stored.text);
   const keys = links.map((l) => linkKey(l.href));
   const written: NoteLink[] = links.map((l) => ({ href: l.href, words: l.words }));
   const then = linksToSave(note.before, written, [...stored.records], docs.before);

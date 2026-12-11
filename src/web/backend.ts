@@ -277,7 +277,7 @@ function cloudOf(ws: Workspace, saving: Saving): Cloud {
       await ask("PUT", "/api/web/home", { body: { slug } });
       await ws.reread([""]);
     },
-    pages: () => askJson<{ pages: EveryPage[]; truncated: boolean }>("GET", "/api/pages"),
+    pages: () => askJson<{ pages: EveryPage[] }>("GET", "/api/pages"),
     async pageTakeDown(_root, slug) {
       const space = ws.pageSpace(slug);
       await ask("DELETE", `/api/pages/${encodeURIComponent(slug)}`);

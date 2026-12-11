@@ -30,13 +30,13 @@ export async function putPage(c: WebCall): Promise<Response> {
   if (where instanceof Refusal) return refuse(where);
 
   const done = await commit(where.env, c.auth.memberId, async (tx) => {
-    const found = pageTarget(tx.index, path);
+    const found = await pageTarget(tx.index, path);
     if (found instanceof Refusal) return found;
     return publish(tx, found, { wanted, title, desc }, c.url.origin);
   });
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, done);
-  return json({ ...done.value, etag: done.etag }, done.value.created && done.wrote ? 201 : 200);
+  return json({ ...done.value, seq: done.seq }, done.value.created && done.wrote ? 201 : 200);
 }
 
 /** Stop a page. Its address is in one section of the domain: the shared
@@ -50,7 +50,7 @@ export async function deletePage(c: WebCall): Promise<Response> {
   if (where instanceof Refusal) return refuse(where.status === 404 ? nothing : where);
 
   const done = await commit(where.env, c.auth.memberId, async (tx) => {
-    const map = tx.public;
+    const map = await tx.pages();
     if (!map[slug]) return nothing;
     delete map[slug];
     tx.touch();
@@ -58,7 +58,7 @@ export async function deletePage(c: WebCall): Promise<Response> {
   });
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, done);
-  return json({ ...done.value, etag: done.etag });
+  return json({ ...done.value, seq: done.seq });
 }
 
 /** Choose the page the domain's `/` shows, or none. It is one of the shared
@@ -75,7 +75,7 @@ export async function putHome(c: WebCall): Promise<Response> {
   const elsewhere = slug === null ? null : await spaceAt(c.env, slug);
 
   const done = await commit(shared.env, c.auth.memberId, async (tx) => {
-    const map = tx.public;
+    const map = await tx.pages();
     if (slug !== null && !map[slug]) {
       return elsewhere
         ? new Refusal(409, "The home page is chosen from Library.")
@@ -92,5 +92,5 @@ export async function putHome(c: WebCall): Promise<Response> {
   });
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter({ env: shared.env, ctx: c.ctx }, done);
-  return json({ ...done.value, etag: done.etag });
+  return json({ ...done.value, seq: done.seq });
 }

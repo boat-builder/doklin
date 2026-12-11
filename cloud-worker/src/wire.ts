@@ -31,13 +31,13 @@ export type Space = {
   id: string;
   kind: SpaceKind;
   /** A private library's name or a shared folder's, or a shared document's
-   *  as its manifest last spelled it. */
+   *  as its list last spelled it. */
   name: string;
   /** Who made it. */
   by: string;
   createdAt: number;
-  /** Its manifest's etag as of the worker's last write there (`noteEtag`). */
-  etag: string;
+  /** The number of its list's last change (`sections.seq`, files.ts). */
+  seq: number;
   /** The section it sits in: null for a My files and for a private library,
    *  which sit in none — and to somebody who cannot open that section, who
    *  is told nothing of where it is. */
@@ -293,7 +293,9 @@ export type WorkerAnswer = {
  *  and `leases`, `spaces` and `notifications` are null: nobody holds
  *  anything, and nothing is known of the sections or of what is unread. */
 export type PollAnswer = {
-  manifestEtag: string;
+  /** The number of Library's last change (`sections.seq`, files.ts): what
+   *  says whether there is anything to read. */
+  seq: number;
   presence: PresenceMap;
   leases: LeaseEntry[] | null;
   spaces: Space[] | null;

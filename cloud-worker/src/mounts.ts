@@ -1,11 +1,11 @@
 // Where a share sits in the section it is in, as the worker writes it.
 //
-// The entry is that section's manifest's (`mounts`, manifest.ts), and who can
-// open the share is never read from it. The worker writes it when the rows
+// The entry is that section's (`mounts`, files.ts), and who can open the
+// share is never read from it. The worker writes it when the rows
 // change — a share made, moved to another section, erased — so that a device
 // never hears of a share before its place is there to read. A device writes
 // it when the share's item moves inside the section (the engine's own
-// manifest write, or `PUT /api/web/mount` for a browser).
+// change, or `PUT /api/web/mount` for a browser).
 
 import { Refusal, commit, type Committed } from "./commit";
 import type { Env } from "./env";
@@ -18,11 +18,11 @@ export type Placing = { dir: string; was?: string };
 
 /**
  * Say where the share `id` sits in the section `env` is scoped to. Nothing
- * is written when the manifest says so already.
+ * is written when the section says so already.
  */
 export function setMount(env: Env, by: string, id: string, at: Placing): Promise<Committed<Mount> | Refusal> {
   return commit(env, by, async (tx) => {
-    const mounts = tx.mounts;
+    const mounts = await tx.mounts();
     const now = mounts[id];
     if (now && now.dir === at.dir && (at.was === undefined || now.was === at.was)) return now;
     const was = at.was ?? now?.was;
@@ -38,8 +38,9 @@ export function setMount(env: Env, by: string, id: string, at: Placing): Promise
  *  not there is read by nobody. */
 export async function dropMount(env: Env, parent: string, id: string): Promise<void> {
   await commit(spaceStore(env, parent), "", async (tx) => {
-    if (!tx.mounts[id]) return null;
-    delete tx.mounts[id];
+    const mounts = await tx.mounts();
+    if (!mounts[id]) return null;
+    delete mounts[id];
     tx.touch();
     return null;
   });

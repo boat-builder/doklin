@@ -1,9 +1,9 @@
-// Readers for the bucket's small JSON objects — the binding and the
-// manifest's totals — tolerant of a corrupt object (the worker answers with
-// what it can tell, never a 500 from someone else's bytes).
+// The reader for the bucket's binding record, tolerant of a corrupt object
+// (the worker answers with what it can tell, never a 500 from someone
+// else's bytes).
 
 import type { Env } from "./env";
-import { MANIFEST_KEY, MAX_NAME_LEN, WORKSPACE_KEY } from "./layout";
+import { MAX_NAME_LEN, WORKSPACE_KEY } from "./layout";
 import type { WorkspaceRecord } from "./wire";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -42,19 +42,4 @@ export async function readWorkspace(env: Env): Promise<WorkspaceRecord | null> {
       deviceName: str(by.deviceName, "unknown"),
     },
   };
-}
-
-/** How much the manifest lists: file count and their bytes. Zero when there is no readable manifest. */
-export async function readManifestTotals(env: Env): Promise<{ files: number; bytes: number }> {
-  const v = await readObject(env, MANIFEST_KEY);
-  const files = v?.files;
-  if (!isObject(files)) return { files: 0, bytes: 0 };
-  let bytes = 0;
-  let count = 0;
-  for (const f of Object.values(files)) {
-    if (!isObject(f)) continue;
-    count += 1;
-    if (typeof f.size === "number" && Number.isFinite(f.size)) bytes += f.size;
-  }
-  return { files: count, bytes };
 }

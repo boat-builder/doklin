@@ -1,4 +1,4 @@
-// The public map, resolved against the synced tree: the page at `/`, the
+// The pages of a section, resolved against its files: the page at `/`, the
 // page at an address, and the one question every link on a page asks —
 // "where is this document public?"
 
@@ -9,14 +9,19 @@ export type Page = { slug: string; entry: PublicEntry };
 
 export class PublicMap {
   readonly entries = new Map<string, PublicEntry>();
-  /** The entry that serves at `/`, if the map names one. */
+  /** The entry that serves at `/`, if the section has one. */
   readonly root: Page | null;
   private readonly slugOfFile = new Map<string, string>();
 
-  constructor(private readonly ws: Workspace) {
+  /** The pages of `ws`, read once. */
+  static async of(ws: Workspace): Promise<PublicMap> {
+    return new PublicMap(await ws.pages());
+  }
+
+  constructor(pages: Readonly<Record<string, PublicEntry>>) {
     let root: Page | null = null;
-    for (const slug of Object.keys(ws.manifest.public ?? {}).sort()) {
-      const entry = ws.manifest.public![slug];
+    for (const slug of Object.keys(pages).sort()) {
+      const entry = pages[slug];
       this.entries.set(slug, entry);
       if (entry.root && !root) root = { slug, entry };
       if (!this.slugOfFile.has(entry.file)) this.slugOfFile.set(entry.file, slug);
@@ -29,11 +34,10 @@ export class PublicMap {
     return entry ? { slug, entry } : null;
   }
 
-  /** Where a synced file is public: its page's address, or null when it has
-   *  none — the link stays text. */
-  urlFor(path: string): string | null {
-    const fid = this.ws.fileAt(path)?.fid ?? null;
-    const own = fid ? this.slugOfFile.get(fid) : undefined;
+  /** Where the file `fid` is public: its page's address, or null when it
+   *  has none — the link stays text. */
+  urlOf(fid: string): string | null {
+    const own = this.slugOfFile.get(fid);
     return own ? `/${own}` : null;
   }
 }

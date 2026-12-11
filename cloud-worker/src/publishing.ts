@@ -1,7 +1,7 @@
 // Publishing, whoever asks for it.
 //
-// Publishing is what it is on a Mac: an entry in the manifest's public map,
-// keyed by its slug (manifest.ts). Nothing is uploaded and nothing is
+// Publishing is what it is on a Mac: a page of the section's, keyed by its
+// slug (files.ts). Nothing is uploaded and nothing is
 // rendered ahead of time — the page is drawn from the synced files when
 // somebody asks for it — so an address answers the moment the entry lands.
 // Only a document is published: a page shows one document, and a folder is
@@ -37,7 +37,7 @@ function randomSlug(): string {
 export type Found = { entry: Entry; name: string; fids: string[] };
 
 /** The address of the page `map` already has of what `found` names. */
-export const pageOf = (map: Record<string, PublicEntry>, found: Found): string | undefined =>
+export const pageOf = (map: Readonly<Record<string, PublicEntry>>, found: Found): string | undefined =>
   Object.keys(map).find((slug) => found.fids.includes(map[slug].file));
 
 /** A title or a description as an entry keeps one, or undefined for none. */
@@ -62,34 +62,34 @@ export const FOLDER_SENTENCE = (path: string): string =>
  * syncs, so there is nothing else to show. A folder, or a path that ends in a
  * slash, is told that it has no page.
  */
-export function pageTarget(index: Index, raw: string): Found | Refusal {
+export async function pageTarget(index: Index, raw: string): Promise<Found | Refusal> {
   const path = raw.replace(/^\/+|\/+$/g, "");
   const problem = pathProblem(path);
   if (problem) return new Refusal(400, problem);
   if (!raw.endsWith("/")) {
-    const at = locate(index, path, null);
+    const at = await locate(index, path, null);
     if (at instanceof Refusal) return at;
     if (docExists(at.doc)) {
       const fids = [at.doc.md?.fid, at.doc.html?.fid].filter((f): f is string => f !== undefined);
       return { entry: primaryOf(at.doc)!, name: at.doc.stem, fids };
     }
   }
-  if (raw.endsWith("/") || index.isFolder(path)) return new Refusal(400, FOLDER_SENTENCE(path));
+  if (raw.endsWith("/") || (await index.isFolder(path))) return new Refusal(400, FOLDER_SENTENCE(path));
   return new Refusal(404, `there is no document at "${path}" to publish`);
 }
 
-/** Put a page of a document in the public map: a new one, or the one it
- *  has, at another address or with another title. */
-export function publish(
+/** Put a page of a document among the section's pages: a new one, or the
+ *  one it has, at another address or with another title. */
+export async function publish(
   tx: Tx,
   found: Found,
   ask: { wanted: string; title?: string; desc?: string },
   origin: string,
-): (Record<string, unknown> & { slug: string; created: boolean }) | Refusal {
-  const map = tx.public;
+): Promise<(Record<string, unknown> & { slug: string; created: boolean }) | Refusal> {
+  const map = await tx.pages();
   const existing = pageOf(map, found);
   if (ask.wanted && map[ask.wanted] && ask.wanted !== existing) {
-    const other = tx.file(map[ask.wanted].file)?.path;
+    const other = (await tx.file(map[ask.wanted].file))?.path;
     return new Refusal(409, `"${ask.wanted}" is already the address of ${other ? nameOf(other).stem : "another page"}`, { code: "slug_taken" });
   }
   let slug = ask.wanted || existing;

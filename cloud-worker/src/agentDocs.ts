@@ -43,6 +43,7 @@
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import { itemPath, takenIn, type Section, type SectionRow, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
+import { PAGE_ROWS } from "./files";
 import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, removedAgain, repointPages, sentAgain, versionPath } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import {
@@ -55,7 +56,8 @@ import {
   docExists,
   docRow,
   htmlBehind,
-  listTree,
+  listFolder,
+  listPage,
   locate,
   nameOf,
   pathProblem,
@@ -85,7 +87,7 @@ import {
   contentTypeOf,
   validItemName,
 } from "./layout";
-import type { Manifest } from "./manifest";
+import type { PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
 import { tellAfter } from "./notifications";
 import { shownPath, storedPath } from "./mount";
@@ -119,6 +121,12 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 
 const under = (path: string, dir: string): boolean => dir === "" || path.toLowerCase().startsWith(`${dir.toLowerCase()}/`);
 const noDatabase = (): Response => json({ error: "this domain's database is not answering — try again in a moment" }, 503);
+
+/** A listing's cursor counts sections in this many: section × span + the
+ *  files of it listed already. More than a section can hold, and a whole
+ *  number, which is what a client takes a cursor for (cli/src/commands.rs,
+ *  `Pages::all`). */
+const SECTION_SPAN = 2 ** 32;
 
 /** The sections whose files are at or under a folder: the one the folder is
  *  in, then whatever is shared beneath it, in the order of their paths. */
@@ -179,28 +187,53 @@ export async function getTree(c: Call): Promise<Response> {
     for (const s of within) if (s.share && (at === "workspace" ? deep : true)) impliedBy(s.share, s.kind, dir, deep, listing);
   }
 
-  // The folder's own section, and with `deep` everything shared beneath it —
-  // as many as a request opens, the rest on the next.
+  // The folder's own section, and with `deep` everything shared beneath it:
+  // as many sections as a request opens, and a page of files from them
+  // (`PAGE_ROWS`). The cursor says where the next request goes on: which
+  // section, and how many of its files are listed already.
   const reading = typeof at === "string" ? (deep ? within : []) : deep ? within : [at];
-  const page = reading.slice(after, after + PAGE);
+  let section = Math.floor(after / SECTION_SPAN);
+  let offset = after % SECTION_SPAN;
+  let files = 0;
+  let opens = 0;
   const opened: OpenSection[] = [];
   // Each folder once, whatever its case.
   const listed = new Set(listing.folders.map((f) => f.toLowerCase()));
-  for (const s of page) {
-    const ws = await places.open(s);
-    if (!ws) {
-      if (s.kind === "shared") return notBound();
-      continue;
-    }
-    opened.push({ section: s, ws });
-    const own = typeof at !== "string" && s.space === at.space;
-    const inside = listTree(ws.tree(s), own ? dir : s.mount, own ? deep : s.kind !== "document");
+  const add = (inside: Listing): void => {
     for (const folder of inside.folders) {
       if (listed.has(folder.toLowerCase())) continue;
       listed.add(folder.toLowerCase());
       listing.folders.push(folder);
     }
     listing.documents.push(...inside.documents);
+  };
+  while (section < reading.length && opens < PAGE && files < PAGE_ROWS) {
+    const s = reading[section];
+    opens += 1;
+    const ws = await places.open(s);
+    if (!ws) {
+      if (s.kind === "shared") return notBound();
+      section += 1;
+      offset = 0;
+      continue;
+    }
+    opened.push({ section: s, ws });
+    const own = typeof at !== "string" && s.space === at.space;
+    const where = own ? dir : s.mount;
+    if (!(own ? deep : s.kind !== "document")) {
+      add(await listFolder(ws.tree(s), where));
+      section += 1;
+      offset = 0;
+      continue;
+    }
+    const limit = PAGE_ROWS - files;
+    const page = await listPage(ws.tree(s), where, offset, limit);
+    add(page.listing);
+    files += page.files;
+    if (page.files < limit) {
+      section += 1;
+      offset = 0;
+    } else offset += page.files;
   }
   // A section is there with nothing in it; any other folder is what is in it.
   const nothing = listing.folders.length + listing.documents.length === 0;
@@ -209,7 +242,7 @@ export async function getTree(c: Call): Promise<Response> {
   }
   listing.folders.sort(byName);
   listing.documents.sort((a, b) => byName(a.path, b.path));
-  const next = after + page.length < reading.length ? { next: after + page.length } : {};
+  const next = section < reading.length ? { next: section * SECTION_SPAN + offset } : {};
   return withTags(c, listing, opened, asked, next);
 }
 
@@ -259,22 +292,26 @@ async function withTags(
     return json({ ...listing, ...extra, tagsBehind: true });
   }
   // A row's note: its markdown file, in the first section that holds it
-  // where the listing names it. Asked for each row listed, not built for
-  // every file the sections have.
-  const trees = opened.map(({ section, ws }) => ({ space: section.space, tree: ws.tree(section) }));
-  const keyOf = (row: Row): string | undefined => {
-    if (!row.md) return undefined;
+  // where the listing names it. Asked of each section once, for the rows
+  // listed, not built for every file the sections have.
+  const notes = listing.documents.map((row) => {
+    if (!row.md) return null;
     const dir = dirOf(row.path);
-    const path = dir ? `${dir}/${row.md.file}` : row.md.file;
-    for (const { space, tree } of trees) {
-      const found = tree.at(path);
-      if (found) return `${space}/${found.fid}`;
-    }
-    return undefined;
-  };
+    return dir ? `${dir}/${row.md.file}` : row.md.file;
+  });
+  const asking = notes.filter((p): p is string => p !== null);
+  const keys = new Map<string, string>();
+  for (const { section, ws } of opened) {
+    const found = await ws.tree(section).atAll(asking);
+    asking.forEach((path, i) => {
+      const e = found[i];
+      if (e && !keys.has(path.toLowerCase())) keys.set(path.toLowerCase(), `${section.space}/${e.fid}`);
+    });
+  }
   const documents: Row[] = [];
-  for (const row of listing.documents) {
-    const key = keyOf(row);
+  for (const [i, row] of listing.documents.entries()) {
+    const note = notes[i];
+    const key = note === null ? undefined : keys.get(note.toLowerCase());
     const pairs = key === undefined ? undefined : held.pairs.get(key);
     const tags = pairs ? tagsHeld(pairs, list) : [];
     if (!holds(tags, where)) continue;
@@ -339,19 +376,19 @@ export async function getFind(c: Call): Promise<Response> {
       if (section.kind === "shared") return notBound();
       continue;
     }
-    const file = ws.manifest.files[fid];
-    if (!file) {
+    const row = await ws.section.row(fid);
+    if (!row || row.gone) {
       // Where it went from here is looked at next.
-      const went = ws.manifest.tombstones?.[fid]?.to;
+      const went = row?.to ?? undefined;
       const there = went === undefined ? -1 : order.findIndex((s) => s.space === went);
       if (there > i) order.splice(i + 1, 0, ...order.splice(there, 1));
       continue;
     }
-    if (file.path.toLowerCase().endsWith(META_SUFFIX) || isBoardsFile(file.path)) continue;
+    if (row.path.toLowerCase().endsWith(META_SUFFIX) || isBoardsFile(row.path)) continue;
     const tree = ws.tree(section);
-    const shown = tree.file(fid)!.file.path;
+    const shown = (await tree.file(fid))!.file.path;
     const { stem } = nameOf(shown);
-    const alone = tree.doc(stem).mds.length <= 1;
+    const alone = (await tree.doc(stem)).mds.length <= 1;
     return json({ path: alone ? stem : shown });
   }
   return nothing;
@@ -427,12 +464,12 @@ export async function getDoc(c: Call): Promise<Response> {
   if (flag instanceof Refusal) return refuse(flag);
   const ws = await openTree(c);
   if (!ws) return notBound();
-  const at = locate(ws.index, path, flag);
+  const at = await locate(ws.index, path, flag);
   if (at instanceof Refusal) return refuse(at);
 
   if (url.searchParams.get("info") === "1") {
     if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
-    return json(await docInfo(env, ws.manifest, url.origin, at.doc));
+    return json(await docInfo(env, await ws.ws.pages(), url.origin, at.doc));
   }
   const picked = versionToRead(at, path);
   if (picked instanceof Refusal) return refuse(picked);
@@ -497,7 +534,7 @@ export async function namesOf(env: Env): Promise<Map<string, string>> {
  * ("" the shared workspace) and the file people open, the markdown when it
  * has one. The ids, never the link: its form is the CLI's to write.
  */
-async function docInfo(env: Env, m: Manifest, origin: string, doc: Doc): Promise<Record<string, unknown>> {
+async function docInfo(env: Env, pages: Readonly<Record<string, PublicEntry>>, origin: string, doc: Doc): Promise<Record<string, unknown>> {
   const [names, metaText, workspace, tags] = await Promise.all([
     namesOf(env),
     doc.meta
@@ -508,7 +545,7 @@ async function docInfo(env: Env, m: Manifest, origin: string, doc: Doc): Promise
   ]);
   const meta = parseEntityMeta(metaText);
   const row = docRow(doc);
-  const addresses = addressesOf(m, origin, doc);
+  const addresses = addressesOf(pages, origin, doc);
   const opened = primaryOf(doc);
   const named = <T extends { by: string | null }>(v: T | undefined) =>
     v ? { ...v, ...(v.by && names.has(v.by) ? { byName: names.get(v.by) } : {}) } : undefined;
@@ -591,7 +628,7 @@ export async function putDoc(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const at = locate(tx.index, path, flag);
+      const at = await locate(tx.index, path, flag);
       if (at instanceof Refusal) return at;
       const value = await writeVersion(tx, tx.index, at, bytes, pre, force, person.own(tx.index), sectionOfCall(c), tagList, directory);
       return value;
@@ -647,7 +684,7 @@ async function writeVersion(
 
   const text = utf8(bytes);
   if (text === null) return new Refusal(400, `a ${VERSION_WORD[version]} version is text — that is not UTF-8`);
-  const target = versionPath(index, at, version);
+  const target = await versionPath(index, at, version);
   if (target instanceof Refusal) return target;
 
   // The version as it is now, when the write could take a comment's place from it.
@@ -675,7 +712,7 @@ async function writeVersion(
   // What the text does in Doklin that its Markdown doesn't say (agentNotes.ts).
   const notes = notesOn(current ? now : null, written.text, String(done.path));
   const value: Written = { ...done, ...people.answer, ...(notes.length > 0 ? { notes } : {}) };
-  const file = tx.index.at(target)?.fid;
+  const file = (await tx.index.at(target))?.fid;
   if (file !== undefined && people.told.length > 0) value.told = { file, people: people.told };
   // The sidecar in the same write: what a note is linked by, and whom it
   // mentions, never land apart from its text. A record a comment's link
@@ -685,7 +722,7 @@ async function writeVersion(
   if (!sameRecords(meta.links, links) || !samePeople(meta.people, people.records)) {
     const next = { ...meta, links, people: people.records };
     if (metaIsEmpty(next)) {
-      if (doc.meta) tx.remove(doc.meta.fid);
+      if (doc.meta) await tx.remove(doc.meta.fid);
     } else {
       const metaPath = doc.meta?.file.path ?? metaFileOf(target);
       await tx.write(doc.meta?.fid ?? newFileId(), metaPath, new TextEncoder().encode(serializeEntityMeta(next)), contentTypeOf(metaPath));
@@ -724,7 +761,7 @@ export async function finish(
   const file = await tx.write(fid, target, bytes, contentTypeOf(target));
   // An html-only document that gains its markdown: its page becomes the
   // markdown's, which is what gives it the MD/HTML switch.
-  if (version === "md" && !current && doc.html) repointPages(tx, doc.html.fid, { fid, file });
+  if (version === "md" && !current && doc.html) await repointPages(tx, doc.html.fid, { fid, file });
 
   const after: Doc = { ...doc, [version]: { fid, file } };
   return {
@@ -865,13 +902,13 @@ export async function deleteDoc(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const at = locate(tx.index, path, flag);
+      const at = await locate(tx.index, path, flag);
       if (at instanceof Refusal) return at;
       const { doc } = at;
       // Sent again by whoever removed it a moment ago: answered as it was.
-      const again = () => (dry || !sentAgain(c.request) ? null : removedAgain(tx, { stem: doc.stem, version: flag }));
-      if (!docExists(doc)) return again() ?? new Refusal(404, `there is no document at "${path}"`);
-      const gone = flag && !(flag === "md" ? doc.md : doc.html) ? again() : null;
+      const again = async () => (dry || !sentAgain(c.request) ? null : await removedAgain(tx, { stem: doc.stem, version: flag }));
+      if (!docExists(doc)) return (await again()) ?? new Refusal(404, `there is no document at "${path}"`);
+      const gone = flag && !(flag === "md" ? doc.md : doc.html) ? await again() : null;
       if (gone) return gone;
       // A version is removed only when the flag says so: `rm plan.md` means
       // the document, exactly as `mv plan.md` does.
@@ -972,7 +1009,7 @@ export async function postMove(c: Call): Promise<Response> {
     // What is shared beneath a folder would go with it, to people who could
     // then open it — or away from people who can.
     const tree = await openTree(inSection(c, source));
-    const held = Object.values(tree?.manifest.mounts ?? {}).find((m) => {
+    const held = Object.values((await tree?.ws.mounts()) ?? {}).find((m) => {
       const dir = shownPath(source, m.dir);
       return sameName(dir, from) || under(dir, from);
     });
@@ -985,7 +1022,7 @@ export async function postMove(c: Call): Promise<Response> {
         409,
       );
     }
-    const into = (there: Index): boolean => rawTo.endsWith("/") || there.isFolder(to) || intoSection;
+    const into = async (there: Index): Promise<boolean> => rawTo.endsWith("/") || intoSection || (await there.isFolder(to));
     const ready = await indexed(dest);
     if ("indexing" in ready) return json({ indexing: true, pending: ready.indexing }, 202);
     // The mirrors are caught up before the answer, not after it: the links are read from them.
@@ -1006,7 +1043,7 @@ export async function postMove(c: Call): Promise<Response> {
   }
   // "Into it" — unless the destination is the very thing being moved, typed
   // in another case: that is a rename of its name, not a move inside itself.
-  const into = (there: Index): boolean => rawTo.endsWith("/") || (!sameName(to, from) && (there.isFolder(to) || intoSection));
+  const into = async (there: Index): Promise<boolean> => rawTo.endsWith("/") || (!sameName(to, from) && (intoSection || (await there.isFolder(to))));
   const here = inSection(c, source);
   const notes = notesTo(source);
   const move = (dry: boolean) => change(here, async (tx) => moveWithin(tx, { from, to, what, into }), dry, notes.landing);
@@ -1047,8 +1084,7 @@ async function moveShared(c: Call, section: Section, share: Shared, rawTo: strin
     (all.some((s) => s.kind !== "document" && sameName(s.mount, to)) ||
       (parent !== null &&
         container !== null &&
-        (container.tree(parent).isFolder(to) ||
-          all.some((s) => s.share && s.space !== section.space && under(itemPath(s.share), to)))));
+        (all.some((s) => s.share && s.space !== section.space && under(itemPath(s.share), to)) || (await container.tree(parent).isFolder(to)))));
   const into = rawTo.endsWith("/") || folderThere;
   const dir = into ? to : to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
   const typed = into ? share.shown : to.slice(to.lastIndexOf("/") + 1);
@@ -1068,7 +1104,7 @@ async function moveShared(c: Call, section: Section, share: Shared, rawTo: strin
   // Nothing there may have its name already.
   if (parent && container) {
     const stored = storedPath(parent, dir, true);
-    const taken = stored === null ? null : takenIn(container.manifest, stored);
+    const taken = stored === null ? null : await takenIn(container.section, stored, [name]);
     const among = section.kind === "document" ? taken?.documents : taken?.folders;
     const other = all.some(
       (s) => s.share && s.space !== section.space && s.kind === section.kind && sameName(s.share.dir, dir) && sameName(s.share.shown, name),
@@ -1084,8 +1120,9 @@ async function moveShared(c: Call, section: Section, share: Shared, rawTo: strin
 
   if (moving && parent) {
     const placed = await change(inSection(c, parent), async (tx) => {
-      const now = tx.mounts[share.space.id];
-      tx.mounts[share.space.id] = { ...now, dir, rev: (now?.rev ?? 0) + 1, by: tx.by };
+      const mounts = await tx.mounts();
+      const now = mounts[share.space.id];
+      mounts[share.space.id] = { ...now, dir, rev: (now?.rev ?? 0) + 1, by: tx.by };
       tx.touch();
       return true;
     });
@@ -1111,8 +1148,8 @@ const trimSlashes = (p: string): string => p.replace(/^\/+|\/+$/g, "");
 
 /** The document a whole-document route means — comments, publishing — or why
  *  there is none. Shared so each says "no such document" the same way. */
-export function documentAt(index: Index, path: string): Doc | Refusal {
-  const at = locate(index, path, null);
+export async function documentAt(index: Index, path: string): Promise<Doc | Refusal> {
+  const at = await locate(index, path, null);
   if (at instanceof Refusal) return at;
   if (!docExists(at.doc)) return new Refusal(404, `there is no document at "${path}"`);
   return at.doc;

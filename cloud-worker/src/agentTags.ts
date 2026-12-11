@@ -99,7 +99,7 @@ export async function postTag(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const at = locate(tx.index, path, null);
+      const at = await locate(tx.index, path, null);
       if (at instanceof Refusal) return at;
       const { doc } = at;
       if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);

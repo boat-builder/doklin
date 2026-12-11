@@ -31,7 +31,7 @@ import { cursorOf, inSection, notBound, openTree, refuse, type Call } from "./ag
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
-import { FileIndex, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
+import { MD_EXTENSIONS, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { LIBRARY_FOLDER, blobKey } from "./layout";
@@ -43,7 +43,6 @@ import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
 import { isHtmlPath, isMarkdownPath } from "./workspace";
 import {
   documentName,
-  documentsOf,
   isNamedLink,
   keyTarget,
   linkKey,
@@ -67,61 +66,48 @@ export const sectionOfCall = (c: Pick<Call, "env">): string | null => spaceOf(c.
  *  document of it says it is in: null for Library. */
 type SectionFiles = { index: Index; section: string | null };
 
-/** The document `e` is, or none: a note, or an html page that is no note's
- *  rendition — the rule a list of them is made by (`documentsOf`, src/docLinks.ts). */
-function documentOf(held: SectionFiles, e: Entry | null): WorkspaceDocument | undefined {
-  if (!e) return undefined;
-  const path = e.file.path;
-  if (!isMarkdownPath(path) && (!isHtmlPath(path) || held.index.doc(nameOf(path).stem).md)) return undefined;
-  return { path, fileId: e.fid, section: held.section };
+/** What one section answers for a set of ids and of paths: each document
+ *  among them — a note, or an html page that is no note's rendition, the
+ *  rule a list of them is made by (`documentsOf`, src/docLinks.ts). */
+async function documentsIn(held: SectionFiles, ids: readonly string[], paths: readonly string[]): Promise<{ byPath: Map<string, WorkspaceDocument>; byId: Map<string, WorkspaceDocument> }> {
+  const [at, files] = await Promise.all([held.index.atAll(paths), held.index.files(ids)]);
+  const found = [...at, ...files].filter((e): e is Entry => e !== null);
+  // An html page is a document of its own only when no note has its name.
+  const pages = found.filter((e) => isHtmlPath(e.file.path));
+  const stems = pages.map((e) => nameOf(e.file.path).stem);
+  const notes = await held.index.atAll(stems.flatMap((stem) => MD_EXTENSIONS.map((ext) => `${stem}.${ext}`)));
+  const renditions = new Set(stems.filter((_, i) => notes.slice(i * MD_EXTENSIONS.length, (i + 1) * MD_EXTENSIONS.length).some((e) => e !== null)).map((s) => s.toLowerCase()));
+  const documentOf = (e: Entry | null): WorkspaceDocument | undefined => {
+    if (!e) return undefined;
+    const path = e.file.path;
+    if (!isMarkdownPath(path) && (!isHtmlPath(path) || renditions.has(nameOf(path).stem.toLowerCase()))) return undefined;
+    return { path, fileId: e.fid, section: held.section };
+  };
+  const byPath = new Map<string, WorkspaceDocument>();
+  paths.forEach((p, i) => {
+    const doc = documentOf(at[i]);
+    if (doc) byPath.set(p.toLowerCase(), doc);
+  });
+  const byId = new Map<string, WorkspaceDocument>();
+  for (const e of found) {
+    const doc = documentOf(e);
+    if (doc) byId.set(e.fid, doc);
+  }
+  return { byPath, byId };
 }
-
-/**
- * The documents of `sections` as a link finds them (`DocumentIndex`,
- * src/docLinks.ts): each looked up in its section's index as it is asked
- * for, so a note's links cost what they name, never a walk over every file.
- * Only the list itself — asked for a link to a note that is not there yet —
- * is all of them.
- */
-function documentIndex(sections: readonly SectionFiles[]): DocumentIndex {
-  let list: WorkspaceDocument[] | undefined;
-  const byPath = (key: string): WorkspaceDocument | undefined => {
-    for (const held of sections) {
-      const doc = documentOf(held, held.index.at(key));
-      if (doc) return doc;
-    }
-    return undefined;
-  };
-  const byId = (fid: string): WorkspaceDocument | undefined => {
-    let found: WorkspaceDocument | undefined;
-    for (const held of sections) {
-      const doc = documentOf(held, held.index.file(fid));
-      if (doc && (!found || (doc.section ?? "") < (found.section ?? ""))) found = doc;
-    }
-    return found;
-  };
-  return {
-    get list(): WorkspaceDocument[] {
-      return (list ??= documentsOf(sections.flatMap((s) => s.index.all().map((e) => ({ path: e.file.path, fileId: e.fid, section: s.section })))));
-    },
-    byPath: { get: byPath, has: (key) => byPath(key) !== undefined },
-    byId: { get: byId, has: (fid) => byId(fid) !== undefined },
-  };
-}
-
-/** A section that is not there: nothing in it. */
-const NOTHING: Index = new FileIndex({});
 
 /**
  * The documents an agent's person can open, read a section at a time as
  * links need them: the call's own section and Library first, then the
- * section a path names, and — for an id found in neither — every section
- * the person is in, as many as a request opens (`MAX_SECTIONS_READ`).
+ * section a path names, and — for an id found in none of those — every
+ * section the person is in. Each section is asked only for the ids and the
+ * paths a request names, so a note's links cost what they name, never a
+ * walk over every file. The index it answers knows those and no others:
+ * every caller names up front each id and path it will look up.
  */
 export class PersonDocs {
   /** By space, "" Library. */
   private readonly held = new Map<string, SectionFiles>();
-  private everywhere = false;
 
   constructor(private readonly c: Call) {}
 
@@ -134,11 +120,7 @@ export class PersonDocs {
   private async load(section: Section): Promise<void> {
     if (this.held.has(section.space)) return;
     const tree = await openTree(inSection(this.c, section));
-    this.held.set(section.space, { index: tree?.index ?? NOTHING, section: section.space || null });
-  }
-
-  private indexed(): DocumentIndex {
-    return documentIndex([...this.held.values()]);
+    if (tree) this.held.set(section.space, { index: tree.index, section: section.space || null });
   }
 
   /** The documents that cover `ids` and `paths` (paths as the person names
@@ -147,29 +129,49 @@ export class PersonDocs {
   async index(ids: readonly string[], paths: readonly string[]): Promise<DocumentIndex> {
     if (!this.held.has(spaceOf(this.c.env))) {
       const tree = await openTree(this.c);
-      this.held.set(spaceOf(this.c.env), { index: tree?.index ?? NOTHING, section: sectionOfCall(this.c) });
+      if (tree) this.held.set(spaceOf(this.c.env), { index: tree.index, section: sectionOfCall(this.c) });
     }
     const library = await this.c.places.at(LIBRARY_FOLDER);
     if (!(library instanceof Refusal) && typeof library !== "string") await this.load(library);
-    let docs = this.indexed();
     for (const path of paths) {
-      if (docs.byPath.has(path.toLowerCase())) continue;
       const at = await this.c.places.at(path);
-      if (at instanceof Refusal || typeof at === "string" || this.held.has(at.space)) continue;
+      if (at instanceof Refusal || typeof at === "string") continue;
       await this.load(at);
-      docs = this.indexed();
     }
-    if (!this.everywhere && ids.some((id) => !docs.byId.has(id))) {
-      this.everywhere = true;
+    const byPath = new Map<string, WorkspaceDocument>();
+    const byId = new Map<string, WorkspaceDocument>();
+    const take = (found: { byPath: Map<string, WorkspaceDocument>; byId: Map<string, WorkspaceDocument> }): void => {
+      for (const [key, doc] of found.byPath) if (!byPath.has(key)) byPath.set(key, doc);
+      for (const [fid, doc] of found.byId) {
+        const had = byId.get(fid);
+        if (!had || (doc.section ?? "") < (had.section ?? "")) byId.set(fid, doc);
+      }
+    };
+    const asked = new Set<string>();
+    for (const [space, held] of this.held) {
+      asked.add(space);
+      take(await documentsIn(held, ids, paths));
+    }
+    const missing = ids.filter((id) => !byId.has(id));
+    if (missing.length > 0) {
       let opened = 0;
       for (const section of (await this.c.places.all()) ?? []) {
-        if (this.held.has(section.space)) continue;
+        if (asked.has(section.space)) continue;
         if ((opened += 1) > MAX_SECTIONS_READ) break;
         await this.load(section);
+        const held = this.held.get(section.space);
+        if (held) take(await documentsIn(held, missing, []));
       }
-      docs = this.indexed();
     }
-    return docs;
+    return {
+      get list(): WorkspaceDocument[] {
+        // Nothing the worker asks of a link reads every document (`sectionOf`
+        // and `documentsFor`, src/docLinks.ts, are the apps').
+        throw new Error("the worker's index of documents holds only what a request named");
+      },
+      byPath: { get: (key) => byPath.get(key), has: (key) => byPath.has(key) },
+      byId: { get: (fid) => byId.get(fid), has: (fid) => byId.has(fid) },
+    };
   }
 }
 
@@ -254,10 +256,11 @@ export async function linksWritten(
       byKey.set(key, { link, file, shown: null, raw });
     }
   }
-  const elsewhere = keys.filter((k): k is string => k !== null && !byKey.has(k) && !withoutRecord.has(k));
+  // Every document the save below may look up: each record's, and where
+  // each link's path leads from the note.
   const docs = await person.index(
-    [...byKey.values()].map((k) => k.file),
-    elsewhere.flatMap((k) => keyTarget(k, note.path) ?? []),
+    [...new Set([...stored.records.map((r) => r.file), ...[...byKey.values()].map((k) => k.file)])],
+    [...new Set(keys.flatMap((k) => (k === null ? [] : (keyTarget(k, note.path) ?? []))))],
   );
 
   // Where a read showed each stored link.
@@ -450,7 +453,7 @@ export async function getLinks(c: Call): Promise<Response> {
   const to = q.get("to") === "1";
   const tree = await openTree(c);
   if (!tree) return notBound();
-  const at = locate(tree.index, path, null);
+  const at = await locate(tree.index, path, null);
   if (at instanceof Refusal) return refuse(at);
   if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
   const doc = at.doc;

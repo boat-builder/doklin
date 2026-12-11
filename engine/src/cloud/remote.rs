@@ -364,15 +364,12 @@ pub struct EveryPage {
     pub shared: bool,
 }
 
-/// `GET /api/pages`. `truncated` when more sections hold addresses than one
-/// request reads.
+/// `GET /api/pages`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EveryPages {
     #[serde(default)]
     pub pages: Vec<EveryPage>,
-    #[serde(default)]
-    pub truncated: bool,
 }
 
 /// One round of `POST /api/admin/wipe`; repeat while `remaining`.

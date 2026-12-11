@@ -311,7 +311,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
         if (documents.size >= MAX_SECTIONS_READ) return null;
         documents.set(space, await openWorkspace(space === "" ? root : spaceStore(root, space)).catch(() => null));
       }
-      const path = documents.get(space)?.file(file)?.file.path;
+      const path = (await documents.get(space)?.file(file))?.file.path;
       return path === undefined ? null : splitName(basename(path))[0];
     };
 

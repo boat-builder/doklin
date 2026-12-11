@@ -1,22 +1,23 @@
 // The daily sweep (a cron trigger, index.ts): every stored copy of a file —
 // blobs/<fileId>/<hash>, in the shared workspace and in every space — that
-// its manifest does not point at, and that has been stored for more than a
-// day, is deleted.
+// its section's file list (files.ts) does not point at, and that has been
+// stored for more than a day, is deleted.
 //
-// The manifest is the one word on what is live, so this one rule covers every
-// way a copy is left behind: a file deleted, a version replaced, an upload
-// whose manifest write never won, a push cut short and never resumed. The
-// worker is the one place that sees every manifest and the whole bucket, so
-// it is the one that collects; no device deletes a copy.
+// The file list is the one word on what is live, so this one rule covers
+// every way a copy is left behind: a file deleted, a version replaced, an
+// upload whose change never landed, a push cut short and never resumed. The
+// worker is the one place that sees every list and the whole bucket, so it
+// is the one that collects; no device deletes a copy.
 //
-// The day is the grace a copy needs between its upload and the manifest write
-// that names it: a push uploads first and writes the manifest after, and a
-// lost race retries. The engine remembers an upload for half of it
+// The day is the grace a copy needs between its upload and the change that
+// names it: a push uploads first and sends its change after, and a lost race
+// retries. The engine remembers an upload for half of it
 // (`UPLOADED_TTL_MS`, engine/src/cloud/unit.rs) and uploads again after, so a
 // copy it still counts on is never one this takes. Change both.
 //
 // A run is bounded: Workers Free allows 50 calls to the bucket in one
-// invocation, and this makes at most SWEEP_CALLS. Each day starts further
+// invocation, and this makes at most SWEEP_CALLS. Reading a file list is a
+// call to the database, not the bucket. Each day starts further
 // round the sections (SWEEP_STRIDE of them), so one that a run did not reach
 // is reached on a later one: every shared document is a section, and a
 // bucket soon holds more than a run goes through. The version store
@@ -31,12 +32,12 @@
 // (notifications.ts): one statement, and no call to the bucket.
 
 import type { Env } from "./env";
-import { BLOBS_PREFIX, MANIFEST_KEY, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
+import { BLOBS_PREFIX, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
 import { withDb } from "./schema";
 import { dropMount } from "./mounts";
 import { eraseSpace, parentIdOf, spaceStore } from "./spaces";
 
-/** How long a copy no manifest names is left alone. */
+/** How long a copy no file list names is left alone. */
 export const SWEEP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 /** Calls to the bucket one run may make — under Workers Free's 50. */
 export const SWEEP_CALLS = 40;
@@ -59,7 +60,8 @@ export type SweepReport = {
   swept: number;
   /** Copies deleted. */
   deleted: number;
-  /** Sections passed over because their manifest could not be read. */
+  /** Sections passed over because the database holds no file list of
+   *  them — none moved in yet (filesMove.ts) — or could not answer. */
   unreadable: number;
   /** Shares erased: deleted thirty days ago, or never given a document. */
   erased: number;
@@ -78,14 +80,14 @@ class Budget {
   }
 }
 
-/** "empty": swept, and it holds no copy of anything at all. */
-type Outcome = "swept" | "empty" | "cut" | "unreadable";
+type Outcome = "swept" | "cut" | "unreadable";
 
 export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const budget = new Budget(SWEEP_CALLS);
   const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0 };
   await withDb(env, (db) => db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS).run());
   await sweepShares(env, now, budget, report);
+  await eraseUnfilled(env, now, budget, report);
 
   // The shared workspace, then every space the bucket holds a prefix for.
   const sections: string[] = [""];
@@ -105,10 +107,9 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const start = (Math.floor(now / DAY_MS) * SWEEP_STRIDE) % sections.length;
   for (let i = 0; i < sections.length; i++) {
     const id = sections[(start + i) % sections.length];
-    const outcome = await sweepSection(id === "" ? env : spaceStore(env, id), now, budget, report);
+    const outcome = await sweepSection(id === "" ? env : spaceStore(env, id), id, now, budget, report);
     if (outcome === "unreadable") report.unreadable += 1;
-    if (outcome === "swept" || outcome === "empty") report.swept += 1;
-    if (outcome === "empty" && id !== "") await eraseUnfilled(env, id, now, budget, report);
+    if (outcome === "swept") report.swept += 1;
     if (outcome === "cut" || budget.remaining === 0) break;
   }
   return report;
@@ -143,72 +144,67 @@ async function sweepShares(env: Env, now: number, budget: Budget, report: SweepR
     left -= erased.spent;
     if (erased.remaining) continue;
     report.erased += 1;
-    // The section it sat in stops saying where: a read of its manifest, and a write.
+    // The section it sat in stops saying where.
     if (parent) await dropMount(env, parent, share.id);
-    budget.take();
-    budget.take();
-    left -= 2;
   }
 }
 
 /**
- * A space the run found nothing stored for, not one copy: when it is a
- * shared document made more than a day ago whose manifest names no file, it
- * never got its document — the device that was sharing it did not finish —
- * and it is erased.
+ * Erase the shared documents that never got their document: made more than
+ * a day ago, and their file list holds no file — the device that was sharing
+ * one did not finish, and nobody can see it. Read off the database, not the
+ * bucket, which may hold nothing of one at all. One whose list is not in the
+ * database yet is not one of them.
  */
-async function eraseUnfilled(env: Env, id: string, now: number, budget: Budget, report: SweepReport): Promise<void> {
-  const unfilled = await withDb(env, (db) =>
-    db
-      .prepare("SELECT 1 AS there FROM spaces WHERE id = ?1 AND kind = 'document' AND deleted_at IS NULL AND created_at < ?2")
-      .bind(id, now - SWEEP_MIN_AGE_MS)
-      .first(),
-  );
-  if (!unfilled || budget.remaining < 6 || !budget.take()) return;
-  const manifest = await spaceStore(env, id).DATA.get(MANIFEST_KEY);
-  try {
-    if (manifest && Object.keys(((await manifest.json()) as { files?: object }).files ?? {}).length > 0) return;
-  } catch {
-    return; // unreadable: left alone
+async function eraseUnfilled(env: Env, now: number, budget: Budget, report: SweepReport): Promise<void> {
+  const unfilled = await withDb(env, async (db) => {
+    const { results } = await db
+      .prepare(
+        `SELECT s.id FROM spaces s JOIN sections c ON c.space_id = s.id
+          WHERE s.kind = 'document' AND s.deleted_at IS NULL AND s.created_at < ?1 AND c.files = 0
+          LIMIT 10`,
+      )
+      .bind(now - SWEEP_MIN_AGE_MS)
+      .all<{ id: string }>();
+    return results;
+  });
+  for (const { id } of unfilled ?? []) {
+    if (budget.remaining < 2) return;
+    const parent = await parentIdOf(env, id);
+    const erased = await eraseSpace(env, id, 2);
+    for (let i = 0; i < (erased?.spent ?? 0); i += 1) budget.take();
+    if (!erased || erased.remaining) return;
+    report.erased += 1;
+    if (parent) await dropMount(env, parent, id);
   }
-  const parent = await parentIdOf(env, id);
-  const erased = await eraseSpace(env, id, 2);
-  for (let i = 0; i < (erased?.spent ?? 0); i += 1) budget.take();
-  if (!erased || erased.remaining) return;
-  report.erased += 1;
-  if (parent && budget.take() && budget.take()) await dropMount(env, parent, id);
 }
 
 /**
- * One section (`env` scoped to it): list its copies, then read its manifest,
- * then delete what the manifest does not name and is past the grace. The
- * manifest is read after the listing, so a write that lands meanwhile and
- * names a copy keeps it. Two calls are held back while listing — the
- * manifest's read and one delete — so a long listing still collects what it
- * found.
+ * One section (`env` scoped to it, `id` its id): list its copies, then read
+ * its file list, then delete what the list does not name and is past the
+ * grace. The list is read after the listing, so a change that lands
+ * meanwhile and names a copy keeps it. One call is held back while listing
+ * — one delete — so a long listing still collects what it found.
  */
-async function sweepSection(env: Env, now: number, budget: Budget, report: SweepReport): Promise<Outcome> {
+async function sweepSection(env: Env, id: string, now: number, budget: Budget, report: SweepReport): Promise<Outcome> {
   const old: string[] = [];
   let cursor: string | undefined;
   let cut = false;
-  let copies = 0;
   do {
-    if (budget.remaining <= 2) {
+    if (budget.remaining <= 1) {
       cut = true;
       break;
     }
     budget.take();
     const page = await env.DATA.list({ prefix: BLOBS_PREFIX, cursor });
-    copies += page.objects.length;
     for (const obj of page.objects) {
       if (now - obj.uploaded.getTime() > SWEEP_MIN_AGE_MS) old.push(obj.key);
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  if (old.length === 0) return cut ? "cut" : copies === 0 ? "empty" : "swept";
+  if (old.length === 0) return cut ? "cut" : "swept";
 
-  if (!budget.take()) return "cut";
-  const named = await namedCopies(env);
+  const named = await namedCopies(env, id);
   if (named === null) return "unreadable";
 
   const gone = old.filter((key) => !named.has(key));
@@ -222,26 +218,17 @@ async function sweepSection(env: Env, now: number, budget: Budget, report: Sweep
 }
 
 /**
- * The copies a section's manifest points at — `blobs/<fileId>/<hash>` for
- * every file it holds. No manifest names none; one that cannot be read is
- * null, and its section is left alone rather than swept on a guess.
+ * The copies a section's file list points at — `blobs/<fileId>/<hash>` for
+ * every file it holds. A section with no list yet, or a database that cannot
+ * say, is null, and the section is left alone rather than swept on a guess.
  */
-async function namedCopies(env: Env): Promise<Set<string> | null> {
-  const obj = await env.DATA.get(MANIFEST_KEY);
-  if (!obj) return new Set();
-  let data: unknown;
-  try {
-    data = await obj.json();
-  } catch {
-    return null;
-  }
-  const files = (data as { files?: unknown } | null)?.files;
-  if (files === null || typeof files !== "object" || Array.isArray(files)) return null;
-  const named = new Set<string>();
-  for (const [fid, f] of Object.entries(files as Record<string, unknown>)) {
-    const hash = (f as { hash?: unknown } | null)?.hash;
-    if (typeof hash !== "string") return null;
-    named.add(`${BLOBS_PREFIX}${fid}/${hash}`);
-  }
-  return named;
+async function namedCopies(env: Env, id: string): Promise<Set<string> | null> {
+  return withDb(env, async (db) => {
+    const [head, live] = await db.batch<{ fid: string; hash: string }>([
+      db.prepare("SELECT 1 FROM sections WHERE space_id = ?1").bind(id),
+      db.prepare("SELECT fid, hash FROM files WHERE space_id = ?1 AND gone = 0").bind(id),
+    ]);
+    if (head.results.length === 0) return null;
+    return new Set(live.results.map((r) => `${BLOBS_PREFIX}${r.fid}/${r.hash}`));
+  });
 }

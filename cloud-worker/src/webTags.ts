@@ -41,7 +41,7 @@ export async function putTags(c: WebCall): Promise<Response> {
     return { tags: withTag(tags, at, def), value: null };
   });
   if (done instanceof Refusal) return refuse(done);
-  return json({ tags: done.manifest.tags ?? [], etag: done.etag });
+  return json({ tags: done.tags ?? [], seq: done.seq });
 }
 
 /** `?name=`: the tag leaves the list, and the notes that have it keep their
@@ -53,5 +53,5 @@ export async function deleteTags(c: WebCall): Promise<Response> {
     tags.some((d) => same(d.name, name)) ? { tags: withoutTag(tags, name), value: null } : new Refusal(404, `There's no tag called ${name}.`),
   );
   if (done instanceof Refusal) return refuse(done);
-  return json({ tags: done.manifest.tags ?? [], etag: done.etag });
+  return json({ tags: done.tags ?? [], seq: done.seq });
 }

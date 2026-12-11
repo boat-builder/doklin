@@ -15,9 +15,9 @@
 // Mac's engine does, and they are told once the save has landed
 // (notifications.ts).
 //
-// Every change answers `etag`, the manifest's once it was made, and `over`,
-// the manifest's it was made to. A browser that held `over` holds the
-// manifest still, with this one change in it, and asks for nothing.
+// Every change answers `seq`, the number the section's list has once it was
+// made. A browser that held the number before it holds the list still, with
+// this one change in it, and asks for nothing.
 
 import {
   acrossCalls,
@@ -54,8 +54,10 @@ import { META_SUFFIX } from "../../src/metaFile";
 const change = <T>(c: WebCall, where: Where, fn: (tx: Tx) => Promise<T | Refusal>, before?: (value: T) => Promise<void>) =>
   commit(where.env, c.auth.memberId, fn, { at: where, before });
 
-/** What a change is answered with: what it did, and the two etags. */
-const answered = (made: Committed<Record<string, unknown>>): Response => json({ ...made.value, etag: made.etag, over: made.over });
+/** What a change is answered with: what it did, and the section's number
+ *  after it — a browser that held the list at the one before holds it now
+ *  with what the change says it wrote (src/web/workspace.ts, `keep`). */
+const answered = (made: Committed<Record<string, unknown>>): Response => json({ ...made.value, seq: made.seq });
 
 /* ---------- Saving ---------- */
 
@@ -117,7 +119,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
 
   const made = await change(c, where, async (tx) => {
     const index = tx.index;
-    const at = locate(index, path, null);
+    const at = await locate(index, path, null);
     if (at instanceof Refusal) return at;
     const { doc } = at;
 
@@ -128,13 +130,13 @@ export async function putDoc(c: WebCall): Promise<Response> {
       if (at.asked === "html") return new Refusal(400, "an html page is not edited in a browser — name the note");
       const moved = await movedOn("md", md, doc.md);
       if (moved) return moved;
-      const target = versionPath(index, at, "md");
+      const target = await versionPath(index, at, "md");
       if (target instanceof Refusal) return target;
       const fid = doc.md?.fid ?? newFileId();
       text = { fid, file: await tx.write(fid, target, md.bytes, contentTypeOf(target)) };
       // An html-only document that gains its markdown: its page becomes the
       // markdown's, which is what gives it the MD/HTML switch.
-      if (!doc.md && doc.html) repointPages(tx, doc.html.fid, text);
+      if (!doc.md && doc.html) await repointPages(tx, doc.html.fid, text);
     }
 
     let comments: Entry | null = null;
@@ -167,13 +169,13 @@ export async function deleteDoc(c: WebCall): Promise<Response> {
   if (version instanceof Refusal) return refuse(version);
 
   const made = await change(c, where, async (tx) => {
-    const at = locate(tx.index, path, version);
+    const at = await locate(tx.index, path, version);
     if (at instanceof Refusal) return at;
     const { doc } = at;
     // Sent again by whoever removed it a moment ago: answered as it was.
-    const again = () => (sentAgain(c.request) ? removedAgain(tx, { stem: doc.stem, version }) : null);
-    if (!docExists(doc)) return again() ?? new Refusal(404, `there is no document at "${path}"`);
-    const gone = version && !(version === "md" ? doc.md : doc.html) ? again() : null;
+    const again = async () => (sentAgain(c.request) ? await removedAgain(tx, { stem: doc.stem, version }) : null);
+    if (!docExists(doc)) return (await again()) ?? new Refusal(404, `there is no document at "${path}"`);
+    const gone = version && !(version === "md" ? doc.md : doc.html) ? await again() : null;
     if (gone) return gone;
     return version ? removeVersion(tx, doc, version) : removeDocument(tx, doc, c.url.origin);
   });
@@ -192,11 +194,11 @@ export async function deleteFolder(c: WebCall): Promise<Response> {
   if (problem) return json({ error: problem }, 400);
 
   const made = await change(c, where, async (tx) => {
-    const inside = tx.index.under(path);
+    const inside = await tx.index.under(path);
     if (inside.length === 0) {
-      return (sentAgain(c.request) ? removedAgain(tx, { folder: path }) : null) ?? new Refusal(404, `there is no folder "${path}"`);
+      return (sentAgain(c.request) ? await removedAgain(tx, { folder: path }) : null) ?? new Refusal(404, `there is no folder "${path}"`);
     }
-    for (const e of inside) tx.remove(e.fid);
+    for (const e of inside) await tx.remove(e.fid);
     // The folder as it is spelled, which is not always how it was named;
     // and the pages of what was in it, which went with it.
     return { kind: "folder", path: inside[0].file.path.slice(0, path.length), files: inside.length, ...unpublishedBy(tx, c.url.origin) };
@@ -379,7 +381,7 @@ export async function putMount(c: WebCall): Promise<Response> {
   if (share === "none" || share.parent !== where.space) return json({ error: "that is not something shared from here" }, 404);
 
   const made = await setMount(where.env, c.auth.memberId, id, { dir, ...(was === undefined ? {} : { was }) });
-  return made instanceof Refusal ? refuse(made) : json({ etag: made.etag, over: made.over });
+  return made instanceof Refusal ? refuse(made) : json({ seq: made.seq });
 }
 
 /* ---------- Searching ---------- */
@@ -454,7 +456,7 @@ export async function getLinks(c: WebCall): Promise<Response> {
   const path = q.get("path") ?? "";
   const ws = await openWorkspace(where.env);
   if (!ws) return json({ error: where.space === "" ? "this domain holds no workspace yet" : `there is no document at "${path}"` }, 404);
-  const at = locate(ws.index, path, null);
+  const at = await locate(ws.index, path, null);
   if (at instanceof Refusal) return refuse(at);
   if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
   const targets = [at.doc.md?.fid, at.doc.html?.fid].filter((fid): fid is string => fid !== undefined);

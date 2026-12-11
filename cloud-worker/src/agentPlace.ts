@@ -53,7 +53,7 @@ import { Refusal } from "./commit";
 import type { Env } from "./env";
 import { byName, pathProblem } from "./documents";
 import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER } from "./layout";
-import type { Manifest } from "./manifest";
+import type { FileList } from "./files";
 import { listDirectory } from "./members";
 import { splitName } from "./mount";
 import { withDb } from "./schema";
@@ -118,20 +118,23 @@ function fileName(name: string): string {
  *  documents by their names without an extension. Lower-cased. */
 export type Taken = { folders: Set<string>; documents: Set<string> };
 
-/** What a section's own files take in the folder `dir` of it ("" its top).
- *  A document's name is taken by its markdown or its html, never by a
- *  sidecar or a board's `boards.json` (`name_taken`,
- *  engine/src/cloud/space.rs — change both). */
-export function takenIn(m: Pick<Manifest, "files">, dir: string): Taken {
+/** What a section's own files take in the folder `dir` of it ("" its top),
+ *  of the names that start the way one of `names` does — the only names a
+ *  share called one of them is ever held against (`shownNames`). A
+ *  document's name is taken by its markdown or its html, never by a sidecar
+ *  or a board's `boards.json` (`name_taken`, engine/src/cloud/space.rs —
+ *  change both). */
+export async function takenIn(list: FileList, dir: string, names: readonly string[]): Promise<Taken> {
   const taken: Taken = { folders: new Set(), documents: new Set() };
   const prefix = dir === "" ? "" : `${dir.toLowerCase()}/`;
-  for (const f of Object.values(m.files)) {
-    const lower = f.path.toLowerCase();
-    if (!lower.startsWith(prefix)) continue;
-    const rest = lower.slice(prefix.length);
-    const slash = rest.indexOf("/");
-    if (slash >= 0) taken.folders.add(rest.slice(0, slash));
-    else if (isMarkdownPath(rest) || isHtmlPath(rest)) taken.documents.add(splitName(rest)[0]);
+  const starts = [...new Set(names.map((n) => `${prefix}${fileName(n).toLowerCase()}`))];
+  for (const start of starts) {
+    for (const f of await list.prefixed(start)) {
+      const rest = f.path.toLowerCase().slice(prefix.length);
+      const slash = rest.indexOf("/");
+      if (slash >= 0) taken.folders.add(rest.slice(0, slash));
+      else if (isMarkdownPath(rest) || isHtmlPath(rest)) taken.documents.add(splitName(rest)[0]);
+    }
   }
   return taken;
 }
@@ -306,15 +309,17 @@ export class Places {
     const place = async (parent: Section): Promise<void> => {
       const inside = kids.get(parent.space);
       if (!inside) return;
-      const manifest = (await this.open(parent))?.manifest;
+      const ws = await this.open(parent);
+      const mounts = ws ? await ws.mounts() : {};
       const byDir = new Map<string, Space[]>();
       for (const s of inside) {
-        const dir = manifest?.mounts?.[s.id]?.dir ?? "";
+        const dir = mounts[s.id]?.dir ?? "";
         byDir.set(dir.toLowerCase(), [...(byDir.get(dir.toLowerCase()) ?? []), s]);
       }
       for (const group of byDir.values()) {
-        const dir = manifest?.mounts?.[group[0].id]?.dir ?? "";
-        const names = await named(group, manifest ? takenIn(manifest, dir) : { folders: new Set(), documents: new Set() });
+        const dir = mounts[group[0].id]?.dir ?? "";
+        const taken = ws ? await takenIn(ws.section, dir, group.map((s) => s.name)) : { folders: new Set<string>(), documents: new Set<string>() };
+        const names = await named(group, taken);
         for (const s of group) {
           const made = section(s, parent, dir === "" ? parent.mount : `${parent.mount}/${dir}`, names.get(s.id) ?? s.name);
           shares.push(made);

@@ -203,15 +203,16 @@ function validateTombstones(tombstones: unknown): string | null {
 function validatePublic(map: unknown, files: Record<string, unknown>, of: ManifestOf): string | null {
   if (map === undefined) return null;
   if (!isObject(map)) return "public must be an object";
-  return pagesProblem(map, files, of, () => true);
+  // Read by the browser version too, which is built for an older library.
+  return pagesProblem(map, (fid) => (Object.prototype.hasOwnProperty.call(files, fid) ? files[fid] : undefined), of, () => true);
 }
 
 /** The public map's rules, each page held to them where `look` says: every
  *  page, or the ones a change touched. The count and the roots are always
  *  the whole map's. */
 function pagesProblem(
-  map: Record<string, unknown>,
-  files: Record<string, unknown>,
+  map: Readonly<Record<string, unknown>>,
+  files: (fid: string) => unknown,
   of: ManifestOf,
   look: (slug: string, e: unknown) => boolean,
 ): string | null {
@@ -231,12 +232,11 @@ function pagesProblem(
   return null;
 }
 
-function pageProblem(slug: string, e: unknown, files: Record<string, unknown>): string | null {
+function pageProblem(slug: string, e: unknown, files: (fid: string) => unknown): string | null {
   if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) return `invalid slug: ${slug}`;
   if (!isObject(e)) return `invalid public entry: ${slug}`;
   if (typeof e.file !== "string" || !ID_RE.test(e.file)) return `invalid file for ${slug}`;
-  // Read by the browser version too, which is built for an older library.
-  const file = Object.prototype.hasOwnProperty.call(files, e.file) ? files[e.file] : undefined;
+  const file = files(e.file);
   if (!isObject(file)) return `the page at ${slug} shows a file that is not here`;
   if (typeof file.path !== "string" || !isDocument(file.path)) return `a page shows a document, and "${String(file.path)}" is not one`;
   if (!optionalText(e.title, MAX_TITLE_LEN)) return `invalid title for ${slug}`;
@@ -317,53 +317,68 @@ export function validateManifest(data: unknown, of: ManifestOf): ManifestProblem
 }
 
 /**
- * What a change made by this worker has to answer for (commit.ts): the
- * files and tombstones it wrote, moved or removed, by id, each as it left
- * it or null; the files as they are once it is made, by path; and which of
- * the map, the tags and the mounts it touched.
+ * What a change to a section's list answers for (commit.ts, and a device's,
+ * api.ts): the files it writes and the ones it removes, each as it leaves
+ * it, and what is around them once it is made — who holds each path it
+ * writes, how many rows of each kind there are, and whichever of the
+ * pages, the tags and the mounts it replaces.
  */
-export type Change = {
-  files: ReadonlyMap<string, ManifestFile | null>;
-  tombstones: ReadonlyMap<string, Tombstone | null>;
-  /** The files once the change is made: the one at a path, whatever its case, and how many. */
-  index: { at(path: string): { fid: string } | null; readonly size: number };
-  /** How many tombstones there are once it is made. */
-  tombstoneCount: number;
-  pages: boolean;
-  tags: boolean;
-  mounts: boolean;
+export type ChangeCheck = {
+  /** The files it leaves live, by id. */
+  files: ReadonlyMap<string, ManifestFile>;
+  /** The files it removes, or moves to another section, by id. */
+  tombstones: ReadonlyMap<string, Tombstone>;
+  /** The id of the file at `path` once it is made, whatever its case. */
+  owner: (path: string) => string | null;
+  /** How many files, and how many gone rows, the section holds once it is made. */
+  size: number;
+  gone: number;
+  /** The pages it leaves, whole, and the ones there were; `files` says
+   *  which file an id is once it is made. */
+  pages?: {
+    now: Readonly<Record<string, unknown>>;
+    was: Readonly<Record<string, unknown>>;
+    files: (fid: string) => ManifestFile | null;
+  };
+  tags?: { now: unknown };
+  mounts?: { now: unknown };
+  /** A shared document's section: every path it holds once it is made. */
+  paths?: readonly string[];
 };
 
+/** What is wrong with one row a change sends — a file, or a gone one — or
+ *  null: asked before anything is made of it. */
+export const rowProblem = (id: string, now: { file: unknown } | { gone: unknown }): string | null =>
+  "file" in now ? fileProblem(id, now.file) : tombstoneProblem(id, now.gone);
+
 /**
- * `validateManifest` for a change made to a manifest that already keeps
- * every rule: the same rules, asked only of what the change touched — its
- * files and tombstones, a page that shows one of its files, the tags or the
- * mounts when it changed them — and of the counts. So a change costs what
- * it touches, never the whole list; a device's PUT, which may have changed
- * anything, is still checked whole. A shared document's section is, at
- * three files at most: one rule there is about all of them.
+ * `validateManifest`, asked of a change to a list that already keeps every
+ * rule: the same rules, asked only of what the change touched — its files
+ * and the ones it removed, each page it writes, the tags or the mounts when
+ * it replaces them — and of the counts. So a change costs what it touches,
+ * never the whole list.
  */
-export function checkChange(base: Manifest, next: Manifest, change: Change, of: ManifestOf): ManifestProblem | null {
-  if (of === "document") return validateManifest(next, of);
+export function changeProblem(c: ChangeCheck, of: ManifestOf): ManifestProblem | null {
   const bad = (error: string): ManifestProblem => ({ status: 400, error });
-  if (!isCount(next.seq)) return bad("seq must be a non-negative integer");
-  if (change.index.size > MAX_MANIFEST_FILES) return bad("too many files");
-  for (const [id, f] of change.files) {
-    if (!f) continue;
+  if (c.size > MAX_MANIFEST_FILES) return bad("too many files");
+  for (const [id, f] of c.files) {
     const problem = fileProblem(id, f);
     if (problem) return bad(problem);
-    if (change.index.at(f.path)?.fid !== id) return bad(`duplicate path: ${f.path}`);
+    if (c.owner(f.path) !== id) return bad(`duplicate path: ${f.path}`);
   }
-  if (change.tombstoneCount > MAX_TOMBSTONES) return bad("too many tombstones");
-  for (const [id, t] of change.tombstones) {
-    const problem = t ? tombstoneProblem(id, t) : null;
+  if (c.gone > MAX_TOMBSTONES) return bad("too many tombstones");
+  for (const [id, t] of c.tombstones) {
+    const problem = tombstoneProblem(id, t);
     if (problem) return bad(problem);
   }
-  if (change.pages || change.files.size > 0) {
-    const was = base.public ?? {};
-    const problem = pagesProblem(next.public ?? {}, next.files, of, (slug, e) => e !== was[slug] || (isObject(e) && change.files.has(String(e.file))));
+  if (c.pages) {
+    const { now, was, files } = c.pages;
+    const problem = pagesProblem(now, files, of, (slug, e) => e !== was[slug] || (isObject(e) && c.files.has(String(e.file))));
     if (problem) return bad(problem);
   }
-  const problem = (change.tags ? validateTags(next.tags, of) : null) ?? (change.mounts ? validateMounts(next.mounts, of) : null);
+  const problem =
+    (c.tags ? validateTags(c.tags.now, of) : null) ??
+    (c.mounts ? validateMounts(c.mounts.now, of) : null) ??
+    (of === "document" && c.paths && !oneDocument(c.paths.map((p) => p.toLowerCase())) ? ONE_DOCUMENT_SENTENCE : null);
   return problem ? bad(problem) : null;
 }

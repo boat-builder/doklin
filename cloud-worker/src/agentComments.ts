@@ -163,7 +163,7 @@ export async function getComments(c: Call): Promise<Response> {
   const path = url.searchParams.get("path") ?? "";
   const ws = await openTree(c);
   if (!ws) return notBound();
-  const doc = documentAt(ws.index, path);
+  const doc = await documentAt(ws.index, path);
   if (doc instanceof Refusal) return refuse(doc);
   const text = async (e: Doc["md"]): Promise<string | null> => {
     if (!e) return null;
@@ -301,7 +301,7 @@ async function saveThreads(tx: Tx, doc: Doc, md: string | null, meta: EntityMeta
   const encode = (s: string): Uint8Array => new TextEncoder().encode(s);
   if (doc.md && md !== null) await tx.write(doc.md.fid, doc.md.file.path, encode(md), contentTypeOf(doc.md.file.path));
   if (metaIsEmpty(meta)) {
-    if (doc.meta) tx.remove(doc.meta.fid);
+    if (doc.meta) await tx.remove(doc.meta.fid);
     return;
   }
   const path = doc.meta?.file.path ?? `${doc.stem}${META_SUFFIX}`;
@@ -341,7 +341,7 @@ export async function postComment(c: Call): Promise<Response> {
   // once for every attempt too, but for the comment's own section.
   const person = new PersonDocs(c);
   const done = await change(c, async (tx) => {
-    const doc = documentAt(tx.index, path);
+    const doc = await documentAt(tx.index, path);
     if (doc instanceof Refusal) return doc;
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;
@@ -496,7 +496,7 @@ export async function deleteComment(c: Call): Promise<Response> {
   if (!id) return json({ error: "say which thread" }, 400);
 
   const done = await change(c, async (tx) => {
-    const doc = documentAt(tx.index, path);
+    const doc = await documentAt(tx.index, path);
     if (doc instanceof Refusal) return doc;
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;

@@ -220,11 +220,6 @@ struct PublishedPagesView: View {
                 }
                 .accessibilityIdentifier("page-\(page.slug)")
             }
-            if every.truncated {
-                Text("There are more than this list shows.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text3)
-            }
         } header: {
             Text("From sections you are not in")
                 .textCase(nil)

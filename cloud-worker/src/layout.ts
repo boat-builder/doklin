@@ -3,45 +3,31 @@
 // stores.
 //
 //   workspace.json              the binding: one domain, one workspace (written create-only)
-//   manifest.json               the workspace manifest, updated by compare-and-swap on its etag
+//   manifest.json               the file list before it moved into D1 (files.ts): read once, by
+//                               the move (filesMove.ts), and never written
 //   blobs/<fileId>/<hash>       immutable file content, addressed by (a prefix of) its sha256;
-//                               a day after no manifest names it, the daily sweep takes it (sweep.ts)
+//                               a day after no file list names it, the daily sweep takes it (sweep.ts)
 //   versions/index.json         the mirrored version store's retained set (versions.ts)
 //   versions/snapshots/<id>     one workspace state, gzip'd; immutable
 //   versions/blobs/<hash>       one file's content, gzip'd; immutable
 //   spaces/<spaceId>/…          a person's My files, or something shared (a folder, or one
-//                               document): the same four kinds of object again — manifest.json,
-//                               blobs/, versions/ — under its own prefix
+//                               document): the same kinds of object again — blobs/, versions/ —
+//                               under its own prefix
 //
-// Nothing public is stored here: public pages are rendered from blobs/. And
-// nobody is stored here: people, their tokens and their invites live in the
+// Nothing public is stored here: public pages are rendered from blobs/. No
+// list of files is either: each section's is rows in the D1 database
+// (files.ts), where one change is one atomic batch. And nobody is stored
+// here: people, their tokens and their invites live in the
 // D1 database beside the bucket (schema.ts, members.ts) — a blob store cannot
 // hold a UNIQUE email or delete a credential atomically. So do presence and
 // leases (presence.ts): a row per device is atomic where one shared object
 // read and rewritten with no CAS is not.
 
 import { isBoardsFile } from "../../src/boards";
-import { WORKER_VERSION } from "./version";
 
 export const WORKSPACE_KEY = "workspace.json";
 export const MANIFEST_KEY = "manifest.json";
 
-/**
- * What this worker marks every manifest it stores with — its own writes, and
- * a device's PUT once that has passed the whole check (`customMetadata`): that
- * these bytes keep this worker's rules (manifest.ts). A manifest marked so is
- * not checked whole again: a change checks what it changed (commit.ts). Any
- * other mark, or none — a manifest an older worker stored, or a newer one —
- * and it is checked whole once, by the first change made to it. A worker
- * that changes a rule changes its `WORKER_VERSION` (version.ts), and so the
- * mark with it.
- */
-export const CHECKED = String(WORKER_VERSION);
-/** The metadata a manifest is stored with. */
-export const manifestMetadata = (): { httpMetadata: { contentType: string }; customMetadata: Record<string, string> } => ({
-  httpMetadata: { contentType: "application/json" },
-  customMetadata: { checked: CHECKED },
-});
 export const BLOBS_PREFIX = "blobs/";
 export const VERSIONS_PREFIX = "versions/";
 export const VERSIONS_INDEX_KEY = "versions/index.json";
@@ -133,7 +119,8 @@ export const normalizeCode = (raw: unknown): string | null => canonicalCode(raw,
    (MAX_TREE_DEPTH / MAX_TREE_ENTRIES in src-tauri), so the worker never
    accepts a workspace the app couldn't hold. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+/** The most a device sends as one change to a file list (syncFiles.ts). */
+export const MAX_CHANGE_BYTES = 4 * 1024 * 1024;
 export const MAX_MANIFEST_FILES = 5000;
 export const MAX_TOMBSTONES = 10_000;
 export const MAX_PUBLIC_ENTRIES = 5000;
