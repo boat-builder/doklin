@@ -214,6 +214,10 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["DELETE", /^auth\/agents\/[^/]+$/],
   ["POST", /^auth\/agents\/[^/]+\/code$/],
   ["DELETE", /^auth\/agents\/[^/]+\/tokens\/[^/]+$/],
+
+  ["GET", /^worker$/],
+  ["PUT", /^worker\/cloudflare$/],
+  ["POST", /^worker\/update(?:\/file|\/stage|\/switch)?$/],
 ];
 
 /** Whether a browser's sign-in is answered on a route outside /api/web. */

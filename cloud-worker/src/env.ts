@@ -23,6 +23,12 @@ export interface Env {
    *  tests or the harness. */
   DEVICE_LIMIT?: RateLimit;
   AGENT_LIMIT?: RateLimit;
+  /** A Cloudflare API token that may edit this worker: the one the
+   *  superadmin pasted, which the worker set as its own secret through
+   *  Cloudflare's API (update.ts). Absent until somebody connects
+   *  Cloudflare; it is how the worker updates itself, and nothing else
+   *  reads it. */
+  CLOUDFLARE_TOKEN?: string;
   /** Never bound: the worker sets it on the `Env` it hands a space's routes
    *  (spaces.ts). `DATA` is then that space's part of the bucket and `whole`
    *  the bucket itself. `kind` is which kind of section it is, and `placed`

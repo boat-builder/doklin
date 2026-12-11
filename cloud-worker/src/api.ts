@@ -41,6 +41,9 @@
 //                                    Cloudflare plan the account is on
 //   PUT    /api/settings/push        superadmin; {on: boolean} → {push}: whether this domain
 //                                    tells phones whose app is closed (push.ts)
+//   GET    /api/worker…              superadmin; the worker updating itself to the latest
+//                                    release: connecting Cloudflare once, then the update's
+//                                    steps (update.ts)
 //   GET    /api/manifest[?since=e]   the manifest + x-manifest-etag (304 when unchanged)
 //   PUT    /api/manifest             x-base-etag required; 412 + current etag on a lost race;
 //                                    400 on garbage, 426 on a schema this worker predates,
@@ -263,6 +266,7 @@ import {
 import { NOT_YOURS_TO_TAKE, Refusal, takesShared } from "./commit";
 import { dropMount, setMount, type Placing } from "./mounts";
 import { turnedAway } from "./clients";
+import { handleWorker } from "./update";
 import { WORKER_VERSION } from "./version";
 import type { MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
 import { browserMay, handleWeb, signIn } from "./web";
@@ -453,6 +457,13 @@ export async function handleApi(
     if (typeof body.on !== "boolean") return json({ error: "on must be true or false" }, 400);
     const push = await setPush(env, body.on);
     return push === null ? noDatabase() : json({ push });
+  }
+
+  // The worker updating itself, with a Cloudflare token it keeps as its own
+  // secret: the superadmin's, since the account is theirs (update.ts).
+  if (section === "worker") {
+    if (!can(auth.role, "workspace.manage")) return notAllowed("workspace.manage");
+    return handleWorker(request, env, url, parts, auth.memberId);
   }
 
   if (section === "workspace" && parts.length === 2) {

@@ -2,7 +2,8 @@
 
 Per domain: a Worker, an R2 bucket (`DATA`), a D1 database (`DB`), two
 rate-limit bindings (`DEVICE_LIMIT`, `AGENT_LIMIT`), the secret `OWNER_TOKEN`
-(the domain's key). Rules and engine: [docs/cloud.md](../docs/cloud.md);
+(the domain's key), and, once the superadmin connects Cloudflare, the secret
+`CLOUDFLARE_TOKEN` it updates itself with (*Updating itself*). Rules and engine: [docs/cloud.md](../docs/cloud.md);
 pages: [docs/cloud-publishing.md](../docs/cloud-publishing.md); people,
 agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.md).
 
@@ -66,6 +67,34 @@ POST /api/admin/wipe  superadmin; {"confirm":"wipe"}; batched, repeat until rema
      last round empties every D1 table but meta, spent_keys, settings, usage and cut_offs (the
      account's, not the workspace's). Frees the domain.
 ```
+
+## Updating itself (`src/update.ts`; the superadmin, `workspace.manage`)
+
+```
+GET  /api/worker  {version, connected, latest: {worker, tag}|null, update: {phase, worker, tag,
+     files, sent, by, at, error}|null} (WorkerAnswer, wire.ts). latest = the latest release's,
+     read off GitHub at most hourly (settings `release.latest`), null when it never could be;
+     phase files | staged | switched | failed, or stopped: left before the switch for longer
+     than Cloudflare keeps what was sent (50 min), started again by the next POST
+PUT  /api/worker/cloudflare  {paste} (≤ 4000 chars): the token, or Cloudflare's test command
+     for it, which names the account → the answer, connected; 400 not a token; 422 {error}
+     what Cloudflare said, in a sentence (refused, can't find this worker, can't change it)
+POST /api/worker/update  → {phase: "files", worker, tag, files: [hash]} the files Cloudflare
+     doesn't hold yet (an update under way carries on), {phase: "staged", worker, tag, header},
+     or {phase: "current"}; 409 not connected; 503 {error} GitHub or Cloudflare not answering
+POST /api/worker/update/file  {hash} one of those files, piped from the release → {left};
+     409 no update under way
+POST /api/worker/update/stage  every file sent → {phase: "staged", worker, tag, header}:
+     header = the `Cloudflare-Workers-Version-Overrides` value that reaches the new version,
+     deployed beside the running one at 0%; 409 files left
+POST /api/worker/update/switch  {ok, why?} → the answer: ok, everyone to the new version
+     (one deployment); not, the running one at 100% again and the update failed with `why`
+```
+
+The client asks the staged version `GET /api/meta` with `header` and no
+`x-doklin-client`, until it answers the new `version` or gives up; only then
+`switch`. A worker can't fetch its own address, so this step is the client's.
+Rules and traps: [docs/cloud.md](../docs/cloud.md) *Worker versions and updates*.
 
 ## Limits (`src/limits.ts` ⇄ `Limits`, `engine/src/cloud/pace.rs`; the CLI reads `cliDaily`)
 
@@ -863,7 +892,7 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   a device's PUT and a catch-up of the search mirror after a device's change
   go over every file.
 
-## D1 (`src/schema.ts`, schema 17)
+## D1 (`src/schema.ts`, schema 18)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -901,7 +930,8 @@ push_devices  (token_id PK, member_id, address, env production|sandbox, key, key
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
                every route that ends a sign-in deletes its row, and a send joins `tokens`
 settings      (key PK, value)           key plan: free | paid; key push: on | off, absent = on;
-                                        a wipe keeps it
+                                        keys cloudflare.account, cloudflare.script: where the
+                                        worker found itself; release.latest; a wipe keeps it
 usage         (who PK, day, requests, at)  who = tokenId, day = floor(ms / 86400000); one report a
                                         credential, yesterday's swept by the next; a wipe keeps it
 cut_offs      ((who, day) PK, count)    who = tokenId; its requests Cloudflare cut off that UTC day,
@@ -911,6 +941,11 @@ moves         ((to_space, to_key) PK, to_path, from_space, from_key, from_path, 
                pages, at, after, done)  a browser's or an agent's move, noted before it is stored
                                         (*Sent again*); to_key = to_path lowercased; by (from_space,
                                         from_key, at); older than a day swept by the next settle
+worker_update (id = 1 PK, tag, worker, phase, upload, done, release, staged, previous, by, at,
+               error)   the update under way or the last; upload = the session's JWT, done =
+                        its completion's; previous = the version it was staged beside
+worker_update_files (hash PK, type, at, length, sent)   a file of it: where it is in the
+                        release's web file, and whether Cloudflare holds it
 ```
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in
@@ -921,7 +956,10 @@ so concurrent isolates converge. A table whose rows are worth keeping never
 changes shape by `DROP`: a step that adds a column to one adds it only when a
 read of it fails (`ALTER TABLE … ADD COLUMN` is not idempotent). One that holds
 only what lapses in minutes (`presence`) is dropped and made again. Updates ship no migrations
-directory: add a step, never a wrangler migration. A step that has shipped is
+directory: add a step, never a wrangler migration. A step runs while the
+worker before it still serves everyone (the update checks the new version's
+`/api/meta` before the switch), so it never breaks that worker: a table or
+column goes only in a later step, once no worker in use reads it. A step that has shipped is
 never renumbered or removed: a database stores only the number it reached, so a
 number that changes meaning makes the runner skip a step it never ran.
 Single-primary: no read replicas (a lease two Macs both believe they hold is
@@ -939,15 +977,20 @@ npx -y wrangler@4 d1 create doklin-notes-example-com      # prints database_id
 npx -y wrangler@4 secret put OWNER_TOKEN
 npx -y wrangler@4 deploy
 curl -fsS -H "Authorization: Bearer $KEY" https://notes.example.com/api/meta     # d1 must be a number
-sh doklin-cloud-update.sh https://notes.example.com       # update (release asset)
 ```
+
+After that the worker updates itself (*Updating itself*). A worker before v61
+can't: deploy the latest release's worker over it once the same way, with a
+`wrangler.toml` naming the domain's own worker, bucket and database
+(`wrangler d1 info <name>` prints its id) — a name that doesn't exist deploys
+a second worker.
 
 `wrangler.toml` serves `[assets] directory = "doklin-cloud-web"`, declares the
 sweep's `[triggers] crons = ["17 3 * * *"]` (one of an account's five on Free),
 and carries two `[[ratelimits]]` blocks, `DEVICE_LIMIT` and `AGENT_LIMIT`
-(namespaces `1001`, `1002`). The setup prompt, the update script and the
-example write the same lines, held together by
-`verify-harness/cloudprompts.test.mjs`. A namespace is the account's, so two
+(namespaces `1001`, `1002`). The setup prompt and the example write the same
+lines, held together by `verify-harness/cloudprompts.test.mjs`; a release
+describes the example's for a worker updating itself. A namespace is the account's, so two
 domains on one account share it; their keys (token ids) never meet.
 
 Names: `notes.example.com` → `doklin-notes-example-com`; workers.dev name

@@ -1469,17 +1469,19 @@ async function driveRest(name) {
   const panel = page.locator(".cloud-modal");
   await panel.locator('[data-testid="usage-line"]').waitFor({ timeout: 10_000 });
   const panelText = (await panel.innerText()).replace(/\s+/g, " ");
-  const absent = ["sync-now", "pause-toggle", "disconnect", "wipe-open", "versions-line", "update-worker-quiet", "plan-free"];
+  const absent = ["sync-now", "pause-toggle", "disconnect", "wipe-open", "versions-line", "plan-free"];
   const drawn = [];
   for (const id of absent) if ((await panel.locator(`[data-testid="${id}"]`).count()) > 0) drawn.push(id);
   say(
-    "the Cloud panel speaks of this browser, and offers nothing a browser has not got",
+    "the Cloud panel speaks of this browser, offers nothing a browser has not got, and offers the superadmin the worker's update",
     // Whoever else is here is named as their device names itself, a Mac among them.
     drawn.length === 0 &&
       /This browser today: /.test(panelText) &&
       !/this Mac|other Macs/i.test(panelText) &&
       (await panel.locator('[data-testid="sign-out"]').count()) === 1 &&
-      (await panel.locator('[data-testid="add-device"]').count()) === 1,
+      (await panel.locator('[data-testid="add-device"]').count()) === 1 &&
+      // The superadmin updates the worker from here too (worker.ts).
+      (await panel.locator('[data-testid="update-worker-quiet"]').count()) === 1,
     drawn.length > 0 ? `drawn: ${drawn.join(", ")}` : panelText.slice(0, 300),
   );
   await page.keyboard.press("Escape");

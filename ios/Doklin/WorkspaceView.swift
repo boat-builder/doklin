@@ -241,6 +241,8 @@ struct RouteView: View {
             PublishedPagesView(workspace: workspace, route: $path)
         case .tags:
             TagsView(workspace: workspace)
+        case .worker:
+            WorkerUpdateView(workspace: workspace)
         }
     }
 }

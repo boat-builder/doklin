@@ -95,7 +95,7 @@ type Probed = {
   marker: CloudMarker | null;
 };
 
-type Work = { how: CloudSetupOutcome; progress: CloudProgressEvent | null };
+type Work = { how: CloudSetupOutcome; progress: Extract<CloudProgressEvent, { kind: "upload" | "download" }> | null };
 
 /** This Mac's own sign-in, once a code or the key has been traded for it. */
 type Joined = { endpoint: string; token: string; name: string };
@@ -184,7 +184,7 @@ export default function CloudSetup({
   useEffect(
     () =>
       setup.onProgress((e) => {
-        setWork((w) => (w ? { ...w, progress: e } : w));
+        if (e.kind !== "worker") setWork((w) => (w ? { ...w, progress: e } : w));
       }),
     [setup],
   );

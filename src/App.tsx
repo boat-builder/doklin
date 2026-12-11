@@ -6455,7 +6455,7 @@ export default function App() {
   // menu row that is not shown; the surfaces behind it are rendered only
   // with the group they call.
   const versionStore = backend.versions;
-  const { setup, sync, domain, access } = backend;
+  const { setup, sync, worker, access } = backend;
   // Sharing is offered where it can be done and where there is a list of
   // people to share with.
   const sharing = access && backend.shares ? { access, shares: backend.shares } : undefined;
@@ -8283,7 +8283,7 @@ export default function App() {
               : undefined
           }
           onUpdateWorker={
-            domain
+            worker
               ? () => {
                   setCloudPanelOpen(false);
                   setWorkerUpdateOpen(true);
@@ -8342,9 +8342,9 @@ export default function App() {
           }}
         />
       )}
-      {workerUpdateOpen && cloudForRoot && domain && (
+      {workerUpdateOpen && cloudForRoot && worker && (
         <WorkerUpdate
-          domain={domain}
+          worker={worker}
           cloud={cloudForRoot}
           onClose={() => setWorkerUpdateOpen(false)}
           onOpenExternal={openExternal}

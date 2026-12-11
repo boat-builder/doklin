@@ -10,7 +10,9 @@
 // The relay is stood in for here: what the worker would hand push.doklin.cc
 // for a phone whose app is closed is kept instead, each answered `sent`, and
 // listed at /__relay for a driver to read. Nothing a harness does reaches
-// the real one.
+// the real one. Nor GitHub's releases or Cloudflare's API, which the worker
+// asks when it updates itself (cloud-worker/src/update.ts): here no release
+// is out, and Cloudflare knows of no token.
 //
 //   node verify-harness/serve-worker.mjs [--no-app]   # http://localhost:8787
 //
@@ -48,6 +50,9 @@ const handed = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url.startsWith("https://github.com/boat-builder/doklin/releases/") || url.startsWith("https://api.cloudflare.com/")) {
+    return new Response("Not Found", { status: 404 });
+  }
   if (url !== RELAY) return realFetch(input, init);
   const { pushes } = JSON.parse(init.body);
   handed.push(...pushes);

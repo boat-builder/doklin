@@ -1,9 +1,10 @@
 // The browser's answer to src/backend.ts: the worker, through the picture of
 // the workspace this page holds (workspace.ts). No Tauri, and no group for
 // what a browser has none of: a copy of the workspace to sync, set up or
-// disconnect, the domain's upkeep, windows of its own, files on this
-// computer, untitled notes, version history, an updater. What it has that a
-// Mac has not is a sign-in to end (`session`).
+// disconnect, the domain's upkeep (but the worker's update, worker.ts),
+// windows of its own, files on this computer, untitled notes, version
+// history, an updater. What it has that a Mac has not is a sign-in to end
+// (`session`).
 //
 // Here a document is stored copies named by a manifest: the note, the html
 // rendition beside it and its sidecar are three files of one section. What
@@ -11,7 +12,7 @@
 // what it changes, is saving.ts's.
 
 import { SEARCH_LIMIT_MAX } from "../../cloud-worker/src/layout";
-import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "../../cloud-worker/src/wire";
+import type { LinkersAnswer, SearchAnswer, SearchIndexing, WorkerAnswer } from "../../cloud-worker/src/wire";
 import type {
   Backend,
   Cloud,
@@ -44,6 +45,7 @@ import { mintAgentLogin, mintDeviceCode, mintInvite } from "./codes";
 import { Refused, ask, askJson, deviceId } from "./http";
 import type { TagFilter } from "../tags";
 import type { Saving } from "./saving";
+import { updateWorker } from "./worker";
 import type { Workspace } from "./workspace";
 
 /** How often a search is asked again while the worker's mirror of the
@@ -523,6 +525,11 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     home: ws.root,
     htmlFrame: "/app/frame",
     access: accessOf(ws),
+    worker: {
+      status: () => askJson<WorkerAnswer>("GET", "/api/worker"),
+      connect: (_root, paste) => askJson<WorkerAnswer>("PUT", "/api/worker/cloudflare", { body: { paste } }),
+      update: (_root, onProgress) => updateWorker(onProgress),
+    },
     shares: sharesOf(ws, saving),
     session,
     shows,

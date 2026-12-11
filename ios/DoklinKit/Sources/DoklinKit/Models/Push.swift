@@ -168,7 +168,7 @@ public enum PushWords {
     public static func state(_ state: PushState, device: String, domain: String, manages: Bool, superadmin: String?) -> String {
         switch state {
         case .workerBehind:
-            let who = manages ? "Update it from a Mac." : "\(superadmin ?? "Whoever set the domain up") can update it from a Mac."
+            let who = manages ? "Update the worker, above." : "\(superadmin ?? "Whoever set the domain up") can update it."
             return "This workspace’s worker needs an update before it can notify this \(device). \(who)"
         case .workspaceOff:
             return "Off for everyone in this workspace, so nothing reaches this \(device) until Doklin is opened."

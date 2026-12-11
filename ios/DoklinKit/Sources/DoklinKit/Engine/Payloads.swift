@@ -699,12 +699,71 @@ public struct SpaceMove: Decodable, Equatable, Sendable {
     }
 }
 
-/// `cloud-progress`: a join's download, file by file.
+/// `cloud-progress`: a join's download, file by file; or, `kind` "worker",
+/// the domain's worker updating itself, a `step` at a time
+/// (engine/src/cloud/worker.rs).
 public struct CloudProgress: Decodable, Sendable {
     public let root: String
     public let kind: String
     public let done: Int
     public let total: Int
+    /// The worker's update only: files, stage, check, switch or done.
+    public let step: String?
+}
+
+/// What the domain's worker says of itself and its updates
+/// (`cloud_worker_status`, `_connect`, `_update`): the `WorkerAnswer` of
+/// cloud-worker/src/wire.ts and engine/src/cloud/remote.rs — change all three.
+public struct WorkerAnswer: Decodable, Equatable, Sendable {
+    /// The version it runs.
+    public let version: Int
+    /// It holds a Cloudflare token to update itself with.
+    public let connected: Bool
+    /// The latest Doklin release's worker; nil when GitHub didn't say.
+    public let latest: WorkerRelease?
+    /// The update under way, or the last one.
+    public let update: WorkerUpdateRow?
+
+    public init(version: Int, connected: Bool, latest: WorkerRelease?, update: WorkerUpdateRow?) {
+        self.version = version
+        self.connected = connected
+        self.latest = latest
+        self.update = update
+    }
+}
+
+public struct WorkerRelease: Decodable, Equatable, Sendable {
+    public let worker: Int
+    public let tag: String
+
+    public init(worker: Int, tag: String) {
+        self.worker = worker
+        self.tag = tag
+    }
+}
+
+/// `phase`: files, staged, switched, failed, or stopped (left mid-way past
+/// what Cloudflare keeps).
+public struct WorkerUpdateRow: Decodable, Equatable, Sendable {
+    public let phase: String
+    public let worker: Int
+    public let tag: String
+    public let files: Int
+    public let sent: Int
+    public let by: String
+    public let at: Int
+    public let error: String?
+
+    public init(phase: String, worker: Int, tag: String, files: Int, sent: Int, by: String, at: Int, error: String?) {
+        self.phase = phase
+        self.worker = worker
+        self.tag = tag
+        self.files = files
+        self.sent = sent
+        self.by = by
+        self.at = at
+        self.error = error
+    }
 }
 
 /// `cloud-notified`: what this person was told since this device last showed

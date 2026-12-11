@@ -226,6 +226,12 @@
           liftable: false,
           lifted: false,
         },
+        // The domain's worker updating itself (engine/src/cloud/worker.rs):
+        // what cloud_worker_status answers, whether it holds a Cloudflare
+        // token, and what the next connect or update rejects with, when a
+        // string. An update walks its steps as cloud-progress events and
+        // leaves the worker at the latest release's.
+        worker: { connected: false, latest: null, update: null, connectError: null, updateError: null },
         wipeResult: 42,
         // The invite the redeem door is scripted with. The engine does the
         // real parsing and the real trade (engine/src/cloud/invite.rs);
@@ -527,6 +533,10 @@
         window.__cloud.statuses = statuses;
         window.__emit("cloud-status", numbered(statuses));
       };
+      const workerAnswer = () => {
+        const w = window.__cloud.worker;
+        return { version: window.__cloud.workerVersion, connected: w.connected, latest: w.latest, update: w.update };
+      };
       const patchStatus = (root, patch) =>
         window.__setStatuses(
           window.__cloud.statuses.map((s) => (s.root === root ? { ...s, ...patch } : s)),
@@ -782,9 +792,38 @@
             case "cloud_set_workspace_push":
               patchStatus(args.root, { push: { on: args.on, signedUp: false } });
               return Promise.resolve(null);
-            case "cloud_check_worker":
-              patchStatus(args.root, { phase: "idle", workerVersion: window.__cloud.workerVersion, error: null });
-              return Promise.resolve(null);
+            case "cloud_worker_status":
+              return Promise.resolve(workerAnswer());
+            case "cloud_worker_connect": {
+              const w = window.__cloud.worker;
+              if (typeof w.connectError === "string") return Promise.reject(w.connectError);
+              w.connected = true;
+              return Promise.resolve(workerAnswer());
+            }
+            case "cloud_worker_update":
+              return (async () => {
+                const w = window.__cloud.worker;
+                const files = 5;
+                const total = files + 3;
+                const say = (step, done) => window.__emit("cloud-progress", { root: args.root, kind: "worker", step, done, total });
+                for (let done = 0; done <= files; done++) {
+                  say(done < files ? "files" : "stage", done);
+                  await new Promise((r) => setTimeout(r, 60));
+                }
+                say("check", files + 1);
+                await new Promise((r) => setTimeout(r, 60));
+                if (typeof w.updateError === "string") {
+                  w.update = { phase: "failed", worker: w.latest.worker, tag: w.latest.tag, files, sent: files, by: "m-1", at: 1, error: w.updateError };
+                  throw w.updateError;
+                }
+                say("switch", files + 2);
+                await new Promise((r) => setTimeout(r, 60));
+                window.__cloud.workerVersion = w.latest.worker;
+                w.update = { phase: "switched", worker: w.latest.worker, tag: w.latest.tag, files, sent: files, by: "m-1", at: 1, error: null };
+                patchStatus(args.root, { phase: "idle", workerVersion: w.latest.worker, error: null });
+                say("done", total);
+                return workerAnswer();
+              })();
             case "cloud_parse_invite": {
               const text = String(args.text ?? "");
               const inv = window.__cloud.invite;

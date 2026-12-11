@@ -597,7 +597,31 @@ export const spaceLeftText = (e: CloudSpaceLeftEvent, device: string): string =>
  *  renamed it, or followed it where it was moved outside the app. Paths are
  *  workspace-relative; `dir` for a folder, else one file. */
 export type CloudSpaceMovedEvent = { root: string; moves: { from: string; to: string; dir: boolean }[] };
-export type CloudProgressEvent = { root: string; kind: "upload" | "download"; done: number; total: number };
+export type CloudProgressEvent =
+  | { root: string; kind: "upload" | "download"; done: number; total: number }
+  | ({ root: string; kind: "worker" } & WorkerProgress);
+/** Where the domain's worker updating itself is (engine/src/cloud/worker.rs,
+ *  src/web/worker.ts; change both): sending the release's files, staging
+ *  the new version, checking it, switching to it, done — `done` of `total`,
+ *  which is the files and the three steps after. */
+export type WorkerProgress = { step: "files" | "stage" | "check" | "switch" | "done"; done: number; total: number };
+/** What an update of the worker under way is doing, in a line (`WorkerWords.step`,
+ *  ios/DoklinKit/Sources/DoklinKit/Models/WorkerUpdate.swift: change both). */
+export function workerStepLine(p: WorkerProgress): string {
+  const files = p.total - 3;
+  switch (p.step) {
+    case "files":
+      return `Sending the new worker’s files — ${Math.min(p.done, files)} of ${files}…`;
+    case "stage":
+      return "Putting the new worker beside the running one…";
+    case "check":
+      return "Checking that the new worker answers as it should…";
+    case "switch":
+      return "Switching everyone to the new worker…";
+    case "done":
+      return "Done.";
+  }
+}
 /** What this person was told since this device last showed them anything,
  *  newest first. Each notification is in one of these at most; none is for
  *  what was there before the device first heard, was read somewhere else
