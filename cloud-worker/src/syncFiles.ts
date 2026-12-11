@@ -97,7 +97,9 @@ export async function getFiles(env: Env, url: URL): Promise<Response> {
   const db = await dbOf(env);
   const head = await readHead(db, spaceOf(env));
   if (!head) return notBound();
-  const whole = since === 0 || since < head.horizon;
+  // Past the list's own number, the device read another list than this one
+  // — a domain wiped and bound again: it reads this one whole.
+  const whole = since === 0 || since < head.horizon || since > head.seq;
   // A whole list read from where its last page ended; one that becomes
   // whole between two pages starts over.
   const from = after && after.whole === whole ? { seq: after.seq, fid: after.fid } : null;

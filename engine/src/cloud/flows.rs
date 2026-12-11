@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::space::Reach;
 use super::unit::{FileState, WorkspaceState};
+use super::list;
 use super::manifest::{Manifest, ManifestFile};
 use super::remote::{Bound, Remote, RemoteError, WorkspaceRecord};
 use super::scan::{
@@ -73,17 +74,14 @@ pub async fn bind_domain<R: Remote>(remote: &Arc<R>, name: &str, device_name: &s
 }
 
 /// After a won bind: read + hash + upload everything under `root`, a few
-/// files in flight at a time, then publish the first manifest over the
-/// empty one the bind created, every file signed `by` — the member id of
-/// the person connecting. Returns the engine state to start from (its base
-/// copies written under `state_dir/base`).
-#[allow(clippy::too_many_arguments)]
+/// files in flight at a time, then write every file into the empty list the
+/// bind made, each signed `by` — the member id of the person connecting.
+/// Returns the engine state to start from (its base copies written under
+/// `state_dir/base`).
 pub async fn seed_upload<R: Remote>(
     remote: &Arc<R>,
     root: &Path,
     state_dir: &Path,
-    name: &str,
-    manifest_etag0: &str,
     by: &str,
     events: &Arc<dyn Events>,
     progress_root: &str,
@@ -94,7 +92,11 @@ pub async fn seed_upload<R: Remote>(
     let total = scan.len();
     let _ = std::fs::create_dir_all(state_dir.join("base"));
 
-    let mut manifest = Manifest { name: name.to_string(), seq: 1, ..Default::default() };
+    // The list as the bind made it: what the first change is made over.
+    let (empty, seq0) = list::read(remote.as_ref(), &Manifest::default(), None)
+        .await?
+        .ok_or_else(|| FlowError::Other("the domain returned no file list".into()))?;
+    let mut manifest = empty.clone();
     let mut states: BTreeMap<String, FileState> = BTreeMap::new();
     let mut uploads: Vec<(String, String, Vec<u8>, ScanEntry)> = Vec::new(); // (fid, rel, bytes, entry)
     for (rel, entry) in &scan {
@@ -147,13 +149,12 @@ pub async fn seed_upload<R: Remote>(
         );
     }
 
-    let etag = remote
-        .put_manifest(&manifest, manifest_etag0)
+    let seq = list::write(remote.as_ref(), &empty, seq0, &manifest)
         .await
-        .map_err(|e| FlowError::Other(format!("publish the manifest: {}", e)))?;
+        .map_err(|e| FlowError::Other(format!("write the file list: {}", e)))?;
 
     Ok(WorkspaceState {
-        manifest_etag: Some(etag),
+        seq: Some(seq),
         manifest,
         files: states,
         ..Default::default()
@@ -171,10 +172,9 @@ pub async fn seed_download<R: Remote>(
     events: &Arc<dyn Events>,
     progress_root: &str,
 ) -> Result<WorkspaceState, FlowError> {
-    let (manifest, etag) = remote
-        .fetch_manifest(None)
+    let (manifest, seq) = list::read(remote.as_ref(), &Manifest::default(), None)
         .await?
-        .ok_or_else(|| FlowError::Other("the domain returned no manifest".into()))?;
+        .ok_or_else(|| FlowError::Other("the domain returned no file list".into()))?;
 
     if dest.exists() {
         let occupied = std::fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(true);
@@ -188,10 +188,7 @@ pub async fn seed_download<R: Remote>(
     std::fs::create_dir_all(dest).map_err(|e| FlowError::Other(format!("create {}: {}", dest.display(), e)))?;
     let _ = std::fs::create_dir_all(state_dir.join("base"));
 
-    // What syncs, and nothing else: a manifest written before the rule may
-    // still name a picture, and this folder will never hold one from here.
-    let wanted: Vec<(String, ManifestFile)> =
-        manifest.files.iter().filter(|(_, f)| crate::syncs(&f.path)).map(|(fid, f)| (fid.clone(), f.clone())).collect();
+    let wanted: Vec<(String, ManifestFile)> = manifest.files.iter().map(|(fid, f)| (fid.clone(), f.clone())).collect();
     let total = wanted.len();
     let mut done = 0usize;
     let mut states: BTreeMap<String, FileState> = BTreeMap::new();
@@ -231,7 +228,7 @@ pub async fn seed_download<R: Remote>(
     }
 
     Ok(WorkspaceState {
-        manifest_etag: Some(etag),
+        seq: Some(seq),
         manifest,
         files: states,
         ..Default::default()

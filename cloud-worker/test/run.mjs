@@ -1317,6 +1317,7 @@ await test("files: the list from nothing, the rows changed since a number, a cha
   assert.equal(first.status, 200);
   assert.deepEqual(first.json, { files: [], whole: true, seq: 1, name: "Notes", pages: {}, mounts: {}, tags: null }, "every part, whole, from nothing");
   assert.deepEqual((await call("/api/files?since=1", { token: OWNER })).json, { files: [], seq: 1, name: "Notes" }, "nothing since: no row, and no part");
+  assert.equal((await call("/api/files?since=9", { token: OWNER })).json.whole, true, "a number past the list's is another list's: read whole");
 
   const put1 = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 1, files: [{ id: "f-doc1", base: null, ...fileEntry("Projects/plan.md", 1, "v1") }] } });
   assert.deepEqual([put1.status, put1.json], [200, { seq: 2 }], put1.text);

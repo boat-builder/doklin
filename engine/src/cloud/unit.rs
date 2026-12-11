@@ -19,7 +19,7 @@ use serde_json::json;
 use super::engine::{PublishRequest, Trash};
 use super::manifest::{
     clean_text, dedupe_paths, random_slug, unique_slug, valid_rel_path, valid_slug, Manifest, ManifestFile, Mount,
-    PublicEntry, SpaceKind, Tombstone, MANIFEST_VERSION, MAX_DESC_LEN, MAX_NAME_LEN, MAX_TITLE_LEN,
+    PublicEntry, SpaceKind, Tombstone, MAX_DESC_LEN, MAX_TITLE_LEN,
 };
 use super::mentions::{counts_of, newly_mentioned};
 use super::merge::{conflict_copy_path, merge_texts, MergeOutcome};
@@ -41,8 +41,9 @@ use crate::versions::store::Snapshot as VersionSnapshot;
 
 /* ---------- Tunables ---------- */
 
-/// Tombstones older than this get dropped from the manifest by whoever
-/// writes it next.
+/// How long a removed file's row is kept: past it, this device lets go of
+/// it, and the worker does by its own clock (`GONE_TTL_MS`,
+/// cloud-worker/src/files.ts — change both).
 const TOMBSTONE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Mass-delete valve: if more than this share of a section vanishes in one
 /// scan (and more than a handful of files), don't propagate — hold and ask.
@@ -104,9 +105,12 @@ pub struct PendingPublic {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct WorkspaceState {
-    /// Etag of the last manifest this device applied.
-    pub manifest_etag: Option<String>,
-    /// The manifest as of that etag — what remote diffs compare against.
+    /// The number of the section's file list this device read it at: what
+    /// it reads the changes since, and makes its own over. None for a list
+    /// it has not read, which it reads whole.
+    #[serde(default)]
+    pub seq: Option<u64>,
+    /// The list as of that number — what remote diffs compare against.
     pub manifest: Manifest,
     /// fileId -> last-synced local state.
     pub files: BTreeMap<String, FileState>,
@@ -329,7 +333,7 @@ pub(crate) struct Unit<R: Remote> {
     /// The manifest fetched for the cycle about to run (`fetch`), so the
     /// engine can read it — who it names, what moved away — before the
     /// cycle applies it.
-    pub incoming: Option<(Manifest, String)>,
+    pub incoming: Option<(Manifest, u64)>,
     /// Deletions held back by the mass-delete valve, waiting for a user go.
     pub held_deletes: Vec<String>,
     allow_mass_delete: bool,
@@ -489,18 +493,19 @@ impl<R: Remote> Unit<R> {
         let _ = write_json(&self.state_dir.join("state.json"), &self.state);
     }
 
-    /// Where the domain is, for the cycle about to run: the manifest when it
-    /// moved since the one this unit applied, that one again when it did not.
+    /// Where the domain is, for the cycle about to run: the file list with
+    /// what changed since the one this unit applied, that one again when
+    /// nothing did.
     pub(crate) async fn fetch(&mut self) -> RemoteResult<()> {
-        let fetched = self.remote.fetch_manifest(self.state.manifest_etag.as_deref()).await?;
+        let fetched = super::list::read(self.remote.as_ref(), &self.state.manifest, self.state.seq).await?;
         self.incoming = Some(match fetched {
             Some(found) => found,
-            None => (self.state.manifest.clone(), self.state.manifest_etag.clone().unwrap_or_default()),
+            None => (self.state.manifest.clone(), self.state.seq.unwrap_or_default()),
         });
         Ok(())
     }
 
-    /// The freshest manifest this unit has seen: the one waiting to be
+    /// The freshest file list this unit has seen: the one waiting to be
     /// applied, else the one it applied.
     pub(crate) fn view(&self) -> &Manifest {
         self.incoming.as_ref().map(|(m, _)| m).unwrap_or(&self.state.manifest)
@@ -587,7 +592,7 @@ impl<R: Remote> Unit<R> {
         self.state.owed.clear();
         self.state.pending_new.clear();
         self.state.manifest = Manifest::default();
-        self.state.manifest_etag = None;
+        self.state.seq = None;
         self.deferred.clear();
         self.held_deletes.clear();
         self.poke = true;
@@ -663,10 +668,10 @@ impl<R: Remote> Unit<R> {
         let mut refused: HashSet<String> = HashSet::new();
         self.cycles += 1;
         self.poke = false;
-        // A section this device has not applied a manifest of yet: a folder
+        // A section this device has not applied a list of yet: a folder
         // resumed in place, a section seen for the first time. What it
         // sends then is what was already there, and tells nobody.
-        let first = self.state.manifest_etag.is_none();
+        let first = self.state.seq.is_none();
         let cutoff = now_ms().saturating_sub(UPLOADED_TTL_MS);
         self.state.uploaded.retain(|_, at| *at >= cutoff);
         // What the bulk lane gives this cycle, once asked: a lost race goes
@@ -679,7 +684,7 @@ impl<R: Remote> Unit<R> {
             if self.incoming.is_none() {
                 self.fetch().await?;
             }
-            let Some((remote_manifest, remote_etag)) = self.incoming.take() else { break };
+            let Some((remote_manifest, remote_seq)) = self.incoming.take() else { break };
 
             // 2. Apply remote-only changes to disk (downloads, renames,
             //    deletions). Local-vs-remote overlap is decided inside.
@@ -693,7 +698,7 @@ impl<R: Remote> Unit<R> {
             self.waiting = held + self.state.owed.len() as u32;
             self.owes = self.waiting > 0;
 
-            // 3½. What the manifest would become, the public map folded in
+            // 3½. What the list would become, the public map folded in
             //     (the pages of files that went with them, pending ops
             //     overlaid).
             let mut next = remote_manifest.clone();
@@ -705,25 +710,21 @@ impl<R: Remote> Unit<R> {
             folded.tags = self.fold_tags(&mut next);
             let public_changed = next.public != remote_manifest.public || next.mounts != remote_manifest.mounts;
             let tags_changed = next.tags != remote_manifest.tags;
-            // A manifest from before the md + html rule still names files
-            // nobody syncs, and one of an older format is one the worker's
-            // own writes can't change: the first write cleans it.
-            let cleans = !in_scope(&remote_manifest) || remote_manifest.version < MANIFEST_VERSION;
 
             // Remote moved under us but we have nothing to say: adopt theirs.
-            if staged.is_empty() && !public_changed && !tags_changed && !cleans {
-                // Ops that resolved to exactly what the manifest already says
-                // are spent — a CAS carrying no change would be pure waste.
+            if staged.is_empty() && !public_changed && !tags_changed {
+                // Ops that resolved to exactly what the list already says
+                // are spent — a change carrying nothing would be pure waste.
                 self.clear_folded(&folded);
                 self.state.mount_ops.retain(|id, dir| remote_manifest.mounts.get(id).map(|m| &m.dir) != Some(dir));
                 self.state.manifest = remote_manifest;
-                self.state.manifest_etag = Some(remote_etag);
+                self.state.seq = Some(remote_seq);
                 self.persist_state();
                 return Ok(changed_paths);
             }
 
             // 4. Upload content first (idempotent, content-addressed), then
-            //    try to win the manifest. A new file's id is written down
+            //    the change of the list. A new file's id is written down
             //    before its bytes go, and each upload once it has landed: a
             //    push cut short anywhere resumes with what it already sent.
             for push in staged.pushes.iter().filter(|p| p.new) {
@@ -747,9 +748,9 @@ impl<R: Remote> Unit<R> {
             }
             self.persist_state();
 
-            match self.remote.put_manifest(&next, &remote_etag).await {
-                Ok(new_etag) => {
-                    // The ops the manifest now carries are done; unresolved
+            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &next).await {
+                Ok(held_at) => {
+                    // The ops the list now carries are done; unresolved
                     // ones (a page for a file that hasn't landed yet) stay
                     // pending for a later cycle.
                     self.clear_folded(&folded);
@@ -759,13 +760,14 @@ impl<R: Remote> Unit<R> {
                     if !first {
                         self.queue_mentions(&staged, &next, ctx);
                     }
-                    self.commit_staged(&staged, &next, new_etag);
+                    self.commit_staged(&staged, &next, held_at);
                     changed_paths.extend(staged.pushes.iter().map(|p| self.ws_rel(&p.path)));
                     return Ok(changed_paths);
                 }
                 Err(RemoteError::Conflict) if attempt + 1 < CAS_ATTEMPTS => {
-                    // Someone else landed first — reconcile again from their
-                    // reality. What went up stays up, and is not sent again.
+                    // Someone else changed what this was made over first —
+                    // reconcile again from their reality. What went up stays
+                    // up, and is not sent again.
                     continue;
                 }
                 Err(RemoteError::Taken(slugs)) if attempt + 1 < CAS_ATTEMPTS => {
@@ -774,7 +776,7 @@ impl<R: Remote> Unit<R> {
                     // goes again over the same remote state.
                     self.give_up(&slugs, ctx);
                     refused.extend(slugs);
-                    self.incoming = Some((remote_manifest, remote_etag));
+                    self.incoming = Some((remote_manifest, remote_seq));
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -1633,18 +1635,6 @@ impl<R: Remote> Unit<R> {
     /// id the domain says this device signs in as. Entries it does not touch
     /// keep the `by` they carry.
     fn build_manifest(&self, next: &mut Manifest, staged: &Staged, ctx: &Ctx<'_>) {
-        next.version = MANIFEST_VERSION;
-        next.seq += 1;
-        if next.name.is_empty() {
-            next.name = self.name.clone();
-        }
-        next.name = super::manifest::cap_utf16(&next.name, MAX_NAME_LEN);
-        // Only what syncs is in a manifest. One written before that rule is
-        // cleaned here: every device has already forgotten those files
-        // (`forget_out_of_scope`), so leaving the manifest deletes nothing.
-        next.files.retain(|_, f| crate::syncs(&f.path));
-        next.tombstones.retain(|_, t| crate::syncs(&t.path));
-
         for push in &staged.pushes {
             let prev = next.files.get(&push.file_id);
             let tomb_rev = next.tombstones.get(&push.file_id).map(|t| t.rev).unwrap_or(0);
@@ -1712,7 +1702,8 @@ impl<R: Remote> Unit<R> {
         // manifest stays valid; the loser's device renames on next apply.
         dedupe_paths(next);
 
-        // Elderly tombstones age out with whoever writes next.
+        // Elderly tombstones age out here as they do on the domain, each by
+        // its own clock: letting one go is never a change sent.
         let cutoff = now_ms().saturating_sub(TOMBSTONE_TTL_MS);
         next.tombstones.retain(|_, t| t.ts >= cutoff);
     }
@@ -1953,7 +1944,7 @@ impl<R: Remote> Unit<R> {
     /// file is recorded as the scan saw it before its bytes were read, never
     /// as it is now: a save made while the push was on its way would read as
     /// synced, and stay on this device.
-    fn commit_staged(&mut self, staged: &Staged, next: &Manifest, etag: String) {
+    fn commit_staged(&mut self, staged: &Staged, next: &Manifest, seq: u64) {
         for push in &staged.pushes {
             if let Some(rf) = next.files.get(&push.file_id) {
                 let (size, mtime_ms) = push.seen;
@@ -1979,7 +1970,7 @@ impl<R: Remote> Unit<R> {
             let _ = std::fs::remove_file(self.base_path(fid));
         }
         self.state.manifest = next.clone();
-        self.state.manifest_etag = Some(etag);
+        self.state.seq = Some(seq);
         self.persist_state();
     }
 
@@ -2254,14 +2245,6 @@ fn other_version(next: &Manifest, path: &str) -> Option<String> {
 /// counts, and a count is still a count.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Whether a manifest names only what syncs, and each page a document it
-/// holds.
-fn in_scope(m: &Manifest) -> bool {
-    m.files.values().all(|f| crate::syncs(&f.path))
-        && m.tombstones.values().all(|t| crate::syncs(&t.path))
-        && m.public.values().all(|e| m.files.get(&e.file).is_some_and(|f| crate::is_document(&f.path)))
 }
 
 /// Forget every file a unit's state holds that does not sync — its record

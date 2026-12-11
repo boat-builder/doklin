@@ -41,7 +41,7 @@ use super::manifest::{
 use super::mentions::MENTION_DOCS;
 use super::merge::conflict_copy_path;
 use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
-use super::BUNDLED_WORKER_VERSION;
+use super::MINIMUM_WORKER;
 use super::push::{self, SharedPush};
 use super::remote::{
     Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
@@ -563,10 +563,10 @@ pub struct Engine<R: Remote> {
     error: Option<String>,
     last_sync_ms: Option<u64>,
     paused: bool,
-    /// Set when the worker answered `426`: the worker version we saw it at.
-    /// Cycles stop until `/api/meta` reports a newer worker, or the one this
-    /// app was built with (`worker_caught_up`).
-    outdated: Option<u32>,
+    /// The domain's worker is older than this app syncs with
+    /// (`MINIMUM_WORKER`): cycles stop until `/api/meta` reports one that is
+    /// not.
+    outdated: bool,
     /// Set when the worker answered `410`: this app is older than the domain
     /// answers. Cycles stop until a probe is answered — after the update,
     /// which restarts the app, or once the domain's minimum comes down.
@@ -710,7 +710,7 @@ impl<R: Remote> Engine<R> {
             error: None,
             last_sync_ms: None,
             paused: false,
-            outdated: None,
+            outdated: false,
             too_old: false,
             worker_version: None,
             me: None,
@@ -885,10 +885,10 @@ impl<R: Remote> Engine<R> {
         !self.waiting_on_update() && self.me.is_some()
     }
 
-    /// One side is too old for the other: the worker for this app (`426`,
-    /// a worker from before the limits) or this app for the worker (`410`).
+    /// One side is too old for the other: the worker for this app
+    /// (`MINIMUM_WORKER`) or this app for the worker (`410`).
     fn waiting_on_update(&self) -> bool {
-        self.outdated.is_some() || self.too_old
+        self.outdated || self.too_old
     }
 
     /// Library's unit.
@@ -1610,24 +1610,19 @@ impl<R: Remote> Engine<R> {
                 self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
                 self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
                 self.people_at = Some(Instant::now());
-                if let Some(seen_at) = self.outdated {
-                    if worker_caught_up(meta.version, seen_at) {
-                        self.outdated = None;
-                    }
+                if let Some(limits) = meta.limits {
+                    lock(&self.pacer).set_limits(limits);
                 }
-                match meta.limits {
-                    Some(limits) => lock(&self.pacer).set_limits(limits),
-                    // A worker from before the request limits: everything this
-                    // engine sends assumes them, so it waits for the update.
-                    None if self.outdated.is_none() => {
-                        self.outdated = Some(meta.version);
-                        self.set_status(
-                            Phase::WorkerOutdated,
-                            Some(format!("this {}'s changes are waiting on a worker update", self.cfg.device_kind)),
-                        );
-                    }
-                    None => {}
+                // A worker older than this app syncs with reads nothing this
+                // engine would send it: it waits for the update.
+                let behind = meta.version < MINIMUM_WORKER;
+                if behind && !self.outdated {
+                    self.set_status(
+                        Phase::WorkerOutdated,
+                        Some(format!("this {}'s changes are waiting on a worker update", self.cfg.device_kind)),
+                    );
                 }
+                self.outdated = behind;
                 Ok(())
             }
             // Until the domain has answered once, the probe is the only
@@ -1828,7 +1823,6 @@ impl<R: Remote> Engine<R> {
                             RemoteError::Offline(_)
                                 | RemoteError::Unauthorized
                                 | RemoteError::Removed
-                                | RemoteError::Outdated(_)
                                 | RemoteError::TooOld(_)
                         );
                         if failure.is_none() {
@@ -1874,7 +1868,7 @@ impl<R: Remote> Engine<R> {
         }
         self.remote.usage().save();
         match failure {
-            None | Some(RemoteError::Conflict) | Some(RemoteError::Outdated(_)) | Some(RemoteError::TooOld(_)) => Ok(()),
+            None | Some(RemoteError::Conflict) | Some(RemoteError::TooOld(_)) => Ok(()),
             Some(e) => Err(e),
         }
     }
@@ -1933,13 +1927,6 @@ impl<R: Remote> Engine<R> {
             // It has no status of its own: the task loop ends the engine, and
             // the workspace leaves this Mac — row and all — a moment later.
             RemoteError::Removed => self.heard_removed(),
-            RemoteError::Outdated(m) => {
-                self.outdated = Some(self.worker_version.unwrap_or(0));
-                self.set_status(
-                    Phase::WorkerOutdated,
-                    Some(format!("this {}'s changes are waiting on a worker update ({})", self.cfg.device_kind, m)),
-                );
-            }
             RemoteError::TooOld(m) => {
                 self.too_old = true;
                 self.set_status(Phase::AppOutdated, Some(m.clone()));
@@ -2401,12 +2388,12 @@ impl<R: Remote> Engine<R> {
             order.extend(ready);
         }
 
-        // Where a share sits is the manifest of the section it sits in's to
-        // say: read the one the list speaks of before placing by it.
+        // Where a share sits is the file list of the section it sits in's
+        // to say: read the one the spaces speak of before placing by it.
         for parent in order.iter().filter(|p| order.iter().any(|s| s.parent.as_deref() == Some(p.id.as_str()))) {
             if let Some(unit) = self.units.get_mut(&parent.id) {
-                // …and the one a share was just made in, whatever the list said of it.
-                let stale = unit.state.manifest_etag.as_deref() != Some(parent.etag.as_str()) || made_in.as_deref() == Some(parent.id.as_str());
+                // …and the one a share was just made in, whatever the spaces said of it.
+                let stale = unit.state.seq != Some(parent.seq) || made_in.as_deref() == Some(parent.id.as_str());
                 if unit.incoming.is_none() && stale {
                     let _ = unit.fetch().await; // a failure is the cycle's to report
                 }
@@ -3909,7 +3896,7 @@ impl<R: Remote> Engine<R> {
         }
 
         let mut moved: BTreeSet<String> = BTreeSet::new();
-        if Some(poll.manifest_etag.as_str()) != self.library().state.manifest_etag.as_deref() {
+        if Some(poll.seq) != self.library().state.seq {
             moved.insert(LIBRARY.to_string());
         }
         if listed {
@@ -3919,7 +3906,7 @@ impl<R: Remote> Engine<R> {
                 let behind = self
                     .units
                     .get(&entry.id)
-                    .is_some_and(|unit| unit.state.manifest_etag.as_deref() != Some(entry.etag.as_str()));
+                    .is_some_and(|unit| unit.state.seq != Some(entry.seq));
                 if behind {
                     moved.insert(entry.id.clone());
                 }
@@ -4436,16 +4423,6 @@ impl<R: Remote> Engine<R> {
 }
 
 /// A number in [0, 1), for the retry clock's jitter.
-/// Whether the worker `/api/meta` reports takes what this app writes again,
-/// after a `426` heard while it was at `seen_at`: a newer one than that, or
-/// the one this app was built with. Seen at that one already means the `426`
-/// came from an isolate still running the worker before an update — for a
-/// minute or so after one, Cloudflare answers some requests with either — so
-/// waiting for a newer one would wait for a release.
-fn worker_caught_up(now: u32, seen_at: u32) -> bool {
-    now > seen_at || now >= BUNDLED_WORKER_VERSION
-}
-
 fn unit_random() -> f64 {
     let mut buf = [0u8; 4];
     let _ = getrandom::getrandom(&mut buf);

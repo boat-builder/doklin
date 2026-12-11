@@ -40,6 +40,7 @@ mod flows;
 pub mod invite;
 pub mod layout;
 pub mod link;
+mod list;
 pub mod manifest;
 mod mentions;
 mod merge;
@@ -96,6 +97,11 @@ use status::{
 /// cloud-worker/src/version.ts by build.rs — the number the update badge
 /// compares a domain's `/api/meta` against.
 pub const BUNDLED_WORKER_VERSION: u32 = parse_u32(env!("DOKLIN_WORKER_VERSION"));
+
+/// The oldest worker this app syncs with, parsed out of the same file: on a
+/// domain whose worker is older, the engine sends nothing and waits in
+/// `WorkerOutdated` until it is updated.
+pub const MINIMUM_WORKER: u32 = parse_u32(env!("DOKLIN_MINIMUM_WORKER"));
 
 /// The first worker an app offers a new private library on, parsed out of
 /// cloud-worker/src/version.ts by build.rs. The Mac and a browser read the
@@ -1180,7 +1186,7 @@ pub async fn cloud_connect(
     let _ = std::fs::remove_dir_all(&sdir);
     let events = core.events();
     let library = space::top(&root_path, space::LIBRARY_DIR);
-    let state = flows::seed_upload(&remote, &library, &sdir, &name, &bound.manifest_etag, &me, &events, &root)
+    let state = flows::seed_upload(&remote, &library, &sdir, &me, &events, &root)
         .await
         .map_err(|e| flows::describe(&domain, e))?;
     write_json(&sdir.join("state.json"), &state).map_err(|e| format!("save the sync state: {}", e))?;
