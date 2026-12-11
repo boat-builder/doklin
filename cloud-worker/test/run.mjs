@@ -12069,7 +12069,18 @@ await test("files move: once everyone is on the new worker, the update's last st
     "spaces/p-11111111/manifest.json",
     JSON.stringify({ version: 7, seq: 4, files: { "f-mine0001": file("Projects/Note.md", 2, "dddddddddddddddd") }, mounts: { "s-0000aaaa": { dir: "Projects", rev: 1, by } } }),
   );
-  await here.DATA.put("spaces/s-0000aaaa/manifest.json", JSON.stringify({ version: 7, seq: 2, name: "Shared", files: { "f-gone0001": file("Old.md", 3, "eeeeeeeeeeeeeeee") } }));
+  // A share nobody has written since manifest v6: in the Trash, say. Its
+  // file's page carries over; its folder's page has no file and stays behind.
+  await here.DATA.put(
+    "spaces/s-0000aaaa/manifest.json",
+    JSON.stringify({
+      version: 6,
+      seq: 2,
+      name: "Shared",
+      files: { "f-gone0001": file("Old.md", 3, "eeeeeeeeeeeeeeee") },
+      public: { "old-page": { kind: "file", file: "f-gone0001", path: "Old.md", title: "Old", by, at: 4 }, "a-folder": { kind: "dir", path: "", by, at: 5 } },
+    }),
+  );
   // Two files whose paths differ only in case: no manifest the old worker
   // stored could hold it, and the move refuses it rather than choose.
   const broken = { version: 7, seq: 1, files: { "f-twin0001": file("Twin.md", 1, "ffffffffffffffff"), "f-twin0002": file("twin.md", 1, "ffffffffffffffff") } };
@@ -12084,7 +12095,7 @@ await test("files move: once everyone is on the new worker, the update's last st
   for (const id of ["p-11111111", "s-0000aaaa", "s-0000bbbb", "s-0000cccc"]) {
     here.DB.run("INSERT INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)", by, id, by, at);
   }
-  here.DB.run("INSERT INTO addresses (slug, space_id) VALUES ('home', ''), ('plan', ''), ('stray', 's-0000aaaa')");
+  here.DB.run("INSERT INTO addresses (slug, space_id) VALUES ('home', ''), ('plan', ''), ('stray', 's-0000aaaa'), ('old-page', 's-0000aaaa'), ('a-folder', 's-0000aaaa')");
 
   const MOVING = "This domain is finishing its worker update, and sync carries on once it has. If this lasts, the workspace's superadmin finishes it from Update the worker.";
   const finish = () => ask("/api/worker/update/finish", token, { method: "POST" });
@@ -12136,6 +12147,9 @@ await test("files move: once everyone is on the new worker, the update's last st
   const mine = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/p-11111111");
   assert.deepEqual(Object.values(mine.files).map((f) => f.path), ["Projects/Note.md"]);
   assert.deepEqual(mine.mounts, { "s-0000aaaa": { dir: "Projects", rev: 1, by } });
+  const shared = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000aaaa");
+  assert.deepEqual(Object.values(shared.files).map((f) => f.path), ["Old.md"]);
+  assert.deepEqual(shared.public, { "old-page": { file: "f-gone0001", title: "Old", by, at: 4 } }, "the v6 list's file page, as today's");
   assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000bbbb")).files), [], "the share never written is an empty list");
   assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000cccc")).files), ["f-twin0001"]);
   assert.deepEqual(

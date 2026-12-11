@@ -119,9 +119,11 @@ row says every list has moved. A call keeps the manifest beside itself
 (`manifest.v7.json`), swaps `manifest.json` for `{"version":8}` on its etag,
 which an older worker or app refuses rather than read as a list, then stores
 its rows, pages, mounts, name and tags in one batch that reads them back and
-fails whole when they differ. What no longer syncs (`syncs`) stays behind, and
-so do pages `addresses` gives another section; anything else the manifest
-breaks the rules with stops the move in a sentence. Never off `/api/meta`: the
+fails whole when they differ. A manifest left at an earlier version (one
+nobody wrote since, such as a section in the Trash) is read as today's. What
+no longer syncs (`syncs`) stays behind, and so do a folder's pages and pages
+`addresses` gives another section; anything else the manifest breaks the
+rules with stops the move in a sentence. Never off `/api/meta`: the
 update's check asks the staged version that while the old one still writes
 manifests.
 Rules and traps: [docs/cloud.md](../docs/cloud.md) *Worker versions and updates*.

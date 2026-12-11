@@ -27,11 +27,12 @@
 // 503 with a sentence (`Moving`, workspace.ts `dbOf`), which every client
 // tries again on.
 //
+// A manifest is read as today's whatever earlier version it was left at.
 // What today's rules no longer sync (`syncs`, layout.ts) stays behind, and
-// so does a page of a file that does, or one the domain's address list gives
-// another section (`addresses`); anything else a manifest breaks the rules
-// with stops the move, in a sentence, before anything of that section is
-// stored.
+// so does a page of a file that does, a folder's page, or one the domain's
+// address list gives another section (`addresses`); anything else a manifest
+// breaks the rules with stops the move, in a sentence, before anything of
+// that section is stored.
 //
 // The cleanup release removes this file, the kept manifests, `addresses` and
 // `spaces.etag`.
@@ -128,6 +129,10 @@ export function movedList(text: string | null, of: ManifestOf, addresses: Readon
     if (parsed[part] !== undefined && !isObject(parsed[part])) return `its ${part} is not an object`;
   }
   const m = parsed as Manifest;
+  // A list nobody has written since an earlier release is still at that
+  // release's version: a section in the Trash, say. Its file's pages carry
+  // over, and a folder's page (none since version 7) has no file.
+  const older = Number.isInteger(m.version) && m.version < MANIFEST_VERSION;
   // What no longer syncs stays behind, with its pages; a page goes with a
   // section only where the domain's addresses say it is that section's.
   const files = Object.fromEntries(Object.entries(m.files ?? {}).filter(([, f]) => !(f && typeof f.path === "string" && !syncs(f.path))));
@@ -135,9 +140,11 @@ export function movedList(text: string | null, of: ManifestOf, addresses: Readon
     Object.entries(m.tombstones ?? {}).filter(([id, t]) => !Object.hasOwn(files, id) && !(t && typeof t.path === "string" && !syncs(t.path))),
   );
   const pages = Object.fromEntries(
-    Object.entries(m.public ?? {}).filter(([slug, p]) => addresses.has(slug) && p && typeof p.file === "string" && Object.hasOwn(files, p.file)),
+    Object.entries(m.public ?? {})
+      .filter(([slug, p]) => addresses.has(slug) && p && typeof p.file === "string" && Object.hasOwn(files, p.file))
+      .map(([slug, p]) => [slug, { file: p.file, title: p.title, desc: p.desc, root: p.root, by: p.by, at: p.at }]),
   );
-  const list: Manifest = { ...m, files, tombstones, public: pages };
+  const list: Manifest = { ...m, ...(older ? { version: MANIFEST_VERSION } : {}), files, tombstones, public: pages };
   const problem = validateManifest(list, of);
   if (problem) return problem.error;
 
