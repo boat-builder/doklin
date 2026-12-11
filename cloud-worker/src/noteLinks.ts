@@ -88,14 +88,18 @@ function read(md: string): WrittenLink[] {
   // The parser reads `\r\n` as `\n`, so places in such a text are not its own.
   const placeable = !md.includes("\r");
   const out: WrittenLink[] = [];
-  // How far into the text the tokens read so far reach: each one is found
-  // from there, so a link's place is its own and not an earlier copy of it.
+  // How far into the text the tokens read so far reach, and where the block
+  // they are in ends: each one is found between the two, so a link's place
+  // is its own and not a copy of it elsewhere.
   let cursor = 0;
+  let end = md.length;
   const find = (raw: string): number => {
     const i = placeable ? md.indexOf(raw, cursor) : -1;
-    if (i >= 0) cursor = i + raw.length;
+    if (i < 0 || i + raw.length > end) return -1;
+    cursor = i + raw.length;
     return i;
   };
+  const { blocks, unread } = lexed(md);
   const visit = (tokens: readonly Token[]): void => {
     for (const t of tokens) {
       if (t.type === "link") {
@@ -112,11 +116,45 @@ function read(md: string): WrittenLink[] {
       }
       const inside = childrenOf(t);
       if (inside) visit(inside);
-      else find(t.raw);
+      // A source left unread holds no link, and is not looked for: as its
+      // token has it, it may not be the text's own (a list item's lines
+      // lose their indent), and be found as a copy further on.
+      else if (!unread.has((t as { tokens?: Token[] }).tokens ?? NONE)) find(t.raw);
     }
   };
-  visit(new Lexer({ gfm: true }).lex(md));
+  // The text's blocks follow one another, each as written, so each block's
+  // tokens are looked for in it alone — while they do.
+  let at = 0;
+  let tiled = placeable;
+  for (const block of blocks) {
+    tiled = tiled && md.startsWith(block.raw, at);
+    cursor = tiled ? Math.max(cursor, at) : cursor;
+    end = tiled ? at + block.raw.length : md.length;
+    visit([block]);
+    at += block.raw.length;
+  }
   return out;
+}
+
+const NONE: Token[] = [];
+
+/** The text's blocks as the lexer's own `lex` makes them, except that a
+ *  block's inline source is read only where it can hold a link: where it
+ *  has a `[`. Reading those sources is most of the work, and most of a note
+ *  is prose without one. One with a `<` is read too, since a tag changes how
+ *  the sources after it read (`state.inLink`). `unread` is the tokens of
+ *  each source left unread, which stay empty. */
+function lexed(md: string): { blocks: Token[]; unread: ReadonlySet<Token[]> } {
+  const lexer = new Lexer({ gfm: true });
+  lexer.blockTokens(md.replace(/\r\n?/g, "\n"), lexer.tokens);
+  const queued = lexer as unknown as { inlineQueue: { src: string; tokens: Token[] }[] };
+  const unread = new Set<Token[]>();
+  for (const { src, tokens } of queued.inlineQueue) {
+    if (src.includes("[") || src.includes("<")) lexer.inlineTokens(src, tokens);
+    else unread.add(tokens);
+  }
+  queued.inlineQueue = [];
+  return { blocks: lexer.tokens, unread };
 }
 
 const shift = ([a, b]: [number, number], by: number): [number, number] => [a + by, b + by];
