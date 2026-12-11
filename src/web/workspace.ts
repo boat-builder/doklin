@@ -1,9 +1,11 @@
 // The browser version's picture of the workspace: what the worker last said,
 // held in memory, and what the UI is told of it.
 //
-// A browser keeps no copy of the workspace. It holds the manifest of every
+// A browser keeps no copy of the workspace. It holds the file list of every
 // section its person can open — Library, their My files, and everything
-// shared by them or with them — and reads a document's stored copy when
+// shared by them or with them — read by number as a Mac's engine reads it
+// (engine/src/cloud/list.rs; the worker's side, cloud-worker/src/syncFiles.ts:
+// change all three), and reads a document's stored copy when
 // the document is opened. From those and the poll it tells the UI what the
 // engine tells it on a Mac: one `CloudStatus` (src/cloud.ts), the tree, and
 // what changed somewhere else. What is here is what the worker holds; what
@@ -20,17 +22,18 @@
 // `Library`, this person's own under `My files`, a private library's under
 // a folder of its own name at the top, and something shared is where it
 // sits — in the folder of the section it is in that that section's
-// manifest names (`mounts`), when this person can open that section, and
+// list names (`mounts`), when this person can open that section, and
 // under `Shared with me` when they cannot. A shared folder's files are under
 // that folder; a shared document's are in the folder it sits in, under the
 // name it wears there. A path in none of those is in no section. What is
 // sent to the worker is the section's id and the path inside the section.
 
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
-import type { Manifest, ManifestFile } from "../../cloud-worker/src/manifest";
+import type { ManifestFile, Mount, PublicEntry } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
 import { notificationText } from "../../cloud-worker/src/notificationWords";
 import type {
+  FilesAnswer,
   Limits,
   MetaAnswer,
   Notification as NotificationRow,
@@ -39,8 +42,10 @@ import type {
   Space,
   Unowned,
   Unread,
+  WireRow,
 } from "../../cloud-worker/src/wire";
 import type { DocumentChange, TreeNode, WatchedDocument } from "../backend";
+import type { TagDef } from "../tags";
 import { isBoardsFile } from "../boards";
 import type {
   CloudAppliedEvent,
@@ -105,6 +110,29 @@ const QUIET_KEY = "doklin:web:quiet";
 
 type Entry = { fid: string; file: ManifestFile };
 
+/** A section's file list as this page holds it: its files by id — one gone
+ *  is one no longer held — its pages, where its shares sit, and the
+ *  workspace's tags, Library's alone. */
+type List = {
+  name: string | null;
+  files: Record<string, ManifestFile>;
+  public: Record<string, PublicEntry>;
+  mounts: Record<string, Mount>;
+  tags: TagDef[] | null;
+};
+
+const emptyList = (): List => ({ name: null, files: {}, public: {}, mounts: {}, tags: null });
+
+/** A live row as a list holds it. */
+const fileOf = (row: WireRow): ManifestFile => ({
+  path: row.path,
+  rev: row.rev,
+  hash: row.hash ?? "",
+  size: row.size ?? 0,
+  ...(row.mtime === undefined ? {} : { mtime: row.mtime }),
+  by: row.by,
+});
+
 /** One section as this browser holds it. */
 type Section = {
   /** The space's id; "" is Library. */
@@ -115,8 +143,9 @@ type Section = {
    *  there. Said by `settle`; `placed` is false until it has. */
   at: At;
   placed: boolean;
-  etag: string;
-  manifest: Manifest;
+  /** The number its list was read at. */
+  seq: number;
+  list: List;
   /** Its files by the path the section stores them under. */
   files: Map<string, Entry>;
 };
@@ -125,9 +154,10 @@ type Section = {
  *  shared workspace. */
 export type StoredFile = { space: string; fid: string; file: ManifestFile };
 
-/** A section's manifest as it was read, or that the section is gone. */
+/** A section's list as it was read — `fresh` null when nothing changed
+ *  since the one held — or that the section is gone. */
 type ReadSection =
-  | { id: string; space: Space | null; etag: string; held: Section | undefined; fresh: Manifest | null }
+  | { id: string; space: Space | null; seq: number; held: Section | undefined; fresh: List | null }
   | { id: string; gone: true };
 
 /** A name as a folder can carry it (`sanitize_folder_name`, engine/src/cloud/config.rs). */
@@ -142,9 +172,9 @@ const nameIn = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 const dirIn = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const byName = <T extends { name: string }>(a: T, b: T): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-function indexOf(manifest: Manifest): Map<string, Entry> {
+function indexOf(list: List): Map<string, Entry> {
   const files = new Map<string, Entry>();
-  for (const [fid, file] of Object.entries(manifest.files ?? {})) {
+  for (const [fid, file] of Object.entries(list.files)) {
     if (typeof file?.path !== "string" || !syncs(file.path)) continue;
     files.set(file.path, { fid, file });
   }
@@ -251,7 +281,7 @@ export class Workspace {
     for (const p of meta.people) this.people.set(p.id, p.name);
   }
 
-  /** The workspace this domain holds, read whole: every section's manifest.
+  /** The workspace this domain holds, read whole: every section's list.
    *  Rejects with the reason as a sentence when there is none to show. */
   static async open(meta: MetaAnswer): Promise<Workspace> {
     if (!meta.workspace) throw new Error("This domain holds no workspace yet. It is set up from the Doklin app.");
@@ -299,10 +329,10 @@ export class Workspace {
     return section.at.named ? join(section.at.mount, section.at.named.shown) : section.at.mount;
   }
 
-  /** What a shared document is called: as its manifest names its files, and
+  /** What a shared document is called: as its list names its files, and
    *  as its space is named until it holds one. */
   private documentName(section: Section): string {
-    const paths = Object.values(section.manifest.files ?? {}).map((f) => f.path);
+    const paths = Object.values(section.list.files).map((f) => f.path);
     const named = paths.find((path) => !path.toLowerCase().endsWith(META_SUFFIX)) ?? paths[0];
     return named === undefined ? folderName(section.space?.name ?? "") : splitName(nameIn(named))[0];
   }
@@ -379,7 +409,7 @@ export class Workspace {
       const [section] = rest.splice(Math.max(at, 0), 1);
       const space = section.space as Space;
       const around = space.parent === null ? undefined : done.find((d) => d.id === space.parent && !d.at.named);
-      const mount = around?.manifest.mounts?.[space.id];
+      const mount = around?.list.mounts[space.id];
       const team = space.kind === "team";
       const home = around ? join(around.at.mount, mount?.dir ?? "") : team ? "" : SHARED_FOLDER;
       const name = space.kind === "document" ? this.documentName(section) : folderName(space.name);
@@ -504,7 +534,7 @@ export class Workspace {
   leftOf(id: string): { space: string; path: string } | null {
     const section = this.sections.get(id);
     const around = section?.space?.parent ? this.sections.get(section.space.parent) : undefined;
-    const was = around?.manifest.mounts?.[id]?.was;
+    const was = around?.list.mounts[id]?.was;
     if (!section || !around || was === undefined) return null;
     if (!section.at.named) {
       return [...around.files.keys()].some((p) => p.startsWith(`${was}/`)) ? { space: around.id, path: was } : null;
@@ -548,7 +578,7 @@ export class Workspace {
     const ids = [...this.sections.keys()].sort();
     for (const id of [space, ...ids.filter((id) => id !== space)]) {
       const section = this.sections.get(id);
-      const file = section?.manifest.files?.[fid];
+      const file = section?.list.files[fid];
       if (section && file && section.files.has(file.path)) return `${this.root}/${shownPath(section.at, file.path)}`;
     }
     return null;
@@ -827,9 +857,9 @@ export class Workspace {
   private pages(): PublicPage[] {
     const pages: PublicPage[] = [];
     for (const section of this.sections.values()) {
-      const files = section.manifest.files ?? {};
-      for (const [slug, e] of Object.entries(section.manifest.public ?? {})) {
-        // A page of a file the manifest does not hold is no page here, as
+      const files = section.list.files;
+      for (const [slug, e] of Object.entries(section.list.public)) {
+        // A page of a file the list does not hold is no page here, as
         // on a Mac (`effective_public`, engine/src/cloud/unit.rs).
         const file = Object.prototype.hasOwnProperty.call(files, e.file) ? files[e.file] : undefined;
         if (!file) continue;
@@ -850,7 +880,7 @@ export class Workspace {
   /** The section whose public map holds an address: its id, "" for the
    *  shared workspace — and for an address none of the sections held has. */
   pageSpace(slug: string): string {
-    for (const section of this.sections.values()) if (section.manifest.public?.[slug]) return section.id;
+    for (const section of this.sections.values()) if (Object.prototype.hasOwnProperty.call(section.list.public, slug)) return section.id;
     return "";
   }
 
@@ -954,7 +984,7 @@ export class Workspace {
       presence: this.presence(),
       leases: this.leases(),
       spaces: this.spaces(),
-      tags: this.sections.get("")?.manifest.tags ?? [],
+      tags: this.sections.get("")?.list.tags ?? [],
       notifications: this.unread,
       // A browser is never told while it is closed, and signs up for nothing.
       push: { on: this.meta.push, signedUp: false },
@@ -978,22 +1008,52 @@ export class Workspace {
 
   /* ---------- Keeping in step ---------- */
 
-  /** Read one section's manifest: all of it when the one held is not at
-   *  `etag` (null: whatever it is at now), nothing when it is. */
-  private async readSection(id: string, space: Space | null, etag: string | null): Promise<ReadSection> {
+  /** Read one section's list: nothing when the one held is at `seq`, else
+   *  what changed since the number it is at, a page at a time (null: ask
+   *  whatever it is at now) — every row, whole, for a section not held, or
+   *  held at a number the domain no longer keeps changes since. */
+  private async readSection(id: string, space: Space | null, seq: number | null): Promise<ReadSection> {
     const held = this.sections.get(id);
-    if (held && held.etag === etag) return { id, space, etag, held, fresh: null };
-    const at = id === "" ? "/api/manifest" : `/api/spaces/${id}/manifest`;
-    let res: Response;
-    try {
-      res = await ask("GET", held ? `${at}?since=${encodeURIComponent(held.etag)}` : at);
-    } catch (e) {
-      // Gone since it was named: this person was taken out of it, or it was deleted.
-      if (e instanceof Refused && e.status === 404 && id !== "") return { id, gone: true };
-      throw e;
+    if (held && held.seq === seq) return { id, space, seq, held, fresh: null };
+    const at = id === "" ? "/api/files" : `/api/spaces/${id}/files`;
+    const since = held?.seq ?? 0;
+    let list: List | null = null;
+    let whole = false;
+    let rows = 0;
+    let after: string | null = null;
+    for (;;) {
+      let page: FilesAnswer;
+      try {
+        page = await askJson<FilesAnswer>("GET", `${at}?since=${since}${after === null ? "" : `&after=${encodeURIComponent(after)}`}`);
+      } catch (e) {
+        // Gone since it was named: this person was taken out of it, or it was deleted.
+        if (e instanceof Refused && e.status === 404 && id !== "") return { id, gone: true };
+        throw e;
+      }
+      // The first page that says so starts the list over, from nothing.
+      if (page.whole && !whole) {
+        whole = true;
+        list = emptyList();
+      }
+      list ??= held ? { ...held.list, files: { ...held.list.files } } : emptyList();
+      rows += page.files.length;
+      for (const row of page.files) {
+        if (row.gone === undefined) list.files[row.id] = fileOf(row);
+        else delete list.files[row.id];
+      }
+      if (page.next !== undefined) {
+        after = page.next;
+        continue;
+      }
+      const now = page.seq ?? since;
+      const parts = page.pages !== undefined || page.mounts !== undefined || page.tags !== undefined;
+      if (held && !whole && rows === 0 && !parts && now === held.seq) return { id, space, seq: now, held, fresh: null };
+      if (page.name !== undefined) list.name = page.name;
+      if (page.pages !== undefined) list.public = page.pages;
+      if (page.mounts !== undefined) list.mounts = page.mounts;
+      if (page.tags !== undefined) list.tags = page.tags;
+      return { id, space, seq: now, held, fresh: list };
     }
-    const now = res.headers.get("x-manifest-etag") ?? etag ?? held?.etag ?? "";
-    return { id, space, etag: now, held, fresh: res.status === 304 ? null : ((await res.json()) as Manifest) };
   }
 
   /** Put the sections that were read in place of the ones held, and say what
@@ -1008,15 +1068,15 @@ export class Workspace {
     for (const r of read) {
       if ("gone" in r) continue;
       kept.add(r.id);
-      const manifest = r.fresh ?? r.held?.manifest;
-      if (!manifest) continue;
+      const list = r.fresh ?? r.held?.list;
+      if (!list) continue;
       const section: Section = {
         id: r.id,
         space: r.space,
         at: r.held?.at ?? { mount: "" },
         placed: r.held?.placed ?? false,
-        etag: r.etag,
-        manifest,
+        seq: r.seq,
+        list,
         files: r.fresh ? indexOf(r.fresh) : (r.held as Section).files,
       };
       this.sections.set(r.id, section);
@@ -1065,20 +1125,20 @@ export class Workspace {
     return [...section.files.keys()].map((path) => shownPath(section.at, path));
   }
 
-  /** Take in what a poll says: read every manifest that moved, drop the
+  /** Take in what a poll says: read every list that moved, drop the
    *  sections this person can no longer open, and say what changed. */
   private async take(poll: PollAnswer): Promise<void> {
     this.limits = poll.limits;
     for (const space of poll.spaces ?? []) this.entering.delete(space.id);
-    // A deleted share holds no manifest to read: it is only listed, for
+    // A deleted share holds no list to read: it is only listed, for
     // whoever can restore it.
     if (poll.spaces) this.deleted = poll.spaces.filter((s) => s.deletedAt !== undefined);
     // Null: the database could not say. What is held stays as it is.
     const listed = poll.spaces?.filter((s) => s.deletedAt === undefined) ?? [...this.sections.values()].flatMap((s) => (s.space ? [s.space] : []));
     const spaces = [...listed, ...[...this.entering.values()].filter((made) => !listed.some((s) => s.id === made.id))];
     const read = await Promise.all([
-      this.readSection("", null, poll.manifestEtag),
-      ...spaces.map((space) => this.readSection(space.id, space, space.etag)),
+      this.readSection("", null, poll.seq),
+      ...spaces.map((space) => this.readSection(space.id, space, space.seq)),
     ]);
     this.adopt(read, false);
     this.poll = poll;
@@ -1122,7 +1182,7 @@ export class Workspace {
   }
 
   /** A notification as the UI is told it: the domain's row, which holds ids
-   *  alone, with what it is about named from the manifests held. Something
+   *  alone, with what it is about named from the lists held. Something
    *  shared is its share, where it sits in the tree — a private library its
    *  folder; a mention is its document, in whichever section it is now.
    *  What is not held has no path, and a document no name: the row says its
@@ -1340,7 +1400,7 @@ export class Workspace {
    * `parent` — as that section stores it: a folder's path, a document's
    * without its extension — with `members`, and hold it from now on rather
    * than from the next poll. The domain writes where it sits into that
-   * section's manifest; its files are still that section's until they are
+   * section's list; its files are still that section's until they are
    * carried (saving.ts).
    */
   async makeShare(kind: "folder" | "document", name: string, parent: string, was: string, members: string[]): Promise<Space> {
@@ -1468,22 +1528,22 @@ export class Workspace {
   }
 
   /**
-   * Files this page wrote, as the worker says the manifest now has them
-   * (`{fid, …entry}`, cloud-worker/src/webDocs.ts), put into the manifest
-   * held. `over` is the manifest the write was made to: when that is the one
-   * held, the one held is now at `etag` and nothing is asked for.
+   * Files this page wrote, as the worker says the list now has them
+   * (`{fid, …entry}`, cloud-worker/src/webDocs.ts), put into the list held.
+   * `seq` is the write's own number: straight after the one held, the list
+   * held is at it now and nothing is asked for; past it, another change came
+   * between, which the next poll reads.
    */
-  keep(space: string, files: (ManifestFile & { fid: string })[], etag: string, over: string): void {
+  keep(space: string, files: (ManifestFile & { fid: string })[], seq: number): void {
     const section = this.sections.get(space);
     if (!section) return;
     for (const { fid, ...file } of files) {
-      const old = section.manifest.files[fid];
+      const old = section.list.files[fid];
       if (old && old.path !== file.path) section.files.delete(old.path);
-      section.manifest.files[fid] = file;
-      delete section.manifest.tombstones?.[fid];
+      section.list.files[fid] = file;
       if (syncs(file.path)) section.files.set(file.path, { fid, file });
     }
-    if (section.etag === over) section.etag = etag;
+    if (seq === section.seq + 1) section.seq = seq;
     this.turns += 1;
     for (const dir of [...this.made]) if (this.holdsFiles(join(this.root, dir))) this.made.delete(dir);
   }

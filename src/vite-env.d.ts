@@ -7,7 +7,6 @@
 // src/cloud.ts.
 declare module "virtual:cloud-worker-version" {
   export const WORKER_VERSION: number;
-  export const MANIFEST_VERSION: number;
   export const LIBRARIES_FROM: number;
   export const COMPATIBILITY_DATE: string;
 }

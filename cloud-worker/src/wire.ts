@@ -5,7 +5,40 @@
 // The engine and the iPhone read the same answers with their own
 // (engine/src/cloud/remote.rs, ios/DoklinKit): change all of them together.
 
+import type { Mount, PublicEntry } from "./manifest";
 import type { Action, PersonRole } from "./roles";
+import type { TagDef } from "../../src/tags";
+
+/** A row of a section's file list as a device reads it (`GET /api/files`,
+ *  syncFiles.ts) and sends it in a change, without `seq`: a file, or — with
+ *  `gone`, when it went — one removed, whose `to` says where it moved. */
+export type WireRow = {
+  id: string;
+  path: string;
+  rev: number;
+  seq: number;
+  hash?: string;
+  size?: number;
+  mtime?: number;
+  by: string;
+  gone?: number;
+  to?: string;
+};
+
+/** `GET /api/files`: a page of the rows changed since a number — every row,
+ *  `whole`, when the device had none or its number is older than the oldest
+ *  removal kept. `seq`, the list's name and whichever whole parts changed,
+ *  on the last page alone; `next` on every other. */
+export type FilesAnswer = {
+  files: WireRow[];
+  whole?: true;
+  next?: string;
+  seq?: number;
+  name?: string | null;
+  pages?: Record<string, PublicEntry>;
+  mounts?: Record<string, Mount>;
+  tags?: TagDef[] | null;
+};
 
 /** The binding: one domain, one workspace (`workspace.json`). */
 export type WorkspaceRecord = {

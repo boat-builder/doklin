@@ -28,6 +28,7 @@
 
 import { BLOB_HASH_RE, MAX_MANIFEST_FILES, MAX_TOMBSTONES, isDocument } from "./layout";
 import type { ManifestFile, Mount, PublicEntry, Tombstone } from "./manifest";
+import type { WireRow } from "./wire";
 import type { TagDef } from "../../src/tags";
 
 /** A gone row older than this ages out with whoever writes next — the
@@ -847,20 +848,6 @@ export const storedSeq = (results: readonly D1Result[]): number => {
 };
 
 /* ---------- What a device reads ---------- */
-
-/** A row as a device reads it: a file, or a gone one with when and where it went. */
-export type WireRow = {
-  id: string;
-  path: string;
-  rev: number;
-  seq: number;
-  hash?: string;
-  size?: number;
-  mtime?: number;
-  by: string;
-  gone?: number;
-  to?: string;
-};
 
 export const wireRow = (r: Row): WireRow =>
   r.gone

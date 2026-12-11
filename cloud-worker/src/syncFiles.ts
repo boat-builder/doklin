@@ -49,27 +49,13 @@ import {
   wireRow,
   type ChangeSet,
   type RowChange,
-  type WireRow,
 } from "./files";
 import { json } from "./http";
 import { ID_RE, MAX_CHANGE_BYTES } from "./layout";
-import { rowProblem, type ManifestFile, type Mount, type PublicEntry, type Tombstone } from "./manifest";
+import { rowProblem, type ManifestFile, type Tombstone } from "./manifest";
 import { documentNameOf, kindOf, spaceOf } from "./spaces";
+import type { FilesAnswer } from "./wire";
 import { dbOf } from "./workspace";
-import type { TagDef } from "../../src/tags";
-
-/** What `GET /api/files` answers. `seq`, and whichever whole parts changed,
- *  on the last page alone; `next` on every other. */
-export type FilesAnswer = {
-  files: WireRow[];
-  whole?: true;
-  next?: string;
-  seq?: number;
-  name?: string | null;
-  pages?: Record<string, PublicEntry>;
-  mounts?: Record<string, Mount>;
-  tags?: TagDef[] | null;
-};
 
 const notBound = (): Response => json({ error: "not bound" }, 404);
 
