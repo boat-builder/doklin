@@ -22,7 +22,9 @@
 // (`base`: its revision and whether it was gone; null for a file it never
 // saw) and the number it read the section at (`seen`), and is stored only if
 // every row is still as it was read and no page, mount or tag changed since
-// the number (files.ts, `changeStatements`). Anything else answers 409
+// the number (files.ts, `changeStatements`). A row read live is still live at
+// that revision; one read gone, or never seen, is still not live — gone or
+// let go of, which each side does by its own clock. Anything else answers 409
 // `stale`, and the device reads again and makes its change again over what
 // it reads, as it does for a write it lost a race with. Rows nobody touched
 // stop nothing: another device's write to another file is no lost race. The
@@ -179,14 +181,23 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
   if (rows.length === 0 && set.pages === undefined && set.mounts === undefined && set.tags === undefined) return json({ seq: head.seq });
   const section = new FileList(db, head);
   const stale = json({ error: "the list changed since it was read — read it again", code: "stale" }, 409);
-  // Made over what is there now, or it is another device's race to lose.
+  // Made over what is there now, or it is another device's race to lose. A
+  // file the device never had, or holds gone, is one with no live row here:
+  // each side lets gone rows go by its own clock, so either may still hold
+  // one the other has let go of.
   const before = await section.rows(rows.map((r) => r.fid));
   for (const r of rows) {
     const row = before.get(r.fid);
-    if (r.base === null ? row !== undefined : !row || row.rev !== r.base.rev || row.gone !== r.base.gone) return stale;
+    if (r.base === null || r.base.gone ? row !== undefined && !row.gone : !row || row.gone || row.rev !== r.base.rev) return stale;
   }
+  // Each row made over the row as it is, which the batch holds it to — and
+  // counts by.
+  set.rows = rows.map((r) => {
+    const row = before.get(r.fid);
+    return { ...r, base: row ? { rev: row.rev, gone: row.gone } : null };
+  });
   if (
-    ((set.pages !== undefined || overPages(rows)) && head.pagesSeq > set.seen) ||
+    ((set.pages !== undefined || overPages(set.rows)) && head.pagesSeq > set.seen) ||
     (set.mounts !== undefined && head.mountsSeq > set.seen) ||
     (set.tags !== undefined && head.tagsSeq > set.seen)
   ) {
@@ -195,7 +206,7 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
 
   // The list as the change leaves it, for what it adds up to.
   const after = new ChangedIndex(new StoredIndex(section));
-  for (const r of rows) await after.set(r.fid, "file" in r.now ? r.now.file : null);
+  for (const r of set.rows) await after.set(r.fid, "file" in r.now ? r.now.file : null);
   const of = kindOf(env);
   const now = Date.now();
   const problem = await checkSet(after, section, set, of, now);

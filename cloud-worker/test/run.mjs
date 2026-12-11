@@ -1343,6 +1343,34 @@ await test("files: the list from nothing, the rows changed since a number, a cha
   assert.equal((await call("/api/files", { method: "PUT", token: OWNER, body: {} })).status, 405);
 });
 
+await test("files: a row the device holds gone, or never had, is one not live here — each side lets gone rows go by its own clock; the counts follow the rows as stored", async () => {
+  const send = (files) => call("/api/files", { method: "POST", token: OWNER, body: { seen: seqNow(), files } });
+  const goneRow = (p, rev) => ({ path: p, rev, gone: Date.now(), by: "m-1a2b3c4d" });
+  const counted = () => db.rows("SELECT files, gone FROM sections WHERE space_id = ''")[0];
+  const stored = () => ({
+    files: db.value("SELECT COUNT(*) FROM files WHERE space_id = '' AND gone = 0"),
+    gone: db.value("SELECT COUNT(*) FROM files WHERE space_id = '' AND gone = 1"),
+  });
+  assert.equal((await send([{ id: "f-clock1", base: null, ...fileEntry("clock/one.md", 1, "c1") }])).status, 200);
+  assert.equal((await send([{ id: "f-clock1", base: { rev: 1, gone: false }, ...goneRow("clock/one.md", 2) }])).status, 200);
+  // The device let the gone row go first: the file is one it never saw.
+  const back = await send([{ id: "f-clock1", base: null, ...fileEntry("clock/one.md", 3, "c1b") }]);
+  assert.equal(back.status, 200, back.text);
+  // The list let one go first: the device still holds it gone.
+  const kept = await send([{ id: "f-clock2", base: { rev: 4, gone: true }, ...fileEntry("clock/two.md", 5, "c2") }]);
+  assert.equal(kept.status, 200, kept.text);
+  assert.deepEqual(counted(), stored(), "the counts are the rows'");
+  // Over a live row, neither is a reading of it.
+  for (const base of [null, { rev: 3, gone: true }]) {
+    const stale = await send([{ id: "f-clock1", base, ...fileEntry("clock/one.md", 6, "c1c") }]);
+    assert.deepEqual([stale.status, stale.json.code], [409, "stale"], JSON.stringify(base));
+  }
+  for (const [id, rev] of [["f-clock1", 3], ["f-clock2", 5]]) {
+    assert.equal((await send([{ id, base: { rev, gone: false }, ...goneRow(`clock/${id === "f-clock1" ? "one" : "two"}.md`, rev + 1) }])).status, 200);
+  }
+  assert.deepEqual(counted(), stored(), "…and stay so");
+});
+
 await test("files: validation refuses traversal, one path twice whatever its case, bad revisions, hashes, sizes, ids and authors, and bad gone rows", async () => {
   const at = seqNow();
   const bad = [
