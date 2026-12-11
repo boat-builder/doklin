@@ -1,8 +1,8 @@
-//! Every HTTPS client the apps build — the sync engine's, and the Mac app's
-//! downloads. The OS decides which certificates to trust: Apple's own check,
-//! as every app on a Mac and an iPhone gets, so a CA a company installs (by
-//! MDM, a profile or Keychain Access) is trusted here too, and one Apple
-//! distrusts is not. No roots are bundled.
+//! Every HTTPS client the apps build: the sync engine's. The OS decides which
+//! certificates to trust: Apple's own check, as every app on a Mac and an
+//! iPhone gets, so a CA a company installs (by MDM, a profile or Keychain
+//! Access) is trusted here too, and one Apple distrusts is not. No roots are
+//! bundled.
 
 use std::sync::Arc;
 

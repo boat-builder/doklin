@@ -38,8 +38,6 @@ import {
   type Versions,
   type LeftBehind,
   type LocalFiles,
-  type PdfExport,
-  type PdfProgress,
   type Rev,
   type TreeNode,
   type Unsubscribe,
@@ -671,21 +669,6 @@ const localFiles: LocalFiles = {
   },
 };
 
-/* ---------- PDF export (src-tauri/src/pdf_export.rs) ---------- */
-
-const pdf: PdfExport = {
-  // Listening before asking, so the first stage cannot slip past. The Rust
-  // side runs one export at a time and refuses a second.
-  async export(path, onProgress) {
-    const unlisten = await listen<PdfProgress>("pdf-export-progress", (e) => onProgress(e.payload));
-    try {
-      return await invoke<string>("export_pdf", { path });
-    } finally {
-      unlisten();
-    }
-  },
-};
-
 /* ---------- Updates ----------
    Tauri's updater plugin fetches the release manifest (endpoint and public
    key in tauri.conf.json), downloads the signed bundle, verifies it and swaps
@@ -742,6 +725,5 @@ export const macBackend: Backend = {
   windows,
   untitled,
   localFiles,
-  pdf,
   updater,
 };

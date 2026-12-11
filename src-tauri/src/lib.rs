@@ -11,8 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-// pub: the e2e suite in tests/pdf_export_e2e.rs drives run_export directly.
-pub mod pdf_export;
 // The sync engine and the version store are a crate of their own (engine/),
 // shared with the iPhone app: engine.rs is this app's side of it, and
 // cloud.rs and versions.rs are the commands the frontend calls.
@@ -1918,10 +1916,8 @@ pub fn run() {
         .manage(AppReady::default())
         .manage(PendingWindowOpen::default())
         .manage(Quitting::default())
-        .manage(pdf_export::PdfExportLock::default())
         .manage(FileClipboard::default())
         .invoke_handler(tauri::generate_handler![
-            pdf_export::export_pdf,
             read_file,
             write_file,
             boards::board_read,

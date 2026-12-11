@@ -3,8 +3,8 @@
 // what a browser has none of: a copy of the workspace to sync, set up or
 // disconnect, the domain's upkeep (but the worker's update, worker.ts),
 // windows of its own, files on this computer, untitled notes, version
-// history, PDF export, an updater. What it has that a Mac has not is a
-// sign-in to end (`session`).
+// history, an updater. What it has that a Mac has not is a sign-in to end
+// (`session`).
 //
 // Here a document is stored copies named by a manifest: the note, the html
 // rendition beside it and its sidecar are three files of one section. What
