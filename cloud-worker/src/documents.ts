@@ -298,8 +298,8 @@ export class FileIndex extends Index {
  * wrote and moved where they are now, the ones it removed gone. What it
  * asks costs what the change touched — the files it changed, and the
  * folders it asks about — never the whole list. Once the change is stored
- * it is the index of the manifest it stored (`settled`), and the next change
- * goes on top of that.
+ * it is the index of the manifest it stored, folded into the changes stored
+ * before it (`settled`), and the next change goes on top of that.
  */
 export class ChangedIndex extends Index {
   /** By id: the file as the change left it, null where it removed it. */
@@ -308,13 +308,26 @@ export class ChangedIndex extends Index {
   private readonly byLower = new Map<string, string>();
   private files: number;
 
-  constructor(
-    private readonly base: Index,
-    /** How many changes are beneath this one, for when to build afresh. */
-    readonly depth: number = base instanceof ChangedIndex ? base.depth + base.changed.size : 0,
-  ) {
+  /** How many changed files are beneath this change, for when to build afresh. */
+  readonly depth: number;
+
+  constructor(private readonly base: Index) {
     super();
+    this.depth = base instanceof ChangedIndex ? base.depth + base.changed.size : 0;
     this.files = base.size;
+  }
+
+  /** The same index as one change over the index beneath every change: the
+   *  changes beneath this one and then its own, made again in that order. A
+   *  question asked of it goes one layer down, however many changes were
+   *  stored before it — not one layer for each. */
+  flattened(): ChangedIndex {
+    if (!(this.base instanceof ChangedIndex)) return this;
+    const below = this.base.flattened();
+    const out = new ChangedIndex(below.base);
+    for (const [fid, file] of below.changed) out.set(fid, file);
+    for (const [fid, file] of this.changed) out.set(fid, file);
+    return out;
   }
 
   /** What the change did to `fid`: its file now, or null for removed. */
@@ -409,14 +422,16 @@ export class ChangedIndex extends Index {
   }
 }
 
-/** How many changes may lie on top of a built index before the next one is
- *  built afresh: each asks a little more of every question. */
-const MAX_CHANGED_DEPTH = 256;
+/** How many changed files may lie on top of a built index before the next
+ *  one is built afresh: a question about a folder goes over each of them. */
+const MAX_CHANGED = 256;
 
-/** The index of the manifest a change stored: the change on top of the one
- *  it was made over, or — once those lie too deep — built afresh. */
+/** The index of the manifest a change stored: the change and every one
+ *  stored before it as one layer over the index last built — a layer for
+ *  each would make every question as slow as the changes are many in this
+ *  isolate — or, once they are many, built afresh. */
 export const settled = (index: ChangedIndex, files: Readonly<Record<string, ManifestFile>>): FileIndex | ChangedIndex =>
-  index.depth + index.changes.size > MAX_CHANGED_DEPTH ? new FileIndex(files) : index;
+  index.depth + index.changes.size > MAX_CHANGED ? new FileIndex(files) : index.flattened();
 
 /** `index` without the files `fids`: where they are not, as a move sees the
  *  place it moves them to. */
