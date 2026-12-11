@@ -24,7 +24,6 @@
 - `src-tauri/src/untitled.rs` — untitled-note buffers.
 - `engine/src/cloud/` + `src/cloud.ts` — sync and publishing ([cloud.md](cloud.md)).
 - `engine/src/versions/` + `src/versions.ts` — history ([versioning.md](versioning.md)).
-- `src-tauri/src/pdf_export.rs` — PDF export ([pdf-export.md](pdf-export.md)).
 
 ## The backend
 
@@ -61,7 +60,7 @@
 - What a platform may not have is an optional group on `Backend` (`setup`,
   `sync`, `domain`, `access`, `shares`, `session`, `versions`, `shows`,
   `bannerAsk`, `leaving`, `browserHistory`, `windows`, `untitled`,
-  `localFiles`, `pdf`, `updater`, and the one call `paste`), never a flag
+  `localFiles`, `updater`, and the one call `paste`), never a flag
   and never a check of which platform this is. The group is asked for where the
   feature comes into view; what is behind that takes the group, or a handler,
   as a prop, and a missing one is a button, a menu row or a shortcut that is
@@ -159,7 +158,7 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   opens here. *Copy link* makes the link the engine makes
   (`engine/src/cloud/link.rs`, whose test holds `src/pageLink.ts` to it).
 - What a browser has not got is no group at all: `setup`, `sync`, `domain`,
-  `windows`, `untitled`, `localFiles`, `versions`, `pdf`, `updater`. What it
+  `windows`, `untitled`, `localFiles`, `versions`, `updater`. What it
   has that a Mac has not is `session`: the sign-out, which sends what waits,
   ends the sign-in and starts the page again.
 - `access` in a browser is the routes a Mac's engine calls, asked from the
@@ -623,7 +622,7 @@ Who is told of one: [cloud.md](cloud.md) *Notifications*.
   typed by hand is a pill the next time the note is read.
 - **A pill shows the person's name now**, grey for somebody removed (`gone`
   in the directory). Somebody the directory does not list yet shows as
-  written, not grey. A public page and a PDF show the words, with no pill.
+  written, not grey. A public page shows the words, with no pill.
 - **A comment keeps the words it was written with** through a rename; its
   pill shows the name now (`mentionParts`). Its mention is found by the
   document's records, else by a name one person has; its record stays under

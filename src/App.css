@@ -1168,11 +1168,10 @@ body,
   background: color-mix(in srgb, var(--sheet) 30%, transparent);
 }
 
-/* The rendition's controls (PDF export + Comment, which picks a part). The row
-   docks into the host's chrome — the tab bar, a split pane's header — via a
-   portal from HtmlView, so it wears the same compact
-   look as the MD/HTML and comments toggles beside it rather than standing on
-   the document. */
+/* The rendition's controls (Comment, which picks a part). The row docks into
+   the host's chrome — the tab bar, a split pane's header — via a portal from
+   HtmlView, so it wears the same compact look as the MD/HTML and comments
+   toggles beside it rather than standing on the document. */
 .html-view-btns {
   display: flex;
   align-items: center;
@@ -1205,7 +1204,7 @@ body,
   white-space: nowrap;
   transition: background var(--dur-fast), color var(--dur-fast);
 }
-.html-comment-btn:hover:not(:disabled) {
+.html-comment-btn:hover {
   color: var(--text-1);
   background: var(--hover);
 }
@@ -1217,13 +1216,6 @@ body,
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.html-pdf-btn:disabled {
-  cursor: default;
-}
-.html-pdf-btn.is-busy {
-  color: var(--text-1);
-}
-
 /* Undocked fallback (a host with no chrome — the verification harness):
    floating pills over the rendition's top-right corner, lifted off the
    page they sit on. */
@@ -1248,53 +1240,6 @@ body,
 }
 .html-view-btns:not(.is-docked) .html-comment-btn.is-on {
   background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
-}
-
-/* The export gate's refusal: which check failed, on which page. Persistent
-   until dismissed — it means the PDF would have been wrong. */
-.html-pdf-error {
-  position: absolute;
-  top: 52px;
-  right: 16px;
-  width: min(420px, calc(100% - 32px));
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--sheet);
-  box-shadow: var(--shadow-pop);
-  pointer-events: auto;
-  font-size: var(--fs-sm);
-  color: var(--text-1);
-}
-/* Docked controls leave that corner empty, so the card takes it — reading as
-   a drop-down from the export button now sitting in the bar above. */
-.html-comment-layer.is-docked .html-pdf-error {
-  top: 12px;
-}
-
-.html-pdf-error-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-.html-pdf-error-x {
-  border: none;
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-  font-size: var(--fs-lg);
-  line-height: 1;
-  padding: 0 2px;
-}
-.html-pdf-error-x:hover {
-  color: var(--text-1);
-}
-.html-pdf-error-msg {
-  color: var(--text-3);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
 }
 
 /* What a page's thread is on, at the top of its card: the quoted words, or

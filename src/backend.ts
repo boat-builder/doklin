@@ -740,14 +740,6 @@ export interface LocalFiles {
   onFileDrag(cb: (drag: FileDrag) => void): Unsubscribe;
 }
 
-/** A stage of a PDF export, and how far through it where that is known. */
-export type PdfProgress = { stage: string; pct: number | null };
-
-export interface PdfExport {
-  /** Export the html document at `path`; resolves to where the PDF was saved. */
-  export(path: string, onProgress: (p: PdfProgress) => void): Promise<string>;
-}
-
 /** How far an update has got: the download in [0, 1], then installed and
  *  about to restart. */
 export type UpdateProgress = { phase: "downloading"; fraction: number } | { phase: "installing" };
@@ -815,7 +807,6 @@ export interface Backend {
   readonly windows?: Windows;
   readonly untitled?: UntitledNotes;
   readonly localFiles?: LocalFiles;
-  readonly pdf?: PdfExport;
   readonly updater?: Updater;
 }
 
