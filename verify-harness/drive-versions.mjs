@@ -363,12 +363,12 @@ step(
   JSON.stringify(headInView),
 );
 
-/* 18 — the sync manifest is out of the history business. Every row
+/* 18 — the file list is out of the history business. Every row
    the rail has shown, on every document walked so far, came out of a version
-   store — this Mac's or a mirrored one — and nothing has asked the manifest
+   store — this Mac's or a mirrored one — and nothing has asked the file list
    for a revision at any point in this session. */
 step(
-  "the rail's whole answer is the version store: the manifest is never asked for a revision",
+  "the rail's whole answer is the version store: the file list is never asked for a revision",
   (await page.evaluate(() =>
     window.__cloud.calls.every((c) => c.cmd !== "cloud_history" && c.cmd !== "cloud_revision"),
   )) &&

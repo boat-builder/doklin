@@ -135,6 +135,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readList } from "../cloud-worker/test/seed.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINES = { chromium, firefox, webkit };
@@ -302,6 +303,8 @@ const owner = (path, { json, ...init } = {}) =>
     ...(json === undefined ? {} : { body: JSON.stringify(json) }),
     headers: { authorization: `Bearer ${OWNER}`, "x-doklin-device": "d-seed", ...(json === undefined ? {} : { "content-type": "application/json" }) },
   });
+/** My files' list as the owner's Mac reads it (seed.mjs, `readList`). */
+const ownerList = () => readList(async (path) => (await owner(path)).json());
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** A code for another device of the owner's, as their app mints one. */
 async function deviceCode() {
@@ -389,16 +392,17 @@ async function drive(name) {
   /* 2 — with it */
   const me = await ask("/api/meta");
   say("the app's own fetch is answered as the person", me.status === 200 && me.json?.you?.tokenId === signed.json.tokenId);
-  const manifest = await ask("/api/manifest");
-  const [fid, file] = Object.entries(manifest.json?.files ?? {})[0] ?? [];
-  say("the manifest is read", manifest.status === 200 && Boolean(fid));
+  const list = await ask("/api/files?since=0");
+  const { id: fid, hash } = list.json?.files?.find((row) => row.gone === undefined) ?? {};
+  const file = fid ? { hash } : undefined;
+  say("the file list is read", list.status === 200 && Boolean(fid));
   const saved = await ask(`/api/web/doc?path=${encodeURIComponent(`driven/${name}.md`)}`, {
     method: "PUT",
     body: JSON.stringify({ md: { text: `# Saved from ${name}\n`, ifRev: null } }),
   });
   say("a note is saved", saved.status === 200 && saved.json?.md?.rev === 1, JSON.stringify(saved.json));
-  const put = await ask("/api/manifest", { method: "PUT", headers: { "x-base-etag": "x" }, body: JSON.stringify(manifest.json) });
-  say("putting a manifest is not a browser's to do", put.status === 403, String(put.status));
+  const put = await ask("/api/files", { method: "POST", body: JSON.stringify({ seen: list.json?.seq ?? 0, files: [] }) });
+  say("changing the list is not a browser's to do", put.status === 403, String(put.status));
   const history = await ask("/api/versions/index");
   say("nor is the version store", history.status === 403, String(history.status));
 
@@ -568,8 +572,8 @@ async function driveApp(name) {
     await page.click('[data-testid="web-sign-in"]');
   };
 
-  const manifest = await (await owner("/api/manifest")).json();
-  const fidOf = (path) => Object.entries(manifest.files).find(([, f]) => f.path === path)?.[0];
+  const myFiles = await ownerList();
+  const fidOf = (path) => Object.entries(myFiles.files).find(([, f]) => f.path === path)?.[0];
   const { id: wsId } = (await (await owner("/api/meta")).json()).workspace;
 
   /* 1 — signed out, on a link */
@@ -672,7 +676,7 @@ async function driveApp(name) {
   // By its heading: the engines share one worker, and the one driven before
   // this left the note rewritten.
   await page.waitForFunction(() => /^\s*Scratch/.test(document.querySelector(".ProseMirror")?.innerText ?? ""), null, { timeout: 30_000 });
-  const scratch = (await other.ask("/api/manifest")).json.files[fidOf("Scratch.md")];
+  const scratch = await storedAt("Scratch.md");
   const rewritten = await other.ask("/api/web/doc?path=Scratch.md", { method: "PUT", body: JSON.stringify({ md: { text: `# Scratch\n\nRewritten elsewhere, seen from ${name}.\n`, ifRev: scratch.rev } }) });
   const arrived = await row(`Fresh from ${name}.md`).waitFor({ timeout: 80_000 }).then(() => true, () => false);
   say("a document somebody else makes appears in the tree by itself", fresh.status === 200 && arrived, String(fresh.status));
@@ -762,7 +766,7 @@ async function until(probe, ms = 20_000, every = 200) {
 }
 /** A file of the shared workspace as the worker holds it now, with its text. */
 async function storedAt(path) {
-  const m = await (await owner("/api/manifest")).json();
+  const m = await ownerList();
   const found = Object.entries(m.files).find(([, f]) => f.path === path);
   if (!found) return null;
   const [fid, file] = found;
@@ -875,8 +879,8 @@ async function driveWriting(name) {
     second ? `${second.at - first.at} ms between two saves` : "the second never went",
   );
   const polled = await until(() => polls(answered.indexOf(second) + 1)[0], 25_000);
-  const reasked = answered.slice(answered.indexOf(first)).filter((a) => a.path.startsWith("/api/manifest"));
-  say("after its own saves the page asks for no manifest: the answer said which one it was made to", polled && reasked.length === 0, `${reasked.length} manifest read(s)`);
+  const reasked = answered.slice(answered.indexOf(first)).filter((a) => a.path.startsWith("/api/files"));
+  say("after its own saves the page reads no file list: the answer said which number it was made to", polled && reasked.length === 0, `${reasked.length} list read(s)`);
 
   const here = async () => (await (await owner("/api/poll")).json());
   const seen = await until(async () => {
@@ -905,7 +909,7 @@ async function driveWriting(name) {
   }, 30_000);
   say("a save over a document that moved on is merged: both changes are in it", elsewhereThird.status === 200 && merged, merged ? `rev ${merged.rev}` : (await storedAt(DRAFT)).text.replace(/\s+/g, " "));
   say("and the page shows the other change too", await editorHas("Third paragraph, theirs."));
-  const copiesAfterMerge = Object.values((await (await owner("/api/manifest")).json()).files).filter((f) => f.path.startsWith(`${DIR}/`) && f.path.includes("(conflict"));
+  const copiesAfterMerge = Object.values((await ownerList()).files).filter((f) => f.path.startsWith(`${DIR}/`) && f.path.includes("(conflict"));
   say("nothing was set aside: there was nothing to choose between", copiesAfterMerge.length === 0, copiesAfterMerge.map((f) => f.path).join(", "));
 
   /* 4 — somebody else changed the same line */
@@ -916,7 +920,7 @@ async function driveWriting(name) {
   cur = await storedAt(DRAFT);
   const elsewhereSecond = await put(DRAFT, { md: { text: cur.text.replace("Second paragraph. And again.", "Second paragraph, rewritten elsewhere."), ifRev: cur.rev } });
   const copy = await until(async () => {
-    const m = await (await owner("/api/manifest")).json();
+    const m = await ownerList();
     return Object.values(m.files).find((f) => f.path.startsWith(`${DIR}/Draft (conflict — `));
   }, 30_000);
   const copyText = copy ? (await storedAt(copy.path)).text : "";
@@ -985,7 +989,7 @@ async function driveWriting(name) {
   await page.locator(".tree-create-input").fill("Empty here");
   await page.keyboard.press("Enter");
   await row(`${DIR}/Empty here`).waitFor({ timeout: 10_000 });
-  const filesUnder = async (dir) => Object.values((await (await owner("/api/manifest")).json()).files).filter((f) => f.path.startsWith(`${dir}/`)).map((f) => f.path);
+  const filesUnder = async (dir) => Object.values((await ownerList()).files).filter((f) => f.path.startsWith(`${dir}/`)).map((f) => f.path);
   say("a new folder is in the tree, and on the domain there is nothing yet", (await filesUnder(`${DIR}/Empty here`)).length === 0);
   await pick(`${DIR}/Empty here`, "New Document");
   await row(`${DIR}/Empty here/Untitled.md`).waitFor({ timeout: 15_000 });
@@ -995,7 +999,7 @@ async function driveWriting(name) {
   // A delete here cannot be taken back, so it is asked first (the rest).
   await page.locator('[data-testid="question-yes"]').click();
   const deleted = await until(async () => !(await storedAt(name3)), 15_000);
-  const tombstones = (await (await owner("/api/manifest")).json()).tombstones ?? {};
+  const tombstones = (await ownerList()).tombstones;
   const rowGone = await until(async () => (await row(name3).count()) === 0, 10_000);
   say(
     "a delete takes the note off the domain, leaving what a Mac needs to do the same",
@@ -1393,7 +1397,7 @@ async function driveRest(name) {
   const taken = await page.locator('[data-testid="publish-pop"] .modal-error', { hasText: "is already the address of" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
   say(
     "an address another page has is refused in the worker's own words",
-    taken && (await storedAt(BETA)) !== null && !Object.values((await (await owner("/api/manifest")).json()).public ?? {}).some((e) => e.path === BETA),
+    taken && (await storedAt(BETA)) !== null && !Object.values((await ownerList()).public).some((e) => e.path === BETA),
     `${asked(from, "PUT", "/api/web/pages").map((a) => `${a.status} ${a.slug}`).join(", ")} — ${(await page.locator('[data-testid="publish-pop"]').innerText().catch(() => "")).replace(/\s+/g, " ")}`,
   );
   const BETA_SLUG = `beta-${name}`;
@@ -1459,7 +1463,7 @@ async function driveRest(name) {
   say("Delete deletes it", (await until(async () => (await storedAt(BETA)) === null, 15_000)) && (await until(async () => (await row(BETA).count()) === 0, 10_000)));
   say(
     "…and its page with it: the address answers 404, and the domain holds no page for it",
-    (await until(async () => (await publicPage(`/${BETA_SLUG}`)).status === 404, 15_000)) && !((await (await owner("/api/manifest")).json()).public ?? {})[BETA_SLUG],
+    (await until(async () => (await publicPage(`/${BETA_SLUG}`)).status === 404, 15_000)) && !(await ownerList()).public[BETA_SLUG],
   );
 
   /* 6 — the panel, and the way out */
@@ -1675,7 +1679,7 @@ async function driveAccess(name) {
   const macToken = (await mac.json().catch(() => ({}))).token ?? "";
   say(
     "and the same kind of line joins a Mac: a sign-in that syncs",
-    mac.status === 201 && /^[a-f0-9]{64}$/.test(macToken) && (await worker("/api/manifest", { token: macToken })).status === 200,
+    mac.status === 201 && /^[a-f0-9]{64}$/.test(macToken) && (await worker("/api/files?since=0", { token: macToken })).status === 200,
     String(mac.status),
   );
 
@@ -1794,8 +1798,9 @@ async function driveSharing(name) {
     who.page.waitForFunction((t) => (document.querySelector(".ProseMirror")?.innerText ?? "").includes(t), text, { timeout: ms }).then(() => true, () => false);
   const moves = (from) => answered.slice(from).filter((a) => a.method === "POST" && a.path === "/api/web/move");
   const spacesNow = async () => (await (await owner("/api/spaces")).json()).spaces;
-  const filesOf = async (space) => Object.values((await (await owner(`/api/spaces/${space}/manifest`)).json()).files).map((f) => f.path);
-  const mountsOf = async (space) => (await (await owner(`/api/spaces/${space}/manifest`)).json()).mounts ?? {};
+  const listOf = (space) => readList(async (path) => (await owner(path)).json(), `/api/spaces/${space}`);
+  const filesOf = async (space) => Object.values((await listOf(space)).files).map((f) => f.path);
+  const mountsOf = async (space) => (await listOf(space)).mounts;
 
   // What this engine shares is its own: the engines share one worker.
   const PLANS = `Plans ${name}`;
@@ -2152,7 +2157,7 @@ async function driveSharing(name) {
     body: JSON.stringify({ code: `dkln-${zedCode.slice(0, 5)}-${zedCode.slice(5, 10)}-${zedCode.slice(10, 15)}-${zedCode.slice(15)}`, deviceId: `d-zed-${name}`, deviceName: "Zed's Mac" }),
   });
   const zed = await zedJoin.json().catch(() => ({}));
-  const home = Object.entries((await (await owner("/api/manifest")).json()).files).find(([, f]) => f.path === "Home.md" && !f.deleted)?.[0];
+  const home = Object.entries((await ownerList()).files).find(([, f]) => f.path === "Home.md")?.[0];
   const toastsBeforeZed = (await toastsOf(fo)).length;
   const zedTold = await fetch(`http://localhost:${WORKER_PORT}/api/notifications/mentions`, {
     method: "POST",
@@ -2509,11 +2514,11 @@ async function driveSharing(name) {
     }
     return (await names()).map((n) => n.trim());
   };
-  /** The library's manifest, asked for as the page asks for one. */
+  /** The library's file list, asked for as the page asks for it. */
   const byHand = (who) =>
     who.page.evaluate(
       async (path) => (await fetch(path, { headers: { "content-type": "application/json", "x-doklin-device": localStorage.getItem("doklin:web:device") ?? "" } })).status,
-      `/api/spaces/${legal?.id}/manifest`,
+      `/api/spaces/${legal?.id}/files?since=0`,
     );
   const foFinds = await finds(fo, WORD, true);
   const foLinkers = await linkers(fo, "Merger");
@@ -2762,7 +2767,7 @@ async function driveTags(name) {
   });
   page.on("pageerror", (e) => trouble.push(`${stage}: ${String(e).slice(0, 200)}`));
 
-  // A folder of this engine's own; the list is the workspace's (its manifest's), made by each engine in its turn.
+  // A folder of this engine's own; the list is the workspace's, made by each engine in its turn.
   const DIR = `Tags in ${name}`;
   const ONE = `${DIR}/One.md`;
   const TWO = `${DIR}/Two.md`;
@@ -2770,7 +2775,7 @@ async function driveTags(name) {
   const other = await elsewhere(browser);
   const put = async (path, text) =>
     other.ask(`/api/web/doc?path=${encodeURIComponent(path)}`, { method: "PUT", body: JSON.stringify({ md: { text, ifRev: (await storedAt(path))?.rev ?? null } }) });
-  const tagsNow = async () => (await (await owner("/api/manifest")).json()).tags ?? [];
+  const tagsNow = async () => (await ownerList()).tags ?? [];
   await other.ask("/api/web/tags", {
     method: "PUT",
     body: JSON.stringify({ at: "status", tag: { name: "status", values: ["Todo", "Doing", "Done"], desc: "What each value means." } }),
@@ -3115,9 +3120,8 @@ async function driveCache() {
     method: "POST",
     body: JSON.stringify({ code: await deviceCode(), deviceId: "d-drive-cache", deviceName: "chromium, cache" }),
   });
-  const manifest = JSON.parse((await ask("/api/manifest")).text);
-  const [fid, file] = Object.entries(manifest.files)[0];
-  const blob = `/api/blobs/${fid}/${file.hash}`;
+  const { id: fid, hash } = JSON.parse((await ask("/api/files?since=0")).text).files.find((row) => row.gone === undefined);
+  const blob = `/api/blobs/${fid}/${hash}`;
   const before = reached(blob);
   const first = await ask(blob);
   const second = await ask(blob);
