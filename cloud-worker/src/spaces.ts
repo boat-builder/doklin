@@ -1,8 +1,9 @@
 // Spaces: one person's My files, a private library, or something shared from
 // either.
 //
-// A space is a small workspace of its own beside Library. Its manifest, its
-// blobs and its version history live under `spaces/<id>/` in the bucket, and
+// A space is a small workspace of its own beside Library. Its blobs and its
+// version history live under `spaces/<id>/` in the bucket, its file list in
+// the database by its id, and
 // the routes that serve it are Library's own handlers, handed an `Env` whose
 // bucket is that prefix (`spaceEnv`).
 //
@@ -585,7 +586,7 @@ export async function isInside(env: Env, to: string, id: string): Promise<boolea
  * Put a share in another section: its item was moved there. `to` is a
  * section the caller has opened, and not one beneath the share (`isInside`).
  * Who can open the share changes with it, and nothing else does: where in
- * that section it sits is the section's manifest's to say (`mounts`).
+ * that section it sits is the section's file list's to say (`mounts`).
  */
 export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): Promise<Space | null> {
   return withDb(env, async (db) => {

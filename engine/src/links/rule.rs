@@ -218,7 +218,7 @@ fn split_destination(href: &str) -> (&str, &str) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc {
     pub path: String,
-    /// None for one no manifest carries, and in a folder that doesn't sync.
+    /// None for one no list carries, and in a folder that doesn't sync.
     pub file: Option<String>,
     /// The section it is in; None for Library, and in a folder that doesn't sync.
     pub section: Option<String>,

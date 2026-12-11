@@ -10,10 +10,10 @@
 //! ```text
 //! mod.rs        the manager, the commands, init at boot
 //! engine.rs     Engine<R>: the task, the poll, presence, status, the sections
-//! unit.rs       Unit<R>: one section and its manifest — the cycle, fold_public
+//! unit.rs       Unit<R>: one section and its list — the cycle, fold_public
 //! space.rs      where a workspace's sections are on disk, and their markers
-//! manifest.rs   the wire types (the manifest, the public map) + their grammar
-//! tags.rs       the tag list the manifest holds: its rules, and the changes queued
+//! manifest.rs   the wire types (the list, the public map) + their grammar
+//! tags.rs       the tags Library's list holds: its rules, and the changes queued
 //! remote.rs     the Remote trait; HttpRemote (the real worker)
 //! flows.rs      bind + upload, download, wipe — generic, tested
 //! invite.rs     the invite code and the paste blob — the grammar, and the
@@ -1527,7 +1527,7 @@ pub fn cloud_take_over(core: &Arc<Core>, root: String, path: String) -> Result<(
 }
 
 /// Publish a document. Answers the slug; the page is queued and rides the
-/// next won CAS, so publishing works offline. A folder has no page.
+/// next change the domain takes, so publishing works offline. A folder has no page.
 pub async fn cloud_publish(
     core: &Arc<Core>,
     path: String,
@@ -1563,7 +1563,7 @@ pub async fn cloud_set_root(core: &Arc<Core>, root: String, slug: Option<String>
 
 /// Put a tag in the workspace's list: the tag that was `at` — or a new one,
 /// when none is called that — becomes `def`, in its place. Queued, and rides
-/// the next won manifest write, so it works offline; a change of the same
+/// the next change of the list the domain takes, so it works offline; a change of the same
 /// tag on another device at once, and the later one wins. Renaming a tag or
 /// a value here changes no note: the app rewrites the notes that have it.
 pub async fn cloud_set_tag(core: &Arc<Core>, root: String, at: String, def: TagDef) -> Result<(), String> {
@@ -1643,7 +1643,7 @@ pub fn cloud_link_target(core: &Arc<Core>, url: String) -> Result<LinkTarget, St
 
 /// What changed lately in the workspace at `root`: its documents by when
 /// their content last changed, newest first, at most `limit` — read off the
-/// manifests this device last applied and its own folder, so it asks the
+/// lists this device last applied and its own folder, so it asks the
 /// domain nothing.
 pub async fn cloud_recent(core: &Arc<Core>, root: String, limit: Option<usize>) -> Result<RecentFiles, String> {
     let tx = engine_of(core, &root)?;
@@ -1652,7 +1652,7 @@ pub async fn cloud_recent(core: &Arc<Core>, root: String, limit: Option<usize>) 
 }
 
 /// Every document of the workspace at `root` on this device, in every
-/// section, with its file id where a manifest carries one: what links to
+/// section, with its file id where a list carries one: what links to
 /// documents are resolved against. Read off the synced state and the
 /// folders, so it works offline and asks the domain nothing. None for a
 /// folder that doesn't sync: the app lists its tree.

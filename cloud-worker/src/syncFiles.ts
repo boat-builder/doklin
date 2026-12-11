@@ -12,9 +12,10 @@
 // next page starts. The last page says the number it is all current at, and
 // — when they changed since too — the section's pages, its mounts and, for
 // Library, the workspace's tags, each whole. With `whole` the answer is
-// every row the list holds: a device that had nothing (`since=0`), or whose
+// every row the list holds: a device that had nothing (`since=0`), whose
 // number is older than the oldest delete the list still keeps (`horizon`,
-// thirty days), takes what it holds and the list does not name as gone.
+// thirty days), or above the list's own number (a list made again), takes
+// what it holds and the list does not name as gone.
 // That can begin on any page: one that says it, where earlier ones did not,
 // started the list over, and what came before it still stands.
 //

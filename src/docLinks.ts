@@ -83,7 +83,7 @@ export function linkTargetPath(href: string, fromPath: string | null): string | 
 export type WorkspaceDocument = {
   /** Workspace-relative: `Library/GTM/launch-plan.md`. */
   path: string;
-  /** Null for one no manifest carries yet, and in a folder that doesn't sync. */
+  /** Null for one no file list carries yet, and in a folder that doesn't sync. */
   fileId: string | null;
   /** The section it is in; null for Library, the shared one. */
   section: string | null;

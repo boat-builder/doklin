@@ -1,6 +1,6 @@
 // A document, as the document API speaks of one.
 //
-// On disk, and in the manifest, a document is up to three files that share a
+// On disk, and in the file list, a document is up to three files that share a
 // stem: `plan.md`, its optional `plan.html` rendition, and `plan.meta.jsonl`
 // holding its comment threads (src/metaFile.ts). The app has always treated
 // them as one thing. Here that becomes the only view an agent gets: one name,
@@ -44,7 +44,7 @@ const TMP_SUFFIX = ".doklin-sync-tmp";
  *  called behind. Two files written together are stamped a moment apart. */
 const HTML_BEHIND_SLACK_MS = 2000;
 
-/** Why a path cannot be used, or null. Stricter than the manifest's own
+/** Why a path cannot be used, or null. Stricter than the file list's own
  *  grammar: these are the paths a Mac's scan would never see. A path that
  *  names a file which is not a document is `locate`'s to refuse: this one
  *  also checks folders, whose names may have dots. */
@@ -566,7 +566,7 @@ export type VersionInfo = {
   size: number;
   /** When its content last changed, epoch ms. */
   changed: number | null;
-  /** Who changed it: a member or agent id, as the manifest carries it. */
+  /** Who changed it: a member or agent id, as the file list carries it. */
   by: string | null;
 };
 

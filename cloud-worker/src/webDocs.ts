@@ -4,7 +4,7 @@
 // A save is the note and its comments together: the text is one file and
 // the comment threads another (src/metaFile.ts), and a browser that saved
 // them in two requests could leave a marker in the text with no thread
-// behind it. So both go in one manifest write, each over the revision the
+// behind it. So both go in one write of the file list, each over the revision the
 // browser read, and when either has moved on neither is written — the
 // browser is told which, reads it again and merges.
 //
@@ -95,7 +95,7 @@ async function movedOn(part: Part, save: Save, current: Entry | null): Promise<R
   return new Refusal(409, `${it} ${part === "md" ? "was" : "were"} ${how}`, { part, rev });
 }
 
-/** What a saved file is now: its id, and its entry in the manifest. */
+/** What a saved file is now: its id, and its entry in the file list. */
 const savedAs = ({ fid, file }: Entry): Record<string, unknown> => ({ fid, ...file });
 
 export async function putDoc(c: WebCall): Promise<Response> {
@@ -311,7 +311,7 @@ export async function postMove(c: WebCall): Promise<Response> {
   }
   const made = await change(c, source, async (tx) => moveWithin(tx, ask), notes.landing);
   if (made instanceof Refusal) return again(made);
-  // A move changes no text, but it moves the etag the mirror is whole at:
+  // A move changes no text, but it moves the number the mirror is whole at:
   // before the answer, because the links around the move are read from it.
   await mirrorAfter({ env: source.env, ctx: undefined }, made);
   if (!made.wrote) return answered(made);
@@ -361,7 +361,7 @@ export async function postCopy(c: WebCall): Promise<Response> {
 
 /**
  * Say where a share sits in the section it is in: the folder of that section
- * its item is in. The entry is the section's manifest's (`mounts`), so it
+ * its item is in. The entry is the section's file list's (`mounts`), so it
  * lands with a compare-and-swap like any change to the tree; who can open
  * the share is never read from it (spaces.ts).
  */
@@ -403,7 +403,7 @@ async function sectionsFrom(c: WebCall): Promise<{ after: number; sections: Wher
 }
 
 /** Every section the person can open (`sectionsFrom`). A hit names its
- *  section and its file by their ids: the browser holds the manifests.
+ *  section and its file by their ids: the browser holds the file lists.
  *  `tag=name:value` (repeatable) narrows it to notes with that tag, and
  *  `tag=name` to notes with the tag at all; the browser sends only listed
  *  names, spelled as the list spells them. */

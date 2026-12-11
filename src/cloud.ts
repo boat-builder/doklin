@@ -66,7 +66,7 @@ export type CloudUsage = {
   cutOffsWeek: number | null;
 };
 
-/** One published page, as the engine believes it (the manifest plus this
+/** One published page, as the engine believes it (the file list plus this
  *  Mac's not-yet-synced edits). Only a document has a page, and it lives as
  *  long as its document: deleting the document stops it. */
 export type PublicPage = {
@@ -75,7 +75,7 @@ export type PublicPage = {
   path: string;
   title: string | null;
   desc: string | null;
-  /** Who published it, in words. The engine resolves the manifest's member
+  /** Who published it, in words. The engine resolves the list's member
    *  id through the workspace's directory before this gets here, so nothing
    *  in the frontend holds a second answer to "who is m-1a2b3c4d". */
   by: string;
@@ -431,9 +431,9 @@ export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
 export type CloudRecentFile = {
   /** Workspace-relative. */
   path: string;
-  /** Null for a file made here that no manifest carries yet. */
+  /** Null for a file made here that no file list carries yet. */
   fileId: string | null;
-  /** The manifest's content address; null for a change not synced yet. */
+  /** The list's content address; null for a change not synced yet. */
   hash: string | null;
   /** When its content last changed, ms. A move is not a change. */
   mtime: number;
@@ -1265,7 +1265,7 @@ export function versionsLine(s: CloudStatus, now = Date.now()): string {
 }
 
 /** The domain's worker is behind the version this app was built for — the
- *  update badge. A 426 pause counts even before the version is known. */
+ *  update badge. A worker-outdated pause counts even before the version is known. */
 export function workerBehind(s: CloudStatus): boolean {
   return s.phase === "worker-outdated" || (s.workerVersion != null && s.workerVersion < BUNDLED_WORKER_VERSION);
 }

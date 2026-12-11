@@ -25,11 +25,11 @@
 // Sections are a tree (spaces.ts): something shared is a section of its own,
 // and sits where its item is. For somebody who can open the section it sits
 // in, that is inside My files, a private library or another shared folder —
-// `My files/Work/Plans` — in the folder the parent section's manifest says
+// `My files/Work/Plans` — in the folder the parent section's file list says
 // (`mounts`). For somebody it is shared with, who cannot open that folder,
 // it is at the top of `Shared with me`. So a path is answered in the deepest
 // section that holds it: `My files/Work/Plan` reaches a shared document
-// where it sits, with that section's part of the bucket and its manifest
+// where it sits, with that section's part of the bucket and its file list
 // mounted there (mount.ts).
 //
 // Whether the agent's person can open a section is asked on every request, of
@@ -304,7 +304,7 @@ export class Places {
     };
 
     const shares: Section[] = [];
-    // What sits in a section: placed by that section's manifest, each folder
+    // What sits in a section: placed by that section's file list, each folder
     // of it naming its own.
     const place = async (parent: Section): Promise<void> => {
       const inside = kids.get(parent.space);
@@ -383,7 +383,7 @@ export class Places {
       return new Refusal(400, NOT_HERE(top === MY_FILES_FOLDER.toLowerCase()));
     }
     if (top === MY_FILES_FOLDER.toLowerCase()) {
-      // One read of the rows, and no manifest's, when nothing is shared from it: the usual case.
+      // One read of the rows, and no file list's, when nothing is shared from it: the usual case.
       const rows = await this.spaces();
       if (rows === null) return noDatabase();
       const mine = rows.find((r) => r.kind === "private");

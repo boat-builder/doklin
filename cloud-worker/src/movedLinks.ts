@@ -28,7 +28,7 @@
 // is or, where there is none, by its path as it led at that save.
 //
 // A document with no file id (in a folder that does not sync, a file no
-// manifest carries yet, a note's html version, which has none of its own to
+// file list carries yet, a note's html version, which has none of its own to
 // the apps: `documentsOf`) is given a stand-in by whoever walks the notes
 // (`standIn`), so that a link by its path follows it through the move. A
 // stand-in is the walk's own: no record is written with one.

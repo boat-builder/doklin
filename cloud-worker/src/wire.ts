@@ -1,7 +1,7 @@
 // What the worker's answers carry, as types and nothing else: this file
 // imports nothing of the runtime, so the browser version (src/web/) reads the
-// worker's answers with the very types the worker writes them with. The
-// manifest's own types are manifest.ts's, which is as free of the runtime.
+// worker's answers with the very types the worker writes them with. A file
+// list's own types are manifest.ts's, which is as free of the runtime.
 // The engine and the iPhone read the same answers with their own
 // (engine/src/cloud/remote.rs, ios/DoklinKit): change all of them together.
 
@@ -89,7 +89,7 @@ export type Space = {
    *  sits in: its owner is one. Named, and nothing more is said of them. */
   above: string[];
   /** When it was deleted, for one that can still be restored. It is told
-   *  only to somebody who can restore it, and holds no manifest to sync. */
+   *  only to somebody who can restore it, and holds no file list to sync. */
   deletedAt?: number;
 };
 

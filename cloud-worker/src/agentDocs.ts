@@ -16,8 +16,8 @@
 // (documents.ts).
 //
 // Every change goes through `commit` (commit.ts), so a document's files land
-// in one manifest write or not at all, and the public map is kept true in
-// that same write. What a removal or a move does to the manifest is not this
+// in one write of the file list or not at all, and the public map is kept
+// true in that same write. What a removal or a move does to the list is not this
 // file's: a person in a browser makes the same ones (changes.ts).
 //
 // A call is answered in the section its path is in (agentPlace.ts), with
@@ -523,7 +523,7 @@ async function content(
   return new Response(clean ? stripComments(text) : text, { headers });
 }
 
-/** Display names for the ids a manifest signs with — empty when the database cannot say. */
+/** Display names for the ids a file list signs with — empty when the database cannot say. */
 export async function namesOf(env: Env): Promise<Map<string, string>> {
   return new Map(((await listDirectory(env)) ?? []).map((p) => [p.id, p.name]));
 }
@@ -1055,7 +1055,7 @@ export async function postMove(c: Call): Promise<Response> {
   }
   const done = await move(dryRun);
   if (done instanceof Refusal) return again(done, source);
-  // A move changes no text, but it moves the etag the mirror is whole at:
+  // A move changes no text, but it moves the number the mirror is whole at:
   // before the answer, because the links around the move are read from it.
   await mirrorAfter({ env: here.env, ctx: undefined }, done);
   const links =

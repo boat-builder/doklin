@@ -48,7 +48,7 @@ export const ID_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/;
 export const SPACE_ID_RE = /^[sp]-[a-f0-9]{8}$/;
 /** A share's id alone. */
 export const SHARE_ID_RE = /^s-[a-f0-9]{8}$/;
-/** A person: what a manifest's `by`, a space's people, presence and leases
+/** A person: what a file list's `by`, a space's people, presence and leases
  *  name one by. An email never enters any of them. */
 export const MEMBER_ID_RE = /^m-[a-f0-9]{8}$/;
 /** An agent: what it signs its changes with. */
@@ -171,9 +171,8 @@ const endsIn = (path: string, suffixes: readonly string[]): boolean => {
  * Whether Doklin syncs the file at `path`: a document, a document's
  * comments, or a folder's `boards.json` (src/boards.ts), named exactly that
  * in any case. Everything else — a picture, a PDF, a script an agent wrote,
- * a cloned repository's sources — stays on its device: no manifest PUT may
- * name one (manifest.ts), the worker's own writes drop any a stored
- * manifest still lists (commit.ts), and the document API and the public
+ * a cloned repository's sources — stays on its device: no change of a file
+ * list may name one (manifest.ts), and the document API and the public
  * pages never see one (workspace.ts). Mirrored by the engine (`syncs`,
  * engine/src/lib.rs): change both. A `boards.json` is never a document:
  * only the apps read it, and no agent surface shows it (documents.ts).

@@ -15,7 +15,7 @@
 // `writeTag`): the note's line for the tag, spelled as the list spells the
 // tag and the value, and nothing else in the file changes. It is held to the
 // list as every agent's write of a note is (tagList.ts), and written over the
-// revision it read in the same manifest write.
+// revision it read in the same write of the file list.
 
 import { change, refuse, type Call } from "./agentCall";
 import { finish } from "./agentDocs";

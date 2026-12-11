@@ -1,13 +1,13 @@
-//! The workspace's tag list as the manifest holds it: the shared workspace's
+//! The workspace's tag list as Library's file list holds it: its
 //! `tags`, which say which of a note's frontmatter lines are tags and which
 //! values each takes. The rules are src/tags.ts's, and the worker refuses a
-//! manifest whose list breaks them (cloud-worker/src/manifest.ts) — which
+//! change whose list breaks them (cloud-worker/src/manifest.ts) — which
 //! would stop this device's sync — so nothing goes up from here that it
 //! would refuse. Held to verify-harness/tags-fixture.json (`names`,
 //! `values`, `defs`, `changes`) with src/tags.ts: change both.
 //!
 //! A change made on this device is queued (`TagOp`, kept in the shared
-//! section's state) and folded over the list as the manifest has it when the
+//! section's state) and folded over the tags as the list has them when the
 //! write lands, the way a published page is: two changes of one tag at once,
 //! and the later one wins.
 
@@ -36,8 +36,8 @@ pub struct TagDef {
     pub desc: Option<String>,
 }
 
-/// A change of the list this device owes the manifest. Kept, in order, until
-/// a won write carries it.
+/// A change of the tags this device owes the list. Kept, in order, until
+/// a change the domain took carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum TagOp {
@@ -145,7 +145,7 @@ pub fn tag_problem(def: &TagDef, list: &[TagDef], except: Option<&str>) -> Optio
 }
 
 /// Why a workspace's list can't be `list` (a sentence naming the tag), or
-/// None: what the worker refuses a manifest's `tags` for.
+/// None: what the worker refuses a list's `tags` for.
 pub fn list_problem(list: &[TagDef]) -> Option<String> {
     if list.len() > TAGS_MAX {
         return Some(format!("A workspace can have {} tags at most.", TAGS_MAX));

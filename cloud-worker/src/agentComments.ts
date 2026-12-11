@@ -14,7 +14,7 @@
 // in the sidecar, and an html thread is still wholly in the sidecar, on words
 // of the page or on a part of it (src/metaFile.ts, src/htmlComments.ts). What changes is that
 // the agent never sees either half. It names a document and some words, and
-// the worker writes the marker and the record in one manifest write — so a
+// the worker writes the marker and the record in one write of the file list — so a
 // thread can never be half-made.
 
 import { change, notBound, openTree, refuse, type Call } from "./agentCall";

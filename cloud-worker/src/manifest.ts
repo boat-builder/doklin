@@ -1,5 +1,7 @@
-// The workspace manifest — the one mutable object in the bucket — as the
-// worker sees it: the wire types and the shape check every PUT goes through.
+// A section's file list as the worker sees it: the row types the wire and
+// D1 share, and the checks every change goes through (`rowProblem`,
+// `changeProblem`). `validateManifest` is the whole check of an R2 manifest,
+// asked by the one move of those into D1 (filesMove.ts) and gone with it.
 // Semantics (revision ordering, merges, which device's entry wins) are the
 // engine's business; corruption, traversal and what may sync at all
 // (`syncs`, layout.ts) are the worker's. The check is what stops a broken
@@ -7,7 +9,7 @@
 // never has to be clever.
 //
 // Nothing of the runtime is imported here, so the browser version (src/web/)
-// reads a manifest with these types.
+// reads a list with these types.
 
 import {
   AGENT_ID_RE,
@@ -102,7 +104,7 @@ export type Manifest = {
  *  document's holds that one document and nothing else. */
 export type ManifestOf = "library" | "private" | "team" | "folder" | "document";
 
-/** What a PUT that fails validation answers with: 400 for garbage, 426 for a schema this worker predates. */
+/** What a check refuses with: 400 for garbage, 426 for a manifest of a schema this worker doesn't read. */
 export type ManifestProblem = { status: 400 | 426; error: string };
 
 export function emptyManifest(name: string): Manifest {

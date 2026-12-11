@@ -6,7 +6,7 @@
 // history, an updater. What it has that a Mac has not is a sign-in to end
 // (`session`).
 //
-// Here a document is stored copies named by a manifest: the note, the html
+// Here a document is stored copies named by a file list: the note, the html
 // rendition beside it and its sidecar are three files of one section. What
 // the worker holds is workspace.ts's; what this page has yet to send it, and
 // what it changes, is saving.ts's.
@@ -181,7 +181,7 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     meta: (path) => saving.meta(path),
     save: (path, parts, over) => saving.save(path, parts, over),
     exists: async (path) => saving.exists(path),
-    // A manifest names documents and nothing else, so every file is the same list.
+    // A file list names documents and nothing else, so every file is the same list.
     tree: async (root) => ws.tree(root),
     documents: async () => ws.documents(),
     linkers: linkersOf(ws),
@@ -283,7 +283,7 @@ function cloudOf(ws: Workspace, saving: Saving): Cloud {
       await ask("DELETE", `/api/pages/${encodeURIComponent(slug)}`);
       await ws.reread([space]);
     },
-    // The list is the shared workspace's manifest's: read again once changed.
+    // The list is Library's file list's: read again once changed.
     async setTag(_root, at, def) {
       await ask("PUT", "/api/web/tags", { body: { at, tag: def } });
       await ws.reread([""]);

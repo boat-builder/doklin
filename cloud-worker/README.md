@@ -12,7 +12,7 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - `/api/*`: `Authorization: Bearer <token>`, JSON. No CORS. Bad bearer → `401`. The one cookie is a browser's sign-in (*Browser version*).
 - A bearer somebody took away (person removed, device signed out; its hash is in `removed_tokens`) → `401 {error, "removed": true}`. That body alone has the device delete its copy; every other unknown bearer (a wiped domain's, or one nobody ever held) is a bare `401`.
 - Engine sends `x-doklin-device: <deviceId>` (presence, `createdBy`; must match `ID_RE`) and `x-doklin-client: <app version>`. CLI sends `x-doklin-client: cli/<version>`; the iPhone's engine sends `ios/<version>+<build>`, `+dev` from a build run from Xcode; the browser version sends `web/<release>`, the `package.json` version it was built in.
-- Minimums, first on every `/api` request, before the routes that take no bearer and before the key (`src/clients.ts`): a client older than `MINIMUM_APP` (a Mac, `cli/`) or `MINIMUM_IOS` (`ios/`, compared by version, then build when the minimum names one; no build is older than any) → `410 {error}`, a sentence saying how to update. A `web/` release other than the worker's own (its `package.json` version) is refused the same way, whatever the minimums: the page is the worker's, so it is a tab left open across an update, and a reload fixes it. No header, a header that reads as none of these, and `+dev` are answered. `410` is this refusal's only use; `426` is the manifest's.
+- Minimums, first on every `/api` request, before the routes that take no bearer and before the key (`src/clients.ts`): a client older than `MINIMUM_APP` (a Mac, `cli/`) or `MINIMUM_IOS` (`ios/`, compared by version, then build when the minimum names one; no build is older than any) → `410 {error}`, a sentence saying how to update. A `web/` release other than the worker's own (its `package.json` version) is refused the same way, whatever the minimums: the page is the worker's, so it is a tab left open across an update, and a reload fixes it. No header, a header that reads as none of these, and `+dev` are answered. `410` is this refusal's only use.
 - `x-doklin-used: <integer>` — the caller's requests today (UTC day) on this domain; any authenticated route, at most every 15 min. Upserted after the answer (`ctx.waitUntil`) into `usage` under the caller's `tokenId`, replacing its last report; a report within a minute of the last is not written; a malformed header is ignored. `fleetToday` = today's sum.
 - `x-doklin-cut: <day>:<n>[,<day>:<n>…]` — the caller's requests Cloudflare cut off (*Sent again*), by UTC day (`floor(ms / 86400000)`), the last `CUT_OFF_DAYS` (7) days; sent with `x-doklin-used`, and on the request right after a cut-off. Upserted after the answer into `cut_offs` under the caller's `tokenId`, each day replacing its last report; days outside the week are passed over, and a header with a malformed pair is ignored whole.
 - `x-doklin-again: 1` — this request is one its client sends again because Cloudflare cut the one before it off (*Sent again*).
@@ -22,7 +22,8 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - Agent bearer off `/api/agent` → `403`; non-agent bearer on `/api/agent/*` → `403`. A browser's sign-in off `/api/web` and its few reads → `403`; anybody else's credential on `/api/web/*` → `403`. A route the role may not use → `403 {error}`, naming who may (`refusal`, `roles.ts`).
 - No bearer, matched on method and path exactly: `POST /api/auth/join`, `POST /api/agent/login`, `POST /api/web/session`. A join (an invite's code, or a device code) or a trade of the key (`recover`) is how a device gets its bearer; a browser's session takes the same codes.
 - No `DB` / D1 down: every bearer but the key → `503` (never `401`); `/api/meta` with the key still answers, `"d1": null`.
-- Unbound: `/api/poll`, `/api/manifest`, `GET /api/workspace` → `404 {"error":"not bound"}`.
+- Unbound: `/api/poll`, `/api/files`, `GET /api/workspace` → `404 {"error":"not bound"}`.
+- A domain whose file lists are still moving into D1 (*Moving the file lists in*): every route that reads a file list → `503 {error}`, a sentence; every client tries again.
 
 ## Engine routes (`src/api.ts`, `src/versions.ts`)
 
@@ -34,27 +35,32 @@ GET  /api/meta  {version, workspace: {id,name,createdAt,createdBy}|null, d1: sch
      `workspaceAgent: true`, a removed person with `gone: true`; push = whether this domain
      tells phones whose app is closed (Push). With the key: {version, workspace, d1}. Runs the
      D1 migration (once per isolate).
-POST /api/workspace  superadmin; {name, deviceName?} → 201 {id, name, createdAt, createdBy,
-     manifestEtag}; 409 {workspace} when bound
+POST /api/workspace  superadmin; {name, deviceName?} → 201 {id, name, createdAt, createdBy};
+     409 {workspace} when bound
 GET  /api/workspace  {id, name, createdAt, createdBy, files, bytes}
-GET  /api/poll  {manifestEtag, presence: {<deviceId>: {memberId, name, path?, space?, ts}},
+GET  /api/poll  {seq, presence: {<deviceId>: {memberId, name, path?, space?, ts}},
      leases: [{path, space?, deviceId, memberId, name, until}]|null, spaces: [space]|null,
      notifications: {unread, latest}|null, limits}; writes nothing. spaces = the caller's.
      path/space are absent, and a lease unlisted, for a space the caller is not in; no space =
-     the shared workspace. notifications = the caller's unread (Notifications)
+     the shared workspace. seq = Library's list's number (File list). notifications = the
+     caller's unread (Notifications)
 POST /api/poll  same answer; body {name, path?, space?, take?, ttl?} | {leave: true} records the
      beat (needs x-doklin-device); a space the caller is not in = no path. ttl (ms) = how long
      the beat holds, clamped to [90 s, 15 min], missing or not a number = 90 s; the presence row
      and the lease it claims hold until now + ttl. D1 failure → presence {}, leases, spaces and
-     notifications null, the Free limits with fleetToday null, etag still answered
+     notifications null, the Free limits with fleetToday null, seq still answered
 PUT  /api/settings/plan  superadmin (`workspace.manage`); {plan: "free"|"paid"} → {limits};
      400 another plan; 503 D1 down
 PUT  /api/settings/push  superadmin (`workspace.manage`); {on: boolean} → {push}; 400 anything
      else; 503 D1 down (Push)
-GET  /api/manifest[?since=e]  body + x-manifest-etag; 304 unchanged
-PUT  /api/manifest  x-base-etag (428 without) → {etag, seq} + x-manifest-etag; 412 {etag} lost
-     race; 400 invalid; 426 other manifest version; 413 > 4 MB; 409 {error, taken: [slug]} when
-     the public map names an address another space holds
+GET  /api/files?since=N[&after=c]  {files: [row], whole?, next?, seq?, name?, pages?, mounts?,
+     tags?}: the rows changed since the number N, PAGE_ROWS (1,000) a page, in the order they
+     changed; `next` on every page but the last, which has `seq` and `name`, and `pages`,
+     `mounts`, `tags` (Library's) when whole or changed since N. 400 a bad since or after
+POST /api/files  {seen, files: [{id, base: {rev, gone}|null, …row}], pages?, mounts?, tags?} →
+     {seq}; 409 {error, code: "stale"} a row or part moved on; 409 {error, code: "taken",
+     taken: [slug]} a page's address is another section's; 400 a row that breaks a rule;
+     413 > 4 MB
 GET    /api/blobs/<fid>/<hash>  bytes, content-type as uploaded; private, immutable (Browser version)
 PUT    /api/blobs/<fid>/<hash>  create-only → {stored, existed, hash, size}; 413 > 25 MB; the
                                 same bytes again are stored again (the sweep's day starts over)
@@ -72,7 +78,8 @@ POST /api/admin/wipe  superadmin; {"confirm":"wipe"}; batched, repeat until rema
 
 ```
 GET  /api/worker  {version, connected, script, latest: {worker, tag}|null, update: {phase, worker,
-     tag, files, sent, by, at, error}|null} (WorkerAnswer, wire.ts). script = the worker's name on
+     tag, files, sent, by, at, error}|null, moving} (WorkerAnswer, wire.ts). moving = how many
+     sections' lists are still to move into D1 (*Moving the file lists in*); absent before v63. script = the worker's name on
      Cloudflare, the token's to be made for: settings `cloudflare.script` once connected, else
      the workers.dev label or `doklin-<domain with dashes>`. latest = the latest release's,
      read off GitHub at most hourly (settings `release.latest`), null when it never could be;
@@ -81,9 +88,10 @@ GET  /api/worker  {version, connected, script, latest: {worker, tag}|null, updat
 PUT  /api/worker/cloudflare  {paste} (≤ 4000 chars): the token, or Cloudflare's test command
      for it, which names the account → the answer, connected; 400 not a token; 422 {error}
      what Cloudflare said, in a sentence (refused, can't find this worker, can't change it)
-POST /api/worker/update  → {phase: "files", worker, tag, files: [hash]} the files Cloudflare
-     doesn't hold yet (an update under way carries on), {phase: "staged", worker, tag, header},
-     or {phase: "current"}; 409 not connected; 503 {error} GitHub or Cloudflare not answering
+POST /api/worker/update  → {phase: "finish", left} while lists are still to move (before
+     anything else), {phase: "files", worker, tag, files: [hash]} the files Cloudflare doesn't
+     hold yet (an update under way carries on), {phase: "staged", worker, tag, header}, or
+     {phase: "current"}; 409 not connected; 503 {error} GitHub or Cloudflare not answering
 POST /api/worker/update/file  {hash} one of those files, piped from the release → {left};
      409 no update under way
 POST /api/worker/update/stage  every file sent → {phase: "staged", worker, tag, header}:
@@ -91,11 +99,31 @@ POST /api/worker/update/stage  every file sent → {phase: "staged", worker, tag
      deployed beside the running one at 0%; 409 files left
 POST /api/worker/update/switch  {ok, why?} → the answer: ok, everyone to the new version
      (one deployment); not, the running one at 100% again and the update failed with `why`
+POST /api/worker/update/finish  one section's list into D1 → {left}, the sections still to
+     move; 409 {error} while an update is under way, or a sentence on a manifest the move
+     refuses (nothing of that section stored)
 ```
 
 The client asks the staged version `GET /api/meta` with `header` and no
 `x-doklin-client`, until it answers the new `version` or gives up; only then
 `switch`. A worker can't fetch its own address, so this step is the client's.
+Once the domain answers the new version, the client asks `finish` until `left`
+is 0.
+
+### Moving the file lists in (`src/filesMove.ts`; removed by the next release)
+
+Each section's list was a manifest in the bucket (`manifest.json`, and
+`spaces/<id>/manifest.json`); it moves into D1 once, as the update's last step,
+a section a call, the spaces first and Library last, so Library's `sections`
+row says every list has moved. A call keeps the manifest beside itself
+(`manifest.v7.json`), swaps `manifest.json` for `{"version":8}` on its etag,
+which an older worker or app refuses rather than read as a list, then stores
+its rows, pages, mounts, name and tags in one batch that reads them back and
+fails whole when they differ. What no longer syncs (`syncs`) stays behind, and
+so do pages `addresses` gives another section; anything else the manifest
+breaks the rules with stops the move in a sentence. Never off `/api/meta`: the
+update's check asks the staged version that while the old one still writes
+manifests.
 Rules and traps: [docs/cloud.md](../docs/cloud.md) *Worker versions and updates*.
 
 ## Limits (`src/limits.ts` ⇄ `Limits`, `engine/src/cloud/pace.rs`; the CLI reads `cliDaily`)
@@ -140,7 +168,7 @@ asked anew is answered as things stand — a version removed a minute ago is
 not there, and the same words said twice are two comments.
 
 - **A move** by a browser or an agent is noted in D1 `moves` just before its
-  manifest write (`commit`'s `before`): from, to, kind, who, the answer. The
+  change is stored (`commit`'s `before`): from, to, kind, who, the answer. The
   same mover asking it again within a day, with nothing at `from` and what
   moved still at `to` (or in the folder `to` names), is answered the noted
   answer, and its links go on from where their rounds got to (`after`,
@@ -164,17 +192,16 @@ not there, and the same words said twice are two comments.
 ## The daily sweep (`src/sweep.ts`; `scheduled` in `src/index.ts`)
 
 A cron trigger (`[triggers] crons`, once a day) deletes every `blobs/<fid>/<hash>` — in the
-shared workspace and under each `spaces/<id>/` — that its section's manifest doesn't name and
-that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
-`engine/src/cloud/unit.rs`, which must stay inside it). Listing first, manifest after. A manifest
-that can't be read leaves its section alone; no manifest names nothing; a file outside `syncs`
-is not named. At most `SWEEP_CALLS` (40) bucket calls a run (Free: 50 an invocation); each day
+shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
+and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
+`engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
+bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (40) bucket calls a run (Free: 50 an invocation); each day
 starts `SWEEP_STRIDE` (10) sections further round, since every shared document is a section and a
 bucket soon holds more than a run goes through. `versions/` is not its: the engine collects the
 version store.
 
 The same run first ends what is over (`sweepShares`): a share deleted `DELETED_KEPT_MS` (30 days)
-ago is erased — what it stored, its rows, its place in the manifest of the section it sat in —
+ago is erased — what it stored, its rows, its place (`mounts`) in the section it sat in —
 and so is a shared document that still holds no file a day after it was made (`eraseUnfilled`).
 Before either, every notification written more than `NOTIFICATIONS_KEPT_MS` (90 days) ago is
 deleted, read or not.
@@ -190,8 +217,8 @@ can open it; the people it is shared with are `space_members`. A private library
 section, as a My files does: it is the people in it (`space_members`) and nobody's. Any person
 may call these.
 
-`space` = `{id, kind, name, by, createdAt, etag, parent, owner, members: [memberId], above:
-[memberId], deletedAt?}` (`Space`, `wire.ts`). `etag` is its manifest's. `owner` is whose My
+`space` = `{id, kind, name, by, createdAt, seq, parent, owner, members: [memberId], above:
+[memberId], deletedAt?}` (`Space`, `wire.ts`). `seq` is its list's number. `owner` is whose My
 files it is in, in the end: `""` for a private library and what sits in one. `members` is who
 it is shared with — a private library's people; `above` is everyone else who can open it,
 through the section it sits in. `parent` is `null` for a My files and a private library — and
@@ -206,7 +233,7 @@ GET    /api/spaces  {spaces} — the ones the caller can open, and the deleted s
        libraries they can restore
 POST   /api/spaces  {id, kind: folder|document, name, parent, dir?, was?, members?: [memberId]} →
        201 {space}: a share in the section `parent`, in its folder `dir` ("" its top), which the
-       worker writes into that section's manifest (`mounts`) with `was`, the item's path there
+       worker writes into that section's `mounts` with `was`, the item's path there
        before (a document's without its extension). The same `id` from its maker again answers
        the same share; one shared twice at once from two devices (same parent, was, dir, name,
        kind) is the first, with the people added. 409 {code: "id_taken"} somebody else's id;
@@ -222,8 +249,8 @@ POST   /api/spaces  {id, kind: team, name, members?: [memberId]} → 201 {space}
        with a sentence; 409 with a sentence when the caller is in one called that already
 PUT    /api/spaces/private  {space} — the caller's My files, made on first asking
 PATCH  /api/spaces/<id>  {name} → {space}, a shared folder (a shared document is renamed by renaming
-       its file, and `name` follows its manifest); or {parent, dir?} → {space}: it sits there from
-       now on, both manifests' `mounts` written here; 400 inside itself or into Library
+       its file, and `name` follows its list); or {parent, dir?} → {space}: it sits there from
+       now on, both sections' `mounts` written here; 400 inside itself or into Library
 DELETE /api/spaces/<id>  one that holds something is kept: {deleted, kept: true}, `deleted_at` on it
        and on everything inside it. One that holds nothing is erased, batched like the wipe:
        {deleted, kept: false, purged, remaining}, repeat while remaining
@@ -238,7 +265,7 @@ GET    /api/spaces/unowned  superadmin (`libraries.recover`); {libraries: [{id, 
 POST   /api/spaces/<id>/adopt  superadmin (`libraries.recover`) → {space}: the caller is its one
        person, and it is restored with what sat in it; asked again, the same answer; 404
        anything but a private library nobody is in
-*      /api/spaces/<id>/manifest · /blobs/… · /versions/…  the engine routes above, on that space
+*      /api/spaces/<id>/files · /blobs/… · /versions/…  the engine routes above, on that space
 ```
 
 Each person a `POST` or a members `PUT` newly puts on a share or in a private library is told
@@ -256,7 +283,7 @@ a sentence): it always has somebody in it. **To everyone else it does not exist*
 superadmin and owners included, deleted or not. The one way it is left with nobody is its last
 person's removal from the workspace: that batch marks it deleted, with every share in it, and
 tells the superadmin (`emptiedBy`; an `unowned` row, *Notifications*), who alone then sees it
-(`unowned`) and can take it over (`adopt`) until the sweep erases it. A space's manifest may not name a `root`
+(`unowned`) and can take it over (`adopt`) until the sweep erases it. A space's list may not name a `root`
 page (`400`); a shared document's holds that one document at its root, and a write from somebody
 who cannot open its parent that would leave it without its document is `409`.
 
@@ -359,8 +386,8 @@ DELETE /api/push  → 204: no longer, however often it is said
   **change all three**. A phone reads `v`, `id`, `ws`, `title`, `text`, `at` and `unread`
   of a notification and every field of a `read` but `kind`, and does nothing with a `v` it
   does not know.
-- A mention's document is named from its section's manifest as it is when the row is sent,
-  `MAX_SECTIONS_READ` sections a telling; past that, and for a file no manifest has, the
+- A mention's document is named from its section's list as it is when the row is sent,
+  `MAX_SECTIONS_READ` sections a telling; past that, and for a file no list has, the
   sentence names the section.
 
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
@@ -449,7 +476,7 @@ Library/Projects/plan (everyone), "My files/Projects/plan" (only your
 person) or "Shared with me/<name>/…" (something shared with them)."`, with
 the path as sent and each private library of the person's among the choices
 (`"Founders/Projects/plan" (a private library: only its people)`); `Private/…` and `Restricted/…` are told what they are
-called now. A route is answered with its section's manifest mounted where
+called now. A route is answered with its section's list mounted where
 the section is (`src/mount.ts`): the stored paths stay relative to the
 section, and every answer carries the mounted path. A shared document whose
 name is taken where it is shown wears another (`named {stored, shown}`).
@@ -500,7 +527,7 @@ GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words,
     next?} | 202 {indexing, pending}; neither flag = both. from: the markdown's links to
     documents; to: the documents this agent's person can open that link here (D1 `links`)
 GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
-GET tags  {tags: [{name, values, desc?}]}: Library's manifest's list
+GET tags  {tags: [{name, values, desc?}]}: Library's list's
 edit:
 PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
        file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?,
@@ -591,14 +618,14 @@ authenticates (400 days from the app's last start).
   /api/web/session` asks the same of its caller: `403`.
 - `dkw_…` as a bearer → `401`. Any other token as the cookie → `401`.
 - Answered on `/api/web/*` and on `ALSO` (`web.ts`): `GET meta`, `GET|POST
-  poll`, `GET manifest`, `GET blobs/…`, the last two under `spaces/<id>/`,
+  poll`, `GET files`, `GET blobs/…`, the last two under `spaces/<id>/`,
   `PUT spaces/private`, `GET notifications`, `POST notifications/read`, `GET
   pages`, `DELETE pages/<slug>`, `DELETE auth/session`, every route under `auth/members`, `auth/invites`,
   `auth/devices` and `auth/agents` (*People*, *Agents*), each by role as for
   a Mac, and sharing (`POST spaces`, `PATCH|DELETE spaces/<id>`, `POST
   spaces/<id>/restore`, `PUT|DELETE spaces/<id>/members/<id>`), each for the
   people who can open the share as for a Mac. Everything else → `403`: a
-  manifest or blob `PUT`, `versions/…`, `workspace`, `settings/plan`,
+  change to a list (`POST files`), a blob `PUT`, `versions/…`, `workspace`, `settings/plan`,
   `settings/push`, `push`, `admin/wipe`, `GET spaces`, `POST
   notifications/mentions` (a browser's save says whom it mentions). **A route
   added to `ALSO` must change nothing on `GET`.**
@@ -611,19 +638,20 @@ authenticates (400 days from the app's last start).
 A section is its id (`""`/absent Library, else a space the person can open;
 any other → `404`), a path is as that section stores it, never under a
 folder that stands for a section. Signed with the person's member id. Every
-change to documents answers `etag`, the section's manifest once it was made,
-and `over`, the manifest it was made to (a move between sections is more than
-one write and answers neither). Commit lost 5 times → `503`.
+change to documents answers `seq`, the number of the section's list once it was
+made: a page that held the number before holds the list still, with this change
+in it (a move between sections is more than one change and answers none).
+Commit lost 5 times → `503`.
 
 ```
 POST   session  no credential; {code, deviceId?, deviceName?} → 201 {tokenId, member} + the cookie;
        400 not a code; 401 unknown/expired (identical); 403 not the app's own script; 503
 PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [memberId]} →
-       {md?, meta?, etag, over}; each saved file is {fid, …its entry in the manifest}. ONE
-       manifest write. ifRev = the revision read, null = the file must not exist yet. Either part
+       {md?, meta?, seq}; each saved file is {fid, …its row}. ONE change to the list.
+       ifRev = the revision read, null = the file must not exist yet. Either part
        moved on → 409 {part: "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's
        whole text. No marker or anchor check: a thread is a person's to move or remove. An html
-       page is never written here (400). The same bytes are no revision: etag = over. mentions:
+       page is never written here (400). The same bytes are no revision, and no new number. mentions:
        whom the save newly mentions, told of the document's file once it has landed
        (*Notifications*); not a list of strings → 400
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409); as the
@@ -639,19 +667,19 @@ POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder
        section, a folder only: what was in the
        folder is what is in the section (a folder that was just shared)
 POST   links  the move's own body, and `after?` → as the document API's `links`
-PUT    mount?space=&id=  {dir, was?} → {etag, over}: the share `id`, which sits in the section
+PUT    mount?space=&id=  {dir, was?} → {seq}: the share `id`, which sits in the section
        `space`, is in its folder `dir` ("" the top) from now on; 404 not shared from there
 POST   copy  the same body → {kind, from, to, files}: every file written again at `to` as a new
        file (new id, rev 1), in the same section or another; 16 files; 409 a name that is taken.
        A copy takes no page and no link with it
-PUT    board?space=&path=  {text, ifRev} → {file, etag, over}: the folder `path` shown as a board, its
+PUT    board?space=&path=  {text, ifRev} → {file, seq}: the folder `path` shown as a board, its
        `boards.json` written over the revision read (null: none yet) through the commit a save goes
-       through, by anyone who writes documents there; `file` = {fid, …its entry in the manifest};
+       through, by anyone who writes documents there; `file` = {fid, …its row};
        one there in another case keeps its name. 409 {rev: now|null} when it moved on, nothing
        written. 400: a text `parseBoards` reads as no board or a newer app's; `path` "" anywhere
        but a shared folder; a folder the section doesn't hold (nothing in it, no share sitting in it)
-DELETE board?space=&path=  → {tombstone, etag, over}: shown as a folder again; the file goes with a
-       tombstone, `tombstone` = {fid, …its tombstone in the manifest}; 404 none
+DELETE board?space=&path=  → {tombstone, seq}: shown as a folder again; the file goes, its row
+       gone, `tombstone` = {fid, …its gone row}; 404 none
 GET    tags?space=&dir=  {notes: {<fid>: [{name, value}]}}: every markdown note directly in `dir` ("" the
        top; never one beneath it), keyed by its file id, with its pairs for the listed tags — names as
        the list spells them, values as the note does, [] for none — from D1 `tags`, caught up first as
@@ -665,10 +693,10 @@ PUT    pages  {space?, path, slug?, title?, desc?} → 201|200 {slug, url, path,
        a folder → 400, as the document API's
 DELETE pages?slug=  in whichever section of theirs holds it; elsewhere or nowhere → 404
 PUT    home  {slug | null} → {home}; a page of the shared workspace (another section's → 409)
-PUT    tags  {at, tag: {name, values, desc?}} → {tags, etag}: the tag that was `at` (any case), or a
+PUT    tags  {at, tag: {name, values, desc?}} → {tags, seq}: the tag that was `at` (any case), or a
        new one at the end, is now `tag`, trimmed, in its place; another of its name goes. 400 with
        the app's sentence (src/tags.ts `tagProblem`); renames no note
-DELETE tags?name=  → {tags, etag}; 404 none of that name
+DELETE tags?name=  → {tags, seq}; 404 none of that name
 ```
 
 Shared with the document API, never copied: `commit.ts`; `changes.ts`
@@ -682,9 +710,9 @@ saying the old path. The worker writes them, by the rule a device writes its
 own by (`afterMove` ⇄ `after_move`, [docs/cloud.md](../docs/cloud.md)
 *Links*).
 
-- **Never in the move's own manifest write.** A browser is answered what a
-  change did to the manifest it holds (`etag`, `over`); a move that also
-  wrote other notes would change files it was not told of. The notes are
+- **Never in the move's own change.** A browser is answered the number its
+  change made (`seq`) and holds the list at it; a move that also wrote other
+  notes would change files it was not told of. The notes are
   written after, one write a section, which every device takes in as a
   change made somewhere else.
 - **Which notes** come from D1 `links`, so nothing is read to find them: in
@@ -760,8 +788,9 @@ in a shared folder, whose top is a folder where it sits.
 /                       root page if mapped and its file exists, else landing page
 /<slug>                 note: <stem>.html framed when present, else markdown; ?v=md markdown
 /<slug>/raw             html rendition verbatim, CSP sandbox
-                        a slug the shared map lacks is looked up in `addresses` and served from
-                        that space (cache key carries its etag and id); held by nobody → 404, uncached
+                        a slug is looked up in `pages` and served from the section that holds it
+                        (cache key carries that section's number and id); held by nobody → 404,
+                        uncached
 anything else            404 page
 ```
 
@@ -800,47 +829,60 @@ One of those paths that reaches the worker names nothing: a 404, no bucket read.
 
 ```
 workspace.json   {id, name, createdAt, createdBy: {deviceId, deviceName}}; create-only; bound iff present
-manifest.json    the manifest (below); CAS on etag
 blobs/<fileId>/<hash>   immutable; hash = sha256 hex prefix, 16–64 chars
 versions/index.json     {version, horizonDays, snapshots: [{id, ts, device, reason, files, bytes,
                         digest, pinned?, label?, restoredFrom?}]}; CAS on etag
 versions/snapshots/<id>.json.gz  id = <ts13>-<deviceId>; immutable
 versions/blobs/<hash>   gzip'd, FULL sha256; immutable
-spaces/<spaceId>/…      one space: manifest.json, blobs/, versions/ again, under its prefix
+spaces/<spaceId>/…      one space: blobs/, versions/ again, under its prefix
+manifest.json           a section's list before it moved into D1: {"version":8} once it has, the
+manifest.v7.json        list as it was beside it (*Moving the file lists in*); both go next release
 ```
 
-Bind puts the empty manifest, then `workspace.json`, both
+Bind makes Library's row in `sections`, then puts `workspace.json`
 `onlyIf: {etagDoesNotMatch: "*"}`: a bind dying midway leaves a free domain.
-Caps: file 25 MB; manifest 4 MB, 5000 files, 10,000 tombstones, 5000 public
-entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
+Caps: file 25 MB; a change 4 MB; a section 5000 files, 10,000 gone rows, 5000
+pages; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
 `^[a-z0-9][a-z0-9_-]{2,63}$`.
 
-## Manifest v7 (`src/manifest.ts` ⇄ `engine/src/cloud/manifest.rs`)
+## File list (`src/files.ts`, `src/syncFiles.ts` ⇄ `engine/src/cloud/manifest.rs`, `src/web/workspace.ts`)
+
+Each section's list is rows of D1: a `sections` row, a `files` row per file
+and per gone one, `pages` and `mounts`. A row on the wire (`WireRow`,
+`src/wire.ts`):
 
 ```json
-{
-  "version": 7, "name": "Notes", "seq": 812,
-  "files": { "f-3kq8x1": { "path": "Projects/plan.md", "rev": 7, "hash": "9c1e…", "size": 4310,
-                            "mtime": 1757000000000, "by": "m-1a2b3c4d" } },
-  "tombstones": { "f-old": { "path": "Scratch.md", "rev": 3, "ts": 1756800000000, "by": "m-1a2b3c4d" } },
-  "public": {
-    "k7m2p9qx": { "file": "f-3kq8x1", "title": "The plan", "desc": "…", "by": "…", "at": 1757000000000 },
-    "home":     { "file": "f-77a1b2", "root": true, "by": "…", "at": 1757000000000 }
-  },
-  "tags": [
-    { "name": "status", "values": ["Todo", "Doing", "Done"], "desc": "Where a task stands." }
-  ],
-  "mounts": { "s-0a1b2c3d": { "dir": "Work", "rev": 2, "by": "m-1a2b3c4d", "was": "Work/Finance" } }
-}
+{ "id": "f-3kq8x1", "path": "Projects/plan.md", "rev": 7, "seq": 812, "hash": "9c1e…", "size": 4310,
+  "mtime": 1757000000000, "by": "m-1a2b3c4d" }
+{ "id": "f-old", "path": "Scratch.md", "rev": 3, "seq": 790, "by": "m-1a2b3c4d", "gone": 1756800000000 }
 ```
 
-- Every file, tombstone and public entry has `by`: a member's id or an agent's
-  (`m-` or `a-` + 8 hex). A tombstone always has `rev` and `ts`, a public
-  entry `at`.
-- A tombstone may carry `to`: the file was moved to another section, not
-  deleted — a space id, or `""` for the shared workspace.
-- A tombstone may carry `to` for a file that became a share's, too: sharing
-  is that move, for every file of the item.
+and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file": "f-3kq8x1",
+"title": "The plan", "desc": "…", "by": "…", "at": …}, "home": {"file": …, "root": true, …}}`,
+`mounts` `{"s-0a1b2c3d": {"dir": "Work", "rev": 2, "by": …, "was": "Work/Finance"}}`, `tags`
+(Library's) `[{"name": "status", "values": ["Todo", "Doing", "Done"], "desc": …}]`.
+
+- **A number per section** (`sections.seq`): every change moves it by one and
+  stamps the rows it wrote, so the rows changed since N are the ones stamped
+  higher (`files_seq`). A device keeps the number it holds the list at, and
+  takes a change's answer as its own only when it is that number plus one.
+- **Gone rows age out.** A removed file stays a row with `gone` (when) for
+  `GONE_TTL_MS` (30 days ⇄ `TOMBSTONE_TTL`, `engine/src/cloud/unit.rs`,
+  **change both**); the next change removes older ones and moves `horizon`
+  past them. A device asking since a number below the horizon, or above the
+  section's own (a domain wiped and bound again), is answered `whole`, and
+  takes a file it synced that no row names as deleted.
+- **A change is guarded by what it was made over.** Each row names its
+  `base`: the revision it read and whether it was gone, or null for one it
+  never saw. A live base needs the row live at that revision; a null or gone
+  one needs the row absent or gone. `pages`, `mounts`, `tags` are sent whole
+  and need the part unchanged since `seen`. Anything else is `409 stale`, and
+  nothing is stored: the batch is one D1 transaction (`changeStatements`,
+  `guard_fail`).
+- Every row and page has `by`: a member's id or an agent's (`m-` or `a-` +
+  8 hex). A gone row may carry `to`: the file moved to another section, not
+  deleted — a space id, or `""` for the shared workspace; sharing is that
+  move, for every file of the item.
 - `mounts` says where each share that sits in this section is: the folder of
   it its item is in (`dir`, `""` the top), and where the item was when it was
   shared (`was`; a document's without its extension), which is how its owner's
@@ -848,53 +890,44 @@ entries; path 1024 chars, 12 segments; name 80; title 300; desc 600. Ids
   open a share** — that is D1's `parent`. The worker writes an entry when a
   share is made or moved here and takes it out when one is erased or moved
   away (`mounts.ts`); a device writes only a new `dir`. No entry is the top.
-  None is taken in Library's manifest, or in a shared document's (`400`).
-- A shared document's manifest holds one document at its root and nothing
+  None is taken in Library's list, or in a shared document's (`400`).
+- A shared document's list holds one document at its root and nothing
   else: every path is `<name>.<ext>`, one name, never a `boards.json` (`400`
   with a sentence).
-- PUT checks ids, hashes, relative paths (no traversal), one path per file
-  case-insensitively, rev/size ranges, slug grammar and reserved words,
-  ≤ 1 `root` (none in a space), `mounts`' shape. Merge semantics are the engine's.
-- **A page lives as long as its file.** A public entry is one document's
-  page, by the id of its markdown file, else its html (`file`): a rename or a
-  move carries it, and nothing else names a path. Its file is in `files` and
-  is a document (`isDocument`, `src/layout.ts` ⇄ `is_document`,
-  `engine/src/lib.rs`, **change both**), or the PUT is refused (`400`, a
-  sentence): so whoever removes a file removes its pages in the same write
-  (the engine's `fold_public`, the worker's `Tx.remove`), and a removal's
-  answer names them (`unpublished`). A folder has no page.
-- Only documents, and boards: every file and tombstone names a path `syncs`
-  takes (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change both**): the last
+- A change's rows are checked as they come (`rowProblem`, `changeProblem`,
+  `src/manifest.ts`): ids, hashes, relative paths (no traversal), rev/size
+  ranges, slug grammar and reserved words, ≤ 1 `root` (none in a space),
+  `mounts`' shape. One path per live file case-insensitively (`path_key`, the
+  path lower-cased as JavaScript does it), no file where a folder is or
+  inside another, and the caps are the batch's. Merge semantics are the
+  engine's.
+- **A page lives as long as its file.** A page is one document's, by the id
+  of its markdown file, else its html (`file`): a rename or a move carries it,
+  and nothing else names a path. Its file is a live row and a document
+  (`isDocument`, `src/layout.ts` ⇄ `is_document`, `engine/src/lib.rs`,
+  **change both**), or the change is refused (`400`, a sentence); a change
+  that removes a file removes its pages and moves `pages_seq`, and a
+  removal's answer names them (`unpublished`). A slug is one section's
+  (`pages.slug` is the key): another's → `409 taken`. A folder has no page.
+- Only documents, and boards: every row names a path `syncs` takes
+  (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change both**): the last
   segment, ASCII-lowercased, longer than and ending in `.md` `.markdown`
   `.mdown` `.mkd` `.html` or `.meta.jsonl`, or exactly `boards.json`.
-  Anything else → `400` with a sentence. Every read (`src/workspace.ts`)
-  treats such an entry a stored manifest still has as absent, and a page
-  that shows no document of it too; the worker never writes over a stored
-  manifest a PUT would refuse (`409`, a sentence: a device rewrites it first).
-- `tags` is the workspace's tag list, in order, Library's manifest's alone
-  (another section's with any → `400`). PUT holds it to the app's rules (`listProblem`,
+  Anything else → `400` with a sentence.
+- `tags` is the workspace's tag list, in order, Library's alone (another
+  section's with any → `400`), held to the app's rules (`listProblem`,
   `src/tags.ts` ⇄ `engine/src/cloud/tags.rs`, **change both**): each name and
   value, ≥ 1 value, no name or value twice in any case, ≤ 50 tags of ≤ 50
   values, `desc` ≤ 1000 characters. Every writer keeps it as it found it but
   for its own change, over the list as it is then: the later change wins.
-- Other `version` → `426`, sentence names which side is behind.
-- **Checked once, then by what changed.** Every manifest the worker stores —
-  its own change, a device's PUT once it has passed the whole check, a bind's
-  empty one — carries `customMetadata.checked = <WORKER_VERSION>`
-  (`manifestMetadata`, `src/layout.ts`). A change over a manifest with this
-  worker's mark checks only what it touched (`checkChange`, the same rules as
-  the whole check, per entry); one without it (an older worker's, a newer
-  one's, written outside the worker) is checked whole by the first change
-  made to it. A rule that changes moves `WORKER_VERSION`, and so the mark.
-- **One parse a version** (`Snapshot`, `src/workspace.ts`): an isolate holds
-  each section's manifest parsed and indexed by etag (≤ 16 sections), asks the
-  bucket only for the etag (`head`) while it has it, and keeps what it stored
-  itself as the next version. A request reads what it touches through the
-  index (`Index`, `src/documents.ts`); only a search's names, a deep listing,
-  a device's PUT and a catch-up of the search mirror after a device's change
-  go over every file.
+- **A request costs what it touches.** It reads the rows it asks about
+  (`FileList`), once each, and writes the rows its change touches; only a
+  search's names, a deep listing (in pages) and a whole read go over a
+  section's rows. The worker's tests check every hot query's plan: two
+  shapes read every row — several path keys in one `IN`, and a join sorted
+  by path — and are not used.
 
-## D1 (`src/schema.ts`, schema 18)
+## D1 (`src/schema.ts`, schema 19)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -910,19 +943,31 @@ agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expire
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
 search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md file id, else html;
              signature = what the row (and its links and tags) was read from; folded NULL past 1 MB
-search_state (space_id PK, etag)            the manifest etag the mirror was last whole at ('' not)
+search_at    (space_id PK, seq, walk, walked)  the number the mirror is current at; while a walk
+             over every file goes on, the path key it reached and the files it passed
 links        ((space_id, fid, target) PK)  a note's md file id → each file it links to; '' shared; by target
 tags         ((space_id, fid, name) PK, value, folded)  a note's md file id → each pair of its block;
              name and folded lower-cased; by (space_id, name, folded)
 superadmin     (id = 1 PK, member_id)   who last traded the key; one row or none
 spent_keys     (hash PK, spent_at)      keys already traded; a wipe keeps it
 removed_tokens (hash PK, removed_at)    credentials an owner took away; emptied by a wipe
-spaces        (id s-…|p-…, kind private|folder|document, name, created_by, created_at, etag,
-               parent, deleted_at)   etag = its manifest's; parent = the space it sits in (NULL a
-               My files); deleted_at set on a deleted share and all inside it; by parent
+spaces        (id s-…|p-…, kind private|team|folder|document, name, created_by, created_at,
+               etag, parent, deleted_at)   parent = the space it sits in (NULL a My files, a private
+               library); deleted_at set on a deleted share and all inside it; by parent
 space_members ((member_id, space_id) PK, added_by, added_at)   who a space is shared with; a My
                files holds its one person
-addresses     (slug PK, space_id)       which space a public address is; '' = shared
+sections      (space_id PK, seq, horizon, files, gone, name, tags, pages_seq, mounts_seq, tags_seq)
+               a section's list: its number, how far gone rows aged out, its counts (the caps),
+               its name, Library's tags (JSON), the numbers its parts last changed at
+files         ((space_id, fid) PK, path, path_key, rev, hash, size, mtime, by_id, seq, gone,
+               gone_at, to_space)   a row per file and gone one; unique (space_id, path_key)
+               where not gone; by (space_id, seq); gone ones by (space_id, gone_at)
+pages         (slug PK, space_id, fid, title, desc, root, by_id, at)   every public address; by
+               (space_id, fid)
+mounts        ((space_id, id) PK, dir, rev, by_id, was)   where a share sits in its section
+guard_fail    (stale, clash, full)      CHECK (= 0) each: a batch that finds a row moved on, a
+                                        path taken or a cap passed inserts a 1, and fails whole;
+                                        never holds a row
 notifications (id n-… minted by the table, member_id, kind shared|mention|unowned, actor,
                space_id, file_id, at, read_at)   member_id = whose it is to read; actor = a
                member or an agent; space_id = the share or private library, or a mention's
@@ -949,6 +994,10 @@ worker_update (id = 1 PK, tag, worker, phase, upload, done, release, staged, pre
 worker_update_files (hash PK, type, at, length, sent)   a file of it: where it is in the
                         release's web file, and whether Cloudflare holds it
 ```
+
+Since schema 19 nothing reads `search_state` or `spaces.etag`, and only the
+move reads `addresses` (*Moving the file lists in*); the release after it
+drops all three.
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in
 `/api/meta` `people`, as `gone`. `hash` columns are `sha256(token or code)`. Migrations: ordered `STEPS` run

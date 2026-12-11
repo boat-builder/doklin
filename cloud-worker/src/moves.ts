@@ -1,12 +1,12 @@
 // The moves a browser or an agent asked for, noted before each is stored.
 //
-// A move is two pieces of work: the move itself (one manifest write, or a
-// few between sections) and the links around it, written after it in rounds
+// A move is two pieces of work: the move itself (one write of the file list,
+// or a few between sections) and the links around it, written after it in rounds
 // (linkRewrite.ts). Cloudflare can stop a request between the two — on
 // Workers Free past 10 ms of CPU — and its asker is answered nothing but
 // Cloudflare's error page. It sends the same move again, and by then
 // nothing is at `from`. So a move is noted here first, in its change's last
-// step before the manifest is stored (`commit`'s `before`), and the note
+// step before the file list is stored (`commit`'s `before`), and the note
 // says three things:
 //
 //   · That this mover made it. The same move from the same mover, asked

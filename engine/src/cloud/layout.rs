@@ -31,7 +31,7 @@
 //!
 //! Never while an engine or a watcher runs for the folder: with Library's
 //! unit still at the root, the moved files would read as moves into a
-//! folder called `Library`, and the manifest would tell every device.
+//! folder called `Library`, and the list would tell every device.
 //!
 //! ONE-TIME, to be deleted once every device has run it (`from_library`): a
 //! folder laid out by the build before sharing in place — `layout:

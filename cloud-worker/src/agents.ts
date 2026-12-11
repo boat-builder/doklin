@@ -5,7 +5,7 @@
 // (members.ts) and none of the same rows:
 //
 //   agent   permanent, one row per bot: a name, a set of permissions and the
-//           person it belongs to. What a manifest's `by` names when the bot
+//           person it belongs to. What a file list's `by` names when the bot
 //           changed something.
 //   code    one-time and short-lived. Its person's app mints it and sends
 //           only sha256(code); `doklin login` trades it for a token. Deleted

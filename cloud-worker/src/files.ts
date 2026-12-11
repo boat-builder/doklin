@@ -18,8 +18,8 @@
 // revision and whether it was gone, or that there was none. The batch
 // checks each before it writes anything, and a row that moved on fails it
 // whole (`guard_fail`, schema.ts): the writer reads again and makes its
-// change again, as it did when two writes raced for the one manifest.
-// Every rule the manifest's check kept is kept here by row: a path is one
+// change again, as two writes racing for one row must.
+// Every rule of a file list is kept here by row: a path is one
 // file's by the unique index, a file never sits where a folder is or inside
 // another, and the counts stay under the caps.
 //
@@ -137,7 +137,7 @@ export const rowOf = (r: RawRow): Row => ({
   to: r.to_space,
 });
 
-/** A live row as the manifest's entry it was. */
+/** A live row as the list's entry it is. */
 export const fileOf = (r: Row): ManifestFile => ({
   path: r.path,
   rev: r.rev,

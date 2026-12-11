@@ -27,7 +27,7 @@ const html = (body: string, status = 200): Response => new Response(body, { stat
 
 /** What a page's links can lead to: the pages of its own section and of
  *  Library. A page is drawn from those two trees, and kept in the cache
- *  under their two manifests (public.ts), so a document in any other section
+ *  under their two lists' numbers (public.ts), so a document in any other section
  *  is a link's words, as an unpublished one is. */
 export type Linked = {
   ws: Workspace;

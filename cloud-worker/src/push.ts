@@ -281,7 +281,7 @@ const clipped = (text: string): string => {
  * row is worded as the apps word it (`named`,
  * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share or a
  * private library by its name, a mention by its document's as its section's
- * manifest has it now —
+ * file list has it now —
  * of `MAX_SECTIONS_READ` sections at most, and by its section's past that.
  * An address the relay says is no longer the app's is forgotten.
  *

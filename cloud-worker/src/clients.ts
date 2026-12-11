@@ -1,9 +1,9 @@
 // Which client is asking, read off `x-doklin-client`, and whether this worker
 // still answers it. A client older than its minimum (version.ts) is refused
 // on every /api request, before anything else is looked at, with a sentence
-// telling it to update: `410 {error}`. The status is this refusal's alone —
-// `426` is the manifest's, and every engine reads that one as "the worker is
-// behind". Change both: engine/src/cloud/remote.rs, cli/src/http.rs and
+// telling it to update: `410 {error}`. The status is this refusal's alone;
+// a worker too old for the client is told by its version (`MINIMUM_WORKER`).
+// Change both: engine/src/cloud/remote.rs, cli/src/http.rs and
 // src/web/http.ts read the 410.
 //
 // The header says (change both: src-tauri/src/engine.rs, cli/src/http.rs,
