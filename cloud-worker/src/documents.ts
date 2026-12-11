@@ -646,10 +646,14 @@ export const byName = (a: string, b: string): number => NAMES.compare(a, b);
 export function listTree(index: Index, dir: string, deep: boolean): Listing {
   const prefix = dir ? `${dir.toLowerCase()}/` : "";
   const folders = new Map<string, string>();
-  const documents: DocRow[] = [];
-  const seenDocs = new Set<string>();
+  // Each document's files as the one pass over the folder meets them, by
+  // its stem lower-cased: asking the index for each one's versions cost
+  // six lookups a row, most of what a listing cost.
+  const docs = new Map<string, { stem: string; mds: Map<string, Entry>; html: Entry | null } | null>();
+  const others = new Map<string, string>();
 
-  for (const { file } of dir ? index.under(dir) : index.all()) {
+  for (const entry of dir ? index.under(dir) : index.all()) {
+    const { file } = entry;
     const lower = file.path.toLowerCase();
     // A board's file is the apps' alone: not a row, and no folder by itself.
     if (isBoardsFile(file.path)) continue;
@@ -663,20 +667,39 @@ export function listTree(index: Index, dir: string, deep: boolean): Listing {
     if (!deep && segs.length > 1) continue;
     if (lower.endsWith(META_SUFFIX)) continue;
 
-    const { stem } = nameOf(file.path);
-    if (seenDocs.has(stem.toLowerCase())) continue;
-    seenDocs.add(stem.toLowerCase());
-    const doc = index.doc(stem);
-    if (doc.mds.length > 1) {
-      // Two markdown files with one stem are two documents that have to be
-      // named in full; the html beside them belongs to neither by name.
-      for (const md of doc.mds) {
-        documents.push(docRow({ stem: md.file.path, md, mds: [md], html: null, meta: null }));
+    const { stem, version } = nameOf(file.path);
+    const key = stem.toLowerCase();
+    let doc = docs.get(key);
+    if (doc === null) continue;
+    // Anything else is the row a lookup of its whole name makes.
+    if (version === null) {
+      if (doc === undefined) {
+        docs.set(key, null);
+        others.set(key, stem);
       }
-      if (doc.html) documents.push(docRow({ stem: doc.html.file.path, md: null, mds: [], html: doc.html, meta: null }));
       continue;
     }
-    documents.push(docRow(doc));
+    if (doc === undefined) docs.set(key, (doc = { stem, mds: new Map(), html: null }));
+    if (version === "html") doc.html = entry;
+    else doc.mds.set(file.path.slice(stem.length + 1).toLowerCase(), entry);
+  }
+
+  const documents: DocRow[] = [];
+  for (const [key, found] of docs) {
+    if (found === null) {
+      documents.push(docRow(index.doc(others.get(key)!)));
+      continue;
+    }
+    const mds = MD_EXTENSIONS.flatMap((ext) => found.mds.get(ext) ?? []);
+    if (mds.length > 1) {
+      // Two markdown files with one stem are two documents that have to be
+      // named in full; the html beside them belongs to neither by name.
+      for (const md of mds) documents.push(docRow({ stem: md.file.path, md, mds: [md], html: null, meta: null }));
+      if (found.html) documents.push(docRow({ stem: found.html.file.path, md: null, mds: [], html: found.html, meta: null }));
+      continue;
+    }
+    const known = mds[0] ?? found.html;
+    documents.push(docRow({ stem: known ? nameOf(known.file.path).stem : found.stem, md: mds[0] ?? null, mds, html: found.html, meta: null }));
   }
   return {
     dir,
