@@ -67,7 +67,7 @@ export function afterMove(
   const now = linksToSave(note.after, then.links, then.records, docs.after);
 
   const fileOf = new Map(now.records.map((r) => [r.id, r.file]));
-  const edits: { at: [number, number]; text: string }[] = [];
+  const edits: { at: readonly [number, number]; text: string }[] = [];
   const used: LinkRecord[] = [];
   links.forEach((l, i) => {
     const out = now.links[i];

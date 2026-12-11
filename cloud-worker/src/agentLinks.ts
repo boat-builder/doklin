@@ -174,7 +174,7 @@ export class PersonDocs {
 }
 
 /** What to write over a link so it reads `to`. */
-function editsTo(link: WrittenLink, to: { href: string; words: string }): { at: [number, number]; text: string }[] {
+function editsTo(link: WrittenLink, to: { href: string; words: string }): { at: readonly [number, number]; text: string }[] {
   if (!link.at) return [];
   return [
     ...(to.href !== link.href ? [{ at: link.at.dest, text: markdownDestination(to.href) }] : []),
@@ -236,6 +236,10 @@ export async function linksWritten(
   stored: { text: string; records: readonly LinkRecord[] },
 ): Promise<{ text: string; records: LinkRecord[] }> {
   type Known = { link: WrittenLink; file: string; shown: { href: string; words: string } | null; raw: { dest: string; label: string } | null };
+  // A text that links to no document is stored as sent, whatever the note held.
+  const links = linksIn(sent);
+  const keys = links.map((l) => linkKey(l.href));
+  if (keys.every((k) => k === null)) return { text: sent, records: [] };
   const filed = new Map(stored.records.map((r) => [r.id, r.file]));
   const byKey = new Map<string, Known>();
   const withoutRecord = new Set<string>();
@@ -249,9 +253,6 @@ export async function linksWritten(
       byKey.set(key, { link, file, shown: null, raw });
     }
   }
-  const links = linksIn(sent);
-  const keys = links.map((l) => linkKey(l.href));
-  if (keys.every((k) => k === null)) return { text: sent, records: [] };
   const elsewhere = keys.filter((k): k is string => k !== null && !byKey.has(k) && !withoutRecord.has(k));
   const docs = await person.index(
     [...byKey.values()].map((k) => k.file),
@@ -287,7 +288,7 @@ export async function linksWritten(
   // Written over the agent's own text, so whatever else it changed stays;
   // a link that could not be placed keeps what it sent, and its record says so.
   const fileOf = new Map(saved.records.map((r) => [r.id, r.file]));
-  const edits: { at: [number, number]; text: string }[] = [];
+  const edits: { at: readonly [number, number]; text: string }[] = [];
   const records: LinkRecord[] = [];
   links.forEach((l, i) => {
     const out = saved.links[i];

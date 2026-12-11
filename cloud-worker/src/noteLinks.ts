@@ -18,16 +18,50 @@ import { decodeEntities } from "./render";
 /** One inline link of a note. */
 export type WrittenLink = {
   /** The address as markdown means it: `<…>` and escapes undone. */
-  href: string;
+  readonly href: string;
   /** The words, as a reader sees them: no formatting, no escapes. */
-  words: string;
+  readonly words: string;
   /** Where its words and its address are in the text, each `[start, end)`.
    *  Null when the link could not be placed, and is left as written. */
-  at: { label: [number, number]; dest: [number, number] } | null;
+  readonly at: { readonly label: readonly [number, number]; readonly dest: readonly [number, number] } | null;
 };
 
+// A note's links are asked for more than once in a request — the links an
+// agent's write records, the links index, a move's rewriting — and again in
+// the next one, whose stored text is often what the last write sent. Reading
+// them is the most a change costs (Cloudflare's free plan gives a request
+// 10 ms), so a text is read once while the isolate keeps it: the latest
+// ones, up to a length in all. What is kept is never changed.
+const READ = new Map<string, readonly WrittenLink[]>();
+const READ_CHARS = 1 << 20;
+let readChars = 0;
+
 /** Every inline link of `md`, in the order the text has them. */
-export function linksIn(md: string): WrittenLink[] {
+export function linksIn(md: string): readonly WrittenLink[] {
+  const kept = READ.get(md);
+  if (kept) {
+    READ.delete(md);
+    READ.set(md, kept);
+    return kept;
+  }
+  const links = Object.freeze(read(md).map((link) => Object.freeze(link)));
+  if (md.length * 4 > READ_CHARS) return links;
+  READ.set(md, links);
+  readChars += md.length;
+  for (const text of READ.keys()) {
+    if (readChars <= READ_CHARS) break;
+    READ.delete(text);
+    readChars -= text.length;
+  }
+  return links;
+}
+
+// The words of a link as a reader sees them, by the renderer's own parser:
+// one of each for every link of every note.
+const wordsParser = new Parser();
+const wordsRenderer = new TextRenderer();
+
+function read(md: string): WrittenLink[] {
   // The parser reads `\r\n` as `\n`, so places in such a text are not its own.
   const placeable = !md.includes("\r");
   const out: WrittenLink[] = [];
@@ -48,7 +82,7 @@ export function linksIn(md: string): WrittenLink[] {
         if (!parts) continue;
         out.push({
           href: link.href,
-          words: decodeEntities(new Parser().parseInline(link.tokens, new TextRenderer())),
+          words: decodeEntities(wordsParser.parseInline(link.tokens, wordsRenderer)),
           at: i < 0 ? null : { label: shift(parts.label, i), dest: shift(parts.dest, i) },
         });
         continue;
@@ -120,7 +154,7 @@ function inlineParts(raw: string): { label: [number, number]; dest: [number, num
 export const labelOf = (words: string): string => words.replace(/[\\[\]*_`<~]/g, (c) => `\\${c}`);
 
 /** `md` with each range replaced; the ranges never overlap. */
-export function replaced(md: string, edits: readonly { at: [number, number]; text: string }[]): string {
+export function replaced(md: string, edits: readonly { at: readonly [number, number]; text: string }[]): string {
   let out = md;
   for (const e of [...edits].sort((a, b) => b.at[0] - a.at[0])) out = out.slice(0, e.at[0]) + e.text + out.slice(e.at[1]);
   return out;

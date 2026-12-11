@@ -53,7 +53,7 @@
 // narrows by `status:Doing` in one query (`taggedIn`, `pairsIn`).
 
 import { Refusal, type Changes, type Committed } from "./commit";
-import { nameOf, type Entry, type Index } from "./documents";
+import { byName, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { textOf } from "./htmlText";
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SEARCH_LIMIT_MAX, SHARED_FOLDER, blobKey } from "./layout";
@@ -783,7 +783,7 @@ export async function searchIn(
   // What a document is called first: whoever typed a name is after that one.
   const matched = inDir
     .filter((r) => (tagged === null || r.tagged) && (needle === "" || r.named || r.row === "text"))
-    .sort((a, b) => Number(b.named) - Number(a.named) || a.path.localeCompare(b.path, undefined, { sensitivity: "base" }));
+    .sort((a, b) => Number(b.named) - Number(a.named) || byName(a.path, b.path));
   // Only a row's lines cost a read; a name alone is already in the manifest.
   const shown: Found[] = [];
   let reads = Math.max(1, SEARCH_READS - spent);
@@ -860,6 +860,6 @@ export async function linkersOf(
     if (!from || !doc || targets.includes(r.fid)) continue;
     linkers.push({ space: r.space_id, fid: r.fid, path: shownPath(from.section, doc.text.file.path) });
   }
-  linkers.sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }));
+  linkers.sort((a, b) => byName(a.path, b.path));
   return { linkers, left };
 }
