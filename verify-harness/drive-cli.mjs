@@ -2033,7 +2033,7 @@ await check("a path under a section's old name is refused (exit 2) with the work
   };
 });
 
-await check("many sections: everything shared is a section, and a request opens only so many — a deep listing, a search, what links to a document and the public pages each ask again from where the answer stopped, and print one answer with no cursor in it", async () => {
+await check("many sections: everything shared is a section, and a request opens only so many — a deep listing, a search and what links to a document each ask again from where the answer stopped, and print one answer with no cursor in it; the public pages are one answer", async () => {
   const home = (await doklin(editorBox, ["info", "Library/Home"])).json.link;
   const names = Array.from({ length: 14 }, (_, i) => `n${String(i).padStart(2, "0")}`);
   const paths = names.map((n) => `My files/many/${n}`);
@@ -2055,7 +2055,8 @@ await check("many sections: everything shared is a section, and a request opens 
   from = calls.length;
   const linked = await doklin(editorBox, ["links", "Library/Home", "--to"]);
   const linkedPages = pagesRead(from);
-  // Nine of them public: with Library, more sections hold a page than one request opens.
+  // Nine of them public: with Library, more sections hold a page than one request opens,
+  // and the pages of all of them are still one answer (one question of the database).
   const made = [];
   for (const n of names.slice(0, 9)) made.push(await doklin(editorBox, ["publish", `My files/many/${n}`, "--slug", `tide-${n}`]));
   from = calls.length;
@@ -2077,7 +2078,7 @@ await check("many sections: everything shared is a section, and a request opens 
     "a search is read in two pages": foundPages === 2,
     "…and adds them up": found.code === 0 && found.json.total === 14 && found.json.next === undefined && found.json.truncated === undefined && same(found.json.results.map((r) => r.path), paths),
     "what links to a document is looked for in every section": linkedPages === 2 && linked.json.next === undefined && paths.every((p) => linkers.includes(p)) && inOrder(linkers),
-    "the public pages of every section": pagesPages === 2 && pages.json.next === undefined && names.slice(0, 9).every((n) => slugs.includes(`tide-${n}`)) && ["home", "plan", "status"].every((s) => slugs.includes(s)) && inOrder(slugs),
+    "the public pages of every section, in one answer": pagesPages === 1 && pages.json.next === undefined && names.slice(0, 9).every((n) => slugs.includes(`tide-${n}`)) && ["home", "plan", "status"].every((s) => slugs.includes(s)) && inOrder(slugs),
   };
   if (canTty) {
     const row = (await doklin(editorBox, ["ls", "My files/many"], { tty: true })).out;
