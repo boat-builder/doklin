@@ -6220,6 +6220,53 @@ await test("tags: the index holds each note's pairs, filled and cleared with the
   assert.match(none.json.error, /this workspace has no tags yet — people make them in Doklin's Settings, and doklin tags add makes one/);
 });
 
+await test("links and tags: a note read again writes only the rows of the two indexes that changed — a row that stays is left as it was, so D1 counts no write for it", async () => {
+  const head = (status) => `---\nstatus: ${status}\nowner: Sam\n---\n# A\n\n`;
+  await freshWorkspace({
+    "Work/a.md": `${head("Doing")}See [B](b.md) and [C](c.md).\n`,
+    "Work/b.md": "# B\n",
+    "Work/c.md": "# C\n",
+    "Work/d.md": "# D\n",
+  });
+  const api = as(await addAgent("Reader", ["read"]));
+  const found = async (q) => (await api(searchUrl(q))).json.results.map((r) => r.path);
+  const m = storedManifest();
+  const [[aFid], [bFid], [cFid], [dFid]] = ["a", "b", "c", "d"].map((n) => entryAt(m, `Work/${n}.md`));
+  const links = () => db.rows("SELECT target FROM links WHERE fid = ? ORDER BY target", aFid).map((r) => r.target);
+  const tags = () => db.rows("SELECT name, value FROM tags WHERE fid = ? ORDER BY name", aFid).map((r) => [r.name, r.value]);
+  // Every row the two indexes have written, as D1 counts them.
+  db.db.exec(`CREATE TEMP TABLE written (what TEXT NOT NULL);
+    CREATE TEMP TRIGGER links_in AFTER INSERT ON main.links BEGIN INSERT INTO written VALUES ('+link ' || NEW.target); END;
+    CREATE TEMP TRIGGER links_out AFTER DELETE ON main.links BEGIN INSERT INTO written VALUES ('-link ' || OLD.target); END;
+    CREATE TEMP TRIGGER tags_in AFTER INSERT ON main.tags BEGIN INSERT INTO written VALUES ('+tag ' || NEW.name || ' ' || NEW.value); END;
+    CREATE TEMP TRIGGER tags_out AFTER DELETE ON main.tags BEGIN INSERT INTO written VALUES ('-tag ' || OLD.name || ' ' || OLD.value); END;`);
+  const writes = () => db.db.prepare("DELETE FROM written RETURNING what").all().map((r) => r.what).sort();
+  try {
+    assert.deepEqual(await found("see"), ["Library/Work/a"]);
+    assert.deepEqual([links(), tags()], [[bFid, cFid].sort(), [["owner", "Sam"], ["status", "Doing"]]]);
+    writes();
+
+    // New words, the same links and pairs.
+    await macWrite((_, put) => put("Work/a.md", `${head("Doing")}See [B](b.md) and [C](c.md), once more.\n`));
+    assert.deepEqual(await found("once more"), ["Library/Work/a"], "its words were read again");
+    assert.deepEqual(writes(), [], "and not one row of its links or pairs written again");
+    assert.deepEqual([links(), tags()], [[bFid, cFid].sort(), [["owner", "Sam"], ["status", "Doing"]]]);
+
+    // A link and a value changed: those rows, and only those.
+    await macWrite((_, put) => put("Work/a.md", `${head("Done")}See [B](b.md) and [D](d.md).\n`));
+    assert.deepEqual(await found("see"), ["Library/Work/a"]);
+    assert.deepEqual(writes(), [`+link ${dFid}`, "+tag status Done", `-link ${cFid}`, "-tag status Doing"].sort());
+    assert.deepEqual([links(), tags()], [[bFid, dFid].sort(), [["owner", "Sam"], ["status", "Done"]]]);
+
+    // No links and no pairs left: none held.
+    await macWrite((_, put) => put("Work/a.md", "# A\n\nSee nothing.\n"));
+    assert.deepEqual(await found("nothing"), ["Library/Work/a"]);
+    assert.deepEqual([links(), tags()], [[], []]);
+  } finally {
+    db.db.exec("DROP TABLE temp.written; DROP TRIGGER temp.links_in; DROP TRIGGER temp.links_out; DROP TRIGGER temp.tags_in; DROP TRIGGER temp.tags_out;");
+  }
+});
+
 await test("tags: an agent's write keeps to the list where it changes a tag's line; tag sets and clears one through the app's own writer; a note called Tags is a note", async () => {
   const c = "---\nstatus: Blocked\nowner: Sam\n---\nGamma.\n";
   await freshWorkspace({ "Work/c.md": c, "Work/e.md": "No block.\r\n", "Work/page.html": "<p>Page.</p>\n" });
