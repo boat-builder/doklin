@@ -11892,6 +11892,44 @@ await test("worker update: nothing newer is nothing to do, a release that moves 
   });
 });
 
+if (bundlePath) {
+  await test("worker update: the release's description, as the bundle script wrote it, names every file of the web directory by wrangler's hash and where its base64 sits — and this worker reads it", async () => {
+    const { createBLAKE3 } = await import("hash-wasm");
+    const dist = path.dirname(path.resolve(bundlePath));
+    const deploy = JSON.parse(readFileSync(path.join(dist, "doklin-cloud-deploy.json"), "utf8"));
+    const b64 = readFileSync(path.join(dist, "doklin-cloud-web.b64"), "latin1");
+    const hasher = await createBLAKE3();
+    const walk = (dir, prefix = "") =>
+      readdirSync(path.join(dir, prefix), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(dir, path.join(prefix, e.name)) : [path.join(prefix, e.name).split(path.sep).join("/")],
+      );
+    const names = walk(webDir).filter((n) => n !== "_headers").sort();
+    assert.deepEqual(deploy.files.map((f) => f.path.slice(1)), names, "every file but _headers, which goes with the version");
+    assert.equal(deploy.headers, readFileSync(path.join(webDir, "_headers"), "utf8"));
+    assert.equal(deploy.worker, THIS_WORKER);
+    let at = 0;
+    for (const f of deploy.files) {
+      const bytes = readFileSync(path.join(webDir, f.path.slice(1)));
+      assert.equal(f.at, at, f.path);
+      assert.equal(b64.slice(f.at, f.at + f.length), bytes.toString("base64"), f.path);
+      assert.equal(f.size, bytes.length);
+      assert.equal(f.hash, hasher.init().update(bytes.toString("base64")).update(path.extname(f.path).slice(1)).digest("hex").slice(0, 32));
+      at += f.length;
+    }
+    assert.equal(b64.length, at);
+
+    const real = { tag: deploy.tag, deploy: { ...deploy, worker: THIS_WORKER + 1 }, b64, code: "export default {}" };
+    // No update under way: the one above is left waiting to be switched to.
+    db.run("DELETE FROM worker_update");
+    db.run("DELETE FROM worker_update_files");
+    await withCloudflare(cloudWorld(real), async () => {
+      const started = await asOwner(CF_TOKEN)("/api/worker/update", { method: "POST" });
+      assert.equal(started.status, 200, started.text);
+      assert.equal(started.json.files.length, new Set(deploy.files.map((f) => f.hash)).size);
+    });
+  });
+}
+
 await test("wipe: the superadmin's, confirmed, empties the bucket and frees the domain for a new binding", async () => {
   const member = await call("/api/admin/wipe", { method: "POST", token: MEMBER, body: { confirm: "wipe" } });
   assert.equal(member.status, 403);

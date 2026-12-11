@@ -28,8 +28,24 @@
 //   https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-worker.js
 //   https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-web.tar.gz
 //
-// so an agent (or a person) deploys or updates a domain with two downloads —
-// no clone, no build step.
+// so an agent (or a person) deploys a domain with two downloads — no clone,
+// no build step.
+//
+// A domain updates itself (cloud-worker/src/update.ts) from two more, written
+// beside the worker file:
+//
+//   doklin-cloud-deploy.json  the release: its tag, WORKER_VERSION,
+//                             compatibility date, cron and rate limits
+//                             (wrangler.toml.example's), the web directory's
+//                             _headers, and every file Cloudflare serves, each
+//                             with its hash, size, Content-Type and where its
+//                             base64 sits in
+//   doklin-cloud-web.b64      every file's base64, one after another
+//
+// The hash and the Content-Type are wrangler's, so a domain whose worker
+// wrangler deployed sends Cloudflare only the files that changed. Workers
+// Free gives the worker 10 ms a request, so it only passes those bytes
+// along: one file is one range of the .b64, piped to Cloudflare as it is.
 //
 //   node scripts/bundle-worker.mjs [outfile]   (default: cloud-worker/dist/doklin-cloud-worker.js;
 //                                               doklin-cloud-web/ goes beside it)
@@ -46,6 +62,7 @@ import path from "node:path";
 import fs from "node:fs";
 import zlib from "node:zlib";
 import { createHash } from "node:crypto";
+import { createBLAKE3 } from "hash-wasm";
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workerDir = path.join(repoRoot, "cloud-worker");
@@ -55,6 +72,9 @@ const GZIP_CEILING = 3 * 1024 * 1024;
 /** The web directory's name, beside the worker file — wrangler.toml's
  *  `[assets] directory`, and what the release's archive unpacks to. */
 export const WEB_DIR = "doklin-cloud-web";
+/** The update's two files, beside it (cloud-worker/src/update.ts names them too: change both). */
+export const DEPLOY_FILE = "doklin-cloud-deploy.json";
+export const WEB_B64_FILE = "doklin-cloud-web.b64";
 
 /** One lib-mode vite build, returned as the code of its single chunk. */
 async function bundle(entry, fileName, plugins = []) {
@@ -196,6 +216,79 @@ export async function bundleWorker(tag) {
   return bundle(path.join(workerDir, "src", "index.ts"), "doklin-cloud-worker", [tagInjector(tag)]);
 }
 
+/** Content-Types by extension: the ones wrangler gives (the `mime`
+ *  package), text with its charset as wrangler adds it. A file of any other
+ *  kind fails the build rather than being served as nothing in particular. */
+const CONTENT_TYPES = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  txt: "text/plain; charset=utf-8",
+  json: "application/json",
+  map: "application/json",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  webp: "image/webp",
+  ico: "image/vnd.microsoft.icon",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  wasm: "application/wasm",
+};
+
+/** What Cloudflare is not sent as a file of the directory: wrangler's rule.
+ *  `_headers` goes with the version instead. */
+const NOT_FILES = new Set(["_headers", "_redirects", ".assetsignore"]);
+
+/** The release's two update files (above), from the web directory and the
+ *  worker as built. The rest of what a release says is parsed from its one
+ *  source: wrangler.toml.example (cron, rate limits) and version.ts. */
+export async function describeRelease(webDir, code) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  const version = fs.readFileSync(path.join(workerDir, "src", "version.ts"), "utf8");
+  const toml = fs.readFileSync(path.join(workerDir, "wrangler.toml.example"), "utf8");
+  const worker = Number(code.match(/^const WORKER_VERSION = (\d+);$/m)?.[1]);
+  const compatibilityDate = version.match(/^export const COMPATIBILITY_DATE = "(\d{4}-\d{2}-\d{2})";$/m)?.[1];
+  const crons = toml.match(/^crons = \[(.*)\]$/m)?.[1].split(",").map((c) => JSON.parse(c.trim()));
+  const bindings = [...toml.matchAll(/^\[\[ratelimits\]\]\nname = "([A-Z_]+)"\nnamespace_id = "(\d+)"\nsimple = \{ limit = (\d+), period = (\d+) \}$/gm)].map(
+    (m) => ({ type: "ratelimit", name: m[1], namespace_id: m[2], simple: { limit: Number(m[3]), period: Number(m[4]) } }),
+  );
+  if (!worker || !compatibilityDate || !crons?.length || bindings.length !== (toml.match(/^\[\[ratelimits\]\]$/gm) ?? []).length || bindings.length === 0) {
+    throw new Error("the release's worker version, compatibility date, cron or rate limits didn't parse");
+  }
+
+  const hasher = await createBLAKE3();
+  const files = [];
+  const parts = [];
+  let at = 0;
+  for (const [rel] of listFiles(webDir).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const name = rel.split(path.sep).join("/");
+    if (NOT_FILES.has(name)) continue;
+    const ext = path.extname(name).slice(1);
+    const type = CONTENT_TYPES[ext.toLowerCase()];
+    if (!type) throw new Error(`no Content-Type for ${name}: add its extension to CONTENT_TYPES`);
+    const bytes = fs.readFileSync(path.join(webDir, rel));
+    const b64 = bytes.toString("base64");
+    const hash = hasher.init().update(b64).update(ext).digest("hex").slice(0, 32);
+    files.push({ path: `/${name}`, hash, size: bytes.length, type, at, length: b64.length });
+    parts.push(b64);
+    at += b64.length;
+  }
+  const deploy = {
+    tag: `v${pkg.version}`,
+    worker,
+    compatibilityDate,
+    crons,
+    bindings,
+    headers: fs.readFileSync(path.join(webDir, "_headers"), "utf8"),
+    files,
+  };
+  return { deploy, b64: parts.join("") };
+}
+
 /** Every file under `dir`, as [relative path, size]. */
 function listFiles(dir, prefix = "") {
   return fs.readdirSync(path.join(dir, prefix), { withFileTypes: true }).flatMap((e) => {
@@ -217,6 +310,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const code = await bundleWorker(tag);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, code);
+  const { deploy, b64 } = await describeRelease(webDir, code);
+  fs.writeFileSync(path.join(path.dirname(dest), DEPLOY_FILE), JSON.stringify(deploy));
+  fs.writeFileSync(path.join(path.dirname(dest), WEB_B64_FILE), b64);
 
   const version = code.match(/^const WORKER_VERSION = (\d+);$/m)?.[1];
   if (!version) throw new Error("WORKER_VERSION did not survive bundling in a parseable shape");
@@ -226,6 +322,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const webBytes = files.reduce((n, [, size]) => n + size, 0);
   console.log(`wrote ${dest} (${kb(code.length)} KB, ${kb(gz)} KB gzipped, WORKER_VERSION ${version})`);
   console.log(`wrote ${webDir} (${files.length} files, ${kb(webBytes)} KB, tag ${tag})`);
+  console.log(`wrote ${DEPLOY_FILE} (${deploy.files.length} files, ${deploy.tag}) and ${WEB_B64_FILE} (${kb(b64.length)} KB)`);
   if (gz > GZIP_CEILING) {
     console.error(
       `::error::the worker is ${kb(gz)} KB gzipped — over the ${kb(GZIP_CEILING)} KB free-plan ceiling`,
