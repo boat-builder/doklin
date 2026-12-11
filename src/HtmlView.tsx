@@ -121,29 +121,16 @@ type Props = {
   // One of the app's shortcuts pressed while focus is inside the frame —
   // the app's own key handlers can't see those.
   onShortcut?: (shortcut: AppShortcut) => void;
-  // Absolute path of the rendition on disk — presence enables the "PDF"
-  // button (desktop only; web hosts omit it). The export itself runs in the
-  // Rust backend against a pinned headless engine (see pdf_export.rs) and
-  // REFUSES rather than emit a PDF its validation gate can prove wrong.
-  pdfExportPath?: string | null;
-  // Where this view's controls (Comment, and PDF export where it exists)
-  // render. Hosts pass a node inside their own chrome and the row is
-  // portalled into it. Three-valued on purpose: `undefined` means the host
-  // has no chrome to dock into (the bare verification harness) and the row
-  // falls back to floating over the rendition's top-right corner; `null`
-  // means the host DOES dock but its node hasn't mounted yet, so nothing
-  // renders this frame — floating first would flash the buttons across the
-  // document before they jump into the bar.
+  // Where this view's controls (Comment) render. Hosts pass a node inside
+  // their own chrome and the row is portalled into it. Three-valued on
+  // purpose: `undefined` means the host has no chrome to dock into (the bare
+  // verification harness) and the row falls back to floating over the
+  // rendition's top-right corner; `null` means the host DOES dock but its
+  // node hasn't mounted yet, so nothing renders this frame — floating first
+  // would flash the buttons across the document before they jump into the
+  // bar.
   controlsSlot?: HTMLElement | null;
 };
-
-// Export button states. The error text is the Rust gate's refusal verbatim —
-// it names the failed check (and page), per the export contract.
-type PdfState =
-  | { kind: "idle" }
-  | { kind: "running"; label: string }
-  | { kind: "saved"; name: string }
-  | { kind: "error"; msg: string };
 
 // Imperative surface for the split view's scroll sync: drive this rendition
 // to a proportional scroll offset.
@@ -235,7 +222,6 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
     onGesture,
     zoom = 1,
     onShortcut,
-    pdfExportPath,
     controlsSlot,
   }: Props,
   ref,
@@ -257,9 +243,6 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   // The thread under the pointer: over its card or marker, or over its words.
   const [cardHover, setCardHover] = useState<string | null>(null);
   const [frameHover, setFrameHover] = useState<string | null>(null);
-  // PDF export: idle → running (stage streamed from Rust via
-  // pdf-export-progress) → a transient "Saved" flash, or an error card.
-  const [pdf, setPdf] = useState<PdfState>({ kind: "idle" });
   // The page's canvas colour as the script reports it, painted over the
   // frame's white backdrop so the scrollbar gutter matches the page.
   const [canvas, setCanvas] = useState<string | null>(null);
@@ -348,8 +331,6 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
   zoomRef.current = zoom;
   const onShortcutRef = useRef(onShortcut);
   onShortcutRef.current = onShortcut;
-  const pdfPathRef = useRef(pdfExportPath);
-  pdfPathRef.current = pdfExportPath;
 
   const srcDoc = useMemo(() => instrumentHtml(htmlContent), [htmlContent]);
   // Where the app's own page may not be handed markup that runs script, the
@@ -627,39 +608,6 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
     });
   }, [threads]);
 
-  // One-click export (no options, by design). One export runs at a time: a
-  // second click elsewhere just errors.
-  const exportPdf = useCallback(async () => {
-    const path = pdfPathRef.current;
-    if (!path || !backend.pdf) return;
-    setPdf({ kind: "running", label: "Exporting…" });
-    try {
-      const saved = await backend.pdf.export(path, ({ stage, pct }) => {
-        const label =
-          stage === "engine-download"
-            ? `Fetching engine ${pct ?? 0}%`
-            : stage === "pdfium-download"
-              ? "Fetching PDF tools…"
-              : stage === "engine-unpack" || stage === "pdfium-unpack"
-                ? "Unpacking engine…"
-                : stage === "validating"
-                  ? "Checking…"
-                  : "Rendering…";
-        setPdf((p) => (p.kind === "running" ? { kind: "running", label } : p));
-      });
-      setPdf({ kind: "saved", name: saved.split("/").pop() ?? "PDF" });
-    } catch (err) {
-      setPdf({ kind: "error", msg: String(err) });
-    }
-  }, []);
-
-  // The "Saved …" flash decays back to the plain button.
-  useEffect(() => {
-    if (pdf.kind !== "saved") return;
-    const t = window.setTimeout(() => setPdf({ kind: "idle" }), 2500);
-    return () => window.clearTimeout(t);
-  }, [pdf]);
-
   /* ----- card callbacks: same contracts as Editor.tsx, over the sidecar ----- */
 
   // Opening a thread from its card or its marker brings its place into view.
@@ -787,27 +735,10 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
 
   // Docked = the host gave us a place in its chrome (see controlsSlot). The
   // class swaps the floating pill styling for the compact look the bar's
-  // other controls wear, and moves the refusal card up into the corner the
-  // buttons used to occupy.
+  // other controls wear.
   const docked = controlsSlot !== undefined;
   const controls = (
     <div className={`html-view-btns ${docked ? "is-docked" : ""}`}>
-      {pdfExportPath != null && backend.pdf && (
-        <button
-          type="button"
-          className={`html-comment-btn html-pdf-btn ${pdf.kind === "running" ? "is-busy" : ""}`}
-          disabled={pdf.kind === "running"}
-          title="Export this rendition as a validated PDF"
-          onClick={() => void exportPdf()}
-        >
-          <PdfIcon />
-          {pdf.kind === "running"
-            ? pdf.label
-            : pdf.kind === "saved"
-              ? `Saved ${pdf.name}`
-              : "PDF"}
-        </button>
-      )}
       {commentsEnabled && (
         <button
           type="button"
@@ -841,27 +772,8 @@ const HtmlView = forwardRef<HtmlViewHandle, Props>(function HtmlView(
           // backdrop, compositing a translucent canvas exactly as the page does.
           style={canvas ? { backgroundImage: `linear-gradient(${canvas}, ${canvas})` } : undefined}
         />
-        <div className={`html-comment-layer ${docked ? "is-docked" : ""}`}>
+        <div className="html-comment-layer">
           {docked ? controlsSlot && createPortal(controls, controlsSlot) : controls}
-          {pdf.kind === "error" && (
-            // The gate's refusal, verbatim: which check failed, on which page.
-            // Stays up until dismissed — this is the feature telling the user
-            // their PDF would have been wrong, not a transient hiccup.
-            <div className="html-pdf-error" role="alert">
-              <div className="html-pdf-error-head">
-                Export refused
-                <button
-                  type="button"
-                  className="html-pdf-error-x"
-                  title="Dismiss"
-                  onClick={() => setPdf({ kind: "idle" })}
-                >
-                  ×
-                </button>
-              </div>
-              <div className="html-pdf-error-msg">{pdf.msg}</div>
-            </div>
-          )}
           {commentsEnabled && (
             <>
               {/* Drawn on the page: moves with it both ways. */}
@@ -980,26 +892,5 @@ function PartOutline({ box, picking = false, label = null }: { box: Box; picking
         </span>
       )}
     </div>
-  );
-}
-
-function PdfIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <path d="M14 2v6h6" />
-      <path d="M12 11v6" />
-      <path d="m9.5 14.5 2.5 2.5 2.5-2.5" />
-    </svg>
   );
 }
