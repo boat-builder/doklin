@@ -51,6 +51,7 @@ import {
   addressesOf,
   basename,
   byName,
+  dirOf,
   docExists,
   docRow,
   htmlBehind,
@@ -92,7 +93,7 @@ import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type OpenSection } 
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
 import { filtersOf, listedFilters, readTagList, tagsKept } from "./tagList";
-import { isHtmlPath, isMarkdownPath } from "./workspace";
+import { isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { linksForSidecar } from "../../src/docLinks";
 import { proseOf, samePeople } from "../../src/docPeople";
@@ -183,6 +184,8 @@ export async function getTree(c: Call): Promise<Response> {
   const reading = typeof at === "string" ? (deep ? within : []) : deep ? within : [at];
   const page = reading.slice(after, after + PAGE);
   const opened: OpenSection[] = [];
+  // Each folder once, whatever its case.
+  const listed = new Set(listing.folders.map((f) => f.toLowerCase()));
   for (const s of page) {
     const ws = await places.open(s);
     if (!ws) {
@@ -192,7 +195,11 @@ export async function getTree(c: Call): Promise<Response> {
     opened.push({ section: s, ws });
     const own = typeof at !== "string" && s.space === at.space;
     const inside = listTree(ws.tree(s), own ? dir : s.mount, own ? deep : s.kind !== "document");
-    for (const folder of inside.folders) if (!listing.folders.some((f) => sameName(f, folder))) listing.folders.push(folder);
+    for (const folder of inside.folders) {
+      if (listed.has(folder.toLowerCase())) continue;
+      listed.add(folder.toLowerCase());
+      listing.folders.push(folder);
+    }
     listing.documents.push(...inside.documents);
   }
   // A section is there with nothing in it; any other folder is what is in it.
@@ -251,20 +258,23 @@ async function withTags(
     if (where.length > 0) return json({ error: "this needs the domain's database, which isn't answering — try again in a moment" }, 503);
     return json({ ...listing, ...extra, tagsBehind: true });
   }
-  // Each note's file, by the path a listing row names it by.
-  const keys = new Map<string, string>();
-  for (const { section, ws } of opened) {
-    for (const [fid, f] of Object.entries(ws.manifest.files)) {
-      if (!isMarkdownPath(f.path)) continue;
-      const path = shownPath(section, f.path);
-      const key = `${section.space}/${fid}`;
-      keys.set(path.toLowerCase(), key);
-      if (!keys.has(nameOf(path).stem.toLowerCase())) keys.set(nameOf(path).stem.toLowerCase(), key);
+  // A row's note: its markdown file, in the first section that holds it
+  // where the listing names it. Asked for each row listed, not built for
+  // every file the sections have.
+  const trees = opened.map(({ section, ws }) => ({ space: section.space, tree: ws.tree(section) }));
+  const keyOf = (row: Row): string | undefined => {
+    if (!row.md) return undefined;
+    const dir = dirOf(row.path);
+    const path = dir ? `${dir}/${row.md.file}` : row.md.file;
+    for (const { space, tree } of trees) {
+      const found = tree.at(path);
+      if (found) return `${space}/${found.fid}`;
     }
-  }
+    return undefined;
+  };
   const documents: Row[] = [];
   for (const row of listing.documents) {
-    const key = row.md ? keys.get(row.path.toLowerCase()) : undefined;
+    const key = keyOf(row);
     const pairs = key === undefined ? undefined : held.pairs.get(key);
     const tags = pairs ? tagsHeld(pairs, list) : [];
     if (!holds(tags, where)) continue;
