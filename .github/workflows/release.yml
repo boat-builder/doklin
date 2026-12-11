@@ -523,26 +523,21 @@ jobs:
       # to the release at
       #   https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-worker.js
       #   https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-web.tar.gz
-      # — the URLs the app's setup prompt and the update script fetch, so nobody
-      # clones or builds anything to deploy a domain. The archive unpacks to
-      # doklin-cloud-web/; COPYFILE_DISABLE keeps macOS's ._ files out of it.
+      # — the URLs the app's setup prompt fetches, so nobody clones or builds
+      # anything to deploy a domain. The archive unpacks to doklin-cloud-web/;
+      # COPYFILE_DISABLE keeps macOS's ._ files out of it. Beside them, what a
+      # domain updates itself from (cloud-worker/src/update.ts): the release's
+      # description and its web files' base64, doklin-cloud-deploy.json and
+      # doklin-cloud-web.b64 (scripts/bundle-worker.mjs).
       - name: Bundle cloud worker (release assets)
         run: |
           set -euo pipefail
           node scripts/bundle-worker.mjs cloud-worker/dist/doklin-cloud-worker.js
           cp cloud-worker/dist/doklin-cloud-worker.js release-assets/doklin-cloud-worker.js
+          cp cloud-worker/dist/doklin-cloud-deploy.json release-assets/doklin-cloud-deploy.json
+          cp cloud-worker/dist/doklin-cloud-web.b64 release-assets/doklin-cloud-web.b64
           COPYFILE_DISABLE=1 tar -czf release-assets/doklin-cloud-web.tar.gz -C cloud-worker/dist doklin-cloud-web
           tar -tzf release-assets/doklin-cloud-web.tar.gz
-
-      # The update script, beside it at
-      #   https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-update.sh
-      # — what the app's "Update the worker" card tells you (or your agent) to
-      # curl and run. Verbatim: it carries its own compatibility date and the
-      # bundle URL above, both pinned by verify-harness/cloudprompts.test.mjs.
-      - name: Stage the cloud update script (release asset)
-        run: |
-          cp scripts/doklin-cloud-update.sh release-assets/doklin-cloud-update.sh
-          chmod +x release-assets/doklin-cloud-update.sh
 
       # The `doklin` command (cli/): what an agent uses to
       # work with a workspace through its domain. Three binaries —

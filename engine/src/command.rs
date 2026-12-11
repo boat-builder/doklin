@@ -78,7 +78,9 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_agent_revoke_machine" => json(
             cloud::cloud_agent_revoke_machine(core, a.get("root")?, a.get("agentId")?, a.get("tokenId")?).await?,
         ),
-        "cloud_check_worker" => json(cloud::cloud_check_worker(core, a.get("root")?)?),
+        "cloud_worker_status" => json(cloud::cloud_worker_status(core, a.get("root")?).await?),
+        "cloud_worker_connect" => json(cloud::cloud_worker_connect(core, a.get("root")?, a.get("paste")?).await?),
+        "cloud_worker_update" => json(cloud::cloud_worker_update(core, a.get("root")?).await?),
         "cloud_connect" => json(
             cloud::cloud_connect(core, a.get("root")?, a.get("endpoint")?, a.get("token")?, a.get("name")?).await?,
         ),

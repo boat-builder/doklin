@@ -130,18 +130,22 @@ a slow safety net.
 - `verify-harness/serve-worker.mjs`: a WebSocket server for `/api/live`
   (`ws` as a dev dependency there) so `drive-ios.mjs` and the Mac drives run
   the real path.
-- `wrangler.toml` (update script, setup prompt, example):
+- `wrangler.toml` (setup prompt, example):
   `[[durable_objects.bindings]] name = "LIVE" class_name = "Live"` and
   `[[migrations]] tag = "live-1" new_sqlite_classes = ["Live"]`;
   `verify-harness/cloudprompts.test.mjs` pins them.
+- The worker updating itself (`cloud-worker/src/update.ts`) uploads a
+  version, and a version upload can't bring a Durable Object class or its
+  migration: the update has to use the script upload API for the release
+  that adds `Live` (the release's `doklin-cloud-deploy.json` says the binding
+  and the migration), and keep working on Workers Free's 10 ms.
 - Docs: `docs/cloud.md` (inputs: ring, safety poll), `docs/cloud-people-agents.md`
   *Presence and leases* rewritten, README (`/api/live`, poll shape, D1).
 
 ## Rollout on base.aeoxoxo.ai (each step with the user's OK)
 
 1. Ship the app; the phone gets a TestFlight build.
-2. `sh doklin-cloud-update.sh https://base.aeoxoxo.ai` — adds `LIVE` and its
-   migration.
+2. Update the worker from the app — adds `LIVE` and its migration.
 3. The hand-run drop of D1 `presence` and `leases`.
 
 ## Calls I made (unconfirmed)

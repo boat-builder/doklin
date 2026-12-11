@@ -26,6 +26,7 @@
 // (`mayOn`).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import {
   BUNDLED_WORKER_VERSION,
   PUSH_LABEL,
@@ -133,7 +134,7 @@ export default function CloudPanel({
   const [copied, setCopied] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
-  const { sync, domain, session, device } = backend;
+  const { sync, domain, worker, session, device } = backend;
   // The plan a press asked for, waiting for its confirmation.
   const [askPlan, setAskPlan] = useState<CloudPlan | null>(null);
   // A command in flight whose button should not be pressed twice.
@@ -158,6 +159,26 @@ export default function CloudPanel({
     const h = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(h);
   }, []);
+
+  // What the worker runs and the latest release's, asked when the
+  // superadmin opens the panel: a newer worker is theirs to update to.
+  const [workerAnswer, setWorkerAnswer] = useState<WorkerAnswer | null>(null);
+  const asksWorker = cloud != null && worker != null && mayOn(cloud, "workspace.manage");
+  const cloudRoot = cloud?.root ?? null;
+  useEffect(() => {
+    if (!asksWorker || cloudRoot === null || !worker) return;
+    let gone = false;
+    worker
+      .status(cloudRoot)
+      .then((a) => {
+        if (!gone) setWorkerAnswer(a);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [asksWorker, cloudRoot, worker]);
+  const newer = workerAnswer?.latest && workerAnswer.latest.worker > workerAnswer.version ? workerAnswer.latest : null;
 
   const copy = useCallback(async (key: string, text: string) => {
     try {
@@ -317,6 +338,8 @@ export default function CloudPanel({
     // The superadmin's, hidden from everyone else (`mayOn`), and from a
     // backend that does not keep the domain up.
     const manages = domain != null && mayOn(cloud, "workspace.manage");
+    // The worker's update is the superadmin's too, where a backend can walk it.
+    const updates = asksWorker;
     const usage = usageState(cloud.usage);
     const plan = cloud.usage.plan;
     const cutOffs = cutOffLine(cloud.usage);
@@ -507,18 +530,31 @@ export default function CloudPanel({
               {cloud.phase === "worker-outdated"
                 ? "This Mac’s changes are waiting on the update."
                 : "Sync still works; the update brings the worker up to what this app expects."}
-              {!manages &&
+              {!mayOn(cloud, "workspace.manage") &&
                 (cloud.superadmin
                   ? ` Updating it is the superadmin’s — ask ${cloud.superadmin}.`
                   : " Updating it is the superadmin’s — whoever set the domain up.")}
             </p>
-            {manages && onUpdateWorker && (
+            {updates && onUpdateWorker && (
               <div className="modal-buttons">
                 <button className="modal-btn is-primary" data-testid="update-worker" onClick={onUpdateWorker}>
                   Update the worker
                 </button>
               </div>
             )}
+          </div>
+        )}
+        {!behind && !ahead && updates && newer && onUpdateWorker && (
+          <div className="cloud-card cloud-card--attention" data-testid="worker-newer">
+            <div className="cloud-card-title">
+              A newer worker is out — v{newer.worker}, with Doklin {newer.tag}
+            </div>
+            <p className="cloud-hint">This domain runs v{workerAnswer?.version}. Updating takes a minute or two, and sync keeps working meanwhile.</p>
+            <div className="modal-buttons">
+              <button className="modal-btn is-primary" data-testid="update-worker-newer" onClick={onUpdateWorker}>
+                Update the worker
+              </button>
+            </div>
           </div>
         )}
         {ahead && (
@@ -689,7 +725,7 @@ export default function CloudPanel({
               Version settings
             </button>
           )}
-          {!behind && manages && onUpdateWorker && (
+          {!behind && !newer && updates && onUpdateWorker && (
             <button className="modal-btn" data-testid="update-worker-quiet" onClick={onUpdateWorker}>
               Update the worker
             </button>

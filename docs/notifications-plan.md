@@ -77,8 +77,8 @@ type Mailer = { send(mail: Mail): Promise<void> };   // throws a sentence
 **Configured** by the superadmin (`workspace.manage`), in Settings → Email:
 
 - What isn't secret goes in D1 `settings` (`mail`: provider, from address, from name, region, template), by `PUT /api/settings/mail`. A wipe keeps it.
-- The provider's key is a Worker secret, `MAIL_KEY` (SES: `<id>:<secret>`). The app hands the superadmin a prompt for an agent: make the key at the provider (the person does), then `wrangler secret put MAIL_KEY --name <worker>`. No app, browser or D1 row ever holds it. A secret survives the update script.
-- **The trap:** the update script writes `wrangler.toml` whole, so the `[[send_email]]` binding is written on every deploy, by the setup prompt, the update script and the example alike (`cloudprompts.test.mjs` holds them). To check before building: a binding on an account that hasn't onboarded Email Service must not fail the deploy.
+- The provider's key is a Worker secret, `MAIL_KEY` (SES: `<id>:<secret>`). The app hands the superadmin a prompt for an agent: make the key at the provider (the person does), then `wrangler secret put MAIL_KEY --name <worker>`. No app, browser or D1 row ever holds it. A secret survives the worker updating itself (`keep_bindings`, `cloud-worker/src/update.ts`). Since the worker holds a Cloudflare token of its own, it could set `MAIL_KEY` itself from a paste in the app, as it sets `CLOUDFLARE_TOKEN`, with no agent.
+- **The trap:** a binding a release adds has to reach the domains that update themselves: the release describes it (`doklin-cloud-deploy.json`, read from `cloud-worker/wrangler.toml.example` by `scripts/bundle-worker.mjs`) and the update declares it, as it does the rate limits; the setup prompt and the example write it too (`cloudprompts.test.mjs` holds them). To check before building: a binding on an account that hasn't onboarded Email Service must not fail the version upload.
 - `GET /api/settings/mail` says whether it is ready (key present, binding there), and on Workers Free that Cloudflare reaches only verified addresses. *Send a test email* (`POST /api/settings/mail/test`) mails the superadmin's own address and answers the provider's refusal as a sentence.
 
 ### The digest
@@ -102,7 +102,7 @@ type Mailer = { send(mail: Mail): Promise<void> };   // throws a sentence
 
 **Release 2:** email.
 1. Worker: `mail/` and the five adapters, settings routes, tokens, confirm and unsubscribe, the digest, the hourly cron.
-2. Prompts, the update script, the example, `cloudprompts.test.mjs`.
+2. The setup prompt, the example, the release's description and the update, `cloudprompts.test.mjs`.
 3. Invite by email: the route, the dialog (Mac, browser, iPhone), `i=` across the link's places.
 4. Settings → Email for the superadmin; email cadence for everyone.
 

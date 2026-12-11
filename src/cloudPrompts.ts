@@ -1,6 +1,6 @@
 // The agent prompts and the naming rule they share, as
-// pure functions: the setup wizard, the recovery wizard, the update card and
-// the panel's teardown step render them, and verify-harness/cloudprompts.test.mjs checks that no
+// pure functions: the setup wizard, the recovery wizard and the panel's
+// teardown step render them, and verify-harness/cloudprompts.test.mjs checks that no
 // step is left for the agent to invent. Nothing here touches the app — the
 // version and the compatibility date come in as arguments (the app reads
 // them from virtual:cloud-worker-version via src/cloud.ts).
@@ -8,18 +8,16 @@
 // Setup and teardown are prompts because they carry judgement: a name that
 // must be free, an account that may not have R2 on, a zone that may not be
 // on the account, a database id only wrangler can print, a bucket that must
-// be empty before it goes. The update carries none — fetch the worker,
-// confirm the names, write wrangler.toml, deploy over the same name — so it
-// is a script (scripts/doklin-cloud-update.sh, attached to every release)
-// and its "prompt" only asks an agent to run it.
+// be empty before it goes. An update is none of this: the worker updates
+// itself (cloud-worker/src/update.ts, the app's Update the worker).
 //
-// The two real prompts share one skeleton: the goal in a sentence, fetch the
+// The prompts share one skeleton: the goal in a sentence, fetch the
 // artifact, establish credentials, verify identity before mutating, create
 // the resources the config will name, the config file verbatim, deploy with
 // the failure named, verify and print one line back, and the negative scope
 // at the end. Setup and recovery carry a key — a fresh one each, which the
 // app trades once for this Mac's own sign-in, so a copy left in the agent's
-// chat lets nobody in; update and teardown carry no secret.
+// chat lets nobody in; teardown carries no secret.
 
 export const WORKER_BUNDLE_URL =
   "https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-worker.js";
@@ -27,9 +25,6 @@ export const WORKER_BUNDLE_URL =
  *  without running it; the archive unpacks to doklin-cloud-web/. */
 export const WORKER_WEB_URL =
   "https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-web.tar.gz";
-/** scripts/doklin-cloud-update.sh, attached to every release beside the bundle. */
-export const WORKER_UPDATE_SCRIPT_URL =
-  "https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-update.sh";
 /** scripts/install-doklin.sh, attached to every release beside the `doklin`
  *  binaries it fetches. */
 export const CLI_INSTALL_SCRIPT_URL =
@@ -137,8 +132,9 @@ function routingLines(domain: string | null): string {
 /** The worker's loop catchers (`DEVICE_LIMIT`, `AGENT_LIMIT`,
  *  cloud-worker/src/api.ts): a person's device, or an agent's machine, past
  *  its block's requests a minute is a loop, and is told 429. The numbers live
- *  here and in scripts/doklin-cloud-update.sh, the other writer of this file;
- *  verify-harness/cloudprompts.test.mjs holds the two to each other. */
+ *  here and in cloud-worker/wrangler.toml.example, which a release reads for
+ *  a worker updating itself; verify-harness/cloudprompts.test.mjs holds the
+ *  two to each other. */
 const RATE_LIMITS = [
   `[[ratelimits]]`,
   `name = "DEVICE_LIMIT"`,
@@ -267,51 +263,10 @@ KEY SET: ${endpoint}
 The key works once, and the app is what uses it. Do not deploy anything, and do not create or modify any other Cloudflare resource.`;
 }
 
-export type UpdatePromptInput = {
-  endpoint: string;
-  /** What the domain runs now (null when it never answered a version). */
-  fromVersion: number | null;
-  /** What this app was built for. */
-  toVersion: number;
-};
-
-/** The endpoint as a bare `https://<host>`: what goes on a command line, and
- *  what the script parses back into the same names as `deploymentNames`. */
+/** The endpoint as a bare `https://<host>`: what a prompt puts on a command
+ *  line. */
 function endpointArg(endpoint: string): string {
   return `https://${cleanDomain(endpoint) ?? endpoint.trim().toLowerCase()}`;
-}
-
-/** The two lines that update a domain — fetch the script, run it against the
- *  endpoint. Shown on the update card for anyone who would rather run it than
- *  hand it to an agent, and quoted inside the prompt below. */
-export function updateCommands(endpoint: string): string {
-  return [
-    `curl -fsSL ${WORKER_UPDATE_SCRIPT_URL} -o doklin-cloud-update.sh`,
-    `sh doklin-cloud-update.sh ${endpointArg(endpoint)}`,
-  ].join("\n");
-}
-
-/** Update: run the script. No secret — the key, the bucket and the domain
- *  all survive a same-name redeploy, so nothing here is sensitive. The
- *  prompt's whole job is the context (which domain, which versions) and the
- *  boundary (the script is the job; don't deploy anything by hand). */
-export function buildUpdatePrompt(i: UpdatePromptInput): string {
-  const endpoint = endpointArg(i.endpoint);
-  const running =
-    i.fromVersion != null ? `the domain still runs version ${i.fromVersion}` : "the domain runs an older version";
-  const [fetchCmd, runCmd] = updateCommands(i.endpoint).split("\n");
-  return `Update the Doklin cloud worker serving ${endpoint} by running Doklin's update script. The app I'm running was built for worker version ${i.toVersion}, and ${running}. The worker is on my Cloudflare account, and this is a code-only redeploy — the R2 bucket binding, the OWNER_TOKEN secret and the domain routing all survive a same-name deploy — so there is no secret anywhere in this job and nothing else on the account is to be touched.
-
-1. In an empty working directory, fetch the script and run it against my domain:
-   mkdir -p doklin-cloud-update && cd doklin-cloud-update
-   ${fetchCmd}
-   ${runCmd}
-   If that download 404s, clone ${REPO_URL} and run \`scripts/doklin-cloud-update.sh\` from the clone instead — it is the same file.
-2. Let the script do the work, and show me its output. It signs me in to Cloudflare if I'm not signed in already, confirms the worker and its R2 bucket against my account before it writes anything, deploys the new code over the same name, and checks the domain afterwards. If it stops and asks for a worker or a bucket name, ask me — I can see both in the Cloudflare dashboard under Workers & Pages — and never give it a name you invented: deploying under a name that doesn't exist would create a SECOND worker instead of updating mine.
-3. When the script finishes, print exactly this line back to me — it is the last thing the script prints:
-UPDATED: ${endpoint}
-
-Do not deploy anything by hand, and do not create or modify any Cloudflare resource yourself: the script is the whole job.`;
 }
 
 export type AgentLoginPromptInput = {

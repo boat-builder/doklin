@@ -54,7 +54,9 @@ import type {
   CloudStatus,
   CloudUnowned,
   EveryPage,
+  WorkerProgress,
 } from "./cloud";
+import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import type { WorkspaceDocument } from "./docLinks";
 import type { TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
@@ -433,9 +435,6 @@ export interface CloudSync {
 
 /** The domain's own upkeep, which is its superadmin's. */
 export interface CloudDomain {
-  /** Ask the domain's worker what it is again ("Check again" after an
-   *  update); the fresh version arrives in the next status. */
-  checkWorker(root: string): Promise<void>;
   /** Tell the domain which Cloudflare plan the account is on; the new
    *  limits arrive in the next status. */
   setPlan(root: string, plan: CloudPlan): Promise<void>;
@@ -444,6 +443,22 @@ export interface CloudDomain {
   setWorkspacePush(root: string, on: boolean): Promise<void>;
   /** Erase everything on the workspace's domain and forget it here; resolves to the purged count. */
   wipe(root: string): Promise<number>;
+}
+
+/** The domain's worker updating itself to the latest Doklin release, with a
+ *  Cloudflare token it keeps as its own secret (cloud-worker/src/update.ts):
+ *  the superadmin's. */
+export interface CloudWorker {
+  /** What the worker runs, whether it holds a token, the latest release,
+   *  and the update under way or the last one. */
+  status(root: string): Promise<WorkerAnswer>;
+  /** Hand the worker what the superadmin pasted from Cloudflare: the token,
+   *  or the command Cloudflare shows to test it. This device keeps neither. */
+  connect(root: string, paste: string): Promise<WorkerAnswer>;
+  /** Update it to the latest release, `onProgress` hearing each step, and
+   *  answer its status after. Throws the sentence that stopped it; until the
+   *  switch nothing changed for anybody. */
+  update(root: string, onProgress: (p: WorkerProgress) => void): Promise<WorkerAnswer>;
 }
 
 /** Who may open a workspace and what each may do in it: its people and
@@ -740,14 +755,6 @@ export interface LocalFiles {
   onFileDrag(cb: (drag: FileDrag) => void): Unsubscribe;
 }
 
-/** A stage of a PDF export, and how far through it where that is known. */
-export type PdfProgress = { stage: string; pct: number | null };
-
-export interface PdfExport {
-  /** Export the html document at `path`; resolves to where the PDF was saved. */
-  export(path: string, onProgress: (p: PdfProgress) => void): Promise<string>;
-}
-
 /** How far an update has got: the download in [0, 1], then installed and
  *  about to restart. */
 export type UpdateProgress = { phase: "downloading"; fraction: number } | { phase: "installing" };
@@ -804,6 +811,7 @@ export interface Backend {
   readonly setup?: CloudSetup;
   readonly sync?: CloudSync;
   readonly domain?: CloudDomain;
+  readonly worker?: CloudWorker;
   readonly access?: CloudAccess;
   readonly shares?: CloudShares;
   readonly session?: Session;
@@ -815,7 +823,6 @@ export interface Backend {
   readonly windows?: Windows;
   readonly untitled?: UntitledNotes;
   readonly localFiles?: LocalFiles;
-  readonly pdf?: PdfExport;
   readonly updater?: Updater;
 }
 

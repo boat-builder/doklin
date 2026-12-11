@@ -1118,7 +1118,7 @@ export default function App() {
     left: null,
     right: null,
   });
-  // Where an html pane docks its own controls (Comment, PDF export):
+  // Where an html pane docks its own controls (Comment):
   // the tab bar when a single pane is open, that pane's header when split —
   // the same rule the MD/HTML switcher follows. HtmlView portals its button
   // row into the node, so these are STATE, not refs: the portal has to
@@ -6455,7 +6455,7 @@ export default function App() {
   // menu row that is not shown; the surfaces behind it are rendered only
   // with the group they call.
   const versionStore = backend.versions;
-  const { setup, sync, domain, access } = backend;
+  const { setup, sync, worker, access } = backend;
   // Sharing is offered where it can be done and where there is a list of
   // people to share with.
   const sharing = access && backend.shares ? { access, shares: backend.shares } : undefined;
@@ -6768,18 +6768,6 @@ export default function App() {
   // version to edit, so the editor never mounts and the MD side is disabled.
   const activeIsHtmlDoc = activeTab?.kind === "file" && isHtmlPath(activeTab.path);
   const showHtmlView = docView === "html" && !activeNoDoc;
-  // The active document's rendition path, derived the way loadActiveContent
-  // derives htmlPathRef (an html tab is its own rendition; an md tab uses the
-  // existing sibling). The PDF export button needs it at render time, and
-  // refs don't re-render.
-  const activeHtmlPath =
-    activeTab?.kind === "file"
-      ? isHtmlPath(activeTab.path)
-        ? activeTab.path
-        : hasHtml
-          ? htmlSiblingOf(activeTab.path)
-          : null
-      : null;
   // Split-view render model. `effectiveSplit` guards against a transient
   // record whose tab is mid-close (the janitor effect prunes it right after).
   const splitTab = split ? tabs.find((t) => t.id === split.tabId) ?? null : null;
@@ -7694,11 +7682,6 @@ export default function App() {
               onRequestShowComments={showComments}
               onToggleComments={toggleComments}
               keysActive={focused}
-              // Validated PDF export (a host that omits the prop hides the
-              // button). Panes showing the ACTIVE
-              // document get it; a two-document split's unfocused pane has
-              // its comment layer disabled anyway.
-              pdfExportPath={focused || !doc ? activeHtmlPath : undefined}
               controlsSlot={
                 effectiveSplit
                   ? side === "left"
@@ -8300,7 +8283,7 @@ export default function App() {
               : undefined
           }
           onUpdateWorker={
-            domain
+            worker
               ? () => {
                   setCloudPanelOpen(false);
                   setWorkerUpdateOpen(true);
@@ -8359,9 +8342,9 @@ export default function App() {
           }}
         />
       )}
-      {workerUpdateOpen && cloudForRoot && domain && (
+      {workerUpdateOpen && cloudForRoot && worker && (
         <WorkerUpdate
-          domain={domain}
+          worker={worker}
           cloud={cloudForRoot}
           onClose={() => setWorkerUpdateOpen(false)}
           onOpenExternal={openExternal}

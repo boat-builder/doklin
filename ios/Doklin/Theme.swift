@@ -137,4 +137,6 @@ enum Route: Hashable {
     case hereNow
     case publishedPages
     case tags
+    /// Update the worker (`WorkerUpdateView`), the superadmin's.
+    case worker
 }

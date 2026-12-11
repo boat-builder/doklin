@@ -103,7 +103,9 @@ enum SyncWords {
         case .paused: return "Sync paused"
         case .pendingDeletes: return "\(status.pendingDeletes) deletion\(status.pendingDeletes == 1 ? "" : "s") to confirm"
         case .pendingAdds: return LimitWords.pendingAdds(status.pendingAdds)
-        case .workerOutdated: return "Worker update needed — update it from a Mac"
+        case .workerOutdated:
+            if status.can.contains("workspace.manage") { return "Worker update needed — update it in Settings" }
+            return "Worker update needed — \(status.superadmin ?? "the superadmin") can update it"
         case .appOutdated: return "Update Doklin from TestFlight"
         case .revoked: return "Not signed in"
         case .limited: return status.error ?? "Today’s Cloudflare requests are used up"

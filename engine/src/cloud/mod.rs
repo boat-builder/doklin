@@ -58,6 +58,7 @@ mod terminal;
 mod tests;
 mod unit;
 pub mod versions;
+mod worker;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1081,15 +1082,35 @@ fn agent_gone(domain: &str, r: remote::RemoteResult<()>) -> Result<(), String> {
     }
 }
 
-/// Ask the engine to probe the worker again — "Check again" after an
-/// update. The fresh version lands in the next `cloud-status`.
-pub fn cloud_check_worker(core: &Arc<Core>, root: String) -> Result<(), String> {
+/// The domain's worker: what it runs, whether it holds a Cloudflare token to
+/// update itself with, the latest release, and its update (worker.rs).
+pub async fn cloud_worker_status(core: &Arc<Core>, root: String) -> Result<remote::WorkerAnswer, String> {
+    let call = workspace_call(core, &root)?;
+    call.remote.worker_status().await.map_err(|e| worker::describe(&call.domain, e))
+}
+
+/// Give the domain's worker the Cloudflare token it updates itself with:
+/// what the superadmin pasted, the token or Cloudflare's command that tests
+/// it. The worker keeps it as its own secret; this device keeps nothing.
+pub async fn cloud_worker_connect(core: &Arc<Core>, root: String, paste: String) -> Result<remote::WorkerAnswer, String> {
+    let call = workspace_call(core, &root)?;
+    call.remote.worker_connect(&paste).await.map_err(|e| worker::describe(&call.domain, e))
+}
+
+/// Update the domain's worker to the latest release, step by step, saying
+/// how far it is in `cloud-progress` (worker.rs). Answers the worker's
+/// status after; the engine then reads the new version off the domain.
+pub async fn cloud_worker_update(core: &Arc<Core>, root: String) -> Result<remote::WorkerAnswer, String> {
+    let call = workspace_call(core, &root)?;
+    let events = core.events();
+    let updated = worker::update(&call.remote, &root, events.as_ref(), worker::PATIENCE).await.map_err(|e| worker::describe(&call.domain, e));
     with_inner(core, |inner| {
         if let Some(h) = inner.engines.get(&root) {
             let _ = h.tx.send(EngineCmd::Probe);
         }
         Ok(())
-    })
+    })?;
+    updated
 }
 
 /// Connect a folder to a fresh domain: bind, upload everything, remember

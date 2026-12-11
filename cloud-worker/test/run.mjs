@@ -94,7 +94,7 @@ const MANIFEST_VERSION = Number(
 );
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 17;
+const D1_SCHEMA = 18;
 const D1_TABLES = [
   "addresses",
   "agent_codes",
@@ -121,6 +121,8 @@ const D1_TABLES = [
   "tags",
   "tokens",
   "usage",
+  "worker_update",
+  "worker_update_files",
 ];
 
 /** The numbers of the two plans (cloud-worker/src/limits.ts), as the plan
@@ -11547,6 +11549,419 @@ await test("web: a browser that signs out, or is signed out, is told to drop its
   const mac = await call("/api/auth/session", { method: "DELETE", token: spare.json.token });
   assert.deepEqual([mac.status, mac.headers.get("set-cookie"), mac.headers.get("clear-site-data")], [204, null, null], "a Mac ending its sign-in is told nothing of the kind");
 });
+
+/* ---------- The worker updating itself (update.ts) ---------- */
+
+/** workerd's FixedLengthStream, which node lacks: a stream that passes its
+ *  bytes through and knows how many there will be. */
+globalThis.FixedLengthStream ??= class extends TransformStream {
+  constructor(length) {
+    super();
+    this.length = length;
+  }
+};
+
+/** This worker's version, from its one source. */
+const THIS_WORKER = Number(readFileSync(path.join(workerDir, "src", "version.ts"), "utf8").match(/^export const WORKER_VERSION = (\d+);$/m)[1]);
+const CF_ACCOUNT = "0123456789abcdef0123456789abcdef";
+const CF_SCRIPT = "doklin-notes-example-com";
+const CF_TOKEN = "cf_Token-0123456789abcdefghijKLMNOP";
+const CRON = "17 3 * * *";
+const RATE_LIMIT = { type: "ratelimit", name: "DEVICE_LIMIT", namespace_id: "1001", simple: { limit: 600, period: 60 } };
+
+/** A release as scripts/bundle-worker.mjs publishes it: its description,
+ *  its web files' base64 one after another, and its worker. */
+function releaseOf(tag, worker, texts, { crons = [CRON] } = {}) {
+  let b64 = "";
+  const files = Object.entries(texts).map(([p, text]) => {
+    const encoded = Buffer.from(text).toString("base64");
+    const at = b64.length;
+    b64 += encoded;
+    const type = p.endsWith(".html") ? "text/html; charset=utf-8" : p.endsWith(".js") ? "text/javascript; charset=utf-8" : "font/woff2";
+    return { path: p, hash: sha256(`${p}\n${text}`).slice(0, 32), size: Buffer.byteLength(text), type, at, length: encoded.length };
+  });
+  const deploy = { tag, worker, compatibilityDate: "2025-05-05", crons, bindings: [RATE_LIMIT], headers: "/__web/*\n  Cache-Control: immutable\n", files };
+  return { tag, deploy, b64, code: `export default { fetch() { return new Response("${tag}"); } };` };
+}
+
+/** Cloudflare and GitHub, for the length of `fn`: what a worker updating
+ *  itself asks of either, answered from `world`, and every request kept. */
+async function withCloudflare(world, fn) {
+  const real = globalThis.fetch;
+  const asked = [];
+  const reply = (result, status = 200) => Response.json({ success: status < 300, result, errors: status < 300 ? [] : [{ message: `said ${status}` }] }, { status });
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init.headers);
+    const method = init.method ?? "GET";
+    const seen = { method, url: url.href, path: url.pathname, auth: headers.get("authorization"), headers };
+    asked.push(seen);
+    if (world.offline) throw new TypeError("fetch failed");
+    if (url.host === "github.com") {
+      const latest = url.pathname === "/boat-builder/doklin/releases/latest/download/doklin-cloud-deploy.json";
+      if (latest) return Response.json(world.release.deploy);
+      const m = url.pathname.match(/^\/boat-builder\/doklin\/releases\/download\/([^/]+)\/([^/]+)$/);
+      if (!m || m[1] !== world.release.tag) return new Response("Not Found", { status: 404 });
+      if (m[2] === "doklin-cloud-worker.js") return new Response(world.release.code);
+      if (m[2] === "doklin-cloud-web.b64") {
+        const [, from, to] = headers.get("range").match(/^bytes=(\d+)-(\d+)$/).map(Number);
+        const part = world.release.b64.slice(from, to + 1);
+        return new Response(part, { status: 206, headers: { "content-length": String(part.length) } });
+      }
+      return new Response("Not Found", { status: 404 });
+    }
+    assert.equal(url.host, "api.cloudflare.com", `nothing else is asked: ${url.href}`);
+    const api = url.pathname.replace(/^\/client\/v4/, "");
+    // A token made for one worker (Editor on Workers, scoped to it): no list
+    // of accounts, no domains, no other worker.
+    if (world.oneWorker && (api === "/accounts" || api === `/accounts/${CF_ACCOUNT}/workers/domains`)) return reply(null, 403);
+    if (api === "/accounts") return reply(world.accounts.map((id) => ({ id, name: "Reversed Gravity" })));
+    const scriptAt = `/accounts/${CF_ACCOUNT}/workers/scripts/${CF_SCRIPT}`;
+    if (api === `/accounts/${CF_ACCOUNT}/workers/domains`) return reply([]);
+    if (api === `/accounts/${CF_ACCOUNT}/workers/assets/upload`) {
+      assert.equal(url.searchParams.get("base64"), "true");
+      if (seen.auth !== `Bearer ${world.uploadJwt}`) return reply(null, 401);
+      const form = await new Response(init.body, { headers: { "content-type": headers.get("content-type") } }).formData();
+      for (const [hash, file] of form) {
+        seen.sent = { hash, type: file.type, text: Buffer.from(await file.text(), "base64").toString() };
+        world.held.add(hash);
+      }
+      const done = world.release.deploy.files.every((f) => world.held.has(f.hash));
+      return done ? reply({ jwt: "done-jwt" }, 201) : reply({}, 202);
+    }
+    if (world.oneWorker && !api.startsWith(`/accounts/${CF_ACCOUNT}/workers/scripts/${world.oneWorker}/`)) return reply(null, 403);
+    if (!api.startsWith(scriptAt)) return reply(null, world.accounts.length ? 404 : 403);
+    if (seen.auth !== `Bearer ${CF_TOKEN}`) return reply(null, 403);
+    const tail = api.slice(scriptAt.length);
+    if (tail === "/settings") return reply({ bindings: [] });
+    if (tail === "/secrets" && method === "PUT") {
+      if (world.readOnly) return reply(null, 403);
+      world.secrets.push(JSON.parse(init.body));
+      return reply({});
+    }
+    if (tail === "/assets-upload-session") {
+      const { manifest } = JSON.parse(init.body);
+      seen.manifest = manifest;
+      const wanted = [...new Set(Object.values(manifest).map((f) => f.hash))].filter((h) => !world.held.has(h));
+      world.uploadJwt = `upload-jwt-${asked.length}`;
+      return reply({ jwt: wanted.length ? world.uploadJwt : "done-jwt", buckets: wanted.length ? [wanted] : [] });
+    }
+    if (tail === "/deployments" && method === "GET") return reply({ deployments: [{ versions: world.deployed }] });
+    if (tail === "/deployments" && method === "POST") {
+      const { strategy, versions } = JSON.parse(init.body);
+      assert.equal(strategy, "percentage");
+      world.deployed = versions;
+      return reply({ id: `deployment-${asked.length}` });
+    }
+    if (tail === "/versions" && method === "POST") {
+      const form = init.body;
+      const id = randomUUIDv4();
+      world.versions.push({ id, metadata: JSON.parse(await form.get("metadata").text()), code: await form.get("doklin-cloud-worker.js").text() });
+      return reply({ id });
+    }
+    if (tail === "/schedules" && method === "GET") return reply({ schedules: world.crons.map((cron) => ({ cron })) });
+    if (tail === "/schedules" && method === "PUT") {
+      world.crons = JSON.parse(init.body).map((s) => s.cron);
+      return reply({ schedules: world.crons.map((cron) => ({ cron })) });
+    }
+    return reply(null, 404);
+  };
+  try {
+    return await fn(asked);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+const randomUUIDv4 = () => crypto.randomUUID();
+const RUNNING = "00000000-0000-4000-8000-000000000060";
+const cloudWorld = (release, more = {}) => ({
+  release,
+  accounts: [CF_ACCOUNT],
+  held: new Set(),
+  secrets: [],
+  versions: [],
+  deployed: [{ version_id: RUNNING, percentage: 100 }],
+  crons: [CRON],
+  ...more,
+});
+/** The routes as the superadmin's Mac asks them, the worker holding `token`. */
+const asOwner = (token) => (p, opts = {}) => call(p, { token: OWNER, ...opts, bindings: { ...env, CLOUDFLARE_TOKEN: token } });
+const NEXT = releaseOf("v9.9.9", THIS_WORKER + 1, {
+  "/app.html": "<!doctype html><title>Doklin</title>",
+  "/__web/abc/app.js": "console.log('the app')",
+  "/__web/abc/same.js": "the same bytes",
+  "/__web/abc/again.js": "the same bytes",
+  "/fonts/inter.woff2": "font bytes",
+});
+
+await test("worker update: only the superadmin's — never a member's, an agent's or the domain's key — and a browser of theirs may", async () => {
+  await withCloudflare(cloudWorld(NEXT), async () => {
+    const routes = [
+      ["GET", "/api/worker"],
+      ["PUT", "/api/worker/cloudflare", { paste: CF_TOKEN }],
+      ["POST", "/api/worker/update"],
+      ["POST", "/api/worker/update/file", { hash: "0".repeat(32) }],
+      ["POST", "/api/worker/update/stage"],
+      ["POST", "/api/worker/update/switch", { ok: true }],
+    ];
+    const bot = await addAgent("Updater", ["edit"]);
+    for (const [method, p, body] of routes) {
+      const member = await call(p, { method, token: MEMBER, device: OTHER_DEVICE, body });
+      assert.equal(member.status, 403, `${method} ${p}`);
+      assert.equal(member.json.error, "only the workspace's superadmin can do that");
+      assert.equal((await as(bot)(p, { method, body })).status, 403, `${method} ${p} is never an agent's`);
+      assert.equal((await call(p, { method, token: KEY, body })).status, 403, `${method} ${p} is no sign-in's of the key`);
+    }
+    assert.equal(db.value("SELECT COUNT(*) FROM settings WHERE key LIKE 'cloudflare.%'"), 0, "none of that connected anything");
+    const web = await browser("/api/web/session", {
+      method: "POST",
+      device: "d-updateweb",
+      body: { code: await codeFor("WEBPDATE000000000001", OWNER), deviceId: "d-updateweb", deviceName: "Safari" },
+    });
+    const status = await browser("/api/worker", { cookie: cookieOf(web), device: "d-updateweb" });
+    assert.equal(status.status, 200, status.text);
+    assert.equal(status.json.version, THIS_WORKER);
+  });
+});
+
+await test("worker update: connecting Cloudflare finds this worker with the pasted token and keeps the token as the worker's own secret, nowhere else", async () => {
+  const world = cloudWorld(NEXT);
+  await withCloudflare(world, async (asked) => {
+    const before = await call("/api/worker", { token: OWNER });
+    assert.equal(before.status, 200);
+    assert.deepEqual(before.json, { version: THIS_WORKER, connected: false, script: CF_SCRIPT, latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" }, update: null });
+    const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
+    await call("/api/worker", { token: OWNER });
+    assert.equal(asked.filter((a) => a.url.includes("github.com")).length, githubAsks, "the latest release is looked up at most hourly");
+
+    for (const paste of ["", "not a token", `${CF_TOKEN} ${CF_TOKEN}x`, 42]) {
+      const bad = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste } });
+      assert.equal(bad.status, 400, JSON.stringify(paste));
+      assert.equal(bad.json.error, "That isn't a Cloudflare API token: copy the whole token Cloudflare showed.");
+    }
+    // A token Cloudflare won't name an account for.
+    world.accounts = [];
+    const unnamed = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: CF_TOKEN } });
+    assert.equal(unnamed.status, 422);
+    assert.match(unnamed.json.error, /^Cloudflare won't say which account this token is for\. Paste the test command/);
+    // One that may read the worker and not change it.
+    world.readOnly = true;
+    const command = `curl "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/tokens/verify" \\\n-H "Authorization: Bearer ${CF_TOKEN}"`;
+    const readOnly = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
+    assert.equal(readOnly.status, 422);
+    assert.equal(readOnly.json.error, `This token can see the worker ${CF_SCRIPT} but not change it. Make one with Editor on Workers, not a read-only role.`);
+    assert.deepEqual(world.secrets, []);
+    assert.equal(db.value("SELECT COUNT(*) FROM settings WHERE key LIKE 'cloudflare.%'"), 0);
+
+    // Cloudflare's test command names the account, so nobody asks which.
+    world.readOnly = false;
+    const listed = asked.filter((a) => a.path === "/client/v4/accounts").length;
+    const connected = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
+    assert.equal(connected.status, 200, connected.text);
+    assert.equal(connected.json.connected, true);
+    assert.equal(asked.filter((a) => a.path === "/client/v4/accounts").length, listed);
+    assert.deepEqual(world.secrets, [{ name: "CLOUDFLARE_TOKEN", text: CF_TOKEN, type: "secret_text" }]);
+    assert.deepEqual(db.rows("SELECT key, value FROM settings WHERE key LIKE 'cloudflare.%' ORDER BY key"), [
+      { key: "cloudflare.account", value: CF_ACCOUNT },
+      { key: "cloudflare.script", value: CF_SCRIPT },
+    ]);
+    assert.ok(!JSON.stringify(db.rows("SELECT * FROM settings")).includes(CF_TOKEN), "the token is in no row");
+    assert.ok(!connected.text.includes(CF_TOKEN), "and in no answer");
+
+    // The token alone, from a token Cloudflare names its account to.
+    world.accounts = [CF_ACCOUNT];
+    const alone = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: `  ${CF_TOKEN}\n` } });
+    assert.equal(alone.status, 200, alone.text);
+    assert.equal(world.secrets.length, 2);
+  });
+});
+
+await test("worker update: a token made for this one worker connects with Cloudflare's test command, found by Doklin's naming; one made for another worker is told which it must be", async () => {
+  const world = cloudWorld(NEXT, { oneWorker: "doklin-somewhere-else" });
+  await withCloudflare(world, async (asked) => {
+    const named = await call("/api/worker", { token: OWNER });
+    assert.equal(named.json.script, CF_SCRIPT, "the answer names the worker the token is made for");
+
+    const alone = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: CF_TOKEN } });
+    assert.equal(alone.status, 422);
+    assert.match(alone.json.error, /^Cloudflare won't say which account this token is for\. Paste the test command/);
+
+    const command = `curl "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/tokens/verify" \\\n-H "Authorization: Bearer ${CF_TOKEN}"`;
+    const elsewhere = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
+    assert.equal(elsewhere.status, 422);
+    assert.equal(
+      elsewhere.json.error,
+      `This token can't reach ${CF_SCRIPT}, the worker serving notes.example.com. Make it on the Cloudflare account that worker is on, for that worker, with Editor on Workers.`,
+    );
+    assert.deepEqual(world.secrets, []);
+
+    world.oneWorker = CF_SCRIPT;
+    const domains = asked.filter((a) => a.path.endsWith("/workers/domains")).length;
+    const connected = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
+    assert.equal(connected.status, 200, connected.text);
+    assert.equal(connected.json.script, CF_SCRIPT);
+    assert.equal(asked.filter((a) => a.path.endsWith("/workers/domains")).length, domains + 1, "the domain was asked of Cloudflare, which wouldn't say");
+    assert.deepEqual(world.secrets, [{ name: "CLOUDFLARE_TOKEN", text: CF_TOKEN, type: "secret_text" }]);
+  });
+});
+
+await test("worker update: the latest release goes up beside the running worker in short steps, files Cloudflare already holds skipped, and nobody is sent to it until the switch", async () => {
+  const world = cloudWorld(NEXT);
+  world.held.add(NEXT.deploy.files[0].hash);
+  await withCloudflare(world, async (asked) => {
+    const waiting = await call("/api/worker/update", { method: "POST", token: OWNER });
+    assert.equal(waiting.status, 503, "a secret Cloudflare hasn't put in place yet");
+    assert.equal(waiting.json.error, "Cloudflare is still putting the token in place — try again in a minute.");
+    const owner = asOwner(CF_TOKEN);
+
+    const started = await owner("/api/worker/update", { method: "POST" });
+    assert.equal(started.status, 200, started.text);
+    const wanted = [...new Set(NEXT.deploy.files.slice(1).map((f) => f.hash))].sort();
+    assert.deepEqual(started.json, { phase: "files", worker: THIS_WORKER + 1, tag: "v9.9.9", files: wanted });
+    const session = asked.find((a) => a.path.endsWith("/assets-upload-session"));
+    assert.deepEqual(
+      session.manifest,
+      Object.fromEntries(NEXT.deploy.files.map((f) => [f.path, { hash: f.hash, size: f.size }])),
+      "Cloudflare is told of every file, so it keeps the ones it holds",
+    );
+    assert.equal(world.deployed.length, 1, "nothing is staged yet");
+
+    assert.equal((await owner("/api/worker/update/stage", { method: "POST" })).status, 409, "not before the files are there");
+    assert.equal((await owner("/api/worker/update/file", { method: "POST", body: { hash: "f".repeat(32) } })).status, 404);
+    assert.equal((await owner("/api/worker/update/file", { method: "POST", body: { hash: "nope" } })).status, 400);
+    let left = wanted.length;
+    for (const hash of wanted) {
+      const sent = await owner("/api/worker/update/file", { method: "POST", body: { hash } });
+      assert.equal(sent.status, 200, sent.text);
+      assert.deepEqual(sent.json, { left: (left -= 1) });
+      const file = NEXT.deploy.files.find((f) => f.hash === hash);
+      const upload = asked.findLast((a) => a.path.endsWith("/workers/assets/upload"));
+      assert.deepEqual(upload.sent, { hash, type: file.type, text: Buffer.from(NEXT.b64.slice(file.at, file.at + file.length), "base64").toString() });
+      assert.equal(asked.findLast((a) => a.url.endsWith("/doklin-cloud-web.b64")).headers.get("range"), `bytes=${file.at}-${file.at + file.length - 1}`);
+    }
+    const again = await owner("/api/worker/update/file", { method: "POST", body: { hash: wanted[0] } });
+    assert.deepEqual(again.json, { left: 0 }, "a file sent twice is sent once");
+
+    const status = await owner("/api/worker");
+    assert.deepEqual(
+      { ...status.json.update, at: typeof status.json.update.at },
+      { phase: "files", worker: THIS_WORKER + 1, tag: "v9.9.9", files: wanted.length, sent: wanted.length, by: (await call("/api/meta", { token: OWNER })).json.you.memberId, at: "number", error: null },
+    );
+
+    const staged = await owner("/api/worker/update/stage", { method: "POST" });
+    assert.equal(staged.status, 200, staged.text);
+    const [version] = world.versions;
+    assert.deepEqual(staged.json, { phase: "staged", worker: THIS_WORKER + 1, tag: "v9.9.9", header: `${CF_SCRIPT}="${version.id}"` });
+    assert.equal(version.code, NEXT.code);
+    assert.deepEqual(version.metadata, {
+      main_module: "doklin-cloud-worker.js",
+      compatibility_date: "2025-05-05",
+      bindings: [RATE_LIMIT],
+      keep_bindings: ["r2_bucket", "d1", "secret_text", "secret_key", "plain_text", "json"],
+      assets: { jwt: "done-jwt", config: { _headers: NEXT.deploy.headers } },
+      annotations: { "workers/message": "Doklin v9.9.9", "workers/tag": "v9.9.9" },
+    });
+    assert.deepEqual(world.deployed, [
+      { version_id: RUNNING, percentage: 100 },
+      { version_id: version.id, percentage: 0 },
+    ]);
+    assert.ok(!asked.some((a) => a.method === "PUT" && a.path.endsWith("/schedules")), "the sweep's schedule is the release's already");
+    assert.deepEqual((await owner("/api/worker/update", { method: "POST" })).json, staged.json, "starting again carries on");
+    assert.deepEqual((await owner("/api/worker/update/stage", { method: "POST" })).json, staged.json, "and staging again stages nothing more");
+    assert.equal(world.versions.length, 1);
+
+    // The client asked the new version and it would not do.
+    const failed = await owner("/api/worker/update/switch", { method: "POST", body: { ok: false, why: "The new worker answered 500." } });
+    assert.equal(failed.status, 200, failed.text);
+    assert.deepEqual(world.deployed, [{ version_id: RUNNING, percentage: 100 }], "everyone stays where they were");
+    assert.equal(failed.json.update.phase, "failed");
+    assert.equal(failed.json.update.error, "The new worker answered 500.");
+    assert.equal((await owner("/api/worker/update/switch", { method: "POST", body: { ok: true } })).status, 409, "nothing waits to be switched to");
+
+    // Again: every file is there now, so it goes straight to the stage.
+    const restarted = await owner("/api/worker/update", { method: "POST" });
+    assert.deepEqual(restarted.json, { phase: "files", worker: THIS_WORKER + 1, tag: "v9.9.9", files: [] });
+    const restaged = await owner("/api/worker/update/stage", { method: "POST" });
+    const second = world.versions[1];
+    assert.equal(restaged.json.header, `${CF_SCRIPT}="${second.id}"`);
+    assert.equal(second.metadata.assets.jwt, "done-jwt");
+    const switched = await owner("/api/worker/update/switch", { method: "POST", body: { ok: true } });
+    assert.equal(switched.status, 200, switched.text);
+    assert.deepEqual(world.deployed, [{ version_id: second.id, percentage: 100 }]);
+    assert.equal(switched.json.update.phase, "switched");
+    const twice = await owner("/api/worker/update/switch", { method: "POST", body: { ok: true } });
+    assert.equal(twice.status, 200, "a switch whose answer was lost, asked again, is done");
+    assert.deepEqual(world.deployed, [{ version_id: second.id, percentage: 100 }]);
+  });
+});
+
+await test("worker update: nothing newer is nothing to do, a release that moves the sweep moves it, an update left past an hour starts over, and Cloudflare out of reach changes nothing", async () => {
+  const owner = asOwner(CF_TOKEN);
+  await withCloudflare(cloudWorld(releaseOf("v1.0.0", THIS_WORKER, { "/app.html": "same" })), async () => {
+    assert.deepEqual((await owner("/api/worker/update", { method: "POST" })).json, { phase: "current", worker: THIS_WORKER });
+  });
+
+  const moved = releaseOf("v9.9.10", THIS_WORKER + 2, { "/app.html": "later" }, { crons: ["5 4 * * *"] });
+  const world = cloudWorld(moved);
+  await withCloudflare(world, async () => {
+    const started = await owner("/api/worker/update", { method: "POST" });
+    assert.equal(started.json.files.length, 1);
+    // An hour on, Cloudflare has forgotten what it was sent.
+    db.run("UPDATE worker_update SET at = at - ?", 2 * HOUR);
+    assert.equal((await owner("/api/worker")).json.update.phase, "stopped");
+    assert.equal((await owner("/api/worker/update/file", { method: "POST", body: { hash: started.json.files[0] } })).status, 409);
+    const over = await owner("/api/worker/update", { method: "POST" });
+    assert.deepEqual(over.json.files, started.json.files, "it starts over");
+    assert.equal((await owner("/api/worker/update/file", { method: "POST", body: { hash: over.json.files[0] } })).json.left, 0);
+    assert.equal((await owner("/api/worker/update/stage", { method: "POST" })).status, 200);
+    assert.deepEqual(world.crons, ["5 4 * * *"], "the release's schedule for the sweep");
+
+    world.offline = true;
+    const unreachable = await owner("/api/worker/update/switch", { method: "POST", body: { ok: true } });
+    assert.equal(unreachable.status, 502);
+    assert.equal(unreachable.json.error, "Cloudflare wouldn't switch the worker's version (Cloudflare couldn't be reached). Nothing changed — try the update again.");
+    world.offline = false;
+    assert.equal((await owner("/api/worker")).json.update.phase, "staged", "still waiting to be switched to");
+  });
+});
+
+if (bundlePath) {
+  await test("worker update: the release's description, as the bundle script wrote it, names every file of the web directory by wrangler's hash and where its base64 sits — and this worker reads it", async () => {
+    const { createBLAKE3 } = await import("hash-wasm");
+    const dist = path.dirname(path.resolve(bundlePath));
+    const deploy = JSON.parse(readFileSync(path.join(dist, "doklin-cloud-deploy.json"), "utf8"));
+    const b64 = readFileSync(path.join(dist, "doklin-cloud-web.b64"), "latin1");
+    const hasher = await createBLAKE3();
+    const walk = (dir, prefix = "") =>
+      readdirSync(path.join(dir, prefix), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(dir, path.join(prefix, e.name)) : [path.join(prefix, e.name).split(path.sep).join("/")],
+      );
+    const names = walk(webDir).filter((n) => n !== "_headers").sort();
+    assert.deepEqual(deploy.files.map((f) => f.path.slice(1)), names, "every file but _headers, which goes with the version");
+    assert.equal(deploy.headers, readFileSync(path.join(webDir, "_headers"), "utf8"));
+    assert.equal(deploy.worker, THIS_WORKER);
+    let at = 0;
+    for (const f of deploy.files) {
+      const bytes = readFileSync(path.join(webDir, f.path.slice(1)));
+      assert.equal(f.at, at, f.path);
+      assert.equal(b64.slice(f.at, f.at + f.length), bytes.toString("base64"), f.path);
+      assert.equal(f.size, bytes.length);
+      assert.equal(f.hash, hasher.init().update(bytes.toString("base64")).update(path.extname(f.path).slice(1)).digest("hex").slice(0, 32));
+      at += f.length;
+    }
+    assert.equal(b64.length, at);
+
+    const real = { tag: deploy.tag, deploy: { ...deploy, worker: THIS_WORKER + 1 }, b64, code: "export default {}" };
+    // No update under way: the one above is left waiting to be switched to.
+    db.run("DELETE FROM worker_update");
+    db.run("DELETE FROM worker_update_files");
+    await withCloudflare(cloudWorld(real), async () => {
+      const started = await asOwner(CF_TOKEN)("/api/worker/update", { method: "POST" });
+      assert.equal(started.status, 200, started.text);
+      assert.equal(started.json.files.length, new Set(deploy.files.map((f) => f.hash)).size);
+    });
+  });
+}
 
 await test("wipe: the superadmin's, confirmed, empties the bucket and frees the domain for a new binding", async () => {
   const member = await call("/api/admin/wipe", { method: "POST", token: MEMBER, body: { confirm: "wipe" } });

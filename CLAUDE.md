@@ -16,7 +16,7 @@ sealed notifications to Apple (deployed by `.github/workflows/relay.yml`).
 pnpm install && pnpm tauri dev                 # run the app
 pnpm build && pnpm lint                        # typecheck + build the frontend, eslint
 (cd engine && cargo test --workspace)          # Rust: the sync engine, versions, the C interface
-cd src-tauri && cargo test --lib               # Rust: the Mac app's own (tree, untitled, pdf)
+cd src-tauri && cargo test --lib               # Rust: the Mac app's own (tree, untitled)
 scripts/ios-release.sh                         # on a Mac: the latest release's iPhone app to TestFlight
 pnpm typecheck:worker && pnpm test:worker      # the cloud worker
 pnpm typecheck:relay && pnpm test:relay        # the push relay
@@ -62,7 +62,6 @@ Read a doc only when the change is in its area.
 | People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, manifest format | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
-| `pdf_export.rs` | `docs/pdf-export.md` |
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |

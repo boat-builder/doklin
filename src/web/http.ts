@@ -183,6 +183,9 @@ export type Ask = {
    *  move, a delete (cloud-worker/README.md, *Sent again*) — so one
    *  Cloudflare cut off is sent again. A read always is. */
   again?: boolean;
+  /** Whether the request says which release this page is: all but one
+   *  asking a worker about itself (worker.ts), which may be of another. */
+  sayRelease?: boolean;
 };
 
 /** How much a request that outlives its page may carry: the browsers' limit
@@ -251,7 +254,7 @@ async function sendOnce(method: string, path: string, ask: Ask, again: boolean):
   used.sent += 1;
   const headers: Record<string, string> = {
     "x-doklin-device": deviceId(),
-    "x-doklin-client": `web/${RELEASE}`,
+    ...(ask.sayRelease === false ? {} : { "x-doklin-client": `web/${RELEASE}` }),
     ...ask.headers,
     ...(again ? { "x-doklin-again": "1" } : {}),
   };
