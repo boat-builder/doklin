@@ -1158,6 +1158,10 @@ pub enum StepFailure {
 pub struct WorkerAnswer {
     pub version: u32,
     pub connected: bool,
+    /// The worker's name on Cloudflare, which the token is made for. None
+    /// from a worker before v62: an app reads older workers to update them,
+    /// so this answer only gains fields.
+    pub script: Option<String>,
     pub latest: Option<WorkerRelease>,
     pub update: Option<WorkerUpdateRow>,
 }

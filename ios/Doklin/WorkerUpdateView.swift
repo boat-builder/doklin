@@ -109,7 +109,7 @@ struct WorkerUpdateView: View {
         Section {
             step(1, WorkerWords.makeTitle, WorkerWords.makeNote)
             Button("Open Cloudflare") { openURL(WorkerWords.dashboard) }
-            step(2, WorkerWords.permissionTitle, WorkerWords.permissionNote)
+            step(2, WorkerWords.scopeTitle, WorkerWords.scopeNote(model.answer?.script))
             step(3, WorkerWords.pasteTitle, WorkerWords.pasteNote)
             SecureField("Cloudflare API token", text: $paste)
                 .textInputAutocapitalization(.never)

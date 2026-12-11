@@ -260,11 +260,18 @@ export type MetaAnswer = {
 /** `GET /api/worker` (update.ts), the superadmin's: what this worker runs,
  *  whether it holds a Cloudflare token to update itself with, the latest
  *  release (null when GitHub couldn't say), and the update under way or the
- *  last one. Change all three: engine/src/cloud/remote.rs `WorkerAnswer`,
+ *  last one. An app newer than the worker reads it, as it must to update
+ *  it, so this only gains fields, and one an older worker leaves out reads
+ *  as null. Change all three: engine/src/cloud/remote.rs `WorkerAnswer`,
  *  ios/DoklinKit/…/Payloads.swift. */
 export type WorkerAnswer = {
   version: number;
   connected: boolean;
+  /** The worker's name on Cloudflare: the one it found when it was
+   *  connected, before that the one its domain names (the token is made for
+   *  it). null only from a worker before v62, which apps still read to
+   *  update it. */
+  script: string | null;
   latest: { worker: number; tag: string } | null;
   update: {
     /** `stopped`: left mid-way for longer than Cloudflare keeps what it was

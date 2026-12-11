@@ -719,14 +719,19 @@ public struct WorkerAnswer: Decodable, Equatable, Sendable {
     public let version: Int
     /// It holds a Cloudflare token to update itself with.
     public let connected: Bool
+    /// Its name on Cloudflare, which the token is made for. nil from a
+    /// worker before v62: an app reads older workers to update them, so this
+    /// answer only gains fields.
+    public let script: String?
     /// The latest Doklin release's worker; nil when GitHub didn't say.
     public let latest: WorkerRelease?
     /// The update under way, or the last one.
     public let update: WorkerUpdateRow?
 
-    public init(version: Int, connected: Bool, latest: WorkerRelease?, update: WorkerUpdateRow?) {
+    public init(version: Int, connected: Bool, script: String?, latest: WorkerRelease?, update: WorkerUpdateRow?) {
         self.version = version
         self.connected = connected
+        self.script = script
         self.latest = latest
         self.update = update
     }

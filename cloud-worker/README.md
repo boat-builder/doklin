@@ -71,8 +71,10 @@ POST /api/admin/wipe  superadmin; {"confirm":"wipe"}; batched, repeat until rema
 ## Updating itself (`src/update.ts`; the superadmin, `workspace.manage`)
 
 ```
-GET  /api/worker  {version, connected, latest: {worker, tag}|null, update: {phase, worker, tag,
-     files, sent, by, at, error}|null} (WorkerAnswer, wire.ts). latest = the latest release's,
+GET  /api/worker  {version, connected, script, latest: {worker, tag}|null, update: {phase, worker,
+     tag, files, sent, by, at, error}|null} (WorkerAnswer, wire.ts). script = the worker's name on
+     Cloudflare, the token's to be made for: settings `cloudflare.script` once connected, else
+     the workers.dev label or `doklin-<domain with dashes>`. latest = the latest release's,
      read off GitHub at most hourly (settings `release.latest`), null when it never could be;
      phase files | staged | switched | failed, or stopped: left before the switch for longer
      than Cloudflare keeps what was sent (50 min), started again by the next POST

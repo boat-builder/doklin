@@ -2,7 +2,8 @@
 // app, with nobody touching Cloudflare after the domain's setup.
 //
 // Once, the superadmin pastes a Cloudflare API token that may edit this
-// worker. The worker finds itself on the account with it and keeps it as its
+// worker: Editor on Workers, for this one worker or the whole account. The
+// worker finds itself on the account with it and keeps it as its
 // own secret, `CLOUDFLARE_TOKEN`, set through Cloudflare's API with that same
 // token: no device, no row and no answer ever holds it again. Which account
 // and which worker it found are D1 `settings` rows.
@@ -13,7 +14,7 @@
 // through, each one request, and the worker only passes bytes along: what a
 // release publishes is made for that (scripts/bundle-worker.mjs).
 //
-//   GET  /api/worker                 WorkerAnswer (wire.ts): {version, connected,
+//   GET  /api/worker                 WorkerAnswer (wire.ts): {version, connected, script,
 //                                    latest: {worker, tag}|null, update}
 //   PUT  /api/worker/cloudflare      {paste}: the token, or Cloudflare's command that tests it
 //                                    (readPaste) → the same answer, connected
@@ -180,21 +181,27 @@ async function readPlace(env: Env): Promise<Place | null> {
   return account && script ? { account, script } : null;
 }
 
-/** The worker this domain is served by, as Cloudflare names it: a
- *  workers.dev address carries it, and a custom domain is asked of
- *  Cloudflare, or is Doklin's own naming (`doklin-<domain with dashes>`,
- *  src/cloudPrompts.ts `resourceName`). */
-async function candidates(token: string, account: string, host: string): Promise<string[]> {
+/** What this domain's worker is called on Cloudflare, as far as the domain
+ *  says: a workers.dev address carries it, and a custom domain's is Doklin's
+ *  own naming (`doklin-<domain with dashes>`, src/cloudPrompts.ts
+ *  `resourceName`). The name the token is made for, before it is connected. */
+function nameOf(host: string): { name: string; dev: boolean } {
   const dev = host.match(/^([a-z0-9-]+)\.[^.]+\.workers\.dev$/);
-  if (dev) return [dev[1]];
+  return dev ? { name: dev[1], dev: true } : { name: `doklin-${host.replace(/\./g, "-")}`, dev: false };
+}
+
+/** The worker this domain is served by: a custom domain's is asked of
+ *  Cloudflare too, which a token made for one worker may not be let ask. */
+async function candidates(token: string, account: string, host: string): Promise<string[]> {
+  const own = nameOf(host);
+  if (own.dev) return [own.name];
   const found = await cloudflare(token, `/accounts/${account}/workers/domains?hostname=${encodeURIComponent(host)}`);
   const named = Array.isArray(found.result)
     ? (found.result as { hostname?: unknown; service?: unknown }[])
         .filter((d) => d.hostname === host && typeof d.service === "string")
         .map((d) => d.service as string)
     : [];
-  const convention = `doklin-${host.replace(/\./g, "-")}`;
-  return [...new Set([...named, convention])];
+  return [...new Set([...named, own.name])];
 }
 
 /** What the superadmin pasted: the token, and the account when the paste
@@ -235,8 +242,10 @@ async function connect(env: Env, host: string, paste: { token: string; account: 
     }
   }
   let readable: Place | null = null;
+  const tried = new Set<string>();
   for (const account of ids.slice(0, 10)) {
     for (const script of await candidates(token, account, host)) {
+      tried.add(script);
       const settings = await cloudflare(token, `/accounts/${account}/workers/scripts/${encodeURIComponent(script)}/settings`);
       if (settings.status === 200) {
         readable = { account, script };
@@ -246,7 +255,7 @@ async function connect(env: Env, host: string, paste: { token: string; account: 
     if (readable) break;
   }
   if (!readable) {
-    return `This token can't reach the worker serving ${host}. Make it on the Cloudflare account that worker is on, with Workers Scripts set to Edit.`;
+    return `This token can't reach ${[...tried].join(" or ")}, the worker serving ${host}. Make it on the Cloudflare account that worker is on, for that worker, with Editor on Workers.`;
   }
   const put = await cloudflare(
     token,
@@ -254,7 +263,7 @@ async function connect(env: Env, host: string, paste: { token: string; account: 
     jsonInit("PUT", { name: "CLOUDFLARE_TOKEN", text: token, type: "secret_text" }),
   );
   if (put.status === 403 || put.status === 401) {
-    return `This token can see the worker ${readable.script} but not change it. Give it Workers Scripts set to Edit.`;
+    return `This token can see the worker ${readable.script} but not change it. Make one with Editor on Workers, not a read-only role.`;
   }
   if (put.status !== 200 && put.status !== 201) {
     return `Cloudflare wouldn't keep the token on ${readable.script} (${put.error ?? put.status}) — try again in a moment.`;
@@ -299,10 +308,10 @@ async function readRow(env: Env): Promise<Row | null | undefined> {
 const underWay = (row: Row | null | undefined, now: number): row is Row =>
   row != null && (row.phase === "files" || row.phase === "staged") && now - row.at < SESSION_MS;
 
-/** What the apps show: this worker's version, whether it holds a token, the
- *  latest release (looked up at most hourly), and the update under way or
- *  the last one. */
-async function status(env: Env, now: number): Promise<Response> {
+/** What the apps show: this worker's version, whether it holds a token, its
+ *  name on Cloudflare, the latest release (looked up at most hourly), and
+ *  the update under way or the last one. */
+async function status(env: Env, host: string, now: number): Promise<Response> {
   const [place, row, cached] = await Promise.all([
     readPlace(env),
     readRow(env),
@@ -346,6 +355,7 @@ async function status(env: Env, now: number): Promise<Response> {
   const answer: WorkerAnswer = {
     version: WORKER_VERSION,
     connected: place !== null,
+    script: place?.script ?? nameOf(host).name,
     latest: latest ? { worker: latest.worker, tag: latest.tag } : null,
     update,
   };
@@ -576,11 +586,11 @@ async function stage(env: Env, now: number): Promise<Response> {
 
 /** Everyone to the staged version, or — when the client found it would not
  *  do — nobody, and the update failed with why. */
-async function switchTo(env: Env, body: Record<string, unknown>, now: number): Promise<Response> {
+async function switchTo(env: Env, host: string, body: Record<string, unknown>, now: number): Promise<Response> {
   const row = await readRow(env);
   if (row === null) return noDatabase();
   // A switch whose answer was lost is asked again: it is done.
-  if (row?.phase === "switched" && body.ok === true) return status(env, now);
+  if (row?.phase === "switched" && body.ok === true) return status(env, host, now);
   if (!underWay(row, now) || row.phase !== "staged" || !row.staged || !row.previous) {
     return json({ error: "No new worker is waiting — start the update again." }, 409);
   }
@@ -592,7 +602,7 @@ async function switchTo(env: Env, body: Record<string, unknown>, now: number): P
     const moved = await deploy(token, at, [{ version_id: row.staged, percentage: 100 }]);
     if (moved) return json({ error: moved }, 502);
     await withDb(env, (db) => db.prepare("UPDATE worker_update SET phase = 'switched', at = ? WHERE id = 1").bind(now).run());
-    return status(env, now);
+    return status(env, host, now);
   }
   const why =
     typeof body.why === "string" && body.why.length > 0 && body.why.length <= 300
@@ -601,7 +611,7 @@ async function switchTo(env: Env, body: Record<string, unknown>, now: number): P
   const back = await deploy(token, at, [{ version_id: row.previous, percentage: 100 }]);
   await fail(env, why);
   if (back) return json({ error: back }, 502);
-  return status(env, now);
+  return status(env, host, now);
 }
 
 const fail = (env: Env, why: string): Promise<unknown> =>
@@ -631,16 +641,17 @@ const noDatabase = (): Response => json({ error: "the domain's database isn't an
 /** `/api/worker…`, for a caller `workspace.manage` lets in (api.ts). */
 export async function handleWorker(request: Request, env: Env, url: URL, parts: readonly string[], memberId: string): Promise<Response> {
   const now = Date.now();
+  const host = url.host;
   const path = parts.slice(2).join("/");
   const method = request.method;
-  if (path === "" && method === "GET") return status(env, now);
+  if (path === "" && method === "GET") return status(env, host, now);
   if (path === "cloudflare" && method === "PUT") {
     const body = await readJsonObject(request);
     const paste = typeof body?.paste === "string" && body.paste.length <= 4000 ? readPaste(body.paste) : null;
     if (!paste) return json({ error: "That isn't a Cloudflare API token: copy the whole token Cloudflare showed." }, 400);
-    const place = await connect(env, url.host, paste);
+    const place = await connect(env, host, paste);
     if (typeof place === "string") return json({ error: place }, 422);
-    return status(env, now);
+    return status(env, host, now);
   }
   if (path === "update" && method === "POST") return start(env, memberId, now);
   if (path === "update/file" && method === "POST") {
@@ -653,7 +664,7 @@ export async function handleWorker(request: Request, env: Env, url: URL, parts: 
   if (path === "update/switch" && method === "POST") {
     const body = await readJsonObject(request);
     if (!body || typeof body.ok !== "boolean") return json({ error: "ok must be true or false" }, 400);
-    return switchTo(env, body, now);
+    return switchTo(env, host, body, now);
   }
   return json({ error: "not found" }, 404);
 }

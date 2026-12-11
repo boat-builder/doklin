@@ -213,6 +213,7 @@ final class PeopleUITests: UITestCase {
         XCTAssertTrue(version.label.hasPrefix("v"), version.label)
         expect(words("be read from GitHub"), "no release to read from the harness")
         expect(words("Make the token on Cloudflare"), "the steps to a token")
+        expect(words("tick Editor on the Workers row"), "made for the one worker the answer names")
         type("harness-token-0123456789abcdef", into: expect(app.secureTextFields["worker-token"], "the token's field"))
         record("a Cloudflare token, pasted")
         marked("worker-connect").tap()

@@ -231,7 +231,7 @@
         // token, and what the next connect or update rejects with, when a
         // string. An update walks its steps as cloud-progress events and
         // leaves the worker at the latest release's.
-        worker: { connected: false, latest: null, update: null, connectError: null, updateError: null },
+        worker: { connected: false, script: "doklin-notes-example-com", latest: null, update: null, connectError: null, updateError: null },
         wipeResult: 42,
         // The invite the redeem door is scripted with. The engine does the
         // real parsing and the real trade (engine/src/cloud/invite.rs);
@@ -535,7 +535,7 @@
       };
       const workerAnswer = () => {
         const w = window.__cloud.worker;
-        return { version: window.__cloud.workerVersion, connected: w.connected, latest: w.latest, update: w.update };
+        return { version: window.__cloud.workerVersion, connected: w.connected, script: w.script, latest: w.latest, update: w.update };
       };
       const patchStatus = (root, patch) =>
         window.__setStatuses(
