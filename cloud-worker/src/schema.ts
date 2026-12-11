@@ -464,6 +464,37 @@ const STEPS: readonly Step[] = [
        )`,
     ],
   },
+  {
+    // The worker updating itself (update.ts): the one update under way, or
+    // the last, and the release's files Cloudflare did not hold yet, each
+    // marked once sent. A wipe empties both: `by` is a person of the
+    // workspace gone, and an update under way starts over.
+    to: 18,
+    tables: ["worker_update", "worker_update_files"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS worker_update (
+         id       INTEGER PRIMARY KEY CHECK (id = 1),
+         tag      TEXT NOT NULL,                -- the release: v0.1.208
+         worker   INTEGER NOT NULL,             -- its WORKER_VERSION
+         phase    TEXT NOT NULL,                -- 'files' | 'staged' | 'switched' | 'failed'
+         upload   TEXT NOT NULL,                -- Cloudflare's token for sending the files
+         done     TEXT,                         -- Cloudflare's token saying they are all there
+         release  TEXT NOT NULL,                -- JSON: the release, its file list aside
+         staged   TEXT,                         -- the new version's id, beside the running one
+         previous TEXT,                         -- the version that was running
+         by       TEXT NOT NULL,                -- who started it: a member id
+         at       INTEGER NOT NULL,             -- when it started, or switched
+         error    TEXT                          -- why it failed, a sentence
+       )`,
+      `CREATE TABLE IF NOT EXISTS worker_update_files (
+         hash   TEXT PRIMARY KEY,               -- Cloudflare's name for the file's bytes
+         type   TEXT NOT NULL,                  -- the Content-Type it is served with
+         at     INTEGER NOT NULL,               -- where its base64 starts in the release's web file
+         length INTEGER NOT NULL,               -- and how long it is
+         sent   INTEGER NOT NULL                -- 1 once Cloudflare holds it
+       )`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */
