@@ -252,9 +252,14 @@ mod tests {
                 (None, true) => "staged",
                 (None, false) => "files",
             };
-            json!({ "version": self.running, "connected": true, "latest": { "worker": NEW, "tag": "v0.1.300" },
+            let mut said = json!({ "version": self.running, "connected": true, "latest": { "worker": NEW, "tag": "v0.1.300" },
                     "update": { "phase": phase, "worker": NEW, "tag": "v0.1.300", "files": self.files.len(), "sent": self.sent.len(),
-                                "by": "m-1", "at": 1, "error": null } })
+                                "by": "m-1", "at": 1, "error": null } });
+            // A worker before v62 doesn't say its name, and is read all the same.
+            if self.running >= 62 {
+                said["script"] = json!("doklin-notes-example-com");
+            }
+            said
         }
 
         fn answer(&mut self, asked: &Asked) -> (u16, String) {
@@ -384,6 +389,7 @@ mod tests {
         let heard = Heard::default();
         let after = update(&remote, "/ws", &heard, QUICK).await.expect("updated");
         assert_eq!(after.version, NEW);
+        assert_eq!(after.script.as_deref(), Some("doklin-notes-example-com"), "v61 said no name; the new one does");
         assert_eq!(after.update.unwrap().phase, "switched");
 
         let fake = fake.lock().unwrap();

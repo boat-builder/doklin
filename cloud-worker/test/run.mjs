@@ -11612,6 +11612,9 @@ async function withCloudflare(world, fn) {
     }
     assert.equal(url.host, "api.cloudflare.com", `nothing else is asked: ${url.href}`);
     const api = url.pathname.replace(/^\/client\/v4/, "");
+    // A token made for one worker (Editor on Workers, scoped to it): no list
+    // of accounts, no domains, no other worker.
+    if (world.oneWorker && (api === "/accounts" || api === `/accounts/${CF_ACCOUNT}/workers/domains`)) return reply(null, 403);
     if (api === "/accounts") return reply(world.accounts.map((id) => ({ id, name: "Reversed Gravity" })));
     const scriptAt = `/accounts/${CF_ACCOUNT}/workers/scripts/${CF_SCRIPT}`;
     if (api === `/accounts/${CF_ACCOUNT}/workers/domains`) return reply([]);
@@ -11626,6 +11629,7 @@ async function withCloudflare(world, fn) {
       const done = world.release.deploy.files.every((f) => world.held.has(f.hash));
       return done ? reply({ jwt: "done-jwt" }, 201) : reply({}, 202);
     }
+    if (world.oneWorker && !api.startsWith(`/accounts/${CF_ACCOUNT}/workers/scripts/${world.oneWorker}/`)) return reply(null, 403);
     if (!api.startsWith(scriptAt)) return reply(null, world.accounts.length ? 404 : 403);
     if (seen.auth !== `Bearer ${CF_TOKEN}`) return reply(null, 403);
     const tail = api.slice(scriptAt.length);
@@ -11725,7 +11729,7 @@ await test("worker update: connecting Cloudflare finds this worker with the past
   await withCloudflare(world, async (asked) => {
     const before = await call("/api/worker", { token: OWNER });
     assert.equal(before.status, 200);
-    assert.deepEqual(before.json, { version: THIS_WORKER, connected: false, latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" }, update: null });
+    assert.deepEqual(before.json, { version: THIS_WORKER, connected: false, script: CF_SCRIPT, latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" }, update: null });
     const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
     await call("/api/worker", { token: OWNER });
     assert.equal(asked.filter((a) => a.url.includes("github.com")).length, githubAsks, "the latest release is looked up at most hourly");
@@ -11745,7 +11749,7 @@ await test("worker update: connecting Cloudflare finds this worker with the past
     const command = `curl "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/tokens/verify" \\\n-H "Authorization: Bearer ${CF_TOKEN}"`;
     const readOnly = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
     assert.equal(readOnly.status, 422);
-    assert.equal(readOnly.json.error, `This token can see the worker ${CF_SCRIPT} but not change it. Give it Workers Scripts set to Edit.`);
+    assert.equal(readOnly.json.error, `This token can see the worker ${CF_SCRIPT} but not change it. Make one with Editor on Workers, not a read-only role.`);
     assert.deepEqual(world.secrets, []);
     assert.equal(db.value("SELECT COUNT(*) FROM settings WHERE key LIKE 'cloudflare.%'"), 0);
 
@@ -11769,6 +11773,35 @@ await test("worker update: connecting Cloudflare finds this worker with the past
     const alone = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: `  ${CF_TOKEN}\n` } });
     assert.equal(alone.status, 200, alone.text);
     assert.equal(world.secrets.length, 2);
+  });
+});
+
+await test("worker update: a token made for this one worker connects with Cloudflare's test command, found by Doklin's naming; one made for another worker is told which it must be", async () => {
+  const world = cloudWorld(NEXT, { oneWorker: "doklin-somewhere-else" });
+  await withCloudflare(world, async (asked) => {
+    const named = await call("/api/worker", { token: OWNER });
+    assert.equal(named.json.script, CF_SCRIPT, "the answer names the worker the token is made for");
+
+    const alone = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: CF_TOKEN } });
+    assert.equal(alone.status, 422);
+    assert.match(alone.json.error, /^Cloudflare won't say which account this token is for\. Paste the test command/);
+
+    const command = `curl "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/tokens/verify" \\\n-H "Authorization: Bearer ${CF_TOKEN}"`;
+    const elsewhere = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
+    assert.equal(elsewhere.status, 422);
+    assert.equal(
+      elsewhere.json.error,
+      `This token can't reach ${CF_SCRIPT}, the worker serving notes.example.com. Make it on the Cloudflare account that worker is on, for that worker, with Editor on Workers.`,
+    );
+    assert.deepEqual(world.secrets, []);
+
+    world.oneWorker = CF_SCRIPT;
+    const domains = asked.filter((a) => a.path.endsWith("/workers/domains")).length;
+    const connected = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste: command } });
+    assert.equal(connected.status, 200, connected.text);
+    assert.equal(connected.json.script, CF_SCRIPT);
+    assert.equal(asked.filter((a) => a.path.endsWith("/workers/domains")).length, domains + 1, "the domain was asked of Cloudflare, which wouldn't say");
+    assert.deepEqual(world.secrets, [{ name: "CLOUDFLARE_TOKEN", text: CF_TOKEN, type: "secret_text" }]);
   });
 });
 

@@ -33,6 +33,7 @@ function fakeWorker({ files = [], current = false, staged = false, cutOnce = fal
   const status = () => ({
     version: w.running,
     connected: true,
+    script: "doklin-notes-example-com",
     latest: { worker: NEW, tag: "v0.1.300" },
     update: { phase: w.switched === true ? "switched" : w.switched === false ? "failed" : w.staged ? "staged" : "files", worker: NEW, tag: "v0.1.300", files: files.length, sent: w.sent.size, by: "m-1", at: 1, error: null },
   });

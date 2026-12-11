@@ -648,6 +648,7 @@ await tid("update-worker").click();
 await poll(async () => (await dialog("Update the worker").count()) === 1);
 await poll(async () => (await tid("worker-token-steps").count()) === 1);
 const versionLine = await page.locator(".cloud-version-line").textContent();
+const scopeNote = await tid("worker-token-scope").textContent();
 const CF_PASTE = "cf_harness-token-0123456789abcdef";
 await tid("worker-token").fill(CF_PASTE);
 await page.screenshot({ path: SHOTS + "cloud-04-connect-card.png" });
@@ -680,9 +681,11 @@ await tid("worker-update").click();
 await poll(async () => (await tid("worker-updated").count()) === 1, 8000);
 const updatedLine = await tid("worker-updated").textContent();
 step(
-  "update card: v0 → current; connect Cloudflare once with the pasted token (a refusal said in its own words), then Update walks the steps — one the new worker didn't answer for says why and is offered again, the next switches and the badge goes",
+  "update card: v0 → current; connect Cloudflare once with the pasted token made for the worker the card names (a refusal said in its own words), then Update walks the steps — one the new worker didn't answer for says why and is offered again, the next switches and the badge goes",
   versionLine.includes("v0") &&
     versionLine.includes(`v${WORKER_VERSION}`) &&
+    scopeNote.includes("to the one worker doklin-notes-example-com") &&
+    scopeNote.includes("tick Editor on the Workers row") &&
     refusedConnect &&
     workerConnectCall?.args.paste === CF_PASTE &&
     workerConnectCall?.args.root === "/docs" &&
@@ -691,7 +694,7 @@ step(
     (await calls("cloud_worker_update")).length === 2 &&
     updatedLine.includes(`runs v${WORKER_VERSION} now`) &&
     (await page.locator(".settings-fab-badge").count()) === 0,
-  `${versionLine} / ${updatedLine}`,
+  `${versionLine} / ${scopeNote} / ${updatedLine}`,
 );
 await page.locator(".modal-btn", { hasText: "Done" }).click();
 await poll(async () => (await dialog("Update the worker").count()) === 0);

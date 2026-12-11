@@ -13,8 +13,12 @@ final class WorkerUpdateTests: XCTestCase {
     }
 
     func testTheEnginesAnswerIsRead() throws {
+        // A worker before v62 doesn't say its name: read all the same, since
+        // an app reads older workers to update them.
         let fresh = try answer(#"{"version":61,"connected":false,"latest":null,"update":null}"#)
-        XCTAssertEqual(fresh, WorkerAnswer(version: 61, connected: false, latest: nil, update: nil))
+        XCTAssertEqual(fresh, WorkerAnswer(version: 61, connected: false, script: nil, latest: nil, update: nil))
+        let named = try answer(#"{"version":62,"connected":false,"script":"doklin-notes-example-com","latest":null,"update":null}"#)
+        XCTAssertEqual(named.script, "doklin-notes-example-com")
 
         let failed = try answer(
             #"{"version":61,"connected":true,"latest":{"worker":62,"tag":"v0.1.300"},"update":{"phase":"failed","worker":62,"tag":"v0.1.300","files":12,"sent":12,"by":"m-1","at":1765400000000,"error":"v61 answered in its place."}}"#
@@ -62,5 +66,13 @@ final class WorkerUpdateTests: XCTestCase {
             "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while."
         )
         XCTAssertEqual(WorkerWords.updated("notes.example.com", version: 62), "notes.example.com runs v62 now.")
+    }
+
+    func testTheTokenIsMadeForTheWorkerTheAnswerNames() {
+        XCTAssertEqual(
+            WorkerWords.scopeNote("doklin-notes-example-com"),
+            "Under Permission policies, change the scope from Entire Account to the one worker doklin-notes-example-com, and tick Editor on the Workers row — not Workers Scripts (Legacy). Leave everything else as it is, then create it."
+        )
+        XCTAssertTrue(WorkerWords.scopeNote(nil).contains("to this domain’s worker alone,"), "a worker before v62 doesn't say its name")
     }
 }

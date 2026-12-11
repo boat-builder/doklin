@@ -36,6 +36,14 @@ const CLOUDFLARE_DASHBOARD = "https://dash.cloudflare.com/";
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Cloudflare's token form, for the worker the answer names (null: a worker
+ *  before v62, which doesn't say). */
+const scopeNote = (script: string | null): string =>
+  `Under Permission policies, change the scope from Entire Account to ${script ? `the one worker ${script}` : "this domain’s worker alone"}, and tick Editor on the Workers row — not Workers Scripts (Legacy). Leave everything else as it is, then create it.`;
+
+const PASTE_NOTE =
+  "The test command Cloudflare shows beneath the token — it names the account the token is for — or the token alone.";
+
 export default function WorkerUpdate({
   worker,
   cloud,
@@ -175,8 +183,8 @@ export default function WorkerUpdate({
                 <li className="cloud-step">
                   <div className="cloud-step-title">Make the token on Cloudflare</div>
                   <div className="cloud-step-note">
-                    On the account this domain’s worker is on: Manage Account → Account API Tokens → Create Token →
-                    Custom token (Start from scratch).
+                    On the account this domain’s worker is on: Manage Account → Account API Tokens → Create Token → Start
+                    from scratch.
                   </div>
                   <div className="modal-buttons">
                     <button className="modal-btn" onClick={() => onOpenExternal(CLOUDFLARE_DASHBOARD)}>
@@ -185,12 +193,12 @@ export default function WorkerUpdate({
                   </div>
                 </li>
                 <li className="cloud-step">
-                  <div className="cloud-step-title">Give it one permission</div>
-                  <div className="cloud-step-note">Account · Workers Scripts · Edit. Leave everything else as it is, then create it.</div>
+                  <div className="cloud-step-title">Let it edit this worker only</div>
+                  <div className="cloud-step-note" data-testid="worker-token-scope">{scopeNote(answer?.script ?? null)}</div>
                 </li>
                 <li className="cloud-step">
                   <div className="cloud-step-title">Paste it here</div>
-                  <div className="cloud-step-note">The token, or the test command Cloudflare shows beneath it.</div>
+                  <div className="cloud-step-note">{PASTE_NOTE}</div>
                   <div className="modal-field">
                     <input
                       className="modal-field-input"

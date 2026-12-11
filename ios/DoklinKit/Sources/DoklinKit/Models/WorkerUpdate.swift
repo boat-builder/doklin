@@ -76,11 +76,17 @@ public enum WorkerWords {
         "The worker updates itself with a Cloudflare API token that may edit it. You make the token once; the worker keeps it as its own secret, and no device holds it. After that, every update is this one button."
     public static let makeTitle = "Make the token on Cloudflare"
     public static let makeNote =
-        "On the account this domain’s worker is on: Manage Account → Account API Tokens → Create Token → Custom token (Start from scratch)."
-    public static let permissionTitle = "Give it one permission"
-    public static let permissionNote = "Account · Workers Scripts · Edit. Leave everything else as it is, then create it."
+        "On the account this domain’s worker is on: Manage Account → Account API Tokens → Create Token → Start from scratch."
+    public static let scopeTitle = "Let it edit this worker only"
+    /// Cloudflare's token form, for the worker the answer names (nil: a
+    /// worker before v62, which doesn't say).
+    public static func scopeNote(_ script: String?) -> String {
+        let which = script.map { "the one worker \($0)" } ?? "this domain’s worker alone"
+        return "Under Permission policies, change the scope from Entire Account to \(which), and tick Editor on the Workers row — not Workers Scripts (Legacy). Leave everything else as it is, then create it."
+    }
     public static let pasteTitle = "Paste it here"
-    public static let pasteNote = "The token, or the test command Cloudflare shows beneath it."
+    public static let pasteNote =
+        "The test command Cloudflare shows beneath the token — it names the account the token is for — or the token alone."
 
     /// Where the token is made.
     public static let dashboard = URL(string: "https://dash.cloudflare.com/")!
