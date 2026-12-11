@@ -136,6 +136,12 @@ jobs:
       - name: A table's colours, read and written
         run: node verify-harness/table-colour.test.mjs
 
+      # A browser's walk of the worker updating itself: the steps in order,
+      # a file sent again, the new version checked before anyone is moved
+      # to it. The engine's walk has its own tests.
+      - name: A browser's walk of the worker updating itself
+        run: node verify-harness/worker-update.test.mjs
+
       - name: Bundle the cloud worker (size check)
         run: node scripts/bundle-worker.mjs
 

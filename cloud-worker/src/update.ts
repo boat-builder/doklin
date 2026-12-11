@@ -13,7 +13,8 @@
 // through, each one request, and the worker only passes bytes along: what a
 // release publishes is made for that (scripts/bundle-worker.mjs).
 //
-//   GET  /api/worker                 {version, connected, latest: {worker, tag}|null, update}
+//   GET  /api/worker                 WorkerAnswer (wire.ts): {version, connected,
+//                                    latest: {worker, tag}|null, update}
 //   PUT  /api/worker/cloudflare      {paste}: the token, or Cloudflare's command that tests it
 //                                    (readPaste) → the same answer, connected
 //   POST /api/worker/update          start, or carry on with, an update to the latest
@@ -42,6 +43,7 @@ import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { withDb } from "./schema";
 import { WORKER_VERSION } from "./version";
+import type { WorkerAnswer } from "./wire";
 
 /** Cloudflare's API. */
 const API = "https://api.cloudflare.com/client/v4";
@@ -323,7 +325,7 @@ async function status(env: Env, now: number): Promise<Response> {
       );
     }
   }
-  let update: Record<string, unknown> | null = null;
+  let update: WorkerAnswer["update"] = null;
   if (row) {
     const counts = await withDb(env, (db) =>
       db.prepare("SELECT COUNT(*) AS files, COALESCE(SUM(sent), 0) AS sent FROM worker_update_files").first<{ files: number; sent: number }>(),
@@ -341,12 +343,13 @@ async function status(env: Env, now: number): Promise<Response> {
       error: row.error,
     };
   }
-  return json({
+  const answer: WorkerAnswer = {
     version: WORKER_VERSION,
     connected: place !== null,
     latest: latest ? { worker: latest.worker, tag: latest.tag } : null,
     update,
-  });
+  };
+  return json(answer);
 }
 
 /** The stored token, or why there is none to use. */

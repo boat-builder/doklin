@@ -37,7 +37,9 @@ pub const EV_SPACE_LEFT: &str = "cloud-space-left";
 /// moved by hand. Workspace-relative; `dir` for a folder, else one file. What
 /// the app has open from `from` is at `to`.
 pub const EV_SPACE_MOVED: &str = "cloud-space-moved";
-/// `{root, kind: "upload" | "download", done, total}`.
+/// `{root, kind: "upload" | "download", done, total}`: a connect's upload or
+/// a join's download, file by file — or `{root, kind: "worker", step, done,
+/// total}`, the domain's worker updating itself (worker.rs).
 pub const EV_PROGRESS: &str = "cloud-progress";
 /// A `Removed` — an owner took this Mac's access away, and the workspace's
 /// copy here is gone.

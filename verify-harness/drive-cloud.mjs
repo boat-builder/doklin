@@ -635,34 +635,69 @@ step(
   `${mirrorLine} / ${emptyLine}`,
 );
 
-/* 12 — the update card: v→v, the script commands and a prompt that runs them
-   (neither carrying the token), Check again */
+/* 12 — the update card: connecting Cloudflare once, then the update walked
+   step by step, and an update that didn't go through */
 await setStatuses([status({ phase: "worker-outdated", workerVersion: 0 })]);
+await page.evaluate((latest) => {
+  window.__cloud.workerVersion = 0;
+  Object.assign(window.__cloud.worker, { connected: false, latest, update: null, connectError: "Cloudflare didn't accept this token.", updateError: null });
+}, { worker: WORKER_VERSION, tag: "v0.1.300" });
 await tid("sync-status").click();
 await poll(async () => (await tid("update-worker").count()) === 1);
 await tid("update-worker").click();
 await poll(async () => (await dialog("Update the worker").count()) === 1);
-const updateCommands = await tid("update-commands").textContent();
-const updatePrompt = await tid("update-prompt").textContent();
+await poll(async () => (await tid("worker-token-steps").count()) === 1);
 const versionLine = await page.locator(".cloud-version-line").textContent();
-await page.locator(".modal-btn", { hasText: "Check again" }).click();
-await poll(async () => (await calls("cloud_check_worker")).length === 1);
-await poll(async () => (await dialog("Update the worker").textContent()).includes("Up to date"));
+await page.screenshot({ path: SHOTS + "cloud-04-connect-card.png" });
+const CF_PASTE = "cf_harness-token-0123456789abcdef";
+await tid("worker-token").fill(CF_PASTE);
+await tid("worker-connect").click();
+await poll(async () => (await dialog("Update the worker").textContent()).includes("Cloudflare didn't accept this token."));
+const refusedConnect = (await calls("cloud_worker_connect")).length === 1 && (await tid("worker-update").count()) === 0;
+await page.evaluate(() => {
+  window.__cloud.worker.connectError = null;
+});
+await tid("worker-connect").click();
+await poll(async () => (await tid("worker-update").count()) === 1);
+const workerConnectCall = await lastCall("cloud_worker_connect");
+await page.screenshot({ path: SHOTS + "cloud-04-update-card.png" });
+
+// An update the new worker didn't answer for: said, and offered again.
+const DIDNT = "The new worker (v62) didn't answer as it should — v61 answered in its place. The domain keeps v61; try the update again later.";
+await page.evaluate((why) => {
+  window.__cloud.worker.updateError = why;
+}, DIDNT);
+await tid("worker-update").click();
+await poll(async () => (await tid("worker-progress").count()) === 1);
+const sawWorkerProgress = (await tid("worker-progress").textContent()).length > 0;
+await poll(async () => (await dialog("Update the worker").textContent()).includes(DIDNT));
+const offeredAgain = (await tid("worker-update").count()) === 1;
+
+await page.evaluate(() => {
+  window.__cloud.worker.updateError = null;
+});
+await tid("worker-update").click();
+await poll(async () => (await tid("worker-updated").count()) === 1, 8000);
+const updatedLine = await tid("worker-updated").textContent();
 step(
-  "update card: v0 → current, the two commands and the prompt that runs them, neither carrying the token, Check again re-probes and the card rests",
+  "update card: v0 → current; connect Cloudflare once with the pasted token (a refusal said in its own words), then Update walks the steps — one the new worker didn't answer for says why and is offered again, the next switches and the badge goes",
   versionLine.includes("v0") &&
     versionLine.includes(`v${WORKER_VERSION}`) &&
-    updateCommands.includes("doklin-cloud-update.sh") &&
-    updateCommands.includes("sh doklin-cloud-update.sh https://notes.example.com") &&
-    updatePrompt.includes("sh doklin-cloud-update.sh https://notes.example.com") &&
-    updatePrompt.includes("UPDATED: https://notes.example.com") &&
-    !updateCommands.includes(TOKEN) &&
-    !updatePrompt.includes(TOKEN) &&
+    refusedConnect &&
+    workerConnectCall?.args.paste === CF_PASTE &&
+    workerConnectCall?.args.root === "/docs" &&
+    sawWorkerProgress &&
+    offeredAgain &&
+    (await calls("cloud_worker_update")).length === 2 &&
+    updatedLine.includes(`runs v${WORKER_VERSION} now`) &&
     (await page.locator(".settings-fab-badge").count()) === 0,
+  `${versionLine} / ${updatedLine}`,
 );
-await page.screenshot({ path: SHOTS + "cloud-04-update-card.png" });
 await page.locator(".modal-btn", { hasText: "Done" }).click();
 await poll(async () => (await dialog("Update the worker").count()) === 0);
+await page.evaluate((v) => {
+  window.__cloud.workerVersion = v;
+}, WORKER_VERSION);
 
 /* 13 — pending deletes: toast → Review… → the panel lists the paths → confirm */
 await setStatuses([status({ phase: "pending-deletes", pendingDeletes: 6 })]);

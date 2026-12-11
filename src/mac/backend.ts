@@ -26,6 +26,7 @@ import {
   type CloudShares,
   type CloudDomain,
   type CloudSetup,
+  type CloudWorker,
   type CloudSync,
   type DocumentChange,
   type DocumentPart,
@@ -51,7 +52,7 @@ import {
   type Windows,
 } from "../backend";
 import { BOARDS_FILE } from "../boards";
-import type { CloudRemovedEvent, CloudStatus } from "../cloud";
+import type { CloudProgressEvent, CloudRemovedEvent, CloudStatus } from "../cloud";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import {
   HTML_EXT_RE,
@@ -483,10 +484,24 @@ const sync: CloudSync = {
 };
 
 const domain: CloudDomain = {
-  checkWorker: (root) => invoke("cloud_check_worker", { root }),
   setPlan: (root, plan) => invoke("cloud_set_plan", { root, plan }),
   setWorkspacePush: (root, on) => invoke("cloud_set_workspace_push", { root, on }),
   wipe: (root) => invoke("cloud_wipe", { root }),
+};
+
+const worker: CloudWorker = {
+  status: (root) => invoke("cloud_worker_status", { root }),
+  connect: (root, paste) => invoke("cloud_worker_connect", { root, paste }),
+  async update(root, onProgress) {
+    const stop = on<CloudProgressEvent>("cloud-progress", (e) => {
+      if (e.root === root && e.kind === "worker") onProgress({ step: e.step, done: e.done, total: e.total });
+    });
+    try {
+      return await invoke("cloud_worker_update", { root });
+    } finally {
+      stop();
+    }
+  },
 };
 
 const access: CloudAccess = {
@@ -719,6 +734,7 @@ export const macBackend: Backend = {
   setup,
   sync,
   domain,
+  worker,
   access,
   shares,
   versions,

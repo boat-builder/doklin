@@ -1,28 +1,23 @@
-// "Update the worker": one card, two ways to
-// run the same update, and "Check again", which asks the engine to probe the
-// domain; the fresh version arrives through the status this card is rendered
-// from. The app can't push the update itself: by design it holds only the
-// worker's token, never Cloudflare credentials.
+// "Update the worker": the domain's worker updating itself to the latest
+// Doklin release (cloud-worker/src/update.ts), the superadmin's to start.
 //
-// The update is a fixed sequence, so it is a script — two commands to run in
-// a terminal — and the agent prompt below them only asks an agent to run that
-// same script. Neither carries a secret: the token, the bucket, the database
-// and the domain all survive a same-name redeploy.
+// Once, the superadmin makes a Cloudflare API token that may edit the worker
+// and pastes it here; the worker keeps it as its own secret, and no device
+// holds it. After that an update is the one button: the worker is walked
+// through its steps from this device (`CloudWorker.update`), and nothing
+// changes for anybody until the last one switches everyone to the new
+// worker. A new worker that doesn't answer as it should is switched to by
+// nobody.
 //
 // A worker that is NEWER than this app is the other way round — the card
 // says so and points at the Doklin release instead.
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { WorkerAnswer } from "../cloud-worker/src/wire";
+import type { CloudWorker } from "./backend";
+import { BUNDLED_WORKER_VERSION, workerAhead, workerBehind, type CloudStatus, type WorkerProgress } from "./cloud";
 import { useDismiss } from "./dismiss";
-import {
-  BUNDLED_WORKER_VERSION,
-  workerAhead,
-  workerBehind,
-  type CloudStatus,
-} from "./cloud";
-import { buildUpdatePrompt, updateCommands } from "./cloudPrompts";
 import { RELEASES_PAGE } from "./updater";
-import type { CloudDomain } from "./backend";
 
 function CloseIcon() {
   return (
@@ -33,152 +28,273 @@ function CloseIcon() {
   );
 }
 
+/** Where the superadmin makes the token: Cloudflare's dashboard. */
+const CLOUDFLARE_DASHBOARD = "https://dash.cloudflare.com/";
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** What an update under way is doing, in a line. */
+function stepLine(p: WorkerProgress): string {
+  const files = p.total - 3;
+  switch (p.step) {
+    case "files":
+      return `Sending the new worker’s files — ${Math.min(p.done, files)} of ${files}…`;
+    case "stage":
+      return "Putting the new worker beside the running one…";
+    case "check":
+      return "Checking that the new worker answers as it should…";
+    case "switch":
+      return "Switching everyone to the new worker…";
+    case "done":
+      return "Done.";
+  }
+}
+
 export default function WorkerUpdate({
-  domain,
+  worker,
   cloud,
   onClose,
   onOpenExternal,
 }: {
-  domain: CloudDomain;
+  worker: CloudWorker;
   cloud: CloudStatus;
   onClose: () => void;
   onOpenExternal: (url: string) => void;
 }) {
   const behind = workerBehind(cloud);
   const ahead = workerAhead(cloud);
-  const [copied, setCopied] = useState<"commands" | "prompt" | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [answer, setAnswer] = useState<WorkerAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [paste, setPaste] = useState("");
+  // The token form, when the worker holds one already: another token.
+  const [anotherToken, setAnotherToken] = useState(false);
+  const [progress, setProgress] = useState<WorkerProgress | null>(null);
+  const [updated, setUpdated] = useState<WorkerAnswer | null>(null);
+  const running = progress !== null && updated === null;
 
   const cardRef = useRef<HTMLDivElement>(null);
-  useDismiss(onClose, cardRef);
+  // Nothing closes while the worker is being switched under this card.
+  useDismiss(() => {
+    if (!running) onClose();
+  }, cardRef);
 
-  const commands = useMemo(() => updateCommands(cloud.endpoint), [cloud.endpoint]);
-  const prompt = useMemo(
-    () =>
-      buildUpdatePrompt({
-        endpoint: cloud.endpoint,
-        fromVersion: cloud.workerVersion,
-        toVersion: BUNDLED_WORKER_VERSION,
-      }),
-    [cloud.endpoint, cloud.workerVersion],
-  );
+  useEffect(() => {
+    let gone = false;
+    worker
+      .status(cloud.root)
+      .then((a) => !gone && setAnswer(a))
+      .catch((e) => !gone && setError(errText(e)));
+    return () => {
+      gone = true;
+    };
+  }, [cloud.root, worker]);
 
-  const copy = useCallback(async (what: "commands" | "prompt", text: string) => {
+  const connect = useCallback(async () => {
+    setConnecting(true);
+    setError(null);
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(what);
-      window.setTimeout(() => setCopied(null), 1600);
-    } catch {
-      /* both blocks are selectable text — the user can still copy by hand */
+      setAnswer(await worker.connect(cloud.root, paste));
+      setPaste("");
+      setAnotherToken(false);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setConnecting(false);
     }
-  }, []);
+  }, [cloud.root, paste, worker]);
 
-  // The answer comes back as a status; a worker that hasn't changed re-emits
-  // the same numbers, so the button simply rests after a moment.
-  const check = useCallback(async () => {
-    setChecking(true);
+  const update = useCallback(async () => {
+    setError(null);
+    setUpdated(null);
+    setProgress({ step: "files", done: 0, total: 3 });
     try {
-      await domain.checkWorker(cloud.root);
-    } catch {
-      /* the status carries whatever the engine learned */
+      const after = await worker.update(cloud.root, setProgress);
+      setAnswer(after);
+      setUpdated(after);
+    } catch (e) {
+      setError(errText(e));
+      setProgress(null);
+      worker
+        .status(cloud.root)
+        .then(setAnswer)
+        .catch(() => {});
     }
-    window.setTimeout(() => setChecking(false), 1500);
-  }, [cloud.root, domain]);
+  }, [cloud.root, worker]);
 
-  const running = cloud.workerVersion != null ? `v${cloud.workerVersion}` : "v?";
+  const latest = answer?.latest ?? null;
+  const target = latest && latest.worker > (answer?.version ?? 0) ? latest : null;
+  const version = answer?.version ?? cloud.workerVersion;
+  const lastFailed = answer?.update?.phase === "failed" ? answer.update.error : null;
+  const askToken = answer !== null && (!answer.connected || anotherToken) && !running && !updated;
+
   let explain: string;
-  if (behind && cloud.phase === "worker-outdated") {
-    explain =
-      "This Mac's changes are waiting on the update: the worker doesn't understand what the app is trying to sync yet. Everything else keeps working.";
-  } else if (behind) {
-    explain =
-      "Doklin was built for a newer worker. Sync still works; the update brings the worker up to what this app expects.";
-  } else if (ahead) {
+  if (ahead) {
     explain = "The worker is newer than this app — update Doklin instead.";
+  } else if (behind && cloud.phase === "worker-outdated") {
+    explain =
+      "This device’s changes are waiting on the update: the worker doesn’t understand what the app is trying to sync yet. Everything else keeps working.";
+  } else if (behind) {
+    explain = "Doklin was built for a newer worker. Sync still works; the update brings the worker up to what this app expects.";
+  } else if (target) {
+    explain = `Doklin ${target.tag} brings a newer worker.`;
+  } else if (answer) {
+    explain = "Up to date: this is the latest release’s worker.";
   } else {
-    explain = "Up to date.";
+    explain = "Asking the worker…";
   }
 
   return (
     <div className="modal-overlay">
-      <div
-        ref={cardRef}
-        className="modal cloud-modal cloud-modal--wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Update the worker"
-      >
+      <div ref={cardRef} className="modal cloud-modal cloud-modal--wide" role="dialog" aria-modal="true" aria-label="Update the worker">
         <div className="modal-header">
           <div className="modal-title">Update the worker</div>
-          <button className="modal-close" onClick={onClose} aria-label="Close">
+          <button className="modal-close" onClick={onClose} aria-label="Close" disabled={running}>
             <CloseIcon />
           </button>
         </div>
         <div className="cloud-body">
-          <div className={`cloud-card ${behind ? "cloud-card--attention" : ""}`} data-testid="worker-card">
+          <div className={`cloud-card ${behind || target ? "cloud-card--attention" : ""}`} data-testid="worker-card">
             <div className="cloud-card-title">{cloud.domain}</div>
             <div className="cloud-version-line" aria-label="Worker version">
-              <span className="cloud-version-from">{running}</span>
-              <span className="cloud-version-arrow" aria-hidden>
-                →
-              </span>
-              <span className="cloud-version-to">v{BUNDLED_WORKER_VERSION}</span>
+              <span className="cloud-version-from">{version != null ? `v${version}` : "v?"}</span>
+              {(target || behind) && (
+                <>
+                  <span className="cloud-version-arrow" aria-hidden>
+                    →
+                  </span>
+                  <span className="cloud-version-to">v{target?.worker ?? BUNDLED_WORKER_VERSION}</span>
+                </>
+              )}
             </div>
             <p className="cloud-hint">{explain}</p>
           </div>
 
-          {behind && (
-            <>
-              <div className="cloud-step-title">Run this in a terminal</div>
-              <p className="cloud-hint">
-                Two commands. The script downloads the worker published with the latest Doklin
-                release, signs you into Cloudflare if you aren't already, confirms the worker and
-                its bucket against your account, and deploys the new code over the same name — so
-                your data, your token and your domain are untouched. Nothing here is secret.
-              </p>
-              <pre className="cloud-prompt" data-testid="update-commands">
-                {commands}
-              </pre>
-              <div className="modal-buttons">
-                <button
-                  className="modal-btn is-primary"
-                  onClick={() => void copy("commands", commands)}
-                >
-                  {copied === "commands" ? "Copied ✓" : "Copy commands"}
-                </button>
-                <button className="modal-btn" disabled={checking} onClick={() => void check()}>
-                  {checking ? "Checking…" : "Check again"}
-                </button>
-              </div>
-
-              <div className="cloud-step-title">Or hand it to your agent</div>
-              <p className="cloud-hint">
-                The same script, with the context around it: paste this into Claude Code, or any
-                agent with a terminal.
-              </p>
-              <pre className="cloud-prompt" data-testid="update-prompt">
-                {prompt}
-              </pre>
-              <div className="modal-buttons">
-                <button className="modal-btn" onClick={() => void copy("prompt", prompt)}>
-                  {copied === "prompt" ? "Copied ✓" : "Copy prompt"}
-                </button>
-              </div>
-            </>
-          )}
-          {ahead && (
+          {ahead ? (
             <div className="modal-buttons">
               <button className="modal-btn is-primary" onClick={() => onOpenExternal(RELEASES_PAGE)}>
                 Get the latest Doklin
               </button>
             </div>
-          )}
-          {!behind && !ahead && (
-            <div className="modal-buttons">
-              <button className="modal-btn is-primary" onClick={onClose}>
-                Done
-              </button>
+          ) : askToken ? (
+            <>
+              <div className="cloud-step-title">{answer?.connected ? "Use another Cloudflare token" : "Connect Cloudflare — once"}</div>
+              <p className="cloud-hint">
+                The worker updates itself with a Cloudflare API token that may edit it. You make the token once; the
+                worker keeps it as its own secret, and no device holds it. After that, every update is this one button.
+              </p>
+              <ol className="cloud-steps" data-testid="worker-token-steps">
+                <li className="cloud-step">
+                  <div className="cloud-step-title">Make the token on Cloudflare</div>
+                  <div className="cloud-step-note">
+                    On the account this domain’s worker is on: Manage Account → Account API Tokens → Create Token →
+                    Custom token (Start from scratch).
+                  </div>
+                  <div className="modal-buttons">
+                    <button className="modal-btn" onClick={() => onOpenExternal(CLOUDFLARE_DASHBOARD)}>
+                      Open Cloudflare
+                    </button>
+                  </div>
+                </li>
+                <li className="cloud-step">
+                  <div className="cloud-step-title">Give it one permission</div>
+                  <div className="cloud-step-note">Account · Workers Scripts · Edit. Leave everything else as it is, then create it.</div>
+                </li>
+                <li className="cloud-step">
+                  <div className="cloud-step-title">Paste it here</div>
+                  <div className="cloud-step-note">The token, or the test command Cloudflare shows beneath it.</div>
+                  <div className="modal-field">
+                    <input
+                      className="modal-field-input"
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label="Cloudflare API token"
+                      data-testid="worker-token"
+                      value={paste}
+                      onChange={(e) => setPaste(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && paste.trim() && !connecting) void connect();
+                      }}
+                    />
+                  </div>
+                </li>
+              </ol>
+              {error && <p className="cloud-hint cloud-warn">{error}</p>}
+              <div className="modal-buttons">
+                <button
+                  className="modal-btn is-primary"
+                  data-testid="worker-connect"
+                  disabled={!paste.trim() || connecting}
+                  onClick={() => void connect()}
+                >
+                  {connecting ? "Connecting…" : "Connect"}
+                </button>
+                {answer?.connected && (
+                  <button className="modal-btn" disabled={connecting} onClick={() => setAnotherToken(false)}>
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </>
+          ) : updated ? (
+            <>
+              <p className="cloud-hint" data-testid="worker-updated">
+                {cloud.domain} runs v{updated.update?.worker ?? updated.version} now.
+              </p>
+              <div className="modal-buttons">
+                <button className="modal-btn is-primary" onClick={onClose}>
+                  Done
+                </button>
+              </div>
+            </>
+          ) : progress ? (
+            <div className="cloud-progress" role="progressbar" aria-label={stepLine(progress)} data-testid="worker-progress">
+              <div className="cloud-progress-text">{stepLine(progress)}</div>
+              <div className="cloud-progress-bar">
+                <span style={{ width: `${Math.round((100 * progress.done) / Math.max(1, progress.total))}%` }} />
+              </div>
             </div>
+          ) : answer ? (
+            <>
+              {error && <p className="cloud-hint cloud-warn">{error}</p>}
+              {!error && lastFailed && <p className="cloud-hint cloud-warn">The last update didn’t go through: {lastFailed}</p>}
+              {target ? (
+                <>
+                  <p className="cloud-hint">
+                    It takes a minute or two, and sync keeps working meanwhile. Everyone moves to the new worker in one
+                    step at the end — and if it doesn’t answer as it should, the domain keeps the one it has.
+                  </p>
+                  <div className="modal-buttons">
+                    <button className="modal-btn is-primary" data-testid="worker-update" onClick={() => void update()}>
+                      Update to v{target.worker}
+                    </button>
+                    <button className="modal-btn" onClick={() => setAnotherToken(true)}>
+                      Use another token
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {behind && (
+                    <p className="cloud-hint">
+                      The latest release’s worker is the one this domain runs, so this app is newer than any release:
+                      the update comes with the next one.
+                    </p>
+                  )}
+                  <div className="modal-buttons">
+                    <button className="modal-btn is-primary" onClick={onClose}>
+                      Done
+                    </button>
+                    <button className="modal-btn" onClick={() => setAnotherToken(true)}>
+                      Use another token
+                    </button>
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            error && <p className="cloud-hint cloud-warn">{error}</p>
           )}
         </div>
       </div>

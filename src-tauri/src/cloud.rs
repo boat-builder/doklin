@@ -163,8 +163,22 @@ pub(crate) async fn cloud_agent_revoke_machine(
 }
 
 #[tauri::command]
-pub(crate) fn cloud_check_worker(app: AppHandle, root: String) -> Result<(), String> {
-    cloud::cloud_check_worker(&core(&app)?, root)
+pub(crate) async fn cloud_worker_status(app: AppHandle, root: String) -> Result<cloud::remote::WorkerAnswer, String> {
+    cloud::cloud_worker_status(&core(&app)?, root).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_worker_connect(
+    app: AppHandle,
+    root: String,
+    paste: String,
+) -> Result<cloud::remote::WorkerAnswer, String> {
+    cloud::cloud_worker_connect(&core(&app)?, root, paste).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_worker_update(app: AppHandle, root: String) -> Result<cloud::remote::WorkerAnswer, String> {
+    cloud::cloud_worker_update(&core(&app)?, root).await
 }
 
 #[tauri::command]

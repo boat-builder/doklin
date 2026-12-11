@@ -1045,6 +1045,145 @@ impl HttpRemote {
     }
 }
 
+/// The worker updating itself (cloud-worker/src/update.ts): the
+/// superadmin's. Inherent for the reason the agent routes are — the engine
+/// never updates a worker; the Cloud panel's command does (worker.rs).
+impl HttpRemote {
+    /// `GET /api/worker`: what the worker runs, whether it holds a
+    /// Cloudflare token, the latest release, and its update.
+    pub async fn worker_status(&self) -> Result<WorkerAnswer, StepFailure> {
+        let res = self.auth(self.client.get(self.url("worker"))).send().await;
+        self.worker_answer(res).await
+    }
+
+    /// `PUT /api/worker/cloudflare`: what the superadmin pasted — a token,
+    /// or Cloudflare's command that tests it.
+    pub async fn worker_connect(&self, paste: &str) -> Result<WorkerAnswer, StepFailure> {
+        let res = self
+            .auth(self.client.put(self.url("worker/cloudflare")))
+            .header("content-type", "application/json")
+            .body(serde_json::to_vec(&json!({ "paste": paste })).unwrap_or_default())
+            .send()
+            .await;
+        self.worker_answer(res).await
+    }
+
+    /// `POST /api/worker/update…`: one step of an update — `update`,
+    /// `update/file`, `update/stage` or `update/switch` — and its answer.
+    pub async fn worker_step<T: serde::de::DeserializeOwned>(&self, step: &str, body: serde_json::Value) -> Result<T, StepFailure> {
+        let res = self
+            .auth(self.client.post(self.url(&format!("worker/{}", step))))
+            .header("content-type", "application/json")
+            .body(serde_json::to_vec(&body).unwrap_or_default())
+            .send()
+            .await;
+        self.worker_answer(res).await
+    }
+
+    /// `GET /api/meta` of a version Cloudflare sends nobody to yet, reached
+    /// by the override `header` names — or, with none, of whichever version
+    /// answers: the WORKER_VERSION it runs and its database's schema, or
+    /// what it answered instead. It says nothing of
+    /// which app asks — a new worker may turn this app away, and that is no
+    /// answer about the worker (cloud-worker/src/clients.ts).
+    pub async fn meta_of(&self, header: Option<&str>) -> Result<(u32, Option<u32>), String> {
+        let req = self
+            .client
+            .get(self.url("meta"))
+            .header("x-doklin-device", &self.device_id)
+            .header("authorization", format!("Bearer {}", self.token));
+        let req = match header {
+            Some(header) => req.header("cloudflare-workers-version-overrides", header),
+            None => req,
+        };
+        let res = req.send().await.map_err(|e| format!("it couldn't be reached ({})", e))?;
+        let status = res.status().as_u16();
+        let v: serde_json::Value = res.json().await.unwrap_or_default();
+        if status != 200 {
+            return Err(match body_error(&v) {
+                Some(said) => format!("it answered {}: {}", status, said),
+                None => format!("it answered {}", status),
+            });
+        }
+        let version = v.get("version").and_then(|n| n.as_u64()).and_then(|n| u32::try_from(n).ok());
+        let d1 = v.get("d1").and_then(|n| n.as_u64()).and_then(|n| u32::try_from(n).ok());
+        version.map(|n| (n, d1)).ok_or_else(|| "it answered something that isn't Doklin's worker".to_string())
+    }
+
+    /// A worker-update route's answer: its JSON, or why not and whether
+    /// asking again may help.
+    async fn worker_answer<T: serde::de::DeserializeOwned>(&self, res: reqwest::Result<reqwest::Response>) -> Result<T, StepFailure> {
+        let res = res.map_err(|e| StepFailure::Again(format!("the domain couldn't be reached ({})", e)))?;
+        let status = res.status().as_u16();
+        // The worker's own sentences: 422 is what was pasted, 502 and 503
+        // Cloudflare or GitHub not answering it just now.
+        if matches!(status, 409 | 422 | 502 | 503) {
+            let body = res.text().await.unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            if v.is_null() && names_code(&body, CUT_OFF_CODE) {
+                self.usage.cut_off();
+                return Err(StepFailure::Again("Cloudflare cut the request short".into()));
+            }
+            let said = body_error(&v).unwrap_or_else(|| format!("the domain answered {}", status));
+            return Err(if status >= 502 { StepFailure::Again(said) } else { StepFailure::Said(said) });
+        }
+        let res = self.expect_status(res).await.map_err(|e| match e {
+            RemoteError::Offline(m) => StepFailure::Again(m),
+            RemoteError::CutOff => StepFailure::Again("Cloudflare cut the request short".into()),
+            RemoteError::Slowed(n) => StepFailure::Slowed(n),
+            other => StepFailure::Remote(other),
+        })?;
+        res.json::<T>().await.map_err(|_| StepFailure::Said("the domain's worker answered something this app doesn't read".into()))
+    }
+}
+
+/// Why a worker-update route didn't answer.
+#[derive(Debug)]
+pub enum StepFailure {
+    /// Asking again may help: the domain, Cloudflare or GitHub couldn't
+    /// just now, or a request was cut short.
+    Again(String),
+    /// The domain asks this device to slow down for so many seconds.
+    Slowed(u64),
+    /// The worker's sentence: asking again won't change it.
+    Said(String),
+    /// An answer about this device or its sign-in.
+    Remote(RemoteError),
+}
+
+/// `GET /api/worker` (cloud-worker/src/update.ts `status`; change both:
+/// src/cloud.ts, Payloads.swift).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerAnswer {
+    pub version: u32,
+    pub connected: bool,
+    pub latest: Option<WorkerRelease>,
+    pub update: Option<WorkerUpdateRow>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerRelease {
+    pub worker: u32,
+    pub tag: String,
+}
+
+/// The update under way, or the last one. `phase`: files | staged |
+/// switched | failed | stopped (left mid-way past what Cloudflare keeps).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerUpdateRow {
+    pub phase: String,
+    pub worker: u32,
+    pub tag: String,
+    pub files: u64,
+    pub sent: u64,
+    pub by: String,
+    pub at: u64,
+    pub error: Option<String>,
+}
+
 fn http_client() -> reqwest::Client {
     crate::https::builder()
         .timeout(Duration::from_secs(60))
