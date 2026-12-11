@@ -50,6 +50,7 @@ import {
   VERSION_WORD,
   addressesOf,
   basename,
+  byName,
   docExists,
   docRow,
   htmlBehind,
@@ -114,7 +115,6 @@ function utf8(bytes: Uint8Array): string | null {
 /* ---------- Reading ---------- */
 
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: "base" });
 
 const under = (path: string, dir: string): boolean => dir === "" || path.toLowerCase().startsWith(`${dir.toLowerCase()}/`);
 const noDatabase = (): Response => json({ error: "this domain's database is not answering — try again in a moment" }, 503);

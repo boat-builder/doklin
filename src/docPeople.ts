@@ -272,18 +272,24 @@ export function proseOf(md: string): string {
     }
   }
   const text = lines.join("\n");
+  // Copied a run at a time, up to the next backslash or backtick: a note
+  // is mostly prose, and copying it a character at a time was most of what
+  // reading a long one cost.
+  const special = /[\\`]/g;
   let out = "";
   let i = 0;
   while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\") {
+    special.lastIndex = i;
+    const next = special.exec(text);
+    if (!next) {
+      out += text.slice(i);
+      break;
+    }
+    out += text.slice(i, next.index);
+    i = next.index;
+    if (text[i] === "\\") {
       out += text.slice(i, i + 2);
       i += 2;
-      continue;
-    }
-    if (ch !== "`") {
-      out += ch;
-      i += 1;
       continue;
     }
     let end = i;

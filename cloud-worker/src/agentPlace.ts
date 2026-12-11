@@ -51,7 +51,7 @@
 import type { Auth } from "./auth";
 import { Refusal } from "./commit";
 import type { Env } from "./env";
-import { pathProblem } from "./documents";
+import { byName, pathProblem } from "./documents";
 import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER } from "./layout";
 import type { Manifest } from "./manifest";
 import { listDirectory } from "./members";
@@ -332,7 +332,7 @@ export class Places {
       if (made.kind === "folder") await place(made);
     }
     const byPath = (a: Section, b: Section): number =>
-      itemPath(a.share!).localeCompare(itemPath(b.share!), undefined, { sensitivity: "base" }) || (a.space < b.space ? -1 : 1);
+      byName(itemPath(a.share!), itemPath(b.share!)) || (a.space < b.space ? -1 : 1);
     const mineFirst = (s: Section): number => (under(s.share!.dir, MY_FILES_FOLDER) || same(s.share!.dir, MY_FILES_FOLDER) ? 0 : 1);
     shares.sort((a, b) => mineFirst(a) - mineFirst(b) || byPath(a, b));
     return [this.shared, ...(own ? [own] : []), ...teams, ...shares];
@@ -455,7 +455,7 @@ export class Places {
     const teams = await this.teams();
     if (rows === null || teams === null) return null;
     const out: SectionRow[] = [{ path: LIBRARY_FOLDER, kind: "library" }];
-    for (const team of [...teams].sort((a, b) => a.mount.localeCompare(b.mount, undefined, { sensitivity: "base" }))) {
+    for (const team of [...teams].sort((a, b) => byName(a.mount, b.mount))) {
       if (!named) {
         out.push({ path: team.mount, kind: "team" });
         continue;
