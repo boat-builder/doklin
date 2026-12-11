@@ -16,6 +16,7 @@ struct UsageView: View {
 
     @State private var model: UsageModel
     @State private var numbers = false
+    @State private var range: UsageRange = .month
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -29,6 +30,11 @@ struct UsageView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.text2)
                 if model.answer != nil {
+                    Picker("How far back", selection: $range) {
+                        ForEach(UsageRange.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("usage-range")
                     Picker("Show", selection: $numbers) {
                         Text("Charts").tag(false)
                         Text("Numbers").tag(true)
@@ -65,7 +71,7 @@ struct UsageView: View {
             case .loaded:
                 if let answer = model.answer {
                     if numbers {
-                        UsageNumbers(answer: answer)
+                        UsageNumbers(answer: answer, range: range)
                     } else {
                         charts(answer)
                     }
@@ -87,8 +93,8 @@ struct UsageView: View {
 
     @ViewBuilder private func charts(_ answer: UsageAnswer) -> some View {
         Section {
-            DayColumns(answer: answer, measure: .rowsWritten, domain: workspace.domain)
-            DayColumns(answer: answer, measure: .rowsRead, domain: workspace.domain)
+            DayColumns(answer: answer, measure: .rowsWritten, domain: workspace.domain, range: range)
+            DayColumns(answer: answer, measure: .rowsRead, domain: workspace.domain, range: range)
             let database = UsageWords.database(answer)
             MeterRow(
                 meter: UsageMeter(
@@ -101,12 +107,13 @@ struct UsageView: View {
         }
         .listRowBackground(Theme.accentWash)
         Section {
-            DayColumns(answer: answer, measure: .requests, domain: workspace.domain)
-            Text(UsageWords.cutOffs(answer))
+            DayColumns(answer: answer, measure: .requests, domain: workspace.domain, range: range)
+            let columns = UsageWords.slots(answer, range, hourName: hourName)
+            Text(UsageWords.cutOffs(answer, range, hourName: hourName))
                 .font(.footnote)
-                .foregroundStyle(answer.days.contains { $0.cutOff > 0 } ? Theme.warnInk : Theme.text2)
+                .foregroundStyle(columns.contains { $0.cutOff > 0 } ? Theme.warnInk : Theme.text2)
                 .accessibilityIdentifier("usage-cut-offs")
-            CpuLines(answer: answer)
+            CpuLines(answer: answer, range: range)
         } header: {
             Text("Worker")
         }
@@ -122,29 +129,42 @@ struct UsageView: View {
 private let rest = Theme.text3.opacity(0.7)
 private let restName = "the rest of the account"
 
-/// The days an x axis names: the first, the middle and today.
-private func axisDays(_ days: [UsageDay]) -> [String] {
-    guard let first = days.first, let last = days.last else { return [] }
-    return [first.day, days[days.count / 2].day, last.day]
+/// An hour's start, in this device's time: "5:30 AM".
+private func hourName(_ ms: Int) -> String {
+    Date(timeIntervalSince1970: Double(ms) / 1000).formatted(date: .omitted, time: .shortened)
 }
 
-/// A measure counted a day: a column a day, this domain's part at its foot
-/// and the rest of the account's above it, against the day's allowance. A
-/// day touched shows its numbers.
+/// The columns an x axis names: the first, the middle and the last.
+private func axisKeys(_ columns: [UsageSlot]) -> [String] {
+    guard let first = columns.first, let last = columns.last else { return [] }
+    return [first.key, columns[columns.count / 2].key, last.key]
+}
+
+/// What a column is called on an axis.
+private func axisName(_ key: String?, _ columns: [UsageSlot]) -> String {
+    columns.first { $0.key == key }?.label ?? ""
+}
+
+/// A measure counted a day or an hour: a column each, this domain's part at
+/// its foot and the rest of the account's above it, against the day's
+/// allowance when the columns are days. A column touched shows its numbers.
 private struct DayColumns: View {
     let answer: UsageAnswer
     let measure: UsageMeasure
     let domain: String
+    let range: UsageRange
 
     @State private var picked: String?
 
-    private var today: String? { UsageWords.today(answer)?.day }
+    private var columns: [UsageSlot] { UsageWords.slots(answer, range, hourName: hourName) }
     private var allowance: UsageAllowance { measure.allowance(answer) }
-    private var daily: Int? { allowance.per == "day" ? allowance.amount : nil }
-    private var others: Bool { UsageWords.othersCount(answer, measure) }
+    private var daily: Int? { allowance.per == "day" && range != .day ? allowance.amount : nil }
+    private var others: Bool { UsageWords.othersCount(columns, measure) }
 
     var body: some View {
-        let top = max(Double(daily ?? 0), Double(answer.days.map { measure.of($0).account }.max() ?? 0))
+        let columns = self.columns
+        let summary = UsageWords.summary(answer, measure, range, hourName: hourName)
+        let top = max(Double(daily ?? 0), Double(columns.map { measure.of($0).account }.max() ?? 0))
         let scale = UsageWords.scale(top)
         // The surface between a column's two parts, in the chart's units:
         // about 2 points of its 120.
@@ -152,27 +172,27 @@ private struct DayColumns: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(measure.title)
                 .font(.subheadline.weight(.semibold))
-            Text(UsageWords.summary(answer, measure))
+            Text(summary)
                 .font(.footnote)
                 .foregroundStyle(Theme.text2)
             Chart {
-                ForEach(answer.days, id: \.day) { day in
+                ForEach(columns, id: \.key) { day in
                     let share = measure.of(day)
                     let own = Double(share.domain)
                     let elsewhere = Double(max(0, share.account - share.domain))
                     if own > 0 {
-                        BarMark(x: .value("Day", day.day), yStart: .value("From", 0.0), yEnd: .value(measure.unit, own), width: .ratio(0.6))
+                        BarMark(x: .value("Day", day.key), yStart: .value("From", 0.0), yEnd: .value(measure.unit, own), width: .ratio(0.6))
                             .foregroundStyle(by: .value("Whose", domain))
-                            .opacity(picked == nil || picked == day.day ? 1 : 0.45)
+                            .opacity(picked == nil || picked == day.key ? 1 : 0.45)
                     }
                     if elsewhere > 0 {
                         let from = own > 0 ? own + gap : 0
                         BarMark(
-                            x: .value("Day", day.day), yStart: .value("From", from), yEnd: .value(measure.unit, max(from, own + elsewhere)),
+                            x: .value("Day", day.key), yStart: .value("From", from), yEnd: .value(measure.unit, max(from, own + elsewhere)),
                             width: .ratio(0.6)
                         )
                         .foregroundStyle(by: .value("Whose", restName))
-                        .opacity(picked == nil || picked == day.day ? 1 : 0.45)
+                        .opacity(picked == nil || picked == day.key ? 1 : 0.45)
                     }
                 }
                 if let daily {
@@ -185,7 +205,7 @@ private struct DayColumns: View {
                                 .foregroundStyle(Theme.text2)
                         }
                 }
-                if let picked, let day = answer.days.first(where: { $0.day == picked }) {
+                if let picked, let day = columns.first(where: { $0.key == picked }) {
                     RuleMark(x: .value("Day", picked))
                         .foregroundStyle(Theme.text3.opacity(0.35))
                         .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
@@ -205,23 +225,26 @@ private struct DayColumns: View {
                 }
             }
             .chartXAxis {
-                AxisMarks(values: axisDays(answer.days)) { value in
+                AxisMarks(values: axisKeys(columns)) { value in
                     AxisValueLabel {
-                        Text(UsageWords.dayName(value.as(String.self) ?? "", today: today))
+                        Text(axisName(value.as(String.self), columns))
                     }
                 }
             }
             .chartXSelection(value: $picked)
             .frame(height: 150)
-            .accessibilityLabel("\(measure.title) a day, the last \(answer.days.count) days. \(UsageWords.summary(answer, measure)).")
+            .accessibilityLabel(
+                "\(measure.title) \(range == .day ? "an hour, the last 24 hours" : "a day, the last \(columns.count) days"). \(summary)."
+            )
         }
         .padding(.vertical, 6)
+        .onChange(of: range) { _, _ in picked = nil }
     }
 
-    private func tip(_ day: UsageDay) -> some View {
+    private func tip(_ day: UsageSlot) -> some View {
         let share = measure.of(day)
         return VStack(alignment: .leading, spacing: 2) {
-            Text(UsageWords.dayName(day.day, today: today) + (day.day == today ? ", so far" : ""))
+            Text(day.label + (day.now ? ", so far" : ""))
                 .font(.caption.weight(.semibold))
             Text("\(UsageWords.full(share.account)) \(measure.unit)")
             if let daily {
@@ -248,19 +271,20 @@ private struct DayColumns: View {
 /// most one may take.
 private struct CpuLines: View {
     let answer: UsageAnswer
+    let range: UsageRange
 
     @State private var picked: String?
 
-    private var today: String? { UsageWords.today(answer)?.day }
-
     var body: some View {
+        let columns = UsageWords.slots(answer, range, hourName: hourName)
+        let summary = UsageWords.cpuSummary(answer, range, hourName: hourName)
         let limit = answer.allowances.cpuMs
-        let top = max(Double(limit ?? 0), answer.days.compactMap(\.cpuSlowest).max() ?? 0)
+        let top = max(Double(limit ?? 0), columns.compactMap(\.cpuSlowest).max() ?? 0)
         let scale = UsageWords.scale(top)
         VStack(alignment: .leading, spacing: 6) {
             Text("CPU per request")
                 .font(.subheadline.weight(.semibold))
-            Text(UsageWords.cpuSummary(answer))
+            Text(summary)
                 .font(.footnote)
                 .foregroundStyle(Theme.text2)
             Chart {
@@ -274,19 +298,19 @@ private struct CpuLines: View {
                                 .foregroundStyle(Theme.text2)
                         }
                 }
-                ForEach(answer.days, id: \.day) { day in
+                ForEach(columns, id: \.key) { day in
                     if let slowest = day.cpuSlowest {
-                        LineMark(x: .value("Day", day.day), y: .value("ms", slowest), series: .value("Which", "slowest 1%"))
+                        LineMark(x: .value("Day", day.key), y: .value("ms", slowest), series: .value("Which", "slowest 1%"))
                             .foregroundStyle(by: .value("Which", "slowest 1%"))
                             .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
                     }
                     if let median = day.cpuMedian {
-                        LineMark(x: .value("Day", day.day), y: .value("ms", median), series: .value("Which", "median"))
+                        LineMark(x: .value("Day", day.key), y: .value("ms", median), series: .value("Which", "median"))
                             .foregroundStyle(by: .value("Which", "median"))
                             .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
                     }
                 }
-                if let picked, let day = answer.days.first(where: { $0.day == picked }) {
+                if let picked, let day = columns.first(where: { $0.key == picked }) {
                     RuleMark(x: .value("Day", picked))
                         .foregroundStyle(Theme.text3.opacity(0.35))
                         .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
@@ -305,15 +329,15 @@ private struct CpuLines: View {
                 }
             }
             .chartXAxis {
-                AxisMarks(values: axisDays(answer.days)) { value in
+                AxisMarks(values: axisKeys(columns)) { value in
                     AxisValueLabel {
-                        Text(UsageWords.dayName(value.as(String.self) ?? "", today: today))
+                        Text(axisName(value.as(String.self), columns))
                     }
                 }
             }
             .chartXSelection(value: $picked)
             .frame(height: 150)
-            .accessibilityLabel("CPU per request of the worker, a day: the median and the slowest 1%. \(UsageWords.cpuSummary(answer)).")
+            .accessibilityLabel("CPU per request of the worker, \(range == .day ? "an hour" : "a day"): the median and the slowest 1%. \(summary).")
             if let note = UsageWords.cpuNote(answer) {
                 Text(note)
                     .font(.footnote)
@@ -321,11 +345,12 @@ private struct CpuLines: View {
             }
         }
         .padding(.vertical, 6)
+        .onChange(of: range) { _, _ in picked = nil }
     }
 
-    private func tip(_ day: UsageDay) -> some View {
+    private func tip(_ day: UsageSlot) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(UsageWords.dayName(day.day, today: today))
+            Text(day.label)
                 .font(.caption.weight(.semibold))
             if let median = day.cpuMedian, let slowest = day.cpuSlowest {
                 Text("Median \(UsageWords.ms(median))")
@@ -381,16 +406,17 @@ private struct MeterRow: View {
     }
 }
 
-/// Every number by day, newest first: what the charts draw, to read off.
+/// Every number by day or hour, newest first: what the charts draw, to
+/// read off.
 private struct UsageNumbers: View {
     let answer: UsageAnswer
+    let range: UsageRange
 
     var body: some View {
-        let today = UsageWords.today(answer)?.day
         Section {
-            ForEach(answer.days.reversed(), id: \.day) { day in
+            ForEach(UsageWords.slots(answer, range, hourName: hourName).reversed(), id: \.key) { day in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(UsageWords.dayName(day.day, today: today))
+                    Text(day.label)
                         .font(.subheadline.weight(.semibold))
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
                         figure("Rows written", UsageWords.both(day.rowsWritten))
@@ -409,7 +435,7 @@ private struct UsageNumbers: View {
                 .accessibilityElement(children: .combine)
             }
         } header: {
-            Text("Day (UTC)")
+            Text(range == .day ? "Hour" : "Day (UTC)")
         } footer: {
             Text(UsageWords.bothNote)
         }

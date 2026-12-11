@@ -40,6 +40,15 @@ public enum UsageMeasure: String, CaseIterable, Sendable {
         }
     }
 
+    /// The measure's share of a column.
+    public func of(_ slot: UsageSlot) -> UsageShare {
+        switch self {
+        case .rowsWritten: slot.rowsWritten
+        case .rowsRead: slot.rowsRead
+        case .requests: slot.requests
+        }
+    }
+
     /// What the plan allows of it.
     public func allowance(_ answer: UsageAnswer) -> UsageAllowance {
         switch self {
@@ -48,6 +57,37 @@ public enum UsageMeasure: String, CaseIterable, Sendable {
         case .requests: answer.allowances.requests
         }
     }
+}
+
+/// How far back the screen looks: the last 24 hours by the hour, or the last
+/// 7 or 31 UTC days by the day — all out of the one answer.
+public enum UsageRange: String, CaseIterable, Sendable {
+    case day
+    case week
+    case month
+
+    public var label: String {
+        switch self {
+        case .day: "1 day"
+        case .week: "1 week"
+        case .month: "1 month"
+        }
+    }
+}
+
+/// One column of a chart and one row of the numbers: a UTC day, or an hour
+/// of the last day. `now` is the last, still counting.
+public struct UsageSlot: Equatable, Sendable {
+    /// "2026-12-10", or the hour's start in ms.
+    public let key: String
+    public let label: String
+    public let now: Bool
+    public let requests: UsageShare
+    public let cutOff: Int
+    public let cpuMedian: Double?
+    public let cpuSlowest: Double?
+    public let rowsRead: UsageShare
+    public let rowsWritten: UsageShare
 }
 
 /// One of R2's meters: what is stored, or a class of operations this month.
@@ -148,13 +188,45 @@ public enum UsageWords {
     /// The answer's last day: today, so far.
     public static func today(_ u: UsageAnswer) -> UsageDay? { u.days.last }
 
-    /// The account's busiest day for a measure — the latest of equals — or
-    /// nil when every day counted nothing.
-    public static func busiest(_ u: UsageAnswer, _ m: UsageMeasure) -> (day: String, value: Int)? {
-        var best: (day: String, value: Int)?
-        for day in u.days {
-            let value = m.of(day).account
-            if value > 0, value >= (best?.value ?? 0) { best = (day.day, value) }
+    /// The columns a range shows, oldest first. `hourName` says an hour's
+    /// start in this device's time.
+    public static func slots(_ u: UsageAnswer, _ range: UsageRange, hourName: (Int) -> String) -> [UsageSlot] {
+        if range == .day {
+            return u.hours.enumerated().map { i, h in
+                let now = i == u.hours.count - 1
+                return UsageSlot(
+                    key: String(h.hour), label: now ? "This hour" : hourName(h.hour), now: now, requests: h.requests,
+                    cutOff: h.cutOff, cpuMedian: h.cpuMedian, cpuSlowest: h.cpuSlowest, rowsRead: h.rowsRead, rowsWritten: h.rowsWritten
+                )
+            }
+        }
+        let last = today(u)?.day
+        return (range == .week ? Array(u.days.suffix(7)) : u.days).map { d in
+            UsageSlot(
+                key: d.day, label: dayName(d.day, today: last), now: d.day == last, requests: d.requests, cutOff: d.cutOff,
+                cpuMedian: d.cpuMedian, cpuSlowest: d.cpuSlowest, rowsRead: d.rowsRead, rowsWritten: d.rowsWritten
+            )
+        }
+    }
+
+    /// When a column was, in a sentence: "on Dec 10", "today", "at 5:30 AM".
+    private static func when(_ slot: UsageSlot, _ range: UsageRange, hourName: (Int) -> String) -> String {
+        if range == .day { return "at \(hourName(Int(slot.key) ?? 0))" }
+        return slot.now ? "today" : "on \(slot.label)"
+    }
+
+    /// What a range covers, in a sentence: "in the last 24 hours".
+    private static func span(_ range: UsageRange, _ n: Int) -> String {
+        range == .day ? "in the last 24 hours" : "in these \(n) days"
+    }
+
+    /// The account's busiest column for a measure — the latest of equals —
+    /// or nil when every one counted nothing.
+    public static func busiest(_ columns: [UsageSlot], _ m: UsageMeasure) -> (slot: UsageSlot, value: Int)? {
+        var best: (slot: UsageSlot, value: Int)?
+        for slot in columns {
+            let value = m.of(slot).account
+            if value > 0, value >= (best?.value ?? 0) { best = (slot, value) }
         }
         return best
     }
@@ -165,18 +237,25 @@ public enum UsageWords {
     }
 
     /// The line beneath a measure's title. On a plan whose allowance is a
-    /// day's, today and the busiest day, set against it; on one whose
-    /// allowance is a month's, the month so far.
-    public static func summary(_ u: UsageAnswer, _ m: UsageMeasure) -> String {
+    /// day's, today against it, and the range's busiest day — or, by the
+    /// hour, the last 24 hours; on one whose allowance is a month's, the
+    /// month so far.
+    public static func summary(_ u: UsageAnswer, _ m: UsageMeasure, _ range: UsageRange, hourName: (Int) -> String) -> String {
         let allowance = m.allowance(u)
+        let columns = slots(u, range, hourName: hourName)
+        let lastDay = range == .day ? "\(count(columns.reduce(0) { $0 + m.of($1).account })) in the last 24 hours" : nil
         if allowance.per == "month" {
             let month = monthSoFar(u, m)
-            return "\(count(month)) this month, \(percent(month, of: allowance.amount)) of \(amount(allowance.amount)) included"
+            let so = "\(count(month)) this month, \(percent(month, of: allowance.amount)) of \(amount(allowance.amount)) included"
+            return lastDay.map { "\($0) · \(so)" } ?? so
         }
-        let last = today(u)
-        let so = "Today \(count(last.map { m.of($0).account } ?? 0))"
-        guard let top = busiest(u, m) else { return so }
-        return "\(so) · busiest \(count(top.value)) on \(dayName(top.day, today: last?.day)), \(percent(top.value, of: allowance.amount)) of the day’s \(amount(allowance.amount))"
+        let today = today(u).map { m.of($0).account } ?? 0
+        if let lastDay {
+            return "Today so far \(count(today)), \(percent(today, of: allowance.amount)) of the day’s \(amount(allowance.amount)) · \(lastDay)"
+        }
+        let so = "Today \(count(today))"
+        guard let top = busiest(columns, m) else { return so }
+        return "\(so) · busiest \(count(top.value)) on \(top.slot.label), \(percent(top.value, of: allowance.amount)) of the day’s \(amount(allowance.amount))"
     }
 
     /// Whether others on the account hold enough of a share to say this
@@ -187,33 +266,34 @@ public enum UsageWords {
 
     /// Whether any of the account's count of a measure is another worker's
     /// or database's: then the view tells this domain's part apart.
-    public static func othersCount(_ u: UsageAnswer, _ m: UsageMeasure) -> Bool {
-        u.days.contains { m.of($0).account > m.of($0).domain }
+    public static func othersCount(_ columns: [UsageSlot], _ m: UsageMeasure) -> Bool {
+        columns.contains { m.of($0).account > m.of($0).domain }
     }
 
-    /// Cloudflare's own count of the worker's requests it cut off, in these
-    /// days.
-    public static func cutOffs(_ u: UsageAnswer) -> String {
-        let days = u.days.filter { $0.cutOff > 0 }.reversed()
-        if days.isEmpty { return "Cloudflare cut off none of the worker’s requests in these \(u.days.count) days." }
-        let total = days.reduce(0) { $0 + $1.cutOff }
-        let last = today(u)?.day
-        let listed = days.prefix(4).map { "\(count($0.cutOff)) on \(dayName($0.day, today: last))" }
-        let rest = days.count - 4
-        let more = rest > 0 ? ", and \(rest) more day\(rest == 1 ? "" : "s")" : ""
-        return "Cloudflare cut off \(count(total)) of the worker’s request\(total == 1 ? "" : "s") in these \(u.days.count) days: \(listed.joined(separator: ", "))\(more)."
+    /// Cloudflare's own count of the worker's requests it cut off, in the
+    /// range.
+    public static func cutOffs(_ u: UsageAnswer, _ range: UsageRange, hourName: (Int) -> String) -> String {
+        let columns = slots(u, range, hourName: hourName)
+        let cut = columns.filter { $0.cutOff > 0 }.reversed()
+        if cut.isEmpty { return "Cloudflare cut off none of the worker’s requests \(span(range, columns.count))." }
+        let total = cut.reduce(0) { $0 + $1.cutOff }
+        let listed = cut.prefix(4).map { "\(count($0.cutOff)) \(when($0, range, hourName: hourName))" }
+        let rest = cut.count - 4
+        let unit = range == .day ? "hour" : "day"
+        let more = rest > 0 ? ", and \(rest) more \(unit)\(rest == 1 ? "" : "s")" : ""
+        return "Cloudflare cut off \(count(total)) of the worker’s request\(total == 1 ? "" : "s") \(span(range, columns.count)): \(listed.joined(separator: ", "))\(more)."
     }
 
     /// A CPU time, in ms.
     public static func ms(_ v: Double) -> String { "\(v < 10 ? tenth(v) : String(Int(v.rounded()))) ms" }
 
-    /// The line beneath the CPU chart's title: today's, or the last day with
-    /// any.
-    public static func cpuSummary(_ u: UsageAnswer) -> String {
-        guard let day = u.days.last(where: { $0.cpuMedian != nil && $0.cpuSlowest != nil }),
-              let median = day.cpuMedian, let slowest = day.cpuSlowest
-        else { return "No requests in these days" }
-        return "\(dayName(day.day, today: today(u)?.day)): half under \(ms(median)), the slowest 1% over \(ms(slowest))"
+    /// The line beneath the CPU chart's title: the last column with any.
+    public static func cpuSummary(_ u: UsageAnswer, _ range: UsageRange, hourName: (Int) -> String) -> String {
+        let columns = slots(u, range, hourName: hourName)
+        guard let last = columns.last(where: { $0.cpuMedian != nil && $0.cpuSlowest != nil }),
+              let median = last.cpuMedian, let slowest = last.cpuSlowest
+        else { return "No requests \(span(range, columns.count))" }
+        return "\(last.label): half under \(ms(median)), the slowest 1% over \(ms(slowest))"
     }
 
     /// What the CPU chart's line means, on a plan that has one.

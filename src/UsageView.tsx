@@ -12,12 +12,13 @@
 // The words are usageWords.ts's; the iPhone draws the same (UsageView.swift).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { UsageAnswer, UsageDay } from "../cloud-worker/src/wire";
+import type { UsageAnswer } from "../cloud-worker/src/wire";
 import type { CloudUsage } from "./backend";
 import type { CloudStatus } from "./cloud";
 import { useDismiss } from "./dismiss";
 import {
   DAILY,
+  RANGES,
   allowanceOf,
   allowanceWords,
   bucketMeters,
@@ -27,14 +28,16 @@ import {
   cutOffWords,
   dailySummary,
   databaseWords,
-  dayName,
   level,
   ms,
   othersCount,
   percent,
   scale,
-  todayOf,
+  slots,
   type DailyKey,
+  type HourName,
+  type Range,
+  type Slot,
 } from "./usageWords";
 
 function CloseIcon() {
@@ -69,6 +72,9 @@ function topRounded(x: number, y: number, w: number, h: number, r = 4): string {
 
 const full = (n: number): string => Math.round(n).toLocaleString("en-US");
 
+/** An hour's start, in this computer's time: "5:30 AM". */
+const hourName: HourName = (at) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
 /** Where the pointer is over a chart: the day's index, and where across. */
 type Hover = { i: number; left: number } | null;
 
@@ -94,9 +100,9 @@ const tipStyle = (left: number): React.CSSProperties => ({
   transform: `translate(${left > 75 ? "-100%" : left < 25 ? "0" : "-50%"}, -100%)`,
 });
 
-function XLabels({ days, plotLeft, plotW, today }: { days: UsageDay[]; plotLeft: number; plotW: number; today: string }) {
-  const slot = plotW / days.length;
-  const at = [0, Math.floor(days.length / 2), days.length - 1];
+function XLabels({ columns, plotLeft, plotW }: { columns: Slot[]; plotLeft: number; plotW: number }) {
+  const slot = plotW / columns.length;
+  const at = [0, Math.floor(columns.length / 2), columns.length - 1];
   return (
     <>
       {at.map((i) => (
@@ -105,9 +111,9 @@ function XLabels({ days, plotLeft, plotW, today }: { days: UsageDay[]; plotLeft:
           className="usage-axis"
           x={plotLeft + (i + 0.5) * slot}
           y={H - 5}
-          textAnchor={i === 0 ? "start" : i === days.length - 1 ? "end" : "middle"}
+          textAnchor={i === 0 ? "start" : i === columns.length - 1 ? "end" : "middle"}
         >
-          {dayName(days[i].day, today)}
+          {columns[i].label}
         </text>
       ))}
     </>
@@ -141,14 +147,14 @@ function Limit({ y, label, plotLeft, plotRight }: { y: number; label: string; pl
   );
 }
 
-/** A measure counted a day: a column a day, this domain's part at its foot
- *  and the rest of the account's above it, against the day's allowance. */
-function DayColumns({ answer, which, domain }: { answer: UsageAnswer; which: DailyKey; domain: string }) {
-  const days = answer.days;
-  const today = todayOf(answer).day;
+/** A measure counted a day or an hour: a column each, this domain's part at
+ *  its foot and the rest of the account's above it, against the day's
+ *  allowance when the columns are days. */
+function DayColumns({ answer, which, domain, range }: { answer: UsageAnswer; which: DailyKey; domain: string; range: Range }) {
+  const days = slots(answer, range, hourName);
   const allowance = allowanceOf(answer, which);
-  const daily = allowance.per === "day" ? allowance.amount : null;
-  const others = othersCount(answer, which);
+  const daily = allowance.per === "day" && range !== "day" ? allowance.amount : null;
+  const others = othersCount(days, which);
   const right = W - 8;
   const plotW = right - LEFT;
   const slot = plotW / days.length;
@@ -158,13 +164,14 @@ function DayColumns({ answer, which, domain }: { answer: UsageAnswer; which: Dai
   const y = (v: number) => TOP + PLOT_H - (v / max) * PLOT_H;
   const { hover, onMove, onLeave } = useHover(days.length, LEFT, plotW);
   const shown = hover ? days[hover.i] : null;
-  const label = `${DAILY[which].title} a day, the last ${days.length} days. ${dailySummary(answer, which)}.`;
+  const summary = dailySummary(answer, which, range, hourName);
+  const label = `${DAILY[which].title} ${range === "day" ? "an hour, the last 24 hours" : `a day, the last ${days.length} days`}. ${summary}.`;
 
   return (
     <div className="usage-chart">
       <div className="usage-chart-head">
         <span className="usage-chart-title">{DAILY[which].title}</span>
-        <span className="usage-chart-sum">{dailySummary(answer, which)}</span>
+        <span className="usage-chart-sum">{summary}</span>
       </div>
       {others && (
         <div className="usage-legend" aria-hidden>
@@ -184,20 +191,20 @@ function DayColumns({ answer, which, domain }: { answer: UsageAnswer; which: Dai
             const base = TOP + PLOT_H;
             const dim = hover && hover.i !== i ? " is-dim" : "";
             return (
-              <g key={d.day} className={`usage-col${dim}`}>
+              <g key={d.key} className={`usage-col${dim}`}>
                 {own > 0 && <path className="usage-domain" d={topRounded(x, base - ownH, bar, ownH, rest > 0 ? 0 : 4)} />}
                 {rest > 0 && restH > 0 && <path className="usage-rest" d={topRounded(x, base - ownH - (own > 0 ? GAP : 0) - restH, bar, restH)} />}
               </g>
             );
           })}
           {daily !== null && <Limit y={y(daily)} label={allowanceWords(allowance)} plotLeft={LEFT} plotRight={right} />}
-          <XLabels days={days} plotLeft={LEFT} plotW={plotW} today={today} />
+          <XLabels columns={days} plotLeft={LEFT} plotW={plotW} />
         </svg>
         {shown && hover && (
           <div className="usage-tip" style={tipStyle(hover.left)} role="status">
             <div className="usage-tip-day">
-              {dayName(shown.day, today)}
-              {shown.day === today ? ", so far" : ""}
+              {shown.label}
+              {shown.now ? ", so far" : ""}
             </div>
             <div>
               {full(shown[which].account)} {DAILY[which].unit}
@@ -222,9 +229,9 @@ function DayColumns({ answer, which, domain }: { answer: UsageAnswer; which: Dai
 
 /** CPU a request took, a day: the median and the slowest 1%, against the
  *  most one may take. */
-function CpuLines({ answer }: { answer: UsageAnswer }) {
-  const days = answer.days;
-  const today = todayOf(answer).day;
+function CpuLines({ answer, range }: { answer: UsageAnswer; range: Range }) {
+  const days = slots(answer, range, hourName);
+  const summary = cpuSummary(answer, range, hourName);
   const limit = answer.allowances.cpuMs;
   const right = W - 92;
   const plotW = right - LEFT;
@@ -236,7 +243,7 @@ function CpuLines({ answer }: { answer: UsageAnswer }) {
   const { hover, onMove, onLeave } = useHover(days.length, LEFT, plotW);
   const shown = hover ? days[hover.i] : null;
 
-  const path = (pick: (d: UsageDay) => number | null): string => {
+  const path = (pick: (d: Slot) => number | null): string => {
     let d = "";
     let pen = false;
     days.forEach((day, i) => {
@@ -250,7 +257,7 @@ function CpuLines({ answer }: { answer: UsageAnswer }) {
     });
     return d;
   };
-  const lastOf = (pick: (d: UsageDay) => number | null) => {
+  const lastOf = (pick: (d: Slot) => number | null) => {
     for (let i = days.length - 1; i >= 0; i--) {
       const v = pick(days[i]);
       if (v !== null) return { i, v };
@@ -258,8 +265,8 @@ function CpuLines({ answer }: { answer: UsageAnswer }) {
     return null;
   };
   const series = [
-    { name: "slowest 1%", cls: "usage-line-slow", pick: (d: UsageDay) => d.cpuSlowest },
-    { name: "median", cls: "usage-line-median", pick: (d: UsageDay) => d.cpuMedian },
+    { name: "slowest 1%", cls: "usage-line-slow", pick: (d: Slot) => d.cpuSlowest },
+    { name: "median", cls: "usage-line-median", pick: (d: Slot) => d.cpuMedian },
   ];
   const ends = series.map((s) => ({ ...s, end: lastOf(s.pick) }));
   // End labels kept apart: the slowest above, the median below.
@@ -271,13 +278,13 @@ function CpuLines({ answer }: { answer: UsageAnswer }) {
     <div className="usage-chart">
       <div className="usage-chart-head">
         <span className="usage-chart-title">CPU per request</span>
-        <span className="usage-chart-sum">{cpuSummary(answer)}</span>
+        <span className="usage-chart-sum">{summary}</span>
       </div>
       <div className="usage-plot">
         <svg
           viewBox={`0 0 ${W} ${H}`}
           role="img"
-          aria-label={`CPU per request of the worker, a day: the median and the slowest 1%. ${cpuSummary(answer)}.`}
+          aria-label={`CPU per request of the worker, ${range === "day" ? "an hour" : "a day"}: the median and the slowest 1%. ${summary}.`}
           onMouseMove={onMove}
           onMouseLeave={onLeave}
         >
@@ -300,11 +307,11 @@ function CpuLines({ answer }: { answer: UsageAnswer }) {
               median
             </text>
           )}
-          <XLabels days={days} plotLeft={LEFT} plotW={plotW} today={today} />
+          <XLabels columns={days} plotLeft={LEFT} plotW={plotW} />
         </svg>
         {shown && hover && (
           <div className="usage-tip" style={tipStyle(hover.left)} role="status">
-            <div className="usage-tip-day">{dayName(shown.day, today)}</div>
+            <div className="usage-tip-day">{shown.label}</div>
             {shown.cpuMedian === null || shown.cpuSlowest === null ? (
               <div>No requests</div>
             ) : (
@@ -339,16 +346,15 @@ function MeterRow({ title, value, of, line, note }: { title: string; value: numb
   );
 }
 
-/** Every number by day, newest first: what the charts draw, to read off. */
-function Numbers({ answer }: { answer: UsageAnswer }) {
-  const today = todayOf(answer).day;
+/** Every number by day or hour, newest first: what the charts draw, to read off. */
+function Numbers({ answer, range }: { answer: UsageAnswer; range: Range }) {
   const both = (s: { domain: number; account: number }) => (s.account > s.domain ? `${full(s.domain)} · ${full(s.account)}` : full(s.account));
   return (
     <div className="usage-table-wrap">
       <table className="usage-table">
         <thead>
           <tr>
-            <th scope="col">Day (UTC)</th>
+            <th scope="col">{range === "day" ? "Hour" : "Day (UTC)"}</th>
             <th scope="col">Rows written</th>
             <th scope="col">Rows read</th>
             <th scope="col">Requests</th>
@@ -358,9 +364,11 @@ function Numbers({ answer }: { answer: UsageAnswer }) {
           </tr>
         </thead>
         <tbody>
-          {[...answer.days].reverse().map((d) => (
-            <tr key={d.day}>
-              <th scope="row">{dayName(d.day, today)}</th>
+          {slots(answer, range, hourName)
+            .reverse()
+            .map((d) => (
+            <tr key={d.key}>
+              <th scope="row">{d.label}</th>
               <td>{both(d.rowsWritten)}</td>
               <td>{both(d.rowsRead)}</td>
               <td>{both(d.requests)}</td>
@@ -381,6 +389,7 @@ export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [view, setView] = useState<"charts" | "numbers">("charts");
+  const [range, setRange] = useState<Range>("month");
   const cardRef = useRef<HTMLDivElement>(null);
   useDismiss(onClose, cardRef);
 
@@ -402,7 +411,7 @@ export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage
 
   const free = answer?.plan === "free";
   const db = answer ? databaseWords(answer) : null;
-  const cutOffs = answer ? answer.days.reduce((n, d) => n + d.cutOff, 0) : 0;
+  const cutOffs = answer ? slots(answer, range, hourName).reduce((n, d) => n + d.cutOff, 0) : 0;
 
   return (
     <div className="modal-overlay">
@@ -422,6 +431,20 @@ export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage
                 ` As of ${new Date(answer.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}; Cloudflare’s counts run a few minutes behind.`}
             </p>
             <div className="usage-actions">
+              <div className="view-toggle" role="radiogroup" aria-label="How far back" data-testid="usage-range">
+                {RANGES.map((r) => (
+                  <button
+                    key={r.key}
+                    role="radio"
+                    aria-checked={range === r.key}
+                    className={`view-toggle-seg ${range === r.key ? "is-active" : ""}`}
+                    onClick={() => setRange(r.key)}
+                    disabled={!answer}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
               <div className="view-toggle" role="radiogroup" aria-label="Show">
                 {(["charts", "numbers"] as const).map((v) => (
                   <button
@@ -449,13 +472,13 @@ export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage
           )}
           {!answer && !error && <p className="cloud-hint">Asking Cloudflare…</p>}
 
-          {answer && view === "numbers" && <Numbers answer={answer} />}
+          {answer && view === "numbers" && <Numbers answer={answer} range={range} />}
           {answer && view === "charts" && (
             <>
               <section className="usage-section usage-section--lead" aria-label="Database">
                 <div className="cloud-section-label">Database (D1)</div>
-                <DayColumns answer={answer} which="rowsWritten" domain={cloud.domain} />
-                <DayColumns answer={answer} which="rowsRead" domain={cloud.domain} />
+                <DayColumns answer={answer} which="rowsWritten" domain={cloud.domain} range={range} />
+                <DayColumns answer={answer} which="rowsRead" domain={cloud.domain} range={range} />
                 {db && (
                   <MeterRow title="Stored" value={answer.database.domain} of={answer.allowances.database} line={db.line} note={db.account} />
                 )}
@@ -463,11 +486,11 @@ export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage
 
               <section className="usage-section" aria-label="Requests">
                 <div className="cloud-section-label">Worker</div>
-                <DayColumns answer={answer} which="requests" domain={cloud.domain} />
+                <DayColumns answer={answer} which="requests" domain={cloud.domain} range={range} />
                 <p className={`cloud-hint ${cutOffs > 0 ? "cloud-warn" : ""}`} data-testid="usage-cut-offs">
-                  {cutOffWords(answer)}
+                  {cutOffWords(answer, range, hourName)}
                 </p>
-                <CpuLines answer={answer} />
+                <CpuLines answer={answer} range={range} />
               </section>
 
               <section className="usage-section" aria-label="Files">

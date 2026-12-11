@@ -726,11 +726,26 @@ const usageAnswer = (plan = "free") => {
       rowsWritten: { domain: written, account: written },
     };
   });
+  const HOUR = 3_600_000;
+  const thisHour = Math.floor(now / HOUR) * HOUR;
+  const hours = Array.from({ length: 24 }, (_, k) => {
+    const busy = k === 20;
+    return {
+      hour: thisHour - (23 - k) * HOUR,
+      requests: { domain: 60 + k * 3, account: 110 + k * 3 },
+      cutOff: busy ? 4 : 0,
+      cpuMedian: 2 + (k % 4) / 4,
+      cpuSlowest: busy ? 41 : 12 + (k % 5),
+      rowsRead: { domain: 900 + k * 40, account: 900 + k * 40 },
+      rowsWritten: { domain: busy ? 9000 : 40 + k * 5, account: busy ? 9000 : 40 + k * 5 },
+    };
+  });
   const paid = plan === "paid";
   return {
     plan,
     at: now,
     days,
+    hours,
     database: { domain: 7467008, account: 7487488 },
     bucket: { domain: 86217994, account: 86218994 },
     objects: 2708,
@@ -774,6 +789,35 @@ await poll(async () => (await page.locator(".usage-table tbody tr").count()) ===
 const firstRow = await page.locator(".usage-table tbody tr").first().textContent();
 await settle(300);
 await page.screenshot({ path: SHOTS + "cloud-04b-usage-numbers.png" });
+// The last day by the hour, and the last week, out of the same answer.
+const asksBefore = (await calls("cloud_usage")).length;
+await tid("usage-range").locator("button", { hasText: "1 day" }).click();
+await poll(async () => (await page.locator(".usage-table tbody tr").count()) === 24);
+const hourRow = await page.locator(".usage-table tbody tr").first().textContent();
+const hourHead = await page.locator(".usage-table thead th").first().textContent();
+await page.locator(".view-toggle-seg", { hasText: "Charts" }).click();
+await poll(async () => (await page.locator(".usage-chart").count()) === 4);
+const dayText = await dialog("Cloudflare usage").textContent();
+await settle(300);
+await page.screenshot({ path: SHOTS + "cloud-04b-usage-day.png" });
+await tid("usage-range").locator("button", { hasText: "1 week" }).click();
+await poll(async () => (await dialog("Cloudflare usage").textContent()).includes("in these 7 days"));
+const weekText = await dialog("Cloudflare usage").textContent();
+const asksAfter = (await calls("cloud_usage")).length;
+await tid("usage-range").locator("button", { hasText: "1 month" }).click();
+step(
+  "usage: 1 day shows the last 24 hours by the hour — today so far against the day's allowance, the cut-offs at their hour — and 1 week the last 7 days, both without asking again",
+  hourHead === "Hour" &&
+    hourRow.startsWith("This hour") &&
+    dayText.includes("in the last 24 hours") &&
+    dayText.includes("Today so far") &&
+    dayText.includes("Cloudflare cut off 4 of the worker’s requests in the last 24 hours: 4 at ") &&
+    !dayText.includes("100,000 a day") &&
+    weekText.includes("Cloudflare cut off 60 of the worker’s requests in these 7 days: 60 on ") &&
+    weekText.includes("busiest 62K on") &&
+    asksAfter === asksBefore,
+  `${hourHead} / ${hourRow} / ${dayText.slice(0, 600)} / ${weekText.slice(0, 300)} / ${asksBefore} → ${asksAfter}`,
+);
 const REFUSAL = "Cloudflare won’t show its analytics to the worker’s token. On Cloudflare, under Manage Account → Account API Tokens, edit the token you connected and add Account Analytics with Read.";
 await page.evaluate((error) => {
   window.__cloud.usage_.error = error;

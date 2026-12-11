@@ -314,6 +314,10 @@ export type UsageDay = {
   rowsWritten: UsageShare;
 };
 
+/** One UTC hour of the last day, `hour` its start in ms: a day's numbers,
+ *  an hour's worth. */
+export type UsageHour = Omit<UsageDay, "day"> & { hour: number };
+
 /** How much the plan allows before Cloudflare stops it (Free) or bills it
  *  (Paid), and over how long: a UTC day, or a UTC month. */
 export type UsageAllowance = { amount: number; per: "day" | "month" };
@@ -350,6 +354,8 @@ export type UsageAnswer = {
   /** Today and the 30 days before it, oldest first: every day of the
    *  month so far is among them. */
   days: UsageDay[];
+  /** This hour and the 23 before it, oldest first. */
+  hours: UsageHour[];
   /** Bytes in the domain's database, and in every database on the account. */
   database: UsageShare;
   /** Bytes in the domain's bucket, and in every bucket on the account. */
