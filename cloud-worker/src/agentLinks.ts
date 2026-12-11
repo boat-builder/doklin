@@ -37,7 +37,7 @@ import { json, readJsonObject } from "./http";
 import { LIBRARY_FOLDER, blobKey } from "./layout";
 import { rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import { storedPath } from "./mount";
-import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
+import { labelOf, linksIn, mayLinkToDocuments, replaced, type WrittenLink } from "./noteLinks";
 import { linkersOf } from "./search";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
 import { isHtmlPath, isMarkdownPath } from "./workspace";
@@ -237,6 +237,7 @@ export async function linksWritten(
 ): Promise<{ text: string; records: LinkRecord[] }> {
   type Known = { link: WrittenLink; file: string; shown: { href: string; words: string } | null; raw: { dest: string; label: string } | null };
   // A text that links to no document is stored as sent, whatever the note held.
+  if (!mayLinkToDocuments(sent)) return { text: sent, records: [] };
   const links = linksIn(sent);
   const keys = links.map((l) => linkKey(l.href));
   if (keys.every((k) => k === null)) return { text: sent, records: [] };
@@ -352,7 +353,7 @@ async function linksFrom(c: Call, doc: Doc, files: Index): Promise<From[] | Refu
   const host = c.url.host.toLowerCase();
   let workspace: Promise<string | null> | undefined;
   const asks: Ask[] = [];
-  for (const link of [...linksIn(text), ...said.flatMap(linksInWords)]) {
+  for (const link of [...(mayLinkToDocuments(text) ? linksIn(text) : []), ...said.flatMap(linksInWords)]) {
     const page = pageLinkOf(link.href);
     if (page) {
       if (page.domain !== host) continue;

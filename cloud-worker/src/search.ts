@@ -58,7 +58,7 @@ import type { Env } from "./env";
 import { textOf } from "./htmlText";
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SEARCH_LIMIT_MAX, SHARED_FOLDER, blobKey } from "./layout";
 import { shownPath } from "./mount";
-import { linksIn } from "./noteLinks";
+import { linksIn, mayLinkToDocuments } from "./noteLinks";
 import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
@@ -241,7 +241,7 @@ function targetsOf(
   const meta = metaText === null ? null : parseEntityMeta(metaText);
   const records = meta?.links ?? [];
   const said = meta ? [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body)) : [];
-  const hrefs = [...linksIn(text), ...said.flatMap(linksInWords)].map((link) => link.href);
+  const hrefs = [...(mayLinkToDocuments(text) ? linksIn(text) : []), ...said.flatMap(linksInWords)].map((link) => link.href);
   const mount = linkMount(space, top);
   const out = new Set<string>();
   for (const href of hrefs) {

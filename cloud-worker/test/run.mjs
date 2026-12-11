@@ -8900,7 +8900,7 @@ const checks = await (async () => {
         resolveId: (id) => (id === entry ? id : null),
         load: (id) =>
           id === entry
-            ? `export { checkChange, validateManifest } from "./manifest";\nexport { ChangedIndex, FileIndex, settled } from "./documents";\n`
+            ? `export { checkChange, validateManifest } from "./manifest";\nexport { ChangedIndex, FileIndex, settled } from "./documents";\nexport { linksIn, mayLinkToDocuments } from "./noteLinks";\nexport { linkKey } from "../../src/docLinks";\nexport { pageLinkOf } from "../../src/pageLink";\n`
             : null,
       },
     ],
@@ -9132,6 +9132,38 @@ await test("index: changes stored one after another stay one layer over the inde
     assert.deepEqual(index.all().map((e) => e.fid).sort(), fresh.all().map((e) => e.fid).sort(), `${where}: all`);
   }
   assert.ok(flat > 100 && built > 0, `changes were folded together (${flat} times), and built afresh once they were many (${built} times)`);
+});
+
+await test("links: a note said to link only to the web holds no link to a document or a page, whatever its markdown", async () => {
+  const { linksIn, mayLinkToDocuments, linkKey, pageLinkOf } = checks;
+  let seed = 0x11a;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+  const dests = ["https://example.com/a", "http://x.org/b?c=d", "HTTPS://Example.com", "mailto:a@b.c", "<https://x.y/a b>", "https://doklin.cc/open#d=n.example.com&w=w1&f=f-1",
+    "HTTPS://DOKLIN.CC/open#d=n.example.com&w=w1&f=f-1", "<https://doklin.cc/open#d=a&f=b>", "note.md", "Brief%20%235.md", "<Brief #5.md>", "../up/x.md", "/abs.md", "#heading",
+    "folder/n.html", "x.md#part", "tel:123", "javascript:void(0)", "x:y.md", "", "\nhttps://e.com", " \n note.md", "\\https://e.com/x.md"];
+  const pieces = ["text ", "\n", "\n\n", "`", "```\n", "\\", "[", "]", "(", ")", "![img]", "*", "> ", "- ", "| a | b |\n|---|---|\n| c | d |\n", "<", ">", "&#104;"];
+  const link = () => `[${pick(["words", "a [b] c", "", "`code`", "x\\]"])}](${pick(dests)}${pick(["", ' "title"'])})`;
+  let web = 0;
+  for (let round = 0; round < 6000; round++) {
+    let md = "";
+    for (let i = Math.floor(rand() * 16); i > 0; i--) md += rand() < 0.4 ? link() : pick(pieces);
+    if (mayLinkToDocuments(md)) continue;
+    web += 1;
+    for (const l of linksIn(md)) {
+      assert.equal(linkKey(l.href), null, `said to link only to the web, yet links to a document: ${JSON.stringify(md)} → ${l.href}`);
+      assert.equal(pageLinkOf(l.href), null, `said to link only to the web, yet links to a page: ${JSON.stringify(md)} → ${l.href}`);
+    }
+  }
+  assert.ok(web > 1000, `notes said to link only to the web: ${web}`);
+  assert.equal(mayLinkToDocuments("See [a source](https://example.com/a) and [another](<https://e.org/b c>)."), false);
+  assert.equal(mayLinkToDocuments("See [the brief](Brief%20%235.md)."), true);
+  assert.equal(mayLinkToDocuments("See [its page](https://doklin.cc/open#d=n.example.com&w=w&f=f)."), true);
 });
 
 await test("sweep: the cron deletes every copy its manifest does not name once it is a day old — replaced, deleted, never named — in every section; a fresh upload, a named copy, the version store and a section whose manifest can't be read are left alone", async () => {

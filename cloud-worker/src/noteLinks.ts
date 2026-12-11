@@ -26,6 +26,29 @@ export type WrittenLink = {
   readonly at: { readonly label: readonly [number, number]; readonly dest: readonly [number, number] } | null;
 };
 
+/**
+ * Whether `md` may hold an inline link to a document, or to a page of a
+ * workspace (`pageLinkOf`): false only when every `](` in it opens an
+ * address with a scheme that is not doklin.cc's, which neither kind has
+ * (`linkKey` takes no address with a scheme). Most notes link only to the
+ * web, and this answers for them without reading their markdown; it errs
+ * only towards true, when `linksIn` reads the note and says.
+ */
+export function mayLinkToDocuments(md: string): boolean {
+  for (let at = md.indexOf("]("); at >= 0; at = md.indexOf("](", at + 2)) {
+    let i = at + 2;
+    while (md[i] === " " || md[i] === "\t" || md[i] === "\n" || md[i] === "\r") i += 1;
+    if (md[i] === "<") i += 1;
+    let end = i;
+    while (end < md.length && end - i < 2048 && !/[\s)>]/.test(md[end])) end += 1;
+    const dest = md.slice(i, end);
+    if (!SCHEME.test(dest) || /doklin\.cc/i.test(dest)) return true;
+  }
+  return false;
+}
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
 // A note's links are asked for more than once in a request — the links an
 // agent's write records, the links index, a move's rewriting — and again in
 // the next one, whose stored text is often what the last write sent. Reading
