@@ -11816,7 +11816,14 @@ await test("worker update: connecting Cloudflare finds this worker with the past
   await withCloudflare(world, async (asked) => {
     const before = await call("/api/worker", { token: OWNER });
     assert.equal(before.status, 200);
-    assert.deepEqual(before.json, { version: THIS_WORKER, connected: false, script: CF_SCRIPT, latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" }, update: null });
+    assert.deepEqual(before.json, {
+      version: THIS_WORKER,
+      connected: false,
+      script: CF_SCRIPT,
+      latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
+      update: null,
+      moving: 0,
+    });
     const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
     await call("/api/worker", { token: OWNER });
     assert.equal(asked.filter((a) => a.url.includes("github.com")).length, githubAsks, "the latest release is looked up at most hourly");
@@ -12010,6 +12017,150 @@ await test("worker update: nothing newer is nothing to do, a release that moves 
     world.offline = false;
     assert.equal((await owner("/api/worker")).json.update.phase, "staged", "still waiting to be switched to");
   });
+});
+
+await test("files move: once everyone is on the new worker, the update's last step moves each section's manifest into D1 a section a call, Library last — and until it has, a file list answers 503 in a sentence", async () => {
+  // A domain of the release before, in an isolate of its own: bound, its
+  // lists still manifests in the bucket, its sections without a row.
+  const isolate = await anotherIsolate("files-move");
+  const here = { DATA: new FakeR2(), DB: new FakeD1(), OWNER_TOKEN: "move-key" };
+  const ask = async (p, token, { method = "GET", body } = {}) => {
+    const res = await isolate.fetch(
+      new Request(`https://move.example.com${p}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-doklin-device": "d-move", "x-doklin-client": "0.0.0-test" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      here,
+    );
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const ada = (await ask("/api/auth/recover", "move-key", { method: "POST", body: { email: "ada@example.com", name: "Ada" } })).json;
+  const by = ada.member.id;
+  const token = ada.token;
+  const at = Date.now();
+  await here.DATA.put("workspace.json", JSON.stringify({ id: "w-0a0b0c", name: "Move Notes", createdAt: new Date(at).toISOString(), createdBy: { deviceId: "d-move", deviceName: "Ada's Mac" } }));
+  const file = (p, rev, hash, more = {}) => ({ path: p, rev, hash, size: 10 * rev, by, ...more });
+  const library = {
+    version: 7,
+    seq: 12,
+    name: "Move Notes",
+    files: {
+      "f-home0001": file("Home.md", 3, "aaaaaaaaaaaaaaaa", { mtime: at - DAY }),
+      "f-plan0001": file("Docs/Plan.md", 1, "bbbbbbbbbbbbbbbb"),
+      // A picture from before Doklin synced only documents: it stays behind.
+      "f-photo001": file("Docs/photo.png", 1, "cccccccccccccccc"),
+    },
+    tombstones: {
+      "f-gone0001": { path: "Old.md", rev: 2, ts: at - DAY, by, to: "s-0000aaaa" },
+      "f-pic00001": { path: "Docs/old.png", rev: 1, ts: at - DAY, by },
+    },
+    public: {
+      home: { file: "f-home0001", by, at: 1, root: true, title: "Home" },
+      plan: { file: "f-plan0001", by, at: 2 },
+      // The domain's addresses give this one to another section.
+      stray: { file: "f-plan0001", by, at: 3 },
+    },
+    tags: [{ name: "status", values: ["Todo", "Done"] }],
+  };
+  const libraryText = JSON.stringify(library);
+  await here.DATA.put("manifest.json", libraryText);
+  await here.DATA.put(
+    "spaces/p-11111111/manifest.json",
+    JSON.stringify({ version: 7, seq: 4, files: { "f-mine0001": file("Projects/Note.md", 2, "dddddddddddddddd") }, mounts: { "s-0000aaaa": { dir: "Projects", rev: 1, by } } }),
+  );
+  await here.DATA.put("spaces/s-0000aaaa/manifest.json", JSON.stringify({ version: 7, seq: 2, name: "Shared", files: { "f-gone0001": file("Old.md", 3, "eeeeeeeeeeeeeeee") } }));
+  // Two files whose paths differ only in case: no manifest the old worker
+  // stored could hold it, and the move refuses it rather than choose.
+  const broken = { version: 7, seq: 1, files: { "f-twin0001": file("Twin.md", 1, "ffffffffffffffff"), "f-twin0002": file("twin.md", 1, "ffffffffffffffff") } };
+  await here.DATA.put("spaces/s-0000cccc/manifest.json", JSON.stringify(broken));
+  const space = (id, kind, name, parent = null) =>
+    here.DB.run("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, '', ?)", id, kind, name, by, at, parent);
+  space("p-11111111", "private", "My files");
+  space("s-0000aaaa", "folder", "Shared", "p-11111111");
+  // A share whose list was never written: it moves as an empty one.
+  space("s-0000bbbb", "document", "Brief", "p-11111111");
+  space("s-0000cccc", "folder", "Twins", "p-11111111");
+  for (const id of ["p-11111111", "s-0000aaaa", "s-0000bbbb", "s-0000cccc"]) {
+    here.DB.run("INSERT INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)", by, id, by, at);
+  }
+  here.DB.run("INSERT INTO addresses (slug, space_id) VALUES ('home', ''), ('plan', ''), ('stray', 's-0000aaaa')");
+
+  const MOVING = "This domain is finishing its worker update, and sync carries on once it has. If this lasts, the workspace's superadmin finishes it from Update the worker.";
+  const finish = () => ask("/api/worker/update/finish", token, { method: "POST" });
+  await withCloudflare({ offline: true }, async () => {
+    const waiting = await ask("/api/files?since=0", token);
+    assert.deepEqual([waiting.status, waiting.json.error], [503, MOVING], "a file list waits, in a sentence every client tries again on");
+    assert.equal((await ask("/api/poll", token)).status, 503);
+    assert.equal((await ask("/api/worker", token)).json.moving, 5, "the card offers to finish it");
+    assert.deepEqual((await ask("/api/worker/update", token, { method: "POST" })).json, { phase: "finish", left: 5 }, "an update finishes it first");
+
+    // Never while an update is under way: that is a version staged beside
+    // the one that serves, which still writes the manifests.
+    here.DB.run("INSERT INTO worker_update (id, tag, worker, phase, upload, release, by, at) VALUES (1, 'v9.9.9', ?, 'staged', 'u', '{}', ?, ?)", THIS_WORKER, by, at);
+    const early = await finish();
+    assert.equal(early.status, 409);
+    assert.equal(early.json.error, "The new worker isn't serving everyone yet: the file lists move once it is.");
+    assert.equal(here.DB.value("SELECT COUNT(*) FROM sections"), 0, "and nothing moved");
+    here.DB.run("UPDATE worker_update SET phase = 'switched'");
+
+    assert.deepEqual((await finish()).json, { left: 4 });
+    assert.deepEqual((await finish()).json, { left: 3 });
+    assert.deepEqual((await finish()).json, { left: 2 });
+    assert.equal((await ask("/api/files?since=0", token)).status, 503, "the spaces are in, Library isn't: still waiting");
+    const refused = await finish();
+    assert.equal(refused.status, 409);
+    assert.equal(refused.json.error, "Twins's file list can't move into the domain's database: duplicate path: twin.md. Nothing of it was stored, and sync waits.");
+    assert.equal(here.DB.value("SELECT COUNT(*) FROM files WHERE space_id = 's-0000cccc'"), 0);
+    // Its manifest was already set aside: fixed there, the next call takes it from there.
+    assert.equal(await (await here.DATA.get("spaces/s-0000cccc/manifest.json")).text(), '{"version":8}');
+    delete broken.files["f-twin0002"];
+    await here.DATA.put("spaces/s-0000cccc/manifest.v7.json", JSON.stringify(broken));
+    assert.deepEqual((await finish()).json, { left: 1 });
+    assert.deepEqual((await finish()).json, { left: 0 });
+    assert.deepEqual((await finish()).json, { left: 0 }, "asked again, nothing is left");
+    assert.equal((await ask("/api/worker", token)).json.moving, 0);
+  });
+
+  // Library: what syncs, its gone rows where they went, its pages the
+  // addresses give it, its tags — and every device reads it whole.
+  const list = await readList(async (p) => (await ask(p, token)).json);
+  assert.deepEqual(Object.keys(list.files).sort(), ["f-home0001", "f-plan0001"]);
+  assert.deepEqual(list.files["f-home0001"], { path: "Home.md", rev: 3, hash: "aaaaaaaaaaaaaaaa", size: 30, mtime: at - DAY, by });
+  assert.deepEqual(list.tombstones, { "f-gone0001": { path: "Old.md", rev: 2, ts: at - DAY, by, to: "s-0000aaaa" } });
+  assert.deepEqual(Object.keys(list.public).sort(), ["home", "plan"]);
+  assert.deepEqual(list.public.home, { file: "f-home0001", by, at: 1, root: true, title: "Home" });
+  assert.deepEqual(list.tags, library.tags);
+  assert.equal(list.name, "Move Notes");
+  assert.equal(list.seq, 1);
+  const mine = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/p-11111111");
+  assert.deepEqual(Object.values(mine.files).map((f) => f.path), ["Projects/Note.md"]);
+  assert.deepEqual(mine.mounts, { "s-0000aaaa": { dir: "Projects", rev: 1, by } });
+  assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000bbbb")).files), [], "the share never written is an empty list");
+  assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000cccc")).files), ["f-twin0001"]);
+  assert.deepEqual(
+    here.DB.rows("SELECT space_id, files, gone FROM sections ORDER BY space_id"),
+    [
+      { space_id: "", files: 2, gone: 1 },
+      { space_id: "p-11111111", files: 1, gone: 0 },
+      { space_id: "s-0000aaaa", files: 1, gone: 0 },
+      { space_id: "s-0000bbbb", files: 0, gone: 0 },
+      { space_id: "s-0000cccc", files: 1, gone: 0 },
+    ],
+  );
+
+  // Each manifest is kept as it was, and in its place a marker no older
+  // worker or app reads as a list.
+  assert.equal(await (await here.DATA.get("manifest.v7.json")).text(), libraryText);
+  assert.equal(await (await here.DATA.get("manifest.json")).text(), '{"version":8}');
+  assert.equal(await here.DATA.get("spaces/s-0000bbbb/manifest.json"), null);
+
+  // A change goes on from there like any other.
+  const changed = await ask("/api/files", token, {
+    method: "POST",
+    body: { seen: 1, files: [{ id: "f-new00001", base: null, path: "New.md", rev: 1, hash: "1234567890abcdef", size: 5, by }] },
+  });
+  assert.deepEqual(changed.json, { seq: 2 });
 });
 
 if (bundlePath) {

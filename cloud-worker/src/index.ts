@@ -19,6 +19,7 @@ import { handleApi } from "./api";
 import type { Env } from "./env";
 import { handlePublic } from "./public";
 import { sweep } from "./sweep";
+import { Moving } from "./filesMove";
 import { DbDown } from "./workspace";
 
 function answer(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> | Response {
@@ -40,8 +41,10 @@ export default {
       res = await answer(request, env, ctx);
     } catch (e) {
       // Every file list is in D1: one that cannot answer is the domain down
-      // for this moment, said as a sentence every client already tries again on.
-      if (!(e instanceof DbDown)) throw e;
+      // for this moment, and one whose lists are still moving in is the
+      // domain finishing its update — each said as a sentence every client
+      // already tries again on.
+      if (!(e instanceof DbDown) && !(e instanceof Moving)) throw e;
       res = Response.json({ error: e.message }, { status: 503 });
     }
     // Every answer is what its Content-Type says and nothing a browser

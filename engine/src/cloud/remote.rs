@@ -1157,6 +1157,12 @@ pub struct WorkerAnswer {
     pub script: Option<String>,
     pub latest: Option<WorkerRelease>,
     pub update: Option<WorkerUpdateRow>,
+    /// How many sections' file lists are still to move from the bucket into
+    /// the domain's database (cloud-worker/src/filesMove.ts): an update that
+    /// switched isn't finished, and nothing syncs, until none is. 0 from a
+    /// worker before v63.
+    #[serde(default)]
+    pub moving: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
