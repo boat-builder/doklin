@@ -39,6 +39,8 @@ use super::status::{Events, EV_PROGRESS};
 const AT_ONCE: usize = 3;
 /// How many times a step is asked when asking again may help.
 const TRIES: u32 = 5;
+/// Where a worker too old to update itself is told to look.
+const REPO: &str = "https://github.com/boat-builder/doklin";
 
 /// How long an update waits, and for what.
 #[derive(Clone, Copy)]
@@ -191,9 +193,12 @@ pub(crate) fn describe(domain: &str, e: StepFailure) -> String {
         StepFailure::Again(why) => format!("{} couldn't finish just now ({}). Try again in a moment.", domain, why),
         StepFailure::Slowed(seconds) => format!("{} asks this device to slow down — try again in {} seconds.", domain, seconds),
         StepFailure::Remote(RemoteError::Forbidden) => "Only the workspace's superadmin can update its worker.".to_string(),
-        StepFailure::Remote(RemoteError::NotFound) => {
-            "This domain's worker can't update itself yet: update it once the old way, and every update after is a button.".to_string()
-        }
+        // A worker from before v61 has no /api/worker: it is deployed over
+        // by hand once (cloud-worker/README.md, *Deploying*).
+        StepFailure::Remote(RemoteError::NotFound) => format!(
+            "{}'s worker is older than v61, so it can't update itself. Deploy the latest release's worker over it once with wrangler (\"Deploying\" in {}/tree/main/cloud-worker), and every update after is this button.",
+            domain, REPO
+        ),
         StepFailure::Remote(other) => flows::describe(domain, other.into()),
     }
 }

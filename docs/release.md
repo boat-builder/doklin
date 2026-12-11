@@ -59,8 +59,10 @@ At `releases/latest/download/<name>`. A rename breaks its consumers, including d
 | `Doklin-<version>-macos-arm64.dmg` | archival |
 | `Doklin-macos-arm64.dmg` (copied after stapling) | `DOWNLOAD_URL` in `cloud-worker/src/static.ts` |
 | `Doklin.app.tar.gz`, `latest.json` | updater |
-| `doklin-cloud-worker.js`, `doklin-cloud-web.tar.gz` (unpacks to `doklin-cloud-web/`) | `src/cloudPrompts.ts`, `scripts/doklin-cloud-update.sh` |
-| `doklin-cloud-update.sh`, `install-doklin.sh` | `src/cloudPrompts.ts`; `install-doklin.sh` also `cloud-worker/src/clients.ts` |
+| `doklin-cloud-worker.js` | `src/cloudPrompts.ts`; every deployed worker updating itself (`cloud-worker/src/update.ts`) |
+| `doklin-cloud-web.tar.gz` (unpacks to `doklin-cloud-web/`) | `src/cloudPrompts.ts` |
+| `doklin-cloud-deploy.json`, `doklin-cloud-web.b64` (`scripts/bundle-worker.mjs`) | every deployed worker updating itself (`cloud-worker/src/update.ts`), which reads the web files by byte range |
+| `install-doklin.sh` | `src/cloudPrompts.ts`, `cloud-worker/src/clients.ts` |
 | `doklin-linux-x64`, `doklin-linux-arm64`, `doklin-macos-arm64`, `SHA256SUMS` | `scripts/install-doklin.sh` |
 
 ## Secrets

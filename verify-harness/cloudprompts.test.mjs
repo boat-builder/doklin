@@ -1,10 +1,10 @@
 // Unit tests for the prompts and the naming rule they share
 // (src/cloudPrompts.ts): the setup and teardown prompts the app hands to an
-// agent, the update prompt that only asks an agent to run
-// scripts/doklin-cloud-update.sh, and the "no step the agent has to invent"
-// check. The script is held to the same
-// naming rule, the same compatibility date and the same rate-limit blocks as
-// the prompts, by running its `--names` mode and reading the worker's source. The other line the app
+// agent, and the "no step the agent has to invent" check. The template a
+// deploy by hand starts from — cloud-worker/wrangler.toml.example, which is
+// also what a release tells a worker updating itself to run with
+// (scripts/bundle-worker.mjs) — is held to the same compatibility date, the
+// same rate-limit blocks and the same trigger as the setup prompt. The other line the app
 // hands out — the one that installs the `doklin` command — is held to the
 // release that serves it, and scripts/install-doklin.sh is run against a
 // release made up on the spot. Run:
@@ -36,20 +36,17 @@ const {
   CLI_INSTALL_LINE,
   CLI_INSTALL_SCRIPT_URL,
   WORKER_BUNDLE_URL,
-  WORKER_UPDATE_SCRIPT_URL,
   WORKER_WEB_URL,
   buildAgentLoginPrompt,
   buildRecoverPrompt,
   buildSetupPrompt,
   buildTeardownPrompt,
-  buildUpdatePrompt,
   cleanDomain,
   cleanWorkersName,
   deploymentNames,
   endpointOf,
   resourceName,
   targetProblem,
-  updateCommands,
 } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
 
 let checks = 0;
@@ -195,132 +192,24 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
   ok(p.includes("ENDPOINT: <the workers.dev URL wrangler printed>"), "the agent fills the endpoint in");
 }
 
-/* ---------- update: the prompt is "run the script" ---------- */
-{
-  const p = buildUpdatePrompt({
-    endpoint: "https://notes.example.com",
-    fromVersion: 1,
-    toVersion: 2,
-  });
-  skeleton(p, { steps: 3, secret: false, wrangler: false });
-  ok(p.includes("worker version 2"), "says what the app expects");
-  ok(p.includes("still runs version 1"), "…and what the domain runs");
-  ok(p.includes(`curl -fsSL ${WORKER_UPDATE_SCRIPT_URL} -o doklin-cloud-update.sh`), "fetches the script");
-  ok(p.includes("sh doklin-cloud-update.sh https://notes.example.com"), "…and runs it on the domain");
-  ok(p.includes("scripts/doklin-cloud-update.sh"), "…with the clone fallback");
-  ok(/SECOND worker/.test(p), "names the wrong outcome the script exists to prevent");
-  ok(p.includes("UPDATED: https://notes.example.com"));
-  ok(!/wrangler/.test(p), "the script drives wrangler, so the agent never does");
-  ok(!p.includes("wrangler.toml"), "…and never writes a config");
-  ok(!p.includes("OWNER_TOKEN\n"), "never asks to set the secret");
-}
-{
-  const p = buildUpdatePrompt({
-    endpoint: "https://doklin-sherin-notes.sherin.workers.dev",
-    fromVersion: null,
-    toVersion: 2,
-  });
-  skeleton(p, { steps: 3, secret: false, wrangler: false });
-  ok(p.includes("sh doklin-cloud-update.sh https://doklin-sherin-notes.sherin.workers.dev"));
-  ok(p.includes("an older version"), "no version known — says so instead of inventing one");
-}
-eq(
-  updateCommands("HTTPS://Notes.Example.com/api/meta"),
-  `curl -fsSL ${WORKER_UPDATE_SCRIPT_URL} -o doklin-cloud-update.sh\nsh doklin-cloud-update.sh https://notes.example.com`,
-  "whatever the endpoint was typed as, the command line is a bare https://<host>",
-);
-
-/* ---------- update: the script, held to the same rules ---------- */
+/* ---------- the template: what a release deploys, held to the setup prompt ---------- */
 //
-// The card hands out two commands and a prompt that runs them, so the script
-// is as much a part of this contract as the prompts are: it has to derive the
-// same names from an endpoint, pin the same compatibility date as the worker's
-// source, and fetch the same bundle.
+// A domain set up by the prompt is updated by the worker itself to what the
+// release describes, and the release reads that from the template: so the
+// template has to say what the setup prompt writes — the compatibility date
+// from the worker's source, the same rate-limit blocks, the same web
+// directory, the same daily trigger.
 {
-  const script = path.join(repoRoot, "scripts", "doklin-cloud-update.sh");
-  const text = fs.readFileSync(script, "utf8");
-  // Under the locale a Mac actually has, not the bare one a test inherits:
-  // macOS's /bin/sh is bash 3.2, whose UTF-8 handling is where the script's
-  // one shipped bug lived.
-  const names = (endpoint) =>
-    Object.fromEntries(
-      execFileSync("sh", [script, "--names", endpoint], {
-        encoding: "utf8",
-        env: { ...process.env, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
-      })
-        .trim()
-        .split("\n")
-        .map((line) => line.split("=")),
-    );
-
-  // `$ENDPOINT…` deployed the worker and then died on the line after it:
-  // bash 3.2 in a UTF-8 locale eats the first byte of a following multibyte
-  // character into the variable name, and `set -u` kills the script over a
-  // name nobody wrote ("ENDPOINT\xe2: unbound variable"). Braces end the name
-  // explicitly. Read as latin1 so one char is one byte.
-  {
-    const bytes = fs.readFileSync(script, "latin1");
-    const bad = bytes
-      .split("\n")
-      .map((line, i) => [i + 1, line])
-      .filter(([, line]) => /\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]/.test(line));
-    eq(bad.length, 0, `brace these — a bare $var before a multibyte char dies on macOS: ${JSON.stringify(bad)}`);
-  }
-
-  eq(path.basename(WORKER_UPDATE_SCRIPT_URL), "doklin-cloud-update.sh", "the release asset's name");
-  ok(text.includes(`BUNDLE_URL="${WORKER_BUNDLE_URL}"`), "the script fetches the same worker bundle");
-  ok(text.includes(`WEB_URL="${WORKER_WEB_URL}"`), "…and the same web files");
-  ok(text.includes("tar -xzf doklin-cloud-web.tar.gz"), "…unpacked beside it");
+  const example = fs.readFileSync(path.join(repoRoot, "cloud-worker", "wrangler.toml.example"), "utf8");
 
   const workerSource = fs.readFileSync(path.join(repoRoot, "cloud-worker", "src", "version.ts"), "utf8");
   const date = workerSource.match(/^export const COMPATIBILITY_DATE = "(.+)";$/m)?.[1];
   eq(date, DATE, "the test's date is the worker's");
-  ok(text.includes(`COMPATIBILITY_DATE="${date}"`), "the script pins the date from the worker's source");
+  ok(example.includes(`compatibility_date = "${date}"`), "the template pins the date from the worker's source");
 
-  for (const endpoint of [
-    "https://notes.example.com",
-    "https://doklin-sherin-notes.sherin.workers.dev",
-    "https://a.b.c.workers.dev",
-    "NOTES.example.com:8443/api/meta",
-    "https://x.y.z.example.co.uk",
-  ]) {
-    const shell = names(endpoint);
-    const ts = deploymentNames(endpoint);
-    eq(shell.worker, ts.worker, `${endpoint}: the script and the app agree on the worker`);
-    eq(shell.bucket, ts.bucket, `${endpoint}: …and on the bucket`);
-    eq(shell.database, ts.database, `${endpoint}: …and on the database`);
-    eq(shell.domain, ts.domain ?? "", `${endpoint}: …and on the routing`);
-    eq(shell.certain, ts.certain ? "1" : "0", `${endpoint}: …and on how sure they are`);
-  }
-
-  // The overrides are the no-terminal escape hatch each confirmation loop
-  // points at, so each one has to actually reach the name it claims to set.
-  const overridden = Object.fromEntries(
-    execFileSync("sh", [script, "--names", "https://notes.example.com"], {
-      encoding: "utf8",
-      env: { ...process.env, WORKER_NAME: "w", BUCKET_NAME: "b", D1_NAME: "d" },
-    })
-      .trim()
-      .split("\n")
-      .map((line) => line.split("=")),
-  );
-  eq(overridden.worker, "w", "WORKER_NAME= overrides the worker");
-  eq(overridden.bucket, "b", "BUCKET_NAME= overrides the bucket");
-  eq(overridden.database, "d", "D1_NAME= overrides the database");
-
-  // The binding the whole phase exists to deploy. The database is the
-  // domain's own: the script finds it and never makes one.
-  ok(text.includes('binding = "DB"'), "the script writes the D1 binding");
-  ok(text.includes('database_name = "$DATABASE"'), "…with the name it confirmed");
-  ok(text.includes('database_id = "$DATABASE_ID"'), "…and the id it read off the account");
-  ok(text.includes("d1 list --json"), "the id comes from the account, never from a guess");
-  ok(!/d1 create/.test(text), "a missing database is refused, never created");
-  ok(/no D1 database named/.test(text), "…and says which name it looked for");
-
-  // The loop catchers: the script writes the same [[ratelimits]] blocks as
-  // the setup prompt — names, namespaces and numbers — and so does the
-  // template a deploy by hand starts from. Their names are the ones the
-  // worker reads.
+  // The loop catchers: the setup prompt and the template write the same
+  // [[ratelimits]] blocks — names, namespaces and numbers. Their names are
+  // the ones the worker reads.
   const ratelimits = (toml) =>
     [...toml.matchAll(/^\[\[ratelimits\]\]\nname = "(\w+)"\nnamespace_id = "(\d+)"\nsimple = \{ limit = (\d+), period = (\d+) \}$/gm)].map(
       (m) => m.slice(1).join(" "),
@@ -330,8 +219,6 @@ eq(
   const fromPrompt = ratelimits(setup({ kind: "domain", domain: "notes.example.com" }));
   eq(fromPrompt.length, 2, `the setup prompt writes both blocks: ${JSON.stringify(fromPrompt)}`);
   eq(JSON.stringify(ratelimits(setup({ kind: "workers-dev", name: "sherin-notes" }))), JSON.stringify(fromPrompt), "on a workers.dev address too");
-  eq(JSON.stringify(ratelimits(text)), JSON.stringify(fromPrompt), "the script writes the prompt's blocks, verbatim");
-  const example = fs.readFileSync(path.join(repoRoot, "cloud-worker", "wrangler.toml.example"), "utf8");
   eq(JSON.stringify(ratelimits(example)), JSON.stringify(fromPrompt), "…and so does the template");
   eq(new Set(fromPrompt.map((b) => b.split(" ")[1])).size, 2, "each binding has a namespace of its own");
   const envSource = fs.readFileSync(path.join(repoRoot, "cloud-worker", "src", "env.ts"), "utf8");
@@ -341,14 +228,13 @@ eq(
 
   // The web directory: the archive unpacks to the directory every writer of
   // wrangler.toml names, which is the one the bundle script writes, and the
-  // release attaches the archive under the name both downloads use.
+  // release attaches the archive under the name the setup prompt downloads.
   const assets = (toml) => toml.match(/^\[assets\]\ndirectory = "([^"]+)"$/m)?.[1];
   const bundler = fs.readFileSync(path.join(repoRoot, "scripts", "bundle-worker.mjs"), "utf8");
   const webDir = bundler.match(/^export const WEB_DIR = "([^"]+)";$/m)?.[1];
   ok(webDir, "the bundle script names its web directory");
   eq(assets(setup({ kind: "domain", domain: "notes.example.com" })), webDir, "the setup prompt serves the bundle script's web directory");
   eq(assets(setup({ kind: "workers-dev", name: "sherin-notes" })), webDir, "on a workers.dev address too");
-  eq(assets(text), webDir, "…and so does the update script");
   eq(assets(example), webDir, "…and the template");
 
   // The daily sweep's trigger, the same line from every writer.
@@ -356,9 +242,9 @@ eq(
   const fromSetup = crons(setup({ kind: "domain", domain: "notes.example.com" }));
   ok(fromSetup && JSON.parse(fromSetup).length === 1, `the setup prompt declares one daily trigger: ${fromSetup}`);
   eq(crons(setup({ kind: "workers-dev", name: "sherin-notes" })), fromSetup, "on a workers.dev address too");
-  eq(crons(text), fromSetup, "…and so does the update script");
   eq(crons(example), fromSetup, "…and the template");
   ok(/^\s+async scheduled\(/m.test(fs.readFileSync(path.join(repoRoot, "cloud-worker", "src", "index.ts"), "utf8")), "the worker answers it");
+  eq(path.basename(WORKER_BUNDLE_URL), "doklin-cloud-worker.js", "the release asset's name");
   eq(path.basename(WORKER_WEB_URL), "doklin-cloud-web.tar.gz", "the release asset's name");
   const release = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
   ok(release.includes(`-czf release-assets/doklin-cloud-web.tar.gz -C cloud-worker/dist ${webDir}`), "the release attaches the directory, archived under its own name");

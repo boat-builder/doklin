@@ -1,7 +1,8 @@
 // Who is in the workspace and how they got in, through the real screens
 // against the harness worker: the people, an invite made, made again from
 // further down and withdrawn, a role given and taken back, this iPhone among
-// Sherin's devices and a line for another, an agent added and removed, who else
+// Sherin's devices and a line for another, the worker's update with a token
+// refused, an agent added and removed, who else
 // is here, and sharing in place: a folder of My files shared with somebody,
 // renamed, stopped, deleted for everyone and restored; a document shared on
 // its own; a folder somebody else shares, found under Shared with me, copied
@@ -201,6 +202,22 @@ final class PeopleUITests: UITestCase {
         record("a line for another device")
         reveal(marked("once-done"), "Done under the code").tap()
         expect(marked("device-add"), "Add a device, again")
+        back()
+
+        // The worker, the superadmin's to update: what the domain runs, and
+        // Cloudflare connected once — a token Cloudflare won't place for it
+        // is refused in words. (The harness reaches neither GitHub nor
+        // Cloudflare.)
+        open("Update the worker")
+        let version = expect(marked("worker-version"), "what the worker runs")
+        XCTAssertTrue(version.label.hasPrefix("v"), version.label)
+        expect(words("be read from GitHub"), "no release to read from the harness")
+        expect(words("Make the token on Cloudflare"), "the steps to a token")
+        type("harness-token-0123456789abcdef", into: expect(app.secureTextFields["worker-token"], "the token's field"))
+        record("a Cloudflare token, pasted")
+        marked("worker-connect").tap()
+        expect(words("which account this token is for"), "the token refused, and why")
+        record("a token Cloudflare won't place")
         back()
 
         // Agents: one added, its login shown once, then removed.

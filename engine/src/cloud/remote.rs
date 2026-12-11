@@ -1151,8 +1151,8 @@ pub enum StepFailure {
     Remote(RemoteError),
 }
 
-/// `GET /api/worker` (cloud-worker/src/update.ts `status`; change both:
-/// src/cloud.ts, Payloads.swift).
+/// `GET /api/worker` (cloud-worker/src/update.ts `status`; change all
+/// three: cloud-worker/src/wire.ts, ios/DoklinKit/…/Payloads.swift).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerAnswer {

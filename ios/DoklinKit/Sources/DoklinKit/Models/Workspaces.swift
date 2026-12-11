@@ -416,7 +416,7 @@ public final class Workspaces {
             redeemed = try await Engine.shared.call("cloud_redeem", ["endpoint": .string(endpoint), "code": .string(code)])
             bought = (endpoint, code, redeemed)
         }
-        joining = CloudProgress(root: "", kind: "download", done: 0, total: 0)
+        joining = CloudProgress(root: "", kind: "download", done: 0, total: 0, step: nil)
         defer { joining = nil }
         let root: String
         do {
@@ -547,7 +547,8 @@ public final class Workspaces {
                 }
             }
         case "cloud-progress":
-            if let progress = event.decode(CloudProgress.self), joining != nil { joining = progress }
+            // A join's download; the worker's update is heard on its own screen.
+            if let progress = event.decode(CloudProgress.self), progress.kind != "worker", joining != nil { joining = progress }
         case "cloud-conflict":
             if let conflict = event.decode(CloudConflict.self) {
                 say(conflict.root, "\(conflict.by) and this iPhone both changed \(DocLinks.name(of: conflict.path)) — both versions are kept, the other one beside it.", path: conflict.conflictPath)

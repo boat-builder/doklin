@@ -260,7 +260,7 @@ export type MetaAnswer = {
 /** `GET /api/worker` (update.ts), the superadmin's: what this worker runs,
  *  whether it holds a Cloudflare token to update itself with, the latest
  *  release (null when GitHub couldn't say), and the update under way or the
- *  last one. Change both: engine/src/cloud/remote.rs `WorkerAnswer`,
+ *  last one. Change all three: engine/src/cloud/remote.rs `WorkerAnswer`,
  *  ios/DoklinKit/…/Payloads.swift. */
 export type WorkerAnswer = {
   version: number;

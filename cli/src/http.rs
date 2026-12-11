@@ -284,7 +284,7 @@ pub fn too_old(domain: &str) -> Failure {
     Failure {
         exit: 7,
         message: format!(
-            "the worker on {} is too old for this command — the workspace's owner can update it from Doklin's Cloud panel",
+            "the worker on {} is too old for this command — the workspace's superadmin updates it with Update the worker, in the Doklin app's Cloud panel or the iPhone's Settings",
             domain
         ),
         status: None,

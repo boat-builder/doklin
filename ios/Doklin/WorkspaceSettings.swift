@@ -182,6 +182,17 @@ struct SettingsView: View {
     /// The workspace's switch for phones as just set here, until the status
     /// says so too.
     @State private var telling: Bool?
+    /// What the worker runs and the latest release's, for the superadmin.
+    @State private var worker: WorkerUpdateModel
+
+    init(workspace: Workspace, path: Binding<[Route]>) {
+        self.workspace = workspace
+        _path = path
+        _worker = State(initialValue: WorkerUpdateModel(workspace: workspace))
+    }
+
+    /// The superadmin's: the worker, the plan, the phones' switch.
+    private var manages: Bool { workspace.status?.can.contains("workspace.manage") == true }
 
     var body: some View {
         List {
@@ -196,6 +207,7 @@ struct SettingsView: View {
                 plan
                 cutOffs
                 tellsPhones
+                updatesWorker
             } header: {
                 Text(workspace.domain)
             } footer: {
@@ -245,6 +257,8 @@ struct SettingsView: View {
         .navigationTitle(workspace.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { banners = await device.banners() }
+        // Again on the way back from updating it.
+        .task(id: "\(manages) \(path.count)") { if manages, path.last != .worker { await worker.load() } }
         .onChange(of: workspace.status?.push.on) { _, _ in telling = nil }
         .confirmationDialog(
             "Remove \(workspace.name) from this \(device.kind)?",
@@ -364,6 +378,25 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings-push")
             }
+        }
+    }
+
+    /// Update the worker, for the superadmin: what the domain runs and, when
+    /// a release brings a newer one, what it would go to.
+    @ViewBuilder private var updatesWorker: some View {
+        if manages {
+            NavigationLink(value: Route.worker) {
+                HStack {
+                    Label(WorkerWords.title, systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if let answer = worker.answer {
+                        Text(worker.target.map { "v\(answer.version) → v\($0.worker)" } ?? "v\(answer.version)")
+                            .foregroundStyle(worker.target == nil ? Theme.text3 : Theme.warnInk)
+                            .monospacedDigit()
+                    }
+                }
+            }
+            .accessibilityIdentifier("settings-worker")
         }
     }
 

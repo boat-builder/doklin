@@ -11,11 +11,14 @@
 //
 // A worker that is NEWER than this app is the other way round — the card
 // says so and points at the Doklin release instead.
+//
+// The iPhone says the same (`WorkerWords`, ios/DoklinKit/…/WorkerUpdate.swift):
+// change both.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import type { CloudWorker } from "./backend";
-import { BUNDLED_WORKER_VERSION, workerAhead, workerBehind, type CloudStatus, type WorkerProgress } from "./cloud";
+import { BUNDLED_WORKER_VERSION, workerAhead, workerBehind, workerStepLine, type CloudStatus, type WorkerProgress } from "./cloud";
 import { useDismiss } from "./dismiss";
 import { RELEASES_PAGE } from "./updater";
 
@@ -32,23 +35,6 @@ function CloseIcon() {
 const CLOUDFLARE_DASHBOARD = "https://dash.cloudflare.com/";
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
-/** What an update under way is doing, in a line. */
-function stepLine(p: WorkerProgress): string {
-  const files = p.total - 3;
-  switch (p.step) {
-    case "files":
-      return `Sending the new worker’s files — ${Math.min(p.done, files)} of ${files}…`;
-    case "stage":
-      return "Putting the new worker beside the running one…";
-    case "check":
-      return "Checking that the new worker answers as it should…";
-    case "switch":
-      return "Switching everyone to the new worker…";
-    case "done":
-      return "Done.";
-  }
-}
 
 export default function WorkerUpdate({
   worker,
@@ -138,6 +124,8 @@ export default function WorkerUpdate({
     explain = "Doklin was built for a newer worker. Sync still works; the update brings the worker up to what this app expects.";
   } else if (target) {
     explain = `Doklin ${target.tag} brings a newer worker.`;
+  } else if (answer && !answer.latest) {
+    explain = "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while.";
   } else if (answer) {
     explain = "Up to date: this is the latest release’s worker.";
   } else {
@@ -249,8 +237,8 @@ export default function WorkerUpdate({
               </div>
             </>
           ) : progress ? (
-            <div className="cloud-progress" role="progressbar" aria-label={stepLine(progress)} data-testid="worker-progress">
-              <div className="cloud-progress-text">{stepLine(progress)}</div>
+            <div className="cloud-progress" role="progressbar" aria-label={workerStepLine(progress)} data-testid="worker-progress">
+              <div className="cloud-progress-text">{workerStepLine(progress)}</div>
               <div className="cloud-progress-bar">
                 <span style={{ width: `${Math.round((100 * progress.done) / Math.max(1, progress.total))}%` }} />
               </div>

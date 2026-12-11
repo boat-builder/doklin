@@ -296,14 +296,14 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(words(.pending), "This iPhone has not signed up with notes.example.com yet. It does the next time it reaches it.")
         XCTAssertEqual(words(.off), "Notifications are turned off for Doklin in this iPhone’s Settings.")
         XCTAssertEqual(
-            words(.workerBehind), "This workspace’s worker needs an update before it can notify this iPhone. Maya can update it from a Mac."
+            words(.workerBehind), "This workspace’s worker needs an update before it can notify this iPhone. Maya can update it."
         )
         XCTAssertEqual(
-            words(.workerBehind, manages: true), "This workspace’s worker needs an update before it can notify this iPhone. Update it from a Mac."
+            words(.workerBehind, manages: true), "This workspace’s worker needs an update before it can notify this iPhone. Update the worker, above."
         )
         XCTAssertEqual(
             words(.workerBehind, superadmin: nil),
-            "This workspace’s worker needs an update before it can notify this iPhone. Whoever set the domain up can update it from a Mac."
+            "This workspace’s worker needs an update before it can notify this iPhone. Whoever set the domain up can update it."
         )
         XCTAssertEqual(
             words(.unregistered(PushWords.noAddress("no valid “aps-environment” entitlement string found for application", device: "iPhone"))),
