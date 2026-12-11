@@ -23,6 +23,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import { Lexer } from "marked";
 import { build } from "vite";
 import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
@@ -9132,6 +9133,72 @@ await test("index: changes stored one after another stay one layer over the inde
     assert.deepEqual(index.all().map((e) => e.fid).sort(), fresh.all().map((e) => e.fid).sort(), `${where}: all`);
   }
   assert.ok(flat > 100 && built > 0, `changes were folded together (${flat} times), and built afresh once they were many (${built} times)`);
+});
+
+await test("links: each link of a note is read where its text holds it, and reading only the sources that can hold a link finds every one", async () => {
+  const { linksIn } = checks;
+  let seed = 0x5eed;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+  const below = (n) => 1 + Math.floor(rand() * n);
+  // Notes as people and agents write them: the same link more than once,
+  // and copies of links in code, which are no links.
+  const links = ["[the plan](<Q3 plan.md>)", "[notes](notes.md)", "[Brief #5](Brief%20%235.md)", "[up](../Other/Up.md)", "[a source](https://example.com/a)",
+    "[its page](https://doklin.cc/open#d=n.example.com&w=w1&f=f-1)", "[**bold** words](Deep/Note.md)", "[📄 Title](<2026-01-01 Note.md>)", "[part](notes.md#part)", "[`code` words](x.md)"];
+  const words = ["words", "more words", "a line of prose", "**strong**", "*em*", "`code`", "`a [copy](notes.md) in code`", "&amp;", "<!-- a comment -->", "x_y", "a, b; c."];
+  const inline = () => Array.from({ length: below(5) }, () => (rand() < 0.3 ? pick(links) : pick(words))).join(" ");
+  const lines = (n, first = "", next = first) => Array.from({ length: n }, (_, i) => (i === 0 ? first : next) + inline()).join("\n");
+  const blocks = [
+    () => lines(below(3)),
+    () => `${"#".repeat(below(3))} ${inline()}`,
+    () => Array.from({ length: below(4) }, () => lines(below(2), "- ", "  ")).join("\n"),
+    () => Array.from({ length: below(3) }, (_, i) => lines(below(2), `${i + 1}. `, "   ")).join("\n"),
+    () => Array.from({ length: below(3) }, () => lines(1, pick(["- [ ] ", "- [x] "]))).join("\n"),
+    () => `- ${inline()}\n  - ${inline()}\n  - ${lines(2, "", "    ")}\n- ${inline()}`,
+    () => lines(below(3), "> "),
+    () => `| a | b |\n|---|---|\n${Array.from({ length: below(3) }, () => `| ${inline()} | ${inline()} |`).join("\n")}`,
+    () => `\`\`\`\n${lines(below(2))}\n\`\`\``,
+    () => "---",
+    () => "<!-- freeze: header -->",
+  ];
+  // The inline links the renderer's whole reading of the note has.
+  const inlineLinks = (md) => {
+    const out = [];
+    const walk = (tokens) => {
+      for (const t of tokens) {
+        if (t.type === "link" && t.raw.startsWith("[") && t.raw.endsWith(")")) out.push(t.href);
+        if (t.type === "table") for (const cell of [...t.header, ...t.rows.flat()]) walk(cell.tokens);
+        for (const key of ["tokens", "items"]) if (Array.isArray(t[key])) walk(t[key]);
+      }
+    };
+    walk(new Lexer({ gfm: true }).lex(md));
+    return out;
+  };
+  let read = 0;
+  for (let round = 0; round < 800; round++) {
+    const md = Array.from({ length: below(10) }, () => pick(blocks)()).join("\n\n");
+    const got = linksIn(md);
+    assert.deepEqual(got.map((l) => l.href), inlineLinks(md), `the links of ${JSON.stringify(md)}`);
+    got.forEach((link, k) => {
+      read += 1;
+      assert.ok(link.at, `link ${k} of ${JSON.stringify(md)} is not placed`);
+      // It is where its text is when changing its address there changes it,
+      // and no other.
+      const mark = `moved-${k}.md`;
+      const again = linksIn(md.slice(0, link.at.dest[0]) + mark + md.slice(link.at.dest[1]));
+      assert.deepEqual(
+        again.map((l) => l.href),
+        got.map((l, j) => (j === k ? mark : l.href)),
+        `link ${k} of ${JSON.stringify(md)} is placed at ${JSON.stringify(link.at)}, which is not where it is`,
+      );
+    });
+  }
+  assert.ok(read > 5000, `links read: ${read}`);
 });
 
 await test("links: a note said to link only to the web holds no link to a document or a page, whatever its markdown", async () => {
