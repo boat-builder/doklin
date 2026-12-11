@@ -654,18 +654,24 @@ export function listTree(index: Index, dir: string, deep: boolean): Listing {
 
   for (const entry of dir ? index.under(dir) : index.all()) {
     const { file } = entry;
-    const lower = file.path.toLowerCase();
+    const path = file.path;
     // A board's file is the apps' alone: not a row, and no folder by itself.
-    if (isBoardsFile(file.path)) continue;
-    const rel = file.path.slice(prefix.length);
-    const segs = rel.split("/");
-    // Each folder between here and the file: all of them when deep, the first otherwise.
-    for (let i = 1; i < segs.length && (deep || i === 1); i += 1) {
-      const folder = file.path.slice(0, prefix.length + segs.slice(0, i).join("/").length);
-      if (!folders.has(folder.toLowerCase())) folders.set(folder.toLowerCase(), folder);
+    if (isBoardsFile(path)) continue;
+    // Each folder between here and the file: all of them when deep, the
+    // first otherwise. A folder is kept with every one above it, so the
+    // walk up from the file's own stops at the first one kept.
+    const first = path.indexOf("/", prefix.length);
+    if (first >= 0) {
+      const missing: string[] = [];
+      for (let end = deep ? path.lastIndexOf("/") : first; end >= first; end = path.lastIndexOf("/", end - 1)) {
+        const folder = path.slice(0, end);
+        if (folders.has(folder.toLowerCase())) break;
+        missing.push(folder);
+      }
+      for (let i = missing.length - 1; i >= 0; i -= 1) folders.set(missing[i].toLowerCase(), missing[i]);
+      if (!deep) continue;
     }
-    if (!deep && segs.length > 1) continue;
-    if (lower.endsWith(META_SUFFIX)) continue;
+    if (path.slice(-META_SUFFIX.length).toLowerCase() === META_SUFFIX) continue;
 
     const { stem, version } = nameOf(file.path);
     const key = stem.toLowerCase();
