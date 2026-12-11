@@ -1080,6 +1080,13 @@ impl HttpRemote {
         self.worker_answer(res).await
     }
 
+    /// `GET /api/usage`: what the Cloudflare account has used, the
+    /// superadmin's and the owners' to see (cloud-worker/src/usage.ts).
+    pub async fn usage(&self) -> Result<UsageAnswer, StepFailure> {
+        let res = self.auth(self.client.get(self.url("usage"))).send().await;
+        self.worker_answer(res).await
+    }
+
     /// `GET /api/meta` of a version Cloudflare sends nobody to yet, reached
     /// by the override `header` names — or, with none, of whichever version
     /// answers: the WORKER_VERSION it runs and its database's schema, or
@@ -1110,8 +1117,9 @@ impl HttpRemote {
         version.map(|n| (n, d1)).ok_or_else(|| "it answered something that isn't Doklin's worker".to_string())
     }
 
-    /// A worker-update route's answer: its JSON, or why not and whether
-    /// asking again may help.
+    /// The answer of a route where the worker asks Cloudflare or GitHub for
+    /// the caller (its update, the account's usage): its JSON, or why not
+    /// and whether asking again may help.
     async fn worker_answer<T: serde::de::DeserializeOwned>(&self, res: reqwest::Result<reqwest::Response>) -> Result<T, StepFailure> {
         let res = res.map_err(|e| StepFailure::Again(format!("the domain couldn't be reached ({})", e)))?;
         let status = res.status().as_u16();
@@ -1186,6 +1194,75 @@ pub struct WorkerUpdateRow {
     pub by: String,
     pub at: u64,
     pub error: Option<String>,
+}
+
+/// `GET /api/usage` (cloud-worker/src/usage.ts): what the Cloudflare account
+/// has used, as its analytics count it, against the plan's allowances. The
+/// engine only carries it to the Cloud panel. Change all three:
+/// cloud-worker/src/wire.ts `UsageAnswer`, ios/DoklinKit/…/Payloads.swift.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageAnswer {
+    pub plan: super::pace::Plan,
+    /// When Cloudflare was asked, ms.
+    pub at: u64,
+    /// Today and the 30 UTC days before it, oldest first.
+    pub days: Vec<UsageDay>,
+    /// Bytes in the domain's database, and in every database on the account.
+    pub database: UsageShare,
+    /// Bytes in the domain's bucket, and in every bucket on the account.
+    pub bucket: UsageShare,
+    pub objects: u64,
+    /// The UTC month R2's operations are counted from: "2026-12-01".
+    pub month: String,
+    pub class_a: UsageShare,
+    pub class_b: UsageShare,
+    pub allowances: UsageAllowances,
+}
+
+/// One number, the domain's and the whole account's it is part of.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageShare {
+    pub domain: u64,
+    pub account: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageDay {
+    /// "2026-12-11", a UTC day.
+    pub day: String,
+    pub requests: UsageShare,
+    /// The domain's worker's requests Cloudflare cut off.
+    pub cut_off: u64,
+    /// CPU per request of the domain's worker, ms: the median and the
+    /// slowest 1%'s least. None on a day it answered nothing.
+    pub cpu_median: Option<f64>,
+    pub cpu_slowest: Option<f64>,
+    pub rows_read: UsageShare,
+    pub rows_written: UsageShare,
+}
+
+/// How much the plan allows, and over a UTC "day" or "month".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageAllowance {
+    pub amount: u64,
+    pub per: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageAllowances {
+    pub requests: UsageAllowance,
+    pub rows_read: UsageAllowance,
+    pub rows_written: UsageAllowance,
+    pub database: u64,
+    pub databases: u64,
+    pub bucket: u64,
+    pub class_a: u64,
+    pub class_b: u64,
+    /// None on a plan that gives far more than Doklin's requests take.
+    pub cpu_ms: Option<u64>,
 }
 
 fn http_client() -> reqwest::Client {

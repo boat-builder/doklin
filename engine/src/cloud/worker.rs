@@ -203,6 +203,24 @@ pub(crate) fn describe(domain: &str, e: StepFailure) -> String {
     }
 }
 
+/// Why the account's usage couldn't be read, in a sentence. The worker's
+/// own (`Said`) says what is missing — a token, or the analytics permission
+/// on it — and whose it is to add.
+pub(crate) fn describe_usage(domain: &str, e: StepFailure) -> String {
+    match e {
+        StepFailure::Said(said) => said,
+        StepFailure::Again(why) => format!("{} couldn't say just now ({}). Try again in a moment.", domain, why),
+        StepFailure::Slowed(seconds) => format!("{} asks this device to slow down — try again in {} seconds.", domain, seconds),
+        StepFailure::Remote(RemoteError::Forbidden) => "Only the workspace's superadmin and owners can see its Cloudflare usage.".to_string(),
+        // A worker from before v63 has no /api/usage.
+        StepFailure::Remote(RemoteError::NotFound) => format!(
+            "{}'s worker is older than this app, so it can't show the usage yet. It does once the worker is updated.",
+            domain
+        ),
+        StepFailure::Remote(other) => flows::describe(domain, other.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

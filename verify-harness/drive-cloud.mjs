@@ -113,7 +113,7 @@ const lastVersionCall = async (cmd) => (await versionCalls(cmd)).at(-1) ?? null;
 const dialog = (label) => page.locator(`[role="dialog"][aria-label="${label}"]`);
 const tid = (id) => page.locator(`[data-testid="${id}"]`);
 /** Everything the superadmin may do: what the domain answers this Mac by default. */
-const SUPERADMIN_CAN = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "workspace.manage"];
+const SUPERADMIN_CAN = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "usage.see", "workspace.manage"];
 const status = (over = {}) => ({
   root: "/docs",
   domain: "notes.example.com",
@@ -686,6 +686,7 @@ step(
     versionLine.includes(`v${WORKER_VERSION}`) &&
     scopeNote.includes("to the one worker doklin-notes-example-com") &&
     scopeNote.includes("tick Editor on the Workers row") &&
+    scopeNote.includes("Read on Account Analytics") &&
     refusedConnect &&
     workerConnectCall?.args.paste === CF_PASTE &&
     workerConnectCall?.args.root === "/docs" &&
@@ -701,6 +702,105 @@ await poll(async () => (await dialog("Update the worker").count()) === 0);
 await page.evaluate((v) => {
   window.__cloud.workerVersion = v;
 }, WORKER_VERSION);
+
+/* 12b — Cloudflare usage: the panel's door, the account's month in charts
+   with the database first, the numbers by day, and a refusal said as the
+   worker said it */
+const DAY_MS = 86_400_000;
+const usageAnswer = (plan = "free") => {
+  const now = Date.now();
+  const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const days = Array.from({ length: 31 }, (_, k) => {
+    const i = 30 - k;
+    const busy = i === 1;
+    const written = busy ? 61950 : 1200 + ((k * 37) % 9) * 420;
+    const read = busy ? 360290 : 26000 + ((k * 53) % 11) * 9000;
+    const requests = busy ? 6900 : 1800 + ((k * 29) % 7) * 310;
+    return {
+      day: ymd(now - i * DAY_MS),
+      requests: { domain: requests, account: requests + 1200 + ((k * 17) % 5) * 300 },
+      cutOff: busy ? 60 : 0,
+      cpuMedian: 2 + ((k * 13) % 6) / 4,
+      cpuSlowest: busy ? 76 : 18 + ((k * 7) % 9) * 2.5,
+      rowsRead: { domain: read, account: read },
+      rowsWritten: { domain: written, account: written },
+    };
+  });
+  const paid = plan === "paid";
+  return {
+    plan,
+    at: now,
+    days,
+    database: { domain: 7467008, account: 7487488 },
+    bucket: { domain: 86217994, account: 86218994 },
+    objects: 2708,
+    month: `${ymd(now).slice(0, 7)}-01`,
+    classA: { domain: 11264, account: 11264 },
+    classB: { domain: 57730, account: 57735 },
+    allowances: {
+      requests: paid ? { amount: 10_000_000, per: "month" } : { amount: 100_000, per: "day" },
+      rowsRead: paid ? { amount: 25_000_000_000, per: "month" } : { amount: 5_000_000, per: "day" },
+      rowsWritten: paid ? { amount: 50_000_000, per: "month" } : { amount: 100_000, per: "day" },
+      database: paid ? 10e9 : 500e6,
+      databases: 5e9,
+      bucket: 10e9,
+      classA: 1_000_000,
+      classB: 10_000_000,
+      cpuMs: paid ? null : 10,
+    },
+  };
+};
+await setStatuses([status()]);
+await page.evaluate((answer) => {
+  window.__cloud.usage_ = { answer, error: null };
+}, usageAnswer());
+await tid("sync-status").click();
+await poll(async () => (await tid("open-usage").count()) === 1);
+await tid("open-usage").click();
+await poll(async () => (await dialog("Cloudflare usage").count()) === 1);
+await poll(async () => (await page.locator(".usage-chart").count()) === 4);
+const usageText = await dialog("Cloudflare usage").textContent();
+const sections = await page.locator(".usage-section .cloud-section-label").allTextContents();
+const usageCall = await lastCall("cloud_usage");
+await settle(500);
+await page.screenshot({ path: SHOTS + "cloud-04b-usage.png" });
+const firstChart = page.locator(".usage-chart svg").first();
+const chartBox = await firstChart.boundingBox();
+await firstChart.hover({ position: { x: chartBox.width - 14, y: chartBox.height / 2 } });
+await poll(async () => (await page.locator(".usage-tip").count()) === 1);
+const tip = await page.locator(".usage-tip").textContent();
+await page.locator(".view-toggle-seg", { hasText: "Numbers" }).click();
+await poll(async () => (await page.locator(".usage-table tbody tr").count()) === 31);
+const firstRow = await page.locator(".usage-table tbody tr").first().textContent();
+await settle(300);
+await page.screenshot({ path: SHOTS + "cloud-04b-usage-numbers.png" });
+const REFUSAL = "Cloudflare won’t show its analytics to the worker’s token. On Cloudflare, under Manage Account → Account API Tokens, edit the token you connected and add Account Analytics with Read.";
+await page.evaluate((error) => {
+  window.__cloud.usage_.error = error;
+}, REFUSAL);
+await tid("usage-refresh").click();
+await poll(async () => (await tid("usage-error").count()) === 1);
+const refusal = await tid("usage-error").textContent();
+step(
+  "usage: the Cloud panel opens Cloudflare usage — the database first, rows written against 100,000 a day with the busiest day, Cloudflare's cut-offs, CPU against 10 ms, R2 against the free month — the numbers by day newest first, and a refusal in the worker's words",
+  usageCall?.args.root === "/docs" &&
+    sections.join("|") === "Database (D1)|Worker|Files (R2)" &&
+    usageText.includes("busiest 62K on") &&
+    usageText.includes("62% of the day’s 100,000") &&
+    usageText.includes("100,000 a day") &&
+    usageText.includes("Cloudflare cut off 60 of the worker’s requests in these 31 days") &&
+    usageText.includes("10 ms") &&
+    usageText.includes("86 MB of 10 GB free") &&
+    usageText.includes("11.3K of 1 million free") &&
+    !usageText.includes("This domain’s part") &&
+    tip.includes("Today, so far") &&
+    tip.includes("of 100,000 a day") &&
+    firstRow.startsWith("Today") &&
+    refusal === REFUSAL,
+  `${sections.join("|")} / ${tip} / ${firstRow} / ${usageText}`,
+);
+await page.keyboard.press("Escape");
+await poll(async () => (await dialog("Cloudflare usage").count()) === 0);
 
 /* 13 — pending deletes: toast → Review… → the panel lists the paths → confirm */
 await setStatuses([status({ phase: "pending-deletes", pendingDeletes: 6 })]);
@@ -1721,7 +1821,7 @@ await poll(async () => (await dialog("People, devices and agents").count()) === 
    codes nobody has used, they may replace their own and one for somebody who
    has never signed in; one for a person who has is that person's, or the
    superadmin's, so no New code is offered for it */
-const OWNER_CAN = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage"];
+const OWNER_CAN = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "usage.see"];
 const peopleBefore = await page.evaluate(() => window.__cloud.people);
 const pendingCode = (id, memberId, email) => ({
   id,

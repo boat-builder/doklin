@@ -95,6 +95,7 @@ export default function CloudPanel({
   onRedeem,
   onAddDevice,
   onUpdateWorker,
+  onOpenUsage,
   onOpenPublished,
   onOpenExternal,
   onWorkspaceHistory,
@@ -120,6 +121,9 @@ export default function CloudPanel({
   /** The Devices tab, where a code for another device is made (CloudDevices.tsx). */
   onAddDevice?: () => void;
   onUpdateWorker?: () => void;
+  /** Cloudflare usage (UsageView.tsx): what the account used against the
+   *  plan, for whoever may see it (`usage.see`). */
+  onOpenUsage?: () => void;
   /** The list of every published page (PublishedPages.tsx). */
   onOpenPublished: () => void;
   onOpenExternal: (url: string) => void;
@@ -620,6 +624,14 @@ export default function CloudPanel({
         <p className="cloud-hint" data-testid="usage-line">
           {usageLine(cloud.usage, device)}
         </p>
+        {onOpenUsage && mayOn(cloud, "usage.see") && (
+          <div className="cloud-actions">
+            <button className="modal-btn" data-testid="open-usage" onClick={onOpenUsage}>
+              Usage on Cloudflare
+            </button>
+            <span className="cloud-hint">Requests, database and storage against the plan, day by day.</span>
+          </div>
+        )}
         {cutOffs && (
           <p className="cloud-hint" data-testid="cut-off-line">
             {cutOffs}

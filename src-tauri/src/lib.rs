@@ -1978,6 +1978,7 @@ pub fn run() {
             cloud::cloud_agent_revoke_machine,
             cloud::cloud_worker_status,
             cloud::cloud_worker_connect,
+            cloud::cloud_usage,
             cloud::cloud_worker_update,
             cloud::cloud_connect,
             cloud::cloud_join,

@@ -243,6 +243,8 @@ struct RouteView: View {
             TagsView(workspace: workspace)
         case .worker:
             WorkerUpdateView(workspace: workspace)
+        case .usage:
+            UsageView(workspace: workspace)
         }
     }
 }

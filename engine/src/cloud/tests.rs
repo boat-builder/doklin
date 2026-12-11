@@ -263,13 +263,14 @@ impl Caller {
             "people.remove",
             "people.roles",
             "agents.manage",
+            "usage.see",
             "people.recover",
             "libraries.recover",
             "workspace.manage",
         ];
         let held = match self {
             Caller::Member => &all[..3],
-            Caller::Owner => &all[..7],
+            Caller::Owner => &all[..8],
             Caller::Superadmin => &all[..],
         };
         held.iter().map(|action| action.to_string()).collect()

@@ -771,6 +771,88 @@ public struct WorkerUpdateRow: Decodable, Equatable, Sendable {
     }
 }
 
+/// What the domain's Cloudflare account has used, as Cloudflare's analytics
+/// count it, against the plan the superadmin said it is on (`cloud_usage`,
+/// the superadmin's and the owners'): the `UsageAnswer` of
+/// cloud-worker/src/wire.ts and engine/src/cloud/remote.rs — change all three.
+public struct UsageAnswer: Decodable, Equatable, Sendable {
+    public let plan: CloudPlan
+    /// When Cloudflare was asked, ms. Its counts lag a few minutes behind.
+    public let at: Int
+    /// Today and the 30 UTC days before it, oldest first: every day of the
+    /// month so far is among them.
+    public let days: [UsageDay]
+    /// Bytes in the domain's database, and in every database on the account.
+    public let database: UsageShare
+    /// Bytes in the domain's bucket, and in every bucket on the account.
+    public let bucket: UsageShare
+    /// Objects in the domain's bucket.
+    public let objects: Int
+    /// The UTC month R2's operations are counted from: "2026-12-01".
+    public let month: String
+    public let classA: UsageShare
+    public let classB: UsageShare
+    public let allowances: UsageAllowances
+}
+
+/// One number, this domain's and the whole Cloudflare account's, which this
+/// domain's is part of: the plan's allowances are the account's.
+public struct UsageShare: Decodable, Equatable, Sendable {
+    public let domain: Int
+    public let account: Int
+
+    public init(domain: Int, account: Int) {
+        self.domain = domain
+        self.account = account
+    }
+}
+
+/// One UTC day: Cloudflare's daily allowances start again at its start.
+public struct UsageDay: Decodable, Equatable, Sendable {
+    /// "2026-12-11".
+    public let day: String
+    /// Requests answered by a worker.
+    public let requests: UsageShare
+    /// This domain's worker's requests Cloudflare stopped part-way, by its
+    /// own count.
+    public let cutOff: Int
+    /// CPU a request of this domain's worker took, in ms: the median, and
+    /// the slowest 1%'s least. nil on a day it answered nothing.
+    public let cpuMedian: Double?
+    public let cpuSlowest: Double?
+    /// D1 rows read and written.
+    public let rowsRead: UsageShare
+    public let rowsWritten: UsageShare
+}
+
+/// How much the plan allows before Cloudflare stops it (Free) or bills it
+/// (Paid), and over how long: "day" or "month", UTC.
+public struct UsageAllowance: Decodable, Equatable, Sendable {
+    public let amount: Int
+    public let per: String
+}
+
+/// The plan's allowances (cloud-worker/src/limits.ts `ALLOWANCES`, their one
+/// source).
+public struct UsageAllowances: Decodable, Equatable, Sendable {
+    public let requests: UsageAllowance
+    public let rowsRead: UsageAllowance
+    public let rowsWritten: UsageAllowance
+    /// Bytes one database may hold.
+    public let database: Int
+    /// Bytes every database on the account may hold together.
+    public let databases: Int
+    /// Bytes R2 holds before it is billed, on either plan.
+    public let bucket: Int
+    /// R2 operations a month before they are billed: class A writes and
+    /// lists, class B reads.
+    public let classA: Int
+    public let classB: Int
+    /// CPU one request may take before Cloudflare stops it, in ms; nil on a
+    /// plan that gives far more than Doklin's requests take.
+    public let cpuMs: Int?
+}
+
 /// `cloud-notified`: what this person was told since this device last showed
 /// them anything, newest first. Each notification is in one of these at most,
 /// and a device that shows no banners (`cloud_set_banners`) hears none.

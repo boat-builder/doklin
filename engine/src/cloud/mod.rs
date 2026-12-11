@@ -1097,6 +1097,14 @@ pub async fn cloud_worker_connect(core: &Arc<Core>, root: String, paste: String)
     call.remote.worker_connect(&paste).await.map_err(|e| worker::describe(&call.domain, e))
 }
 
+/// What the domain's Cloudflare account has used, as Cloudflare's analytics
+/// count it, against its plan's allowances (cloud-worker/src/usage.ts): the
+/// superadmin's and the owners' to see, asked only while they look.
+pub async fn cloud_usage(core: &Arc<Core>, root: String) -> Result<remote::UsageAnswer, String> {
+    let call = workspace_call(core, &root)?;
+    call.remote.usage().await.map_err(|e| worker::describe_usage(&call.domain, e))
+}
+
 /// Update the domain's worker to the latest release, step by step, saying
 /// how far it is in `cloud-progress` (worker.rs). Answers the worker's
 /// status after; the engine then reads the new version off the domain.

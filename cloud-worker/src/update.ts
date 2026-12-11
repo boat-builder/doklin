@@ -6,7 +6,9 @@
 // worker finds itself on the account with it and keeps it as its
 // own secret, `CLOUDFLARE_TOKEN`, set through Cloudflare's API with that same
 // token: no device, no row and no answer ever holds it again. Which account
-// and which worker it found are D1 `settings` rows.
+// and which worker it found are D1 `settings` rows (cloudflare.ts). The same
+// token, with Account Analytics Read beside Editor, is how the apps show what
+// the account has used (usage.ts).
 //
 // An update is the latest Doklin release, never an older one, put beside the
 // running worker and switched to in one step. Workers Free gives a request
@@ -40,14 +42,13 @@
 // limits). Durable Object classes are the one thing a version upload cannot
 // bring: a release that adds one needs the script upload API instead.
 
+import { cloudflare, jsonInit, readPlace, type Answer, type Place } from "./cloudflare";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { withDb } from "./schema";
 import { WORKER_VERSION } from "./version";
 import type { WorkerAnswer } from "./wire";
 
-/** Cloudflare's API. */
-const API = "https://api.cloudflare.com/client/v4";
 /** Doklin's releases: what every domain updates to. `latest` is GitHub's
  *  newest published release, drafts and pre-releases never. */
 export const RELEASES = "https://github.com/boat-builder/doklin/releases";
@@ -142,43 +143,6 @@ async function latestRelease(): Promise<Release | string> {
   if (!res.ok) return `GitHub answered ${res.status} for Doklin's latest release — try again in a moment.`;
   const release = parseRelease(await res.json().catch(() => null));
   return release ?? "Doklin's latest release doesn't describe its worker in a way this worker reads.";
-}
-
-/* ---------- Cloudflare ---------- */
-
-type Answer = { status: number; result: unknown; error: string | null };
-
-/** One call to Cloudflare's API with `token`: its status, its `result`, and
- *  the first error it gave. */
-async function cloudflare(token: string, path: string, init: RequestInit = {}): Promise<Answer> {
-  let res: Response;
-  try {
-    res = await fetch(`${API}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...init.headers } });
-  } catch {
-    return { status: 0, result: null, error: "Cloudflare couldn't be reached" };
-  }
-  const body = (await res.json().catch(() => null)) as { result?: unknown; errors?: { message?: unknown }[] } | null;
-  const said = body?.errors?.find((e) => typeof e?.message === "string")?.message;
-  return { status: res.status, result: body?.result ?? null, error: res.ok ? null : typeof said === "string" ? said : `${res.status}` };
-}
-
-const jsonInit = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify(body),
-});
-
-/** Which account and which worker the stored token updates. */
-type Place = { account: string; script: string };
-
-async function readPlace(env: Env): Promise<Place | null> {
-  const rows = await withDb(env, (db) =>
-    db.prepare("SELECT key, value FROM settings WHERE key IN ('cloudflare.account', 'cloudflare.script')").all<{ key: string; value: string }>(),
-  );
-  const got = new Map((rows?.results ?? []).map((r) => [r.key, r.value]));
-  const account = got.get("cloudflare.account");
-  const script = got.get("cloudflare.script");
-  return account && script ? { account, script } : null;
 }
 
 /** What this domain's worker is called on Cloudflare, as far as the domain

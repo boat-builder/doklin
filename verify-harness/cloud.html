@@ -194,7 +194,7 @@
         joinError: null,
         // What this Mac's credential may do, as the status reports it: every
         // action for the superadmin. A drive narrows it to a member's.
-        can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "workspace.manage"],
+        can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"],
         // The key cloud_mint_token answers: what the setup and recovery
         // prompts carry, and what cloud_recover is asked to trade.
         token: "ab".repeat(32),
@@ -232,6 +232,9 @@
         // string. An update walks its steps as cloud-progress events and
         // leaves the worker at the latest release's.
         worker: { connected: false, script: "doklin-notes-example-com", latest: null, update: null, connectError: null, updateError: null },
+        // What cloud_usage answers (cloud-worker/src/usage.ts), and what it
+        // rejects with instead, when a string. A drive scripts the answer.
+        usage_: { answer: null, error: null },
         wipeResult: 42,
         // The invite the redeem door is scripted with. The engine does the
         // real parsing and the real trade (engine/src/cloud/invite.rs);
@@ -291,7 +294,7 @@
           // device row like anybody's.
           role: "superadmin",
           me: "m-owner",
-          can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "workspace.manage"],
+          can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"],
           deviceId: "d-this-mac",
           // The row in `devices` that is this Mac's own credential: never
           // offered for signing out.
@@ -792,6 +795,10 @@
             case "cloud_set_workspace_push":
               patchStatus(args.root, { push: { on: args.on, signedUp: false } });
               return Promise.resolve(null);
+            case "cloud_usage": {
+              const u = window.__cloud.usage_;
+              return typeof u.error === "string" ? Promise.reject(u.error) : Promise.resolve(u.answer);
+            }
             case "cloud_worker_status":
               return Promise.resolve(workerAnswer());
             case "cloud_worker_connect": {

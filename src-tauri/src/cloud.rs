@@ -177,6 +177,11 @@ pub(crate) async fn cloud_worker_connect(
 }
 
 #[tauri::command]
+pub(crate) async fn cloud_usage(app: AppHandle, root: String) -> Result<cloud::remote::UsageAnswer, String> {
+    cloud::cloud_usage(&core(&app)?, root).await
+}
+
+#[tauri::command]
 pub(crate) async fn cloud_worker_update(app: AppHandle, root: String) -> Result<cloud::remote::WorkerAnswer, String> {
     cloud::cloud_worker_update(&core(&app)?, root).await
 }

@@ -71,7 +71,7 @@ final class WorkerUpdateTests: XCTestCase {
     func testTheTokenIsMadeForTheWorkerTheAnswerNames() {
         XCTAssertEqual(
             WorkerWords.scopeNote("doklin-notes-example-com"),
-            "Under Permission policies, change the scope from Entire Account to the one worker doklin-notes-example-com, and tick Editor on the Workers row — not Workers Scripts (Legacy). Leave everything else as it is, then create it."
+            "Under Permission policies, change the scope from Entire Account to the one worker doklin-notes-example-com, and tick Editor on the Workers row — not Workers Scripts (Legacy). Then add a policy for the Entire Account with Read on Account Analytics, which Cloudflare usage reads its counts with. Leave everything else as it is, then create it."
         )
         XCTAssertTrue(WorkerWords.scopeNote(nil).contains("to this domain’s worker alone,"), "a worker before v62 doesn't say its name")
     }

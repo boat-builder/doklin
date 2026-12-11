@@ -147,6 +147,7 @@ export type CloudAction =
   | "devices.own"
   | "pages.manage"
   | "libraries.recover"
+  | "usage.see"
   | "workspace.manage";
 
 export type CloudStatus = {

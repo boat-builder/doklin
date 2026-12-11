@@ -77,12 +77,12 @@ public enum WorkerWords {
     public static let makeTitle = "Make the token on Cloudflare"
     public static let makeNote =
         "On the account this domain’s worker is on: Manage Account → Account API Tokens → Create Token → Start from scratch."
-    public static let scopeTitle = "Let it edit this worker only"
+    public static let scopeTitle = "Let it edit this worker and read the usage"
     /// Cloudflare's token form, for the worker the answer names (nil: a
     /// worker before v62, which doesn't say).
     public static func scopeNote(_ script: String?) -> String {
         let which = script.map { "the one worker \($0)" } ?? "this domain’s worker alone"
-        return "Under Permission policies, change the scope from Entire Account to \(which), and tick Editor on the Workers row — not Workers Scripts (Legacy). Leave everything else as it is, then create it."
+        return "Under Permission policies, change the scope from Entire Account to \(which), and tick Editor on the Workers row — not Workers Scripts (Legacy). Then add a policy for the Entire Account with Read on Account Analytics, which Cloudflare usage reads its counts with. Leave everything else as it is, then create it."
     }
     public static let pasteTitle = "Paste it here"
     public static let pasteNote =

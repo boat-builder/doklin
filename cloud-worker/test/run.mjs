@@ -939,8 +939,8 @@ await test("key: whoever trades a fresh one becomes the superadmin — the role'
 });
 
 await test("roles: a role is the person's — an owner makes another, and it lands on their very next request", async () => {
-  const AN_OWNER = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage"];
-  const EVERYTHING = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "workspace.manage"];
+  const AN_OWNER = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "usage.see"];
+  const EVERYTHING = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"];
   const role = (id, to, token = OWNER) =>
     call(`/api/auth/members/${id}`, { method: "PATCH", token, body: { role: to } });
   const superadmin = (await call("/api/auth/members", { token: OWNER })).json.members.find((m) => m.role === "superadmin");
@@ -11612,6 +11612,16 @@ async function withCloudflare(world, fn) {
     }
     assert.equal(url.host, "api.cloudflare.com", `nothing else is asked: ${url.href}`);
     const api = url.pathname.replace(/^\/client\/v4/, "");
+    // The Analytics API: what the account used (usage.ts). A token without
+    // Account Analytics Read is refused in GraphQL's way — 200, no data.
+    if (api === "/graphql") {
+      seen.graphql = JSON.parse(init.body);
+      if (seen.auth !== `Bearer ${CF_TOKEN}`) return Response.json({ data: null, errors: [{ message: "Authentication error" }] }, { status: 401 });
+      if (!world.analytics) {
+        return Response.json({ data: null, errors: [{ message: "not authorized for that account", path: ["viewer", "accounts"], extensions: { code: "authz" } }] });
+      }
+      return Response.json({ data: { viewer: { accounts: [world.analytics] } }, errors: null });
+    }
     // A token made for one worker (Editor on Workers, scoped to it): no list
     // of accounts, no domains, no other worker.
     if (world.oneWorker && (api === "/accounts" || api === `/accounts/${CF_ACCOUNT}/workers/domains`)) return reply(null, 403);
@@ -11633,7 +11643,7 @@ async function withCloudflare(world, fn) {
     if (!api.startsWith(scriptAt)) return reply(null, world.accounts.length ? 404 : 403);
     if (seen.auth !== `Bearer ${CF_TOKEN}`) return reply(null, 403);
     const tail = api.slice(scriptAt.length);
-    if (tail === "/settings") return reply({ bindings: [] });
+    if (tail === "/settings") return reply({ bindings: world.bindings ?? [] });
     if (tail === "/secrets" && method === "PUT") {
       if (world.readOnly) return reply(null, 403);
       world.secrets.push(JSON.parse(init.body));
@@ -11962,6 +11972,215 @@ if (bundlePath) {
     });
   });
 }
+
+/* ---------- What the Cloudflare account used (usage.ts) ---------- */
+
+const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+const USAGE_DB = "e9575ca0-0000-4000-8000-0000000000d1";
+const OTHER_DB = "c0a4346c-0000-4000-8000-0000000000d2";
+/** The worker's bindings as Cloudflare's settings list them. */
+const USAGE_BINDINGS = [
+  { name: "CLOUDFLARE_TOKEN", type: "secret_text" },
+  { name: "DATA", type: "r2_bucket", bucket_name: CF_SCRIPT },
+  { name: "DB", type: "d1", id: USAGE_DB, database_id: USAGE_DB },
+];
+/** What Cloudflare's analytics answer, in its shapes: rows in no order, a
+ *  day before the window, another database and another bucket on the
+ *  account, CPU in microseconds. */
+function usageAnalytics(now = Date.now()) {
+  const [today, yesterday, longAgo] = [ymd(now), ymd(now - DAY), ymd(now - 40 * DAY)];
+  return {
+    domainRequests: [
+      { dimensions: { date: yesterday }, quantiles: { cpuTimeP50: 2146, cpuTimeP99: 36995 }, sum: { requests: 2730 } },
+      { dimensions: { date: longAgo }, quantiles: { cpuTimeP50: 1000, cpuTimeP99: 2000 }, sum: { requests: 99 } },
+      { dimensions: { date: today }, quantiles: { cpuTimeP50: 3386, cpuTimeP99: 18624 }, sum: { requests: 1890 } },
+    ],
+    cutOffs: [{ dimensions: { date: yesterday }, sum: { requests: 60 } }],
+    accountRequests: [
+      { dimensions: { date: today }, sum: { requests: 3480 } },
+      { dimensions: { date: yesterday }, sum: { requests: 5580 } },
+    ],
+    rows: [
+      { dimensions: { databaseId: USAGE_DB, date: yesterday }, sum: { rowsRead: 360290, rowsWritten: 61950 } },
+      { dimensions: { databaseId: OTHER_DB, date: yesterday }, sum: { rowsRead: 10, rowsWritten: 50 } },
+      { dimensions: { databaseId: USAGE_DB, date: today }, sum: { rowsRead: 26360, rowsWritten: 1270 } },
+    ],
+    databases: [
+      { dimensions: { databaseId: OTHER_DB }, max: { databaseSizeBytes: 12288 } },
+      { dimensions: { databaseId: USAGE_DB }, max: { databaseSizeBytes: 7467008 } },
+    ],
+    buckets: [
+      { dimensions: { bucketName: "reports" }, max: { metadataSize: 0, objectCount: 3, payloadSize: 1000 } },
+      { dimensions: { bucketName: CF_SCRIPT }, max: { metadataSize: 106053, objectCount: 2708, payloadSize: 86111941 } },
+    ],
+    operations: [
+      { dimensions: { actionType: "ListObjects", bucketName: CF_SCRIPT }, sum: { requests: 314 } },
+      { dimensions: { actionType: "PutObject", bucketName: CF_SCRIPT }, sum: { requests: 10950 } },
+      { dimensions: { actionType: "GetObject", bucketName: CF_SCRIPT }, sum: { requests: 28960 } },
+      { dimensions: { actionType: "HeadObject", bucketName: CF_SCRIPT }, sum: { requests: 28770 } },
+      { dimensions: { actionType: "DeleteObjects", bucketName: CF_SCRIPT }, sum: { requests: 41 } },
+      { dimensions: { actionType: "GetObject", bucketName: "reports" }, sum: { requests: 5 } },
+    ],
+  };
+}
+let USAGE_OWNER;
+let USAGE_MEMBER;
+
+await test("usage: the superadmin's and the owners' — never a member's, an agent's or the key's — and a browser of theirs may", async () => {
+  USAGE_OWNER = await joinAs("usage-owner@example.com", "Uma", "SAGEWNER000000000001", "d-uma");
+  USAGE_MEMBER = await joinAs("usage-member@example.com", "Ugo", "SAGEMEMBER0000000001", "d-ugo");
+  assert.equal(
+    (await call(`/api/auth/members/${USAGE_OWNER.member.id}`, { method: "PATCH", token: OWNER, body: { role: "owner" } })).status,
+    200,
+  );
+  await withCloudflare(cloudWorld(NEXT, { analytics: usageAnalytics(), bindings: USAGE_BINDINGS }), async () => {
+    const bindings = { ...env, CLOUDFLARE_TOKEN: CF_TOKEN };
+    const member = await call("/api/usage", { token: USAGE_MEMBER.token, device: "d-ugo", bindings });
+    assert.equal(member.status, 403);
+    assert.equal(member.json.error, "only an owner can do that");
+    const bot = await addAgent("Counter", ["edit"]);
+    assert.equal((await as(bot)("/api/usage")).status, 403, "never an agent's");
+    assert.equal((await call("/api/usage", { token: KEY, bindings })).status, 403, "no sign-in's of the key");
+    const owner = await call("/api/usage", { token: USAGE_OWNER.token, device: "d-uma", bindings });
+    assert.equal(owner.status, 200, owner.text);
+    assert.equal((await call("/api/usage", { token: OWNER, bindings })).status, 200);
+    assert.equal((await call("/api/usage", { method: "POST", token: OWNER, bindings })).status, 405);
+    assert.ok((await call("/api/meta", { token: USAGE_OWNER.token, device: "d-uma" })).json.you.can.includes("usage.see"));
+
+    const web = await browser("/api/web/session", {
+      method: "POST",
+      device: "d-umaweb",
+      body: { code: await codeFor("SAGEWEB0000000000001", USAGE_OWNER.token), deviceId: "d-umaweb", deviceName: "Safari" },
+    });
+    const seen = await browser("/api/usage", { cookie: cookieOf(web), device: "d-umaweb", bindings });
+    assert.equal(seen.status, 200, seen.text);
+  });
+});
+
+await test("usage: one question to Cloudflare's analytics, each number this domain's and the account's, by UTC day, against the plan's allowances — and nothing written", async () => {
+  const world = cloudWorld(NEXT, { analytics: usageAnalytics(), bindings: USAGE_BINDINGS });
+  await withCloudflare(world, async (asked) => {
+    const owner = asOwner(CF_TOKEN);
+    const before = db.value("SELECT COUNT(*) FROM settings");
+    const now = Date.now();
+    const got = await owner("/api/usage");
+    assert.equal(got.status, 200, got.text);
+    const u = got.json;
+
+    const toCloudflare = asked.filter((a) => a.url.startsWith("https://api.cloudflare.com/"));
+    assert.deepEqual(
+      toCloudflare.map((a) => `${a.method} ${a.path}`).sort(),
+      ["GET /client/v4/accounts/0123456789abcdef0123456789abcdef/workers/scripts/doklin-notes-example-com/settings", "POST /client/v4/graphql"],
+      "its settings, for which database and bucket are its own, and one query",
+    );
+    const { variables } = toCloudflare.find((a) => a.path.endsWith("/graphql")).graphql;
+    assert.deepEqual(
+      { account: variables.account, script: variables.script, since: variables.since, month: variables.month },
+      { account: CF_ACCOUNT, script: CF_SCRIPT, since: ymd(now - 30 * DAY), month: `${ymd(now).slice(0, 7)}-01` },
+    );
+    assert.ok(toCloudflare.every((a) => a.auth === `Bearer ${CF_TOKEN}`), "with the worker's own token");
+
+    assert.equal(u.plan, "free");
+    assert.ok(Math.abs(u.at - now) < 5000);
+    assert.equal(u.days.length, 31, "today and the 30 days before it");
+    assert.deepEqual([u.days[0].day, u.days.at(-1).day], [ymd(now - 30 * DAY), ymd(now)], "oldest first");
+    assert.deepEqual(u.days.at(-1), {
+      day: ymd(now),
+      requests: { domain: 1890, account: 3480 },
+      cutOff: 0,
+      cpuMedian: 3.4,
+      cpuSlowest: 18.6,
+      rowsRead: { domain: 26360, account: 26360 },
+      rowsWritten: { domain: 1270, account: 1270 },
+    });
+    assert.deepEqual(u.days.at(-2), {
+      day: ymd(now - DAY),
+      requests: { domain: 2730, account: 5580 },
+      cutOff: 60,
+      cpuMedian: 2.1,
+      cpuSlowest: 37,
+      rowsRead: { domain: 360290, account: 360300 },
+      rowsWritten: { domain: 61950, account: 62000 },
+    });
+    assert.deepEqual(
+      u.days[0],
+      { day: ymd(now - 30 * DAY), requests: { domain: 0, account: 0 }, cutOff: 0, cpuMedian: null, cpuSlowest: null, rowsRead: { domain: 0, account: 0 }, rowsWritten: { domain: 0, account: 0 } },
+      "a day Cloudflare has no row for counted nothing; one before the window isn't in it",
+    );
+    assert.deepEqual(u.database, { domain: 7467008, account: 7479296 });
+    assert.deepEqual(u.bucket, { domain: 86217994, account: 86218994 });
+    assert.equal(u.objects, 2708);
+    assert.equal(u.month, `${ymd(now).slice(0, 7)}-01`);
+    assert.deepEqual(u.classA, { domain: 11264, account: 11264 }, "writes and lists");
+    assert.deepEqual(u.classB, { domain: 57730, account: 57735 }, "reads; deletes are free");
+    assert.deepEqual(u.allowances, {
+      requests: { amount: 100_000, per: "day" },
+      rowsRead: { amount: 5_000_000, per: "day" },
+      rowsWritten: { amount: 100_000, per: "day" },
+      database: 500e6,
+      databases: 5e9,
+      bucket: 10e9,
+      classA: 1_000_000,
+      classB: 10_000_000,
+      cpuMs: 10,
+    });
+    assert.equal(FREE_LIMITS.cap, u.allowances.requests.amount, "the same number every device paces itself by");
+    assert.equal(db.value("SELECT COUNT(*) FROM settings"), before, "nothing written");
+
+    // The plan the superadmin says the account is on is what it's set against.
+    assert.equal((await call("/api/settings/plan", { method: "PUT", token: OWNER, body: { plan: "paid" } })).status, 200);
+    const paid = (await owner("/api/usage")).json;
+    assert.equal(paid.plan, "paid");
+    assert.deepEqual(paid.allowances.requests, { amount: 10_000_000, per: "month" });
+    assert.deepEqual(paid.allowances.rowsWritten, { amount: 50_000_000, per: "month" });
+    assert.equal(paid.allowances.cpuMs, null);
+    assert.equal((await call("/api/settings/plan", { method: "PUT", token: OWNER, body: { plan: "free" } })).status, 200);
+  });
+});
+
+await test("usage: a token missing, not in place yet, without Account Analytics Read, or no longer accepted, and Cloudflare out of reach, each say so — what to do to the superadmin, whose it is to an owner", async () => {
+  const owner = asOwner(CF_TOKEN);
+  const anOwner = (opts = {}) => call("/api/usage", { token: USAGE_OWNER.token, device: "d-uma", bindings: { ...env, CLOUDFLARE_TOKEN: CF_TOKEN }, ...opts });
+
+  // Not connected: no account, no worker found yet.
+  const kept = db.rows("SELECT key, value FROM settings WHERE key LIKE 'cloudflare.%'");
+  assert.equal(kept.length, 2, "connected by the tests before");
+  db.run("DELETE FROM settings WHERE key LIKE 'cloudflare.%'");
+  await withCloudflare(cloudWorld(NEXT, { analytics: usageAnalytics(), bindings: USAGE_BINDINGS }), async (asked) => {
+    const none = await owner("/api/usage");
+    assert.equal(none.status, 409);
+    assert.match(none.json.error, /^Connect Cloudflare first, under Update the worker/);
+    const theirs = await anOwner();
+    assert.equal(theirs.status, 409);
+    assert.match(theirs.json.error, /The superadmin connects it once, under Update the worker/);
+    assert.equal(asked.length, 0, "Cloudflare isn't asked");
+  });
+  for (const { key, value } of kept) db.run("INSERT INTO settings (key, value) VALUES (?, ?)", key, value);
+
+  await withCloudflare(cloudWorld(NEXT, { bindings: USAGE_BINDINGS }), async () => {
+    const waiting = await asOwner(undefined)("/api/usage");
+    assert.equal(waiting.status, 503, "the secret not in place yet");
+    assert.match(waiting.json.error, /try again in a minute/);
+
+    const refused = await owner("/api/usage");
+    assert.equal(refused.status, 409, refused.text);
+    assert.match(refused.json.error, /add Account Analytics with Read/);
+    assert.match(refused.json.error, /nothing needs pasting again/);
+    const theirs = await anOwner();
+    assert.equal(theirs.status, 409);
+    assert.match(theirs.json.error, /the superadmin adds Account Analytics with Read/);
+
+    const gone = await asOwner("cf_Gone-0123456789abcdefghijKLMNOP")("/api/usage");
+    assert.equal(gone.status, 409, gone.text);
+    assert.match(gone.json.error, /no longer accepts the worker’s token/);
+  });
+
+  await withCloudflare(cloudWorld(NEXT, { offline: true }), async () => {
+    const away = await owner("/api/usage");
+    assert.equal(away.status, 502);
+    assert.match(away.json.error, /try again in a moment/);
+  });
+});
 
 await test("wipe: the superadmin's, confirmed, empties the bucket and frees the domain for a new binding", async () => {
   const member = await call("/api/admin/wipe", { method: "POST", token: MEMBER, body: { confirm: "wipe" } });
