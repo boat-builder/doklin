@@ -271,11 +271,30 @@ function targetsOf(
   return [...out];
 }
 
-/** Rows of the `links` index, a statement for each 33 (D1 binds at most a
- *  hundred values). */
+/** The notes `rows` names, read again, made to hold in the `links` index
+ *  exactly what each links to now. Only what changed is written: the rows a
+ *  note no longer has go, the new ones are added, and a row that stays is
+ *  left alone, because D1 counts every row it writes against its daily
+ *  allowance, each index entry too. A note re-read for its words, or for a
+ *  link written to where a moved document is now, writes nothing here. */
 function linkRows(db: D1Database, space: string, rows: readonly { fid: string; targets: readonly string[] }[]): D1PreparedStatement[] {
-  const all = rows.flatMap((r) => r.targets.filter((t) => t !== r.fid).map((t) => [space, r.fid, t]));
+  const pairs = (r: (typeof rows)[number]) => r.targets.filter((t) => t !== r.fid).map((t) => [r.fid, t]);
   const out: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += 50) {
+    const chunk = rows.slice(i, i + 50);
+    out.push(
+      db
+        .prepare(
+          `DELETE FROM links WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))
+             AND NOT EXISTS (SELECT 1 FROM json_each(?3) AS k
+                             WHERE json_extract(k.value, '$[0]') = links.fid AND json_extract(k.value, '$[1]') = links.target)`,
+        )
+        .bind(space, JSON.stringify(chunk.map((r) => r.fid)), JSON.stringify(chunk.flatMap(pairs))),
+    );
+  }
+  // A statement for each 33 (D1 binds at most a hundred values); a row
+  // already there is ignored, not written again.
+  const all = rows.flatMap((r) => pairs(r).map((p) => [space, ...p]));
   for (let i = 0; i < all.length; i += 33) {
     const chunk = all.slice(i, i + 33);
     out.push(
@@ -304,10 +323,26 @@ function pairsOf(text: string): Pair[] {
   return out;
 }
 
-/** Rows of the `tags` index, a statement for each 20. */
+/** The notes `rows` names, read again, made to hold in the `tags` index
+ *  exactly their pairs now, writing only what changed, as `linkRows` does: a
+ *  pair whose value changed goes and comes back with the new one. */
 function pairRows(db: D1Database, space: string, rows: readonly { fid: string; pairs: readonly Pair[] }[]): D1PreparedStatement[] {
-  const all = rows.flatMap((r) => r.pairs.map((p) => [space, r.fid, p.name, p.value, p.value.toLowerCase()]));
   const out: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += 50) {
+    const chunk = rows.slice(i, i + 50);
+    out.push(
+      db
+        .prepare(
+          `DELETE FROM tags WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))
+             AND NOT EXISTS (SELECT 1 FROM json_each(?3) AS k
+                             WHERE json_extract(k.value, '$[0]') = tags.fid AND json_extract(k.value, '$[1]') = tags.name
+                               AND json_extract(k.value, '$[2]') = tags.value)`,
+        )
+        .bind(space, JSON.stringify(chunk.map((r) => r.fid)), JSON.stringify(chunk.flatMap((r) => r.pairs.map((p) => [r.fid, p.name, p.value])))),
+    );
+  }
+  // A statement for each 20; a pair already there is ignored, not written again.
+  const all = rows.flatMap((r) => r.pairs.map((p) => [space, r.fid, p.name, p.value, p.value.toLowerCase()]));
   for (let i = 0; i < all.length; i += 20) {
     const chunk = all.slice(i, i + 20);
     out.push(
@@ -449,11 +484,10 @@ async function catchUp(
         .bind(space, row.fid, row.w.signature, row.text),
     );
   }
-  // What a note read again links to and holds replaces what it did; a note
-  // gone links to nothing and holds nothing.
-  const forgotten = [...dead, ...read.map((r) => r.fid)];
-  for (let i = 0; i < forgotten.length; i += 50) {
-    const chunk = forgotten.slice(i, i + 50);
+  // A note gone links to nothing and holds nothing; what a note read again
+  // links to and holds replaces what it did, row by row.
+  for (let i = 0; i < dead.length; i += 50) {
+    const chunk = dead.slice(i, i + 50);
     const among = chunk.map(() => "?").join(",");
     statements.push(
       db.prepare(`DELETE FROM links WHERE space_id = ? AND fid IN (${among})`).bind(space, ...chunk),
