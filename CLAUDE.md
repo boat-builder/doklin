@@ -60,7 +60,7 @@ Read a doc only when the change is in its area.
 | `engine/` (not `versions/`), `src-tauri/src/engine.rs`, `src/cloud.ts`, sync | `docs/cloud.md` |
 | Publishing, public pages | `docs/cloud-publishing.md` |
 | People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
-| Worker routes, bucket, D1, manifest format | `cloud-worker/README.md` |
+| Worker routes, bucket, D1, the file list | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |

@@ -47,10 +47,6 @@ final class WorkerUpdateTests: XCTestCase {
         XCTAssertEqual(WorkerWords.step(WorkerProgress(step: "stage", done: 12, total: 15)), "Putting the new worker beside the running one…")
         XCTAssertEqual(WorkerWords.step(WorkerProgress(step: "check", done: 13, total: 15)), "Checking that the new worker answers as it should…")
         XCTAssertEqual(WorkerWords.step(WorkerProgress(step: "switch", done: 14, total: 15)), "Switching everyone to the new worker…")
-        XCTAssertEqual(
-            WorkerWords.step(WorkerProgress(step: "finish", done: 2, total: 9)), "Moving the file lists into the domain’s database — 2 of 9…",
-            "the lists are counted apart"
-        )
         XCTAssertEqual(WorkerWords.step(WorkerProgress(step: "done", done: 15, total: 15)), "Done.")
         XCTAssertEqual(WorkerProgress(step: "check", done: 1, total: 3).fraction, 1.0 / 3.0, accuracy: 0.0001)
     }
@@ -70,14 +66,6 @@ final class WorkerUpdateTests: XCTestCase {
             "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while."
         )
         XCTAssertEqual(WorkerWords.updated("notes.example.com", version: 62), "notes.example.com runs v62 now.")
-    }
-
-    func testAnUpdateSwitchedButNotFinishedIsFinishedBeforeAnythingNewer() throws {
-        let left = try answer(#"{"version":63,"connected":true,"latest":{"worker":64,"tag":"v0.1.301"},"update":null,"moving":4}"#)
-        XCTAssertEqual(left.moving, 4)
-        XCTAssertEqual(WorkerWords.explain(left, waiting: false, device: "iPhone"), "The update to v63 isn’t finished yet.")
-        let older = try answer(#"{"version":62,"connected":true,"latest":null,"update":null}"#)
-        XCTAssertNil(older.moving, "a worker before v63 says nothing of lists")
     }
 
     func testTheTokenIsMadeForTheWorkerTheAnswerNames() {

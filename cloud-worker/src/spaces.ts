@@ -295,9 +295,7 @@ export async function openDeleted(env: Env, auth: Auth, id: string): Promise<Spa
 /* ---------- Making ---------- */
 
 // A space's empty list (`makeSection`, files.ts) goes in the batch that
-// writes its row: a space is never named without a list to sync. Its row's
-// `etag` is "" — the column is the old manifest's, and the cleanup release
-// drops it.
+// writes its row: a space is never named without a list to sync.
 
 /**
  * The caller's own My files, made if this is the first time they ask. Asking
@@ -314,7 +312,7 @@ export async function ensurePrivate(env: Env, auth: Auth): Promise<Space | null>
     await db.batch([
       makeSection(db, id, MY_FILES_FOLDER),
       db
-        .prepare("INSERT OR IGNORE INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'private', ?, ?, ?, '')")
+        .prepare("INSERT OR IGNORE INTO spaces (id, kind, name, created_by, created_at) VALUES (?, 'private', ?, ?, ?)")
         .bind(id, MY_FILES_FOLDER, me, now),
       db
         .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
@@ -457,7 +455,7 @@ export async function createSpace(
       batch = [
         makeSection(db, ask.id, ask.name),
         db
-          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, '', ?)")
+          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, parent) VALUES (?, ?, ?, ?, ?, ?)")
           .bind(ask.id, ask.kind, ask.name, me, now, ask.parent.id),
         ...people,
       ];
@@ -538,7 +536,7 @@ export async function createTeam(
       batch = [
         makeSection(db, ask.id, ask.name),
         db
-          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'team', ?, ?, ?, '')")
+          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at) VALUES (?, 'team', ?, ?, ?)")
           .bind(ask.id, ask.name, me, now),
         on(me),
         ...people,

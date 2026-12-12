@@ -3,8 +3,9 @@
 // stores.
 //
 //   workspace.json              the binding: one domain, one workspace (written create-only)
-//   manifest.json               the file list before it moved into D1 (files.ts): read once, by
-//                               the move (filesMove.ts), and never written
+//   manifest.json               on a domain bound before worker 63: {"version":8}, which turns
+//                               away a worker or app from before then; manifest.v7.json beside it
+//                               is the file list as it was when it moved into D1. Nothing reads either
 //   blobs/<fileId>/<hash>       immutable file content, addressed by (a prefix of) its sha256;
 //                               a day after no file list names it, the daily sweep takes it (sweep.ts)
 //   versions/index.json         the mirrored version store's retained set (versions.ts)
@@ -26,7 +27,6 @@
 import { isBoardsFile } from "../../src/boards";
 
 export const WORKSPACE_KEY = "workspace.json";
-export const MANIFEST_KEY = "manifest.json";
 
 export const BLOBS_PREFIX = "blobs/";
 export const VERSIONS_PREFIX = "versions/";
