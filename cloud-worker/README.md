@@ -108,9 +108,8 @@ Rules and traps: [docs/cloud.md](../docs/cloud.md) *Worker versions and updates*
 
 ```
 GET  /api/usage  {plan, at, days: [{day, requests, cutOff, cpuMedian, cpuSlowest, rowsRead,
-     rowsWritten}], hours: [{hour, …the same}], database, bucket, objects, month, classA, classB,
-     allowances} (UsageAnswer, wire.ts): today and the 30 UTC days before it, and this UTC hour
-     and the 23 before it (hour = its start, ms), oldest first; each count {domain, account},
+     rowsWritten}], database, bucket, objects, month, classA, classB, allowances} (UsageAnswer,
+     wire.ts): today and the 30 UTC days before it, oldest first; each count {domain, account},
      this domain's worker, database or bucket and the whole Cloudflare account's, whose
      allowances they are; allowances = limits.ts `ALLOWANCES` for the plan. 409 {error} not
      connected, or Cloudflare refuses the token; 502/503 {error} Cloudflare not answering
@@ -122,8 +121,7 @@ No D1 write, nothing kept: each look asks again, and no client polls it. The
 token needs **Account Analytics → Read** besides Workers → Editor; without it
 the refusal says how to add it to the same token. Traps: Cloudflare's rows come
 unordered; CPU quantiles are in microseconds; R2 storage lists every bucket on
-the account (never commit a real answer); D1 metrics are kept 31 days, so a
-longer look would take the worker keeping its own history.
+the account (never commit a real answer); D1 metrics are kept 31 days.
 
 ## Limits (`src/limits.ts` ⇄ `Limits`, `engine/src/cloud/pace.rs`; the CLI reads `cliDaily`)
 

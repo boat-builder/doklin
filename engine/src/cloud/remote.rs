@@ -1201,8 +1201,6 @@ pub struct UsageAnswer {
     pub at: u64,
     /// Today and the 30 UTC days before it, oldest first.
     pub days: Vec<UsageDay>,
-    /// This UTC hour and the 23 before it, oldest first.
-    pub hours: Vec<UsageHour>,
     /// Bytes in the domain's database, and in every database on the account.
     pub database: UsageShare,
     /// Bytes in the domain's bucket, and in every bucket on the account.
@@ -1232,20 +1230,6 @@ pub struct UsageDay {
     pub cut_off: u64,
     /// CPU per request of the domain's worker, ms: the median and the
     /// slowest 1%'s least. None on a day it answered nothing.
-    pub cpu_median: Option<f64>,
-    pub cpu_slowest: Option<f64>,
-    pub rows_read: UsageShare,
-    pub rows_written: UsageShare,
-}
-
-/// One UTC hour of the last day: a day's numbers, an hour's worth.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageHour {
-    /// The hour's start, ms.
-    pub hour: u64,
-    pub requests: UsageShare,
-    pub cut_off: u64,
     pub cpu_median: Option<f64>,
     pub cpu_slowest: Option<f64>,
     pub rows_read: UsageShare,

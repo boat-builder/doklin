@@ -6139,23 +6139,6 @@ body.tree-dragging.tree-drag-invalid * {
   --usage-surface: var(--raised);
 }
 
-.usage-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.usage-top .cloud-hint {
-  flex: 1;
-}
-
-.usage-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
 .usage-section {
   display: flex;
   flex-direction: column;
@@ -6385,45 +6368,6 @@ body.tree-dragging.tree-drag-invalid * {
 .usage-meter-note {
   font-size: var(--fs-xs);
   color: var(--text-3);
-}
-
-.usage-table-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.usage-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.usage-table th,
-.usage-table td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border);
-  text-align: right;
-  white-space: nowrap;
-}
-
-.usage-table th:first-child {
-  text-align: left;
-}
-
-.usage-table thead th {
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.usage-table tbody th {
-  font-weight: 500;
-  color: var(--text-1);
-}
-
-.usage-table td {
-  color: var(--text-2);
 }
 
 .cloud-card--ok {

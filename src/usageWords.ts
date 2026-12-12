@@ -4,7 +4,7 @@
 // (`UsageWords`, ios/DoklinKit/Sources/DoklinKit/Models/Usage.swift):
 // change both.
 
-import type { UsageAllowance, UsageAnswer, UsageShare } from "../cloud-worker/src/wire";
+import type { UsageAllowance, UsageAnswer, UsageDay, UsageShare } from "../cloud-worker/src/wire";
 
 /** The measures counted a day, and what each is called. */
 export type DailyKey = "rowsWritten" | "rowsRead" | "requests";
@@ -79,71 +79,20 @@ export function allowanceWords(a: UsageAllowance): string {
   return a.per === "day" ? `${amount(a.amount)} a day` : `${amount(a.amount)} included a month`;
 }
 
-/** How far back the view looks: the last 24 hours by the hour, or the last
- *  7 or 31 UTC days by the day — all out of the one answer. */
-export type Range = "day" | "week" | "month";
-
-export const RANGES: { key: Range; label: string }[] = [
-  { key: "day", label: "1 day" },
-  { key: "week", label: "1 week" },
-  { key: "month", label: "1 month" },
-];
-
-/** What an hour is called: its start, in this device's time. */
-export type HourName = (ms: number) => string;
-
-/** One column of a chart and one row of the table: a UTC day, or an hour of
- *  the last day. `now` is the last, still counting. */
-export type Slot = {
-  key: string;
-  label: string;
-  now: boolean;
-  requests: UsageShare;
-  cutOff: number;
-  cpuMedian: number | null;
-  cpuSlowest: number | null;
-  rowsRead: UsageShare;
-  rowsWritten: UsageShare;
-};
-
+/** Each measure's share of a day, and its allowance. */
+export const pick = (key: DailyKey) => (day: UsageDay): UsageShare => day[key];
 export const allowanceOf = (u: UsageAnswer, key: DailyKey): UsageAllowance => u.allowances[key];
 
 /** The answer's last day: today, so far. */
-export const todayOf = (u: UsageAnswer) => u.days[u.days.length - 1];
+export const todayOf = (u: UsageAnswer): UsageDay => u.days[u.days.length - 1];
 
-/** The columns a range shows, oldest first. */
-export function slots(u: UsageAnswer, range: Range, hourName: HourName): Slot[] {
-  if (range === "day") {
-    return u.hours.map(({ hour, ...counts }, i) => {
-      const now = i === u.hours.length - 1;
-      return { ...counts, key: String(hour), label: now ? "This hour" : hourName(hour), now };
-    });
-  }
-  const today = todayOf(u).day;
-  return (range === "week" ? u.days.slice(-7) : u.days).map(({ day, ...counts }) => ({
-    ...counts,
-    key: day,
-    label: dayName(day, today),
-    now: day === today,
-  }));
-}
-
-/** When a column was, in a sentence: "on Dec 10", "today", "at 5:30 AM". */
-function when(slot: Slot, range: Range, hourName: HourName): string {
-  if (range === "day") return `at ${hourName(Number(slot.key))}`;
-  return slot.now ? "today" : `on ${slot.label}`;
-}
-
-/** What a range covers, in a sentence: "in the last 24 hours". */
-const span = (range: Range, n: number): string => (range === "day" ? "in the last 24 hours" : `in these ${n} days`);
-
-/** The account's busiest column for a measure — the latest of equals — or
- *  null when every one counted nothing. */
-export function busiest(columns: Slot[], key: DailyKey): { slot: Slot; value: number } | null {
-  let best: { slot: Slot; value: number } | null = null;
-  for (const slot of columns) {
-    const value = slot[key].account;
-    if (value > 0 && (!best || value >= best.value)) best = { slot, value };
+/** The account's busiest day for a measure — the latest of equals — or
+ *  null when every day counted nothing. */
+export function busiest(u: UsageAnswer, key: DailyKey): { day: string; value: number } | null {
+  let best: { day: string; value: number } | null = null;
+  for (const day of u.days) {
+    const value = day[key].account;
+    if (value > 0 && (!best || value >= best.value)) best = { day: day.day, value };
   }
   return best;
 }
@@ -154,23 +103,19 @@ export function monthSoFar(u: UsageAnswer, key: DailyKey): number {
 }
 
 /** The line beside a measure's title. On a plan whose allowance is a day's,
- *  today against it, and the range's busiest day — or, by the hour, the
- *  last 24 hours; on one whose allowance is a month's, the month so far. */
-export function dailySummary(u: UsageAnswer, key: DailyKey, range: Range, hourName: HourName): string {
+ *  today and the busiest day, set against it; on one whose allowance is a
+ *  month's, the month so far. */
+export function dailySummary(u: UsageAnswer, key: DailyKey): string {
   const allowance = allowanceOf(u, key);
-  const columns = slots(u, range, hourName);
-  const lastDay = range === "day" ? `${count(columns.reduce((sum, s) => sum + s[key].account, 0))} in the last 24 hours` : null;
+  const today = todayOf(u)[key].account;
   if (allowance.per === "month") {
     const month = monthSoFar(u, key);
-    const so = `${count(month)} this month, ${percent(month, allowance.amount)} of ${amount(allowance.amount)} included`;
-    return lastDay ? `${lastDay} · ${so}` : so;
+    return `${count(month)} this month, ${percent(month, allowance.amount)} of ${amount(allowance.amount)} included`;
   }
-  const today = todayOf(u)[key].account;
-  if (lastDay) return `Today so far ${count(today)}, ${percent(today, allowance.amount)} of the day’s ${amount(allowance.amount)} · ${lastDay}`;
-  const top = busiest(columns, key);
+  const top = busiest(u, key);
   const so = `Today ${count(today)}`;
   if (!top) return so;
-  return `${so} · busiest ${count(top.value)} on ${top.slot.label}, ${percent(top.value, allowance.amount)} of the day’s ${amount(allowance.amount)}`;
+  return `${so} · busiest ${count(top.value)} on ${dayName(top.day, todayOf(u).day)}, ${percent(top.value, allowance.amount)} of the day’s ${amount(allowance.amount)}`;
 }
 
 /** Whether others on the account hold enough of a share to say this
@@ -179,29 +124,27 @@ export const othersHold = (s: UsageShare): boolean => s.account - s.domain >= s.
 
 /** Whether any of the account's count of a measure is another worker's,
  *  database's or bucket's: then the view tells this domain's part apart. */
-export const othersCount = (columns: Slot[], key: DailyKey): boolean => columns.some((s) => s[key].account > s[key].domain);
+export const othersCount = (u: UsageAnswer, key: DailyKey): boolean => u.days.some((d) => d[key].account > d[key].domain);
 
-/** Cloudflare's own count of the worker's requests it cut off, in the range. */
-export function cutOffWords(u: UsageAnswer, range: Range, hourName: HourName): string {
-  const columns = slots(u, range, hourName);
-  const cut = columns.filter((s) => s.cutOff > 0).reverse();
-  if (cut.length === 0) return `Cloudflare cut off none of the worker’s requests ${span(range, columns.length)}.`;
-  const total = cut.reduce((sum, s) => sum + s.cutOff, 0);
-  const listed = cut.slice(0, 4).map((s) => `${count(s.cutOff)} ${when(s, range, hourName)}`);
-  const unit = range === "day" ? "hour" : "day";
-  const more = cut.length > 4 ? `, and ${cut.length - 4} more ${unit}${cut.length - 4 === 1 ? "" : "s"}` : "";
-  return `Cloudflare cut off ${count(total)} of the worker’s request${total === 1 ? "" : "s"} ${span(range, columns.length)}: ${listed.join(", ")}${more}.`;
+/** Cloudflare's own count of the worker's requests it cut off, in these days. */
+export function cutOffWords(u: UsageAnswer): string {
+  const days = u.days.filter((d) => d.cutOff > 0).reverse();
+  if (days.length === 0) return `Cloudflare cut off none of the worker’s requests in these ${u.days.length} days.`;
+  const total = days.reduce((sum, d) => sum + d.cutOff, 0);
+  const today = todayOf(u).day;
+  const listed = days.slice(0, 4).map((d) => `${count(d.cutOff)} on ${dayName(d.day, today)}`);
+  const more = days.length > 4 ? `, and ${days.length - 4} more day${days.length - 4 === 1 ? "" : "s"}` : "";
+  return `Cloudflare cut off ${count(total)} of the worker’s request${total === 1 ? "" : "s"} in these ${u.days.length} days: ${listed.join(", ")}${more}.`;
 }
 
 /** A CPU time, in ms. */
 export const ms = (v: number): string => `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)} ms`;
 
-/** The line beside the CPU chart's title: the last column with any. */
-export function cpuSummary(u: UsageAnswer, range: Range, hourName: HourName): string {
-  const columns = slots(u, range, hourName);
-  const last = [...columns].reverse().find((s) => s.cpuMedian !== null && s.cpuSlowest !== null);
-  if (!last) return `No requests ${span(range, columns.length)}`;
-  return `${last.label}: half under ${ms(last.cpuMedian!)}, the slowest 1% over ${ms(last.cpuSlowest!)}`;
+/** The line beside the CPU chart's title: today's, or the last day with any. */
+export function cpuSummary(u: UsageAnswer): string {
+  const day = [...u.days].reverse().find((d) => d.cpuMedian !== null && d.cpuSlowest !== null);
+  if (!day) return "No requests in these days";
+  return `${dayName(day.day, todayOf(u).day)}: half under ${ms(day.cpuMedian!)}, the slowest 1% over ${ms(day.cpuSlowest!)}`;
 }
 
 /** What the CPU chart's line means, on a plan that has one. */

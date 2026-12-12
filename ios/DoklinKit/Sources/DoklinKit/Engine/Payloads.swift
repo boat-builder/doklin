@@ -781,8 +781,6 @@ public struct UsageAnswer: Decodable, Equatable, Sendable {
     /// Today and the 30 UTC days before it, oldest first: every day of the
     /// month so far is among them.
     public let days: [UsageDay]
-    /// This UTC hour and the 23 before it, oldest first.
-    public let hours: [UsageHour]
     /// Bytes in the domain's database, and in every database on the account.
     public let database: UsageShare
     /// Bytes in the domain's bucket, and in every bucket on the account.
@@ -822,18 +820,6 @@ public struct UsageDay: Decodable, Equatable, Sendable {
     public let cpuMedian: Double?
     public let cpuSlowest: Double?
     /// D1 rows read and written.
-    public let rowsRead: UsageShare
-    public let rowsWritten: UsageShare
-}
-
-/// One UTC hour of the last day: a day's numbers, an hour's worth.
-public struct UsageHour: Decodable, Equatable, Sendable {
-    /// The hour's start, ms.
-    public let hour: Int
-    public let requests: UsageShare
-    public let cutOff: Int
-    public let cpuMedian: Double?
-    public let cpuSlowest: Double?
     public let rowsRead: UsageShare
     public let rowsWritten: UsageShare
 }
