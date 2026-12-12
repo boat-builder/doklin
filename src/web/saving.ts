@@ -176,7 +176,7 @@ type Waiting = {
 };
 
 /** What `PUT /api/web/doc` answers (cloud-worker/src/webDocs.ts). */
-type SavedAnswer = { md?: ManifestFile & { fid: string }; meta?: ManifestFile & { fid: string }; etag: string; over: string };
+type SavedAnswer = { md?: ManifestFile & { fid: string }; meta?: ManifestFile & { fid: string }; seq: number };
 
 type Draft = { text?: string; over?: Copy | null; meta?: string; metaOver?: Copy | null };
 
@@ -321,7 +321,7 @@ export class Saving {
   }
 
   /** A stored copy's text, or null when it cannot be had: a copy no
-   *  manifest names any more is collected after a day. */
+   *  list names any more is collected after a day. */
   private baseOf(file: string, at: Copy | null): Promise<string | null> {
     if (!at) return Promise.resolve(null);
     return this.ws.textOf({ space: this.space(file), fid: at.fid, hash: at.hash }).catch(() => null);
@@ -505,13 +505,13 @@ export class Saving {
         answer = await askJson<SavedAnswer>("PUT", url, { body, keepalive, again: true });
       } catch (e) {
         if (!(e instanceof Refused && e.status === 409)) throw e;
-        // It moved on, and the manifest held here does not say so yet.
+        // It moved on, and the list held here does not say so yet.
         await this.ws.reread([place.space]);
         continue;
       } finally {
         if (keepalive) this.aloft -= size;
       }
-      this.ws.keep(place.space, [answer.md, answer.meta].flatMap((f) => f ?? []), answer.etag, answer.over);
+      this.ws.keep(place.space, [answer.md, answer.meta].flatMap((f) => f ?? []), answer.seq);
       if (text && sent.text !== null && answer.md) this.landed(text, sent.text, place.space, answer.md);
       if (meta && sent.meta !== null && answer.meta) this.landed(meta, sent.meta, place.space, answer.meta);
       // Every link this page saves to a document has a record, so a note
@@ -657,7 +657,7 @@ export class Saving {
         throw e;
       }
       if (answer.md) {
-        this.ws.keep(place.space, [answer.md], answer.etag, answer.over);
+        this.ws.keep(place.space, [answer.md], answer.seq);
         void this.ws.textOf({ space: place.space, fid: answer.md.fid, hash: answer.md.hash }, theirs);
       }
       this.ws.changed([copy]);
@@ -897,7 +897,7 @@ export class Saving {
       { body: { md: { text: "", ifRev: null } }, again: true },
     );
     if (!answer.md) return;
-    this.ws.keep(place.space, [answer.md], answer.etag, answer.over);
+    this.ws.keep(place.space, [answer.md], answer.seq);
     void this.ws.textOf({ space: place.space, fid: answer.md.fid, hash: answer.md.hash }, "");
   }
 

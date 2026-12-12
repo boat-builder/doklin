@@ -107,8 +107,8 @@ What can erase history today:
   with clock-skew slack at the boundaries. Worth it only if item 3's limits
   prove too loose.
 - **R2 bucket lock** (blocks deletes under a key prefix for N days). History
-  sits under each space's own prefix, next to a manifest that is rewritten
-  every sync. Locking needs a rule per space, or all history moved under one
+  sits under each space's own prefix, next to the copies of its files that
+  every sync adds. Locking needs a rule per space, or all history moved under one
   prefix, plus a sweep that collects by listing past the lock age. Once items
   2–5 land, it would only add cover for the day since the last export.
 

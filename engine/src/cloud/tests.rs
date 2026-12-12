@@ -6,14 +6,14 @@
 //! watched write), the worker-outdated state, presence, the edit bus, and
 //! the worker as a third writer of the manifest (an agent's changes).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::bus::EditBus;
-use super::BUNDLED_WORKER_VERSION;
+use super::MINIMUM_WORKER;
 use super::config::{
     normalize_endpoint, read_cloud_file, read_marker, write_cloud_file, write_marker, CloudFile, Marker,
     WorkspaceEntry,
@@ -39,12 +39,11 @@ use crate::versions::store::{
 
 /* ---------- The in-memory worker ---------- */
 
-/// A stand-in for the worker: the binding, a manifest with CAS-by-etag,
-/// content-addressed blobs (each with the time it landed, so a grace period
-/// is testable), presence and the polls that carry it. `racer` lets a test
-/// inject "another device won the CAS between your fetch and your put";
-/// `schema` is the manifest version the worker takes, as `MANIFEST_VERSION`
-/// is the real one's: a write of any other is its `426`.
+/// A stand-in for the worker: the binding, a file list a device reads the
+/// changes of since a number and changes row by row, content-addressed
+/// blobs (each with the time it landed, so a grace period is testable),
+/// presence and the polls that carry it. `racer` lets a test inject
+/// "another device wrote between your read and your change".
 #[derive(Default)]
 struct FakeWorker {
     bound: Option<WorkspaceRecord>,
@@ -61,16 +60,16 @@ struct FakeWorker {
     /// in `poll` below. `until` is on the real clock, so a test lapses one by
     /// writing it into the past.
     leases: BTreeMap<String, LeaseEntry>,
-    /// A database that cannot answer: the poll still answers the etag, with
-    /// no presence and `leases: null`.
+    /// A database that cannot answer: the poll still answers the number,
+    /// with no presence and `leases: null`.
     d1_down: bool,
     offline: bool,
-    schema: u32,
     /// The worker's sentence for an app older than its minimum: every route
     /// answers `410` with it.
     too_old: Option<String>,
     worker_version: u32,
-    put_manifest_calls: u64,
+    /// Every change of a file list that reached the worker.
+    list_writes: u64,
     /// Every blob a device asked for — what "a move fetches no bytes" is
     /// counted in.
     blob_gets: u64,
@@ -120,16 +119,22 @@ struct FakeWorker {
     /// Every blob a device put up — what "a lost race re-sends nothing" is
     /// counted in.
     blob_puts: u64,
-    /// This many manifest writes are cut short, the way a dropped connection
-    /// or a quit app cuts them.
-    fail_manifest_puts: u32,
+    /// This many changes of a file list are cut short, the way a dropped
+    /// connection or a quit app cuts them.
+    fail_list_writes: u32,
+    /// This many changes of a file list are answered `stale`, as when
+    /// another device changed a row they were made over first.
+    stale: u32,
+    /// What happens to a section between the first page of a list a device
+    /// reads and the next: a removal aging out, say.
+    between_pages: Option<Box<dyn FnOnce(&mut Section) + Send>>,
     /// The worker's loop catcher: this many requests are answered `429`.
     slowed: u32,
     /// Cloudflare on Workers Free: this many requests are cut off before the
     /// worker answers (error 1102).
     cut_off: u32,
     /// A save that lands while a device is sending: (absolute path, text),
-    /// written when the next blob or manifest put reaches the worker, as an
+    /// written when the next blob or list change reaches the worker, as an
     /// editor's save lands while an upload is on its way.
     save_while_sending: Option<(PathBuf, String)>,
     /// Agent id -> name. All the engine ever learns of
@@ -174,14 +179,18 @@ struct Told {
     read: bool,
 }
 
-/// What every section of a workspace has: a manifest with CAS-by-etag,
+/// What every section of a workspace has: a file list at a number,
 /// content-addressed blobs, and a version store — its own CAS'd index,
 /// immutable snapshots and blobs, with an upload time per blob so the cloud
 /// sweep's grace period is testable.
-#[derive(Default)]
 struct Section {
     manifest: Manifest,
-    etag: u64,
+    /// The number of the list's last change, from 1 as the worker's: a
+    /// test that changes `manifest` by hand moves it on (`seq += 1`).
+    seq: u64,
+    /// The list at each number a device read or wrote it at: what the rows
+    /// changed since a number are read against (`Section::page`).
+    history: BTreeMap<u64, Manifest>,
     blobs: HashMap<(String, String), Vec<u8>>,
     racer: Option<Manifest>,
     versions_index: Option<VersionsIndex>,
@@ -193,9 +202,148 @@ struct Section {
     unreachable_snapshots: BTreeSet<String>,
 }
 
+impl Default for Section {
+    fn default() -> Self {
+        Section {
+            manifest: Manifest::default(),
+            seq: 1,
+            history: BTreeMap::new(),
+            blobs: HashMap::new(),
+            racer: None,
+            versions_index: None,
+            versions_etag: 0,
+            version_snapshots: HashMap::new(),
+            version_blobs: HashMap::new(),
+            versions_racer: None,
+            unreachable_snapshots: BTreeSet::new(),
+        }
+    }
+}
+
+/// Rows a page of the fake's list holds: few, so paging is in every test.
+const FAKE_PAGE: usize = 3;
+
 impl Section {
-    fn etag_str(&self) -> String {
-        format!("e{}", self.etag)
+    /// The list as it is now, written down at its number.
+    fn note(&mut self) {
+        if !self.history.contains_key(&self.seq) {
+            self.history.insert(self.seq, self.manifest.clone());
+        }
+    }
+
+    /// `GET /api/files` as the worker answers it (syncFiles.ts): the rows
+    /// changed since `since`, against the list as it was at that number,
+    /// `FAKE_PAGE` at a time. Whole for 0, for a number the list was never
+    /// read at, and when a file left the list with no row saying so — a
+    /// test's hand, as a removal aging out is the worker's.
+    fn page(&mut self, since: u64, after: Option<&str>, library: bool) -> ListPage {
+        self.note();
+        let now = &self.manifest;
+        let named = |id: &String| now.files.contains_key(id) || now.tombstones.contains_key(id);
+        let then = (since != 0)
+            .then(|| self.history.get(&since))
+            .flatten()
+            .filter(|t| t.files.keys().chain(t.tombstones.keys()).all(named));
+        let whole = then.is_none();
+        let empty = Manifest::default();
+        let then = then.unwrap_or(&empty);
+        let mut rows: Vec<WireRow> = Vec::new();
+        for (id, f) in &now.files {
+            if then.files.get(id) != Some(f) {
+                rows.push(WireRow { seq: self.seq, ..WireRow::of(id, &Entry::File(f.clone())) });
+            }
+        }
+        for (id, t) in &now.tombstones {
+            if then.tombstones.get(id) != Some(t) {
+                rows.push(WireRow { seq: self.seq, ..WireRow::of(id, &Entry::Gone(t.clone())) });
+            }
+        }
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        // A page's `next` is where the next one starts, and whether it is a
+        // whole list's: one that turns whole between two starts over.
+        let start = after
+            .and_then(|a| match a.strip_prefix('w') {
+                Some(n) if whole => n.parse::<usize>().ok(),
+                None if !whole => a.parse::<usize>().ok(),
+                _ => Some(0),
+            })
+            .unwrap_or(0)
+            .min(rows.len());
+        let end = (start + FAKE_PAGE).min(rows.len());
+        let files = rows[start..end].to_vec();
+        if end < rows.len() {
+            return ListPage { files, whole, next: Some(format!("{}{}", if whole { "w" } else { "" }, end)), ..Default::default() };
+        }
+        ListPage {
+            files,
+            whole,
+            next: None,
+            seq: Some(self.seq),
+            name: Some((!now.name.is_empty()).then(|| now.name.clone())),
+            pages: (whole || then.public != now.public).then(|| now.public.clone()),
+            mounts: (whole || then.mounts != now.mounts).then(|| now.mounts.clone()),
+            tags: (library && (whole || then.tags != now.tags)).then(|| (!now.tags.is_empty()).then(|| now.tags.clone())),
+        }
+    }
+
+    /// `POST /api/files` as the worker stores one (syncFiles.ts, files.ts):
+    /// each whole part it replaces as it was at the number the change was
+    /// read at, and each row as it was read — a file read live still live at
+    /// that revision, one read gone or never seen not live — else nothing is
+    /// stored; then every row written, the pages of a file removed gone with
+    /// it, and the number moved on.
+    fn apply(&mut self, change: &Change) -> RemoteResult<u64> {
+        self.note();
+        let then = self.history.get(&change.seen);
+        let now = &self.manifest;
+        let over_pages = change.files.iter().any(|r| {
+            r.base.as_ref().is_some_and(|b| !b.gone) && (r.row.gone.is_some() || !crate::is_document(&r.row.path))
+        });
+        let stale = ((change.pages.is_some() || over_pages) && then.is_none_or(|t| t.public != now.public))
+            || (change.mounts.is_some() && then.is_none_or(|t| t.mounts != now.mounts))
+            || (change.tags.is_some() && then.is_none_or(|t| t.tags != now.tags));
+        if stale {
+            return Err(RemoteError::Conflict);
+        }
+        for r in &change.files {
+            let live = now.files.get(&r.row.id);
+            let read = match &r.base {
+                None => live.is_none(),
+                Some(b) if b.gone => live.is_none(),
+                Some(b) => live.is_some_and(|f| f.rev == b.rev),
+            };
+            if !read {
+                return Err(RemoteError::Conflict);
+            }
+        }
+        let mut next = self.manifest.clone();
+        let mut went: Vec<String> = Vec::new();
+        for r in &change.files {
+            let (id, entry) = r.row.clone().entry();
+            if matches!(entry, Entry::Gone(_)) && next.files.contains_key(&id) {
+                went.push(id.clone());
+            }
+            next.set(id, entry);
+        }
+        let mut paths = HashSet::new();
+        if !next.files.values().all(|f| paths.insert(f.path.to_lowercase())) {
+            // A path another took meanwhile: the worker's `taken`, a stale read.
+            return Err(RemoteError::Conflict);
+        }
+        match &change.pages {
+            Some(pages) => next.public = pages.clone(),
+            None => next.public.retain(|_, p| !went.contains(&p.file)),
+        }
+        if let Some(mounts) = &change.mounts {
+            next.mounts = mounts.clone();
+        }
+        if let Some(tags) = &change.tags {
+            next.tags = tags.clone();
+        }
+        self.manifest = next;
+        self.seq += 1;
+        self.note();
+        Ok(self.seq)
     }
 }
 
@@ -398,7 +546,7 @@ impl FakeWorker {
             name: sp.name.clone(),
             by: sp.by.clone(),
             created_at: sp.created_at,
-            etag: sp.section.etag_str(),
+            seq: sp.section.seq,
             parent: sp.parent.clone().filter(|_| self.places(id, person)),
             owner: if root.starts_with("p-") { format!("m-{}", &root[2..]) } else { String::new() },
             members: sp.members.iter().cloned().collect(),
@@ -443,8 +591,7 @@ impl FakeWorker {
         let was = was.or_else(|| now.and_then(|m| m.was.clone()));
         let rev = now.map(|m| m.rev).unwrap_or(0) + 1;
         sp.section.manifest.mounts.insert(id.to_string(), Mount { dir: dir.to_string(), rev, by: by.to_string(), was });
-        sp.section.manifest.seq += 1;
-        sp.section.etag += 1;
+        sp.section.seq += 1;
     }
 
     /// Every public address a section holds, for the domain-wide registry:
@@ -465,8 +612,7 @@ type SharedWorker = Arc<Mutex<FakeWorker>>;
 /// her first device's sign-in (`OWNER_TOKEN`), which made her the superadmin.
 fn fake_worker() -> SharedWorker {
     let be = Arc::new(Mutex::new(FakeWorker {
-        worker_version: 1,
-        schema: MANIFEST_VERSION,
+        worker_version: MINIMUM_WORKER,
         limits: Some(free_limits()),
         ..Default::default()
     }));
@@ -734,16 +880,18 @@ impl Remote for FakeRemote {
             if let Some(w) = &b.bound {
                 return Err(RemoteError::AlreadyBound(w.clone()));
             }
+            // A list of its own, which no device read before.
             b.manifest = Manifest { name: name.clone(), ..Default::default() };
-            b.etag += 1;
+            b.seq += 1;
+            b.history.clear();
             let record = WorkspaceRecord {
-                id: format!("w-{}", b.etag),
+                id: format!("w-{}", b.seq),
                 name,
                 created_at: "2026-09-03T00:00:00Z".into(),
                 created_by: CreatedBy { device_id: Some(this.device_id.clone()), device_name },
             };
             b.bound = Some(record.clone());
-            Ok(Bound { workspace: record, manifest_etag: b.etag_str() })
+            Ok(Bound { workspace: record })
         }
     }
 
@@ -756,7 +904,7 @@ impl Remote for FakeRemote {
             b.polls.push(beat.clone());
             if b.d1_down {
                 return Ok(PollResponse {
-                    manifest_etag: b.etag_str(),
+                    seq: b.seq,
                     presence: BTreeMap::new(),
                     leases: None,
                     spaces: None,
@@ -835,7 +983,7 @@ impl Remote for FakeRemote {
             let spaces = Some(b.listed(&member_id));
             let notifications = Some(b.unread_of(&member_id));
             let limits = b.limits.clone();
-            Ok(PollResponse { manifest_etag: b.etag_str(), presence, leases, spaces, notifications, limits })
+            Ok(PollResponse { seq: b.seq, presence, leases, spaces, notifications, limits })
         }
     }
 
@@ -1013,7 +1161,7 @@ impl Remote for FakeRemote {
                 parent: None,
                 deleted_at: None,
                 members: BTreeSet::from([me.clone()]),
-                section: Section { manifest: Manifest { name: "My files".into(), ..Default::default() }, etag: 1, ..Default::default() },
+                section: Section { manifest: Manifest { name: "My files".into(), ..Default::default() }, ..Default::default() },
             });
             Ok(b.entry(&id, &me))
         }
@@ -1056,7 +1204,7 @@ impl Remote for FakeRemote {
                         parent: Some(share.parent.clone()),
                         deleted_at: None,
                         members: people.collect(),
-                        section: Section { manifest: Manifest { name: share.name.clone(), ..Default::default() }, etag: 1, ..Default::default() },
+                        section: Section { manifest: Manifest { name: share.name.clone(), ..Default::default() }, ..Default::default() },
                     };
                     b.spaces.insert(share.id.clone(), space);
                 }
@@ -1102,7 +1250,6 @@ impl Remote for FakeRemote {
                         members,
                         section: Section {
                             manifest: Manifest { name: library.name.clone(), ..Default::default() },
-                            etag: 1,
                             ..Default::default()
                         },
                     };
@@ -1151,7 +1298,7 @@ impl Remote for FakeRemote {
                 b.spaces.get_mut(&id).expect("the space").parent = Some(parent);
                 if let Some(old) = old.and_then(|old| b.spaces.get_mut(&old)) {
                     old.section.manifest.mounts.remove(&id);
-                    old.section.etag += 1;
+                    old.section.seq += 1;
                 }
             }
             Ok(b.entry(&id, &me))
@@ -1254,7 +1401,7 @@ impl Remote for FakeRemote {
             b.spaces.remove(&id);
             if let Some(parent) = parent.and_then(|p| b.spaces.get_mut(&p)) {
                 parent.section.manifest.mounts.remove(&id);
-                parent.section.etag += 1;
+                parent.section.seq += 1;
             }
             b.leases.retain(|_, l| l.space.as_deref() != Some(id.as_str()));
             Ok(DeleteRound { kept: false, remaining: false })
@@ -1358,80 +1505,75 @@ impl Remote for FakeRemote {
         }
     }
 
-    fn fetch_manifest(
-        &self,
-        since: Option<&str>,
-    ) -> impl std::future::Future<Output = RemoteResult<Option<(Manifest, String)>>> + Send {
+    fn list_page(&self, since: u64, after: Option<&str>) -> impl std::future::Future<Output = RemoteResult<ListPage>> + Send {
         let this = self.clone();
-        let since = since.map(String::from);
+        let after = after.map(String::from);
         async move {
             let caller = this.ready()?;
             let mut b = this.be.lock().unwrap();
-            let sec = this.section(&mut b, caller)?;
-            if since.as_deref() == Some(sec.etag_str().as_str()) {
-                return Ok(None);
+            let library = this.space.is_none();
+            let page = this.section(&mut b, caller)?.page(since, after.as_deref(), library);
+            if page.next.is_some() {
+                if let Some(meanwhile) = b.between_pages.take() {
+                    meanwhile(this.section(&mut b, caller)?);
+                }
             }
-            Ok(Some((sec.manifest.clone(), sec.etag_str())))
+            Ok(page)
         }
     }
 
-    fn put_manifest(
-        &self,
-        manifest: &Manifest,
-        base_etag: &str,
-    ) -> impl std::future::Future<Output = RemoteResult<String>> + Send {
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send {
         let this = self.clone();
-        let manifest = manifest.clone();
-        let base = base_etag.to_string();
+        let change = change.clone();
         async move {
             let caller = this.ready()?;
             let mut b = this.be.lock().unwrap();
             if let Some((path, text)) = b.save_while_sending.take() {
                 std::fs::write(path, text).unwrap();
             }
-            if b.fail_manifest_puts > 0 {
-                b.fail_manifest_puts -= 1;
+            if b.fail_list_writes > 0 {
+                b.fail_list_writes -= 1;
                 return Err(RemoteError::Offline("cut short".into()));
             }
-            b.put_manifest_calls += 1;
+            b.list_writes += 1;
+            if b.stale > 0 {
+                b.stale -= 1;
+                return Err(RemoteError::Conflict);
+            }
             // The worker's check of the tag list (manifest.ts): one that
-            // breaks the app's rules, or any in a space's manifest, is not
+            // breaks the app's rules, or any in a space's change, is not
             // stored.
-            if let Some(problem) = list_problem(&manifest.tags) {
-                return Err(RemoteError::Other(format!("invalid tags: {}", problem)));
-            }
-            if this.space.is_some() && !manifest.tags.is_empty() {
-                return Err(RemoteError::Other("The tags are the workspace's, kept with Library.".into()));
-            }
-            if manifest.version != b.schema {
-                return Err(RemoteError::Outdated(format!(
-                    "manifest version {} is not the {} this worker understands",
-                    manifest.version, b.schema
-                )));
+            if let Some(tags) = &change.tags {
+                if let Some(problem) = list_problem(tags) {
+                    return Err(RemoteError::Other(format!("invalid tags: {}", problem)));
+                }
+                if this.space.is_some() && !tags.is_empty() {
+                    return Err(RemoteError::Other("The tags are the workspace's, kept with Library.".into()));
+                }
             }
             // The address registry: a slug is one section's for the whole
-            // domain, and a manifest naming another's is not stored.
+            // domain, and a change naming another's is not stored.
             let here = this.space.clone().unwrap_or_default();
-            let taken: Vec<String> = b
-                .addresses()
-                .into_iter()
-                .filter(|(holder, slug)| *holder != here && manifest.public.contains_key(slug))
-                .map(|(_, slug)| slug)
-                .collect();
+            let taken: Vec<String> = match &change.pages {
+                Some(pages) => b
+                    .addresses()
+                    .into_iter()
+                    .filter(|(holder, slug)| *holder != here && pages.contains_key(slug))
+                    .map(|(_, slug)| slug)
+                    .collect(),
+                None => Vec::new(),
+            };
             let sec = this.section(&mut b, caller)?;
             if !taken.is_empty() {
                 return Err(RemoteError::Taken(taken));
             }
             if let Some(racer) = sec.racer.take() {
+                sec.note();
                 sec.manifest = racer;
-                sec.etag += 1;
+                sec.seq += 1;
+                sec.note();
             }
-            if base != sec.etag_str() {
-                return Err(RemoteError::Conflict);
-            }
-            sec.manifest = manifest;
-            sec.etag += 1;
-            Ok(sec.etag_str())
+            sec.apply(&change)
         }
     }
 
@@ -1621,7 +1763,8 @@ impl Remote for FakeRemote {
             let purged = (b.bound.is_some() as u64) + 1 + b.blobs.len() as u64;
             b.bound = None;
             b.manifest = Manifest::default();
-            b.etag += 1;
+            b.seq += 1;
+            b.history.clear();
             b.blobs.clear();
             b.presence.clear();
             b.versions_index = None;
@@ -2320,7 +2463,6 @@ async fn initial_push_then_second_device_pulls() {
     {
         let b = be.lock().unwrap();
         assert_eq!(b.manifest.files.len(), 2);
-        assert_eq!(b.manifest.version, MANIFEST_VERSION);
         assert!(b.manifest.files.values().all(|f| f.rev == 1 && f.by == ADA));
     }
 
@@ -2357,7 +2499,6 @@ async fn edit_propagates_and_the_manifest_keeps_no_revisions() {
     let m = manifest_of(&be);
     let f = m.files.values().next().unwrap();
     assert_eq!(f.rev, 4);
-    assert_eq!(m.version, MANIFEST_VERSION);
     // Signed with the person, never the Mac.
     assert_eq!(f.by, ADA);
     // What is on the wire, and nothing else: no `hist` to be empty.
@@ -2433,11 +2574,11 @@ async fn concurrent_distinct_files_converge_via_cas_retry() {
     a.write("a.md", "alpha v2 — bigger\n");
     a.cycle().await;
 
-    // A "third device" steals the CAS from Bob mid-put.
+    // A "third device" writes between Bob's read and his change.
+    let before = be.lock().unwrap().list_writes;
     {
         let mut be2 = be.lock().unwrap();
         let mut m = be2.manifest.clone();
-        m.seq += 1;
         let bytes = b"from the racer\n".to_vec();
         let hash = hash16(&bytes);
         be2.blobs.insert(("f-racer".into(), hash.clone()), bytes.clone());
@@ -2456,16 +2597,18 @@ async fn concurrent_distinct_files_converge_via_cas_retry() {
     }
 
     b.write("b.md", "bob's brand new file\n");
-    b.cycle().await; // loses first CAS, retries, lands everything
+    b.cycle().await;
 
     let be2 = be.lock().unwrap();
     let paths: Vec<String> = be2.manifest.files.values().map(|f| f.path.clone()).collect();
     assert!(paths.contains(&"a.md".to_string()));
     assert!(paths.contains(&"b.md".to_string()));
     assert!(paths.contains(&"x.md".to_string()));
-    assert!(be2.put_manifest_calls >= 2, "bob must have retried the CAS");
+    assert_eq!(be2.list_writes, before + 1, "nothing Bob's change was made over moved: it stands beside the racer's");
     drop(be2);
 
+    // The racer's file is Bob's next read.
+    b.cycle().await;
     assert_eq!(b.read("a.md").as_deref(), Some("alpha v2 — bigger\n"));
     assert_eq!(b.read("x.md").as_deref(), Some("from the racer\n"));
 }
@@ -2711,6 +2854,75 @@ async fn local_edit_beats_remote_delete() {
     assert_eq!(a.read("doc.md").as_deref(), Some("bob kept working on this\n"));
 }
 
+/// A device away longer than a removal is kept reads its list whole: what
+/// it held and the list no longer names went — a clean copy leaves for the
+/// Trash, an edited one goes up again as a file of its own.
+#[tokio::test]
+async fn a_device_back_after_the_removals_aged_out_reads_the_list_whole() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    let mut b = device("Bob", &be);
+    a.write("keep.md", "keeper\n");
+    a.write("clean.md", "untouched\n");
+    a.write("edited.md", "original\n");
+    a.cycle().await;
+    b.cycle().await;
+    let edited = fid_at(&be, "edited.md");
+
+    a.delete("clean.md");
+    a.delete("edited.md");
+    a.cycle().await;
+    b.write("edited.md", "bob kept working on this\n");
+    // Thirty days on, the domain has let the removals go.
+    {
+        let mut w = be.lock().unwrap();
+        w.manifest.tombstones.clear();
+        w.seq += 1;
+    }
+    b.cycle().await;
+    assert!(b.read("clean.md").is_none(), "gone");
+    assert_eq!(b.read("keep.md").as_deref(), Some("keeper\n"));
+    assert_eq!(b.read("edited.md").as_deref(), Some("bob kept working on this\n"));
+    let m = manifest_of(&be);
+    let (back, _) = m.files.iter().find(|(_, f)| f.path == "edited.md").expect("the edit went up again");
+    assert_ne!(back, &edited, "as a file of its own");
+    a.cycle().await;
+    assert_eq!(a.read("edited.md").as_deref(), Some("bob kept working on this\n"));
+}
+
+/// A list the domain started over between two pages of one read — a
+/// removal aged out meanwhile — is read again from its first row: what the
+/// pages before said stands no more.
+#[tokio::test]
+async fn a_list_started_over_between_two_pages_is_read_whole() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    let mut b = device("Bob", &be);
+    for i in 0..6 {
+        a.write(&format!("n{}.md", i), "v1\n");
+    }
+    a.write("old.md", "old\n");
+    a.cycle().await;
+    b.cycle().await;
+    for i in 0..6 {
+        a.write(&format!("n{}.md", i), &format!("v2 of {}\n", i));
+    }
+    a.cycle().await;
+    let old = fid_at(&be, "old.md");
+    be.lock().unwrap().between_pages = Some(Box::new(move |sec: &mut Section| {
+        sec.manifest.files.remove(&old);
+        sec.seq += 1;
+        sec.history.clear();
+    }));
+    b.cycle().await;
+    assert!(be.lock().unwrap().between_pages.is_none(), "read in pages");
+    assert!(b.read("old.md").is_none(), "read whole, the list no longer names it");
+    for i in 0..6 {
+        assert_eq!(b.read(&format!("n{}.md", i)), Some(format!("v2 of {}\n", i)));
+    }
+    assert_eq!(b.engine.library().state.seq, Some(be.lock().unwrap().seq));
+}
+
 #[tokio::test]
 async fn mass_delete_holds_until_confirmed() {
     let be = fake_worker();
@@ -2905,7 +3117,7 @@ async fn a_note_moved_before_its_first_push_landed_keeps_that_id() {
     a.write("seed.md", "seed\n");
     a.cycle().await;
     a.write("draft.md", "draft\n");
-    be.lock().unwrap().fail_manifest_puts = 1;
+    be.lock().unwrap().fail_list_writes = 1;
     assert!(a.engine.cycle().await.is_err());
     let fid = a.engine.library().state.pending_new["draft.md"].clone();
 
@@ -2991,16 +3203,15 @@ async fn quiet_cycles_change_nothing() {
     let mut a = device("Alice", &be);
     a.write("doc.md", "steady state\n");
     a.cycle().await;
-    let (seq, etag, calls) = {
+    let (seq, calls) = {
         let be2 = be.lock().unwrap();
-        (be2.manifest.seq, be2.etag, be2.put_manifest_calls)
+        (be2.seq, be2.list_writes)
     };
     a.cycle().await;
     a.cycle().await;
     let be2 = be.lock().unwrap();
-    assert_eq!(be2.manifest.seq, seq);
-    assert_eq!(be2.etag, etag);
-    assert_eq!(be2.put_manifest_calls, calls, "no-op cycles must not write");
+    assert_eq!(be2.seq, seq);
+    assert_eq!(be2.list_writes, calls, "no-op cycles must not write");
 }
 
 #[tokio::test]
@@ -3088,20 +3299,25 @@ async fn page_follows_rename_and_survives_lost_cas() {
     a.cycle().await;
     assert_eq!(a.page("page1").unwrap().path, "Library/sub/renamed.md");
 
-    // A publish queued behind a lost CAS lands on the retry, on top of
-    // whatever the winner wrote.
+    // A publish queued behind a lost race — another device's page landed
+    // after the pages were read — lands on the retry, on top of whatever
+    // the winner wrote.
     a.publish("other.md", Some("page2")).unwrap();
     {
         let mut be2 = be.lock().unwrap();
         let mut raced = be2.manifest.clone();
-        raced.seq += 1;
-        raced.name = "Raced".into();
+        raced.public.insert(
+            "raced".into(),
+            PublicEntry { file: fid.clone(), title: None, desc: None, root: false, by: ADA.into(), at: now_ms() },
+        );
         be2.racer = Some(raced);
     }
+    let before = be.lock().unwrap().list_writes;
     a.cycle().await;
+    assert_eq!(be.lock().unwrap().list_writes, before + 2, "lost once, then landed");
     let m = manifest_of(&be);
-    assert_eq!(m.name, "Raced", "the racer's write must survive");
-    assert_eq!(m.public.len(), 2);
+    assert!(m.public.contains_key("raced"), "the racer's page must survive");
+    assert_eq!(m.public.len(), 3);
     assert_eq!(page_path(&be, "page2"), "other.md");
 }
 
@@ -3112,14 +3328,14 @@ async fn publish_only_change_commits_once_then_stays_quiet() {
     a.write("doc.md", "# doc\n");
     a.cycle().await;
 
-    let before = be.lock().unwrap().put_manifest_calls;
+    let before = be.lock().unwrap().list_writes;
     a.publish("doc.md", Some("page1")).unwrap();
     a.cycle().await;
-    let after_op = be.lock().unwrap().put_manifest_calls;
+    let after_op = be.lock().unwrap().list_writes;
     assert_eq!(after_op, before + 1, "a publish alone must still commit");
 
     a.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, after_op, "a no-op cycle must not CAS");
+    assert_eq!(be.lock().unwrap().list_writes, after_op, "a no-op cycle must not CAS");
 }
 
 /// A page lives as long as its document: deleted, the document takes its
@@ -3207,35 +3423,6 @@ async fn a_folder_has_no_page() {
     let refused = a.publish("Projects/Roadmap", Some("roadmap")).unwrap_err();
     assert_eq!(refused, "Only markdown and html documents can be published.");
     assert!(a.page("roadmap").is_none());
-}
-
-/// A manifest of the version before this one may still hold a folder's page,
-/// which names no file. It is no page here, and the first write leaves it
-/// out, at this version.
-#[tokio::test]
-async fn an_older_manifests_folder_page_is_left_out_by_the_first_write() {
-    let be = fake_worker();
-    let mut a = device("Alice", &be);
-    a.write("Projects/a.md", "# a\n");
-    a.write("doc.md", "# doc\n");
-    a.engine.probe_worker().await;
-    a.publish("doc.md", Some("doc")).unwrap();
-    a.cycle().await;
-    {
-        let mut w = be.lock().unwrap();
-        let mut older: serde_json::Value = serde_json::to_value(&w.manifest).unwrap();
-        older["version"] = serde_json::json!(MANIFEST_VERSION - 1);
-        older["public"]["projects"] =
-            serde_json::json!({ "kind": "dir", "path": "Projects", "by": ADA, "at": 1757000000000u64 });
-        w.manifest = serde_json::from_value(older).unwrap();
-        w.manifest.seq += 1;
-        w.etag += 1;
-    }
-    a.cycle().await;
-    assert!(a.page("projects").is_none());
-    let m = manifest_of(&be);
-    assert_eq!(m.version, MANIFEST_VERSION);
-    assert_eq!(m.public.keys().collect::<Vec<_>>(), vec!["doc"]);
 }
 
 /// A document published before its file first synced: the page shows at
@@ -3387,13 +3574,13 @@ async fn a_tag_made_on_one_device_shows_at_once_and_rides_the_next_write_to_the_
     assert_eq!(a.status().tags, vec![status.clone()], "shown before any write");
     assert!(manifest_of(&be).tags.is_empty());
 
-    let before = be.lock().unwrap().put_manifest_calls;
+    let before = be.lock().unwrap().list_writes;
     a.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, before + 1, "a tag alone is a write");
+    assert_eq!(be.lock().unwrap().list_writes, before + 1, "a tag alone is a write");
     assert_eq!(manifest_of(&be).tags, vec![status.clone()]);
     assert!(a.engine.library().state.tag_ops.is_empty(), "carried, so spent");
     a.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, before + 1, "and then nothing more");
+    assert_eq!(be.lock().unwrap().list_writes, before + 1, "and then nothing more");
 
     b.cycle().await;
     assert_eq!(b.status().tags, vec![status]);
@@ -3443,7 +3630,7 @@ async fn a_rename_takes_the_tags_place_and_a_removal_and_an_offline_change_are_c
     a.cycle().await;
 
     // Cut short: the changes stay queued and shown, and go with the next write.
-    be.lock().unwrap().fail_manifest_puts = 1;
+    be.lock().unwrap().fail_list_writes = 1;
     a.engine.queue_tag(set_tag("Status", &tag("Stage", &["Todo", "Done"]))).unwrap();
     a.engine.queue_tag(TagOp::Remove { name: "PRIORITY".into() }).unwrap();
     a.engine.queue_tag(set_tag("owner", &tag("owner", &["Sam"]))).unwrap();
@@ -3490,25 +3677,6 @@ async fn a_tag_change_the_worker_would_refuse_is_refused_here_in_a_sentence() {
     assert_eq!(manifest_of(&be).tags.len(), TAGS_MAX, "stored, so the worker took it");
 }
 
-#[tokio::test]
-async fn a_manifest_of_an_older_format_is_written_again_in_this_one_by_the_first_sync_so_its_tags_can_be_kept() {
-    let be = fake_worker();
-    let mut a = device("Alice", &be);
-    a.write("doc.md", "# doc\n");
-    a.cycle().await;
-    {
-        let mut b = be.lock().unwrap();
-        b.manifest.version = MANIFEST_VERSION - 1;
-        b.etag += 1;
-    }
-    let before = be.lock().unwrap().put_manifest_calls;
-    a.cycle().await;
-    assert_eq!(manifest_of(&be).version, MANIFEST_VERSION, "with nothing else to say");
-    assert_eq!(be.lock().unwrap().put_manifest_calls, before + 1);
-    a.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, before + 1);
-}
-
 /* ---------- The flows ---------- */
 
 #[tokio::test]
@@ -3519,7 +3687,6 @@ async fn bind_refused_when_bound() {
     let bound = bind_domain(&alice, "Notes", "Alice's Mac").await.unwrap();
     assert_eq!(bound.workspace.name, "Notes");
     assert_eq!(bound.workspace.created_by.device_name, "Alice's Mac");
-    assert!(!bound.manifest_etag.is_empty());
 
     match bind_domain(&bob, "Other", "Bob's Mac").await {
         Err(FlowError::AlreadyBound(w)) => {
@@ -3556,19 +3723,8 @@ async fn join_downloads_what_connect_uploaded() {
     std::fs::write(a_root.path().join(".hidden.md"), "never\n").unwrap();
 
     let alice = Arc::new(FakeRemote::new(&be, "d-alice"));
-    let bound = bind_domain(&alice, "Notes", "Alice's Mac").await.unwrap();
-    let a_state_data = seed_upload(
-        &alice,
-        a_root.path(),
-        a_state.path(),
-        "Notes",
-        &bound.manifest_etag,
-        "Alice's Mac",
-        &events,
-        "a",
-    )
-    .await
-    .unwrap();
+    bind_domain(&alice, "Notes", "Alice's Mac").await.unwrap();
+    let a_state_data = seed_upload(&alice, a_root.path(), a_state.path(), "Alice's Mac", &events, "a").await.unwrap();
     assert_eq!(a_state_data.files.len(), 2);
     assert_eq!(manifest_of(&be).files.len(), 2);
     assert!(a_state.path().join("base").read_dir().unwrap().count() == 2);
@@ -3588,7 +3744,7 @@ async fn join_downloads_what_connect_uploaded() {
 
     // Engines started on the seeded state have nothing to say.
     super::scan::write_json(&b_state.path().join("state.json"), &b_state_data).unwrap();
-    let calls = be.lock().unwrap().put_manifest_calls;
+    let calls = be.lock().unwrap().list_writes;
     let mut b = device_at("Bob", &be, tempfile::TempDir::new().unwrap(), b_state);
     // The device helper made a fresh root; point the engine's state at the
     // downloaded folder by re-creating it there.
@@ -3605,7 +3761,7 @@ async fn join_downloads_what_connect_uploaded() {
     }
     b = device_at("Bob", &be, dest_dir, b_state2);
     b.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls, "a joined folder has nothing to push");
+    assert_eq!(be.lock().unwrap().list_writes, calls, "a joined folder has nothing to push");
     assert_eq!(b.phase(), Phase::Idle);
 }
 
@@ -3624,7 +3780,7 @@ async fn resume_in_place_converges_without_conflict_copies() {
     c.write("notes/two.md", "# two\n");
     c.write("three.md", "# three\n");
     c.write("only-here.md", "# new on carol's mac\n");
-    let calls = be.lock().unwrap().put_manifest_calls;
+    let calls = be.lock().unwrap().list_writes;
     c.cycle().await;
 
     let mut files = c.files();
@@ -3634,7 +3790,7 @@ async fn resume_in_place_converges_without_conflict_copies() {
     let m = manifest_of(&be);
     assert_eq!(m.files.len(), 4);
     assert!(m.files.values().filter(|f| f.path != "only-here.md").all(|f| f.rev == 1), "identical files were not re-pushed");
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls + 1, "one CAS, for the new file");
+    assert_eq!(be.lock().unwrap().list_writes, calls + 1, "one CAS, for the new file");
 
     // From here on Carol's folder syncs like any other.
     c.write("three.md", "# three, edited after the resume\n");
@@ -3832,10 +3988,8 @@ async fn an_invited_mac_joins_and_syncs_with_its_own_token() {
     std::fs::write(a_root.path().join("readme.md"), "root doc\n").unwrap();
 
     let alice = Arc::new(FakeRemote::new(&be, "d-alice"));
-    let bound = bind_domain(&alice, "Notes", "Alice's Mac").await.unwrap();
-    seed_upload(&alice, a_root.path(), a_state.path(), "Notes", &bound.manifest_etag, "Alice's Mac", &events, "a")
-        .await
-        .unwrap();
+    bind_domain(&alice, "Notes", "Alice's Mac").await.unwrap();
+    seed_upload(&alice, a_root.path(), a_state.path(), "Alice's Mac", &events, "a").await.unwrap();
 
     let canonical = invite::random_code();
     alice
@@ -3859,8 +4013,9 @@ async fn an_invited_mac_joins_and_syncs_with_its_own_token() {
 
     // And it writes: a member is not a limited account.
     // What it cannot do is administer the domain.
-    let (manifest, etag) = bob.fetch_manifest(None).await.unwrap().unwrap();
-    assert!(bob.put_manifest(&manifest, &etag).await.is_ok(), "the manifest is not role-gated");
+    let page = bob.list_page(0, None).await.unwrap();
+    let change = Change { seen: page.seq.unwrap(), pages: Some(BTreeMap::new()), ..Default::default() };
+    assert!(bob.post_change(&change).await.is_ok(), "the file list is not role-gated");
     assert!(matches!(bob.wipe().await, Err(RemoteError::Forbidden)));
     assert!(matches!(
         bob.create_invite("eve@example.com", None, &invite::code_hash(&invite::random_code()), invite::expires_at(now_ms(), None))
@@ -3871,7 +4026,7 @@ async fn an_invited_mac_joins_and_syncs_with_its_own_token() {
     // A token nobody minted is refused outright, wherever it is presented.
     let nobody = FakeRemote::with_token(&be, "d-eve", "not-a-token");
     assert!(matches!(nobody.meta().await, Err(RemoteError::Unauthorized)));
-    assert!(matches!(nobody.fetch_manifest(None).await, Err(RemoteError::Unauthorized)));
+    assert!(matches!(nobody.list_page(0, None).await, Err(RemoteError::Unauthorized)));
 
     // And the superadmin's own device is untouched by any of it.
     assert!(alice.meta().await.is_ok());
@@ -3997,7 +4152,7 @@ async fn a_manifest_naming_a_stranger_asks_the_domain_once_who_they_are() {
         f.rev += 1;
         f.mtime = now_ms();
         f.by = by.to_string();
-        b.etag += 1;
+        b.seq += 1;
     };
     sign_as(&be, &bob.id);
     tokio::time::sleep(DIRECTORY_MIN_GAP + Duration::from_secs(1)).await;
@@ -4601,7 +4756,7 @@ async fn touched_path_settles_faster_than_a_watched_one() {
     }
     let key = root.to_string_lossy().to_string();
     assert_eq!(statuses.lock().unwrap()[&key].phase, Phase::Idle);
-    assert_eq!(statuses.lock().unwrap()[&key].worker_version, Some(1));
+    assert_eq!(statuses.lock().unwrap()[&key].worker_version, Some(MINIMUM_WORKER));
 
     let has = |name: &str| manifest_of(&be).files.values().any(|f| f.path == name);
 
@@ -4674,24 +4829,27 @@ async fn an_engine_whose_watcher_never_started_still_syncs() {
     drop(root_dir);
 }
 
+/// A worker older than this app syncs with reads nothing it would send:
+/// the engine says so, and waits — not even a cycle asked for writes —
+/// until `/api/meta` says one it syncs with.
 #[tokio::test]
-async fn a_426_pauses_with_the_right_phase() {
+async fn a_worker_older_than_the_app_syncs_with_pauses_with_the_right_phase() {
     let be = fake_worker();
+    be.lock().unwrap().worker_version = MINIMUM_WORKER - 1;
     let mut a = device("Alice", &be);
     a.engine.probe_worker().await;
-    be.lock().unwrap().schema = MANIFEST_VERSION - 1;
     a.write("doc.md", "# doc\n");
     a.cycle().await;
     assert_eq!(a.phase(), Phase::WorkerOutdated);
     assert!(a.status().error.unwrap().contains("worker update"));
-    assert_eq!(a.status().worker_version, Some(1));
+    assert_eq!(a.status().worker_version, Some(MINIMUM_WORKER - 1));
     assert!(manifest_of(&be).files.is_empty());
 
     // Nothing moves until the worker does — not even a cycle asked for.
     a.write("more.md", "# more\n");
-    let calls = be.lock().unwrap().put_manifest_calls;
+    let calls = be.lock().unwrap().list_writes;
     a.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls);
+    assert_eq!(be.lock().unwrap().list_writes, calls);
     assert_eq!(a.phase(), Phase::WorkerOutdated);
 
     // The same worker answering meta again changes nothing…
@@ -4700,41 +4858,12 @@ async fn a_426_pauses_with_the_right_phase() {
     assert_eq!(a.phase(), Phase::WorkerOutdated);
 
     // …an updated one resumes the sync.
-    {
-        let mut be2 = be.lock().unwrap();
-        be2.schema = MANIFEST_VERSION;
-        be2.worker_version = 2;
-    }
+    be.lock().unwrap().worker_version = MINIMUM_WORKER;
     a.engine.probe_worker().await;
     a.cycle().await;
     assert_eq!(a.phase(), Phase::Idle);
-    assert_eq!(a.status().worker_version, Some(2));
+    assert_eq!(a.status().worker_version, Some(MINIMUM_WORKER));
     assert_eq!(manifest_of(&be).files.len(), 2);
-}
-
-/// For a minute or so after a worker update, Cloudflare answers some
-/// requests with the worker before it: a save refused there (`426`) after
-/// `/api/meta` already said the new one is not a wait for a newer worker
-/// still. The one this app was built with answering meta again resumes it.
-#[tokio::test]
-async fn a_426_from_the_worker_before_an_update_ends_once_meta_says_the_app_s_own() {
-    let be = fake_worker();
-    be.lock().unwrap().worker_version = BUNDLED_WORKER_VERSION;
-    let mut a = device("Alice", &be);
-    a.engine.probe_worker().await;
-    be.lock().unwrap().schema = MANIFEST_VERSION - 1;
-    a.write("doc.md", "# doc\n");
-    a.cycle().await;
-    assert_eq!(a.phase(), Phase::WorkerOutdated, "refused by the worker before the update");
-    assert_eq!(a.status().worker_version, Some(BUNDLED_WORKER_VERSION));
-
-    // Every request reaches the new one now: the same version, answering
-    // meta again, is the one this app was built with.
-    be.lock().unwrap().schema = MANIFEST_VERSION;
-    a.engine.probe_worker().await;
-    a.cycle().await;
-    assert_eq!(a.phase(), Phase::Idle);
-    assert_eq!(manifest_of(&be).files.len(), 1);
 }
 
 /// A worker that marks this app too old (`410`) turns every request away:
@@ -4864,8 +4993,8 @@ async fn a_410_heard_on_a_poll_stops_the_sync_and_says_so() {
 }
 
 /// "Check again" in the update card: a Probe command re-asks the worker, and
-/// an engine parked on a 426 resumes — with the cycle it had been holding —
-/// the moment a newer version answers.
+/// an engine parked on a worker older than it syncs with resumes — with the
+/// cycle it had been holding — the moment a newer version answers.
 #[tokio::test]
 async fn a_probe_command_resumes_an_outdated_engine() {
     let be = fake_worker();
@@ -4874,7 +5003,7 @@ async fn a_probe_command_resumes_an_outdated_engine() {
     let statuses = a.statuses.clone();
     let key = root.to_string_lossy().to_string();
     std::fs::write(root.join("Library/doc.md"), "# doc\n").unwrap();
-    be.lock().unwrap().schema = MANIFEST_VERSION - 1;
+    be.lock().unwrap().worker_version = MINIMUM_WORKER - 1;
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
     let (_fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
     let Device { engine, root: root_dir, _state, .. } = a;
@@ -4894,18 +5023,14 @@ async fn a_probe_command_resumes_an_outdated_engine() {
     cmd_tx.send(EngineCmd::Probe).unwrap();
     settle().await;
     assert_eq!(phase(&statuses), Phase::WorkerOutdated);
-    assert_eq!(statuses.lock().unwrap()[&key].worker_version, Some(1));
+    assert_eq!(statuses.lock().unwrap()[&key].worker_version, Some(MINIMUM_WORKER - 1));
 
     // The updated worker: the probe clears the pause and the cycle runs.
-    {
-        let mut be2 = be.lock().unwrap();
-        be2.schema = MANIFEST_VERSION;
-        be2.worker_version = 2;
-    }
+    be.lock().unwrap().worker_version = MINIMUM_WORKER;
     cmd_tx.send(EngineCmd::Probe).unwrap();
     settle().await;
     assert_eq!(phase(&statuses), Phase::Idle);
-    assert_eq!(statuses.lock().unwrap()[&key].worker_version, Some(2));
+    assert_eq!(statuses.lock().unwrap()[&key].worker_version, Some(MINIMUM_WORKER));
     assert!(manifest_of(&be).files.values().any(|f| f.path == "doc.md"));
 
     cmd_tx.send(EngineCmd::Shutdown).unwrap();
@@ -5594,28 +5719,52 @@ fn dedupe_suffixes_the_younger_id() {
     assert_eq!(m.files["f-bbb"].rev, 2);
 }
 
+/// The file list's wire, as the worker speaks it (syncFiles.ts): a page
+/// read, and a change sent.
 #[test]
-fn manifest_wire_shape_matches_the_worker() {
-    let mut m = Manifest { name: "Notes".into(), seq: 3, ..Default::default() };
-    m.public.insert(
-        "home".into(),
-        PublicEntry { file: "f-1".into(), title: None, desc: None, root: true, by: "Alice".into(), at: 5 },
+fn the_file_list_wire_matches_the_worker() {
+    let page: ListPage = serde_json::from_value(serde_json::json!({
+        "files": [
+            { "id": "f-1", "seq": 4, "path": "a.md", "rev": 2, "hash": "0123456789abcdef", "size": 3, "mtime": 9, "by": "m-1" },
+            { "id": "f-2", "seq": 5, "path": "b.md", "rev": 3, "by": "m-1", "gone": 7, "to": "" },
+        ],
+        "seq": 5,
+        "name": null,
+        "pages": { "home": { "file": "f-1", "root": true, "by": "m-1", "at": 5 } },
+        "tags": null,
+    }))
+    .unwrap();
+    assert_eq!(page.name, Some(None), "null, not absent");
+    assert_eq!(page.tags, Some(None));
+    assert!(page.mounts.is_none(), "absent: unchanged");
+    let mut m = Manifest { public: page.pages.clone().unwrap(), ..Default::default() };
+    for row in page.files {
+        let (id, entry) = row.entry();
+        m.set(id, entry);
+    }
+    assert_eq!(m.files["f-1"].hash, "0123456789abcdef");
+    assert_eq!(m.tombstones["f-2"], Tombstone { path: "b.md".into(), rev: 3, ts: 7, by: "m-1".into(), to: Some(String::new()) });
+
+    // A change: each row over the row it read, null for one never seen; a
+    // part only when it changed.
+    let mut next = m.clone();
+    next.files.get_mut("f-1").unwrap().rev = 3;
+    next.files.insert("f-3".into(), ManifestFile { path: "c.md".into(), rev: 1, hash: "fedcba9876543210".into(), size: 1, mtime: 2, by: "m-1".into() });
+    let change = serde_json::to_value(m.change_to(5, &next)).unwrap();
+    assert_eq!(
+        change,
+        serde_json::json!({
+            "seen": 5,
+            "files": [
+                { "id": "f-1", "path": "a.md", "rev": 3, "hash": "0123456789abcdef", "size": 3, "mtime": 9, "by": "m-1", "base": { "rev": 2, "gone": false } },
+                { "id": "f-3", "path": "c.md", "rev": 1, "hash": "fedcba9876543210", "size": 1, "mtime": 2, "by": "m-1", "base": null },
+            ],
+        }),
     );
-    m.public.insert(
-        "docs".into(),
-        PublicEntry { file: "f-2".into(), title: Some("Docs".into()), desc: None, root: false, by: "Alice".into(), at: 6 },
-    );
-    let v = serde_json::to_value(&m).unwrap();
-    assert_eq!(v["version"], MANIFEST_VERSION);
-    assert_eq!(v["public"]["home"], serde_json::json!({ "file": "f-1", "root": true, "by": "Alice", "at": 5 }), "absent, not null");
-    assert_eq!(v["public"]["docs"]["title"], "Docs");
-    assert!(v["public"]["docs"].get("root").is_none(), "false is omitted");
-    let back: Manifest = serde_json::from_value(v).unwrap();
-    assert_eq!(back, m);
-    // A manifest the worker wrote (no tombstones/public keys at all) reads.
-    let sparse = format!(r#"{{"version":{},"name":"N","seq":0,"files":{{}}}}"#, MANIFEST_VERSION);
-    let sparse: Manifest = serde_json::from_str(&sparse).unwrap();
-    assert!(sparse.public.is_empty());
+    next.public.clear();
+    let gone = serde_json::to_value(m.change_to(5, &Manifest { files: BTreeMap::new(), ..next })).unwrap();
+    assert_eq!(gone["pages"], serde_json::json!({}), "a part sent whole");
+    assert_eq!(gone["files"].as_array().unwrap().len(), 0, "a file left out is no removal");
 }
 
 #[test]
@@ -6348,7 +6497,6 @@ fn worker_would_write<T>(be: &SharedWorker, change: impl FnOnce(&mut WorkerTx) -
     for (key, bytes) in tx.staged {
         b.blobs.entry(key).or_insert(bytes);
     }
-    tx.m.seq += 1;
     (value, Some(tx.m))
 }
 
@@ -6358,7 +6506,7 @@ fn worker_writes<T>(be: &SharedWorker, change: impl FnOnce(&mut WorkerTx) -> T) 
     if let Some(next) = next {
         let mut b = be.lock().unwrap();
         b.manifest = next;
-        b.etag += 1;
+        b.seq += 1;
     }
     value
 }
@@ -6376,9 +6524,8 @@ fn worker_writes_in<T>(be: &SharedWorker, space: &str, change: impl FnOnce(&mut 
         for (key, bytes) in tx.staged {
             section.blobs.entry(key).or_insert(bytes);
         }
-        tx.m.seq += 1;
         section.manifest = tx.m;
-        section.etag += 1;
+        section.seq += 1;
     }
     value
 }
@@ -6393,19 +6540,19 @@ fn fid_at(be: &SharedWorker, path: &str) -> String {
 }
 
 /// A cycle that is only allowed to listen. What the worker wrote is applied
-/// and this Mac says nothing back: no manifest PUT, so no new etag. That is
+/// and this Mac says nothing back: no change, so no new number. That is
 /// what makes an agent's write cost each Mac one cycle and not two — a Mac
-/// that "corrected" the worker's manifest would wake every other Mac again.
+/// that "corrected" the worker's list would wake every other Mac again.
 async fn applies_quietly(d: &mut Device, be: &SharedWorker) {
-    let (calls, etag) = {
+    let (calls, seq) = {
         let b = be.lock().unwrap();
-        (b.put_manifest_calls, b.etag)
+        (b.list_writes, b.seq)
     };
     d.cycle().await;
     let b = be.lock().unwrap();
     let who = d.engine.device_name_for_test();
-    assert_eq!(b.put_manifest_calls, calls, "{} answered the worker's write with one of its own", who);
-    assert_eq!(b.etag, etag, "{} moved the manifest", who);
+    assert_eq!(b.list_writes, calls, "{} answered the worker's write with one of its own", who);
+    assert_eq!(b.seq, seq, "{} moved the list", who);
     drop(b);
     assert_eq!(d.phase(), Phase::Idle);
 }
@@ -6420,11 +6567,11 @@ async fn a_document_the_worker_created_arrives_on_every_mac() {
     a.write("readme.md", "already here\n");
     a.cycle().await;
     b.cycle().await;
-    let seq = manifest_of(&be).seq;
+    let seq = be.lock().unwrap().seq;
 
     let fid = worker_writes(&be, |tx| tx.create("Projects/plan.md", "# Plan\n\nwritten by an agent\n"));
     let written = manifest_of(&be);
-    assert_eq!(written.seq, seq + 1);
+    assert_eq!(be.lock().unwrap().seq, seq + 1);
     assert!(fid.len() == 14 && fid.starts_with("f-"), "an id as a Mac mints one: {}", fid);
     let f = &written.files[&fid];
     assert_eq!((f.rev, f.by.as_str()), (1, AGENT));
@@ -6708,7 +6855,7 @@ async fn a_document_with_its_html_and_sidecar_arrives_moves_and_leaves_whole() {
     b.cycle().await;
 
     // Created.
-    let etag = be.lock().unwrap().etag;
+    let seq = be.lock().unwrap().seq;
     let parts = worker_writes(&be, |tx| {
         [
             (tx.create("Projects/plan.md", MD), ".md"),
@@ -6716,7 +6863,7 @@ async fn a_document_with_its_html_and_sidecar_arrives_moves_and_leaves_whole() {
             (tx.create("Projects/plan.meta.jsonl", THREAD), ".meta.jsonl"),
         ]
     });
-    assert_eq!(be.lock().unwrap().etag, etag + 1, "three files, one write");
+    assert_eq!(be.lock().unwrap().seq, seq + 1, "three files, one write");
     applies_quietly(&mut a, &be).await;
     assert_eq!(
         a.files(),
@@ -6731,7 +6878,7 @@ async fn a_document_with_its_html_and_sidecar_arrives_moves_and_leaves_whole() {
             tx.mv(fid, &format!("Archive/plan-2026{}", ext));
         }
     });
-    assert_eq!(be.lock().unwrap().etag, etag + 2);
+    assert_eq!(be.lock().unwrap().seq, seq + 2);
     let gets = be.lock().unwrap().blob_gets;
     applies_quietly(&mut a, &be).await;
     assert_eq!(be.lock().unwrap().blob_gets, gets, "renamed in place, all three");
@@ -6998,11 +7145,12 @@ async fn a_page_moves_to_the_markdown_an_html_only_document_gains() {
     assert_eq!(public_of(&be)["deck"].file, md);
 }
 
-/* ----- the race for the manifest ----- */
+/* ----- the race for the list ----- */
 
-/// The worker's write lands between a Mac's fetch and its put. The Mac loses
-/// the compare-and-swap, starts again from what the worker wrote, and both
-/// changes stand — the race two Macs run, with the same ending.
+/// The worker's write lands between a Mac's read and its change, on other
+/// files: nothing the Mac read moved, so its change stands with the
+/// worker's, and the Mac reads the worker's next — the race two Macs run,
+/// with the same ending.
 #[tokio::test]
 async fn a_worker_write_that_wins_the_race_is_kept_and_so_is_the_macs() {
     let be = fake_worker();
@@ -7012,7 +7160,7 @@ async fn a_worker_write_that_wins_the_race_is_kept_and_so_is_the_macs() {
     a.cycle().await;
     let mine = fid_at(&be, "mine.md");
     let theirs = fid_at(&be, "theirs.md");
-    let seq = manifest_of(&be).seq;
+    let seq = be.lock().unwrap().seq;
 
     let (created, raced) = worker_would_write(&be, |tx| {
         tx.write(&theirs, "theirs.md", "v2, by the agent\n");
@@ -7021,14 +7169,17 @@ async fn a_worker_write_that_wins_the_race_is_kept_and_so_is_the_macs() {
     let calls = {
         let mut b = be.lock().unwrap();
         b.racer = raced;
-        b.put_manifest_calls
+        b.list_writes
     };
     a.write("mine.md", "alice v2 — longer\n");
     a.cycle().await;
 
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls + 2, "the first put lost, the second landed");
+    assert_eq!(be.lock().unwrap().list_writes, calls + 1, "no row it was made over moved");
+    assert_eq!(be.lock().unwrap().seq, seq + 2, "the worker's write, then Alice's beside it");
+    assert_eq!(a.engine.library().state.seq, Some(seq), "a number with a change between unread");
+    a.cycle().await;
+    assert_eq!(a.engine.library().state.seq, Some(seq + 2));
     let m = manifest_of(&be);
-    assert_eq!(m.seq, seq + 2, "the worker's write, then Alice's on top of it");
     assert_eq!((m.files[&theirs].rev, m.files[&theirs].by.as_str()), (2, AGENT));
     assert_eq!((m.files[&created].rev, m.files[&created].by.as_str()), (1, AGENT));
     assert_eq!((m.files[&mine].rev, m.files[&mine].by.as_str()), (2, ADA));
@@ -7766,42 +7917,6 @@ async fn a_document_called_boards_is_shared_without_its_folders_board() {
     assert_eq!(refused, "Only a folder, or a markdown or html document, can be shared.");
     let refused = alice.publish("My files/Work/boards.json", None).unwrap_err();
     assert_eq!(refused, "Only markdown and html documents can be published.");
-}
-
-/// The manifest version before this one is refused both ways with the
-/// worker's `426`. An app from before boards keeps only what it syncs in a
-/// manifest it writes, so it would delete every folder's board for
-/// everyone; a worker from before them refuses the file. This app talks to
-/// no such worker, and no such app to this one's.
-#[tokio::test]
-async fn a_manifest_of_the_version_before_boards_is_refused_both_ways() {
-    let be = fake_worker();
-    let mut a = device("Alice", &be);
-    a.write("Work/a.md", "a\n");
-    a.write("Work/boards.json", &board("Status", &[("a.md", "a0")]));
-
-    // A worker from before: nothing goes, the board with the rest, until it is updated.
-    be.lock().unwrap().schema = MANIFEST_VERSION - 1;
-    a.cycle().await;
-    assert_eq!(a.phase(), Phase::WorkerOutdated);
-    assert!(manifest_of(&be).files.is_empty());
-    {
-        let mut worker = be.lock().unwrap();
-        worker.schema = MANIFEST_VERSION;
-        worker.worker_version = 2;
-    }
-    a.engine.probe_worker().await;
-    a.cycle().await;
-    assert_eq!(a.phase(), Phase::Idle);
-    assert_eq!(paths(&manifest_of(&be)), ["Work/a.md", "Work/boards.json"]);
-
-    // An app from before writes what it would: its version, without the board.
-    let old = FakeRemote::new(&be, "d-old");
-    let (mut m, etag) = old.fetch_manifest(None).await.unwrap().expect("a manifest");
-    m.version = MANIFEST_VERSION - 1;
-    m.files.retain(|_, f| f.path != "Work/boards.json");
-    assert!(matches!(old.put_manifest(&m, &etag).await, Err(RemoteError::Outdated(_))));
-    assert_eq!(paths(&manifest_of(&be)), ["Work/a.md", "Work/boards.json"], "and every board is still there");
 }
 
 /// On the Mac of somebody who can open the folder a file moves to, their
@@ -8614,7 +8729,7 @@ async fn a_mac_from_before_sharing_in_place_carries_on_without_downloading() {
         let mut b = be.lock().unwrap();
         let mine = &mut b.spaces.get_mut(&hers).unwrap().section;
         mine.manifest.mounts.clear();
-        mine.etag += 1;
+        mine.seq += 1;
     }
     let before = |d: Device, token: &str| {
         let Device { root, _state, data, .. } = d;
@@ -10143,40 +10258,21 @@ async fn a_picture_from_before_the_rule_leaves_the_state_and_stays_on_disk() {
     a.write("notes.md", "# notes\n");
     a.write("pic.png", "old bytes\n");
     a.cycle().await;
-    // What an app from before the rule left: the picture in the manifest
-    // and in this device's state.
-    let png = ManifestFile { path: "pic.png".into(), rev: 1, hash: hash16(b"old bytes\n"), size: 10, mtime: 1, by: "m-1".into() };
-    {
-        let mut b = be.lock().unwrap();
-        b.manifest.files.insert("f-png".into(), png.clone());
-        b.etag += 1;
-    }
+    // What an app from before the rule left: the picture in this device's
+    // state, which no list names — one read whole would say it went.
     let unit = a.engine.library_mut();
     unit.state.files.insert(
         "f-png".into(),
-        super::unit::FileState { path: "pic.png".into(), rev: 1, hash: png.hash.clone(), size: 10, mtime_ms: 1 },
+        super::unit::FileState { path: "pic.png".into(), rev: 1, hash: hash16(b"old bytes\n"), size: 10, mtime_ms: 1 },
     );
+    unit.state.seq = None;
     unit.persist_state();
 
     let mut a = restart(a, &be);
     assert!(!a.engine.library().state.files.contains_key("f-png"), "forgotten on load");
     a.cycle().await;
     assert_eq!(a.read("pic.png").as_deref(), Some("old bytes\n"), "the file on disk is never touched");
-    assert!(!manifest_of(&be).files.contains_key("f-png"), "the first write cleans the manifest");
-    assert!(manifest_of(&be).tombstones.is_empty(), "with no tombstone: nobody deletes anything");
-
-    // A new device holding its own pic.png meets a manifest that still names
-    // one: it neither downloads it nor trashes its own.
-    {
-        let mut b = be.lock().unwrap();
-        b.manifest.files.insert("f-png".into(), png);
-        b.etag += 1;
-    }
-    let mut c = device("Cy", &be);
-    c.write("pic.png", "Cy's own picture\n");
-    c.cycle().await;
-    assert_eq!(c.read("pic.png").as_deref(), Some("Cy's own picture\n"));
-    assert_eq!(c.read("notes.md").as_deref(), Some("# notes\n"));
+    assert!(manifest_of(&be).tombstones.is_empty(), "nobody deletes anything");
 }
 
 #[tokio::test]
@@ -10188,12 +10284,7 @@ async fn a_lost_race_mid_push_resends_no_blob() {
     for i in 0..3 {
         a.write(&format!("new{}.md", i), &format!("new {}\n", i));
     }
-    {
-        let mut b = be.lock().unwrap();
-        let mut raced = b.manifest.clone();
-        raced.seq += 1;
-        b.racer = Some(raced);
-    }
+    be.lock().unwrap().stale = 1;
     let before = be.lock().unwrap().blob_puts;
     a.cycle().await;
     assert_eq!(be.lock().unwrap().blob_puts - before, 3, "each new file's bytes went up once");
@@ -10210,7 +10301,7 @@ async fn a_push_cut_short_resumes_after_a_restart_with_the_same_ids() {
     for i in 0..3 {
         a.write(&format!("new{}.md", i), &format!("new {}\n", i));
     }
-    be.lock().unwrap().fail_manifest_puts = 1;
+    be.lock().unwrap().fail_list_writes = 1;
     assert!(a.engine.cycle().await.is_err());
     let ids: BTreeMap<String, String> = a.engine.library().state.pending_new.clone();
     assert_eq!(ids.len(), 3);
@@ -10375,27 +10466,6 @@ async fn everyone_near_the_limit_holds_bulk_work_and_nobody_can_lift_it() {
     a.cycle().await;
     assert_eq!(a.status().usage.mode, Mode::Slow);
     assert_eq!(a.engine.poll_gap(), POLL_BACKGROUND, "a poll a minute at most");
-}
-
-#[tokio::test]
-async fn a_worker_from_before_the_limits_holds_the_sync_until_it_is_updated() {
-    let be = fake_worker();
-    be.lock().unwrap().limits = None;
-    let mut a = device("Alice", &be);
-    a.write("a.md", "a\n");
-    a.engine.probe_worker().await;
-    assert_eq!(a.phase(), Phase::WorkerOutdated);
-    a.engine.cycle().await.unwrap();
-    assert!(manifest_of(&be).files.is_empty());
-
-    {
-        let mut b = be.lock().unwrap();
-        b.limits = Some(free_limits());
-        b.worker_version += 1;
-    }
-    a.engine.probe_worker().await;
-    a.cycle().await;
-    assert_eq!(manifest_of(&be).files.len(), 1);
 }
 
 #[tokio::test]
@@ -11166,11 +11236,11 @@ async fn a_stray_at_the_top_syncs_nowhere() {
     let mut a = device("Air", &be);
     a.write("doc.md", "doc\n");
     a.cycle().await;
-    let calls = be.lock().unwrap().put_manifest_calls;
+    let calls = be.lock().unwrap().list_writes;
     std::fs::write(a.root.path().join("stray.md"), "on this Mac only\n").unwrap();
     a.engine.touch_activity("stray.md");
     a.cycle().await;
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls);
+    assert_eq!(be.lock().unwrap().list_writes, calls);
     assert_eq!(paths(&manifest_of(&be)), ["doc.md"]);
     assert!(a.root.path().join("stray.md").exists());
 }
@@ -11184,7 +11254,7 @@ async fn a_missing_library_comes_back_whole() {
     a.write("doc.md", "doc\n");
     a.write("notes/n.md", "n\n");
     a.cycle().await;
-    let calls = be.lock().unwrap().put_manifest_calls;
+    let calls = be.lock().unwrap().list_writes;
 
     std::fs::rename(a.library(), a.root.path().join("Library old")).unwrap();
     a.cycle().await;
@@ -11196,7 +11266,7 @@ async fn a_missing_library_comes_back_whole() {
     a.cycle().await;
     assert_eq!(a.files(), ["doc.md", "notes/n.md"]);
 
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls, "nothing was deleted for anyone");
+    assert_eq!(be.lock().unwrap().list_writes, calls, "nothing was deleted for anyone");
     assert!(manifest_of(&be).tombstones.is_empty());
 
     // A file of that name is in the way: said in a sentence, and what was
@@ -11210,7 +11280,7 @@ async fn a_missing_library_comes_back_whole() {
     std::fs::remove_file(a.root.path().join("Library")).unwrap();
     a.cycle().await;
     assert_eq!(a.files(), ["doc.md", "notes/n.md"]);
-    assert_eq!(be.lock().unwrap().put_manifest_calls, calls);
+    assert_eq!(be.lock().unwrap().list_writes, calls);
 }
 
 /// Inside Library a folder is called what its people like: a section's name

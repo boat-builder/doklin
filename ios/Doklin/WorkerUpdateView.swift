@@ -150,7 +150,16 @@ struct WorkerUpdateView: View {
                 Text(WorkerWords.lastFailed(failed))
                     .foregroundStyle(Theme.warnInk)
             }
-            if let target = model.target {
+            if model.finishing {
+                Text(WorkerWords.finishing)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text2)
+                Button("Finish the update") {
+                    Task { await model.update() }
+                }
+                .fontWeight(.semibold)
+                .accessibilityIdentifier("worker-finish")
+            } else if let target = model.target {
                 Button("Update to v\(target.worker)") {
                     Task { await model.update() }
                 }

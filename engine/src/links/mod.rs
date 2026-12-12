@@ -93,7 +93,7 @@ fn note_links(text: &str, meta: Option<&str>) -> NoteLinks {
 
 /// The document whose linkers are asked for, as its files are found.
 struct Target {
-    /// Its files' ids, where a manifest carries them.
+    /// Its files' ids, where a list carries them.
     files: Vec<String>,
     /// Its files' paths, workspace-relative, lower-cased: the workspace
     /// lives on a disk that ignores case.
@@ -172,7 +172,7 @@ pub struct Ask {
     /// The section the document is in, and its path there.
     pub section: String,
     pub rel: String,
-    /// The ids of its files (`same_document`), where a manifest carries them.
+    /// The ids of its files (`same_document`), where a list carries them.
     pub files: Vec<String>,
 }
 

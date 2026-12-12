@@ -1,9 +1,9 @@
 // Numbers whose one source is the worker's or the app's TypeScript ride into
 // the binary from there, never mirrored by hand: the cloud worker's versions,
-// from cloud-worker/src/version.ts (the engine writes manifests of
-// MANIFEST_VERSION, the app compares a domain's worker against
-// WORKER_VERSION, and the iPhone offers a new private library from a worker
-// of LIBRARIES_FROM, as the Mac's own build reads it), the tag list's limits, from src/tags.ts (the engine
+// from cloud-worker/src/version.ts (the app compares a domain's worker
+// against WORKER_VERSION, syncs with none older than MINIMUM_WORKER, and the
+// iPhone offers a new private library from a worker of LIBRARIES_FROM, as
+// the Mac's own build reads it), the tag list's limits, from src/tags.ts (the engine
 // never puts up a list the worker would refuse), how many documents one
 // request says new mentions of, from src/docPeople.ts, and what a device's
 // address and the id of its key look like to the relay and the worker, from
@@ -27,7 +27,7 @@ fn main() {
     let repo = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("..");
     let version_ts = repo.join("cloud-worker").join("src").join("version.ts");
     let src = read(&version_ts);
-    for name in ["WORKER_VERSION", "MANIFEST_VERSION", "LIBRARIES_FROM"] {
+    for name in ["WORKER_VERSION", "MINIMUM_WORKER", "LIBRARIES_FROM"] {
         println!("cargo:rustc-env=DOKLIN_{}={}", name, constant(&version_ts, &src, name));
     }
     let tags_ts = repo.join("src").join("tags.ts");

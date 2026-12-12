@@ -21,7 +21,7 @@
 //! none, by its path as it led at that save.
 //!
 //! A document with no file id (in a folder that doesn't sync, a file no
-//! manifest carries yet, a note's html version, which has none of its own to
+//! list carries yet, a note's html version, which has none of its own to
 //! the apps: `documents_of`) is given a stand-in by the walk (`stand_in`), so
 //! that a link by its path follows it through the move. A stand-in is the
 //! walk's own: no record is written with one.
@@ -121,7 +121,7 @@ pub fn after_move(before: Place, after: Place, stored: Stored, docs_before: &Doc
 /// What the rewrite after a move reads: the sections to walk, and what moved.
 pub struct MovedAsk {
     pub sections: Vec<Section>,
-    /// The file a path names, where a manifest carries one: by the path in
+    /// The file a path names, where a list carries one: by the path in
     /// the workspace as the engine last synced it, lower-cased. What moved
     /// is found under where it was until a pass has gone through, and under
     /// where it is after. Empty in a folder that doesn't sync.

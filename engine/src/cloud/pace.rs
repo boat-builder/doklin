@@ -9,7 +9,7 @@
 //! half.
 //!
 //! Two lanes. The *express* lane is what a person is waiting on: polls,
-//! manifest reads and writes, and a cycle's transfers while there are no more
+//! list reads and writes, and a cycle's transfers while there are no more
 //! than `EXPRESS` of them. It never waits. The *bulk* lane is everything
 //! past that — a folder of a thousand new documents, a colleague's big push
 //! arriving, the version mirror, blob collection — and it draws on a token
@@ -51,7 +51,7 @@ pub(crate) const BATCH_BYTES: u64 = 8 * 1024 * 1024;
 /// How many bulk requests can go out at once after a quiet spell.
 const BUCKET: f64 = 200.0;
 /// The fewest tokens a bulk batch waits for, unless less is left to send:
-/// a batch of one every quarter second would cost a manifest write each.
+/// a batch of one every quarter second would cost a list write each.
 pub(crate) const MIN_BATCH: usize = 25;
 /// How often a request carries this device's count (`x-doklin-used`).
 const REPORT_EVERY_MS: u64 = 15 * 60 * 1000;

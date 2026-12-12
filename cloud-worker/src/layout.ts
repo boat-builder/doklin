@@ -3,45 +3,31 @@
 // stores.
 //
 //   workspace.json              the binding: one domain, one workspace (written create-only)
-//   manifest.json               the workspace manifest, updated by compare-and-swap on its etag
+//   manifest.json               the file list before it moved into D1 (files.ts): read once, by
+//                               the move (filesMove.ts), and never written
 //   blobs/<fileId>/<hash>       immutable file content, addressed by (a prefix of) its sha256;
-//                               a day after no manifest names it, the daily sweep takes it (sweep.ts)
+//                               a day after no file list names it, the daily sweep takes it (sweep.ts)
 //   versions/index.json         the mirrored version store's retained set (versions.ts)
 //   versions/snapshots/<id>     one workspace state, gzip'd; immutable
 //   versions/blobs/<hash>       one file's content, gzip'd; immutable
 //   spaces/<spaceId>/…          a person's My files, or something shared (a folder, or one
-//                               document): the same four kinds of object again — manifest.json,
-//                               blobs/, versions/ — under its own prefix
+//                               document): the same kinds of object again — blobs/, versions/ —
+//                               under its own prefix
 //
-// Nothing public is stored here: public pages are rendered from blobs/. And
-// nobody is stored here: people, their tokens and their invites live in the
+// Nothing public is stored here: public pages are rendered from blobs/. No
+// list of files is either: each section's is rows in the D1 database
+// (files.ts), where one change is one atomic batch. And nobody is stored
+// here: people, their tokens and their invites live in the
 // D1 database beside the bucket (schema.ts, members.ts) — a blob store cannot
 // hold a UNIQUE email or delete a credential atomically. So do presence and
 // leases (presence.ts): a row per device is atomic where one shared object
 // read and rewritten with no CAS is not.
 
 import { isBoardsFile } from "../../src/boards";
-import { WORKER_VERSION } from "./version";
 
 export const WORKSPACE_KEY = "workspace.json";
 export const MANIFEST_KEY = "manifest.json";
 
-/**
- * What this worker marks every manifest it stores with — its own writes, and
- * a device's PUT once that has passed the whole check (`customMetadata`): that
- * these bytes keep this worker's rules (manifest.ts). A manifest marked so is
- * not checked whole again: a change checks what it changed (commit.ts). Any
- * other mark, or none — a manifest an older worker stored, or a newer one —
- * and it is checked whole once, by the first change made to it. A worker
- * that changes a rule changes its `WORKER_VERSION` (version.ts), and so the
- * mark with it.
- */
-export const CHECKED = String(WORKER_VERSION);
-/** The metadata a manifest is stored with. */
-export const manifestMetadata = (): { httpMetadata: { contentType: string }; customMetadata: Record<string, string> } => ({
-  httpMetadata: { contentType: "application/json" },
-  customMetadata: { checked: CHECKED },
-});
 export const BLOBS_PREFIX = "blobs/";
 export const VERSIONS_PREFIX = "versions/";
 export const VERSIONS_INDEX_KEY = "versions/index.json";
@@ -62,7 +48,7 @@ export const ID_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/;
 export const SPACE_ID_RE = /^[sp]-[a-f0-9]{8}$/;
 /** A share's id alone. */
 export const SHARE_ID_RE = /^s-[a-f0-9]{8}$/;
-/** A person: what a manifest's `by`, a space's people, presence and leases
+/** A person: what a file list's `by`, a space's people, presence and leases
  *  name one by. An email never enters any of them. */
 export const MEMBER_ID_RE = /^m-[a-f0-9]{8}$/;
 /** An agent: what it signs its changes with. */
@@ -133,7 +119,8 @@ export const normalizeCode = (raw: unknown): string | null => canonicalCode(raw,
    (MAX_TREE_DEPTH / MAX_TREE_ENTRIES in src-tauri), so the worker never
    accepts a workspace the app couldn't hold. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+/** The most a device sends as one change to a file list (syncFiles.ts). */
+export const MAX_CHANGE_BYTES = 4 * 1024 * 1024;
 export const MAX_MANIFEST_FILES = 5000;
 export const MAX_TOMBSTONES = 10_000;
 export const MAX_PUBLIC_ENTRIES = 5000;
@@ -184,9 +171,8 @@ const endsIn = (path: string, suffixes: readonly string[]): boolean => {
  * Whether Doklin syncs the file at `path`: a document, a document's
  * comments, or a folder's `boards.json` (src/boards.ts), named exactly that
  * in any case. Everything else — a picture, a PDF, a script an agent wrote,
- * a cloned repository's sources — stays on its device: no manifest PUT may
- * name one (manifest.ts), the worker's own writes drop any a stored
- * manifest still lists (commit.ts), and the document API and the public
+ * a cloned repository's sources — stays on its device: no change of a file
+ * list may name one (manifest.ts), and the document API and the public
  * pages never see one (workspace.ts). Mirrored by the engine (`syncs`,
  * engine/src/lib.rs): change both. A `boards.json` is never a document:
  * only the apps read it, and no agent surface shows it (documents.ts).

@@ -3,7 +3,7 @@
 //
 // A note's tag is an unindented `key: value` line in its frontmatter block,
 // `status: Doing`. The list says which keys are tags, which values each
-// takes and what they mean. It is the workspace's manifest's, with nothing
+// takes and what they mean. It is Library's file list's, with nothing
 // in anyone's folder: the app reads it from the engine's status
 // (`CloudStatus.tags`) and changes it through the engine (Tagging.swift),
 // which refuses a change the worker would, in the same words — the limits

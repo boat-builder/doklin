@@ -950,7 +950,7 @@ final class EngineLiveTests: XCTestCase {
         let ideasText = try workspace.files.text("Library/Ideas.md")
         XCTAssertTrue(ideasText.hasPrefix("# Ideas"))
 
-        // Tags: the workspace's list is its manifest's, changed through the
+        // Tags: the workspace's list is its section's, changed through the
         // engine and shown before it syncs; a note's tag is a line of the
         // note, and a rename changes every note that has it.
         XCTAssertEqual(workspace.tagList, [], "the seed has no tags")
@@ -1018,7 +1018,7 @@ final class EngineLiveTests: XCTestCase {
         await tagged.setTag("Size", to: nil)
         XCTAssertNil(tagged.problem)
 
-        // Synced, the list is the manifest's: what drive-ios.mjs reads back.
+        // Synced, the list is the section's: what drive-ios.mjs reads back.
         // Each change to the list began a pass of its own, so one may be
         // under way.
         try await sent(device, root)

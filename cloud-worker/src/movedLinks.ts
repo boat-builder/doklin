@@ -28,14 +28,14 @@
 // is or, where there is none, by its path as it led at that save.
 //
 // A document with no file id (in a folder that does not sync, a file no
-// manifest carries yet, a note's html version, which has none of its own to
+// file list carries yet, a note's html version, which has none of its own to
 // the apps: `documentsOf`) is given a stand-in by whoever walks the notes
 // (`standIn`), so that a link by its path follows it through the move. A
 // stand-in is the walk's own: no record is written with one.
 
 import { linkKey, linksForSidecar, linksToSave, markdownDestination, type DocumentIndex, type NoteLink } from "../../src/docLinks";
 import type { LinkRecord } from "../../src/metaFile";
-import { labelOf, linksIn, replaced } from "./noteLinks";
+import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
 
 /** Where a note is: its path as its links are written from, and its section
  *  (null: Library). */
@@ -59,8 +59,8 @@ export function afterMove(
   note: { before: NotePlace; after: NotePlace },
   stored: { text: string; records: readonly LinkRecord[]; said: readonly string[] },
   docs: { before: DocumentIndex; after: DocumentIndex },
+  links: readonly WrittenLink[] = linksIn(stored.text),
 ): { text: string; records: LinkRecord[] } | null {
-  const links = linksIn(stored.text);
   const keys = links.map((l) => linkKey(l.href));
   const written: NoteLink[] = links.map((l) => ({ href: l.href, words: l.words }));
   const then = linksToSave(note.before, written, [...stored.records], docs.before);

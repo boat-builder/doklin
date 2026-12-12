@@ -66,7 +66,7 @@ export type CloudUsage = {
   cutOffsWeek: number | null;
 };
 
-/** One published page, as the engine believes it (the manifest plus this
+/** One published page, as the engine believes it (the file list plus this
  *  Mac's not-yet-synced edits). Only a document has a page, and it lives as
  *  long as its document: deleting the document stops it. */
 export type PublicPage = {
@@ -75,7 +75,7 @@ export type PublicPage = {
   path: string;
   title: string | null;
   desc: string | null;
-  /** Who published it, in words. The engine resolves the manifest's member
+  /** Who published it, in words. The engine resolves the list's member
    *  id through the workspace's directory before this gets here, so nothing
    *  in the frontend holds a second answer to "who is m-1a2b3c4d". */
   by: string;
@@ -432,9 +432,9 @@ export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
 export type CloudRecentFile = {
   /** Workspace-relative. */
   path: string;
-  /** Null for a file made here that no manifest carries yet. */
+  /** Null for a file made here that no file list carries yet. */
   fileId: string | null;
-  /** The manifest's content address; null for a change not synced yet. */
+  /** The list's content address; null for a change not synced yet. */
   hash: string | null;
   /** When its content last changed, ms. A move is not a change. */
   mtime: number;
@@ -604,8 +604,14 @@ export type CloudProgressEvent =
 /** Where the domain's worker updating itself is (engine/src/cloud/worker.rs,
  *  src/web/worker.ts; change both): sending the release's files, staging
  *  the new version, checking it, switching to it, done — `done` of `total`,
- *  which is the files and the three steps after. */
-export type WorkerProgress = { step: "files" | "stage" | "check" | "switch" | "done"; done: number; total: number };
+ *  which is the files and the three steps after; or moving each section's
+ *  file list into the domain's database, `done` of `total` the sections. */
+export type WorkerProgress = { step: "files" | "stage" | "check" | "switch" | "finish" | "done"; done: number; total: number };
+/** Said while an update that switched the worker has lists left to move
+ *  (`WorkerAnswer.moving`; `WorkerWords.finishing`,
+ *  ios/DoklinKit/Sources/DoklinKit/Models/WorkerUpdate.swift: change both). */
+export const WORKER_FINISHING =
+  "The last update switched the worker, but each section’s file list still has to move into the domain’s database, and nothing syncs until it has. It takes a moment.";
 /** What an update of the worker under way is doing, in a line (`WorkerWords.step`,
  *  ios/DoklinKit/Sources/DoklinKit/Models/WorkerUpdate.swift: change both). */
 export function workerStepLine(p: WorkerProgress): string {
@@ -619,6 +625,8 @@ export function workerStepLine(p: WorkerProgress): string {
       return "Checking that the new worker answers as it should…";
     case "switch":
       return "Switching everyone to the new worker…";
+    case "finish":
+      return `Moving the file lists into the domain’s database — ${p.done} of ${p.total}…`;
     case "done":
       return "Done.";
   }
@@ -1258,7 +1266,7 @@ export function versionsLine(s: CloudStatus, now = Date.now()): string {
 }
 
 /** The domain's worker is behind the version this app was built for — the
- *  update badge. A 426 pause counts even before the version is known. */
+ *  update badge. A worker-outdated pause counts even before the version is known. */
 export function workerBehind(s: CloudStatus): boolean {
   return s.phase === "worker-outdated" || (s.workerVersion != null && s.workerVersion < BUNDLED_WORKER_VERSION);
 }

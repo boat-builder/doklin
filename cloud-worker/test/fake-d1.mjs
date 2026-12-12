@@ -10,7 +10,9 @@
 // which is what the lease upsert rests on).
 //
 // `queries` records every statement prepared, so a test can assert that an
-// isolate migrates once and then stops asking.
+// isolate migrates once and then stops asking; `ran` and `plans` say how
+// SQLite ran each statement a request made, so a test can assert none walks
+// a whole table.
 import { DatabaseSync } from "node:sqlite";
 
 /** Whether a statement only reads: a SELECT, or one behind a WITH that
@@ -23,18 +25,25 @@ export const reads = (sql) =>
 const returns = (sql) => !reads(sql) && /\bRETURNING\b/i.test(sql);
 
 class FakeD1Statement {
-  constructor(db, sql, params) {
-    this.db = db;
+  constructor(owner, sql, params) {
+    this.owner = owner;
+    this.db = owner.db;
     this.sql = sql;
     this.params = params ?? [];
   }
 
   bind(...params) {
-    return new FakeD1Statement(this.db, this.sql, params);
+    return new FakeD1Statement(this.owner, this.sql, params);
+  }
+
+  /** Noted in `ran` while a test records. */
+  #ran() {
+    this.owner.ran?.push({ sql: this.sql, params: this.params });
   }
 
   /** D1 hands back plain objects; node:sqlite's rows have a null prototype. */
   #rows() {
+    this.#ran();
     return this.db.prepare(this.sql).all(...this.params).map((r) => ({ ...r }));
   }
 
@@ -49,6 +58,7 @@ class FakeD1Statement {
   }
 
   async run() {
+    this.#ran();
     const info = this.db.prepare(this.sql).run(...this.params);
     return { success: true, results: [], meta: this.#meta(info) };
   }
@@ -71,11 +81,25 @@ export class FakeD1 {
     this.db.exec("PRAGMA foreign_keys = ON");
     /** Every statement prepared through this binding, in order. */
     this.queries = [];
+    /** Every statement run, with what it was bound to, while a test sets
+     *  this to a list (`plans`). */
+    this.ran = null;
   }
 
   prepare(sql) {
     this.queries.push(sql);
-    return new FakeD1Statement(this.db, sql);
+    return new FakeD1Statement(this, sql);
+  }
+
+  /** How SQLite runs each statement in `ran`: its query plan's lines. */
+  plans(ran) {
+    return ran.map(({ sql, params }) => ({
+      sql,
+      plan: this.db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...params)
+        .map((r) => r.detail),
+    }));
   }
 
   async exec(sql) {

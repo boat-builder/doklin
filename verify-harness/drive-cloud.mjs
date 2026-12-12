@@ -6,8 +6,8 @@
 // the held mass-deletion (toast → panel → confirm), a conflict copy's toast,
 // `cloud-applied` refreshing the tree, presence chips, a document another
 // Mac holds opening view-only under its banner and Take over, the worker update
-// card and its badge, the version rail reading a cloud-only revision
-// through the manifest and restoring it, Add a
+// card and its badge, the version rail reading a revision another Mac
+// mirrored and restoring it, Add a
 // device, disconnect, the wipe → teardown prompt, the join flow
 // opening the downloaded folder, the invite door: one paste filling both
 // boxes, a refused code spending nothing, a code or a key for a domain this
@@ -369,7 +369,7 @@ await poll(async () => (await tid("publish-url").textContent()) === "notes.examp
 await tid("publish-copy").click();
 await poll(async () => (await page.evaluate(() => navigator.clipboard.readText())) === "https://notes.example.com/team-notes");
 
-// Attribution is by person since manifest v3: the same page, published by
+// Attribution is by person: the same page, published by
 // somebody else, names them — and one published from another Mac of your own
 // reads as yours, because `me` is a person rather than a Mac.
 await page.evaluate(() => {
@@ -1053,7 +1053,7 @@ await poll(async () => (await dialog("People, devices and agents").count()) === 
 /* 18 — history: the one thing only a connected workspace puts on the rail —
    a version another Mac mirrored, read like a local one and restored as the
    new current state. That is
-   the whole of it: the sync manifest carries no history to fall back on, and
+   the whole of it: the file list carries no history to fall back on, and
    nothing here asks it for a revision. drive-versions.mjs walks the rail
    itself; this is the part a folder on its own never has. */
 await page.evaluate(() => {
@@ -1124,7 +1124,7 @@ step(
     mirroredComparable &&
     cloudRestore.args.hash === null &&
     cloudRestore.args.text === "# Other\n\nwritten on the iMac\n" &&
-    // Phase 6: the manifest is out of the history business entirely.
+    // The file list is out of the history business entirely.
     (await page.evaluate(() =>
       window.__cloud.calls.every((c) => c.cmd !== "cloud_history" && c.cmd !== "cloud_revision"),
     )),

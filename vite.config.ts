@@ -38,7 +38,6 @@ function cloudWorkerVersion() {
       const src = readFileSync(VERSION_FILE, "utf8");
       return [
         `export const WORKER_VERSION = ${constant(src, "WORKER_VERSION", "int")};`,
-        `export const MANIFEST_VERSION = ${constant(src, "MANIFEST_VERSION", "int")};`,
         `export const LIBRARIES_FROM = ${constant(src, "LIBRARIES_FROM", "int")};`,
         `export const COMPATIBILITY_DATE = ${constant(src, "COMPATIBILITY_DATE", "string")};`,
         "",

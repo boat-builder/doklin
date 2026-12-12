@@ -403,7 +403,7 @@ struct SettingsView: View {
                     Spacer()
                     if let answer = worker.answer {
                         Text(worker.target.map { "v\(answer.version) → v\($0.worker)" } ?? "v\(answer.version)")
-                            .foregroundStyle(worker.target == nil ? Theme.text3 : Theme.warnInk)
+                            .foregroundStyle(worker.target == nil && !worker.finishing ? Theme.text3 : Theme.warnInk)
                             .monospacedDigit()
                     }
                 }

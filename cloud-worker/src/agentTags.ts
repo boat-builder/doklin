@@ -15,7 +15,7 @@
 // `writeTag`): the note's line for the tag, spelled as the list spells the
 // tag and the value, and nothing else in the file changes. It is held to the
 // list as every agent's write of a note is (tagList.ts), and written over the
-// revision it read in the same manifest write.
+// revision it read in the same write of the file list.
 
 import { change, refuse, type Call } from "./agentCall";
 import { finish } from "./agentDocs";
@@ -99,7 +99,7 @@ export async function postTag(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const at = locate(tx.index, path, null);
+      const at = await locate(tx.index, path, null);
       if (at instanceof Refusal) return at;
       const { doc } = at;
       if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);

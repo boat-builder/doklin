@@ -3,12 +3,12 @@
 //!
 //! A workspace is several *sections* — Library, which everyone has, this
 //! person's My files, and each thing that is shared: a folder, or one
-//! document — and each one is a unit (unit.rs): its own manifest, its own
+//! document — and each one is a unit (unit.rs): its own list, its own
 //! state, and its own part of a folder. Sections are a tree: something
 //! shared sits where its item is, inside My files or another shared folder
 //! for whoever can open that, under `Shared with me` for the people it is
 //! shared with. The unit knows how one section is kept in step with one
-//! manifest; this file is what a workspace has one of: who the domain says
+//! list; this file is what a workspace has one of: who the domain says
 //! this Mac is, the poll and the beat that rides it, presence and leases,
 //! the status that is the frontend's entire model, and the task that decides
 //! when which unit cycles. It is also the only place two units meet: a share
@@ -41,7 +41,7 @@ use super::manifest::{
 use super::mentions::MENTION_DOCS;
 use super::merge::conflict_copy_path;
 use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
-use super::BUNDLED_WORKER_VERSION;
+use super::MINIMUM_WORKER;
 use super::push::{self, SharedPush};
 use super::remote::{
     Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
@@ -124,7 +124,7 @@ pub(crate) const PRESENCE_BEAT: Duration = Duration::from_secs(45);
 /// Mac left on with a note open lets go of it by the time anyone minds.
 pub(crate) const ACTIVITY_FRESH: Duration = Duration::from_secs(5 * 60);
 /// The least time between two fetches of the workspace's directory. A
-/// manifest naming somebody this engine cannot name asks for it again — a
+/// list naming somebody this engine cannot name asks for it again — a
 /// colleague invited an hour ago should not need a restart to get a name —
 /// but an id belonging to somebody since removed never resolves, and that
 /// must cost one request every so often rather than one per cycle.
@@ -163,7 +163,7 @@ pub struct PublishRequest {
 pub enum EngineCmd {
     SyncNow,
     /// Ask the worker what it is again — "Check again" after an update.
-    /// A 426 pause resumes on its own the moment a newer version answers.
+    /// A worker-outdated pause resumes on its own the moment a newer version answers.
     Probe,
     /// The edit bus: a workspace-relative path the app just wrote.
     Touched(String),
@@ -372,7 +372,7 @@ pub struct SpacesChanged {
 struct DocPlace {
     /// The folder it sits in, workspace-relative.
     dir: String,
-    /// The name its files have here, and the one its manifest has.
+    /// The name its files have here, and the one its list has.
     local: String,
     stored: String,
     /// The folder of the section it sits in that this Mac last matched it
@@ -498,9 +498,9 @@ struct Agreed {
     /// That section.
     parent: String,
     /// The folder of it the share sits in, as this Mac last knew: what it
-    /// has queued, else what the manifest says.
+    /// has queued, else what the list says.
     dir: String,
-    /// What the freshest manifest says, whatever this Mac has queued.
+    /// What the freshest list says, whatever this Mac has queued.
     said: String,
     /// Where the item was in that section before it was shared.
     was: Option<String>,
@@ -563,10 +563,10 @@ pub struct Engine<R: Remote> {
     error: Option<String>,
     last_sync_ms: Option<u64>,
     paused: bool,
-    /// Set when the worker answered `426`: the worker version we saw it at.
-    /// Cycles stop until `/api/meta` reports a newer worker, or the one this
-    /// app was built with (`worker_caught_up`).
-    outdated: Option<u32>,
+    /// The domain's worker is older than this app syncs with
+    /// (`MINIMUM_WORKER`): cycles stop until `/api/meta` reports one that is
+    /// not.
+    outdated: bool,
     /// Set when the worker answered `410`: this app is older than the domain
     /// answers. Cycles stop until a probe is answered — after the update,
     /// which restarts the app, or once the domain's minimum comes down.
@@ -710,7 +710,7 @@ impl<R: Remote> Engine<R> {
             error: None,
             last_sync_ms: None,
             paused: false,
-            outdated: None,
+            outdated: false,
             too_old: false,
             worker_version: None,
             me: None,
@@ -885,10 +885,10 @@ impl<R: Remote> Engine<R> {
         !self.waiting_on_update() && self.me.is_some()
     }
 
-    /// One side is too old for the other: the worker for this app (`426`,
-    /// a worker from before the limits) or this app for the worker (`410`).
+    /// One side is too old for the other: the worker for this app
+    /// (`MINIMUM_WORKER`) or this app for the worker (`410`).
     fn waiting_on_update(&self) -> bool {
-        self.outdated.is_some() || self.too_old
+        self.outdated || self.too_old
     }
 
     /// Library's unit.
@@ -1075,7 +1075,7 @@ impl<R: Remote> Engine<R> {
     }
 
     /// `cloud_documents`: every section's documents on this device, by path,
-    /// each with its file id once a manifest carries it.
+    /// each with its file id once a list carries it.
     pub(crate) fn documents(&self) -> Vec<WorkspaceDocument> {
         documents_of(self.units.values().flat_map(|unit| unit.recent("")).map(|file| WorkspaceDocument {
             path: file.path,
@@ -1126,7 +1126,7 @@ impl<R: Remote> Engine<R> {
         for unit in self.units.values() {
             let listed = unit.state.manifest.files.iter().map(|(fid, file)| (fid, &file.path));
             let synced = unit.state.files.iter().map(|(fid, file)| (fid, &file.path));
-            // What this device synced last says it over what a manifest lists.
+            // What this device synced last says it over what the list says.
             for (fid, path) in listed.chain(synced) {
                 ids.insert(unit.ws_rel(path).to_lowercase(), fid.clone());
             }
@@ -1224,7 +1224,7 @@ impl<R: Remote> Engine<R> {
     /// engine cannot name: a person invited, or an agent added, since it
     /// last probed. A notification is a sentence that says who, and a banner
     /// says it once, so this does not wait out `DIRECTORY_MIN_GAP` as a
-    /// stranger in a manifest does: whoever just did something is here, and
+    /// stranger in a list does: whoever just did something is here, and
     /// the answer names them. An id it does not name is asked about once a
     /// run, never once a page. A browser does the same (`learnActors`,
     /// src/web/workspace.ts): change both.
@@ -1581,8 +1581,8 @@ impl<R: Remote> Engine<R> {
 
     /* ----- who the domain says this Mac is ----- */
 
-    /// `/api/meta`: learn the worker's version — and, after a `426`, whether
-    /// the worker has been updated since; after a `410`, whether the domain
+    /// `/api/meta`: learn the worker's version — and, while it is older than
+    /// `MINIMUM_WORKER`, whether it has been updated since; after a `410`, whether the domain
     /// answers this app again.
     pub(crate) async fn probe_worker(&mut self) {
         let _ = self.probe().await;
@@ -1595,9 +1595,9 @@ impl<R: Remote> Engine<R> {
                 self.worker_version = Some(meta.version);
                 self.too_old = false;
                 // Identity rides on the probe because the probe is what happens
-                // before this engine writes anything: `me` is what a manifest it
-                // publishes signs with, `can` is what this Mac's role may do,
-                // and `people` is what the `by` in a manifest it reads is shown
+                // before this engine writes anything: `me` is what a change it
+                // sends signs with, `can` is what this Mac's role may do,
+                // and `people` is what the `by` in a row it reads is shown
                 // as.
                 if let Some(you) = meta.you {
                     self.me = Some(you.member_id);
@@ -1610,24 +1610,19 @@ impl<R: Remote> Engine<R> {
                 self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
                 self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
                 self.people_at = Some(Instant::now());
-                if let Some(seen_at) = self.outdated {
-                    if worker_caught_up(meta.version, seen_at) {
-                        self.outdated = None;
-                    }
+                if let Some(limits) = meta.limits {
+                    lock(&self.pacer).set_limits(limits);
                 }
-                match meta.limits {
-                    Some(limits) => lock(&self.pacer).set_limits(limits),
-                    // A worker from before the request limits: everything this
-                    // engine sends assumes them, so it waits for the update.
-                    None if self.outdated.is_none() => {
-                        self.outdated = Some(meta.version);
-                        self.set_status(
-                            Phase::WorkerOutdated,
-                            Some(format!("this {}'s changes are waiting on a worker update", self.cfg.device_kind)),
-                        );
-                    }
-                    None => {}
+                // A worker older than this app syncs with reads nothing this
+                // engine would send it: it waits for the update.
+                let behind = meta.version < MINIMUM_WORKER;
+                if behind && !self.outdated {
+                    self.set_status(
+                        Phase::WorkerOutdated,
+                        Some(format!("this {}'s changes are waiting on a worker update", self.cfg.device_kind)),
+                    );
                 }
+                self.outdated = behind;
                 Ok(())
             }
             // Until the domain has answered once, the probe is the only
@@ -1661,7 +1656,7 @@ impl<R: Remote> Engine<R> {
         self.people.get(by).cloned().unwrap_or_else(|| by.to_string())
     }
 
-    /// Ask for the directory again when a manifest names somebody this
+    /// Ask for the directory again when a list names somebody this
     /// engine cannot: a person invited, or an agent added, since it last
     /// probed. Rate-limited by
     /// `DIRECTORY_MIN_GAP`, because an id belonging to somebody since removed
@@ -1700,7 +1695,7 @@ impl<R: Remote> Engine<R> {
             return Ok(());
         }
         // A folder that is not in the Library layout is never synced: every
-        // file would read as moved, and the manifest would tell every device.
+        // file would read as moved, and the list would tell every device.
         // The move is connect's and resume's (layout.rs).
         if let Err(why) = layout::ready(&self.cfg.root) {
             self.set_status(Phase::Error, Some(why));
@@ -1828,7 +1823,6 @@ impl<R: Remote> Engine<R> {
                             RemoteError::Offline(_)
                                 | RemoteError::Unauthorized
                                 | RemoteError::Removed
-                                | RemoteError::Outdated(_)
                                 | RemoteError::TooOld(_)
                         );
                         if failure.is_none() {
@@ -1874,7 +1868,7 @@ impl<R: Remote> Engine<R> {
         }
         self.remote.usage().save();
         match failure {
-            None | Some(RemoteError::Conflict) | Some(RemoteError::Outdated(_)) | Some(RemoteError::TooOld(_)) => Ok(()),
+            None | Some(RemoteError::Conflict) | Some(RemoteError::TooOld(_)) => Ok(()),
             Some(e) => Err(e),
         }
     }
@@ -1933,13 +1927,6 @@ impl<R: Remote> Engine<R> {
             // It has no status of its own: the task loop ends the engine, and
             // the workspace leaves this Mac — row and all — a moment later.
             RemoteError::Removed => self.heard_removed(),
-            RemoteError::Outdated(m) => {
-                self.outdated = Some(self.worker_version.unwrap_or(0));
-                self.set_status(
-                    Phase::WorkerOutdated,
-                    Some(format!("this {}'s changes are waiting on a worker update ({})", self.cfg.device_kind, m)),
-                );
-            }
             RemoteError::TooOld(m) => {
                 self.too_old = true;
                 self.set_status(Phase::AppOutdated, Some(m.clone()));
@@ -2128,7 +2115,7 @@ impl<R: Remote> Engine<R> {
         let cycled = unit.cycle_inner(&ctx).await;
         self.mention_room = unit.mention_room;
         touched.extend(cycled?);
-        // What the cycle met as moved away on a manifest it refetched.
+        // What the cycle met as moved away on a list it refetched.
         touched.extend(self.relocate(unit));
 
         // An address this unit just gave up is free: whoever was waiting for
@@ -2401,12 +2388,12 @@ impl<R: Remote> Engine<R> {
             order.extend(ready);
         }
 
-        // Where a share sits is the manifest of the section it sits in's to
-        // say: read the one the list speaks of before placing by it.
+        // Where a share sits is the file list of the section it sits in's
+        // to say: read the one the spaces speak of before placing by it.
         for parent in order.iter().filter(|p| order.iter().any(|s| s.parent.as_deref() == Some(p.id.as_str()))) {
             if let Some(unit) = self.units.get_mut(&parent.id) {
-                // …and the one a share was just made in, whatever the list said of it.
-                let stale = unit.state.manifest_etag.as_deref() != Some(parent.etag.as_str()) || made_in.as_deref() == Some(parent.id.as_str());
+                // …and the one a share was just made in, whatever the spaces said of it.
+                let stale = unit.state.seq != Some(parent.seq) || made_in.as_deref() == Some(parent.id.as_str());
                 if unit.incoming.is_none() && stale {
                     let _ = unit.fetch().await; // a failure is the cycle's to report
                 }
@@ -2515,7 +2502,7 @@ impl<R: Remote> Engine<R> {
     /// that folder as the section it sits in spells it (`Mount::dir`) — None
     /// for one this person cannot place, which sits under `Shared with me`,
     /// and for a private library, which sits at the top of the workspace.
-    /// `said` is what the domain's manifest says, before anything this Mac
+    /// `said` is what the domain's list says, before anything this Mac
     /// has queued.
     fn home_of(&self, entry: &SpaceEntry) -> (PathBuf, Option<Agreed>) {
         if entry.kind == SpaceKind::Team {
@@ -2702,7 +2689,7 @@ impl<R: Remote> Engine<R> {
 
     /// A shared document: where this Mac has it, moved to the folder it
     /// sits in, adopted where its item already is, or given a place to be
-    /// downloaded to. What it is called follows its manifest, in the cycle
+    /// downloaded to. What it is called follows its list, in the cycle
     /// (`follow_document_rename`).
     fn place_document(&mut self, entry: &SpaceEntry) {
         let root = self.cfg.root.clone();
@@ -2767,7 +2754,7 @@ impl<R: Remote> Engine<R> {
         self.note_document(&entry.id, said.as_deref());
     }
 
-    /// A shared document renamed on another device: its manifest names its
+    /// A shared document renamed on another device: its list names its
     /// files differently from the one this Mac last applied. Its files here
     /// take the new name before the cycle looks for them.
     fn follow_document_rename(&mut self, unit: &mut Unit<R>) {
@@ -3587,7 +3574,7 @@ impl<R: Remote> Engine<R> {
     /* ----- the tag list: queued changes ----- */
 
     /// Queue a change of the workspace's tag list, which the shared
-    /// workspace's manifest holds.
+    /// workspace's list holds.
     pub(crate) fn queue_tag(&mut self, op: TagOp) -> Result<(), String> {
         let Some(shared) = self.units.get_mut(LIBRARY) else { return Err("that workspace isn't connected".into()) };
         shared.queue_tag(op)?;
@@ -3909,7 +3896,7 @@ impl<R: Remote> Engine<R> {
         }
 
         let mut moved: BTreeSet<String> = BTreeSet::new();
-        if Some(poll.manifest_etag.as_str()) != self.library().state.manifest_etag.as_deref() {
+        if Some(poll.seq) != self.library().state.seq {
             moved.insert(LIBRARY.to_string());
         }
         if listed {
@@ -3919,7 +3906,7 @@ impl<R: Remote> Engine<R> {
                 let behind = self
                     .units
                     .get(&entry.id)
-                    .is_some_and(|unit| unit.state.manifest_etag.as_deref() != Some(entry.etag.as_str()));
+                    .is_some_and(|unit| unit.state.seq != Some(entry.seq));
                 if behind {
                     moved.insert(entry.id.clone());
                 }
@@ -4023,7 +4010,7 @@ impl<R: Remote> Engine<R> {
 
     /// A Mac here belongs to somebody this engine cannot name — someone who
     /// joined since it last probed. Ask once, under the same gap as a
-    /// stranger in the manifest (`learn_people`).
+    /// stranger in the list (`learn_people`).
     async fn learn_people_here(&mut self, poll: &PollResponse) {
         let stranger = poll.presence.values().any(|e| !self.people.contains_key(&e.member_id));
         if !stranger || self.people_at.map(|at| at.elapsed() < DIRECTORY_MIN_GAP).unwrap_or(false) {
@@ -4436,16 +4423,6 @@ impl<R: Remote> Engine<R> {
 }
 
 /// A number in [0, 1), for the retry clock's jitter.
-/// Whether the worker `/api/meta` reports takes what this app writes again,
-/// after a `426` heard while it was at `seen_at`: a newer one than that, or
-/// the one this app was built with. Seen at that one already means the `426`
-/// came from an isolate still running the worker before an update — for a
-/// minute or so after one, Cloudflare answers some requests with either — so
-/// waiting for a newer one would wait for a release.
-fn worker_caught_up(now: u32, seen_at: u32) -> bool {
-    now > seen_at || now >= BUNDLED_WORKER_VERSION
-}
-
 fn unit_random() -> f64 {
     let mut buf = [0u8; 4];
     let _ = getrandom::getrandom(&mut buf);

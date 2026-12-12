@@ -3454,7 +3454,7 @@ export default function App() {
         const outcome = await versions.restoreFile(root, docPath, {
           ts: version.ts,
           // Only a version this Mac's own store holds can be named by its
-          // hash; a mirrored one and a manifest revision arrive as text.
+          // hash; a mirrored one and a file list's revision arrive as text.
           hash: version.source === "local" ? version.hash : null,
           text,
         });

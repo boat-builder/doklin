@@ -1,8 +1,9 @@
 // Spaces: one person's My files, a private library, or something shared from
 // either.
 //
-// A space is a small workspace of its own beside Library. Its manifest, its
-// blobs and its version history live under `spaces/<id>/` in the bucket, and
+// A space is a small workspace of its own beside Library. Its blobs and its
+// version history live under `spaces/<id>/` in the bucket, its file list in
+// the database by its id, and
 // the routes that serve it are Library's own handlers, handed an `Env` whose
 // bucket is that prefix (`spaceEnv`).
 //
@@ -51,8 +52,8 @@
 
 import type { Auth } from "./auth";
 import type { Env } from "./env";
-import { AGENT_ID_RE, MANIFEST_KEY, MEMBER_ID_RE, MY_FILES_FOLDER, manifestMetadata, spacePrefix } from "./layout";
-import { emptyManifest, type Manifest } from "./manifest";
+import { makeSection, readHead } from "./files";
+import { AGENT_ID_RE, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
 import { idsOf, withDb } from "./schema";
 import type { Space, SpaceKind, Unowned } from "./wire";
 import { META_SUFFIX } from "../../src/metaFile";
@@ -113,9 +114,6 @@ export async function parentIdOf(env: Env, id: string): Promise<string | null> {
   return parent ?? null;
 }
 
-/** A space's part of the bucket, for making or erasing one. */
-const bucketOf = (env: Env, id: string): R2Bucket => scoped(env.SPACE?.whole ?? env.DATA, spacePrefix(id));
-
 /** The `Env` of the shared workspace, from whichever one is in hand. */
 export function sharedEnv(env: Env): Env {
   if (!env.SPACE) return env;
@@ -155,7 +153,7 @@ export type SpaceRow = {
   name: string;
   created_by: string;
   created_at: number;
-  etag: string;
+  seq: number;
   deleted_at: number | null;
   /** Null when the caller cannot open it. */
   parent: string | null;
@@ -177,7 +175,7 @@ export const OPEN_CTE = `open(id) AS (
     UNION
     SELECT c.id FROM open o JOIN spaces c ON c.parent = o.id WHERE c.deleted_at IS NULL)`;
 
-const COLUMNS = "s.id, s.kind, s.name, s.created_by, s.created_at, s.etag, s.deleted_at";
+const COLUMNS = "s.id, s.kind, s.name, s.created_by, s.created_at, IFNULL((SELECT seq FROM sections WHERE space_id = s.id), 0) AS seq, s.deleted_at";
 const MEMBERS = "(SELECT group_concat(x.member_id) FROM space_members x WHERE x.space_id = s.id) AS members";
 
 /** Every space the caller (their member id, bound as ?1) can open, each with
@@ -236,7 +234,7 @@ export const toSpace = (r: SpaceRow): Space => {
     name: r.name,
     by: r.created_by,
     createdAt: Number(r.created_at),
-    etag: r.etag,
+    seq: Number(r.seq),
     parent: r.parent ?? null,
     owner: r.root?.startsWith("p-") ? `m-${r.root.slice(2)}` : "",
     members,
@@ -296,17 +294,10 @@ export async function openDeleted(env: Env, auth: Auth, id: string): Promise<Spa
 
 /* ---------- Making ---------- */
 
-/**
- * A space's empty manifest, create-only, before any row names the space: a
- * space whose rows landed and whose manifest did not could not be synced,
- * and one whose manifest landed alone is a few bytes nobody can reach.
- * Answers its etag, or null when the bucket would not take it.
- */
-async function makeManifest(env: Env, id: string, name: string): Promise<string | null> {
-  const bucket = bucketOf(env, id);
-  const made = await bucket.put(MANIFEST_KEY, JSON.stringify(emptyManifest(name)), { ...manifestMetadata(), onlyIf: { etagDoesNotMatch: "*" } });
-  return made?.etag ?? (await bucket.head(MANIFEST_KEY))?.etag ?? null;
-}
+// A space's empty list (`makeSection`, files.ts) goes in the batch that
+// writes its row: a space is never named without a list to sync. Its row's
+// `etag` is "" — the column is the old manifest's, and the cleanup release
+// drops it.
 
 /**
  * The caller's own My files, made if this is the first time they ask. Asking
@@ -319,13 +310,12 @@ export async function ensurePrivate(env: Env, auth: Auth): Promise<Space | null>
     const id = `p-${me.slice(2)}`;
     const have = await readSpace(db, auth, id);
     if (have) return have;
-    const etag = await makeManifest(env, id, MY_FILES_FOLDER);
-    if (etag === null) throw new Error("the bucket refused the manifest");
     const now = Date.now();
     await db.batch([
+      makeSection(db, id, MY_FILES_FOLDER),
       db
-        .prepare("INSERT OR IGNORE INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'private', ?, ?, ?, ?)")
-        .bind(id, MY_FILES_FOLDER, me, now, etag),
+        .prepare("INSERT OR IGNORE INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'private', ?, ?, ?, '')")
+        .bind(id, MY_FILES_FOLDER, me, now),
       db
         .prepare("INSERT OR IGNORE INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)")
         .bind(me, id, me, now),
@@ -464,12 +454,11 @@ export async function createSpace(
       await ask.first?.();
     } else {
       await ask.first?.();
-      const etag = await makeManifest(env, ask.id, ask.name);
-      if (etag === null) throw new Error("the bucket refused the manifest");
       batch = [
+        makeSection(db, ask.id, ask.name),
         db
-          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, ?, ?)")
-          .bind(ask.id, ask.kind, ask.name, me, now, etag, ask.parent.id),
+          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, '', ?)")
+          .bind(ask.id, ask.kind, ask.name, me, now, ask.parent.id),
         ...people,
       ];
     }
@@ -546,12 +535,11 @@ export async function createTeam(
     } else {
       if (await db.prepare("SELECT 1 AS there FROM spaces WHERE id = ?").bind(ask.id).first()) return "taken" as const;
       if (await namedAlready(db, me, ask.name, ask.id)) return "named" as const;
-      const etag = await makeManifest(env, ask.id, ask.name);
-      if (etag === null) throw new Error("the bucket refused the manifest");
       batch = [
+        makeSection(db, ask.id, ask.name),
         db
-          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'team', ?, ?, ?, ?)")
-          .bind(ask.id, ask.name, me, now, etag),
+          .prepare("INSERT INTO spaces (id, kind, name, created_by, created_at, etag) VALUES (?, 'team', ?, ?, ?, '')")
+          .bind(ask.id, ask.name, me, now),
         on(me),
         ...people,
       ];
@@ -598,7 +586,7 @@ export async function isInside(env: Env, to: string, id: string): Promise<boolea
  * Put a share in another section: its item was moved there. `to` is a
  * section the caller has opened, and not one beneath the share (`isInside`).
  * Who can open the share changes with it, and nothing else does: where in
- * that section it sits is the section's manifest's to say (`mounts`).
+ * that section it sits is the section's file list's to say (`mounts`).
  */
 export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): Promise<Space | null> {
   return withDb(env, async (db) => {
@@ -709,31 +697,14 @@ export async function removeFromSpace(
 }
 
 /** What a shared document is called: its file's name without the extension.
- *  Null for a manifest that holds no document. */
-export function documentNameOf(m: Pick<Manifest, "files">): string | null {
-  const paths = Object.values(m.files).map((f) => f.path);
+ *  Null for a list that holds no document. */
+export function documentNameOf(paths: readonly string[]): string | null {
   const named = paths.find((p) => !p.toLowerCase().endsWith(META_SUFFIX)) ?? paths[0];
   if (named === undefined) return null;
   const base = named.slice(named.lastIndexOf("/") + 1);
   if (base.toLowerCase().endsWith(META_SUFFIX)) return base.slice(0, -META_SUFFIX.length);
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(0, dot) : base;
-}
-
-/**
- * Record where a space's manifest now is — and, for a shared document, what
- * the manifest now calls it: its name is its file's, so it is renamed by a
- * write like any other. `env` is that space's.
- */
-export async function noteEtag(env: Env, etag: string, written?: Pick<Manifest, "files">): Promise<void> {
-  const id = spaceOf(env);
-  if (!id) return;
-  const name = written && kindOf(env) === "document" ? documentNameOf(written) : null;
-  await withDb(env, (db) =>
-    name === null
-      ? db.prepare("UPDATE spaces SET etag = ?1 WHERE id = ?2 AND etag <> ?1").bind(etag, id).run()
-      : db.prepare("UPDATE spaces SET etag = ?1, name = ?3 WHERE id = ?2 AND (etag <> ?1 OR name <> ?3)").bind(etag, id, name).run(),
-  );
 }
 
 /* ---------- Deleting ---------- */
@@ -745,19 +716,11 @@ const SUB_CTE = `WITH RECURSIVE sub(id) AS (
     UNION
     SELECT c.id FROM sub s JOIN spaces c ON c.parent = s.id)`;
 
-/** Whether a space holds anything: a file of its own, or a share. Null when
- *  the bucket or the database cannot say. */
-async function holdsAnything(env: Env, db: D1Database, id: string): Promise<boolean | null> {
+/** Whether a space holds anything: a file of its own, or a share. */
+async function holdsAnything(db: D1Database, id: string): Promise<boolean> {
   const child = await db.prepare("SELECT 1 AS there FROM spaces WHERE parent = ? LIMIT 1").bind(id).first();
   if (child) return true;
-  const obj = await bucketOf(env, id).get(MANIFEST_KEY);
-  if (!obj) return false;
-  try {
-    const files = ((await obj.json()) as { files?: unknown } | null)?.files;
-    return files !== null && typeof files === "object" && Object.keys(files as object).length > 0;
-  } catch {
-    return null;
-  }
+  return ((await readHead(db, id))?.files ?? 0) > 0;
 }
 
 /**
@@ -772,7 +735,7 @@ export async function deleteSpace(
   env: Env,
   space: Space,
 ): Promise<{ kept: true } | { kept: false; purged: number; remaining: boolean } | null> {
-  const holds = await withDb(env, (db) => holdsAnything(env, db, space.id));
+  const holds = await withDb(env, (db) => holdsAnything(db, space.id));
   if (holds === null) return null;
   if (!holds) {
     const erased = await eraseSpace(env, space.id);
@@ -959,7 +922,9 @@ export async function eraseSpace(
       db.batch([
         db.prepare("DELETE FROM leases WHERE space_id = ?").bind(one),
         db.prepare("UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?").bind(one),
-        db.prepare("DELETE FROM addresses WHERE space_id = ?").bind(one),
+        ...["files", "pages", "mounts", "search_text", "links", "tags", "search_at", "sections"].map((table) =>
+          db.prepare(`DELETE FROM ${table} WHERE space_id = ?`).bind(one),
+        ),
         db.prepare("DELETE FROM notifications WHERE space_id = ?").bind(one),
         db.prepare("DELETE FROM space_members WHERE space_id = ?").bind(one),
         db.prepare("DELETE FROM spaces WHERE id = ?").bind(one),

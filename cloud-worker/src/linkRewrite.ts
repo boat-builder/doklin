@@ -7,8 +7,8 @@
 // an agent hold none: the worker writes them after the move it made for
 // them (changes.ts), by the same rule (`afterMove`).
 //
-// Never in the move's own write. A browser holds each section's manifest and
-// is answered what a change did to it (`etag`, `over`, webDocs.ts): a move
+// Never in the move's own write. A browser holds each section's file list
+// and is answered the number of a change it made (`seq`, webDocs.ts): a move
 // that also rewrote the notes around it would change files it was not told
 // of. So the notes are written after, each section's in one write of its
 // own, which a browser and a Mac take in as any change made somewhere else.
@@ -49,9 +49,14 @@
 // A note somebody has open on another device is left alone (presence.ts):
 // its links still open what moved, by their records, and the next save of
 // it writes them where their documents are.
+//
+// What a note's links name is looked up as they are read (`Held`): a lookup
+// answers from the rows in hand, and notes the ones it lacks; those are read
+// in one question to each section, and the note's links are read again,
+// until a reading asks for nothing it lacks. A note's text is parsed once.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { ChangedIndex, docExists, nameOf, type Entry, type Index } from "./documents";
+import { ChangedIndex, MD_EXTENSIONS, docExists, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { blobKey, contentTypeOf } from "./layout";
 import { afterMove, isStandIn, standIn, type NotePlace } from "./movedLinks";
@@ -62,6 +67,7 @@ import { catchUpOpen, linkMount, mirrorAfter, type OpenSection } from "./search"
 import { kindOf, sharedEnv, spaceEnv } from "./spaces";
 import type { LinksAnswer } from "./wire";
 import { isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
+import { linksIn } from "./noteLinks";
 import { relativePath, type DocumentIndex, type WorkspaceDocument } from "../../src/docLinks";
 import { emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
 
@@ -117,11 +123,70 @@ function swapped(path: string, a: string, b: string): string {
 }
 
 /** The files of the document or the folder at `at`. */
-function partsAt(index: Index, kind: Moved["kind"], at: string): Entry[] {
+async function partsAt(index: Index, kind: Moved["kind"], at: string): Promise<Entry[]> {
   if (kind === "folder") return at === "" ? index.all() : index.under(at);
-  const doc = index.doc(at);
+  const doc = await index.doc(at);
   return [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
 }
+
+/**
+ * A section's files as a round holds them: a lookup answers from what is in
+ * hand, at once — null for what is not, which it notes — and `answer` reads
+ * every one noted since, in one question to the section. Whoever looked
+ * something up looks again after it (`settled`).
+ */
+export class Held {
+  private readonly byKey = new Map<string, Entry | null>();
+  private readonly byId = new Map<string, Entry | null>();
+  private readonly keys = new Set<string>();
+  private readonly ids = new Set<string>();
+
+  constructor(readonly index: Index) {}
+
+  /** The file at `path`, whatever its case: null when there is none, or
+   *  when it is not in hand yet. */
+  at(path: string): Entry | null {
+    const key = path.toLowerCase();
+    const hit = this.byKey.get(key);
+    if (hit === undefined) this.keys.add(key);
+    return hit ?? null;
+  }
+
+  /** The file `fid`: null when there is none, or it is not in hand yet. */
+  file(fid: string): Entry | null {
+    const hit = this.byId.get(fid);
+    if (hit === undefined) this.ids.add(fid);
+    return hit ?? null;
+  }
+
+  /** Have `fids` in hand by the next `answer`. */
+  want(fids: Iterable<string>): void {
+    for (const fid of fids) if (!this.byId.has(fid)) this.ids.add(fid);
+  }
+
+  /** Read what was looked up and is not in hand. False when there was nothing. */
+  async answer(): Promise<boolean> {
+    if (this.keys.size === 0 && this.ids.size === 0) return false;
+    const keys = [...this.keys];
+    const ids = [...this.ids];
+    this.keys.clear();
+    this.ids.clear();
+    const [at, files] = await Promise.all([this.index.atAll(keys), this.index.files(ids)]);
+    keys.forEach((key, i) => this.byKey.set(key, at[i]));
+    ids.forEach((fid, i) => this.byId.set(fid, files[i]));
+    return true;
+  }
+}
+
+/** Read what any section was asked and lacks. False when none lacked anything. */
+async function answered(around: Around): Promise<boolean> {
+  const asked = await Promise.all([...around.files.values()].map((held) => held.answer()));
+  return asked.some(Boolean);
+}
+
+/** How many times a note's links are read before it is left as it is: each
+ *  reading but the last finds something it did not have in hand. */
+const MAX_READINGS = 6;
 
 /** Whether a note in `viewer` reads a document in `space` by a path: its
  *  own section's, and Library's from a My files or a private library, which
@@ -140,7 +205,7 @@ type Around = {
   steps: ReadonlyMap<string, Step>;
   /** Every section in hand, as it is once the move is made: by space, each
    *  in the form it stores its paths. */
-  files: Map<string, Index>;
+  files: Map<string, Held>;
   /** The ones of them that are private libraries. */
   tops: ReadonlySet<string>;
 };
@@ -155,9 +220,10 @@ function wasAt(around: Around, space: string, fid: string, path: string): { spac
  * The documents a note in `viewer` can link to, before the move or after
  * it. A note's html version is given a stand-in id (movedLinks.ts): the one
  * it has where it was, in both lists, so a link to it by its path follows it.
- * Looked up as a link asks for one (`DocumentIndex`, src/docLinks.ts): a
- * note's links cost what they name, never a walk over every section's
- * files. Only the list itself is all of them.
+ * Looked up as a link asks for one (`DocumentIndex`, src/docLinks.ts), in
+ * the rows in hand (`Held`): a note's links cost what they name, never a
+ * walk over every section's files. Nothing a moved note's links ask reads
+ * the list of every document.
  */
 function documents(around: Around, viewer: string, when: "before" | "after"): DocumentIndex {
   /** The document `e` of `space` is, as `viewer` sees it then — or none. */
@@ -168,7 +234,9 @@ function documents(around: Around, viewer: string, when: "before" | "after"): Do
     const was = wasAt(around, space, e.fid, e.file.path);
     const at = when === "before" ? was : { space, path: e.file.path };
     if (!sees(viewer, at.space, around.tops)) return undefined;
-    const rendition = !md && around.files.get(space)!.doc(nameOf(e.file.path).stem).md !== null;
+    const held = around.files.get(space)!;
+    const stem = nameOf(e.file.path).stem;
+    const rendition = !md && MD_EXTENSIONS.some((ext) => held.at(`${stem}.${ext}`) !== null);
     return {
       path: placed(at.space, at.path, around.tops),
       fileId: rendition ? standIn(placed(was.space, was.path, around.tops)) : e.fid,
@@ -227,15 +295,10 @@ function documents(around: Around, viewer: string, when: "before" | "after"): Do
     }
     return found;
   };
-  let list: WorkspaceDocument[] | undefined;
   return {
     get list(): WorkspaceDocument[] {
-      return (list ??= [...around.files].flatMap(([space, index]) =>
-        index.all().flatMap((e) => {
-          const doc = documentOf(space, e);
-          return doc ? [doc] : [];
-        }),
-      ));
+      // Only the apps ask it (`sectionOf` and `documentsFor`, src/docLinks.ts).
+      throw new Error("a round's documents are looked up one by one");
     },
     byPath: { get: (key) => byPath(key.toLowerCase()), has: (key) => byPath(key.toLowerCase()) !== undefined },
     byId: { get: byId, has: (id) => byId(id) !== undefined },
@@ -257,7 +320,11 @@ const keyOf = (c: Candidate): string => `${c.space}/${c.fid}`;
  * order they are written: section by section as `walked` has them, each by
  * its file's id.
  */
-export function staleNotes(rows: readonly { space: string; fid: string; target: string }[], around: Around, walked: readonly string[]): Candidate[] {
+export async function staleNotes(rows: readonly { space: string; fid: string; target: string }[], around: Around, walked: readonly string[]): Promise<Candidate[]> {
+  // Every file the rows name, from every section in hand: one question each.
+  const named = rows.flatMap((row) => [row.fid, row.target]);
+  for (const held of around.files.values()) held.want(named);
+  await answered(around);
   const find = (fid: string, from: string): { space: string; path: string } | null => {
     const first = [from, "", ...around.files.keys()];
     for (const space of first) {
@@ -307,9 +374,9 @@ class Calls {
     this.left -= calls;
   }
 
-  /** A file's text as the manifest in hand names it. */
+  /** A file's text as the list in hand names it. */
   async text(tx: Tx, fid: string): Promise<string | null> {
-    const key = blobKey(fid, tx.file(fid)!.hash);
+    const key = blobKey(fid, (await tx.file(fid))!.hash);
     if (!this.read.has(key)) {
       this.left -= 1;
       this.read.set(key, await tx.readText(fid));
@@ -339,7 +406,7 @@ type Written = { looked: number; rewritten: number };
  * under.
  */
 async function writeNotes(tx: Tx, space: string, notes: readonly string[], around: Around, calls: Calls, known: Map<string, string>): Promise<Written> {
-  const here: Around = { ...around, files: new Map(around.files).set(space, tx.index) };
+  const here: Around = { ...around, files: new Map(around.files).set(space, new Held(tx.index)) };
   const index = tx.index;
   const lists = new Map<string, DocumentIndex>();
   const docs = (viewer: string, when: "before" | "after"): DocumentIndex => {
@@ -354,13 +421,13 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
   for (const fid of notes) {
     if (!calls.has(NOTE_CALLS)) break;
     done.looked += 1;
-    const file = tx.file(fid);
+    const file = await tx.file(fid);
     // Gone, or no longer a note, since the index was read.
     if (!file || !isMarkdownPath(file.path)) continue;
     const text = await calls.text(tx, fid);
     // Not stored yet: a sync still in flight, whose device writes it whole.
     if (text === null) continue;
-    const sidecar = index.at(metaFileOf(file.path));
+    const sidecar = await index.at(metaFileOf(file.path));
     const meta = sidecar ? parseEntityMeta((await calls.text(tx, sidecar.fid)) ?? "") : emptyMeta();
 
     const was = wasAt(here, space, fid, file.path);
@@ -368,8 +435,16 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
     const after: NotePlace = { path: placed(space, file.path, around.tops), section: space || null };
     // What its comments say: a link in one keeps its record (movedLinks.ts).
     const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
-    const next = afterMove({ before, after }, { text, records: meta.links, said }, { before: docs(was.space, "before"), after: docs(space, "after") });
-    if (!next) continue;
+    const links = linksIn(text);
+    const read = () => afterMove({ before, after }, { text, records: meta.links, said }, { before: docs(was.space, "before"), after: docs(space, "after") }, links);
+    let next = read();
+    let readings = 1;
+    while (await answered(here)) {
+      // What it named that was not in hand is now: read it again.
+      if ((readings += 1) > MAX_READINGS) break;
+      next = read();
+    }
+    if (readings > MAX_READINGS || !next) continue;
 
     if (next.text !== text) {
       const stored = await tx.write(fid, file.path, encode(next.text), contentTypeOf(file.path));
@@ -379,7 +454,7 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
     if (!sameRecords(meta.links, next.records)) {
       const held = { ...meta, links: next.records };
       if (metaIsEmpty(held)) {
-        if (sidecar) tx.remove(sidecar.fid);
+        if (sidecar) await tx.remove(sidecar.fid);
       } else {
         const path = sidecar?.file.path ?? metaFileOf(file.path);
         const id = sidecar?.fid ?? newFileId();
@@ -396,9 +471,9 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
 
 type Open = { space: string; env: Env; ws: Workspace };
 
-/** The calls opening a section makes at most: its manifest looked at and
- *  read, and for Library the workspace's own record. */
-const openCalls = (space: string): number => (space === "" ? 3 : 2);
+/** The calls opening a section makes at most: its row in the database,
+ *  and for Library the workspace's own record. */
+const openCalls = (space: string): number => (space === "" ? 2 : 1);
 
 /** The sections whose notes are written for a move to `to`: the one the
  *  thing is in now, and the mover's own My files beside Library. */
@@ -498,19 +573,20 @@ async function roundOf(
   // What moved: where each file is, and where it was.
   const steps = new Map<string, Step>();
   if (opts.dry) {
-    for (const e of partsAt(source.ws.index, moved.kind, from.path)) {
+    for (const e of await partsAt(source.ws.index, moved.kind, from.path)) {
       steps.set(e.fid, { was: e.file.path, now: swapped(e.file.path, from.path, to.path) });
     }
   } else if (!across) {
-    for (const e of partsAt(there.ws.index, moved.kind, to.path)) {
+    for (const e of await partsAt(there.ws.index, moved.kind, to.path)) {
       steps.set(e.fid, { now: e.file.path, was: swapped(e.file.path, to.path, from.path) });
     }
   } else {
-    const left = source.ws.manifest.tombstones ?? {};
+    const arrived = await partsAt(there.ws.index, moved.kind, to.path);
+    const left = await source.ws.section.rows(arrived.map((e) => e.fid));
     const prefix = from.path === "" ? "" : `${from.path.toLowerCase()}${moved.kind === "folder" ? "/" : "."}`;
-    for (const e of partsAt(there.ws.index, moved.kind, to.path)) {
-      const gone = left[e.fid];
-      if (gone?.to === to.space && gone.path.toLowerCase().startsWith(prefix)) steps.set(e.fid, { now: e.file.path, was: gone.path });
+    for (const e of arrived) {
+      const gone = left.get(e.fid);
+      if (gone?.gone && gone.to === to.space && gone.path.toLowerCase().startsWith(prefix)) steps.set(e.fid, { now: e.file.path, was: gone.path });
     }
   }
   if (steps.size === 0) return "nothing";
@@ -524,18 +600,19 @@ async function roundOf(
   const tops = new Set([...opened].filter(([, o]) => kindOf(o.env) === "team").map(([space]) => space));
 
   const around: Around = { from: from.space, to: to.space, steps, files: new Map(), tops };
-  for (const [space, section] of opened) around.files.set(space, section.ws.index);
+  for (const [space, section] of opened) around.files.set(space, new Held(section.ws.index));
   if (opts.dry) {
     // As the sections are once the move is made.
     const leaving = new ChangedIndex(source.ws.index);
     const arriving = across ? new ChangedIndex(there.ws.index) : leaving;
-    for (const [fid, step] of steps) {
-      const file = source.ws.index.file(fid)!.file;
-      leaving.set(fid, null);
-      arriving.set(fid, { ...file, path: step.now });
+    const files = await source.ws.index.files([...steps.keys()]);
+    for (const e of files) {
+      if (!e) continue;
+      await leaving.set(e.fid, null);
+      await arriving.set(e.fid, { ...e.file, path: steps.get(e.fid)!.now });
     }
-    around.files.set(from.space, leaving);
-    around.files.set(to.space, arriving);
+    around.files.set(from.space, new Held(leaving));
+    around.files.set(to.space, new Held(arriving));
   }
 
   // The index, whole for every section it is asked about: a note it has yet
@@ -582,13 +659,15 @@ async function roundOf(
 
   // A row of a note that is to move is of the note where it will be.
   const rows = opts.dry && across ? found.rows.map((r) => (r.space === from.space && steps.has(r.fid) ? { ...r, space: to.space } : r)) : found.rows;
-  const stale = staleNotes(rows, around, walked);
+  const stale = await staleNotes(rows, around, walked);
   // What moved between sections was read into the index where it went: a
   // link with no record in it is in no row, so each of its notes is looked at.
   if (across && !opts.dry) {
     const have = new Set(stale.map(keyOf));
     for (const fid of notesMoved) if (!have.has(keyOf({ space: to.space, fid }))) stale.push({ space: to.space, fid });
     stale.sort(inOrder(walked));
+    around.files.get(to.space)!.want(notesMoved);
+    await answered(around);
   }
 
   // A note somebody has open — where it is, or where it was — is left alone.
@@ -714,7 +793,7 @@ export async function movedAgain(
   const into = went.includes("/") ? went.slice(0, went.lastIndexOf("/")) : "";
   if (!to.paths.some((p) => p.toLowerCase() === went || p.toLowerCase() === into)) return null;
   const ws = await openWorkspace(to.env);
-  const there = ws && (note.kind === "document" ? docExists(ws.index.doc(note.to.path)) : ws.index.isFolder(note.to.path));
+  const there = ws && (note.kind === "document" ? docExists(await ws.index.doc(note.to.path)) : await ws.index.isFolder(note.to.path));
   if (!there) return null;
   let unpublished: string[] = [];
   if (note.pages) {

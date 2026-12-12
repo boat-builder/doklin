@@ -5,7 +5,7 @@
 //
 //   /app#w=<workspace>&s=<space>&f=<file>
 //
-// A link is resolved in the manifests already held, so following one asks
+// A link is resolved in the file lists already held, so following one asks
 // the worker nothing, and like every link it is an address, never access:
 // what opens a page is being in its section.
 

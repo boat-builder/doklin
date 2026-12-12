@@ -7,66 +7,60 @@
 // What publishing is, and the rules an entry keeps, are publishing.ts's:
 // a person in a browser publishes through the same ones.
 //
-// Each section keeps its own map, and an address is one section's for the
+// Each section keeps its own pages, and an address is one section's for the
 // whole domain (addresses.ts). So a page is published in the section its
 // document is in, the list is every section's the agent's person can see, and
 // an address is stopped in whichever of those holds it.
 
-import { spaceAt, spacesWithPages } from "./addresses";
-import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
+import { spaceAt } from "./addresses";
+import { change, inSection, notBound, refuse, type Call } from "./agentCall";
 import type { Section } from "./agentPlace";
 import { Refusal, type Committed, type Tx } from "./commit";
-import { nameOf, type Index } from "./documents";
+import { nameOf } from "./documents";
+import { readHead } from "./files";
 import { json, readJsonObject } from "./http";
 import { MAX_DESC_LEN, MAX_TITLE_LEN, SLUG_RE } from "./layout";
-import type { Manifest } from "./manifest";
 import { listDirectory } from "./members";
 import { cleanText, pageTarget, publish, slugProblem } from "./publishing";
+import { shownPath } from "./mount";
 import { mirrorAfter } from "./search";
+import { dbOf } from "./workspace";
 
 /* ---------- What is public ---------- */
 
 export async function getPages(c: Call): Promise<Response> {
   const { env, url, places } = c;
-  const unavailable = (): Response => json({ error: "this domain's database is not answering — try again in a moment" }, 503);
-  const [all, holding, directory] = await Promise.all([places.all(), spacesWithPages(env), listDirectory(env)]);
-  if (all === null || holding === null) return unavailable();
+  const [all, directory] = await Promise.all([places.all(), listDirectory(env)]);
+  if (all === null) return json({ error: "this domain's database is not answering — try again in a moment" }, 503);
+  const db = await dbOf(env);
+  if (!(await readHead(db, ""))) return notBound();
   const names = new Map((directory ?? []).map((p) => [p.id, p.name]));
-  // Library's map, and that of each section the registry says holds an
-  // address: a section that publishes nothing is not opened.
-  const publishing = all.filter((s) => s.space === "" || holding.has(s.space));
-  const after = cursorOf(url);
-  const page = publishing.slice(after, after + PAGE);
-  const pages: Record<string, unknown>[] = [];
-  for (const section of page) {
-    const tree = await openTree(inSection(c, section));
-    if (!tree) {
-      if (section.space === "") return notBound();
-      continue;
-    }
-    pages.push(...pagesOf(tree.manifest, tree.index, url.origin, names));
-  }
-  pages.sort((a, b) => String(a.slug).localeCompare(String(b.slug)));
-  // More sections than one request opens: the rest are the next request's.
-  return json({ pages, ...(after + page.length < publishing.length ? { next: after + page.length } : {}) });
-}
-
-function pagesOf(m: Manifest, index: Index, origin: string, names: ReadonlyMap<string, string>): Record<string, unknown>[] {
-  return Object.keys(m.public ?? {})
-    .sort()
-    .map((slug) => {
-      const e = m.public![slug];
-      return {
-        slug,
-        url: `${origin}/${slug}`,
-        path: nameOf(index.file(e.file)!.file.path).stem,
-        ...(e.title ? { title: e.title } : {}),
-        ...(e.desc ? { desc: e.desc } : {}),
-        ...(e.root ? { home: true } : {}),
-        ...(e.by ? { by: e.by, ...(names.has(e.by) ? { byName: names.get(e.by) } : {}) } : {}),
-        at: e.at,
-      };
-    });
+  const bySpace = new Map(all.map((s) => [s.space, s]));
+  // Every page of every section the agent's person can see, with the path
+  // of the document each shows: one question of D1.
+  const { results } = await db
+    .prepare(
+      `SELECT p.slug, p.space_id, p.title, p.desc, p.root, p.by_id, p.at, f.path
+         FROM pages p JOIN files f ON f.space_id = p.space_id AND f.fid = p.fid AND f.gone = 0
+        WHERE p.space_id IN (SELECT value FROM json_each(?1))`,
+    )
+    .bind(JSON.stringify([...bySpace.keys()]))
+    .all<{ slug: string; space_id: string; title: string | null; desc: string | null; root: number; by_id: string; at: number; path: string }>();
+  const pages = results.map((e) => {
+    const section = bySpace.get(e.space_id)!;
+    return {
+      slug: e.slug,
+      url: `${url.origin}/${e.slug}`,
+      path: nameOf(shownPath(inSection(c, section), e.path)).stem,
+      ...(e.title ? { title: e.title } : {}),
+      ...(e.desc ? { desc: e.desc } : {}),
+      ...(Number(e.root) === 1 ? { home: true } : {}),
+      ...(e.by_id ? { by: e.by_id, ...(names.has(e.by_id) ? { byName: names.get(e.by_id) } : {}) } : {}),
+      at: Number(e.at),
+    };
+  });
+  pages.sort((a, b) => a.slug.localeCompare(b.slug));
+  return json({ pages });
 }
 
 /* ---------- Publishing ---------- */
@@ -85,7 +79,7 @@ export async function putPage(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const found = pageTarget(tx.index, path);
+      const found = await pageTarget(tx.index, path);
       if (found instanceof Refusal) return found;
       return publish(tx, found, { wanted, title, desc }, url.origin);
     },
@@ -121,8 +115,8 @@ export async function deletePage(c: Call): Promise<Response> {
     const done = await change(
       at,
       async (tx) => {
-        const map = tx.public;
-        const slugs = slug ? (map[slug] ? [slug] : []) : slugsFor(tx, path);
+        const map = await tx.pages();
+        const slugs = slug ? (map[slug] ? [slug] : []) : await slugsFor(tx, path);
         if (slugs instanceof Refusal) return slugs;
         if (slugs.length === 0) {
           return new Refusal(404, slugParam ? `nothing is published at "${slugParam}"` : `"${path}" is not published`);
@@ -163,9 +157,9 @@ export async function deletePage(c: Call): Promise<Response> {
  * address — so `unpublish` takes whichever of the two the caller has in
  * hand.
  */
-function slugsFor(tx: Tx, raw: string): string[] | Refusal {
-  const map = tx.public;
-  const found = pageTarget(tx.index, raw);
+async function slugsFor(tx: Tx, raw: string): Promise<string[] | Refusal> {
+  const map = await tx.pages();
+  const found = await pageTarget(tx.index, raw);
   if (!(found instanceof Refusal)) {
     const own = Object.keys(map).filter((slug) => found.fids.includes(map[slug].file));
     if (own.length > 0) return own;

@@ -317,9 +317,8 @@ export interface Cloud {
   publish(path: string, opts?: { slug?: string; title?: string; desc?: string }): Promise<string>;
   unpublish(root: string, slug: string): Promise<void>;
   setRoot(root: string, slug: string | null): Promise<void>;
-  /** Every public address on the domain (an owner's to read). `truncated`
-   *  when the domain holds more than one answer carries. */
-  pages(root: string): Promise<{ pages: EveryPage[]; truncated: boolean }>;
+  /** Every public address on the domain (an owner's to read). */
+  pages(root: string): Promise<{ pages: EveryPage[] }>;
   /** Take a page down, whoever published it (an owner's to do). */
   pageTakeDown(root: string, slug: string): Promise<void>;
 

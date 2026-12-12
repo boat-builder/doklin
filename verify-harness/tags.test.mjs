@@ -120,7 +120,7 @@ for (const c of fx.query) {
   n += 3;
 }
 {
-  // The limits, and a list whole, as the worker refuses a manifest's.
+  // The limits, and a list whole, as the worker refuses a list's.
   const def = (name, values, desc) => ({ name, values, ...(desc === undefined ? {} : { desc }) });
   const values = (count) => Array.from({ length: count }, (_, i) => `v${i}`);
   assert.equal(tags.tagProblem(def("s", values(tags.VALUES_MAX)), []), null);

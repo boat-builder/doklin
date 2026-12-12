@@ -18,6 +18,10 @@
 //! 5. `POST update/switch {ok}`: everyone to it — or, when it never answered
 //!    as it should, nobody, with why.
 //! 6. `GET /api/meta` until the domain answers with the new version.
+//! 7. `POST update/finish` until it answers that no section's file list is
+//!    left to move into the domain's database (cloud-worker/src/filesMove.ts)
+//!    — and while any is, step 1 answers `finish`, so the next update
+//!    finishes one this device left.
 //!
 //! A step that fails where asking again may help is asked again, waits
 //! doubling; any other failure stops the update with the worker's sentence.
@@ -64,6 +68,7 @@ enum Started {
     Current {},
     Files { worker: u32, files: Vec<String> },
     Staged { worker: u32, header: String },
+    Finish { left: u64 },
 }
 
 #[derive(Deserialize)]
@@ -74,13 +79,13 @@ struct Staged {
 
 #[derive(Deserialize)]
 struct Left {
-    #[allow(dead_code)]
     left: u64,
 }
 
 /// Where an update is, for the Cloud panel: `cloud-progress` with
 /// `kind: "worker"` and the step under way — `files`, `stage`, `check`,
-/// `switch` — `done` of `total`, which is the files and the three steps after.
+/// `switch` — `done` of `total`, which is the files and the three steps
+/// after; or `finish`, `done` of `total` the sections whose lists move.
 fn progress(events: &dyn Events, root: &str, step: &str, done: usize, total: usize) {
     events.emit_json(EV_PROGRESS, json!({ "root": root, "kind": "worker", "step": step, "done": done, "total": total }));
 }
@@ -113,12 +118,37 @@ async fn send_file(remote: &HttpRemote, hash: &str, patience: Patience) -> Resul
     again(patience, || remote.worker_step::<Left>("update/file", json!({ "hash": hash }))).await
 }
 
+/// The update's last step, once everyone is on the new worker: each
+/// section's file list into the domain's database, one a request, until
+/// none is left. A worker that stops getting there is left to the next
+/// update to finish.
+async fn finish(remote: &HttpRemote, root: &str, events: &dyn Events, patience: Patience, left: u64) -> Result<(), StepFailure> {
+    let total = left;
+    let (mut left, mut stalled) = (left, 0);
+    while left > 0 {
+        progress(events, root, "finish", total.saturating_sub(left) as usize, total as usize);
+        let now = again(patience, || remote.worker_step::<Left>("update/finish", json!({}))).await?.left;
+        stalled = if now < left { 0 } else { stalled + 1 };
+        if stalled >= TRIES {
+            return Err(StepFailure::Said(
+                "The domain's file lists didn't finish moving into its database. Press Update again to finish them.".into(),
+            ));
+        }
+        left = now;
+    }
+    Ok(())
+}
+
 /// Walk the domain's worker through an update to the latest release, and
 /// answer its status after: switched, failed, or nothing newer.
 pub(crate) async fn update(remote: &HttpRemote, root: &str, events: &dyn Events, patience: Patience) -> Result<WorkerAnswer, StepFailure> {
     let before = again(patience, || remote.worker_status()).await?;
     let (worker, header, total) = match again(patience, || remote.worker_step::<Started>("update", json!({}))).await? {
         Started::Current {} => return Ok(before),
+        Started::Finish { left } => {
+            finish(remote, root, events, patience, left).await?;
+            return again(patience, || remote.worker_status()).await;
+        }
         Started::Staged { worker, header } => {
             progress(events, root, "check", 1, 3);
             (worker, header, 3)
@@ -182,6 +212,8 @@ pub(crate) async fn update(remote: &HttpRemote, root: &str, events: &dyn Events,
         }
         tokio::time::sleep(patience.check_every).await;
     }
+    let moving = again(patience, || remote.worker_status()).await?.moving;
+    finish(remote, root, events, patience, moving).await?;
     progress(events, root, "done", total, total);
     again(patience, || remote.worker_status()).await
 }
@@ -256,6 +288,8 @@ mod tests {
         known_after: Option<usize>,
         checks: usize,
         switched: Option<bool>,
+        /// Sections whose file lists the new worker still has to move in.
+        lists: u64,
         asked: Vec<Asked>,
     }
 
@@ -273,9 +307,13 @@ mod tests {
             let mut said = json!({ "version": self.running, "connected": true, "latest": { "worker": NEW, "tag": "v0.1.300" },
                     "update": { "phase": phase, "worker": NEW, "tag": "v0.1.300", "files": self.files.len(), "sent": self.sent.len(),
                                 "by": "m-1", "at": 1, "error": null } });
-            // A worker before v62 doesn't say its name, and is read all the same.
+            // A worker before v62 doesn't say its name, nor one before v63
+            // what is left to move, and is read all the same.
             if self.running >= 62 {
                 said["script"] = json!("doklin-notes-example-com");
+            }
+            if self.running >= NEW {
+                said["moving"] = json!(self.lists);
             }
             said
         }
@@ -284,6 +322,7 @@ mod tests {
             let ok = |v: Value| (200, v.to_string());
             match (asked.method.as_str(), asked.path.as_str()) {
                 ("GET", "/api/worker") => ok(self.status()),
+                ("POST", "/api/worker/update") if self.running >= NEW && self.lists > 0 => ok(json!({ "phase": "finish", "left": self.lists })),
                 ("POST", "/api/worker/update") if self.current => ok(json!({ "phase": "current", "worker": self.running })),
                 ("POST", "/api/worker/update") if self.staged && self.switched.is_none() => {
                     ok(json!({ "phase": "staged", "worker": NEW, "tag": "v0.1.300", "header": HEADER }))
@@ -312,6 +351,11 @@ mod tests {
                         self.running = NEW;
                     }
                     ok(self.status())
+                }
+                ("POST", "/api/worker/update/finish") => {
+                    assert_eq!(self.running, NEW, "lists move once everyone is on the new worker");
+                    self.lists = self.lists.saturating_sub(1);
+                    ok(json!({ "left": self.lists }))
                 }
                 ("GET", "/api/meta") if asked.overrides.is_some() => {
                     assert_eq!(asked.overrides.as_deref(), Some(HEADER));
@@ -401,14 +445,15 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_update_sends_the_files_stages_checks_the_new_version_by_its_id_then_switches() {
-        let fake = Arc::new(Mutex::new(Fake { running: 61, files: files(7), cut_once: true, known_after: Some(2), ..Fake::default() }));
+    async fn an_update_sends_the_files_stages_checks_the_new_version_by_its_id_switches_then_moves_the_lists() {
+        let fake = Arc::new(Mutex::new(Fake { running: 61, files: files(7), cut_once: true, known_after: Some(2), lists: 3, ..Fake::default() }));
         let remote = HttpRemote::new(&serve(fake.clone()), "a-sign-in", "d-mac", "0.1.299");
         let heard = Heard::default();
         let after = update(&remote, "/ws", &heard, QUICK).await.expect("updated");
         assert_eq!(after.version, NEW);
         assert_eq!(after.script.as_deref(), Some("doklin-notes-example-com"), "v61 said no name; the new one does");
         assert_eq!(after.update.unwrap().phase, "switched");
+        assert_eq!(after.moving, 0, "every list moved");
 
         let fake = fake.lock().unwrap();
         assert_eq!(fake.sent.len(), 7);
@@ -428,14 +473,59 @@ mod tests {
                 "GET /api/meta",
                 "POST /api/worker/update/switch",
                 "GET /api/meta",
+                "GET /api/worker",
+                "POST /api/worker/update/finish",
+                "POST /api/worker/update/finish",
+                "POST /api/worker/update/finish",
                 "GET /api/worker"
             ]
         );
         let progress = heard.0.lock().unwrap();
-        assert!(progress.iter().all(|p| p["root"] == "/ws" && p["kind"] == "worker" && p["total"] == 10));
+        assert!(progress.iter().all(|p| p["root"] == "/ws" && p["kind"] == "worker"));
+        assert!(progress.iter().all(|p| p["total"] == if p["step"] == "finish" { 3 } else { 10 }), "the lists are counted apart");
         let said: Vec<(String, u64)> = progress.iter().map(|p| (p["step"].as_str().unwrap().to_string(), p["done"].as_u64().unwrap())).collect();
         assert_eq!(said.first(), Some(&("files".to_string(), 0)));
-        assert_eq!(&said[said.len() - 4..], [("stage".into(), 7), ("check".into(), 8), ("switch".into(), 9), ("done".into(), 10)]);
+        assert_eq!(
+            &said[said.len() - 7..],
+            [
+                ("stage".into(), 7),
+                ("check".into(), 8),
+                ("switch".into(), 9),
+                ("finish".into(), 0),
+                ("finish".into(), 1),
+                ("finish".into(), 2),
+                ("done".into(), 10)
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_another_app_switched_and_left_is_finished_by_the_next() {
+        let fake = Arc::new(Mutex::new(Fake { running: NEW, switched: Some(true), lists: 2, ..Fake::default() }));
+        let remote = HttpRemote::new(&serve(fake.clone()), "a-sign-in", "d-mac", "0.1.299");
+        let before = remote.worker_status().await.expect("status");
+        assert_eq!(before.moving, 2, "the card offers to finish it");
+        let heard = Heard::default();
+        let after = update(&remote, "/ws", &heard, QUICK).await.expect("finished");
+        assert_eq!((after.version, after.moving), (NEW, 0));
+        let steps: Vec<String> = fake.lock().unwrap().asked.iter().skip(1).map(|a| format!("{} {}", a.method, a.path)).collect();
+        assert_eq!(
+            steps,
+            ["GET /api/worker", "POST /api/worker/update", "POST /api/worker/update/finish", "POST /api/worker/update/finish", "GET /api/worker"]
+        );
+        let said: Vec<(String, u64, u64)> = heard
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| (p["step"].as_str().unwrap().to_string(), p["done"].as_u64().unwrap(), p["total"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(said, [("finish".into(), 0, 2), ("finish".into(), 1, 2)]);
+
+        // A worker before v63 says nothing of lists: there are none to move.
+        let older = Arc::new(Mutex::new(Fake { running: 61, ..Fake::default() }));
+        let remote = HttpRemote::new(&serve(older), "a-sign-in", "d-mac", "0.1.299");
+        assert_eq!(remote.worker_status().await.expect("status").moving, 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]

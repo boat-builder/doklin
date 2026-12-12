@@ -3,11 +3,11 @@
 // The rules themselves are src/tags.ts, which the app and the iPhone keep
 // too.
 //
-// The list is the shared workspace's manifest's `tags` (manifest.ts). Every
-// caller reads the same list, whichever section their write or their search
-// is in, and a change of it is a write of that manifest, over the list as it
-// is then: two changes of one tag at once, and the later one wins, as when a
-// device's change lands (engine/src/cloud/tags.rs).
+// The list is Library's (`sections.tags`, files.ts). Every caller reads the
+// same list, whichever section their write or their search is in, and a
+// change of it is a change of Library, over the list as it is then: two
+// changes of one tag at once, and the second is made again over the first,
+// as when a device's change lands (engine/src/cloud/tags.rs).
 //
 // A note's write is held to the list only where it changes a tag's line,
 // compared with the text as it is stored: a body edit never fails over a
@@ -29,12 +29,11 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
  *  workspace yet. */
 export async function readTagList(env: Env): Promise<TagDef[]> {
   const ws = await openWorkspace(sharedEnv(env));
-  return ws?.manifest.tags ?? [];
+  return ws?.tags ?? [];
 }
 
 /**
- * Change the list: `change` is handed it as the shared workspace's manifest
- * has it now, and answers what it becomes and what to say — or a Refusal,
+ * Change the list: `change` is handed it as Library has it now, and answers what it becomes and what to say — or a Refusal,
  * and nothing is written. Signed `by`; `dryRun` checks and writes nothing.
  */
 export function changeTagList<T>(

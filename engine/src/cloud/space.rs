@@ -71,7 +71,7 @@ pub fn reserved_top(name: &str) -> bool {
 /* ---------- What a section is of a folder ---------- */
 
 /// A shared document's name: the one its files have on this device, and the
-/// one its manifest calls it. They differ where something else there has its
+/// one its list calls it. They differ where something else there has its
 /// name (`candidates`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocName {
@@ -177,7 +177,7 @@ impl Reach {
         self.holds(rest).then(|| rest.to_string())
     }
 
-    /// A file's name on this device as its section's manifest names it: for
+    /// A file's name on this device as its section's list names it: for
     /// a shared document, its stored name; anything else as it stands.
     pub fn stored(&self, rel: &str) -> String {
         match &self.only {

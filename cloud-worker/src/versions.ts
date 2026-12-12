@@ -9,8 +9,7 @@
 // Two rules make concurrent devices safe without the worker knowing anything
 // about versioning: snapshots and blobs are immutable and create-only (two
 // devices that write the same bytes agree by construction), and the index —
-// the only mutable object — moves by compare-and-swap, exactly like the
-// manifest. The worker validates shape and size and nothing else; which
+// the only mutable object — moves by compare-and-swap on its etag. The worker validates shape and size and nothing else; which
 // snapshots deserve to live is the ladder's business, in the app.
 
 import type { Env } from "./env";
@@ -84,7 +83,7 @@ async function getIndex(env: Env): Promise<Response> {
 }
 
 /**
- * Compare-and-swap on the index, the manifest's ceremony exactly: the base
+ * Compare-and-swap on the index: the base
  * etag is required (428 without it), `"*"` means "there is none yet, create
  * it", and a lost race answers 412 with where the index actually is so the
  * loser's retry starts from reality rather than from its own hope.

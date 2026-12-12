@@ -72,8 +72,8 @@ const traded = await worker.fetch(
 );
 if (traded.status !== 201) throw new Error(`trading the key failed: ${traded.status} ${await traded.text()}`);
 const { token } = await traded.json();
-const etag = await seedThroughApi(worker, env, { token });
-console.log(`seeded the workspace (manifest ${etag})`);
+const seq = await seedThroughApi(worker, env, { token });
+console.log(`seeded the workspace (its file list at ${seq})`);
 console.log(`superadmin token: ${token}`);
 
 const ctx = {

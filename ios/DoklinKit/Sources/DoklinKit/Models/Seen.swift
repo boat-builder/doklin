@@ -38,7 +38,7 @@ public final class SeenStore: @unchecked Sendable {
     }
 
     /// The key a file is kept under: its id, which a rename keeps — or its
-    /// path, until a manifest gives it one.
+    /// path, until a file list gives it one.
     public static func key(fileId: String?, path: String) -> String {
         fileId ?? "path:" + path.lowercased()
     }

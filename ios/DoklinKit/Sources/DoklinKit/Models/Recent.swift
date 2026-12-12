@@ -1,7 +1,7 @@
 // What changed lately: every document of a workspace by when it last
 // changed, newest first, with who changed it — a person, or whose agent —
 // and whether it changed since this person last read it here. Read off the
-// engine (`cloud_recent`), which reads the manifests it last applied, so it
+// engine (`cloud_recent`), which reads the file lists it last applied, so it
 // is there offline and costs the domain nothing.
 
 import Foundation

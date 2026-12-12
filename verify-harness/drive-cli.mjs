@@ -30,7 +30,7 @@
 //
 // Every path an agent types starts with its section: the seed's Home.md is
 // Library/Home to the CLI, while a Mac's own sync calls (`macWrites`) name it
-// as the shared manifest stores it, Home.md.
+// as Library's file list stores it, Home.md.
 //
 // Two things are not the real worker, and say so where they are made: the
 // "Macs" (a person's device token on the sync API, as an engine would use
@@ -50,7 +50,7 @@ import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { PIXEL_PNG, SEED_FILES, blobHash, fidOf } from "../cloud-worker/test/seed.mjs";
+import { PIXEL_PNG, SEED_FILES, blobHash, changeFor, fidOf, readList } from "../cloud-worker/test/seed.mjs";
 
 const ROOT = new URL("../", import.meta.url).pathname;
 const BIN = join(ROOT, "cli/target/release/doklin");
@@ -162,6 +162,15 @@ const deviceCalls = (token, device) => (path, { json, ...init } = {}) =>
 /** The owner's: Sherin, the superadmin, on her Mac. */
 const owner = deviceCalls(OWNER, "d-drive");
 
+/** A section's whole file list, read by a device's `calls` as an engine
+ *  reads it (seed.mjs, `readList`); `at` is "/api" or "/api/spaces/<id>". */
+const listOf = (calls, at = "/api") =>
+  readList(async (path) => {
+    const res = await calls(path);
+    if (res.status !== 200) throw new Error(`reading ${path}: ${res.status} ${await res.text()}`);
+    return res.json();
+  }, at);
+
 /** The owner's member id: what a Mac signs its changes with. */
 const OWNER_ID = (await (await owner("/api/meta")).json()).you.memberId;
 
@@ -266,7 +275,7 @@ async function joins(email, name, device) {
 /**
  * Share what is at `at` in a person's My files, the way their Mac does: the
  * share is made where its item is, and the item's files leave My files'
- * manifest for the share's own, under the ids they had. A document is named
+ * list for the share's own, under the ids they had. A document is named
  * without its extension. `person` is {id, mac}; answers the share.
  */
 async function macShares(person, at, { kind = "folder", members = [] } = {}) {
@@ -280,68 +289,62 @@ async function macShares(person, at, { kind = "folder", members = [] } = {}) {
   const id = `s-${randomBytes(4).toString("hex")}`;
   const made = await sure(await person.mac("/api/spaces", { method: "POST", json: { id, kind, name, members, parent: mine, dir, was: at } }), "the share");
   const { space } = await made.json();
-  const got = await sure(await person.mac(`/api/spaces/${mine}/manifest`), "reading My files");
-  const parent = await got.json();
+  const parent = await listOf(person.mac, `/api/spaces/${mine}`);
   const prefix = (kind === "folder" ? `${at}/` : `${at}.`).toLowerCase();
   const files = {};
-  parent.tombstones ??= {};
+  const left = { files: { ...parent.files }, tombstones: { ...parent.tombstones } };
   for (const [fid, f] of Object.entries(parent.files)) {
     if (!f.path.toLowerCase().startsWith(prefix)) continue;
     const blob = await sure(await person.mac(`/api/spaces/${mine}/blobs/${fid}/${f.hash}`), `reading ${f.path}`);
     const bytes = Buffer.from(await blob.arrayBuffer());
     await sure(await person.mac(`/api/spaces/${space.id}/blobs/${fid}/${f.hash}`, { method: "PUT", headers: { "content-type": "text/markdown" }, body: bytes }), `storing ${f.path}`);
     files[fid] = { ...f, path: kind === "folder" ? f.path.slice(prefix.length) : f.path.slice(dir === "" ? 0 : dir.length + 1) };
-    delete parent.files[fid];
-    parent.tombstones[fid] = { path: f.path, rev: f.rev + 1, ts: Date.now(), by: person.id, to: space.id };
+    delete left.files[fid];
+    left.tombstones[fid] = { path: f.path, rev: f.rev + 1, ts: Date.now(), by: person.id, to: space.id };
   }
   if (Object.keys(files).length === 0) throw new Error(`sharing ${at}: nothing is there`);
-  // The manifest's version is My files' own: the one this worker writes.
-  const filled = { version: parent.version, name, seq: 1, files, tombstones: {}, public: {} };
-  await sure(await person.mac(`/api/spaces/${space.id}/manifest`, { method: "PUT", headers: { "x-base-etag": space.etag }, json: filled }), "the share's manifest");
-  parent.seq += 1;
-  await sure(await person.mac(`/api/spaces/${mine}/manifest`, { method: "PUT", headers: { "x-base-etag": got.headers.get("x-manifest-etag") }, json: parent }), "My files' manifest");
+  const filled = changeFor(await listOf(person.mac, `/api/spaces/${space.id}`), { files });
+  await sure(await person.mac(`/api/spaces/${space.id}/files`, { method: "POST", json: filled }), "the share's list");
+  await sure(await person.mac(`/api/spaces/${mine}/files`, { method: "POST", json: changeFor(parent, left) }), "My files' list");
   return space;
 }
 
 /**
- * A change made on a Mac: blobs, then the manifest by compare-and-swap — the
- * sync API, which the worker does not mirror into its search index.
+ * A change made on a Mac: blobs, then the change of the list, each row over
+ * the row it read — the sync API, which the worker does not mirror into its
+ * search index.
  */
 async function macWrites(files, { mtime = Date.now() } = {}) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const current = await owner("/api/manifest");
-    const etag = current.headers.get("x-manifest-etag");
-    const manifest = await current.json();
-    const byPath = new Map(Object.entries(manifest.files).map(([fid, f]) => [f.path, fid]));
+    const have = await listOf(owner);
+    const want = { files: { ...have.files }, tombstones: have.tombstones };
+    const byPath = new Map(Object.entries(have.files).map(([fid, f]) => [f.path, fid]));
     for (const [path, text] of Object.entries(files)) {
       const bytes = Buffer.from(text, "utf8");
       const fid = byPath.get(path) ?? fidOf(path);
       const hash = blobHash(bytes);
       const put = await owner(`/api/blobs/${fid}/${hash}`, { method: "PUT", headers: { "content-type": "text/markdown" }, body: bytes });
       if (put.status !== 200) throw new Error(`blob for ${path} failed: ${put.status} ${await put.text()}`);
-      manifest.files[fid] = { path, rev: (manifest.files[fid]?.rev ?? 0) + 1, hash, size: bytes.length, mtime, by: OWNER_ID };
+      want.files[fid] = { path, rev: (have.files[fid]?.rev ?? have.tombstones[fid]?.rev ?? 0) + 1, hash, size: bytes.length, mtime, by: OWNER_ID };
     }
-    manifest.seq += 1;
-    const res = await owner("/api/manifest", { method: "PUT", headers: { "x-base-etag": etag, "content-type": "application/json" }, body: JSON.stringify(manifest) });
+    const res = await owner("/api/files", { method: "POST", json: changeFor(have, want) });
     if (res.status === 200) return;
-    if (res.status !== 409 && res.status !== 412) throw new Error(`the Mac's manifest write failed: ${res.status} ${await res.text()}`);
+    if (res.status !== 409) throw new Error(`the Mac's change failed: ${res.status} ${await res.text()}`);
   }
-  throw new Error("the Mac's manifest write kept losing the race");
+  throw new Error("the Mac's change kept losing the race");
 }
 
 /** A person's change of the tag list, as their Mac writes it. */
 async function macTags(tags) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const current = await owner("/api/manifest");
-    const etag = current.headers.get("x-manifest-etag");
-    const manifest = await current.json();
-    manifest.tags = tags;
-    manifest.seq += 1;
-    const res = await owner("/api/manifest", { method: "PUT", headers: { "x-base-etag": etag, "content-type": "application/json" }, body: JSON.stringify(manifest) });
+    const have = await listOf(owner);
+    const change = changeFor(have, { ...have, tags });
+    if (!change) return;
+    const res = await owner("/api/files", { method: "POST", json: change });
     if (res.status === 200) return;
-    if (res.status !== 409 && res.status !== 412) throw new Error(`the Mac's manifest write failed: ${res.status} ${await res.text()}`);
+    if (res.status !== 409) throw new Error(`the Mac's change failed: ${res.status} ${await res.text()}`);
   }
-  throw new Error("the Mac's manifest write kept losing the race");
+  throw new Error("the Mac's change kept losing the race");
 }
 
 /* ---------- Running the binary ---------- */
@@ -1536,7 +1539,7 @@ await check("links: a link written through the CLI keeps its document when that 
   const renamedB = await doklin(editorBox, ["mv", "Library/Links/b", "Library/Links/c"]);
   const rounds = asked(sent);
   // What the workspace stores, read as a Mac would: not what a read shows.
-  const stored = await (await owner("/api/manifest")).json();
+  const stored = await listOf(owner);
   const storedText = async (path) => {
     const [fid, f] = Object.entries(stored.files).find(([, x]) => x.path === path) ?? [];
     return fid ? (await owner(`/api/blobs/${fid}/${f.hash}`)).text() : null;
@@ -2030,7 +2033,7 @@ await check("a path under a section's old name is refused (exit 2) with the work
   };
 });
 
-await check("many sections: everything shared is a section, and a request opens only so many — a deep listing, a search, what links to a document and the public pages each ask again from where the answer stopped, and print one answer with no cursor in it", async () => {
+await check("many sections: everything shared is a section, and a request opens only so many — a deep listing, a search and what links to a document each ask again from where the answer stopped, and print one answer with no cursor in it; the public pages are one answer", async () => {
   const home = (await doklin(editorBox, ["info", "Library/Home"])).json.link;
   const names = Array.from({ length: 14 }, (_, i) => `n${String(i).padStart(2, "0")}`);
   const paths = names.map((n) => `My files/many/${n}`);
@@ -2052,7 +2055,8 @@ await check("many sections: everything shared is a section, and a request opens 
   from = calls.length;
   const linked = await doklin(editorBox, ["links", "Library/Home", "--to"]);
   const linkedPages = pagesRead(from);
-  // Nine of them public: with Library, more sections hold a page than one request opens.
+  // Nine of them public: with Library, more sections hold a page than one request opens,
+  // and the pages of all of them are still one answer (one question of the database).
   const made = [];
   for (const n of names.slice(0, 9)) made.push(await doklin(editorBox, ["publish", `My files/many/${n}`, "--slug", `tide-${n}`]));
   from = calls.length;
@@ -2074,7 +2078,7 @@ await check("many sections: everything shared is a section, and a request opens 
     "a search is read in two pages": foundPages === 2,
     "…and adds them up": found.code === 0 && found.json.total === 14 && found.json.next === undefined && found.json.truncated === undefined && same(found.json.results.map((r) => r.path), paths),
     "what links to a document is looked for in every section": linkedPages === 2 && linked.json.next === undefined && paths.every((p) => linkers.includes(p)) && inOrder(linkers),
-    "the public pages of every section": pagesPages === 2 && pages.json.next === undefined && names.slice(0, 9).every((n) => slugs.includes(`tide-${n}`)) && ["home", "plan", "status"].every((s) => slugs.includes(s)) && inOrder(slugs),
+    "the public pages of every section, in one answer": pagesPages === 1 && pages.json.next === undefined && names.slice(0, 9).every((n) => slugs.includes(`tide-${n}`)) && ["home", "plan", "status"].every((s) => slugs.includes(s)) && inOrder(slugs),
   };
   if (canTty) {
     const row = (await doklin(editorBox, ["ls", "My files/many"], { tty: true })).out;

@@ -62,7 +62,7 @@ export default function PublishedPages({
   // Every address on the domain, for whoever may see them all. Null until
   // the domain has answered; `elsewhereNote` is why it could not.
   const seesAll = cloud.can.includes("pages.manage");
-  const [every, setEvery] = useState<{ pages: EveryPage[]; truncated: boolean } | null>(null);
+  const [every, setEvery] = useState<{ pages: EveryPage[] } | null>(null);
   const [elsewhereNote, setElsewhereNote] = useState<string | null>(null);
   const [everyToken, setEveryToken] = useState(0);
 
@@ -257,9 +257,6 @@ export default function PublishedPages({
                   );
                 })}
               </ul>
-              {every?.truncated && (
-                <p className="cloud-hint">There are more than this list shows.</p>
-              )}
             </>
           )}
           {error && <div className="modal-error">{error}</div>}

@@ -6,7 +6,7 @@
 //   GET /api/web/search?q=&limit=             a person's in a browser (webDocs.ts)
 //
 // A Worker cannot read every document on every search: each is a blob read,
-// and a request may make fifty. So the text is mirrored into D1, one row per
+// and a workspace holds thousands. So the text is mirrored into D1, one row per
 // document, lower-cased, and a search is one scan there (`instr`). The rows
 // that match — at most `limit` of them — are then read from the bucket to cut
 // the matching lines.
@@ -20,23 +20,28 @@
 // A mirror is derived and lazy:
 //
 //   · Each row records the content hashes it was read from (`signature`),
-//     and `search_state` the manifest etag every row was current at.
-//     Comparing them with the manifest says what is stale; no text is read
-//     to find out, and a mirror already at the manifest asks nothing more.
+//     and `search_at` the section's number every row was current at. The
+//     files changed since that number (`changedSince`, files.ts) are the
+//     only ones that can be stale: comparing their documents' hashes with
+//     the rows says which are; no text is read to find out, and a mirror
+//     already at the section's number asks nothing more.
+//   · A mirror with no number yet — the first search in a section — or one
+//     whose number is older than the oldest delete the list still holds
+//     (`horizon`) walks every file instead, a part at a time
+//     (`search_at.walk`), and then reads what changed since it began.
 //   · A search catches the mirror up before it answers. A few stale
 //     documents are read in the same request; more than that and the answer
 //     is `202` with how many are left, and the caller asks again.
 //   · A change the worker itself makes — an agent's, or a person's in a
 //     browser — catches up straight away, so they find what they just wrote:
-//     over a mirror that was current at the version the change was made to,
-//     by the rows of the documents it touched alone. A change made on a Mac
-//     is caught up by the next search, which compares every row —
-//     deliberately not on the Mac's own manifest PUT, which would spend a
-//     database write on every save for a mirror nobody may ask.
+//     over a mirror that was current at the number before it, by the
+//     documents it touched alone. A change made on a Mac is caught up by
+//     the next search — deliberately not on the Mac's own save, which would
+//     spend a database write on every save for a mirror nobody may ask.
 //   · Until somebody searches there is no mirror, and nothing here costs
 //     anything.
 //
-// A document's name is read off the manifest, not the mirror: it is never
+// A document's name is read off the file list, not the mirror: it is never
 // stale, a rename costs the mirror nothing, and a document found by its name
 // alone costs no read.
 //
@@ -53,8 +58,9 @@
 // narrows by `status:Doing` in one query (`taggedIn`, `pairsIn`).
 
 import { Refusal, type Changes, type Committed } from "./commit";
-import { byName, nameOf, type Entry, type Index } from "./documents";
+import { MD_EXTENSIONS, byName, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
+import { PAGE_ROWS, changedSince, keyOf, type FileList, type Row } from "./files";
 import { textOf } from "./htmlText";
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SEARCH_LIMIT_MAX, SHARED_FOLDER, blobKey } from "./layout";
 import { shownPath } from "./mount";
@@ -81,12 +87,22 @@ const DEFAULT_LIMIT = 20;
 const MAX_LINES = 5;
 const LINE_PREVIEW = 200;
 const READ_CONCURRENCY = 6;
-/** Reads of the bucket one search makes at most, of the fifty a request may:
- *  opening its sections, catching up, and cutting lines. */
+/** Reads of the bucket one search makes at most: catching up, and cutting
+ *  lines. */
 const SEARCH_READS = 44;
 
-/** Where a section's mirror is: the manifest etag it was last whole at, "" when it is not. */
-type State = { etag: string };
+/** Where a section's mirror is (`search_at`): every row current at the
+ *  section's number `seq` — or, while a walk over every file goes on, once
+ *  it ends: `walk` the path key it has reached ("" at its start), `walked`
+ *  how many files it has passed. */
+type State = { seq: number; walk: string | null; walked: number };
+
+/** Files a walk compares in one part, and parts one request walks. */
+const WALK_ROWS = 500;
+const WALK_PARTS = 4;
+/** Changed files a catch-up reads at most: past that, walking every file
+ *  costs less. */
+const CHANGES_ROWS = 2 * PAGE_ROWS;
 
 /** What a document is read for, as one word in each row's signature: when it
  *  changes (a note's comments came to be read for their links), every row
@@ -101,43 +117,41 @@ const NOTHING_KNOWN: Known = new Map();
  *  html when it has no markdown. */
 type Searchable = { text: Entry; meta: Entry | null; signature: string };
 
-/** The document `e` is, as search keys one — or none: a sidecar, a board's
- *  file, or an html beside its markdown, which is that document's other
- *  version and not a document of its own. */
-function searchableOf(index: Index, e: Entry | null): Searchable | null {
-  if (!e) return null;
-  const md = isMarkdownPath(e.file.path);
-  if (!md && !isHtmlPath(e.file.path)) return null;
-  const { stem } = nameOf(e.file.path);
-  if (!md && index.doc(stem).md) return null;
-  const meta = index.at(`${stem}${META_SUFFIX}`);
-  return { text: e, meta, signature: `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}` };
+const isDocumentPath = (path: string): boolean => isMarkdownPath(path) || isHtmlPath(path);
+
+/**
+ * The documents among `fids`, as search keys them, by file id. A file that
+ * is none is not in the answer: a sidecar, a board's file, an html beside
+ * its markdown — that document's other version, not a document of its own —
+ * or one gone. Two questions to the section, however many files.
+ */
+async function documentsAmong(index: Index, fids: Iterable<string>): Promise<Map<string, Searchable>> {
+  const entries = (await index.files([...new Set(fids)])).filter((e): e is Entry => e !== null && isDocumentPath(e.file.path));
+  const asked = entries.flatMap((e) => {
+    const { stem } = nameOf(e.file.path);
+    return [`${stem}${META_SUFFIX}`, ...(isMarkdownPath(e.file.path) ? [] : MD_EXTENSIONS.map((ext) => `${stem}.${ext}`))];
+  });
+  const near = await index.atAll(asked);
+  const out = new Map<string, Searchable>();
+  let at = 0;
+  for (const e of entries) {
+    const meta = near[at++];
+    let rendition = false;
+    if (!isMarkdownPath(e.file.path)) for (const _ of MD_EXTENSIONS) rendition = near[at++] !== null || rendition;
+    if (!rendition) out.set(e.fid, { text: e, meta, signature: `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}` });
+  }
+  return out;
 }
 
-/** A section's documents as search keys them, by file id: one looked up as
- *  it is asked for, and all of them — a walk — only when a catch-up or a
- *  search needs every one, and then once for each version of the section's
- *  manifest an isolate holds. */
-type Searchables = { get(fid: string): Searchable | null; all(): ReadonlyMap<string, Searchable> };
-
-const everySearchable = new WeakMap<Index, Map<string, Searchable>>();
-
-function searchables(index: Index): Searchables {
-  return {
-    get: (fid) => searchableOf(index, index.file(fid)),
-    all: () => {
-      let out = everySearchable.get(index);
-      if (!out) {
-        out = new Map();
-        for (const e of index.all()) {
-          const doc = searchableOf(index, e);
-          if (doc) out.set(e.fid, doc);
-        }
-        everySearchable.set(index, out);
-      }
-      return out;
-    },
-  };
+/** The files at the names of the documents a file at each of `paths` is
+ *  part of — its own, or its sidecar's note — in `index`: what a change to
+ *  them may have changed for search. */
+async function documentsNear(index: Index, paths: readonly string[]): Promise<string[]> {
+  const names = paths.flatMap((path) => {
+    const stem = path.toLowerCase().endsWith(META_SUFFIX) ? path.slice(0, -META_SUFFIX.length) : nameOf(path).stem;
+    return [...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`];
+  });
+  return (await index.atAll(names)).flatMap((e) => (e ? [e.fid] : []));
 }
 
 /**
@@ -146,21 +160,13 @@ function searchables(index: Index): Searchables {
  * the html beside one it moved, a sidecar's note. Whatever else the mirror
  * holds the change did not touch.
  */
-function touchedDocuments(changes: Changes): Set<string> {
-  const out = new Set<string>();
-  for (const fid of changes.touched) {
-    out.add(fid);
-    for (const index of [changes.before, changes.after]) {
-      const path = index.file(fid)?.file.path;
-      if (path === undefined) continue;
-      const lower = path.toLowerCase();
-      const stem = lower.endsWith(META_SUFFIX) ? path.slice(0, -META_SUFFIX.length) : nameOf(path).stem;
-      for (const ix of [changes.before, changes.after]) {
-        const doc = ix.doc(stem);
-        for (const e of [...doc.mds, doc.html]) if (e) out.add(e.fid);
-      }
-    }
+async function touchedDocuments(changes: Changes): Promise<Set<string>> {
+  const out = new Set(changes.touched);
+  const paths: string[] = [];
+  for (const index of [changes.before, changes.after]) {
+    for (const e of await index.files(changes.touched)) if (e) paths.push(e.file.path);
   }
+  for (const index of [changes.before, changes.after]) for (const fid of await documentsNear(index, paths)) out.add(fid);
   return out;
 }
 
@@ -214,9 +220,14 @@ type Around = { library: Index | null; workspace: string | null };
 export const linkMount = (space: string, top: boolean): string =>
   space === "" ? LIBRARY_FOLDER : space.startsWith("p-") ? MY_FILES_FOLDER : top ? "\u0000" : `${SHARED_FOLDER}/\u0000`;
 
+/** What a note's links name, before any of it is looked up: the files they
+ *  name by id, and the paths in the note's own section and in Library that
+ *  they name, as each stores them. */
+type Named = { fids: string[]; own: string[]; library: string[] };
+
 /**
- * The files the note at `path` in `space` links to, for the `links` index:
- * the links of its text and of every comment on it (`linksInWords`,
+ * What the note at `path` in `space` links to, for the `links` index: the
+ * links of its text and of every comment on it (`linksInWords`,
  * src/docLinks.ts), which links a document as the text does and shares its
  * records. A link with a record names its file; so does a *Copy link* to a
  * page of this workspace. A link without either goes by its path, under rule 3 of
@@ -226,56 +237,82 @@ export const linkMount = (space: string, top: boolean): string =>
  * so a path that names one, the note's own included, is not followed. A
  * private library (`top`) is at the top of the workspace on every device,
  * as Library and a My files are, under a name of its own that a path cannot
- * be held to.
+ * be held to. The paths are looked up after (`targetsOf`), every note's of
+ * a round at once.
  */
-function targetsOf(
-  space: string,
-  top: boolean,
-  path: string,
-  text: string,
-  metaText: string | null,
-  own: Index,
-  library: Index | null,
-  workspace: string | null,
-): string[] {
+function namedBy(space: string, top: boolean, path: string, text: string, metaText: string | null, workspace: string | null): Named {
   const meta = metaText === null ? null : parseEntityMeta(metaText);
   const records = meta?.links ?? [];
   const said = meta ? [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body)) : [];
   const hrefs = [...(mayLinkToDocuments(text) ? linksIn(text) : []), ...said.flatMap(linksInWords)].map((link) => link.href);
   const mount = linkMount(space, top);
-  const out = new Set<string>();
+  const out: Named = { fids: [], own: [], library: [] };
   for (const href of hrefs) {
     const page = pageLinkOf(href);
     if (page) {
-      if (workspace !== null && page.workspace === workspace && page.file !== "") out.add(page.file);
+      if (workspace !== null && page.workspace === workspace && page.file !== "") out.fids.push(page.file);
       continue;
     }
     const key = linkKey(href);
     if (key === null) continue;
     const record = records.find((r) => r.id === key);
     if (record) {
-      out.add(record.file);
+      out.fids.push(record.file);
       continue;
     }
     const target = keyTarget(key, `${mount}/${path}`)?.toLowerCase();
     if (target === undefined) continue;
-    const inOwn = target.startsWith(`${mount.toLowerCase()}/`);
-    const inLibrary = !inOwn && target.startsWith(`${LIBRARY_FOLDER.toLowerCase()}/`);
-    const fid = inOwn
-      ? own.at(target.slice(mount.length + 1))?.fid
-      : inLibrary
-        ? library?.at(target.slice(LIBRARY_FOLDER.length + 1))?.fid
-        : undefined;
-    if (fid !== undefined) out.add(fid);
+    if (target.startsWith(`${mount.toLowerCase()}/`)) out.own.push(target.slice(mount.length + 1));
+    else if (target.startsWith(`${LIBRARY_FOLDER.toLowerCase()}/`)) out.library.push(target.slice(LIBRARY_FOLDER.length + 1));
   }
-  return [...out];
+  return out;
 }
 
-/** Rows of the `links` index, a statement for each 33 (D1 binds at most a
- *  hundred values). */
+/** The files each of `named` links to: the paths of all of them looked up
+ *  at once, in the note's own section and in Library. */
+async function targetsOf(named: readonly Named[], own: Index, library: Index | null): Promise<string[][]> {
+  const mine = await own.atAll(named.flatMap((n) => n.own));
+  const theirs = library ? await library.atAll(named.flatMap((n) => n.library)) : [];
+  let i = 0;
+  let j = 0;
+  return named.map((n) => {
+    const out = new Set(n.fids);
+    for (const _ of n.own) {
+      const e = mine[i++];
+      if (e) out.add(e.fid);
+    }
+    for (const _ of n.library) {
+      const e = theirs[j++];
+      if (e) out.add(e.fid);
+    }
+    return [...out];
+  });
+}
+
+/** The notes `rows` names, read again, made to hold in the `links` index
+ *  exactly what each links to now. Only what changed is written: the rows a
+ *  note no longer has go, the new ones are added, and a row that stays is
+ *  left alone, because D1 counts every row it writes against its daily
+ *  allowance, each index entry too. A note re-read for its words, or for a
+ *  link written to where a moved document is now, writes nothing here. */
 function linkRows(db: D1Database, space: string, rows: readonly { fid: string; targets: readonly string[] }[]): D1PreparedStatement[] {
-  const all = rows.flatMap((r) => r.targets.filter((t) => t !== r.fid).map((t) => [space, r.fid, t]));
+  const pairs = (r: (typeof rows)[number]) => r.targets.filter((t) => t !== r.fid).map((t) => [r.fid, t]);
   const out: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += 50) {
+    const chunk = rows.slice(i, i + 50);
+    out.push(
+      db
+        .prepare(
+          `DELETE FROM links WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))
+             AND NOT EXISTS (SELECT 1 FROM json_each(?3) AS k
+                             WHERE json_extract(k.value, '$[0]') = links.fid AND json_extract(k.value, '$[1]') = links.target)`,
+        )
+        .bind(space, JSON.stringify(chunk.map((r) => r.fid)), JSON.stringify(chunk.flatMap(pairs))),
+    );
+  }
+  // A statement for each 33 (D1 binds at most a hundred values); a row
+  // already there is ignored, not written again.
+  const all = rows.flatMap((r) => pairs(r).map((p) => [space, ...p]));
   for (let i = 0; i < all.length; i += 33) {
     const chunk = all.slice(i, i + 33);
     out.push(
@@ -304,10 +341,26 @@ function pairsOf(text: string): Pair[] {
   return out;
 }
 
-/** Rows of the `tags` index, a statement for each 20. */
+/** The notes `rows` names, read again, made to hold in the `tags` index
+ *  exactly their pairs now, writing only what changed, as `linkRows` does: a
+ *  pair whose value changed goes and comes back with the new one. */
 function pairRows(db: D1Database, space: string, rows: readonly { fid: string; pairs: readonly Pair[] }[]): D1PreparedStatement[] {
-  const all = rows.flatMap((r) => r.pairs.map((p) => [space, r.fid, p.name, p.value, p.value.toLowerCase()]));
   const out: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += 50) {
+    const chunk = rows.slice(i, i + 50);
+    out.push(
+      db
+        .prepare(
+          `DELETE FROM tags WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))
+             AND NOT EXISTS (SELECT 1 FROM json_each(?3) AS k
+                             WHERE json_extract(k.value, '$[0]') = tags.fid AND json_extract(k.value, '$[1]') = tags.name
+                               AND json_extract(k.value, '$[2]') = tags.value)`,
+        )
+        .bind(space, JSON.stringify(chunk.map((r) => r.fid)), JSON.stringify(chunk.flatMap((r) => r.pairs.map((p) => [r.fid, p.name, p.value])))),
+    );
+  }
+  // A statement for each 20; a pair already there is ignored, not written again.
+  const all = rows.flatMap((r) => r.pairs.map((p) => [space, r.fid, p.name, p.value, p.value.toLowerCase()]));
   for (let i = 0; i < all.length; i += 20) {
     const chunk = all.slice(i, i + 20);
     out.push(
@@ -323,82 +376,62 @@ function pairRows(db: D1Database, space: string, rows: readonly { fid: string; p
  *  no entry. */
 async function readStates(db: D1Database, spaces: readonly string[]): Promise<Map<string, State>> {
   const { results } = await db
-    .prepare(`SELECT space_id, etag FROM search_state WHERE space_id IN (${spaces.map(() => "?").join(",")})`)
-    .bind(...spaces)
-    .all<{ space_id: string; etag: string }>();
-  return new Map(results.map((r) => [r.space_id, { etag: r.etag }]));
+    .prepare("SELECT space_id, seq, walk, walked FROM search_at WHERE space_id IN (SELECT value FROM json_each(?1))")
+    .bind(JSON.stringify(spaces))
+    .all<{ space_id: string; seq: number; walk: string | null; walked: number }>();
+  return new Map(results.map((r) => [r.space_id, { seq: Number(r.seq), walk: r.walk, walked: Number(r.walked) }]));
 }
 
-/** What the mirror's rows in `space` were read from (`Searchable.signature`):
- *  of the rows `fids` names, or of every row when it is null. A row with no
- *  signature is one to read again. */
-async function signaturesOf(db: D1Database, space: string, fids: readonly string[] | null): Promise<Map<string, string | null>> {
+const stateRow = (db: D1Database, space: string, s: State): D1PreparedStatement =>
+  db.prepare("INSERT OR REPLACE INTO search_at (space_id, seq, walk, walked) VALUES (?1, ?2, ?3, ?4)").bind(space, s.seq, s.walk, s.walked);
+
+/** Whether a mirror is whole at the section's number `seq`. */
+const wholeAt = (state: State | undefined, seq: number): boolean => state !== undefined && state.walk === null && state.seq === seq;
+
+/** What the mirror's rows of `fids` in `space` were read from
+ *  (`Searchable.signature`). A row with no signature is one to read again. */
+async function signaturesOf(db: D1Database, space: string, fids: readonly string[]): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
-  const rows = async (sql: string, ...values: string[]): Promise<void> => {
-    const { results } = await db.prepare(sql).bind(space, ...values).all<{ fid: string; signature: string | null }>();
-    for (const r of results) out.set(r.fid, r.signature);
-  };
-  if (fids === null) await rows("SELECT fid, signature FROM search_text WHERE space_id = ?");
-  // D1 binds at most a hundred values: the space, and the files in rounds.
-  else
-    for (let i = 0; i < fids.length; i += 90) {
-      const chunk = fids.slice(i, i + 90);
-      await rows(`SELECT fid, signature FROM search_text WHERE space_id = ? AND fid IN (${among(chunk.length)})`, ...chunk);
-    }
+  if (fids.length === 0) return out;
+  const { results } = await db
+    .prepare("SELECT fid, signature FROM search_text WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))")
+    .bind(space, JSON.stringify(fids))
+    .all<{ fid: string; signature: string | null }>();
+  for (const r of results) out.set(r.fid, r.signature);
   return out;
 }
 
 /**
- * Bring the mirror of the space `env` is scoped to towards its manifest:
- * read what is stale, drop what is gone, and record what the rows now hold —
- * text, links and pairs alike, in one batch, so a row and the record of it never
- * disagree. Answers how many documents are still stale and how many blobs
- * this round read. `around` is asked for once, when a note is read. `known`
- * is content the caller holds, by the key it is stored under: what it has
- * just written is mirrored without being read back. `touched` is the only
- * documents that can be stale — a change's, when the mirror was whole at the
- * version it was made to (`mirrorAfter`) — and without it every one is
- * compared.
+ * Bring the mirror's rows of `docs` up to them, and drop its rows of
+ * `others` — files that are no document now: read what is stale, as many as
+ * `maxReads` allows and always one, text, links and pairs alike. Answers the
+ * statements that store it, to go in one batch with where the mirror then
+ * is, so a row and the record of it never disagree; how many documents are
+ * still stale; and how many blobs it read. `around` is asked for once, when
+ * a note is read. `known` is content the caller holds, by the key it is
+ * stored under: what it has just written is mirrored without being read
+ * back.
  */
-async function catchUp(
+async function mirrorRound(
   env: Env,
   db: D1Database,
-  etag: string,
   index: Index,
-  state: State,
+  docs: ReadonlyMap<string, Searchable>,
+  others: readonly string[],
   maxReads: number,
   around: () => Promise<Around>,
-  known: Known = NOTHING_KNOWN,
-  touched?: ReadonlySet<string>,
-): Promise<{ pending: number; reads: number }> {
+  known: Known,
+): Promise<{ statements: D1PreparedStatement[]; pending: number; reads: number }> {
   const space = spaceOf(env);
   // Whether the space is a private library is the route's to say, which
   // opened it (`spaceEnv`): an id alone does not tell one from a share.
   const top = env.SPACE?.kind === "team";
-  const docs = searchables(index);
-  let stale: [string, Searchable][];
-  let dead: string[];
-  if (touched) {
-    const held = await signaturesOf(db, space, [...touched]);
-    stale = [...touched].flatMap((fid): [string, Searchable][] => {
-      const w = docs.get(fid);
-      return w && held.get(fid) !== w.signature ? [[fid, w]] : [];
-    });
-    dead = [...held.keys()].filter((fid) => docs.get(fid) === null);
-  } else {
-    const held = await signaturesOf(db, space, null);
-    const want = docs.all();
-    stale = [...want].filter(([fid, w]) => held.get(fid) !== w.signature);
-    dead = [...held.keys()].filter((fid) => !want.has(fid));
-  }
-  if (stale.length === 0 && dead.length === 0) {
-    if (state.etag !== etag) {
-      await db.prepare("INSERT OR REPLACE INTO search_state (space_id, etag) VALUES (?, ?)").bind(space, etag).run();
-    }
-    return { pending: 0, reads: 0 };
-  }
+  const held = await signaturesOf(db, space, [...docs.keys(), ...others]);
+  const stale = [...docs].filter(([fid, w]) => held.get(fid) !== w.signature);
+  const dead = others.filter((fid) => held.has(fid));
+  if (stale.length === 0 && dead.length === 0) return { statements: [], pending: 0, reads: 0 };
   // This request has read what it can: the next one goes on from here.
-  if (stale.length > 0 && maxReads <= 0) return { pending: stale.length, reads: 0 };
+  if (stale.length > 0 && maxReads <= 0) return { statements: [], pending: stale.length, reads: 0 };
 
   // As many as this round's budget allows — and always one, however large.
   const round: [string, Searchable][] = [];
@@ -416,9 +449,9 @@ async function catchUp(
   }
 
   const context = round.some(([, w]) => isMarkdownPath(w.text.file.path)) ? await around() : { library: null, workspace: null };
-  const rows = await mapLimited(round, READ_CONCURRENCY, async ([fid, w]) => {
+  const texts = await mapLimited(round, READ_CONCURRENCY, async ([fid, w]) => {
     if (w.text.file.size + (w.meta?.file.size ?? 0) > MAX_MIRRORED_BYTES) {
-      return { fid, w, text: null as string | null, targets: [] as string[], pairs: [] as Pair[] };
+      return { fid, w, text: null as string | null, named: null as Named | null, pairs: [] as Pair[] };
     }
     const held = (e: Entry): Promise<string | null> => {
       const have = known.get(blobKey(e.fid, e.file.hash));
@@ -430,57 +463,136 @@ async function catchUp(
     if (text === null) return null;
     const path = w.text.file.path;
     const md = isMarkdownPath(path);
-    const targets = md ? targetsOf(space, top, path, text, metaText, index, context.library, context.workspace) : [];
-    return { fid, w, text: folded(path, text, metaText), targets, pairs: md ? pairsOf(text) : [] };
+    return {
+      fid,
+      w,
+      text: folded(path, text, metaText),
+      named: md ? namedBy(space, top, path, text, metaText, context.workspace) : null,
+      pairs: md ? pairsOf(text) : [],
+    };
   });
+  const got = texts.filter((t): t is NonNullable<typeof t> => t !== null);
+  const linked = await targetsOf(
+    got.map((t) => t.named ?? { fids: [], own: [], library: [] }),
+    index,
+    context.library,
+  );
 
   const statements: D1PreparedStatement[] = [];
-  const read: { fid: string; targets: string[]; pairs: Pair[] }[] = [];
-  let missed = 0;
-  for (const row of rows) {
-    if (row === null) {
-      missed += 1;
-      continue;
-    }
-    read.push(row);
+  const read = got.map((row, i) => ({ fid: row.fid, targets: linked[i], pairs: row.pairs }));
+  for (const row of got) {
     statements.push(
       db
         .prepare("INSERT OR REPLACE INTO search_text (space_id, fid, signature, folded) VALUES (?, ?, ?, ?)")
         .bind(space, row.fid, row.w.signature, row.text),
     );
   }
-  // What a note read again links to and holds replaces what it did; a note
-  // gone links to nothing and holds nothing.
-  const forgotten = [...dead, ...read.map((r) => r.fid)];
-  for (let i = 0; i < forgotten.length; i += 50) {
-    const chunk = forgotten.slice(i, i + 50);
-    const among = chunk.map(() => "?").join(",");
+  // A note gone links to nothing and holds nothing; what a note read again
+  // links to and holds replaces what it did, row by row.
+  if (dead.length > 0) {
+    const gone = JSON.stringify(dead);
     statements.push(
-      db.prepare(`DELETE FROM links WHERE space_id = ? AND fid IN (${among})`).bind(space, ...chunk),
-      db.prepare(`DELETE FROM tags WHERE space_id = ? AND fid IN (${among})`).bind(space, ...chunk),
+      db.prepare("DELETE FROM links WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))").bind(space, gone),
+      db.prepare("DELETE FROM tags WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))").bind(space, gone),
     );
   }
   statements.push(...linkRows(db, space, read), ...pairRows(db, space, read));
-  for (let i = 0; i < dead.length; i += 50) {
-    const chunk = dead.slice(i, i + 50);
+  if (dead.length > 0) {
     statements.push(
-      db.prepare(`DELETE FROM search_text WHERE space_id = ? AND fid IN (${chunk.map(() => "?").join(",")})`).bind(space, ...chunk),
+      db.prepare("DELETE FROM search_text WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))").bind(space, JSON.stringify(dead)),
     );
   }
-  const pending = stale.length - round.length + missed;
-  statements.push(
-    db.prepare("INSERT OR REPLACE INTO search_state (space_id, etag) VALUES (?, ?)").bind(space, pending === 0 ? etag : ""),
+  return { statements, pending: stale.length - round.length + (round.length - got.length), reads };
+}
+
+/** What a walk that has passed every file drops: the mirror's rows of files
+ *  no longer there. Each document it passed it compared already. */
+const unlisted = (db: D1Database, space: string): D1PreparedStatement[] =>
+  ["search_text", "links", "tags"].map((table) =>
+    db
+      .prepare(`DELETE FROM ${table} WHERE space_id = ?1 AND fid NOT IN (SELECT fid FROM files WHERE space_id = ?1 AND gone = 0)`)
+      .bind(space),
   );
-  await db.batch(statements);
-  return { pending, reads };
+
+/**
+ * Bring the mirror of the space `env` is scoped to towards its list as
+ * `section` read it: by the files changed since the mirror's number, or by
+ * a walk over every one when it has none (`State`). Answers how many
+ * documents are still stale, at least one while it is not whole, and how
+ * many blobs this round read. `near` is more documents that may be stale:
+ * what a change the worker made touched (`mirrorAfter`), by where its files
+ * were before as well as where they are.
+ */
+async function catchUp(
+  env: Env,
+  db: D1Database,
+  section: FileList,
+  index: Index,
+  state: State | undefined,
+  maxReads: number,
+  around: () => Promise<Around>,
+  known: Known = NOTHING_KNOWN,
+  near: ReadonlySet<string> = new Set(),
+): Promise<{ pending: number; reads: number }> {
+  const head = section.head;
+  const space = head.space;
+  // A mirror never caught up, or one from before the oldest delete the list
+  // still says, walks every file.
+  let at: State = state && !(state.walk === null && state.seq < head.horizon) ? state : { seq: head.seq, walk: "", walked: 0 };
+  const statements: D1PreparedStatement[] = [];
+  const store = async (pending: number): Promise<{ pending: number; reads: number }> => {
+    if (at !== state) statements.push(stateRow(db, space, at));
+    if (statements.length > 0) await db.batch(statements);
+    return { pending, reads };
+  };
+  let reads = 0;
+
+  for (let part = 0; at.walk !== null; part += 1) {
+    if (part === WALK_PARTS || (part > 0 && reads >= maxReads)) return store(Math.max(1, head.files - at.walked));
+    const rows = await section.walk(at.walk, WALK_ROWS);
+    const files = rows.filter((r) => isDocumentPath(r.path)).map((r) => r.fid);
+    const docs = await documentsAmong(index, files);
+    const round = await mirrorRound(env, db, index, docs, files.filter((fid) => !docs.has(fid)), maxReads - reads, around, known);
+    statements.push(...round.statements);
+    reads += round.reads;
+    if (round.pending > 0) return store(round.pending + Math.max(0, head.files - at.walked - rows.length));
+    if (rows.length === WALK_ROWS) {
+      at = { ...at, walk: keyOf(rows[rows.length - 1].path), walked: at.walked + rows.length };
+    } else {
+      statements.push(...unlisted(db, space));
+      at = { seq: at.seq, walk: null, walked: 0 };
+    }
+  }
+  if (at.seq >= head.seq) return store(0);
+
+  // What changed since the mirror's number.
+  const changed: Row[] = [];
+  let more: { seq: number; fid: string } | null = null;
+  do {
+    const page = await changedSince(db, space, at.seq, more);
+    changed.push(...page.rows);
+    more = page.more;
+  } while (more && changed.length < CHANGES_ROWS);
+  if (more) {
+    // So much that walking every file costs less: the next round does.
+    at = { seq: head.seq, walk: "", walked: 0 };
+    return store(head.files);
+  }
+  const candidates = new Set([...near, ...changed.map((r) => r.fid), ...(await documentsNear(index, changed.map((r) => r.path)))]);
+  const docs = await documentsAmong(index, candidates);
+  const round = await mirrorRound(env, db, index, docs, [...candidates].filter((fid) => !docs.has(fid)), maxReads - reads, around, known);
+  statements.push(...round.statements);
+  reads += round.reads;
+  if (round.pending === 0) at = { seq: head.seq, walk: null, walked: 0 };
+  return store(round.pending);
 }
 
 /**
  * After a change made through the document API: catch the mirror of the
- * section it was made in up to the manifest that change just stored — when
- * there is a mirror. Runs after the response where the runtime allows it,
- * and never fails the change it follows. `known` is what the change wrote,
- * when its caller holds it (`catchUp`).
+ * section it was made in up to the change — when there is a mirror. Runs
+ * after the response where the runtime allows it, and never fails the
+ * change it follows. `known` is what the change wrote, when its caller
+ * holds it (`mirrorRound`).
  */
 export async function mirrorAfter(
   c: { env: Env; ctx: ExecutionContext | undefined },
@@ -498,12 +610,23 @@ export async function mirrorAfter(
       const state = (await readStates(db, [space])).get(space);
       // Nobody has searched here, so there is no mirror to keep — or a search
       // has caught it up already.
-      if (!state || state.etag === done.etag) return;
-      const around = () => aroundOf(c.env, space === "" ? changes.after : null);
-      // A mirror that was whole at the version the change was made to is
-      // stale only where the change was.
-      const touched = state.etag === done.over ? touchedDocuments(changes) : undefined;
-      await catchUp(c.env, db, done.etag, changes.after, state, INLINE_READS, around, known, touched);
+      if (!state || (state.walk === null && state.seq >= done.seq)) return;
+      const touched = await touchedDocuments(changes);
+      if (wholeAt(state, done.seq - 1)) {
+        // Whole at the number the change was made over: stale only where the change was.
+        const docs = await documentsAmong(changes.after, touched);
+        const around = () => aroundOf(c.env, space === "" ? changes.after : null);
+        const others = [...touched].filter((fid) => !docs.has(fid));
+        const round = await mirrorRound(c.env, db, changes.after, docs, others, INLINE_READS, around, known ?? NOTHING_KNOWN);
+        const statements = round.statements;
+        if (round.pending === 0) statements.push(stateRow(db, space, { seq: done.seq, walk: null, walked: 0 }));
+        if (statements.length > 0) await db.batch(statements);
+        return;
+      }
+      const ws = await openWorkspace(c.env);
+      if (!ws) return;
+      const around = () => aroundOf(c.env, space === "" ? ws.index : null);
+      await catchUp(c.env, db, ws.section, ws.index, state, INLINE_READS, around, known, touched);
     } catch {
       // the next search catches up instead
     }
@@ -519,9 +642,6 @@ async function aroundOf(env: Env, library: Index | null): Promise<Around> {
   return { library: library ?? shared?.index ?? null, workspace: shared?.record?.id ?? null };
 }
 
-/** A section opened for reading its mirror: its tree and the documents in it. */
-type Opened = { section: Where; ws: Workspace; want: Searchables };
-
 /** A section its caller has opened already, to catch its mirror up and read
  *  its index (a listing, agentDocs.ts). */
 export type OpenSection = { section: Where; ws: Workspace };
@@ -536,13 +656,13 @@ const unavailable = (): Refusal => new Refusal(503, "search needs this domain's 
 async function caughtUp(
   env: Env,
   sections: readonly Where[],
-): Promise<{ open: Opened[]; left: Where[]; reads: number; db: D1Database } | { indexing: number } | Refusal> {
+): Promise<{ open: OpenSection[]; left: Where[]; reads: number; db: D1Database } | { indexing: number } | Refusal> {
   const covered = sections.slice(0, 1 + MAX_SECTIONS_READ);
   const left = sections.slice(covered.length);
-  const open: Opened[] = [];
+  const open: OpenSection[] = [];
   for (const section of covered) {
     const ws = await openWorkspace(section.env);
-    if (ws) open.push({ section, ws, want: searchables(ws.index) });
+    if (ws) open.push({ section, ws });
     else if (section.space === "") return new Refusal(404, "this domain holds no workspace yet");
   }
   const up = await catchUpOpen(env, open);
@@ -571,9 +691,9 @@ export async function catchUpOpen(
       const states = await readStates(db, open.map((o) => o.section.space));
       let pending = 0;
       for (const { section, ws } of open) {
-        const state = states.get(section.space) ?? { etag: "" };
-        if (state.etag === ws.etag) continue;
-        const round = await catchUp(section.env, db, ws.etag, ws.index, state, budget - reads, aroundOnce);
+        const state = states.get(section.space);
+        if (wholeAt(state, ws.seq)) continue;
+        const round = await catchUp(section.env, db, ws.section, ws.index, state, budget - reads, aroundOnce);
         pending += round.pending;
         reads += round.reads;
       }
@@ -619,7 +739,7 @@ async function taggedIn(db: D1Database, spaces: readonly string[], filters: read
 /**
  * What the `tags` index holds for the notes of `open`, for the names asked
  * (lower-cased): `<space>/<fid>` → name → the value as the note spells it.
- * `behind` when a section's index is not whole at its manifest now — what a
+ * `behind` when a section's index is not whole at its list now — what a
  * listing says rather than waits for. Null when the database can't say.
  */
 export async function pairsIn(
@@ -631,7 +751,7 @@ export async function pairsIn(
   return withDb(env, async (db) => {
     const spaces = open.map((o) => o.section.space);
     const states = await readStates(db, spaces);
-    const behind = open.some((o) => states.get(o.section.space)?.etag !== o.ws.etag);
+    const behind = open.some((o) => !wholeAt(states.get(o.section.space), o.ws.seq));
     const pairs = new Map<string, Map<string, string>>();
     // D1 binds at most a hundred values: the sections, and the names in rounds.
     for (let i = 0; i < names.length; i += 80) {
@@ -738,7 +858,7 @@ export async function searchIn(
   if (up instanceof Refusal || "indexing" in up) return up;
   const { open, left, db } = up;
 
-  const spent = 2 * open.length + up.reads;
+  const spent = up.reads;
   let rows: { space_id: string; fid: string; big: number }[] = [];
   let tagged: Set<string> | null = null;
   try {
@@ -767,24 +887,46 @@ export async function searchIn(
     if (!f) docs.set(k, (f = { doc, section, path: shownPath(section, doc.text.file.path), named: false, row: null, tagged: false }));
     return f;
   };
-  for (const { section, want } of open) {
-    for (const [fid, doc] of want.all()) {
-      if (needle !== "" && isCalled(doc.text.file.path, needle)) found(section, fid, doc).named = true;
-      if (tagged?.has(`${section.space}/${fid}`)) found(section, fid, doc).tagged = true;
+  // The documents found, by section: by their names, read off the list —
+  // the files whose paths hold the text, then their names — by their rows,
+  // and by their tags.
+  const asked = new Map(open.map((o) => [o.section.space, new Set<string>()]));
+  const named = new Set<string>();
+  try {
+    for (const { section, ws } of open) {
+      if (needle === "") continue;
+      for (const r of await ws.section.holding(needle)) {
+        if (!isCalled(r.path, needle)) continue;
+        asked.get(section.space)!.add(r.fid);
+        named.add(`${section.space}/${r.fid}`);
+      }
+    }
+  } catch {
+    return unavailable();
+  }
+  for (const r of rows) asked.get(r.space_id)?.add(r.fid);
+  for (const key of tagged ?? []) {
+    const slash = key.indexOf("/");
+    asked.get(key.slice(0, slash))?.add(key.slice(slash + 1));
+  }
+  for (const { section, ws } of open) {
+    for (const [fid, doc] of await documentsAmong(ws.index, asked.get(section.space)!)) {
+      const key = `${section.space}/${fid}`;
+      const f = found(section, fid, doc);
+      f.named = named.has(key);
+      f.tagged = tagged?.has(key) ?? false;
     }
   }
-  const bySpace = new Map(open.map((o) => [o.section.space, o]));
   for (const r of rows) {
-    const from = bySpace.get(r.space_id);
-    const doc = from?.want.get(r.fid);
-    if (from && doc) found(from.section, r.fid, doc).row = Number(r.big) !== 0 ? "big" : "text";
+    const f = docs.get(`${r.space_id}/${r.fid}`);
+    if (f) f.row = Number(r.big) !== 0 ? "big" : "text";
   }
   const inDir = [...docs.values()].filter((r) => r.path.toLowerCase().startsWith(prefix));
   // What a document is called first: whoever typed a name is after that one.
   const matched = inDir
     .filter((r) => (tagged === null || r.tagged) && (needle === "" || r.named || r.row === "text"))
     .sort((a, b) => Number(b.named) - Number(a.named) || byName(a.path, b.path));
-  // Only a row's lines cost a read; a name alone is already in the manifest.
+  // Only a row's lines cost a read; a name alone is already in the list.
   const shown: Found[] = [];
   let reads = Math.max(1, SEARCH_READS - spent);
   for (const hit of matched) {
@@ -852,13 +994,13 @@ export async function linkersOf(
   } catch {
     return new Refusal(503, "this needs the domain's database, which isn't answering — try again in a moment");
   }
-  const bySpace = new Map(open.map((o) => [o.section.space, o]));
   const linkers: Linker[] = [];
-  for (const r of rows) {
-    const from = bySpace.get(r.space_id);
-    const doc = from?.want.get(r.fid);
-    if (!from || !doc || targets.includes(r.fid)) continue;
-    linkers.push({ space: r.space_id, fid: r.fid, path: shownPath(from.section, doc.text.file.path) });
+  for (const { section, ws } of open) {
+    const mine = rows.filter((r) => r.space_id === section.space && !targets.includes(r.fid)).map((r) => r.fid);
+    if (mine.length === 0) continue;
+    for (const [fid, doc] of await documentsAmong(ws.index, mine)) {
+      linkers.push({ space: section.space, fid, path: shownPath(section, doc.text.file.path) });
+    }
   }
   linkers.sort((a, b) => byName(a.path, b.path));
   return { linkers, left };

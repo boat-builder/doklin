@@ -204,7 +204,6 @@ public final class EveryPageModel {
     public let workspace: Workspace
     /// The pages from sections this person is not in.
     public private(set) var elsewhere: [EveryPage] = []
-    public private(set) var truncated = false
     /// Why the domain could not be asked, in its words.
     public private(set) var problem: String?
 
@@ -222,7 +221,6 @@ public final class EveryPageModel {
             let every: EveryPages = try await Engine.shared.call("cloud_pages", ["root": .string(workspace.root)])
             let mine = Set(workspace.status?.public.map(\.slug) ?? [])
             elsewhere = every.pages.filter { !$0.shared && !mine.contains($0.slug) }
-            truncated = every.truncated
             problem = nil
         } catch {
             problem = (error as? DoklinError)?.message ?? error.localizedDescription

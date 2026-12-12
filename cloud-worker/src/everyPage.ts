@@ -10,14 +10,13 @@
 // Taking a page down edits that section's public map the way one of its own
 // people would (commit.ts), so their Macs hear of it as any other change.
 
-import { releaseAddresses, spaceAt } from "./addresses";
+import { spaceAt } from "./addresses";
 import { commit, Refusal } from "./commit";
 import type { Env } from "./env";
-import type { PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
 import { withDb } from "./schema";
 import { sharedEnv, spaceStore } from "./spaces";
-import { basename, snapshotOf } from "./workspace";
+import { basename } from "./workspace";
 
 export type EveryPage = {
   slug: string;
@@ -29,67 +28,38 @@ export type EveryPage = {
   shared: boolean;
 };
 
-/** How many spaces' maps one request reads: each is a read of the bucket,
- *  and a request has a budget of those. */
-const MAX_SPACES_READ = 40;
-
 const DOC_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 
-/** A section's pages, each with the title it goes by: its publisher's, else
- *  its document's name. A page is read as the worker reads every manifest:
- *  only while its document is there (workspace.ts). */
-async function readPublic(env: Env): Promise<Map<string, { entry: PublicEntry; title: string }> | null> {
-  const m = (await snapshotOf(env))?.manifest;
-  if (!m) return null;
-  const out = new Map<string, { entry: PublicEntry; title: string }>();
-  for (const [slug, entry] of Object.entries(m.public ?? {})) {
-    out.set(slug, { entry, title: entry.title?.trim() || basename(m.files[entry.file].path).replace(DOC_EXT_RE, "") });
-  }
-  return out;
-}
-
 /**
- * Every page the domain serves. `truncated` when more spaces hold addresses
- * than one request reads. Null when the database cannot say.
+ * Every page the domain serves, each with the title it goes by: its
+ * publisher's, else its document's name. A deleted share's pages answer
+ * nowhere, so they are not listed. Null when the database cannot say.
  */
-export async function listEveryPage(env: Env): Promise<{ pages: EveryPage[]; truncated: boolean } | null> {
+export async function listEveryPage(env: Env): Promise<{ pages: EveryPage[] } | null> {
   const shared = sharedEnv(env);
   const rows = await withDb(shared, async (db) => {
     const { results } = await db
       .prepare(
-        `SELECT a.slug, a.space_id FROM addresses a JOIN spaces s ON s.id = a.space_id
-          WHERE s.deleted_at IS NULL ORDER BY a.space_id, a.slug`,
+        `SELECT p.slug, p.space_id, p.title, p.by_id, p.at, f.path
+           FROM pages p
+           LEFT JOIN spaces s ON s.id = p.space_id
+           JOIN files f ON f.space_id = p.space_id AND f.fid = p.fid AND f.gone = 0
+          WHERE p.space_id = '' OR s.deleted_at IS NULL`,
       )
-      .all<{ slug: string; space_id: string }>();
+      .all<{ slug: string; space_id: string; title: string | null; by_id: string; at: number; path: string }>();
     return results;
   });
   if (rows === null) return null;
   const names = new Map((await listDirectory(shared))?.map((p) => [p.id, p.name]) ?? []);
-  const page = (slug: string, { entry, title }: { entry: PublicEntry; title: string }, isShared: boolean): EveryPage => ({
-    slug,
-    title,
-    by: entry.by ? (names.get(entry.by) ?? entry.by) : "",
-    at: entry.at,
-    shared: isShared,
-  });
-
-  const pages: EveryPage[] = [];
-  // The shared map is the truth about what the shared workspace serves: its
-  // claims in the registry are best effort (addresses.ts).
-  for (const [slug, found] of (await readPublic(shared)) ?? []) pages.push(page(slug, found, true));
-
-  const bySpace = new Map<string, string[]>();
-  for (const row of rows) bySpace.set(row.space_id, [...(bySpace.get(row.space_id) ?? []), row.slug]);
-  const spaces = [...bySpace.keys()];
-  for (const id of spaces.slice(0, MAX_SPACES_READ)) {
-    const theirs = await readPublic(spaceStore(shared, id));
-    for (const slug of bySpace.get(id) ?? []) {
-      const found = theirs?.get(slug);
-      if (found) pages.push(page(slug, found, false));
-    }
-  }
+  const pages: EveryPage[] = rows.map((r) => ({
+    slug: r.slug,
+    title: r.title?.trim() || basename(r.path).replace(DOC_EXT_RE, ""),
+    by: r.by_id ? (names.get(r.by_id) ?? r.by_id) : "",
+    at: Number(r.at),
+    shared: r.space_id === "",
+  }));
   pages.sort((a, b) => a.slug.localeCompare(b.slug));
-  return { pages, truncated: spaces.length > MAX_SPACES_READ };
+  return { pages };
 }
 
 /**
@@ -101,17 +71,11 @@ export async function takeDownPage(env: Env, by: string, slug: string): Promise<
   const holder = await spaceAt(shared, slug);
   const target = holder ? spaceStore(shared, holder) : shared;
   const done = await commit(target, by, async (tx) => {
-    const map = tx.public;
+    const map = await tx.pages();
     if (!map[slug]) return new Refusal(404, `nothing is published at "${slug}"`);
     delete map[slug];
     tx.touch();
     return true as const;
   });
-  if (done instanceof Refusal) {
-    // The registry held the address for a section whose map does not name
-    // it: a claim left behind. Nothing answers there; let it go.
-    if (holder && done.status === 404) await releaseAddresses(target, [slug]);
-    return done;
-  }
-  return true;
+  return done instanceof Refusal ? done : true;
 }

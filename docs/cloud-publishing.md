@@ -1,18 +1,18 @@
 # Cloud publishing
 
-Publishing = an entry in the manifest's `public` map (format and routes:
+Publishing = a row of a section's `pages` (format and routes:
 [cloud-worker/README.md](../cloud-worker/README.md)). Nothing is pushed; the
 worker renders synced blobs on request. See also [cloud.md](cloud.md).
 
 ## The map
 
 - An entry is `{file, title?, desc?, root?, by, at}`: the fileId of a document's file, its markdown, else its html. A rename or a move carries the page. Only a document has a page: a folder, a section, a picture or a PDF never does (`pageTarget`, `publishing.ts`; `queue_publish`, `unit.rs`).
-- **A page lives as long as its file.** Every writer takes a file's pages out in the same write that removes the file, or moves them onto the document's other version when it keeps one (`Tx.remove`, `commit.ts`; `fold_public`, `unit.rs`). The worker refuses a manifest whose page names a file it does not hold, or one that is no document. A document made again at the same path, or restored, is public only once it is published again. With no `root` entry, `/` serves the landing page.
+- **A page lives as long as its file.** Every writer takes a file's pages out in the same write that removes the file, or moves them onto the document's other version when it keeps one (`Tx.remove`, `commit.ts`; `fold_public`, `unit.rs`). The worker refuses a change whose page names a file it does not hold live, or one that is no document. A document made again at the same path, or restored, is public only once it is published again. With no `root` entry, `/` serves the landing page.
 - Every surface says which pages a delete stops: the Mac and the iPhone in the question or the toast (the Mac's Undo publishes them again at the same addresses: `pagesGoing`, `App.tsx` ⇄ `Publishing.swift`, **change both**), the browser in its question, the worker's own removals in `unpublished`, and the CLI's `rm`.
-- Offline publishing: the engine queues `public_ops` in its state and `fold_public` folds them into the next won CAS: the pages of files that are gone first, then the ops. An op whose document was deleted before it synced is dropped.
-- Slug grammar `^[a-z0-9][a-z0-9-]{2,63}$` and reserved words live in `layout.ts`, `manifest.rs`, `src/cloud.ts` and the iPhone's `Publishing.swift`; the random-slug alphabet (8 of `abcdefghjkmnpqrstuvwxyz23456789`) in `manifest.rs` and `publishing.ts`. **Change all.** `app` is reserved for the browser version: every public address starts with a slug, so nothing is ever published under `/app`. Custom slugs are checked against the manifest locally; two devices racing one slug: the loser gets a suffix.
-- Anyone who may write the manifest may publish: members always (from a browser too, `webPages.ts`), agents with `publish` — from any section their person can see, into that section's map. The rules an entry keeps are written once for the worker's own publishing (`publishing.ts`).
-- `CloudStatus.public` = manifest + unsynced ops, of every section this Mac holds, by path.
+- Offline publishing: the engine queues `public_ops` in its state and `fold_public` folds them into the next change that lands: the pages of files that are gone first, then the ops. An op whose document was deleted before it synced is dropped.
+- Slug grammar `^[a-z0-9][a-z0-9-]{2,63}$` and reserved words live in `layout.ts`, `manifest.rs`, `src/cloud.ts` and the iPhone's `Publishing.swift`; the random-slug alphabet (8 of `abcdefghjkmnpqrstuvwxyz23456789`) in `manifest.rs` and `publishing.ts`. **Change all.** `app` is reserved for the browser version: every public address starts with a slug, so nothing is ever published under `/app`. Custom slugs are checked against the list locally; two devices racing one slug: the loser gets a suffix.
+- Anyone who may change the list may publish: members always (from a browser too, `webPages.ts`), agents with `publish` — from any section their person can see, into that section's map. The rules an entry keeps are written once for the worker's own publishing (`publishing.ts`).
+- `CloudStatus.public` = the lists' pages + unsynced ops, of every section this Mac holds, by path.
 - Each section has its own map. The page at `/` is chosen from the shared workspace's only; a space's map naming a `root` is refused.
 - An owner can stop any page on the domain (`/api/pages`), but only a person in its section can open or re-publish its file.
 
@@ -34,7 +34,7 @@ The files pages ask for — fonts, icons, `og.png`, `robots.txt`, the page's two
 - ```` ```svg ```` drawings are drawn by the worker through the app's `sanitizeDrawing` (ids namespaced `dg<n>-` per page), so they show with scripts off; one that doesn't parse stays a code block. A ```` ```mermaid ```` flowchart stays a code block (`<pre data-dk-flowchart>`) until the flowchart module (`cloud-worker/web/flowchart-entry.ts`) draws it with the app's renderer (`src/flowchart/`); only a page with a flowchart names the module in a script tag. It is drawn in the reader's browser, never by the worker: one layout costs more processor time than the Free plan gives a request, so the worker imports `src/flowchart/kind.ts` and nothing else of the renderer. Any other kind of Mermaid diagram is a code block.
 - Callouts (`> [!NOTE]`): a top-level quote whose first line is a marker alone is found before rendering (`markCallouts`: a renderer can't tell a quote's depth) and drawn as the app draws it, from `src/calloutTypes.ts`; its body is lexed again without the marker line, so a reference link defined outside a callout doesn't resolve inside one. The marker is left out of the description.
 - Links (`linkResolver`, `pages.ts`): a link with a record goes by its file id, in the page's own section or Library, to that document's URL (`urlFor` order), a named one with its name now; a *Copy link* to a page of this workspace goes by its ids the same way (`src/pageLink.ts`). A document in any other section, like an unpublished one, is the link's words: a page is drawn from those two trees only, and cached under both. A link without a record goes by its path: relative targets resolve against the note's folder (`..` can't escape the section). Public target → its URL; unpublished → plain text; a relative image → its alt text (pictures stay on their device); other schemes, anchors, absolute paths — images on the web included — untouched.
-- A note over 4 MB is refused. The manifest is read tolerantly: unknown fields never break a page, and a file outside `syncs`, or a page of one, reads as absent.
+- A note over 4 MB is refused. Unknown fields never break a page.
 - Every page: `<meta name="robots" content="noindex">` + `x-robots-tag`. No access codes, web editor or web comments. OG image is one static PNG.
 
 ## What a page may do
@@ -49,4 +49,4 @@ HTML written into a note's markdown is drawn as written, on the origin the works
 
 ## Cache
 
-- `caches.default`, key `https://cache.doklin/<webTag>/<manifestEtag><pathname><search>`, a space's page `<etag>@<space>+<Library's etag>` since its links lead into Library too; 200s and 404s kept a day; browser gets `no-cache`. The web tag is in the key because a page names its modules by it: a deploy that changes one serves no cached page asking for one that is gone. A manifest change gives every URL a new key, so a page is never stale past one `head` (steady state: one head, one hit).
+- `caches.default`, key `https://cache.doklin/<webTag>/<seq><pathname><search>`, the section's number; a space's page `<seq>@<space>+<Library's seq>` since its links lead into Library too; 200s and 404s kept a day; browser gets `no-cache`. The web tag is in the key because a page names its modules by it: a deploy that changes one serves no cached page asking for one that is gone. A change to the list gives every URL a new key, so a page is never stale past one read of the section's row (steady state: one D1 read, one hit).
