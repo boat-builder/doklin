@@ -17,24 +17,19 @@
 // The plan's allowances belong to the whole account — every worker,
 // database and bucket on it draws on them — so each number comes as this
 // domain's and the account's. Days are UTC days, as Cloudflare's daily
-// allowances are, and its counts of requests are sampled: estimates. The
-// last day comes again by the hour, so the apps show a day, a week or a
-// month out of the one answer.
+// allowances are, and its counts of requests are sampled: estimates.
 
 import { analytics, cloudflare, placeOf, type Place } from "./cloudflare";
 import type { Env } from "./env";
 import { json } from "./http";
 import { ALLOWANCES, isPlan } from "./limits";
 import { withDb } from "./schema";
-import type { UsageAnswer, UsageDay, UsageHour, UsageShare } from "./wire";
+import type { UsageAnswer, UsageDay, UsageShare } from "./wire";
 
-const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 /** Today and the days before it in the answer: every day of a month so far,
  *  and no further back than Cloudflare keeps its counts (31 days). */
 export const USAGE_DAYS = 31;
-/** The hours in the answer: this one and the 23 before it. */
-export const USAGE_HOURS = 24;
 
 /** The worker's own bindings (env.ts): what its settings name its database
  *  and its bucket by. */
@@ -72,11 +67,10 @@ const CLASS_B = new Set([
   "GetBucketLifecycleConfiguration",
 ]);
 
-/** The one query: this worker's requests, CPU and cut-offs a day and an
- *  hour, every worker's requests a day and an hour, every database's rows a
- *  day and an hour and size now, every bucket's size now, and every bucket's
- *  operations this month. */
-export const USAGE_QUERY = `query Usage($account: String!, $script: String!, $since: Date!, $yesterday: Date!, $month: Date!, $lately: Time!, $hours: Time!) {
+/** The one query: this worker's requests, CPU and cut-offs a day, every
+ *  worker's requests a day, every database's rows a day and size now, every
+ *  bucket's size now, and every bucket's operations this month. */
+export const USAGE_QUERY = `query Usage($account: String!, $script: String!, $since: Date!, $yesterday: Date!, $month: Date!, $lately: Time!) {
   viewer {
     accounts(filter: { accountTag: $account }) {
       domainRequests: workersInvocationsAdaptive(limit: 100, filter: { scriptName: $script, date_geq: $since }) {
@@ -96,23 +90,6 @@ export const USAGE_QUERY = `query Usage($account: String!, $script: String!, $si
         sum { rowsRead rowsWritten }
         dimensions { date databaseId }
       }
-      domainHours: workersInvocationsAdaptive(limit: 100, filter: { scriptName: $script, datetime_geq: $hours }) {
-        sum { requests }
-        quantiles { cpuTimeP50 cpuTimeP99 }
-        dimensions { datetimeHour }
-      }
-      cutOffHours: workersInvocationsAdaptive(limit: 100, filter: { scriptName: $script, datetime_geq: $hours, status: "exceededResources" }) {
-        sum { requests }
-        dimensions { datetimeHour }
-      }
-      accountHours: workersInvocationsAdaptive(limit: 100, filter: { datetime_geq: $hours }) {
-        sum { requests }
-        dimensions { datetimeHour }
-      }
-      rowHours: d1AnalyticsAdaptiveGroups(limit: 5000, filter: { datetimeHour_geq: $hours }) {
-        sum { rowsRead rowsWritten }
-        dimensions { datetimeHour databaseId }
-      }
       databases: d1StorageAdaptiveGroups(limit: 1000, filter: { date_geq: $yesterday }) {
         max { databaseSizeBytes }
         dimensions { databaseId }
@@ -130,8 +107,6 @@ export const USAGE_QUERY = `query Usage($account: String!, $script: String!, $si
 }`;
 
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-/** The start of the UTC hour `ms` is in. */
-const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * HOUR_MS;
 
 /** What the query asks for, from `now`. */
 export function usageVariables(place: Place, now: number): Record<string, string> {
@@ -143,7 +118,6 @@ export function usageVariables(place: Place, now: number): Record<string, string
     yesterday: utcDay(now - DAY_MS),
     month: `${today.slice(0, 7)}-01`,
     lately: new Date(now - DAY_MS).toISOString(),
-    hours: new Date(hourOf(now) - (USAGE_HOURS - 1) * HOUR_MS).toISOString(),
   };
 }
 
@@ -214,40 +188,6 @@ export function usageFrom(
     }
   }
 
-  const hours = new Map<number, UsageHour>();
-  for (let i = USAGE_HOURS - 1; i >= 0; i--) {
-    const hour = hourOf(now) - i * HOUR_MS;
-    hours.set(hour, { hour, requests: share(), cutOff: 0, cpuMedian: null, cpuSlowest: null, rowsRead: share(), rowsWritten: share() });
-  }
-  const hourOfRow = (row: Row) => hours.get(Date.parse(String(row.dimensions?.datetimeHour ?? "")));
-  for (const row of rowsOf(at.domainHours)) {
-    const hour = hourOfRow(row);
-    if (!hour) continue;
-    hour.requests.domain += num(row.sum?.requests);
-    hour.cpuMedian = ms(row.quantiles?.cpuTimeP50);
-    hour.cpuSlowest = ms(row.quantiles?.cpuTimeP99);
-  }
-  for (const row of rowsOf(at.cutOffHours)) {
-    const hour = hourOfRow(row);
-    if (hour) hour.cutOff += num(row.sum?.requests);
-  }
-  for (const row of rowsOf(at.accountHours)) {
-    const hour = hourOfRow(row);
-    if (hour) hour.requests.account += num(row.sum?.requests);
-  }
-  for (const row of rowsOf(at.rowHours)) {
-    const hour = hourOfRow(row);
-    if (!hour) continue;
-    const read = num(row.sum?.rowsRead);
-    const written = num(row.sum?.rowsWritten);
-    hour.rowsRead.account += read;
-    hour.rowsWritten.account += written;
-    if (own.database !== null && row.dimensions?.databaseId === own.database) {
-      hour.rowsRead.domain += read;
-      hour.rowsWritten.domain += written;
-    }
-  }
-
   const database = share();
   for (const row of rowsOf(at.databases)) {
     const bytes = num(row.max?.databaseSizeBytes);
@@ -279,7 +219,6 @@ export function usageFrom(
     plan,
     at: now,
     days: [...days.values()],
-    hours: [...hours.values()],
     database,
     bucket,
     objects,

@@ -11,7 +11,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 64;
+export const WORKER_VERSION = 65;
 
 // The oldest worker the apps of this release sync with: an app that finds
 // its domain's worker older (GET /api/meta, the engine's probe) waits in

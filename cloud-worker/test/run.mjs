@@ -12079,24 +12079,7 @@ const USAGE_BINDINGS = [
  *  account, CPU in microseconds. */
 function usageAnalytics(now = Date.now()) {
   const [today, yesterday, longAgo] = [ymd(now), ymd(now - DAY), ymd(now - 40 * DAY)];
-  const hour = Math.floor(now / HOUR) * HOUR;
-  // Cloudflare's datetimeHour: "2026-12-11T17:00:00Z".
-  const at = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
   return {
-    domainHours: [
-      { dimensions: { datetimeHour: at(hour - HOUR) }, quantiles: { cpuTimeP50: 2500, cpuTimeP99: 41000 }, sum: { requests: 120 } },
-      { dimensions: { datetimeHour: at(hour - 30 * HOUR) }, quantiles: { cpuTimeP50: 1000, cpuTimeP99: 2000 }, sum: { requests: 7 } },
-      { dimensions: { datetimeHour: at(hour) }, quantiles: { cpuTimeP50: 1950, cpuTimeP99: 9040 }, sum: { requests: 40 } },
-    ],
-    cutOffHours: [{ dimensions: { datetimeHour: at(hour - HOUR) }, sum: { requests: 4 } }],
-    accountHours: [
-      { dimensions: { datetimeHour: at(hour) }, sum: { requests: 65 } },
-      { dimensions: { datetimeHour: at(hour - HOUR) }, sum: { requests: 300 } },
-    ],
-    rowHours: [
-      { dimensions: { databaseId: USAGE_DB, datetimeHour: at(hour - HOUR) }, sum: { rowsRead: 9000, rowsWritten: 800 } },
-      { dimensions: { databaseId: OTHER_DB, datetimeHour: at(hour - HOUR) }, sum: { rowsRead: 10, rowsWritten: 50 } },
-    ],
     domainRequests: [
       { dimensions: { date: yesterday }, quantiles: { cpuTimeP50: 2146, cpuTimeP99: 36995 }, sum: { requests: 2730 } },
       { dimensions: { date: longAgo }, quantiles: { cpuTimeP50: 1000, cpuTimeP99: 2000 }, sum: { requests: 99 } },
@@ -12186,8 +12169,6 @@ await test("usage: one question to Cloudflare's analytics, each number this doma
       { account: CF_ACCOUNT, script: CF_SCRIPT, since: ymd(now - 30 * DAY), month: `${ymd(now).slice(0, 7)}-01` },
     );
     assert.ok(toCloudflare.every((a) => a.auth === `Bearer ${CF_TOKEN}`), "with the worker's own token");
-    const hour = Math.floor(now / HOUR) * HOUR;
-    assert.equal(variables.hours, new Date(hour - 23 * HOUR).toISOString(), "this hour and the 23 before it");
 
     assert.equal(u.plan, "free");
     assert.ok(Math.abs(u.at - now) < 5000);
@@ -12216,27 +12197,6 @@ await test("usage: one question to Cloudflare's analytics, each number this doma
       { day: ymd(now - 30 * DAY), requests: { domain: 0, account: 0 }, cutOff: 0, cpuMedian: null, cpuSlowest: null, rowsRead: { domain: 0, account: 0 }, rowsWritten: { domain: 0, account: 0 } },
       "a day Cloudflare has no row for counted nothing; one before the window isn't in it",
     );
-    assert.equal(u.hours.length, 24, "this hour and the 23 before it");
-    assert.deepEqual([u.hours[0].hour, u.hours.at(-1).hour], [hour - 23 * HOUR, hour], "oldest first, each its start in ms");
-    assert.deepEqual(u.hours.at(-1), {
-      hour,
-      requests: { domain: 40, account: 65 },
-      cutOff: 0,
-      cpuMedian: 2,
-      cpuSlowest: 9,
-      rowsRead: { domain: 0, account: 0 },
-      rowsWritten: { domain: 0, account: 0 },
-    });
-    assert.deepEqual(u.hours.at(-2), {
-      hour: hour - HOUR,
-      requests: { domain: 120, account: 300 },
-      cutOff: 4,
-      cpuMedian: 2.5,
-      cpuSlowest: 41,
-      rowsRead: { domain: 9000, account: 9010 },
-      rowsWritten: { domain: 800, account: 850 },
-    });
-    assert.ok(u.hours.every((h) => h.hour > hour - 24 * HOUR), "an hour before the window isn't in it");
     assert.deepEqual(u.database, { domain: 7467008, account: 7479296 });
     assert.deepEqual(u.bucket, { domain: 86217994, account: 86218994 });
     assert.equal(u.objects, 2708);
