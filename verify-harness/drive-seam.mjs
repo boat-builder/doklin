@@ -77,8 +77,8 @@ step(
 );
 const watched = await seam(() => window.__seam.watched());
 step(
-  "the backend is told the document on screen, with its rendition",
-  JSON.stringify(watched) === JSON.stringify([{ path: NOTES, rendition: "/docs/notes.html" }]),
+  "the backend is told the document on screen, by its path alone",
+  JSON.stringify(watched) === JSON.stringify([NOTES]),
   JSON.stringify(watched),
 );
 

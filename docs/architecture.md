@@ -91,9 +91,20 @@
 - Nothing calls `backend` at import time: an entry (`src/main.tsx`,
   `src/web/start.tsx`, a harness page) calls `installBackend` and then
   renders.
-- `watch` is given the whole set of documents on screen each time it changes,
-  and again after a document's first sidecar write: the Mac watches files, and
-  a file that was not there was not being watched.
+- `watch` is given the documents on screen, by path, each time the set
+  changes. A backend hears of every file each one is or can come to have,
+  there or not (`filesOfDocument`, `src/docFiles.ts`): its sidecar and the
+  other half of its pair. The Mac watches the folders they are in, so a file
+  that comes or goes is heard of; both backends say what a file is to a
+  document through `changeOf`.
+- **A document on screen follows its pair as it changes**: a page that comes
+  beside the note turns on the toggle's HTML side, one that goes takes every
+  pane on it back to the note, and a note that comes beside a page makes the
+  page's tab the note's, still on the page (`takeNote`; where the note has a
+  tab already, that tab is the document's and the page's closes). A tab whose
+  page got its note while the tab was not on screen does the same when it is
+  next loaded (`OpenedDocument.note`). A note whose file goes from beside its
+  page is left as an open note always is: its text stays in the editor.
 - `verify-harness/seam.tsx` is a backend of the harness's own (in memory, no
   optional group) that `drive-seam.mjs` runs the real `App` on. Nothing
   typechecks the harness: a required member added to `Backend` is added there

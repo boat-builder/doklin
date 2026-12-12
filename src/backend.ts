@@ -97,6 +97,10 @@ export type OpenedDocument = DocumentText & {
   /** The html rendition beside a markdown document, by its path; null when
    *  there is none. Read like any document's text. */
   rendition: string | null;
+  /** Beside an html document, the markdown note it is the rendition of, by
+   *  its path; null when the html is a document of its own. The document is
+   *  that note's: what shows it shows the note, on its page. */
+  note: string | null;
 };
 
 /** The text moved on since it was read: `current` is what it is at now.
@@ -132,12 +136,18 @@ export type Removed = {
   undo: (() => Promise<Restored>) | null;
 };
 
-/** A document on screen, as `watch` is told of it. */
-export type WatchedDocument = { path: string; rendition: string | null };
-
-/** A watched document changed somewhere else. `rendition` is never said of a
- *  document that is html alone: there the html is its text. */
-export type DocumentChange = { path: string; part: "text" | DocumentPart };
+/** A watched document changed somewhere else: its text, its sidecar, or
+ *  the other half of a pair, written, come or gone.
+ *  `rendition`: the html beside a markdown note; `rendition` is the one
+ *  there now, null once it went. Never said of a document that is html
+ *  alone: there the html is its text.
+ *  `note`: a markdown note came beside a document that was html alone. The
+ *  html is that note's rendition from now on, and the document is the note,
+ *  at `note`. */
+export type DocumentChange =
+  | { path: string; part: "text" | "meta" }
+  | { path: string; part: "rendition"; rendition: string | null }
+  | { path: string; part: "note"; note: string };
 
 /** The tree's rows.
  *  `paired`: a markdown row with an html rendition folded into it.
@@ -217,9 +227,11 @@ export interface Documents {
   /** Whether a delete here can be taken back (`Removed.undo`). Where it
    *  cannot, the app asks before it deletes. */
   readonly removeUndoes: boolean;
-  /** The documents on screen, all of them, each time the set changes.
-   *  `onChange` speaks only of these. */
-  watch(docs: WatchedDocument[]): Promise<void>;
+  /** The documents on screen, by path, all of them, each time the set
+   *  changes. `onChange` speaks only of these, and of every file each one is
+   *  or can come to have: a sidecar or the other half of a pair that is not
+   *  there yet is heard of when it comes, and one that goes when it goes. */
+  watch(paths: string[]): Promise<void>;
   onChange(cb: (change: DocumentChange) => void): Unsubscribe;
   /** The documents whose name or text holds `query`, among the notes that
    *  have every one of `tags` (src/tags.ts: tokens split off the text, spelled

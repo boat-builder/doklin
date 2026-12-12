@@ -139,9 +139,7 @@
               const c = window.__fs.get(args.path);
               return c === undefined ? Promise.reject("missing") : Promise.resolve(snap(c));
             }
-            case "watch_file":
-              return Promise.resolve(snap(window.__fs.get(args.path) ?? ""));
-            case "unwatch_file":
+            case "watch_files":
               return Promise.resolve(null);
             case "cloud_status":
               return Promise.resolve({ seq: 0, all: [] });

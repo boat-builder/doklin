@@ -163,7 +163,10 @@ struct DocumentView: View {
                 markFound()
                 await model.shown()
             }
-            .onChange(of: model.path) {
+            .onChange(of: model.path) { was, now in
+                // A page a note came beside is that note's now: it stays on
+                // the page, with the note a pick away.
+                if FileKind.of(was) == .html, FileKind.of(now) == .markdown { showingPage = true }
                 // Renamed by its title, or moved by sync: its comments are
                 // its sidecar's, under the new name.
                 shell.follow(opened, to: model.path)
@@ -175,6 +178,9 @@ struct DocumentView: View {
                 // read, and edited, where it is now.
                 if let moved = workspace.relocated, model.follow(moved) { session?.relocated() }
                 if let session {
+                    // The note's page came, went or was written: the menu
+                    // offers it, or not, once editing is done.
+                    if model.isAffected(by: workspace.lastChanged) { model.readPage() }
                     Task {
                         if await session.heardChange() { close() }
                     }
