@@ -20,7 +20,6 @@ import {
   type FileClipboardPayload,
   type Rev,
   type TreeNode,
-  type WatchedDocument,
 } from "../src/backend";
 import { TAGS_MAX, matchesTags, tagProblem, withTag, withoutTag, type TagDef } from "../src/tags";
 
@@ -62,6 +61,8 @@ const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirName = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const isMd = (p: string) => /\.(md|markdown|mdown|mkd)$/i.test(p);
 const htmlOf = (md: string) => md.replace(/\.(md|markdown|mdown|mkd)$/i, ".html");
+const isHtml = (p: string) => /\.html$/i.test(p);
+const mdOf = (html: string) => html.replace(/\.html$/i, ".md");
 const revOf = (f: File) => f.rev as unknown as Rev;
 
 // A name is taken whatever its case, as on a Mac's disk.
@@ -78,7 +79,7 @@ const need = (path: string): File => {
 };
 
 const listeners = new Set<(change: DocumentChange) => void>();
-let watched: WatchedDocument[] = [];
+let watched: string[] = [];
 
 const treeOf = (dir: string): TreeNode & { kind: "dir" } => {
   const children: TreeNode[] = [];
@@ -107,7 +108,8 @@ const documents: Documents = {
   async open(path) {
     const f = need(path);
     const rendition = isMd(path) && files.has(htmlOf(path)) ? htmlOf(path) : null;
-    return { text: f.text, rev: revOf(f), meta: f.meta, rendition };
+    const note = isHtml(path) && files.has(mdOf(path)) ? mdOf(path) : null;
+    return { text: f.text, rev: revOf(f), meta: f.meta, rendition, note };
   },
   async read(path) {
     const f = need(path);

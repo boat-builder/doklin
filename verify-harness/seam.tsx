@@ -16,7 +16,6 @@ import {
   type Documents,
   type FileClipboardPayload,
   type Rev,
-  type WatchedDocument,
 } from "../src/backend";
 
 // A document as something that is not a disk holds it: one record, its parts
@@ -53,13 +52,14 @@ const need = (path: string): Doc => {
 // What the drive reads back.
 const saves: { path: string; text: boolean; meta: boolean; over: number | null }[] = [];
 const removed: string[] = [];
-let watched: WatchedDocument[] = [];
+let watched: string[] = [];
 const listeners = new Set<(change: DocumentChange) => void>();
 
 const documents: Documents = {
   async open(path) {
     const doc = need(path);
-    return { text: doc.text, rev: revOf(doc), meta: doc.meta, rendition: doc.html === null ? null : renditionOf(path) };
+    // Every document here is a note: none is a page a note could come beside.
+    return { text: doc.text, rev: revOf(doc), meta: doc.meta, rendition: doc.html === null ? null : renditionOf(path), note: null };
   },
   async read(path) {
     const html = path.endsWith(".html") ? ownerOf(path) : undefined;

@@ -13,6 +13,8 @@
       // file system behind read/write/stat/watch, window-init answers for a
       // bare no-workspace launch, and a device name for the comment author. The
       // updater plugin rejects (its caller catches into the "error" phase).
+      // Events the app listens for are kept, and a drive raises one with
+      // window.__emit (drive-pairs.mjs: the watcher saying a file changed).
       // Everything else resolves null — every remaining caller either
       // ignores the result or catches.
       const para = (seed, n) =>
@@ -54,6 +56,17 @@
       window.__mtime = 1000;
       window.__writes = [];
       const snap = (c) => ({ mtime_ms: ++window.__mtime, size: c.length });
+      window.__listeners = new Map(); // event → [{ id, handler }]
+      let nextListenerId = 1;
+      window.__emit = (event, payload) => {
+        for (const { id, handler } of window.__listeners.get(event) ?? []) handler({ event, id, payload });
+      };
+      // The watcher's word on a file: written or made, or (gone) removed.
+      window.__fileChanged = (path) =>
+        window.__emit("file-externally-changed", {
+          path,
+          snapshot: window.__fs.has(path) ? snap(window.__fs.get(path)) : null,
+        });
 
       window.__TAURI_INTERNALS__ = {
         metadata: {
@@ -96,14 +109,23 @@
                 kind: "dir",
                 name: "docs",
                 path: "/docs",
+                // A note with an html file of its stem has it folded in
+                // (`paired`); the html is a row only when no note has its stem.
                 children: [
-                  { kind: "file", name: "notes.md", path: "/docs/notes.md", paired: true },
+                  { kind: "file", name: "notes.md", path: "/docs/notes.md" },
                   { kind: "file", name: "other.md", path: "/docs/other.md" },
                   { kind: "file", name: "third.md", path: "/docs/third.md" },
                   { kind: "file", name: "linked.md", path: "/docs/linked.md" },
+                  { kind: "file", name: "page.md", path: "/docs/page.md" },
+                  { kind: "file", name: "page.html", path: "/docs/page.html" },
                   { kind: "file", name: "data.csv", path: "/docs/data.csv", supported: false },
                   { kind: "file", name: "photo.png", path: "/docs/photo.png", supported: false },
-                ].filter((f) => window.__fs.has(f.path)),
+                ]
+                  .filter((f) => window.__fs.has(f.path))
+                  .filter((f) => !(f.path.endsWith(".html") && window.__fs.has(f.path.replace(/\.html$/, ".md"))))
+                  .map((f) =>
+                    f.path.endsWith(".md") && window.__fs.has(f.path.replace(/\.md$/, ".html")) ? { ...f, paired: true } : f,
+                  ),
               });
             case "trash_file":
               window.__trashed.push(args.path);
@@ -115,13 +137,8 @@
                 ? Promise.reject("missing")
                 : Promise.resolve(snap(c));
             }
-            case "watch_file": {
-              const c = window.__fs.get(args.path) ?? "";
-              window.__watched = [args.path, ...(args.extras ?? [])];
-              return Promise.resolve(snap(c));
-            }
-            case "unwatch_file":
-              window.__watched = [];
+            case "watch_files":
+              window.__watched = args.paths;
               return Promise.resolve(null);
             case "cloud_status":
               return Promise.resolve({ seq: 0, all: [] });
@@ -141,8 +158,18 @@
               return Promise.resolve(null);
             case "plugin:updater|check":
               return Promise.reject("updater unavailable in harness");
-            case "plugin:event|listen":
-              return Promise.resolve(1);
+            case "plugin:event|listen": {
+              const id = nextListenerId++;
+              const list = window.__listeners.get(args.event) ?? [];
+              list.push({ id, handler: args.handler });
+              window.__listeners.set(args.event, list);
+              return Promise.resolve(id);
+            }
+            case "plugin:event|unlisten": {
+              const list = (window.__listeners.get(args.event) ?? []).filter((l) => l.id !== args.eventId);
+              window.__listeners.set(args.event, list);
+              return Promise.resolve(null);
+            }
             default:
               return Promise.resolve(null);
           }

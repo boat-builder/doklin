@@ -44,7 +44,7 @@ import type {
   Unread,
   WireRow,
 } from "../../cloud-worker/src/wire";
-import type { DocumentChange, TreeNode, WatchedDocument } from "../backend";
+import type { DocumentChange, TreeNode } from "../backend";
 import type { TagDef } from "../tags";
 import { isBoardsFile } from "../boards";
 import type {
@@ -65,7 +65,8 @@ import type {
 } from "../cloud";
 import { isShare } from "../cloud";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
-import { HTML_EXT_RE, MD_EXT_RE, META_SUFFIX, htmlSiblingOf, metaFileOf } from "../metaFile";
+import { changeOf } from "../docFiles";
+import { HTML_EXT_RE, MD_EXT_RE, META_SUFFIX, htmlSiblingOf, mdSiblingOf } from "../metaFile";
 import { Refused, Unreachable, ask, askJson, deviceId, deviceName, nextDay, send, usedToday } from "./http";
 import { tabs, type Tabs } from "./tabs";
 
@@ -227,7 +228,7 @@ export class Workspace {
    *  worker answered about them stands until it does (`turn`). */
   private turns = 0;
 
-  private watched: WatchedDocument[] = [];
+  private watched: string[] = [];
   private readonly texts = new Map<string, Promise<string>>();
   /** Folders made on this page that hold nothing yet, workspace-relative. A
    *  folder is its documents everywhere else: one with none is only here. */
@@ -607,6 +608,14 @@ export class Workspace {
     return this.fileAt(sibling) ? sibling : null;
   }
 
+  /** The markdown note beside an html document, whose rendition it is, by
+   *  its path. */
+  noteOf(abs: string): string | null {
+    if (!HTML_EXT_RE.test(abs)) return null;
+    const sibling = mdSiblingOf(abs);
+    return this.fileAt(sibling) ? sibling : null;
+  }
+
   /** Whether a file or a folder is at an absolute path. */
   exists(abs: string): boolean {
     const rel = this.relOf(abs);
@@ -817,17 +826,17 @@ export class Workspace {
     const paths = files.flatMap((file) => this.relOf(file) ?? []);
     if (paths.length > 0) tell(this.appliedHeard, { root: this.root, paths });
     for (const file of files) {
-      for (const doc of this.watched) {
-        if (file === doc.path) tell(this.changeHeard, { path: doc.path, part: "text" });
-        else if (file === metaFileOf(doc.path)) tell(this.changeHeard, { path: doc.path, part: "meta" });
-        else if (doc.rendition !== null && file === doc.rendition) tell(this.changeHeard, { path: doc.path, part: "rendition" });
+      const present = this.fileAt(file) !== null;
+      for (const path of this.watched) {
+        const change = changeOf(path, file, present);
+        if (change) tell(this.changeHeard, change);
       }
     }
   }
 
-  /** The documents on screen: `onChange` speaks only of these. */
-  watch(docs: WatchedDocument[]): void {
-    this.watched = docs;
+  /** The documents on screen, by path: `onChange` speaks only of these. */
+  watch(paths: string[]): void {
+    this.watched = paths;
   }
 
   /** How this browser's requests stand against the day's limits (`mode`,

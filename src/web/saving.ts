@@ -351,7 +351,7 @@ export class Saving {
 
   async open(path: string): Promise<OpenedDocument> {
     const doc = await this.read(path);
-    return { ...doc, meta: await this.meta(path), rendition: this.ws.renditionOf(path) };
+    return { ...doc, meta: await this.meta(path), rendition: this.ws.renditionOf(path), note: this.ws.noteOf(path) };
   }
 
   exists(path: string): boolean {

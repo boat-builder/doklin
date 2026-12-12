@@ -44,7 +44,6 @@ import {
   type Unsubscribe,
   type UntitledNotes,
   type Updater,
-  type WatchedDocument,
   type Show,
   type Shows,
   type WindowInit,
@@ -52,6 +51,7 @@ import {
 } from "../backend";
 import { BOARDS_FILE } from "../boards";
 import type { CloudProgressEvent, CloudRemovedEvent, CloudStatus } from "../cloud";
+import { changeOf, filesOfDocument } from "../docFiles";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import {
   HTML_EXT_RE,
@@ -193,23 +193,12 @@ const boards: Boards = {
 
 // What `watch` was last told is on screen: an event names a file, and this is
 // how it becomes a document and a part of it.
-let watched: WatchedDocument[] = [];
+let watched: string[] = [];
 
-const filesOf = (doc: WatchedDocument): string[] => {
-  const files = [doc.path, metaFileOf(doc.path)];
-  if (doc.rendition !== null && doc.rendition !== doc.path) files.push(doc.rendition);
-  return files;
-};
-
-function changesAt(file: string): DocumentChange[] {
-  const out: DocumentChange[] = [];
-  for (const doc of watched) {
-    if (file === doc.path) out.push({ path: doc.path, part: "text" });
-    else if (file === metaFileOf(doc.path)) out.push({ path: doc.path, part: "meta" });
-    else if (doc.rendition !== null && file === doc.rendition) out.push({ path: doc.path, part: "rendition" });
-  }
-  return out;
-}
+/** What `file` changing is to each document on screen: `present` when it is
+ *  there now, as opposed to gone. */
+const changesAt = (file: string, present: boolean): DocumentChange[] =>
+  watched.flatMap((path) => changeOf(path, file, present) ?? []);
 
 /** Who is told that a document on screen changed (`Documents.onChange`). */
 const changed = new Set<(change: DocumentChange) => void>();
@@ -226,9 +215,14 @@ const wrote = (path: string) => {
 const documents: Documents = {
   async open(path) {
     const doc = await read(path);
-    const sibling = MD_EXT_RE.test(path) ? htmlSiblingOf(path) : null;
-    const rendition = sibling !== null && (await present(sibling)) ? sibling : null;
-    return { ...doc, meta: await readMeta(path), rendition };
+    const sibling = MD_EXT_RE.test(path) ? htmlSiblingOf(path) : HTML_EXT_RE.test(path) ? mdSiblingOf(path) : null;
+    const paired = sibling !== null && (await present(sibling));
+    return {
+      ...doc,
+      meta: await readMeta(path),
+      rendition: paired && MD_EXT_RE.test(path) ? sibling : null,
+      note: paired && HTML_EXT_RE.test(path) ? sibling : null,
+    };
   },
   read,
   meta: readMeta,
@@ -307,7 +301,7 @@ const documents: Documents = {
     for (const rel of did?.written ?? []) {
       const path = `${root}/${rel}`;
       for (const file of [path, metaFileOf(path)]) {
-        for (const change of changesAt(file)) for (const cb of changed) cb(change);
+        for (const change of changesAt(file, true)) for (const cb of changed) cb(change);
       }
       wrote(path);
     }
@@ -374,19 +368,17 @@ const documents: Documents = {
     };
   },
 
-  // One watcher holds every file of every document on screen. A file that is
-  // not there yet is not watched, so the set is given again once a document's
-  // first sidecar has been written.
-  async watch(docs) {
-    watched = docs;
-    const files = [...new Set(docs.flatMap(filesOf))];
-    if (files.length === 0) await invoke("unwatch_file");
-    else await invoke("watch_file", { path: files[0], extras: files.slice(1) });
+  // One watcher holds every file of every document on screen, those a
+  // document can come to have among them: it watches the folders they are in,
+  // and says of a file that went that its snapshot is null.
+  async watch(paths) {
+    watched = paths;
+    await invoke("watch_files", { paths: [...new Set(paths.flatMap(filesOfDocument))] });
   },
   onChange: (cb) => {
     changed.add(cb);
-    const un = on<{ path: string }>("file-externally-changed", (e) => {
-      for (const change of changesAt(e.path)) cb(change);
+    const un = on<{ path: string; snapshot: unknown }>("file-externally-changed", (e) => {
+      for (const change of changesAt(e.path, e.snapshot !== null)) cb(change);
     });
     return () => {
       changed.delete(cb);

@@ -145,13 +145,8 @@
                 .map((p) => ({ kind: "file", name: p.slice(root.length + 1), path: p }));
               return Promise.resolve({ kind: "dir", name: root.slice(1), path: root, children });
             }
-            case "watch_file": {
-              const c = window.__fs.get(args.path) ?? "";
-              window.__watched = [args.path, ...(args.extras ?? [])];
-              return Promise.resolve(snap(c));
-            }
-            case "unwatch_file":
-              window.__watched = [];
+            case "watch_files":
+              window.__watched = args.paths;
               return Promise.resolve(null);
             case "cloud_status":
             case "versions_status":

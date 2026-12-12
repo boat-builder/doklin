@@ -326,4 +326,45 @@ final class DocumentTests: XCTestCase {
         try await plain.save("# Plain\n\nMore.\n", links: [], over: "# Plain\n")
         XCTAssertFalse(workspace.files.exists("plain.meta.jsonl"))
     }
+
+    func testANoteHearsItsPageComeAndGoAndAPageBecomesTheNoteThatCameBesideIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("doklin-doc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let device = Workspaces(remembered: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
+        let workspace = device.workspace(root.path)
+
+        // A note with no page hears one come, and go.
+        try workspace.files.write("Plan.md", Data("# Plan\n".utf8))
+        let note = DocumentModel(workspace: workspace, path: "Plan.md")
+        note.load()
+        XCTAssertNil(note.html)
+        XCTAssertTrue(note.isAffected(by: ["plan.html"]), "a page that is not there yet is the note's to hear of")
+        XCTAssertFalse(note.isAffected(by: ["other.html", "sub/plan.html", "plan.png"]))
+        try workspace.files.write("Plan.html", Data("<h1>Plan</h1>".utf8))
+        note.load()
+        XCTAssertEqual(note.html, "<h1>Plan</h1>", "the page came")
+        try FileManager.default.removeItem(at: workspace.files.url("Plan.html"))
+        XCTAssertTrue(note.isAffected(by: ["plan.html"]), "a page that went is heard of too")
+        note.load()
+        XCTAssertNil(note.html, "the page went")
+
+        // While the note is edited, the page alone is read again.
+        try workspace.files.write("Plan.html", Data("<h1>Plan again</h1>".utf8))
+        note.readPage()
+        XCTAssertEqual(note.html, "<h1>Plan again</h1>")
+
+        // A page that a note comes beside is that note's page.
+        try workspace.files.write("Report.html", Data("<h1>Report</h1>".utf8))
+        let page = DocumentModel(workspace: workspace, path: "Report.html")
+        page.load()
+        XCTAssertEqual(page.kind, .html)
+        XCTAssertTrue(page.isAffected(by: ["report.md"]), "a note that is not there yet is the page's to hear of")
+        try workspace.files.write("Report.md", Data("# Report\n".utf8))
+        page.load()
+        XCTAssertEqual(page.path, "Report.md")
+        XCTAssertTrue(page.isNote)
+        XCTAssertEqual(page.text, "# Report\n")
+        XCTAssertEqual(page.html, "<h1>Report</h1>")
+    }
 }

@@ -495,10 +495,11 @@ pub(crate) enum WriteError {
     Conflict { current: FileSnapshot },
 }
 
-#[derive(Clone, Serialize)]
+/// A watched file changed: written, made, or (`snapshot` null) gone.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 struct ExternalChangePayload {
     path: String,
-    snapshot: FileSnapshot,
+    snapshot: Option<FileSnapshot>,
 }
 
 #[derive(Serialize)]
@@ -685,9 +686,10 @@ fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeN
 }
 
 struct WatcherState {
-    // Every watched path with the snapshot last seen for it. One document can
-    // be watched as a pair — the markdown file plus its html rendition.
-    files: Vec<(PathBuf, FileSnapshot)>,
+    // Every watched file with the snapshot last seen for it, None while it is
+    // not there: the files of the documents on screen, the ones a document
+    // can come to have among them (its sidecar, the other half of a pair).
+    files: Vec<(PathBuf, Option<FileSnapshot>)>,
     _debouncer: Debouncer<RecommendedWatcher, FileIdMap>,
 }
 
@@ -711,9 +713,27 @@ pub(crate) fn stat_snapshot(path: &Path) -> std::io::Result<FileSnapshot> {
     Ok(FileSnapshot { mtime_ms, size })
 }
 
-// On any debounced event, re-stat every watched file and emit for the ones
-// whose snapshot moved. The store — not the closure — is the authority on what
-// is watched, so a stale debouncer firing after a re-watch is harmless.
+// Re-stat every watched file and answer the ones whose snapshot moved: one
+// written, one that came, one that went. A file replaced by a rename, or gone
+// and back within the debounce, is there when it is looked at.
+fn changed_files(files: &mut [(PathBuf, Option<FileSnapshot>)]) -> Vec<ExternalChangePayload> {
+    let mut changed = Vec::new();
+    for (path, last_snapshot) in files.iter_mut() {
+        let now = stat_snapshot(path).ok();
+        if *last_snapshot != now {
+            *last_snapshot = now.clone();
+            changed.push(ExternalChangePayload {
+                path: path.to_string_lossy().to_string(),
+                snapshot: now,
+            });
+        }
+    }
+    changed
+}
+
+// On any debounced event, emit for each watched file that changed. The store
+// — not the closure — is the authority on what is watched, so a stale
+// debouncer firing after a re-watch is harmless.
 fn handle_debounced_events(store: &Arc<Mutex<Option<WatcherState>>>, app: &AppHandle) {
     let mut guard = match store.lock() {
         Ok(g) => g,
@@ -723,20 +743,7 @@ fn handle_debounced_events(store: &Arc<Mutex<Option<WatcherState>>>, app: &AppHa
         Some(s) => s,
         None => return,
     };
-    let mut changed: Vec<ExternalChangePayload> = Vec::new();
-    for (path, last_snapshot) in state.files.iter_mut() {
-        // A stat failure = file briefly missing during an atomic rename; the
-        // next event covers it.
-        if let Ok(new_snapshot) = stat_snapshot(path) {
-            if *last_snapshot != new_snapshot {
-                *last_snapshot = new_snapshot.clone();
-                changed.push(ExternalChangePayload {
-                    path: path.to_string_lossy().to_string(),
-                    snapshot: new_snapshot,
-                });
-            }
-        }
-    }
+    let changed = changed_files(&mut state.files);
     drop(guard);
 
     for payload in changed {
@@ -784,7 +791,7 @@ pub(crate) fn write_workspace_bytes(
             if let Some(state) = guard.as_mut() {
                 for (watched, last_snapshot) in state.files.iter_mut() {
                     if watched == path {
-                        *last_snapshot = new_snapshot.clone();
+                        *last_snapshot = Some(new_snapshot.clone());
                     }
                 }
             }
@@ -821,20 +828,24 @@ fn write_file(
     write_workspace_file(&app, &path_buf, &contents).map_err(|message| WriteError::Io { message })
 }
 
+/// Watch the files of the documents on screen: every one `paths` names,
+/// there or not. The folders they are in are watched, so a file that comes or
+/// goes is heard of as surely as one that is written. An empty list stops
+/// watching. A folder that can't be watched leaves its files unwatched and is
+/// named in the error; the rest are watched all the same.
 #[tauri::command]
-fn watch_file(
-    path: String,
-    extras: Option<Vec<String>>,
+fn watch_files(
+    paths: Vec<String>,
     app: AppHandle,
     store: State<'_, WatcherStore>,
-) -> Result<FileSnapshot, String> {
-    let path_buf = PathBuf::from(&path);
-    let snapshot = stat_snapshot(&path_buf).map_err(|e| format!("stat {}: {}", path, e))?;
-
+) -> Result<(), String> {
     // Drop the previous watcher OUTSIDE the lock so its worker thread can shut down
     // without contending with the lock our event handler will try to take.
     let previous = store.0.lock().unwrap().take();
     drop(previous);
+    if paths.is_empty() {
+        return Ok(());
+    }
 
     let store_arc = store.0.clone();
     let app_clone = app.clone();
@@ -851,47 +862,45 @@ fn watch_file(
     )
     .map_err(|e| format!("watcher init: {}", e))?;
 
-    debouncer
-        .watcher()
-        .watch(&path_buf, RecursiveMode::NonRecursive)
-        .map_err(|e| format!("watch {}: {}", path, e))?;
-    debouncer
-        .cache()
-        .add_root(&path_buf, RecursiveMode::NonRecursive);
-
-    let mut files = vec![(path_buf, snapshot.clone())];
-
-    // Companion files (a document's html rendition next to its markdown, and
-    // the rendition's comments sidecar) ride along best-effort: any of them
-    // may vanish between the caller's probe and here.
-    for extra in extras.unwrap_or_default() {
-        let extra_buf = PathBuf::from(&extra);
-        if let Ok(extra_snapshot) = stat_snapshot(&extra_buf) {
-            if debouncer
-                .watcher()
-                .watch(&extra_buf, RecursiveMode::NonRecursive)
-                .is_ok()
-            {
-                debouncer
-                    .cache()
-                    .add_root(&extra_buf, RecursiveMode::NonRecursive);
-                files.push((extra_buf, extra_snapshot));
+    let files: Vec<(PathBuf, Option<FileSnapshot>)> = paths
+        .iter()
+        .map(|p| {
+            let path = PathBuf::from(p);
+            let snapshot = stat_snapshot(&path).ok();
+            (path, snapshot)
+        })
+        .collect();
+    let mut folders: Vec<&Path> = Vec::new();
+    for (path, _) in &files {
+        if let Some(folder) = path.parent() {
+            if !folders.contains(&folder) {
+                folders.push(folder);
             }
         }
     }
+    // Every event only says "look again": nothing reads which file it named,
+    // so no file ids are cached for the folders (a folder can hold thousands).
+    let failed: Vec<String> = folders
+        .into_iter()
+        .filter_map(|folder| {
+            debouncer
+                .watcher()
+                .watch(folder, RecursiveMode::NonRecursive)
+                .err()
+                .map(|e| format!("watch {}: {}", folder.display(), e))
+        })
+        .collect();
 
     *store.0.lock().unwrap() = Some(WatcherState {
         files,
         _debouncer: debouncer,
     });
 
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn unwatch_file(store: State<'_, WatcherStore>) {
-    let previous = store.0.lock().unwrap().take();
-    drop(previous);
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("; "))
+    }
 }
 
 /// Creates a new empty file at `path`, refusing to clobber anything that already
@@ -1924,8 +1933,7 @@ pub fn run() {
             boards::board_write,
             boards::board_folders,
             boards::board_cards,
-            watch_file,
-            unwatch_file,
+            watch_files,
             list_md_tree,
             create_file,
             create_dir,
@@ -2207,6 +2215,46 @@ mod clipboard_tests {
 
         let consumed = ClipboardState { payload: None, stamp: Some(5) };
         assert_eq!(pasted(&consumed, 5, &["/f/a.md"]), None, "a pasted cut leaves nothing older behind");
+    }
+}
+
+#[cfg(test)]
+mod watcher_tests {
+    use super::*;
+
+    /// A file the watcher was given before it was there is heard of when it
+    /// comes, when it is written and when it goes; one left alone is not.
+    #[test]
+    fn a_file_is_heard_coming_changing_and_going() {
+        let dir = std::env::temp_dir().join(format!("doklin-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = dir.join("a.md");
+        let page = dir.join("a.html");
+        std::fs::write(&note, "note").unwrap();
+        let mut files = vec![
+            (note.clone(), stat_snapshot(&note).ok()),
+            (page.clone(), stat_snapshot(&page).ok()),
+        ];
+        assert_eq!(changed_files(&mut files), vec![], "nothing moved yet");
+
+        let named = |path: &Path| path.to_string_lossy().to_string();
+        std::fs::write(&page, "<p>page</p>").unwrap();
+        let came = changed_files(&mut files);
+        assert_eq!(came.len(), 1);
+        assert_eq!(came[0].path, named(&page));
+        assert!(came[0].snapshot.is_some(), "the page came");
+
+        std::fs::write(&page, "<p>a longer page</p>").unwrap();
+        let written = changed_files(&mut files);
+        assert_eq!(written.iter().map(|c| c.path.clone()).collect::<Vec<_>>(), vec![named(&page)]);
+
+        std::fs::remove_file(&page).unwrap();
+        let went = changed_files(&mut files);
+        assert_eq!(went, vec![ExternalChangePayload { path: named(&page), snapshot: None }], "the page went");
+        assert_eq!(changed_files(&mut files), vec![], "gone is said once");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
