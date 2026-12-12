@@ -1,6 +1,6 @@
 [package]
 name = "doklin"
-version = "0.1.209"
+version = "0.1.210"
 description = "Markdown editor"
 authors = ["Sherin"]
 edition = "2021"
