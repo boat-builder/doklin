@@ -65,6 +65,7 @@ import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
 import PublishedPages from "./PublishedPages";
 import WorkerUpdate from "./WorkerUpdate";
+import UsageView from "./UsageView";
 import HistoryRail from "./HistoryRail";
 import VersionPreview, { momentLabel } from "./VersionPreview";
 import WorkspaceHistory from "./WorkspaceHistory";
@@ -1392,6 +1393,7 @@ export default function App() {
   const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
   const [cloudSetup, setCloudSetup] = useState<CloudSetupMode | null>(null);
   const [workerUpdateOpen, setWorkerUpdateOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   // The workspace's own surfaces, reached from its menu and its sections:
   // who is in it and its agents (one window, a tab each); and the Share
   // dialog, with the folder or the document it is open on.
@@ -6455,7 +6457,7 @@ export default function App() {
   // menu row that is not shown; the surfaces behind it are rendered only
   // with the group they call.
   const versionStore = backend.versions;
-  const { setup, sync, worker, access } = backend;
+  const { setup, sync, worker, usage, access } = backend;
   // Sharing is offered where it can be done and where there is a list of
   // people to share with.
   const sharing = access && backend.shares ? { access, shares: backend.shares } : undefined;
@@ -8290,6 +8292,14 @@ export default function App() {
                 }
               : undefined
           }
+          onOpenUsage={
+            usage
+              ? () => {
+                  setCloudPanelOpen(false);
+                  setUsageOpen(true);
+                }
+              : undefined
+          }
           onWorkspaceHistory={
             versionStore
               ? () => {
@@ -8341,6 +8351,9 @@ export default function App() {
             void openWorkspace(root);
           }}
         />
+      )}
+      {usageOpen && cloudForRoot && usage && (
+        <UsageView usage={usage} cloud={cloudForRoot} onClose={() => setUsageOpen(false)} />
       )}
       {workerUpdateOpen && cloudForRoot && worker && (
         <WorkerUpdate

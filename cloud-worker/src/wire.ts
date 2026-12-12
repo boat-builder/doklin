@@ -322,6 +322,86 @@ export type WorkerAnswer = {
   } | null;
 };
 
+/* ---------- What the Cloudflare account has used (GET /api/usage, usage.ts) ---------- */
+
+/** One number, this domain's and the whole Cloudflare account's, which this
+ *  domain's is part of: the plan's allowances are the account's, shared by
+ *  every worker, database and bucket on it. */
+export type UsageShare = { domain: number; account: number };
+
+/** One UTC day: Cloudflare's daily allowances start again at its start. */
+export type UsageDay = {
+  /** "2026-12-11". */
+  day: string;
+  /** Requests answered by a worker. */
+  requests: UsageShare;
+  /** This domain's worker's requests Cloudflare stopped part-way — on
+   *  Workers Free, those past 10 ms of CPU — by its own count. */
+  cutOff: number;
+  /** CPU a request of this domain's worker took, in ms: the median, and the
+   *  slowest 1%'s least. Null on a day it answered nothing. */
+  cpuMedian: number | null;
+  cpuSlowest: number | null;
+  /** D1 rows read and written. */
+  rowsRead: UsageShare;
+  rowsWritten: UsageShare;
+};
+
+/** One UTC hour of the last day, `hour` its start in ms: a day's numbers,
+ *  an hour's worth. */
+export type UsageHour = Omit<UsageDay, "day"> & { hour: number };
+
+/** How much the plan allows before Cloudflare stops it (Free) or bills it
+ *  (Paid), and over how long: a UTC day, or a UTC month. */
+export type UsageAllowance = { amount: number; per: "day" | "month" };
+
+/** The plan's allowances (limits.ts `ALLOWANCES`, their one source). */
+export type UsageAllowances = {
+  requests: UsageAllowance;
+  rowsRead: UsageAllowance;
+  rowsWritten: UsageAllowance;
+  /** Bytes one database may hold. */
+  database: number;
+  /** Bytes every database on the account may hold together: Free's limit,
+   *  Paid's before it is billed. */
+  databases: number;
+  /** Bytes R2 holds before it is billed, on either plan. */
+  bucket: number;
+  /** R2 operations a month before they are billed, on either plan: class A
+   *  writes and lists, class B reads. */
+  classA: number;
+  classB: number;
+  /** CPU one request may take before Cloudflare stops it, in ms; null on a
+   *  plan that gives far more than Doklin's requests take. */
+  cpuMs: number | null;
+};
+
+/** `GET /api/usage`, the superadmin's and the owners' (`usage.see`): what
+ *  the Cloudflare account has used, as Cloudflare's analytics count it, set
+ *  against the plan the superadmin said it is on. Change all three:
+ *  engine/src/cloud/remote.rs `UsageAnswer`, ios/DoklinKit/…/Payloads.swift. */
+export type UsageAnswer = {
+  plan: Plan;
+  /** When Cloudflare was asked, ms. Its counts lag a few minutes behind. */
+  at: number;
+  /** Today and the 30 days before it, oldest first: every day of the
+   *  month so far is among them. */
+  days: UsageDay[];
+  /** This hour and the 23 before it, oldest first. */
+  hours: UsageHour[];
+  /** Bytes in the domain's database, and in every database on the account. */
+  database: UsageShare;
+  /** Bytes in the domain's bucket, and in every bucket on the account. */
+  bucket: UsageShare;
+  /** Objects in the domain's bucket. */
+  objects: number;
+  /** The UTC month R2's operations are counted from: "2026-12-01". */
+  month: string;
+  classA: UsageShare;
+  classB: UsageShare;
+  allowances: UsageAllowances;
+};
+
 /** `GET|POST /api/poll`. When the database cannot say, `presence` is empty
  *  and `leases`, `spaces` and `notifications` are null: nobody holds
  *  anything, and nothing is known of the sections or of what is unread. */

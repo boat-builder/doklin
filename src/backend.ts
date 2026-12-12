@@ -56,7 +56,7 @@ import type {
   EveryPage,
   WorkerProgress,
 } from "./cloud";
-import type { WorkerAnswer } from "../cloud-worker/src/wire";
+import type { UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
 import type { WorkspaceDocument } from "./docLinks";
 import type { TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
@@ -460,6 +460,13 @@ export interface CloudWorker {
   update(root: string, onProgress: (p: WorkerProgress) => void): Promise<WorkerAnswer>;
 }
 
+/** What the domain's Cloudflare account has used, as Cloudflare's analytics
+ *  count it, against its plan's allowances (cloud-worker/src/usage.ts): the
+ *  superadmin's and the owners' to see. Asked only while the view is open. */
+export interface CloudUsage {
+  read(root: string): Promise<UsageAnswer>;
+}
+
 /** Who may open a workspace and what each may do in it: its people and
  *  their devices, and its agents. */
 export interface CloudAccess {
@@ -811,6 +818,7 @@ export interface Backend {
   readonly sync?: CloudSync;
   readonly domain?: CloudDomain;
   readonly worker?: CloudWorker;
+  readonly usage?: CloudUsage;
   readonly access?: CloudAccess;
   readonly shares?: CloudShares;
   readonly session?: Session;

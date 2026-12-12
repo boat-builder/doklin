@@ -206,6 +206,7 @@ struct SettingsView: View {
                 }
                 plan
                 cutOffs
+                usage
                 tellsPhones
                 updatesWorker
             } header: {
@@ -357,6 +358,17 @@ struct SettingsView: View {
                 Label(LimitWords.cutOffsLabel, systemImage: "scissors")
             }
             .accessibilityIdentifier("settings-cut-offs")
+        }
+    }
+
+    /// Cloudflare usage, for the superadmin and the owners: what the
+    /// account used, against the plan.
+    @ViewBuilder private var usage: some View {
+        if workspace.status?.can.contains("usage.see") == true {
+            NavigationLink(value: Route.usage) {
+                Label(UsageWords.title, systemImage: "chart.bar.xaxis")
+            }
+            .accessibilityIdentifier("settings-usage")
         }
     }
 

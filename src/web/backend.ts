@@ -12,7 +12,7 @@
 // what it changes, is saving.ts's.
 
 import { SEARCH_LIMIT_MAX } from "../../cloud-worker/src/layout";
-import type { LinkersAnswer, SearchAnswer, SearchIndexing, WorkerAnswer } from "../../cloud-worker/src/wire";
+import type { LinkersAnswer, SearchAnswer, SearchIndexing, UsageAnswer, WorkerAnswer } from "../../cloud-worker/src/wire";
 import type {
   Backend,
   Cloud,
@@ -529,6 +529,9 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
       status: () => askJson<WorkerAnswer>("GET", "/api/worker"),
       connect: (_root, paste) => askJson<WorkerAnswer>("PUT", "/api/worker/cloudflare", { body: { paste } }),
       update: (_root, onProgress) => updateWorker(onProgress),
+    },
+    usage: {
+      read: () => askJson<UsageAnswer>("GET", "/api/usage"),
     },
     shares: sharesOf(ws, saving),
     session,

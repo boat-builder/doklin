@@ -37,9 +37,10 @@ const CLOUDFLARE_DASHBOARD = "https://dash.cloudflare.com/";
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Cloudflare's token form, for the worker the answer names (null: a worker
- *  before v62, which doesn't say). */
+ *  before v62, which doesn't say). The iPhone's `WorkerWords.scopeNote`:
+ *  change both. */
 const scopeNote = (script: string | null): string =>
-  `Under Permission policies, change the scope from Entire Account to ${script ? `the one worker ${script}` : "this domain’s worker alone"}, and tick Editor on the Workers row — not Workers Scripts (Legacy). Leave everything else as it is, then create it.`;
+  `Under Permission policies, change the scope from Entire Account to ${script ? `the one worker ${script}` : "this domain’s worker alone"}, and tick Editor on the Workers row — not Workers Scripts (Legacy). Then add a policy for the Entire Account with Read on Account Analytics, which Cloudflare usage reads its counts with. Leave everything else as it is, then create it.`;
 
 const PASTE_NOTE =
   "The test command Cloudflare shows beneath the token — it names the account the token is for — or the token alone.";
@@ -193,7 +194,7 @@ export default function WorkerUpdate({
                   </div>
                 </li>
                 <li className="cloud-step">
-                  <div className="cloud-step-title">Let it edit this worker only</div>
+                  <div className="cloud-step-title">Let it edit this worker and read the usage</div>
                   <div className="cloud-step-note" data-testid="worker-token-scope">{scopeNote(answer?.script ?? null)}</div>
                 </li>
                 <li className="cloud-step">

@@ -3,7 +3,8 @@
 Per domain: a Worker, an R2 bucket (`DATA`), a D1 database (`DB`), two
 rate-limit bindings (`DEVICE_LIMIT`, `AGENT_LIMIT`), the secret `OWNER_TOKEN`
 (the domain's key), and, once the superadmin connects Cloudflare, the secret
-`CLOUDFLARE_TOKEN` it updates itself with (*Updating itself*). Rules and engine: [docs/cloud.md](../docs/cloud.md);
+`CLOUDFLARE_TOKEN` it updates itself with (*Updating itself*) and reads the
+account's usage with (*The account's usage*). Rules and engine: [docs/cloud.md](../docs/cloud.md);
 pages: [docs/cloud-publishing.md](../docs/cloud-publishing.md); people,
 agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.md).
 
@@ -18,7 +19,7 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - `x-doklin-again: 1` — this request is one its client sends again because Cloudflare cut the one before it off (*Sent again*).
 - Loop catchers, right after `authenticate`: `DEVICE_LIMIT` (a person's device) and `AGENT_LIMIT` (an agent's machine), keyed by `tokenId`, numbers in `wrangler.toml`'s `[[ratelimits]]`. Over → `429 {error: "This device is sending too many requests — it will slow down by itself."}` + `Retry-After: 60`, before anything else is done (its `x-doklin-used` included). Approximate, a loop catcher only: the refused request has been counted against the account already. A binding the env lacks is not checked.
 - Bearer kinds (`src/auth.ts`): `OWNER_TOKEN` → **the key**, nobody's sign-in: `GET /api/meta` and `POST /api/auth/recover` only, `403` elsewhere (`handleKey`, `api.ts`). `dka_…` → `agent_tokens` → `agent`; `dkw_…` → a browser's sign-in, `401` as a bearer (*Browser version*); else `tokens` → the person's role, read every request: `superadmin` when the `superadmin` row names them, else `members.role` (`owner` | `member`).
-- Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
+- Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`, `usage.see`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
 - Agent bearer off `/api/agent` → `403`; non-agent bearer on `/api/agent/*` → `403`. A browser's sign-in off `/api/web` and its few reads → `403`; anybody else's credential on `/api/web/*` → `403`. A route the role may not use → `403 {error}`, naming who may (`refusal`, `roles.ts`).
 - No bearer, matched on method and path exactly: `POST /api/auth/join`, `POST /api/agent/login`, `POST /api/web/session`. A join (an invite's code, or a device code) or a trade of the key (`recover`) is how a device gets its bearer; a browser's session takes the same codes.
 - No `DB` / D1 down: every bearer but the key → `503` (never `401`); `/api/meta` with the key still answers, `"d1": null`.
@@ -102,6 +103,27 @@ The client asks the staged version `GET /api/meta` with `header` and no
 `x-doklin-client`, until it answers the new `version` or gives up; only then
 `switch`. A worker can't fetch its own address, so this step is the client's.
 Rules and traps: [docs/cloud.md](../docs/cloud.md) *Worker versions and updates*.
+
+## The account's usage (`src/usage.ts`; the superadmin and owners, `usage.see`)
+
+```
+GET  /api/usage  {plan, at, days: [{day, requests, cutOff, cpuMedian, cpuSlowest, rowsRead,
+     rowsWritten}], hours: [{hour, …the same}], database, bucket, objects, month, classA, classB,
+     allowances} (UsageAnswer, wire.ts): today and the 30 UTC days before it, and this UTC hour
+     and the 23 before it (hour = its start, ms), oldest first; each count {domain, account},
+     this domain's worker, database or bucket and the whole Cloudflare account's, whose
+     allowances they are; allowances = limits.ts `ALLOWANCES` for the plan. 409 {error} not
+     connected, or Cloudflare refuses the token; 502/503 {error} Cloudflare not answering
+```
+
+Two subrequests a look, asked together: the worker's settings (the `DB` and
+`DATA` bindings' database id and bucket name) and one GraphQL Analytics query.
+No D1 write, nothing kept: each look asks again, and no client polls it. The
+token needs **Account Analytics → Read** besides Workers → Editor; without it
+the refusal says how to add it to the same token. Traps: Cloudflare's rows come
+unordered; CPU quantiles are in microseconds; R2 storage lists every bucket on
+the account (never commit a real answer); D1 metrics are kept 31 days, so a
+longer look would take the worker keeping its own history.
 
 ## Limits (`src/limits.ts` ⇄ `Limits`, `engine/src/cloud/pace.rs`; the CLI reads `cliDaily`)
 

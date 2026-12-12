@@ -28,14 +28,17 @@
 
 import type { Env } from "./env";
 import { withDb } from "./schema";
-import type { Limits, Plan } from "./wire";
+import type { Limits, Plan, UsageAllowances } from "./wire";
 
 /** What every client reports and the database sums: none of it the plan's. */
 type Reported = Pick<Limits, "fleetToday" | "cutOffsToday" | "cutOffsWeek">;
 
+/** Requests a day the whole account answers on Workers Free. */
+const FREE_REQUESTS = 100_000;
+
 const TABLE: Readonly<Record<Plan, Omit<Limits, "plan" | keyof Reported>>> = {
   free: {
-    cap: 100_000,
+    cap: FREE_REQUESTS,
     bulkPerSecond: 4,
     deviceBulk: 10_000,
     deviceCeiling: 15_000,
@@ -59,6 +62,36 @@ const TABLE: Readonly<Record<Plan, Omit<Limits, "plan" | keyof Reported>>> = {
 };
 
 export const isPlan = (v: unknown): v is Plan => typeof v === "string" && Object.hasOwn(TABLE, v);
+
+/** What each plan allows the whole account, as the usage view sets what it
+ *  used against (usage.ts): Cloudflare's pricing pages, Workers, D1 and R2.
+ *  Free stops a request, a query or a write past its day's allowance until
+ *  00:00 UTC and cuts a request off past 10 ms of CPU; Paid bills past its
+ *  month's. R2's free allowance is the same on both. */
+export const ALLOWANCES: Readonly<Record<Plan, UsageAllowances>> = {
+  free: {
+    requests: { amount: FREE_REQUESTS, per: "day" },
+    rowsRead: { amount: 5_000_000, per: "day" },
+    rowsWritten: { amount: 100_000, per: "day" },
+    database: 500e6,
+    databases: 5e9,
+    bucket: 10e9,
+    classA: 1_000_000,
+    classB: 10_000_000,
+    cpuMs: 10,
+  },
+  paid: {
+    requests: { amount: 10_000_000, per: "month" },
+    rowsRead: { amount: 25_000_000_000, per: "month" },
+    rowsWritten: { amount: 50_000_000, per: "month" },
+    database: 10e9,
+    databases: 5e9,
+    bucket: 10e9,
+    classA: 1_000_000,
+    classB: 10_000_000,
+    cpuMs: null,
+  },
+};
 
 const NOT_SAID: Reported = { fleetToday: null, cutOffsToday: null, cutOffsWeek: null };
 

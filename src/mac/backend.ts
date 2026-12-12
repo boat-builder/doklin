@@ -26,6 +26,7 @@ import {
   type CloudShares,
   type CloudDomain,
   type CloudSetup,
+  type CloudUsage,
   type CloudWorker,
   type CloudSync,
   type DocumentChange,
@@ -502,6 +503,10 @@ const worker: CloudWorker = {
   },
 };
 
+const usage: CloudUsage = {
+  read: (root) => invoke("cloud_usage", { root }),
+};
+
 const access: CloudAccess = {
   people: (root) => invoke("cloud_people", { root }),
   invite: (root, email, name, days) => invoke("cloud_invite", { root, email, name, days }),
@@ -718,6 +723,7 @@ export const macBackend: Backend = {
   sync,
   domain,
   worker,
+  usage,
   access,
   shares,
   versions,

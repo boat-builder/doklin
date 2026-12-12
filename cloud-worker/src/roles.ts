@@ -48,6 +48,10 @@ export type Action =
    *  private library is hidden from everyone outside it, so this is the
    *  superadmin's, as `people.recover` is. */
   | "libraries.recover"
+  /** See what the Cloudflare account has used against its plan's
+   *  allowances (usage.ts): whoever looks after the workspace with the
+   *  superadmin. */
+  | "usage.see"
   /** Bind the domain to a workspace, update its worker, and erase everything
    *  on it. The update is the app's card, not a route: it runs on the
    *  Cloudflare account, which is the superadmin's. */
@@ -65,6 +69,7 @@ const TABLE: Readonly<Record<Action, readonly PersonRole[]>> = {
   "devices.own": ["superadmin", "owner", "member"],
   "pages.manage": ["superadmin", "owner"],
   "libraries.recover": ["superadmin"],
+  "usage.see": ["superadmin", "owner"],
   "workspace.manage": ["superadmin"],
 };
 

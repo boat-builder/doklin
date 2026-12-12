@@ -174,8 +174,9 @@ export async function signIn(request: Request, env: Env): Promise<Response> {
  *  and what is shared from it or with them, what its person is told
  *  (notifications.ts; not `mentions`, which a browser's save says), an
  *  owner's view of every public page, its own sign-out — and people,
- *  devices and agents, which each route gates by role as it does for a Mac
- *  (roles.ts). By method and by the path after `/api/`. */
+ *  devices and agents, the worker's update and the account's usage, which
+ *  each route gates by role as it does for a Mac (roles.ts). By method and
+ *  by the path after `/api/`. */
 const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["GET", /^meta$/],
   ["GET", /^poll$/],
@@ -220,6 +221,8 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["GET", /^worker$/],
   ["PUT", /^worker\/cloudflare$/],
   ["POST", /^worker\/update(?:\/file|\/stage|\/switch)?$/],
+
+  ["GET", /^usage$/],
 ];
 
 /** Whether a browser's sign-in is answered on a route outside /api/web. */

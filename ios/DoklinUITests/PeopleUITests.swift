@@ -214,11 +214,22 @@ final class PeopleUITests: UITestCase {
         expect(words("be read from GitHub"), "no release to read from the harness")
         expect(words("Make the token on Cloudflare"), "the steps to a token")
         expect(words("tick Editor on the Workers row"), "made for the one worker the answer names")
-        type("harness-token-0123456789abcdef", into: expect(app.secureTextFields["worker-token"], "the token's field"))
+        expect(words("Read on Account Analytics"), "and able to read the account's usage")
+        type("harness-token-0123456789abcdef", into: reveal(app.secureTextFields["worker-token"], "the token's field"))
         record("a Cloudflare token, pasted")
-        marked("worker-connect").tap()
+        reveal(marked("worker-connect"), "Connect under the token").tap()
         expect(words("which account this token is for"), "the token refused, and why")
         record("a token Cloudflare won't place")
+        back()
+
+        // Cloudflare usage, the superadmin's and the owners': with Cloudflare
+        // not connected (and out of the harness's reach), it says what comes
+        // first.
+        open("Cloudflare usage")
+        expect(words("Cloudflare’s own counts for the whole account"), "what the counts are")
+        expect(marked("usage-problem"), "why there are no counts yet")
+        expect(words("Connect Cloudflare first"), "connecting Cloudflare comes first")
+        record("Cloudflare usage, before Cloudflare is connected")
         back()
 
         // Agents: one added, its login shown once, then removed.

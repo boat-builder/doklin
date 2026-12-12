@@ -44,6 +44,9 @@
 //   GET    /api/worker…              superadmin; the worker updating itself to the latest
 //                                    release: connecting Cloudflare once, then the update's
 //                                    steps (update.ts)
+//   GET    /api/usage                superadmin and owners; what the Cloudflare account has
+//                                    used, as its analytics count it, against the plan's
+//                                    allowances (usage.ts)
 //   GET    /api/files?since=N        the rows changed since the number N, a page at a time
 //                                    (`after` a page's `next`); `whole` when they are every row
 //   POST   /api/files                {seen, files, pages?, mounts?, tags?} → {seq}: a change,
@@ -263,6 +266,7 @@ import { getFiles, postFiles } from "./syncFiles";
 import { dropMount, setMount, type Placing } from "./mounts";
 import { turnedAway } from "./clients";
 import { handleWorker } from "./update";
+import { handleUsage } from "./usage";
 import { WORKER_VERSION } from "./version";
 import type { MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
 import { browserMay, handleWeb, signIn } from "./web";
@@ -460,6 +464,13 @@ export async function handleApi(
   if (section === "worker") {
     if (!can(auth.role, "workspace.manage")) return notAllowed("workspace.manage");
     return handleWorker(request, env, url, parts, auth.memberId);
+  }
+
+  // What the Cloudflare account has used, read with that same token: for
+  // whoever looks after the workspace (usage.ts).
+  if (section === "usage" && parts.length === 2) {
+    if (!can(auth.role, "usage.see")) return notAllowed("usage.see");
+    return handleUsage(request, env, auth.role);
   }
 
   if (section === "workspace" && parts.length === 2) {

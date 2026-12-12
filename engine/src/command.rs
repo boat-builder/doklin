@@ -80,6 +80,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         ),
         "cloud_worker_status" => json(cloud::cloud_worker_status(core, a.get("root")?).await?),
         "cloud_worker_connect" => json(cloud::cloud_worker_connect(core, a.get("root")?, a.get("paste")?).await?),
+        "cloud_usage" => json(cloud::cloud_usage(core, a.get("root")?).await?),
         "cloud_worker_update" => json(cloud::cloud_worker_update(core, a.get("root")?).await?),
         "cloud_connect" => json(
             cloud::cloud_connect(core, a.get("root")?, a.get("endpoint")?, a.get("token")?, a.get("name")?).await?,

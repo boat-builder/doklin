@@ -56,7 +56,7 @@ const emit = (event, payload) => page.evaluate(([e, p]) => window.__emit(e, p), 
 const setStatuses = (statuses) => page.evaluate((s) => window.__setStatuses(s), statuses);
 const text = async (id) => ((await tid(id).textContent()) ?? "").trim();
 
-const SUPERADMIN_CAN = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "workspace.manage"];
+const SUPERADMIN_CAN = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "usage.see", "workspace.manage"];
 const MEMBER_CAN = ["work", "people.see", "agents.own", "devices.own"];
 // The next 00:00 UTC, and how this Mac's clock writes it — what every
 // "until 05:30" must say.

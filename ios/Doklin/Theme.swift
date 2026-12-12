@@ -139,4 +139,6 @@ enum Route: Hashable {
     case tags
     /// Update the worker (`WorkerUpdateView`), the superadmin's.
     case worker
+    /// Cloudflare usage (`UsageView`), the superadmin's and the owners'.
+    case usage
 }
