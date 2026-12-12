@@ -61,7 +61,7 @@ export type SweepReport = {
   /** Copies deleted. */
   deleted: number;
   /** Sections passed over because the database holds no file list of
-   *  them — none moved in yet (filesMove.ts) — or could not answer. */
+   *  them, or could not answer: a list it cannot read never names nothing. */
   unreadable: number;
   /** Shares erased: deleted thirty days ago, or never given a document. */
   erased: number;

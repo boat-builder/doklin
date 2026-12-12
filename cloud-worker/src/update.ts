@@ -30,10 +30,6 @@
 //   POST /api/worker/update/switch   {ok, why?} — the client asked the staged version
 //                                    `/api/meta` with that header: everyone to it (ok), or
 //                                    nobody, with why it would not do → the status
-//   POST /api/worker/update/finish   once everyone is on it: one section's file list from its
-//                                    manifest into D1 (filesMove.ts) → {left}, asked again
-//                                    until none is left; `POST update` answers
-//                                    {phase: "finish", left} while any is
 //
 // Nothing changes for anybody until the switch, which is one deployment: a
 // step that fails, or a client that goes away, leaves the old worker serving,
@@ -45,7 +41,6 @@
 // bring: a release that adds one needs the script upload API instead.
 
 import type { Env } from "./env";
-import { listsLeft, moveNext } from "./filesMove";
 import { json, readJsonObject } from "./http";
 import { withDb } from "./schema";
 import { WORKER_VERSION } from "./version";
@@ -317,13 +312,12 @@ const underWay = (row: Row | null | undefined, now: number): row is Row =>
  *  name on Cloudflare, the latest release (looked up at most hourly), and
  *  the update under way or the last one. */
 async function status(env: Env, host: string, now: number): Promise<Response> {
-  const [place, row, cached, moving] = await Promise.all([
+  const [place, row, cached] = await Promise.all([
     readPlace(env),
     readRow(env),
     withDb(env, (db) => db.prepare("SELECT value FROM settings WHERE key = 'release.latest'").first<string>("value")),
-    withDb(env, (db) => listsLeft(env, db)),
   ]);
-  if (row === null || moving === null) return noDatabase();
+  if (row === null) return noDatabase();
   let latest: { worker: number; tag: string; at: number } | null = null;
   try {
     latest = cached ? JSON.parse(cached) : null;
@@ -364,7 +358,6 @@ async function status(env: Env, host: string, now: number): Promise<Response> {
     script: place?.script ?? nameOf(host).name,
     latest: latest ? { worker: latest.worker, tag: latest.tag } : null,
     update,
-    moving,
   };
   return json(answer);
 }
@@ -378,12 +371,8 @@ function tokenOf(env: Env, place: Place | null): string | Response {
   return env.CLOUDFLARE_TOKEN;
 }
 
-/** Start an update to the latest release, or carry on with the one under
- *  way — or finish the last one, whose lists have not all moved yet. */
+/** Start an update to the latest release, or carry on with the one under way. */
 async function start(env: Env, memberId: string, now: number): Promise<Response> {
-  const moving = await withDb(env, (db) => listsLeft(env, db));
-  if (moving === null) return noDatabase();
-  if (moving > 0) return json({ phase: "finish", left: moving });
   const place = await readPlace(env);
   const token = tokenOf(env, place);
   if (typeof token !== "string") return token;
@@ -595,18 +584,6 @@ async function stage(env: Env, now: number): Promise<Response> {
   return json({ phase: "staged", worker: row.worker, tag: row.tag, header: overrideHeader(place!, id) });
 }
 
-/** The update's last step: one section's file list into D1. Never while an
- *  update is under way — that is a version staged beside the one that
- *  serves, which still writes the manifests. */
-async function finish(env: Env, now: number): Promise<Response> {
-  const row = await readRow(env);
-  if (row === null) return noDatabase();
-  if (underWay(row, now)) return json({ error: "The new worker isn't serving everyone yet: the file lists move once it is." }, 409);
-  const moved = await withDb(env, (db) => moveNext(env, db));
-  if (moved === null) return noDatabase();
-  return "error" in moved ? json(moved, 409) : json(moved);
-}
-
 /** Everyone to the staged version, or — when the client found it would not
  *  do — nobody, and the update failed with why. */
 async function switchTo(env: Env, host: string, body: Record<string, unknown>, now: number): Promise<Response> {
@@ -689,6 +666,5 @@ export async function handleWorker(request: Request, env: Env, url: URL, parts: 
     if (!body || typeof body.ok !== "boolean") return json({ error: "ok must be true or false" }, 400);
     return switchTo(env, host, body, now);
   }
-  if (path === "update/finish" && method === "POST") return finish(env, now);
   return json({ error: "not found" }, 404);
 }

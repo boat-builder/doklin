@@ -6,9 +6,6 @@
 // This page is the old release's. Once everyone is switched to the new
 // worker, its next request is refused as being of another release, and the
 // page offers to reload into the new one, keeping what waits (start.tsx).
-// So the last step — each section's file list into the domain's database —
-// is the new page's: the worker says it is left (`moving`), the card offers
-// to finish, and the update's first step answers `finish`.
 
 import type { WorkerAnswer } from "../../cloud-worker/src/wire";
 import type { WorkerProgress } from "../cloud";
@@ -33,7 +30,6 @@ export const PATIENCE: Patience = { checkForMs: 45_000, checkEveryMs: 1500, agai
 
 type Started =
   | { phase: "current" }
-  | { phase: "finish"; left: number }
   | { phase: "files"; worker: number; files: string[] }
   | { phase: "staged"; worker: number; header: string };
 type Staged = { worker: number; header: string };
@@ -89,19 +85,6 @@ export async function updateWorker(onProgress: (p: WorkerProgress) => void, pati
   const before = await again(patience, () => askJson<WorkerAnswer>("GET", "/api/worker"));
   const started = await step<Started>("update");
   if (started.phase === "current") return before;
-  if (started.phase === "finish") {
-    // One section's list a request, until none is left; a worker that stops
-    // getting there is left to the next update to finish.
-    let left = started.left;
-    for (let stalled = 0; left > 0; ) {
-      onProgress({ step: "finish", done: started.left - Math.min(left, started.left), total: started.left });
-      const now = (await step<{ left: number }>("update/finish")).left;
-      stalled = now < left ? 0 : stalled + 1;
-      if (stalled >= TRIES) throw new Error("The domain's file lists didn't finish moving into its database. Press Update again to finish them.");
-      left = now;
-    }
-    return again(patience, () => askJson<WorkerAnswer>("GET", "/api/worker"));
-  }
   let worker = started.worker;
   let header: string;
   let total = 3;

@@ -11,7 +11,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 63;
+export const WORKER_VERSION = 64;
 
 // The oldest worker the apps of this release sync with: an app that finds
 // its domain's worker older (GET /api/meta, the engine's probe) waits in
@@ -22,10 +22,6 @@ export const WORKER_VERSION = 63;
 // the engine's build parses it with /^export const MINIMUM_WORKER = (\d+);$/m
 // (engine/build.rs).
 export const MINIMUM_WORKER = 63;
-
-// The format of the manifest each section's file list was kept in on the
-// bucket before it moved into D1 (filesMove.ts reads the last of them).
-export const MANIFEST_VERSION = 7;
 
 // The oldest clients this worker answers (clients.ts): an older one is
 // refused on every request, with a sentence telling it to update. Only a

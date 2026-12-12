@@ -1,7 +1,6 @@
 // A section's file list as the worker sees it: the row types the wire and
 // D1 share, and the checks every change goes through (`rowProblem`,
-// `changeProblem`). `validateManifest` is the whole check of an R2 manifest,
-// asked by the one move of those into D1 (filesMove.ts) and gone with it.
+// `changeProblem`), held to every rule of a whole list (`wholeListProblem`).
 // Semantics (revision ordering, merges, which device's entry wins) are the
 // engine's business; corruption, traversal and what may sync at all
 // (`syncs`, layout.ts) are the worker's. The check is what stops a broken
@@ -32,7 +31,6 @@ import {
   syncs,
   validPath,
 } from "./layout";
-import { MANIFEST_VERSION } from "./version";
 import { isBoardsFile } from "../../src/boards";
 import { listProblem, type TagDef } from "../../src/tags";
 
@@ -86,30 +84,12 @@ export type Mount = {
   was?: string;
 };
 
-export type Manifest = {
-  version: typeof MANIFEST_VERSION;
-  name?: string;
-  seq: number;
-  files: Record<string, ManifestFile>;
-  tombstones?: Record<string, Tombstone>;
-  public?: Record<string, PublicEntry>;
-  /** The workspace's tags, in order: which of a note's frontmatter lines
-   *  are tags, and the values each takes (src/tags.ts). Library's manifest
-   *  alone holds any. */
-  tags?: TagDef[];
-  mounts?: Record<string, Mount>;
-};
-
-/** Which section a manifest is: Library's holds no share, and a shared
+/** Which section a list is: Library's holds no share, and a shared
  *  document's holds that one document and nothing else. */
 export type ManifestOf = "library" | "private" | "team" | "folder" | "document";
 
-/** What a check refuses with: 400 for garbage, 426 for a manifest of a schema this worker doesn't read. */
-export type ManifestProblem = { status: 400 | 426; error: string };
-
-export function emptyManifest(name: string): Manifest {
-  return { version: MANIFEST_VERSION, name, seq: 0, files: {}, tombstones: {}, public: {} };
-}
+/** What a check refuses with. */
+export type ManifestProblem = { status: 400; error: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -289,25 +269,13 @@ function validateMounts(mounts: unknown, of: ManifestOf): string | null {
   return null;
 }
 
-/** Shape-check a manifest without trusting the client. `of` is which
- *  section's it is. */
-export function validateManifest(data: unknown, of: ManifestOf): ManifestProblem | null {
+/** Every rule of a whole list — its name, files, gone files, pages, tags and
+ *  mounts — `of` the section it is: the one statement of the rules that
+ *  `changeProblem` asks only of what a change touched, and is held to (the
+ *  worker's test). */
+export function wholeListProblem(data: unknown, of: ManifestOf): ManifestProblem | null {
   const bad = (error: string): ManifestProblem => ({ status: 400, error });
-  if (!isObject(data)) return bad("manifest must be an object");
-  if (!Number.isInteger(data.version)) return bad("manifest version must be an integer");
-  // A skew is 426 in both directions — "upgrade required" is what it is, and
-  // the sentence says which side. A 400 here would
-  // read as corruption, which a version older than this worker's is not.
-  if (data.version !== MANIFEST_VERSION) {
-    return {
-      status: 426,
-      error:
-        (data.version as number) > MANIFEST_VERSION
-          ? `manifest version ${data.version} is newer than this worker understands (${MANIFEST_VERSION}) — update the worker`
-          : `manifest version ${data.version} is older than this worker accepts (${MANIFEST_VERSION}) — update the app`,
-    };
-  }
-  if (!isCount(data.seq)) return bad("seq must be a non-negative integer");
+  if (!isObject(data)) return bad("a list must be an object");
   if (!optionalText(data.name, MAX_NAME_LEN)) return bad("invalid name");
   const problem =
     validateFiles(data.files, of) ??
@@ -354,7 +322,7 @@ export const rowProblem = (id: string, now: { file: unknown } | { gone: unknown 
   "file" in now ? fileProblem(id, now.file) : tombstoneProblem(id, now.gone);
 
 /**
- * `validateManifest`, asked of a change to a list that already keeps every
+ * `wholeListProblem`, asked of a change to a list that already keeps every
  * rule: the same rules, asked only of what the change touched — its files
  * and the ones it removed, each page it writes, the tags or the mounts when
  * it replaces them — and of the counts. So a change costs what it touches,

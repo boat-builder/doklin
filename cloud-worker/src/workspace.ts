@@ -9,7 +9,6 @@
 import { readWorkspace } from "./bucket";
 import type { Env } from "./env";
 import { readHead, FileList, type Head } from "./files";
-import { listsMoved, Moving } from "./filesMove";
 import { blobKey } from "./layout";
 import { StoredIndex, mountedIndex, type Index } from "./documents";
 import type { ManifestFile, Mount, PublicEntry } from "./manifest";
@@ -42,12 +41,10 @@ export type Located = { fid: string; file: ManifestFile };
 
 /** The database a request reads its sections from, brought up to this
  *  worker's schema: it is where every file list is, so one that cannot
- *  answer is the whole domain down (`DbDown`), and one whose lists are still
- *  moving in is the domain finishing its update (`Moving`, filesMove.ts). */
+ *  answer is the whole domain down (`DbDown`). */
 export async function dbOf(env: Env): Promise<D1Database> {
   const db = env.DB;
   if (!db || (await ensureSchema(env)) === null) throw new DbDown();
-  if (!(await listsMoved(env, db))) throw new Moving();
   return db;
 }
 

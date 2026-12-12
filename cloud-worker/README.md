@@ -23,7 +23,6 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - No bearer, matched on method and path exactly: `POST /api/auth/join`, `POST /api/agent/login`, `POST /api/web/session`. A join (an invite's code, or a device code) or a trade of the key (`recover`) is how a device gets its bearer; a browser's session takes the same codes.
 - No `DB` / D1 down: every bearer but the key → `503` (never `401`); `/api/meta` with the key still answers, `"d1": null`.
 - Unbound: `/api/poll`, `/api/files`, `GET /api/workspace` → `404 {"error":"not bound"}`.
-- A domain whose file lists are still moving into D1 (*Moving the file lists in*): every route that reads a file list → `503 {error}`, a sentence; every client tries again.
 
 ## Engine routes (`src/api.ts`, `src/versions.ts`)
 
@@ -78,8 +77,7 @@ POST /api/admin/wipe  superadmin; {"confirm":"wipe"}; batched, repeat until rema
 
 ```
 GET  /api/worker  {version, connected, script, latest: {worker, tag}|null, update: {phase, worker,
-     tag, files, sent, by, at, error}|null, moving} (WorkerAnswer, wire.ts). moving = how many
-     sections' lists are still to move into D1 (*Moving the file lists in*); absent before v63. script = the worker's name on
+     tag, files, sent, by, at, error}|null} (WorkerAnswer, wire.ts). script = the worker's name on
      Cloudflare, the token's to be made for: settings `cloudflare.script` once connected, else
      the workers.dev label or `doklin-<domain with dashes>`. latest = the latest release's,
      read off GitHub at most hourly (settings `release.latest`), null when it never could be;
@@ -88,9 +86,8 @@ GET  /api/worker  {version, connected, script, latest: {worker, tag}|null, updat
 PUT  /api/worker/cloudflare  {paste} (≤ 4000 chars): the token, or Cloudflare's test command
      for it, which names the account → the answer, connected; 400 not a token; 422 {error}
      what Cloudflare said, in a sentence (refused, can't find this worker, can't change it)
-POST /api/worker/update  → {phase: "finish", left} while lists are still to move (before
-     anything else), {phase: "files", worker, tag, files: [hash]} the files Cloudflare doesn't
-     hold yet (an update under way carries on), {phase: "staged", worker, tag, header}, or
+POST /api/worker/update  → {phase: "files", worker, tag, files: [hash]} the files Cloudflare
+     doesn't hold yet (an update under way carries on), {phase: "staged", worker, tag, header}, or
      {phase: "current"}; 409 not connected; 503 {error} GitHub or Cloudflare not answering
 POST /api/worker/update/file  {hash} one of those files, piped from the release → {left};
      409 no update under way
@@ -99,33 +96,11 @@ POST /api/worker/update/stage  every file sent → {phase: "staged", worker, tag
      deployed beside the running one at 0%; 409 files left
 POST /api/worker/update/switch  {ok, why?} → the answer: ok, everyone to the new version
      (one deployment); not, the running one at 100% again and the update failed with `why`
-POST /api/worker/update/finish  one section's list into D1 → {left}, the sections still to
-     move; 409 {error} while an update is under way, or a sentence on a manifest the move
-     refuses (nothing of that section stored)
 ```
 
 The client asks the staged version `GET /api/meta` with `header` and no
 `x-doklin-client`, until it answers the new `version` or gives up; only then
 `switch`. A worker can't fetch its own address, so this step is the client's.
-Once the domain answers the new version, the client asks `finish` until `left`
-is 0.
-
-### Moving the file lists in (`src/filesMove.ts`; removed by the next release)
-
-Each section's list was a manifest in the bucket (`manifest.json`, and
-`spaces/<id>/manifest.json`); it moves into D1 once, as the update's last step,
-a section a call, the spaces first and Library last, so Library's `sections`
-row says every list has moved. A call keeps the manifest beside itself
-(`manifest.v7.json`), swaps `manifest.json` for `{"version":8}` on its etag,
-which an older worker or app refuses rather than read as a list, then stores
-its rows, pages, mounts, name and tags in one batch that reads them back and
-fails whole when they differ. A manifest left at an earlier version (one
-nobody wrote since, such as a section in the Trash) is read as today's. What
-no longer syncs (`syncs`) stays behind, and so do a folder's pages and pages
-`addresses` gives another section; anything else the manifest breaks the
-rules with stops the move in a sentence. Never off `/api/meta`: the
-update's check asks the staged version that while the old one still writes
-manifests.
 Rules and traps: [docs/cloud.md](../docs/cloud.md) *Worker versions and updates*.
 
 ## Limits (`src/limits.ts` ⇄ `Limits`, `engine/src/cloud/pace.rs`; the CLI reads `cliDaily`)
@@ -395,7 +370,7 @@ DELETE /api/push  → 204: no longer, however often it is said
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
 
 ```
-GET    /api/pages  {pages: [{slug, title, by, at, shared}], truncated}
+GET    /api/pages  {pages: [{slug, title, by, at, shared}]}
 DELETE /api/pages/<slug>  204; 404 nothing is published there
 ```
 
@@ -403,8 +378,7 @@ Every page the domain serves, whichever space published it. Of a page in a
 space it says only what the address tells anyone: `title` (the entry's, else
 the document's name, else the space's), `by` as a name, `at`. Never
 the space, the path or the file. `shared` = in the shared workspace.
-`truncated`: more spaces hold addresses than one request reads (40). The
-`DELETE` edits that space's public map through `commit`.
+The `DELETE` edits that space's public map through `commit`.
 
 ## Auth routes (`src/api.ts`, `src/agentApi.ts`)
 
@@ -837,8 +811,9 @@ versions/index.json     {version, horizonDays, snapshots: [{id, ts, device, reas
 versions/snapshots/<id>.json.gz  id = <ts13>-<deviceId>; immutable
 versions/blobs/<hash>   gzip'd, FULL sha256; immutable
 spaces/<spaceId>/…      one space: blobs/, versions/ again, under its prefix
-manifest.json           a section's list before it moved into D1: {"version":8} once it has, the
-manifest.v7.json        list as it was beside it (*Moving the file lists in*); both go next release
+manifest.json           on a domain bound before worker 63, under the section's prefix:
+                        {"version":8}, which turns away a worker or app from before then; nothing
+                        reads it
 ```
 
 Bind makes Library's row in `sections`, then puts `workspace.json`
@@ -929,7 +904,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
 
-## D1 (`src/schema.ts`, schema 19)
+## D1 (`src/schema.ts`, schema 20)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -954,7 +929,7 @@ superadmin     (id = 1 PK, member_id)   who last traded the key; one row or none
 spent_keys     (hash PK, spent_at)      keys already traded; a wipe keeps it
 removed_tokens (hash PK, removed_at)    credentials an owner took away; emptied by a wipe
 spaces        (id s-…|p-…, kind private|team|folder|document, name, created_by, created_at,
-               etag, parent, deleted_at)   parent = the space it sits in (NULL a My files, a private
+               parent, deleted_at)   parent = the space it sits in (NULL a My files, a private
                library); deleted_at set on a deleted share and all inside it; by parent
 space_members ((member_id, space_id) PK, added_by, added_at)   who a space is shared with; a My
                files holds its one person
@@ -996,10 +971,6 @@ worker_update (id = 1 PK, tag, worker, phase, upload, done, release, staged, pre
 worker_update_files (hash PK, type, at, length, sent)   a file of it: where it is in the
                         release's web file, and whether Cloudflare holds it
 ```
-
-Since schema 19 nothing reads `search_state` or `spaces.etag`, and only the
-move reads `addresses` (*Moving the file lists in*); the release after it
-drops all three.
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in
 `/api/meta` `people`, as `gone`. `hash` columns are `sha256(token or code)`. Migrations: ordered `STEPS` run
