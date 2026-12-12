@@ -28,7 +28,7 @@ import { build } from "vite";
 import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
 import { FakeD1, brokenD1, reads } from "./fake-d1.mjs";
-import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, fidOf, seedThroughApi } from "./seed.mjs";
+import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, changeFor, fidOf, readList, same, seedThroughApi } from "./seed.mjs";
 
 /* ---------- The worker under test: compiled from src/, or a bundle ---------- */
 
@@ -88,31 +88,32 @@ const fake = new FakeR2();
 const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
-/** The manifest's format, from its one source. */
-const MANIFEST_VERSION = Number(
-  readFileSync(path.join(workerDir, "src", "version.ts"), "utf8").match(/^export const MANIFEST_VERSION = (\d+);$/m)[1],
-);
-
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 18;
+const D1_SCHEMA = 19;
 const D1_TABLES = [
   "addresses",
   "agent_codes",
   "agent_tokens",
   "agents",
   "cut_offs",
+  "files",
+  "guard_fail",
   "invites",
   "leases",
   "links",
   "members",
   "meta",
+  "mounts",
   "moves",
   "notifications",
+  "pages",
   "presence",
   "push_devices",
   "removed_tokens",
+  "search_at",
   "search_state",
   "search_text",
+  "sections",
   "settings",
   "space_members",
   "spaces",
@@ -224,9 +225,10 @@ async function test(name, fn) {
   }
 }
 
+/** A section's list in a manifest's shape: what `putList` makes it, and
+ *  what `listNow` and `storedList` answer. `seq` is the number a test
+ *  expects it at; nothing sends it. */
 const manifest = (seq, files, extra = {}) => ({
-  version: MANIFEST_VERSION,
-  name: "Notes",
   seq,
   files,
   tombstones: {},
@@ -242,15 +244,43 @@ const fileEntry = (p, rev, seed) => ({
   // A member id — who changed it, not which Mac did.
   by: "m-1a2b3c4d",
 });
-const currentEtag = async () =>
-  (await call("/api/manifest", { token: OWNER })).headers.get("x-manifest-etag");
-const putManifest = async (body, etag, token = OWNER) =>
-  call("/api/manifest", {
-    method: "PUT",
-    token,
-    headers: { "x-base-etag": etag ?? (await currentEtag()) },
-    body,
-  });
+/** Where a section's routes are: "" Library, else a space's id. */
+const sectionAt = (space) => (space ? `/api/spaces/${space}` : "/api");
+/** A section's whole list as `token`'s device reads it (seed.mjs, `readList`). */
+const listNow = (token = OWNER, space = "", device = undefined) =>
+  readList(async (p) => {
+    const res = await call(p, { token, device });
+    if (res.status !== 200) throw new Error(`${p}: ${res.status} ${res.text}`);
+    return res.json;
+  }, sectionAt(space));
+/** Make a section's list `want` — a manifest's shape — the way a device
+ *  does: read it, then send the change over what was read. `seen` and
+ *  `over` stand in for an older reading: a device that lost a race. */
+const putList = async (want, { token = OWNER, device = undefined, space = "", over } = {}) => {
+  const have = over ?? (await listNow(token, space, device));
+  return call(`${sectionAt(space)}/files`, { method: "POST", token, device, body: changeFor(have, want) ?? { seen: have.seq, files: [] } });
+};
+/** The number a section's list is at, as the database holds it. */
+const seqNow = (space = "") => db.value("SELECT seq FROM sections WHERE space_id = ?", space);
+/** Whether a section has a list: made with its space, gone with it. */
+const sectionExists = (space) => db.value("SELECT 1 FROM sections WHERE space_id = ?", space) === 1;
+/** A section's whole list as the database holds it — never the worker's own
+ *  answer — in a manifest's shape. */
+const storedList = (space = "") => {
+  const head = db.rows("SELECT * FROM sections WHERE space_id = ?", space)[0];
+  const list = { seq: head?.seq ?? 0, name: head?.name ?? null, files: {}, tombstones: {}, public: {}, mounts: {}, tags: head?.tags ? JSON.parse(head.tags) : undefined };
+  for (const r of db.rows("SELECT * FROM files WHERE space_id = ? ORDER BY fid", space)) {
+    if (r.gone) list.tombstones[r.fid] = { path: r.path, rev: r.rev, ts: r.gone_at, by: r.by_id, ...(r.to_space === null ? {} : { to: r.to_space }) };
+    else list.files[r.fid] = { path: r.path, rev: r.rev, hash: r.hash, size: r.size, ...(r.mtime === null ? {} : { mtime: r.mtime }), by: r.by_id };
+  }
+  for (const p of db.rows("SELECT * FROM pages WHERE space_id = ? ORDER BY slug", space)) {
+    list.public[p.slug] = { file: p.fid, ...(p.title === null ? {} : { title: p.title }), ...(p.desc === null ? {} : { desc: p.desc }), ...(p.root ? { root: true } : {}), by: p.by_id, at: p.at };
+  }
+  for (const m of db.rows("SELECT * FROM mounts WHERE space_id = ? ORDER BY id", space)) {
+    list.mounts[m.id] = { dir: m.dir, rev: m.rev, by: m.by_id, ...(m.was === null ? {} : { was: m.was }) };
+  }
+  return list;
+};
 
 /** A share's id, as a device mints one. */
 let shares = 0;
@@ -394,7 +424,7 @@ await test("key: the domain's key is no sign-in — it trades, once, for the sup
   assert.equal(meta.status, 200, "the probe answers it, so the app can tell a fresh domain from a bound one");
   assert.deepEqual(Object.keys(meta.json).sort(), ["d1", "version", "workspace"], "the key is nobody: no `you`, no people");
   for (const [path, method] of [
-    ["/api/manifest", "GET"],
+    ["/api/files", "GET"],
     ["/api/poll", "GET"],
     ["/api/workspace", "POST"],
     ["/api/auth/members", "GET"],
@@ -715,7 +745,7 @@ await test("identity: POST /api/auth/join is the whole carve-out, and of the oth
     ["/api/auth/devices/code", "POST"],
     ["/api/auth/session", "DELETE"],
     ["/api/meta", "GET"],
-    ["/api/manifest", "GET"],
+    ["/api/files", "GET"],
   ]) {
     const res = await call(path, { method, body: method === "GET" ? undefined : {} });
     assert.equal(res.status, 401, `${method} ${path} without a bearer`);
@@ -756,7 +786,7 @@ await test("identity: without a database nobody signs in — the superadmin incl
       assert.equal(res.status, 503, "a 401 is what has a Mac stop syncing for good");
       assert.ok(said.test(res.json.error), res.json.error);
       assert.equal(res.json.removed, undefined);
-      assert.equal((await call("/api/manifest", { token, bindings })).status, 503, "…and no device is spared");
+      assert.equal((await call("/api/files", { token, bindings })).status, 503, "…and no device is spared");
     }
     assert.equal((await call("/api/meta", { token: KEY, bindings })).status, 200, "the probe still answers");
     const join = await call("/api/auth/join", { method: "POST", bindings, body: { code: ALICE_CODE, deviceId: DEVICE } });
@@ -777,7 +807,7 @@ await test("auth: /api/meta rejects a missing or wrong token; owner and member g
 });
 
 await test("unbound: poll, manifest and workspace are 404 until a workspace is bound", async () => {
-  for (const p of ["/api/poll", "/api/manifest", "/api/workspace"]) {
+  for (const p of ["/api/poll", "/api/files", "/api/workspace"]) {
     const res = await call(p, { token: OWNER });
     assert.equal(res.status, 404, p);
     assert.equal(res.json.error, "not bound", p);
@@ -786,8 +816,8 @@ await test("unbound: poll, manifest and workspace are 404 until a workspace is b
   assert.equal(beat.status, 404, "a poll that beats is still a poll");
   assert.deepEqual(db.rows("SELECT * FROM presence"), [], "and nobody is recorded as being in a workspace that is not there");
   assert.deepEqual(db.rows("SELECT * FROM leases"), [], "…or as holding a document in it");
-  const put = await putManifest(manifest(1, {}), "made-up-etag");
-  assert.equal(put.status, 404, "a manifest PUT before binding has nothing to update");
+  const put = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 0, files: [] } });
+  assert.equal(put.status, 404, "a change before binding has nothing to change");
   // The public side of a free domain: the landing page, and nothing else.
   const landing = await call("/", { device: null });
   assert.equal(landing.status, 200);
@@ -816,7 +846,8 @@ await test("bind: the superadmin's, once — the second bind is 409 with what th
   assert.equal(made.status, 201);
   assert.match(made.json.id, /^w-[0-9a-f]{12}$/);
   assert.equal(made.json.name, "Notes", "the name is trimmed");
-  assert.ok(made.json.manifestEtag, "the bind hands back the etag the first CAS builds on");
+  assert.equal(made.json.manifestEtag, undefined, "the list is rows of the database, made with the binding");
+  assert.equal(seqNow(), 1, "…at its first number, empty");
   assert.ok(Date.parse(made.json.createdAt) > 0);
   assert.deepEqual(made.json.createdBy, { deviceId: DEVICE, deviceName: "Sherin's MacBook Pro" });
   ws = made.json;
@@ -1023,7 +1054,7 @@ await test("roles: a role is the person's — an owner makes another, and it lan
   await call(`/api/auth/members/${(await call("/api/auth/members", { token: OWNER })).json.members.find((m) => m.email === "someone-new@example.com").id}`, { method: "DELETE", token: OWNER });
   assert.equal((await call("/api/meta", { token: MEMBER })).json.you.role, "member");
   assert.equal((await call("/api/auth/invites", { token: MEMBER })).status, 403);
-  assert.equal((await call("/api/manifest", { token: MEMBER })).status, 200, "the work was never the role's to take");
+  assert.equal((await call("/api/files", { token: MEMBER })).status, 200, "the work was never the role's to take");
 
   // The same when an owner is removed outright. Dan is made an owner, makes a
   // code for Alice's row and keeps it; removed, he is out — on his own token
@@ -1179,7 +1210,7 @@ await test("removal: a credential an owner took away is told so — and no other
     ["/api/meta", "GET"],
     ["/api/poll", "GET"],
     ["/api/poll", "POST"],
-    ["/api/manifest", "GET"],
+    ["/api/files", "GET"],
     ["/api/auth/members", "GET"],
   ]) {
     const refused = await call(path, { method, token: zed.token, device: "d-zed", body: method === "GET" ? undefined : {} });
@@ -1251,17 +1282,16 @@ await test("meta: the probe says who the bearer is, and what everyone here is ca
 });
 
 await test("identity: a member is not a limited account — they write, they just do not administer", async () => {
-  // Reaching the CAS is the proof: a 412 means the bearer was authorized and
-  // the request was turned away by the etag, not by the role. (The CAS test
-  // below has Alice land a real manifest.)
-  const stale = await call("/api/manifest", {
-    method: "PUT",
+  // Reaching the guard is the proof: a 409 means the bearer was authorized
+  // and the change was turned away by the row it was made over, not by the
+  // role. (The race test below has Alice land a real change.)
+  const stale = await call("/api/files", {
+    method: "POST",
     token: MEMBER,
-    headers: { "x-base-etag": "not-the-current-etag" },
-    body: manifest(1, {}),
+    body: { seen: 1, files: [{ id: "f-never1", base: { rev: 3, gone: false }, ...fileEntry("x.md", 4, "x") }] },
   });
-  assert.equal(stale.status, 412, "a member may write the manifest");
-  assert.equal((await call("/api/manifest", { token: MEMBER })).status, 200, "…and read it");
+  assert.deepEqual([stale.status, stale.json.code], [409, "stale"], "a member may change the list");
+  assert.equal((await call("/api/files", { token: MEMBER })).status, 200, "…and read it");
   assert.equal((await call("/api/workspace", { token: MEMBER })).status, 200);
 
   assert.equal((await call("/api/workspace", { method: "POST", token: MEMBER, body: { name: "x" } })).status, 403);
@@ -1272,7 +1302,7 @@ await test("identity: a member is not a limited account — they write, they jus
   );
 });
 
-await test("workspace: GET describes the binding with what the manifest holds", async () => {
+await test("workspace: GET describes the binding with what the list holds", async () => {
   const res = await call("/api/workspace", { token: MEMBER });
   assert.equal(res.status, 200);
   assert.equal(res.json.id, ws.id);
@@ -1282,89 +1312,106 @@ await test("workspace: GET describes the binding with what the manifest holds", 
   assert.equal((await call("/api/workspace", { method: "PUT", token: OWNER })).status, 405);
 });
 
-await test("manifest: the empty manifest, 304 on since, CAS PUT, a stale PUT loses with the current etag", async () => {
-  const first = await call("/api/manifest", { token: OWNER });
+await test("files: the list from nothing, the rows changed since a number, a change over the rows it read; a stale one, a bad one and a huge one store nothing", async () => {
+  const first = await call("/api/files", { token: OWNER });
   assert.equal(first.status, 200);
-  const etag0 = first.headers.get("x-manifest-etag");
-  assert.equal(etag0, ws.manifestEtag, "the etag the bind returned is the manifest's");
-  const fresh = JSON.parse(first.text);
-  assert.equal(fresh.version, MANIFEST_VERSION);
-  assert.equal(fresh.name, "Notes");
-  assert.deepEqual([fresh.seq, fresh.files, fresh.tombstones, fresh.public], [0, {}, {}, {}]);
+  assert.deepEqual(first.json, { files: [], whole: true, seq: 1, name: "Notes", pages: {}, mounts: {}, tags: null }, "every part, whole, from nothing");
+  assert.deepEqual((await call("/api/files?since=1", { token: OWNER })).json, { files: [], seq: 1, name: "Notes" }, "nothing since: no row, and no part");
+  assert.equal((await call("/api/files?since=9", { token: OWNER })).json.whole, true, "a number past the list's is another list's: read whole");
 
-  const unchanged = await call(`/api/manifest?since=${etag0}`, { token: OWNER });
-  assert.equal(unchanged.status, 304);
-  assert.equal(unchanged.headers.get("x-manifest-etag"), etag0);
+  const put1 = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 1, files: [{ id: "f-doc1", base: null, ...fileEntry("Projects/plan.md", 1, "v1") }] } });
+  assert.deepEqual([put1.status, put1.json], [200, { seq: 2 }], put1.text);
+  const since1 = (await call("/api/files?since=1", { token: OWNER })).json;
+  assert.deepEqual(since1, { files: [{ id: "f-doc1", seq: 2, ...fileEntry("Projects/plan.md", 1, "v1") }], seq: 2, name: "Notes" });
+  assert.deepEqual((await call("/api/files?since=2", { token: OWNER })).json.files, []);
 
-  const put1 = await putManifest(manifest(1, { "f-doc1": fileEntry("Projects/plan.md", 1, "v1") }), etag0);
-  assert.equal(put1.status, 200, put1.text);
-  const etag1 = put1.json.etag;
-  assert.ok(etag1 && etag1 !== etag0);
-  assert.equal(put1.json.seq, 1);
-  assert.equal((await call(`/api/manifest?since=${etag1}`, { token: OWNER })).status, 304);
-  assert.equal((await call(`/api/manifest?since=${etag0}`, { token: OWNER })).status, 200);
-
-  const stale = await putManifest(manifest(2, { "f-doc1": fileEntry("Projects/plan.md", 2, "v2") }), etag0);
-  assert.equal(stale.status, 412);
-  assert.equal(stale.json.etag, etag1, "the loser learns where the manifest is now");
-
-  const noBase = await call("/api/manifest", { method: "PUT", token: OWNER, body: manifest(2, {}) });
-  assert.equal(noBase.status, 428);
-  const notJson = await call("/api/manifest", {
-    method: "PUT",
-    token: OWNER,
-    headers: { "x-base-etag": etag1, "content-type": "application/json" },
-    body: "{nope",
-  });
+  // A row is made over the row the device read: one that moved on since is another device's race.
+  for (const base of [null, { rev: 2, gone: false }, { rev: 1, gone: true }]) {
+    const stale = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 2, files: [{ id: "f-doc1", base, ...fileEntry("Projects/plan.md", 3, "v2") }] } });
+    assert.deepEqual([stale.status, stale.json.code], [409, "stale"], JSON.stringify(base));
+  }
+  const notJson = await call("/api/files", { method: "POST", token: OWNER, headers: { "content-type": "application/json" }, body: "{nope" });
   assert.equal(notJson.status, 400);
-  const huge = await call("/api/manifest", {
-    method: "PUT",
-    token: OWNER,
-    headers: { "x-base-etag": etag1 },
-    body: "x".repeat(4 * 1024 * 1024 + 1),
-  });
+  assert.equal((await call("/api/files", { method: "POST", token: OWNER, body: { files: [] } })).status, 400, "a change says the number it was read at");
+  const twice = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 2, files: [{ id: "f-two", base: null, ...fileEntry("a.md", 1, "a") }, { id: "f-two", base: null, ...fileEntry("b.md", 1, "b") }] } });
+  assert.deepEqual([twice.status, twice.json.error], [400, "f-two is named twice"]);
+  const huge = await call("/api/files", { method: "POST", token: OWNER, body: "x".repeat(4 * 1024 * 1024 + 1) });
   assert.equal(huge.status, 413);
-  assert.equal(await currentEtag(), etag1, "none of the rejects touched the manifest");
+  assert.deepEqual((await call("/api/files", { method: "POST", token: OWNER, body: { seen: 2, files: [] } })).json, { seq: 2 }, "a change of nothing spends no number");
+  assert.equal((await call("/api/files?since=x", { token: OWNER })).status, 400);
+  assert.equal((await call("/api/files?after=nope", { token: OWNER })).status, 400);
+  assert.equal(seqNow(), 2, "none of the refusals touched the list");
+  assert.equal((await call("/api/files", { method: "PUT", token: OWNER, body: {} })).status, 405);
 });
 
-await test("manifest: validation rejects traversal, duplicate paths, bad revs and hashes, bad tombstones", async () => {
-  const etag = await currentEtag();
+await test("files: a row the device holds gone, or never had, is one not live here — each side lets gone rows go by its own clock; the counts follow the rows as stored", async () => {
+  const send = (files) => call("/api/files", { method: "POST", token: OWNER, body: { seen: seqNow(), files } });
+  const goneRow = (p, rev) => ({ path: p, rev, gone: Date.now(), by: "m-1a2b3c4d" });
+  const counted = () => db.rows("SELECT files, gone FROM sections WHERE space_id = ''")[0];
+  const stored = () => ({
+    files: db.value("SELECT COUNT(*) FROM files WHERE space_id = '' AND gone = 0"),
+    gone: db.value("SELECT COUNT(*) FROM files WHERE space_id = '' AND gone = 1"),
+  });
+  assert.equal((await send([{ id: "f-clock1", base: null, ...fileEntry("clock/one.md", 1, "c1") }])).status, 200);
+  assert.equal((await send([{ id: "f-clock1", base: { rev: 1, gone: false }, ...goneRow("clock/one.md", 2) }])).status, 200);
+  // The device let the gone row go first: the file is one it never saw.
+  const back = await send([{ id: "f-clock1", base: null, ...fileEntry("clock/one.md", 3, "c1b") }]);
+  assert.equal(back.status, 200, back.text);
+  // The list let one go first: the device still holds it gone.
+  const kept = await send([{ id: "f-clock2", base: { rev: 4, gone: true }, ...fileEntry("clock/two.md", 5, "c2") }]);
+  assert.equal(kept.status, 200, kept.text);
+  assert.deepEqual(counted(), stored(), "the counts are the rows'");
+  // Over a live row, neither is a reading of it.
+  for (const base of [null, { rev: 3, gone: true }]) {
+    const stale = await send([{ id: "f-clock1", base, ...fileEntry("clock/one.md", 6, "c1c") }]);
+    assert.deepEqual([stale.status, stale.json.code], [409, "stale"], JSON.stringify(base));
+  }
+  for (const [id, rev] of [["f-clock1", 3], ["f-clock2", 5]]) {
+    assert.equal((await send([{ id, base: { rev, gone: false }, ...goneRow(`clock/${id === "f-clock1" ? "one" : "two"}.md`, rev + 1) }])).status, 200);
+  }
+  assert.deepEqual(counted(), stored(), "…and stay so");
+});
+
+await test("files: validation refuses traversal, one path twice whatever its case, bad revisions, hashes, sizes, ids and authors, and bad gone rows", async () => {
+  const at = seqNow();
   const bad = [
     [manifest(3, { "f-evil": fileEntry("../evil.md", 1, "x") }), /path/],
     [manifest(3, { "f-a": fileEntry("Same.md", 1, "a"), "f-b": fileEntry("same.md", 1, "b") }), /duplicate/],
     [manifest(3, { "f-a": { ...fileEntry("ok.md", 1, "a"), rev: 0 } }), /rev/],
     [manifest(3, { "f-a": { ...fileEntry("ok.md", 1, "a"), hash: "ZZZ" } }), /hash/],
     [manifest(3, { "f-a": { ...fileEntry("ok.md", 1, "a"), size: -1 } }), /size/],
-    [manifest(3, { "Bad Id": fileEntry("ok.md", 1, "a") }), /file id/],
+    [manifest(3, { "Bad Id": fileEntry("ok.md", 1, "a") }), /names its id/],
     // `by` is a person's or an agent's id, never a device's name.
     [manifest(3, { "f-a": { ...fileEntry("ok.md", 1, "a"), by: "Sherin's MacBook Pro" } }), /invalid by/],
     [manifest(3, {}, { tombstones: { "f-old": { path: "a.md", rev: 2, ts: 1700000000000, by: "Sherin's MacBook Pro" } } }), /tombstone by/],
     [manifest(3, {}, { tombstones: { "f-old": { path: "a.md", rev: 2, ts: 1700000000000 } } }), /tombstone by/],
     [manifest(3, {}, { tombstones: { "f-old": { path: "a.md", ts: 1700000000000, by: "m-1a2b3c4d" } } }), /tombstone rev/],
     [manifest(3, { "f-a": { ...fileEntry("ok.md", 1, "a"), by: undefined } }), /invalid by/],
-    [manifest(3, {}, { tombstones: { "f-old": { path: "a/../b.md" } } }), /tombstone/],
-    [manifest(3, {}, { tombstones: [] }), /tombstones/],
+    [manifest(3, {}, { tombstones: { "f-old": { path: "a/../b.md", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } } }), /tombstone/],
     [manifest(3, {}, { tombstones: { "f-old": { path: "a.md", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d", to: "the finance folder" } } }), /tombstone to/],
-    [manifest(-1, {}), /seq/],
-    [manifest(3, {}, { name: "n".repeat(81) }), /name/],
-    [{ ...manifest(3, {}), files: [] }, /files/],
-    ["[]", /object/],
   ];
   for (const [body, message] of bad) {
-    const res = await call("/api/manifest", {
-      method: "PUT",
-      token: OWNER,
-      headers: { "x-base-etag": etag, "content-type": "application/json" },
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    });
+    const res = await putList(body);
     assert.equal(res.status, 400, JSON.stringify(body).slice(0, 80));
     assert.match(res.json.error, message, res.json.error);
   }
-  assert.equal(await currentEtag(), etag, "nothing invalid landed");
+  for (const [body, message] of [
+    [{ seen: at, files: "f-a" }, /a change is/],
+    [{ seen: at, files: [7] }, /object/],
+    [{ seen: at, files: [{ id: "f-a", ...fileEntry("ok.md", 1, "a") }] }, /base is the row it was made over/],
+    [{ seen: at, files: [], pages: [] }, /public/],
+    [{ seen: at, files: [], mounts: "Work" }, /mounts/],
+    [{ seen: at, files: [], tags: {} }, /tags/],
+  ]) {
+    const res = await call("/api/files", { method: "POST", token: OWNER, body });
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match(res.json.error, message, res.json.error);
+  }
+  assert.equal(seqNow(), at, "nothing invalid landed");
 });
 
-await test("manifest: only documents sync, and a folder's boards.json — a file or a tombstone of anything else is refused with a sentence, and only a document has a page", async () => {
-  const etag = await currentEtag();
+await test("files: only documents sync, and a folder's boards.json — a file or a gone row of anything else is refused with a sentence, and only a document has a page", async () => {
+  const at = seqNow();
   const doc = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1") };
   const tomb = (p) => ({ "f-old01": { path: p, rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } });
   const page = (file) => ({ pic: { file, by: "m-1a2b3c4d", at: 1757000000000 } });
@@ -1373,24 +1420,18 @@ await test("manifest: only documents sync, and a folder's boards.json — a file
       manifest(3, { ...doc, "f-pic01": fileEntry(p, 1, "pic") }),
       manifest(3, doc, { tombstones: tomb(p) }),
     ]) {
-      const res = await putManifest(body, etag);
+      const res = await putList(body);
       assert.equal(res.status, 400, `${p}: ${res.text}`);
       assert.equal(res.json.error, `Doklin syncs markdown and html documents only — "${p}" is neither`);
     }
   }
   // …in a space as in the shared workspace.
   const space = (await share(OWNER, { name: "Only documents" })).json.space;
-  const spaceManifest = await call(`/api/spaces/${space.id}/manifest`, { token: OWNER });
-  const inSpace = await call(`/api/spaces/${space.id}/manifest`, {
-    method: "PUT",
-    token: OWNER,
-    headers: { "x-base-etag": spaceManifest.headers.get("x-manifest-etag") },
-    body: manifest(1, { "f-pic01": fileEntry("chart.png", 1, "pic") }),
-  });
+  const inSpace = await putList(manifest(1, { "f-pic01": fileEntry("chart.png", 1, "pic") }), { space: space.id });
   assert.equal(inSpace.status, 400);
   assert.match(inSpace.json.error, /Doklin syncs markdown and html documents only/);
   assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: OWNER })).status, 200);
-  assert.equal(await currentEtag(), etag, "nothing outside the rule landed");
+  assert.equal(seqNow(), at, "nothing outside the rule landed");
 
   // Every kind of name that does sync, whatever its case.
   const synced = manifest(3, {
@@ -1406,58 +1447,43 @@ await test("manifest: only documents sync, and a folder's boards.json — a file
   }, { tombstones: { ...tomb("gone.md"), "f-bo0003": { path: "Old/Boards.Json", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } }, public: { ...page("f-md0002"), html: { file: "f-ht0001", by: "m-1a2b3c4d", at: 1757000000000 } } });
   // A board's file and a sidecar sync, and are no page: a page shows a document.
   for (const [fid, path] of [["f-bo0001", "Work/boards.json"], ["f-me0002", "Old/B.META.JSONL"]]) {
-    const notADocument = await putManifest({ ...synced, public: page(fid) }, etag);
+    const notADocument = await putList({ ...synced, public: page(fid) });
     assert.equal(notADocument.status, 400);
     assert.equal(notADocument.json.error, `a page shows a document, and "${path}" is not one`);
   }
-  const ok = await putManifest(synced, etag);
+  const ok = await putList(synced);
   assert.equal(ok.status, 200, ok.text);
-  assert.equal((await putManifest(manifest(4, {}))).status, 200);
+  assert.equal((await putList(manifest(4, {}))).status, 200);
 });
 
-await test("manifest: either side of a schema skew is 426, and the sentence says which one is behind", async () => {
-  const newer = await putManifest(manifest(3, {}, { version: MANIFEST_VERSION + 1 }));
-  assert.equal(newer.status, 426);
-  assert.match(newer.json.error, /update the worker/);
-  // An app writing an older version is not corrupt, it is behind, and 426 is
-  // the status that says so.
-  const older = await putManifest(manifest(3, {}, { version: MANIFEST_VERSION - 1 }));
-  assert.equal(older.status, 426);
-  assert.match(older.json.error, /update the app/);
-  assert.equal((await putManifest(manifest(3, {}, { version: String(MANIFEST_VERSION) }))).status, 400, "a version that is not a number is garbage");
-});
-
-await test("manifest: Library names its folders what it likes and holds no share; a tombstone may say where its file went; a section says where its shares sit, and a shared document's holds that document alone", async () => {
-  const etag = await currentEtag();
+await test("files: Library names its folders what it likes and holds no share; a gone row may say where its file went; a section says where its shares sit, and a shared document's holds that document alone", async () => {
+  const at = seqNow();
   // No name is kept from Library's top: a folder called what a section is called is an ordinary folder.
-  const near = await putManifest(
+  const near = await putList(
     manifest(3, { "f-near01": fileEntry("My files/diary.md", 1, "n"), "f-near02": fileEntry("Shared with me/x.md", 1, "m"), "f-near03": fileEntry("Library/notes.md", 1, "l"), "f-near04": fileEntry("Private/x.md", 1, "k") }),
   );
   assert.equal(near.status, 200, JSON.stringify(near.json));
-  // A file that moved to a section is a tombstone that says so: a space's id, or "" for the shared workspace.
-  const moved = await putManifest(
+  // A file that moved to a section is a gone row that says so: a space's id, or "" for the shared workspace.
+  const moved = await putList(
     manifest(4, {}, { tombstones: { "f-near01": { path: "My files/diary.md", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d", to: "p-0a1b2c3d" }, "f-near02": { path: "Shared with me/x.md", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d", to: "" } } }),
   );
   assert.equal(moved.status, 200, JSON.stringify(moved.json));
-  const bad = await putManifest(manifest(5, {}, { tombstones: { "f-near01": { path: "a.md", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d", to: "nowhere" } } }));
+  const bad = await putList(manifest(5, {}, { tombstones: { "f-near01": { path: "a.md", rev: 3, ts: 1700000000000, by: "m-1a2b3c4d", to: "nowhere" } } }));
   assert.equal(bad.status, 400);
   assert.match(bad.json.error, /tombstone to/);
 
-  // Nothing in Library is shared separately: its manifest says where no share sits.
+  // Nothing in Library is shared separately: its list says where no share sits.
   const mount = { dir: "Work", rev: 1, by: "m-1a2b3c4d" };
-  const inLibrary = await putManifest(manifest(5, {}, { mounts: { "s-0a1b2c3d": mount } }));
+  const inLibrary = await putList(manifest(5, {}, { mounts: { "s-0a1b2c3d": mount } }));
   assert.equal(inLibrary.status, 400);
   assert.match(inLibrary.json.error, /Nothing in Library is shared separately/);
-  assert.equal((await putManifest(manifest(5, {}, { mounts: {} }))).status, 200, "an empty map says nothing");
 
   // A My files and a shared folder do: the folder a share's item is in, "" the top, and where it was before.
   const mine = await myFiles(OWNER);
-  const put = async (id, body) => {
-    const at = (await call(`/api/spaces/${id}/manifest`, { token: OWNER })).headers.get("x-manifest-etag");
-    return call(`/api/spaces/${id}/manifest`, { method: "PUT", token: OWNER, headers: { "x-base-etag": at }, body });
-  };
-  const placed = await put(mine.id, manifest(1, {}, { name: "My files", mounts: { "s-0a1b2c3d": { ...mount, was: "Work/Plans" }, "s-0a1b2c3e": { dir: "", rev: 3, by: "m-1a2b3c4d" } } }));
+  const put = (id, body) => putList(body, { space: id });
+  const placed = await put(mine.id, manifest(1, {}, { mounts: { "s-0a1b2c3d": { ...mount, was: "Work/Plans" }, "s-0a1b2c3e": { dir: "", rev: 3, by: "m-1a2b3c4d" } } }));
   assert.equal(placed.status, 200, placed.text);
+  assert.deepEqual(storedList(mine.id).mounts, { "s-0a1b2c3d": { ...mount, was: "Work/Plans" }, "s-0a1b2c3e": { dir: "", rev: 3, by: "m-1a2b3c4d" } });
   for (const [entry, why] of [
     [{ ...mount, dir: "../up" }, /mount dir/],
     [{ ...mount, dir: 4 }, /mount dir/],
@@ -1466,22 +1492,22 @@ await test("manifest: Library names its folders what it likes and holds no share
     [{ ...mount, was: "" }, /mount was/],
     ["Work", /invalid mount/],
   ]) {
-    const res = await put(mine.id, manifest(2, {}, { name: "My files", mounts: { "s-0a1b2c3d": entry } }));
+    const res = await put(mine.id, manifest(2, {}, { mounts: { "s-0a1b2c3d": entry } }));
     assert.equal(res.status, 400, JSON.stringify(entry));
     assert.match(res.json.error, why);
   }
-  const notAShare = await put(mine.id, manifest(2, {}, { name: "My files", mounts: { "p-0a1b2c3d": mount } }));
+  const notAShare = await put(mine.id, manifest(2, {}, { mounts: { "p-0a1b2c3d": mount } }));
   assert.equal(notAShare.status, 400, "only a share sits anywhere");
   assert.match(notAShare.json.error, /mount id/);
-  assert.equal((await put(mine.id, manifest(2, {}, { name: "My files" }))).status, 200);
+  assert.equal((await put(mine.id, manifest(2, {}, { mounts: {} }))).status, 200);
 
   // A shared document's section is that document: its files at the top, one name, and nothing else.
   const doc = (await share(OWNER, { name: "Plan", kind: "document" })).json.space;
   const one = { "f-pl0001": fileEntry("Plan.md", 1, "p"), "f-pl0002": fileEntry("Plan.html", 1, "h"), "f-pl0003": fileEntry("plan.meta.jsonl", 1, "c") };
-  assert.equal((await put(doc.id, manifest(1, one, { name: "Plan" }))).status, 200);
+  assert.equal((await put(doc.id, manifest(1, one))).status, 200);
   for (const [body, what] of [
     [manifest(2, { ...one, "f-ot0001": fileEntry("Other.md", 1, "o") }), "a second document"],
-    [manifest(2, { "f-pl0001": fileEntry("Work/Plan.md", 1, "p") }), "a folder"],
+    [manifest(2, { "f-pl0001": fileEntry("Work/Plan.md", 2, "p") }), "a folder"],
     [manifest(2, { "f-bo0001": fileEntry("Boards.md", 1, "p"), "f-bo0002": fileEntry("boards.json", 1, "b") }), "a board, which is a folder's, even beside a document of its name"],
     [manifest(2, one, { mounts: { "s-0a1b2c3d": mount } }), "a share inside it"],
   ]) {
@@ -1490,17 +1516,17 @@ await test("manifest: Library names its folders what it likes and holds no share
     assert.equal(res.json.error, "a shared document's section holds that document and nothing else", what);
   }
   // Renamed, it is still one document — and the database follows its file's name.
-  const renamed = await put(doc.id, manifest(2, { "f-pl0001": fileEntry("Budget.md", 2, "p"), "f-pl0003": fileEntry("Budget.meta.jsonl", 2, "c") }, { name: "Plan" }));
+  const renamed = await put(doc.id, manifest(2, { "f-pl0001": fileEntry("Budget.md", 2, "p"), "f-pl0003": fileEntry("Budget.meta.jsonl", 2, "c") }));
   assert.equal(renamed.status, 200, renamed.text);
   const listed = (await call("/api/spaces", { token: OWNER })).json.spaces.find((x) => x.id === doc.id);
   assert.equal(listed.name, "Budget", "a shared document is called what its file is called");
-  assert.equal(listed.etag, renamed.json.etag);
+  assert.equal(listed.seq, renamed.json.seq);
   assert.equal((await call(`/api/spaces/${doc.id}`, { method: "DELETE", token: OWNER })).json.kept, true, "it holds a document: kept, to be restored");
-  await putManifest(manifest(6, {}));
-  assert.notEqual(await currentEtag(), etag);
+  await putList(manifest(6, {}));
+  assert.notEqual(seqNow(), at);
 });
 
-await test("manifest: the public map — slug grammar, reserved words, a page of a document the manifest holds, one root; no page outlives its file", async () => {
+await test("files: the public map — slug grammar, reserved words, a page of a document the list holds, one root; no page outlives its file", async () => {
   const files = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1"), "f-home": fileEntry("Home.md", 1, "home"), "f-meta": fileEntry("Projects/plan.meta.jsonl", 1, "c") };
   const good = manifest(4, files, {
     public: {
@@ -1508,12 +1534,13 @@ await test("manifest: the public map — slug grammar, reserved words, a page of
       home: { file: "f-home", root: true, by: "m-1a2b3c4d", at: 1757000000000 },
     },
   });
-  const ok = await putManifest(good);
+  const ok = await putList(good);
   assert.equal(ok.status, 200, ok.text);
-  const stored = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+  const stored = await listNow(OWNER);
   assert.deepEqual(Object.keys(stored.public).sort(), ["home", "k7m2p9qx"]);
+  assert.deepEqual(stored.public, good.public, "each page as it was sent");
 
-  const etag = await currentEtag();
+  const at = seqNow();
   const withPublic = (pub) => manifest(5, files, { public: pub });
   const entry = { file: "f-doc1", by: "m-1a2b3c4d", at: 1757000000000 };
   const { at: _at, ...undated } = entry;
@@ -1535,46 +1562,90 @@ await test("manifest: the public map — slug grammar, reserved words, a page of
     [withPublic({ page: undated }), /at/],
     [withPublic({ page: { ...entry, by: "Sherin's MacBook Pro" } }), /by/],
     [withPublic({ one: { ...entry, root: true }, two: { file: "f-home", root: true, by: "m-1a2b3c4d", at: 1757000000000 } }), /root/],
-    [withPublic([]), /public/],
   ];
   for (const [body, message] of bad) {
-    const res = await putManifest(body, etag);
+    const res = await putList(body);
     assert.equal(res.status, 400, JSON.stringify(body.public).slice(0, 80));
     assert.match(res.json.error, message, res.json.error);
   }
-  assert.equal(await currentEtag(), etag);
+  assert.equal(seqNow(), at);
+
+  // A file removed takes its pages with it, in the change that removes it.
+  const without = await putList(manifest(5, { "f-home": files["f-home"], "f-meta": files["f-meta"] }, { public: { home: good.public.home } }));
+  assert.equal(without.status, 200, without.text);
+  const gone = await putList({ ...manifest(6, { "f-meta": files["f-meta"] }), public: undefined });
+  assert.equal(gone.status, 200, gone.text);
+  assert.deepEqual(storedList().public, {}, "no page outlives its file");
 });
 
-await test("cas: interleaved writers — the loser gets 412 and lands after re-pulling", async () => {
-  const a = await call("/api/manifest", { token: OWNER });
-  const base = a.headers.get("x-manifest-etag");
-  const current = JSON.parse(a.text);
+await test("race: two devices change the list at once — the one whose rows moved on is refused, reads again and lands; one that touched other rows is no race at all", async () => {
+  const read = await listNow(OWNER);
+  const fromA = { ...read, files: { ...read.files, "f-a1": fileEntry("a.md", 1, "a1") } };
+  assert.equal((await putList(fromA, { over: read })).status, 200);
 
-  const fromA = { ...current, seq: current.seq + 1, files: { ...current.files, "f-a1": fileEntry("a.md", 1, "a1") } };
-  assert.equal((await putManifest(fromA, base)).status, 200);
+  // Another device, over the same reading, writing another file: nothing it read moved.
+  const fromB = { ...read, files: { ...read.files, "f-b1": fileEntry("b.md", 1, "b1") } };
+  const putB = await putList(fromB, { token: MEMBER, over: read });
+  assert.equal(putB.status, 200, "another device's write to another file is no lost race");
 
-  const fromB = { ...current, seq: current.seq + 1, files: { ...current.files, "f-b1": fileEntry("b.md", 1, "b1") } };
-  const putB = await putManifest(fromB, base, MEMBER);
-  assert.equal(putB.status, 412);
-
-  const fresh = await call(`/api/manifest?since=${base}`, { token: MEMBER });
-  assert.equal(fresh.status, 200);
-  const merged = JSON.parse(fresh.text);
-  merged.seq += 1;
-  merged.files["f-b1"] = fileEntry("b.md", 1, "b1");
-  const retry = await putManifest(merged, fresh.headers.get("x-manifest-etag"), MEMBER);
+  // A third, over that reading still, writing a's file: that row moved on.
+  const fromC = { ...read, files: { ...read.files, "f-a1": fileEntry("a.md", 1, "c1") } };
+  const putC = await putList(fromC, { token: MEMBER, over: read });
+  assert.deepEqual([putC.status, putC.json.code], [409, "stale"]);
+  const fresh = await listNow(MEMBER);
+  const merged = { ...fresh, files: { ...fresh.files, "f-a1": { ...fresh.files["f-a1"], rev: 2, hash: blobHash("c1") } } };
+  const retry = await putList(merged, { token: MEMBER, over: fresh });
   assert.equal(retry.status, 200, "members sync too");
-  const final = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+  const final = storedList();
   assert.ok(final.files["f-a1"] && final.files["f-b1"], "both writers' files survive");
+  assert.equal(final.files["f-a1"].rev, 2);
+  // A part read at an older number is a race too: the pages changed since.
+  const pagesNow = { ...fresh, files: final.files, public: { alpha: { file: "f-a1", by: ALICE.id, at: 1757000000000 } } };
+  assert.equal((await putList(pagesNow, { token: MEMBER, over: { ...final, seq: fresh.seq } })).status, 200, "pages nobody changed since are no race");
+  const late = await putList({ ...pagesNow, public: {} }, { token: MEMBER, over: { ...final, seq: fresh.seq, public: pagesNow.public } });
+  assert.deepEqual([late.status, late.json.code], [409, "stale"], "the pages changed after the number it read them at");
 });
 
-await test("workspace: the totals follow the manifest", async () => {
+await test("files: a list too long for one answer is read a page at a time, in the order it changed; a device that missed a delete aged out of the list is told to start over", async () => {
+  const before = storedList();
+  // 1,001 files more in one change: more than a page holds.
+  const many = { ...before, files: { ...before.files } };
+  for (let i = 0; i < 1001; i += 1) many.files[`f-pg${String(i).padStart(5, "0")}`] = fileEntry(`Pages/n${i}.md`, 1, `p${i}`);
+  const since = seqNow();
+  const put = await putList(many);
+  assert.equal(put.status, 200, put.text);
+  const first = await call(`/api/files?since=${since}`, { token: OWNER });
+  assert.equal(first.json.files.length, 1000, "a page is a thousand rows");
+  assert.equal(first.json.seq, undefined, "only the last page says the number");
+  assert.match(first.json.next, /^\d+:f-pg\d+$/);
+  const second = await call(`/api/files?since=${since}&after=${encodeURIComponent(first.json.next)}`, { token: OWNER });
+  assert.deepEqual([second.json.files.length, second.json.next, second.json.seq], [1, undefined, put.json.seq]);
+  const whole = await listNow(OWNER);
+  assert.equal(Object.keys(whole.files).length, Object.keys(many.files).length, "every row, read from nothing");
+
+  // Gone thirty days, a row ages out at the next change; a device whose number is older is told to start over.
+  const back = await putList({ ...many, files: before.files });
+  assert.equal(back.status, 200);
+  const goneAt = back.json.seq;
+  db.run("UPDATE files SET gone_at = gone_at - ? WHERE space_id = '' AND gone = 1", 31 * DAY);
+  // Sent without the gone rows it read: what aged out is not said again.
+  assert.equal((await putList({ files: { ...before.files, "f-late1": fileEntry("late.md", 1, "late") } })).status, 200);
+  assert.equal(db.value("SELECT COUNT(*) FROM files WHERE space_id = '' AND gone = 1"), 0, "the gone rows aged out");
+  assert.equal(db.value("SELECT horizon FROM sections WHERE space_id = ''"), goneAt, "…and the horizon is the last number they had");
+  const behind = (await call(`/api/files?since=${goneAt - 1}`, { token: OWNER })).json;
+  assert.equal(behind.whole, true, "a device that may have missed a delete reads the list whole");
+  assert.deepEqual(behind.pages, storedList().public, "…every part with it");
+  const caughtUp = (await call(`/api/files?since=${goneAt}`, { token: OWNER })).json;
+  assert.deepEqual([caughtUp.whole, caughtUp.files.map((f) => f.id)], [undefined, ["f-late1"]], "one that had them all reads what changed");
+  assert.equal((await putList({ files: before.files })).status, 200);
+});
+
+await test("workspace: the totals follow the list", async () => {
   const res = await call("/api/workspace", { token: OWNER });
-  const stored = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  const n = Object.keys(stored.files).length;
-  assert.ok(n >= 4);
-  assert.equal(res.json.files, n);
-  assert.equal(res.json.bytes, 42 * n);
+  const live = Object.values((await listNow(OWNER)).files);
+  assert.ok(live.length > 0, "a list with files in it");
+  assert.equal(res.json.files, live.length);
+  assert.equal(res.json.bytes, live.reduce((sum, f) => sum + f.size, 0));
 });
 
 await test("blobs: content-addressed round-trip; a re-put is a no-op; nobody lists or deletes them (the sweep collects); bad hash, missing, too large", async () => {
@@ -1789,7 +1860,7 @@ await test("poll: a GET only reads; a POST is the same poll carrying this device
   db.queries.length = 0;
   const idle = await call("/api/poll", { token: OWNER });
   assert.equal(idle.status, 200);
-  assert.equal(idle.json.manifestEtag, await currentEtag());
+  assert.equal(idle.json.seq, seqNow());
   assert.deepEqual(idle.json.presence, {}, "nobody has beaten yet");
   assert.deepEqual(writes(), [], "an idle poll writes nothing — the client decides when a write happens");
 
@@ -1799,7 +1870,7 @@ await test("poll: a GET only reads; a POST is the same poll carrying this device
     body: { name: "Sherin's MacBook Pro", path: "Projects/plan.md" },
   });
   assert.equal(beat.status, 200);
-  assert.equal(beat.json.manifestEtag, await currentEtag(), "the etag is the poll's job either way");
+  assert.equal(beat.json.seq, seqNow(), "the number is the poll's job either way");
   const mine = beat.json.presence[DEVICE];
   assert.equal(mine.name, "Sherin's MacBook Pro", "the Mac's own name");
   assert.equal(mine.memberId, ownerId, "the person whose device it is");
@@ -1825,7 +1896,7 @@ await test("poll: a GET only reads; a POST is the same poll carrying this device
   // not JSON at all is refused — that is a broken client, not a beat.
   const anonymous = await call("/api/poll", { method: "POST", token: OWNER, device: null, body: { name: "?" } });
   assert.equal(anonymous.status, 200);
-  assert.ok(anonymous.json.manifestEtag);
+  assert.ok(anonymous.json.seq);
   assert.equal(presenceRows().length, 2, "nobody to attribute it to, so nothing written");
   const traversal = await call("/api/poll", { method: "POST", token: MEMBER, device: OTHER_DEVICE, body: { path: "../x" } });
   assert.equal(traversal.status, 200);
@@ -1850,7 +1921,7 @@ await test("poll: a lapsed row falls out of the window, the next beat sweeps it,
 
   const leave = await call("/api/poll", { method: "POST", token: MEMBER, device: OTHER_DEVICE, body: { leave: true } });
   assert.equal(leave.status, 200);
-  assert.equal(leave.json.manifestEtag, await currentEtag());
+  assert.equal(leave.json.seq, seqNow());
   assert.ok(!leave.json.presence[OTHER_DEVICE], "gone in the answer to the leave itself");
   assert.ok(leave.json.presence[DEVICE]);
   assert.ok(!presenceRows().some((r) => r.device_id === OTHER_DEVICE));
@@ -1878,7 +1949,7 @@ await test("poll: last seen is the beat's to write, at most once an hour per per
   db.run("UPDATE members SET last_seen_at = ? WHERE id = ?", Date.now() - 2 * 60 * 60 * 1000, ALICE.id);
   const stale = await seen(ALICE.id);
   await call("/api/poll", { token: MEMBER, device: OTHER_DEVICE });
-  await call("/api/manifest", { token: MEMBER, device: OTHER_DEVICE });
+  await call("/api/files", { token: MEMBER, device: OTHER_DEVICE });
   assert.equal(await seen(ALICE.id), stale);
 });
 
@@ -2165,11 +2236,11 @@ await test("spaces: anyone shares a folder from their My files — it answers th
   assert.deepEqual([jos.owner, jos.members, jos.above], [ALICE.id, [JO.member.id], [ALICE.id]], "who can open it, they are told");
 
   // To anyone who cannot open it, every route is the 404 an id nobody minted gets.
-  const unknown = await call("/api/spaces/s-00000000/manifest", { token: OWNER });
+  const unknown = await call("/api/spaces/s-00000000/files", { token: OWNER });
   assert.equal(unknown.status, 404);
   const routes = [
-    ["GET", "/manifest"],
-    ["PUT", "/manifest"],
+    ["GET", "/files"],
+    ["POST", "/files"],
     ["GET", "/blobs/f-abc123"],
     ["GET", "/blobs/f-abc123/0123456789abcdef"],
     ["GET", "/versions/index"],
@@ -2181,37 +2252,36 @@ await test("spaces: anyone shares a folder from their My files — it answers th
   ];
   for (const [who, token, device] of [["the superadmin", OWNER, DEVICE], ["a member outside it", KIM.token, "d-kim"]]) {
     for (const [method, path] of routes) {
-      const body = method === "PUT" || method === "PATCH" ? { body: {} } : {};
+      const body = method === "PUT" || method === "PATCH" || method === "POST" ? { body: {} } : {};
       const res = await call(`/api/spaces/${FINANCE.id}${path}`, { method, token, device, ...body });
       assert.equal(res.status, 404, `${who}: ${method} ${path}`);
       assert.deepEqual(res.json, unknown.json, "the same answer, to the letter");
     }
   }
-  assert.equal((await call(`/api/spaces/${FINANCE.id}/manifest`, { token: MEMBER })).status, 200, "its owner gets in");
-  assert.equal((await call(`/api/spaces/${FINANCE.id}/manifest`, { token: JO.token, device: "d-jo" })).status, 200, "and the people it is shared with");
+  assert.equal((await call(`/api/spaces/${FINANCE.id}/files`, { token: MEMBER })).status, 200, "its owner gets in");
+  assert.equal((await call(`/api/spaces/${FINANCE.id}/files`, { token: JO.token, device: "d-jo" })).status, 200, "and the people it is shared with");
   for (const bad of ["nope", "s-123", "m-0123abcd", "s-0123ABCD"]) {
-    assert.equal((await call(`/api/spaces/${bad}/manifest`, { token: OWNER })).status, 400, bad);
+    assert.equal((await call(`/api/spaces/${bad}/files`, { token: OWNER })).status, 400, bad);
   }
-  assert.equal((await call(`/api/spaces/${FINANCE.id}/manifest`)).status, 401, "and nobody without a bearer");
+  assert.equal((await call(`/api/spaces/${FINANCE.id}/files`)).status, 401, "and nobody without a bearer");
   assert.equal((await call(`/api/spaces/${FINANCE.id}/nothing`, { token: MEMBER })).status, 404);
   assert.equal((await call("/api/spaces", { method: "DELETE", token: MEMBER })).status, 405);
 
   // One that holds nothing has nothing to restore: deleting it erases it.
   const gone = await call(`/api/spaces/${twin.id}`, { method: "DELETE", token: JO.token, device: "d-jo" });
-  assert.deepEqual(gone.json, { deleted: true, kept: false, purged: 1, remaining: false });
+  assert.deepEqual(gone.json, { deleted: true, kept: false, purged: 0, remaining: false });
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", twin.id), 0);
 });
 
-await test("spaces: a space syncs like the workspace does — its own manifest, blobs and versions under its own prefix — and the poll says where each one is", async () => {
+await test("spaces: a space syncs like the workspace does — its own list, blobs and versions — and the poll says where each one is", async () => {
   const finance = spaceCall(FINANCE.id);
   const jo = { token: JO.token, device: "d-jo" };
-  const sharedBefore = await currentEtag();
-  const got = await finance("/manifest", { token: MEMBER });
+  const sharedBefore = seqNow();
+  const got = await finance("/files", { token: MEMBER });
   assert.equal(got.status, 200);
-  assert.deepEqual(got.json, { version: MANIFEST_VERSION, name: "Finance", seq: 0, files: {}, tombstones: {}, public: {} });
-  const etag0 = got.headers.get("x-manifest-etag");
-  assert.equal(etag0, FINANCE.etag, "the etag the space was made with");
-  assert.equal((await finance(`/manifest?since=${etag0}`, { token: MEMBER })).status, 304);
+  assert.deepEqual(got.json, { files: [], whole: true, seq: 1, name: "Finance", pages: {}, mounts: {} }, "no tags: they are Library's");
+  assert.equal(FINANCE.seq, 1, "the number the space was made with");
+  assert.deepEqual((await finance("/files?since=1", { token: MEMBER })).json, { files: [], seq: 1, name: "Finance" });
 
   const body = "# Budget\n";
   const hash = blobHash(body);
@@ -2221,32 +2291,28 @@ await test("spaces: a space syncs like the workspace does — its own manifest, 
   assert.equal((await call(`/api/blobs/f-budget01/${hash}`, { token: MEMBER })).status, 404, "asking the shared workspace for it by id finds nothing");
   assert.equal((await finance(`/blobs/f-budget01/${hash}`, { token: MEMBER })).text, body);
 
-  const next = manifest(1, { "f-budget01": fileEntry("Budget.md", 1, body) }, { name: "Finance" });
-  const put = await finance("/manifest", { method: "PUT", ...jo, headers: { "x-base-etag": etag0 }, body: next });
+  const next = manifest(1, { "f-budget01": fileEntry("Budget.md", 1, body) });
+  const put = await putList(next, { ...jo, space: FINANCE.id });
   assert.equal(put.status, 200, put.text);
-  const etag1 = put.json.etag;
-  const stale = await finance("/manifest", { method: "PUT", token: MEMBER, headers: { "x-base-etag": etag0 }, body: { ...next, seq: 2 } });
-  assert.equal(stale.status, 412);
-  assert.equal(stale.json.etag, etag1);
-  assert.equal(await currentEtag(), sharedBefore, "the shared manifest did not move");
-  assert.ok(!(await call("/api/manifest", { token: OWNER })).text.includes("Budget"), "…and names nothing in the folder");
+  const seq1 = put.json.seq;
+  assert.equal(seq1, 2);
+  const nothing = { seq: 1, files: {}, tombstones: {}, public: {}, mounts: {} };
+  const stale = await putList(manifest(2, { "f-budget01": fileEntry("Budget.md", 2, "b2") }), { token: MEMBER, space: FINANCE.id, over: nothing });
+  assert.deepEqual([stale.status, stale.json.code], [409, "stale"]);
+  assert.equal(seqNow(), sharedBefore, "the shared list did not move");
+  assert.ok(!JSON.stringify(await listNow(OWNER)).includes("Budget"), "…and names nothing in the folder");
 
-  // One poll says which spaces the caller can open and where each manifest is.
+  // One poll says which spaces the caller can open and the number each list is at.
   db.queries.length = 0;
   const polled = await call("/api/poll", { token: JO.token, device: "d-jo" });
   assert.deepEqual(writes(), [], "still a poll that only reads");
   assert.deepEqual(
-    polled.json.spaces.filter((x) => x.kind !== "private").map((x) => [x.id, x.kind, x.name, x.etag]),
-    [[FINANCE.id, "folder", "Finance", etag1]],
+    polled.json.spaces.filter((x) => x.kind !== "private").map((x) => [x.id, x.kind, x.name, x.seq]),
+    [[FINANCE.id, "folder", "Finance", seq1]],
   );
   assert.deepEqual(polled.json.spaces.find((x) => x.id === FINANCE.id).members, FINANCE.members);
   assert.deepEqual((await polledSpaces(KIM.token, "d-kim")).filter((x) => x.kind !== "private"), [], "somebody outside it is told nothing");
   assert.ok(!(await polledSpaces(OWNER)).some((x) => x.id === FINANCE.id));
-
-  // Where the poll thinks a manifest is gets put right by the next read, when a write's note never landed.
-  db.run("UPDATE spaces SET etag = 'lost' WHERE id = ?", FINANCE.id);
-  await finance("/manifest", { token: MEMBER });
-  assert.equal(db.value("SELECT etag FROM spaces WHERE id = ?", FINANCE.id), etag1);
 
   // The version store is the space's own too.
   const sharedIndex = fake.store.get("versions/index.json")?.etag;
@@ -2257,12 +2323,7 @@ await test("spaces: a space syncs like the workspace does — its own manifest, 
   assert.equal((await finance("/versions/index", { token: MEMBER })).status, 200);
 
   // The home page is the shared workspace's to choose.
-  const home = await finance("/manifest", {
-    method: "PUT",
-    token: MEMBER,
-    headers: { "x-base-etag": etag1 },
-    body: { ...next, seq: 2, public: { front: { file: "f-budget01", root: true, by: "m-1a2b3c4d", at: 1757000000000 } } },
-  });
+  const home = await putList({ ...next, public: { front: { file: "f-budget01", root: true, by: "m-1a2b3c4d", at: 1757000000000 } } }, { token: MEMBER, space: FINANCE.id });
   assert.equal(home.status, 400);
   assert.ok(/home page/.test(home.json.error));
 });
@@ -2282,10 +2343,10 @@ await test("spaces: everyone has a My files of their own — made the first time
   assert.equal((await call("/api/spaces/private", jo)).status, 405);
 
   const priv = spaceCall(mine.id);
-  assert.equal((await priv("/manifest", jo)).status, 200);
-  assert.ok(fake.store.has(`spaces/${mine.id}/manifest.json`));
+  assert.equal((await priv("/files", jo)).status, 200);
+  assert.ok(sectionExists(mine.id));
   for (const [who, token] of [["another member", MEMBER], ["an owner", OWNER]]) {
-    assert.equal((await priv("/manifest", { token })).status, 404, `${who} cannot open it`);
+    assert.equal((await priv("/files", { token })).status, 404, `${who} cannot open it`);
   }
   assert.equal((await priv(`/members/${ALICE.id}`, { method: "PUT", ...jo })).status, 409, "one person, never another");
   assert.equal((await priv(`/members/${JO.member.id}`, { method: "DELETE", ...jo })).status, 409);
@@ -2302,7 +2363,7 @@ await test("spaces: everyone has a My files of their own — made the first time
   // A space is its rows: with no database there is nothing to answer for one.
   for (const bindings of [{ OWNER_TOKEN: KEY, DATA: fake }, { OWNER_TOKEN: KEY, DATA: fake, DB: brokenD1() }]) {
     assert.equal((await call("/api/spaces", { token: OWNER, bindings })).status, 503);
-    assert.equal((await call(`/api/spaces/${own.json.space.id}/manifest`, { token: OWNER, bindings })).status, 503);
+    assert.equal((await call(`/api/spaces/${own.json.space.id}/files`, { token: OWNER, bindings })).status, 503);
   }
 });
 
@@ -2316,7 +2377,7 @@ await test("spaces: everyone on a share adds and takes off people and renames it
   assert.deepEqual(added.json.space.members, [JO.member.id, KIM.member.id].sort());
   const twice = await finance(`/members/${KIM.member.id}`, { method: "PUT", ...jo });
   assert.deepEqual(twice.json.space.members, added.json.space.members, "adding twice is adding once");
-  assert.equal((await finance("/manifest", kim)).status, 200, "and Kim is in, on her next request");
+  assert.equal((await finance("/files", kim)).status, 200, "and Kim is in, on her next request");
   assert.equal((await finance("/members/m-00000000", { method: "PUT", ...jo })).status, 404, "only people in the workspace");
   assert.equal((await finance("/members/nope", { method: "PUT", ...jo })).status, 400);
   assert.equal((await finance(`/members/${KIM.member.id}`, { method: "POST", ...jo })).status, 405);
@@ -2336,13 +2397,13 @@ await test("spaces: everyone on a share adds and takes off people and renames it
   const owner = await finance(`/members/${ALICE.id}`, { method: "DELETE", ...kim });
   assert.equal(owner.status, 409);
   assert.match(owner.json.error, /nothing in a folder is kept from that folder's people/);
-  assert.equal((await finance("/manifest", { token: MEMBER })).status, 200);
+  assert.equal((await finance("/files", { token: MEMBER })).status, 200);
   assert.equal((await finance(`/members/${ALICE.id}`, { method: "PUT", ...kim })).status, 200, "shared with her by name as well, she is on it twice over");
   assert.equal((await finance(`/members/${ALICE.id}`, { method: "DELETE", ...kim })).status, 204, "and that is taken back");
 
   // Kim takes Jo off; then leaves herself, the last one on it.
   assert.equal((await finance(`/members/${JO.member.id}`, { method: "DELETE", ...kim })).status, 204);
-  assert.equal((await finance("/manifest", jo)).status, 404, "to Jo it no longer exists");
+  assert.equal((await finance("/files", jo)).status, 404, "to Jo it no longer exists");
   assert.deepEqual((await polledSpaces(JO.token, "d-jo")).filter((s) => s.id === FINANCE.id), [], "which is how his Mac learns to delete its copy");
   assert.equal((await finance(`/members/${JO.member.id}`, { method: "DELETE", ...kim })).status, 404, "it is not shared with him to take back");
   assert.equal((await finance(`/members/${KIM.member.id}`, { method: "DELETE", ...kim })).status, 204, "the last one leaves like any other");
@@ -2357,11 +2418,11 @@ await test("spaces: everyone on a share adds and takes off people and renames it
   assert.equal((await call(`/api/auth/members/${KIM.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
   assert.deepEqual(db.rows("SELECT space_id FROM space_members WHERE member_id = ?", KIM.member.id), [{ space_id: kims.id }]);
   assert.ok(!(await mySpaces(MEMBER)).find((s) => s.id === FINANCE.id).members.includes(KIM.member.id));
-  assert.equal((await call(`/api/spaces/${hers.id}/manifest`, jo)).status, 200, "what she shared is still open to the people on it");
+  assert.equal((await call(`/api/spaces/${hers.id}/files`, jo)).status, 200, "what she shared is still open to the people on it");
   // Invited again she is the same person: her My files and what she shared are there, what was shared with her is not.
   KIM = await joinAs("kim@example.com", "Kim", "KKKKKKKKKKKKKKKKKKK2", "d-kim");
   assert.deepEqual((await mySpaces(KIM.token, "d-kim")).map((s) => s.id).sort(), [kims.id, hers.id].sort());
-  assert.deepEqual((await call(`/api/spaces/${hers.id}`, { method: "DELETE", token: KIM.token, device: "d-kim" })).json, { deleted: true, kept: false, purged: 1, remaining: false });
+  assert.deepEqual((await call(`/api/spaces/${hers.id}`, { method: "DELETE", token: KIM.token, device: "d-kim" })).json, { deleted: true, kept: false, purged: 0, remaining: false });
 });
 
 await test("spaces: sections are a tree — whoever can open a folder can open what is shared from inside it, a share moves under another folder by a change of its parent, and never inside itself", async () => {
@@ -2381,8 +2442,8 @@ await test("spaces: sections are a tree — whoever can open a folder can open w
   const seen = async (who) => new Map((await mySpaces(who.token, who.device)).map((x) => [x.id, x.parent]));
   assert.deepEqual([...(await seen(jo))].filter(([x]) => [FINANCE.id, inner.id, doc.id].includes(x)).sort(), [[FINANCE.id, null], [inner.id, FINANCE.id], [doc.id, inner.id]].sort());
   assert.deepEqual([...(await seen(kim))].filter(([x]) => [FINANCE.id, inner.id, doc.id].includes(x)).sort(), [[inner.id, null], [doc.id, inner.id]].sort());
-  assert.equal((await call(`/api/spaces/${doc.id}/manifest`, kim)).status, 200);
-  assert.equal((await call(`/api/spaces/${FINANCE.id}/manifest`, kim)).status, 404);
+  assert.equal((await call(`/api/spaces/${doc.id}/files`, kim)).status, 200);
+  assert.equal((await call(`/api/spaces/${FINANCE.id}/files`, kim)).status, 404);
   // Jo shares from inside Finance too, and then anyone who can open Finance places what he made.
   const jos = (await share(JO.token, { name: "Jo's corner", parent: FINANCE.id })).json.space;
   assert.deepEqual([jos.by, jos.owner, jos.above], [JO.member.id, ALICE.id, [ALICE.id, JO.member.id].sort()]);
@@ -2390,9 +2451,9 @@ await test("spaces: sections are a tree — whoever can open a folder can open w
 
   // Taken off Finance, Jo loses everything beneath it that is not shared with him by name.
   assert.equal((await call(`/api/spaces/${FINANCE.id}/members/${JO.member.id}`, { method: "DELETE", token: MEMBER })).status, 204);
-  assert.equal((await call(`/api/spaces/${doc.id}/manifest`, jo)).status, 404);
+  assert.equal((await call(`/api/spaces/${doc.id}/files`, jo)).status, 404);
   assert.equal((await call(`/api/spaces/${inner.id}/members/${JO.member.id}`, { method: "PUT", token: MEMBER })).status, 200);
-  assert.equal((await call(`/api/spaces/${doc.id}/manifest`, jo)).status, 200, "on Q3, he opens the document in it again");
+  assert.equal((await call(`/api/spaces/${doc.id}/files`, jo)).status, 200, "on Q3, he opens the document in it again");
   assert.equal((await seen(jo)).get(inner.id), null, "and Q3 is no longer in a folder he can open");
 
   // A share moves by a change of its parent: Alice takes Q3 out of Finance, to the top of her My files.
@@ -2402,7 +2463,7 @@ await test("spaces: sections are a tree — whoever can open a folder can open w
   }
   assert.equal((await place(FINANCE.id, inner.id)).status, 400, "a folder does not go inside what is inside it");
   assert.equal((await place(inner.id, alices.id, kim)).status, 403, "Kim cannot open the folder it sits in, so it is not hers to move");
-  const mountsOf = async (id) => (await call(`/api/spaces/${id}/manifest`, { token: MEMBER })).json.mounts ?? {};
+  const mountsOf = async (id) => (await call(`/api/spaces/${id}/files`, { token: MEMBER })).json.mounts ?? {};
   assert.deepEqual((await mountsOf(FINANCE.id))[inner.id], { dir: "", rev: 1, by: ALICE.id }, "Finance's manifest says where Q3 sits in it");
   assert.equal((await mountsOf(inner.id))[FINANCE.id], undefined, "a move that was refused wrote nothing");
   const moved = await call(`/api/spaces/${inner.id}`, { method: "PATCH", token: MEMBER, body: { parent: alices.id, dir: "Work/2026" } });
@@ -2470,22 +2531,20 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   const body = "# Plan\n";
   const hash = blobHash(body);
   await plans(`/blobs/f-plan0001/${hash}`, { method: "PUT", token: MEMBER, body });
-  // Sharing a document from inside it wrote where that sits: its manifest says so, and has moved on.
-  const held0 = await plans("/manifest", { token: MEMBER });
-  assert.deepEqual(held0.json.mounts, { [doc]: { dir: "", rev: 1, by: ALICE.id } });
-  const put = await plans("/manifest", {
-    method: "PUT",
-    token: MEMBER,
-    headers: { "x-base-etag": held0.headers.get("x-manifest-etag") },
-    body: manifest(1, { "f-plan0001": fileEntry("Plan.md", 1, body) }, { name: "Q3", mounts: held0.json.mounts, public: { "q3-plan": { file: "f-plan0001", by: ALICE.id, at: 1757000000000 } } }),
-  });
+  // Sharing a document from inside it wrote where that sits: its list says so, and has moved on.
+  const held0 = await listNow(MEMBER, PLANS.id);
+  assert.deepEqual(held0.mounts, { [doc]: { dir: "", rev: 1, by: ALICE.id } });
+  const put = await putList(
+    manifest(1, { "f-plan0001": fileEntry("Plan.md", 1, body) }, { mounts: held0.mounts, public: { "q3-plan": { file: "f-plan0001", by: ALICE.id, at: 1757000000000 } } }),
+    { token: MEMBER, space: PLANS.id },
+  );
   assert.equal(put.status, 200, put.text);
   assert.equal((await call("/q3-plan", { device: null })).status, 200, "its page answers");
   const others = () => [...fake.store.keys()].filter((k) => !k.startsWith(`spaces/${PLANS.id}/`)).sort();
   const before = others();
   const stored = () => [...fake.store.keys()].filter((k) => k.startsWith(`spaces/${PLANS.id}/`)).sort();
   const held = stored();
-  const sharedBefore = await currentEtag();
+  const sharedBefore = seqNow();
 
   assert.equal((await plans("", { method: "DELETE", token: OWNER })).status, 404, "not an owner's to delete: to them there is no such thing");
   assert.equal((await plans("", { method: "DELETE", ...kim })).status, 403, "nor somebody's it is shared with");
@@ -2495,7 +2554,7 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   assert.equal(db.value("SELECT COUNT(*) FROM space_members WHERE space_id = ?", PLANS.id), 1, "and so are its people");
   // Nobody opens it, or what sat in it; to the people it was shared with it is simply gone.
   for (const who of [{ token: MEMBER }, kim]) {
-    for (const id of [PLANS.id, doc]) assert.equal((await call(`/api/spaces/${id}/manifest`, who)).status, 404);
+    for (const id of [PLANS.id, doc]) assert.equal((await call(`/api/spaces/${id}/files`, who)).status, 404);
   }
   assert.deepEqual((await polledSpaces(KIM.token, "d-kim")).filter((x) => [PLANS.id, doc].includes(x.id)), []);
   assert.equal((await call("/q3-plan", { device: null })).status, 404, "its page stops answering");
@@ -2514,21 +2573,21 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   assert.equal(back.status, 200, back.text);
   assert.deepEqual([back.json.space.members, back.json.space.parent, back.json.space.deletedAt], [[KIM.member.id], FINANCE.id, undefined]);
   assert.equal((await plans("/restore", { method: "POST", token: MEMBER })).status, 404, "it is not deleted to restore");
-  for (const id of [PLANS.id, doc]) assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 200);
+  for (const id of [PLANS.id, doc]) assert.equal((await call(`/api/spaces/${id}/files`, kim)).status, 200);
   assert.equal((await call("/q3-plan", { device: null })).status, 200);
   assert.deepEqual(others(), before, "nothing else in the bucket was touched");
-  assert.equal(await currentEtag(), sharedBefore);
+  assert.equal(seqNow(), sharedBefore);
 
   // A share deleted while the folder it sits in is deleted stays so when the folder comes back.
   assert.equal((await call(`/api/spaces/${doc}`, { method: "DELETE", token: MEMBER })).json.kept, false, "the document's section holds nothing: erased at once");
   const early = (await share(MEMBER, { name: "Early", parent: PLANS.id })).json.space;
-  const earlyManifest = await call(`/api/spaces/${early.id}/manifest`, { method: "PUT", token: MEMBER, headers: { "x-base-etag": early.etag }, body: manifest(1, { "f-early001": fileEntry("e.md", 1, "e") }, { name: "Early" }) });
+  const earlyManifest = await putList(manifest(1, { "f-early001": fileEntry("e.md", 1, "e") }), { token: MEMBER, space: early.id });
   assert.equal(earlyManifest.status, 200);
   assert.equal((await call(`/api/spaces/${early.id}`, { method: "DELETE", token: MEMBER })).json.kept, true);
   db.run("UPDATE spaces SET deleted_at = deleted_at - 1000 WHERE id = ?", early.id);
   assert.equal((await plans("", { method: "DELETE", token: MEMBER })).json.kept, true);
   assert.equal((await plans("/restore", { method: "POST", token: MEMBER })).status, 200);
-  assert.equal((await call(`/api/spaces/${early.id}/manifest`, { token: MEMBER })).status, 404, "deleted on its own, it is restored on its own");
+  assert.equal((await call(`/api/spaces/${early.id}/files`, { token: MEMBER })).status, 404, "deleted on its own, it is restored on its own");
   assert.equal((await call(`/api/spaces/${early.id}/restore`, { method: "POST", token: MEMBER })).status, 200);
 
   // Thirty days on the sweep erases it: what it stored, what sat in it, then its rows.
@@ -2549,10 +2608,10 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   await sweep();
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id IN (?, ?)", PLANS.id, early.id), 0);
   assert.equal(db.value("SELECT COUNT(*) FROM space_members WHERE space_id = ?", PLANS.id), 0);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE space_id = ?", PLANS.id), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE space_id = ?", PLANS.id), 0);
   assert.deepEqual([...fake.store.keys()].filter((k) => k.startsWith(`spaces/${PLANS.id}/`) || k.startsWith(`spaces/${early.id}/`)), []);
   assert.deepEqual((await polledSpaces(MEMBER)).filter((x) => x.deletedAt !== undefined), []);
-  assert.ok(fake.store.has(`spaces/${FINANCE.id}/manifest.json`), "the folder it sat in is as it was");
+  assert.ok(sectionExists(FINANCE.id), "the folder it sat in is as it was");
   assert.equal((await call(`/api/spaces/${FINANCE.id}`, { method: "DELETE", token: MEMBER })).json.kept, true);
 });
 
@@ -2772,12 +2831,7 @@ await test("notifications: one shows only while its reader can open what it is a
   const sherin = (await call("/api/meta", { token: OWNER })).json.you.memberId;
   const rule = (await share(MEMBER, { name: "Rule", members: [JO.member.id, KIM.member.id] })).json.space;
   const about = async (who) => (await notified(...who)).notifications.filter((n) => n.space === rule.id).map((n) => n.kind).sort();
-  const put = await call(`/api/spaces/${rule.id}/manifest`, {
-    method: "PUT",
-    token: MEMBER,
-    headers: { "x-base-etag": rule.etag },
-    body: manifest(1, { "f-rule0001": fileEntry("r.md", 1, "r") }, { name: "Rule" }),
-  });
+  const put = await putList(manifest(1, { "f-rule0001": fileEntry("r.md", 1, "r") }), { token: MEMBER, space: rule.id });
   assert.equal(put.status, 200, put.text);
 
   // A mention in it reaches the people who can open it, and nobody else.
@@ -2822,20 +2876,20 @@ await test("notifications: one shows only while its reader can open what it is a
   assert.equal(db.value("SELECT COUNT(*) FROM notifications"), 0);
 });
 
-await test("poll: a database that fails past the sign-in costs presence, leases, spaces and what is unread, never the etag", async () => {
-  const etag = await currentEtag();
-  for (const pattern of [/presence|leases|space/, /notifications/]) {
+await test("poll: a database that fails past the sign-in and the list's number costs presence, leases, spaces and what is unread, never the number", async () => {
+  const at = seqNow();
+  for (const pattern of [/presence|leases|spaces|space_members/, /notifications/]) {
     const bindings = { OWNER_TOKEN: KEY, DATA: fake, DB: failingPast(pattern) };
     const read = await call("/api/poll", { token: OWNER, bindings });
     assert.equal(read.status, 200, "presence is never on the sync path");
-    assert.equal(read.json.manifestEtag, etag);
+    assert.equal(read.json.seq, at);
     assert.deepEqual(read.json.presence, {});
     assert.equal(read.json.leases, null, "not 'nobody holds anything' — the database could not say");
     assert.equal(read.json.spaces, null, "nor which spaces they are in");
     assert.equal(read.json.notifications, null, "nor how many of their notifications are unread: not none");
     const beat = await call("/api/poll", { method: "POST", token: OWNER, bindings, body: { name: "Mac", path: "Home.md" } });
     assert.equal(beat.status, 200, "…not even when it carries a beat nobody can write");
-    assert.equal(beat.json.manifestEtag, etag);
+    assert.equal(beat.json.seq, at);
     assert.deepEqual(beat.json.presence, {});
     assert.equal(beat.json.leases, null, "no lease is no lock, and never a refused poll");
     assert.equal(beat.json.notifications, null);
@@ -2848,16 +2902,10 @@ let FOUNDERS;
 /** Make a private library, as a device does: it mints the id. */
 const library = (token, { name, members = [], id = shareId(), ...more }, device = DEVICE) =>
   call("/api/spaces", { method: "POST", token, device, body: { id, kind: "team", name, members, ...more } });
-/** Put one document in a space, over whatever its manifest holds. */
+/** Put one document in a space, over whatever its list holds. */
 async function fill(id, who, name, file = "f-note0001") {
-  const got = await call(`/api/spaces/${id}/manifest`, who);
-  assert.equal(got.status, 200, got.text);
-  const put = await call(`/api/spaces/${id}/manifest`, {
-    method: "PUT",
-    ...who,
-    headers: { "x-base-etag": got.headers.get("x-manifest-etag") },
-    body: manifest(got.json.seq + 1, { ...got.json.files, [file]: fileEntry("Note.md", 1, name) }, { name, mounts: got.json.mounts ?? {} }),
-  });
+  const got = await listNow(who.token, id, who.device);
+  const put = await putList({ ...got, files: { ...got.files, [file]: fileEntry("Note.md", 1, name) } }, { ...who, space: id, over: got });
   assert.equal(put.status, 200, put.text);
 }
 
@@ -2876,7 +2924,7 @@ await test("libraries: anyone makes a private library — a section of its own w
   );
   assert.deepEqual(FOUNDERS.members, [ALICE.id, JO.member.id].sort(), "its maker is one of its people");
   assert.deepEqual(FOUNDERS.above, []);
-  assert.ok(fake.store.has(`spaces/${id}/manifest.json`));
+  assert.ok(sectionExists(id));
   // Whoever she named is told, by the notification a share tells them with; she is not.
   assert.deepEqual((await notified(...Object.values(jo))).notifications.map(plain), [{ kind: "shared", actor: ALICE.id, space: id, read: false }]);
   assert.deepEqual(await notified(MEMBER), { notifications: [], unread: 0 });
@@ -2914,7 +2962,7 @@ await test("libraries: anyone makes a private library — a section of its own w
   const kims = await library(KIM.token, { name: "Founders" }, "d-kim");
   assert.equal(kims.status, 201, "Kim cannot open Alice's, so nothing tells her there is one");
   assert.deepEqual(kims.json.space.members, [KIM.member.id], "a library of one");
-  assert.deepEqual((await call(`/api/spaces/${kims.json.space.id}`, { method: "DELETE", ...kim })).json, { deleted: true, kept: false, purged: 1, remaining: false }, "holding nothing, it is erased at once");
+  assert.deepEqual((await call(`/api/spaces/${kims.json.space.id}`, { method: "DELETE", ...kim })).json, { deleted: true, kept: false, purged: 0, remaining: false }, "holding nothing, it is erased at once");
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", kims.json.space.id), 0);
   // It sits in no section, and only people here are in it.
   for (const more of [{ parent: (await myFiles(MEMBER)).id }, { dir: "Work" }, { was: "Work/Founders" }]) {
@@ -2928,13 +2976,13 @@ await test("libraries: anyone makes a private library — a section of its own w
   // Its people sync it, and are told of it by the poll. Nobody else is told anything: not an owner, not the superadmin.
   await fill(id, jo, "Founders");
   for (const who of [{ token: MEMBER }, jo]) {
-    assert.equal((await call(`/api/spaces/${id}/manifest`, who)).status, 200);
+    assert.equal((await call(`/api/spaces/${id}/files`, who)).status, 200);
     const listed = (await polledSpaces(who.token, who.device)).find((x) => x.id === id);
     assert.deepEqual([listed.kind, listed.parent, listed.members], ["team", null, FOUNDERS.members]);
   }
   for (const who of [{ token: OWNER }, kim]) {
     for (const [path, method, body] of [
-      ["/manifest", "GET"],
+      ["/files", "GET"],
       ["", "PATCH", { name: "Ours" }],
       ["", "DELETE"],
       ["/restore", "POST"],
@@ -2958,7 +3006,7 @@ await test("libraries: anyone makes a private library — a section of its own w
   );
   const kimsView = (await mySpaces(KIM.token, "d-kim")).find((x) => x.id === pack.json.space.id);
   assert.deepEqual([kimsView.parent, kimsView.owner], [null, ""], "Kim is told nothing of where it sits");
-  assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 404);
+  assert.equal((await call(`/api/spaces/${id}/files`, kim)).status, 404);
 
   // Any of its people renames it. It is never placed in a folder.
   const renamed = await call(`/api/spaces/${id}`, { method: "PATCH", ...jo, body: { name: "Founding team" } });
@@ -2971,9 +3019,9 @@ await test("libraries: anyone makes a private library — a section of its own w
 
   // Any of them adds and removes people, and leaves — but the last of them: a library is never nobody's.
   assert.equal((await call(`/api/spaces/${id}/members/${KIM.member.id}`, { method: "PUT", ...jo })).status, 200);
-  assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 200);
+  assert.equal((await call(`/api/spaces/${id}/files`, kim)).status, 200);
   assert.equal((await call(`/api/spaces/${id}/members/${KIM.member.id}`, { method: "DELETE", ...kim })).status, 204, "Kim leaves");
-  assert.equal((await call(`/api/spaces/${id}/manifest`, kim)).status, 404);
+  assert.equal((await call(`/api/spaces/${id}/files`, kim)).status, 404);
   assert.equal((await call(`/api/spaces/${id}/members/${JO.member.id}`, { method: "DELETE", token: MEMBER })).status, 204);
   const last = await call(`/api/spaces/${id}/members/${ALICE.id}`, { method: "DELETE", token: MEMBER });
   assert.deepEqual(
@@ -2981,7 +3029,7 @@ await test("libraries: anyone makes a private library — a section of its own w
     [409, "A private library always has somebody in it, so its last person cannot leave. Add somebody else first, or delete the library."],
   );
   assert.deepEqual(db.rows("SELECT member_id FROM space_members WHERE space_id = ?", id), [{ member_id: ALICE.id }]);
-  assert.equal((await call(`/api/spaces/${id}/manifest`, { token: MEMBER })).status, 200, "and she has lost nothing of it");
+  assert.equal((await call(`/api/spaces/${id}/files`, { token: MEMBER })).status, 200, "and she has lost nothing of it");
   assert.equal((await call(`/api/spaces/${id}/members/${JO.member.id}`, { method: "PUT", token: MEMBER })).status, 200);
 });
 
@@ -2991,13 +3039,13 @@ await test("libraries: deleted by any of its people, a private library is kept t
   const id = FOUNDERS.id;
   const pack = db.value("SELECT id FROM spaces WHERE parent = ?", id);
   const held = [...fake.store.keys()].filter((k) => k.startsWith(`spaces/${id}/`)).sort();
-  assert.equal((await call(`/api/spaces/${pack}/manifest`, kim)).status, 200);
+  assert.equal((await call(`/api/spaces/${pack}/files`, kim)).status, 200);
 
   const gone = await call(`/api/spaces/${id}`, { method: "DELETE", ...jo });
   assert.deepEqual(gone.json, { deleted: true, kept: true });
   assert.deepEqual([...fake.store.keys()].filter((k) => k.startsWith(`spaces/${id}/`)).sort(), held, "everything it stored is still stored");
-  for (const who of [{ token: MEMBER }, jo]) assert.equal((await call(`/api/spaces/${id}/manifest`, who)).status, 404);
-  assert.equal((await call(`/api/spaces/${pack}/manifest`, kim)).status, 404, "what was shared from it went with it");
+  for (const who of [{ token: MEMBER }, jo]) assert.equal((await call(`/api/spaces/${id}/files`, who)).status, 404);
+  assert.equal((await call(`/api/spaces/${pack}/files`, kim)).status, 404, "what was shared from it went with it");
   // Its people are told it can be restored: it, not what sat in it. Nobody else hears of it.
   for (const who of [{ token: MEMBER }, jo]) {
     const told = (await polledSpaces(who.token, who.device)).filter((x) => x.deletedAt !== undefined && x.kind === "team");
@@ -3015,8 +3063,8 @@ await test("libraries: deleted by any of its people, a private library is kept t
   const back = await call(`/api/spaces/${id}/restore`, { method: "POST", token: MEMBER });
   assert.equal(back.status, 200, back.text);
   assert.deepEqual([back.json.space.kind, back.json.space.members, back.json.space.deletedAt], ["team", FOUNDERS.members, undefined]);
-  assert.equal((await call(`/api/spaces/${id}/manifest`, jo)).status, 200);
-  assert.equal((await call(`/api/spaces/${pack}/manifest`, kim)).status, 200, "and what sat in it is back with it");
+  assert.equal((await call(`/api/spaces/${id}/files`, jo)).status, 200);
+  assert.equal((await call(`/api/spaces/${pack}/files`, kim)).status, 200, "and what sat in it is back with it");
 });
 
 await test("libraries: left with nobody — its last person removed from the workspace, a private library is marked deleted with every share in it, the superadmin is told, and takes it over or the sweep erases it", async () => {
@@ -3052,9 +3100,9 @@ await test("libraries: left with nobody — its last person removed from the wor
     assert.ok(at >= before && at <= Date.now(), s.name);
   }
   assert.equal(db.value("SELECT COUNT(*) FROM space_members WHERE space_id IN (?, ?, ?)", board.id, scratch.id, old.id), 0);
-  assert.equal((await call(`/api/spaces/${minutes.id}/manifest`, kim)).status, 404, "what was shared from one goes with it");
+  assert.equal((await call(`/api/spaces/${minutes.id}/files`, kim)).status, 404, "what was shared from one goes with it");
   assert.equal(db.value("SELECT COUNT(*) FROM leases WHERE space_id = ?", minutes.id), 0, "and nobody holds a document in it");
-  assert.ok(fake.store.has(`spaces/${board.id}/manifest.json`), "everything it stored is still stored");
+  assert.ok(sectionExists(board.id), "everything it stored is still stored");
 
   // The superadmin is told of each, by name: they cannot open it, so nothing else would name it. Nobody else is told.
   const told = await notified(OWNER);
@@ -3093,8 +3141,8 @@ await test("libraries: left with nobody — its last person removed from the wor
   const mine = await call(`/api/spaces/${board.id}/adopt`, { method: "POST", token: OWNER });
   assert.equal(mine.status, 200, mine.text);
   assert.deepEqual([mine.json.space.kind, mine.json.space.name, mine.json.space.members, mine.json.space.deletedAt], ["team", "Board", [sherin], undefined]);
-  assert.equal((await call(`/api/spaces/${board.id}/manifest`, { token: OWNER })).status, 200);
-  assert.equal((await call(`/api/spaces/${minutes.id}/manifest`, kim)).status, 200, "what was shared from it is shared again");
+  assert.equal((await call(`/api/spaces/${board.id}/files`, { token: OWNER })).status, 200);
+  assert.equal((await call(`/api/spaces/${minutes.id}/files`, kim)).status, 200, "what was shared from it is shared again");
   assert.deepEqual((await call(`/api/spaces/${board.id}/adopt`, { method: "POST", token: OWNER })).json.space.members, [sherin], "asked twice, the same answer");
   assert.deepEqual((await notified(OWNER)).notifications.map((n) => n.name), ["Scratch"], "and what was said of it is said no more");
   assert.deepEqual((await call("/api/spaces/unowned", { token: OWNER })).json.libraries.map((l) => l.name).sort(), ["Old", "Scratch"]);
@@ -3236,8 +3284,11 @@ await test(`the browser version: ${bundlePath ? "its page, scripts and frame pag
 });
 
 await test(`public: the landing page; robots, icons, the OG image, fonts and the page's modules (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); anything else a 404 page`, async () => {
-  // The map the validation test left names a root page whose blob never
-  // arrived: the domain root IS that page, and it is not there yet.
+  // A map whose root page's blob never arrived: the domain root IS that
+  // page, and it is not there yet.
+  const unsent = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1"), "f-home": fileEntry("Home.md", 1, "home") };
+  const pages = { k7m2p9qx: { file: "f-doc1", by: "m-1a2b3c4d", at: 1757000000000 }, home: { file: "f-home", root: true, by: "m-1a2b3c4d", at: 1757000000000 } };
+  assert.equal((await putList(manifest(0, unsent, { public: pages }))).status, 200);
   const root = await pub("/");
   assert.equal(root.status, 404);
   assert.match(root.headers.get("content-type"), /text\/html/);
@@ -3262,7 +3313,7 @@ await test(`public: the landing page; robots, icons, the OG image, fonts and the
 
   if (bundlePath) await webDirectory(fonts);
 
-  // The map the validation test left: a note whose blob was never uploaded.
+  // The same map: a note whose blob was never uploaded.
   for (const p of ["/k7m2p9qx", "/k7m2p9qx/plan", "/k7m2p9qx/raw", "/nope", "/__web/x/app.js", "/raw"]) {
     const res = await pub(p);
     assert.equal(res.status, 404, p);
@@ -3279,11 +3330,11 @@ await test(`public: the landing page; robots, icons, the OG image, fonts and the
   assert.equal((await call("/api/nope")).status, 401, "auth comes before routing");
 });
 
-let seedEtag;
-await test("public: the seed workspace loads through the API — blobs upload, the manifest lands on the binding", async () => {
-  seedEtag = await seedThroughApi(worker, env, { token: OWNER });
-  assert.equal(await currentEtag(), seedEtag);
-  const stored = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+let seedSeq;
+await test("public: the seed workspace loads through the API — blobs upload, the list lands on the binding", async () => {
+  seedSeq = await seedThroughApi(worker, env, { token: OWNER });
+  assert.equal(seqNow(), seedSeq);
+  const stored = (await listNow(OWNER));
   assert.equal(Object.keys(stored.files).length, Object.keys(SEED_FILES).length);
   assert.equal(stored.public.home.root, true);
   assert.equal(stored.files[fidOf("Sizes.md")].path, "Sizes.md");
@@ -3573,14 +3624,14 @@ await test("public: every page the worker draws goes out under the page policy, 
   }
 
   // The API's answers too: JSON, a stored file's bytes, a refusal.
-  const manifest = await call("/api/manifest", { token: OWNER });
-  assert.equal(manifest.headers.get("x-content-type-options"), "nosniff");
-  const [fid, entry] = Object.entries(manifest.json.files)[0];
+  const list = await call("/api/files", { token: OWNER });
+  assert.equal(list.headers.get("x-content-type-options"), "nosniff");
+  const { id: fid, ...entry } = list.json.files.find((f) => f.gone === undefined);
   const blob = await call(`/api/blobs/${fid}/${entry.hash}`, { token: OWNER });
   assert.equal(blob.status, 200);
   assert.equal(blob.headers.get("x-content-type-options"), "nosniff", "a stored file is never sniffed into a script");
   assert.equal(blob.headers.get("content-security-policy"), null, "the page policy is a page's");
-  assert.equal((await call("/api/manifest")).headers.get("x-content-type-options"), "nosniff", "a 401");
+  assert.equal((await call("/api/files")).headers.get("x-content-type-options"), "nosniff", "a 401");
   assert.equal((await pub("/home", { method: "POST", body: "x" })).headers.get("x-content-type-options"), "nosniff", "a 405");
 });
 
@@ -3604,7 +3655,7 @@ await test("public: links between notes rewrite to their pages or fall back to t
   assert.ok(plan.text.includes('<a href="/ideas">ideas</a>'));
 });
 
-await test("public: the root page serves at /; renders cache under the manifest's etag and re-key when it moves; the landing page when the map names no root", async () => {
+await test("public: the root page serves at /; renders cache under the list's number and re-key when it moves; the landing page when the map names no root", async () => {
   const root = await pub("/");
   assert.equal(root.status, 200);
   assert.ok(root.text.includes("<title>Home</title>") && root.text.includes("<h1>Home</h1>"));
@@ -3618,7 +3669,7 @@ await test("public: the root page serves at /; renders cache under the manifest'
   try {
     const first = await pub("/sizes");
     assert.equal(first.headers.get("cache-control"), "no-cache", "the browser is never told to keep a page");
-    assert.deepEqual(cache.puts, [`https://cache.doklin/${webTag}/${seedEtag}/sizes`], "keyed by the web tag, the manifest's etag and the path");
+    assert.deepEqual(cache.puts, [`https://cache.doklin/${webTag}/${seedSeq}/sizes`], "keyed by the web tag, the list's number and the path");
     assert.equal(cache.store.get(cache.puts[0]).headers.get("cache-control"), "public, max-age=86400", "the cache keeps it for a day");
     const again = await pub("/sizes");
     assert.equal(cache.hits, 1, "the second read is a cache hit");
@@ -3627,15 +3678,15 @@ await test("public: the root page serves at /; renders cache under the manifest'
     await pub("/sizes?v=md");
     assert.equal(cache.puts.length, 2, "the query is part of the key");
     assert.equal((await pub("/nope")).status, 404);
-    assert.equal(cache.puts.length, 2, "an address nobody holds is not kept: a space could claim it without this manifest moving");
+    assert.equal(cache.puts.length, 2, "an address nobody holds is not kept: a space could claim it without this list moving");
     assert.equal((await pub("/sizes/nope")).status, 404);
-    assert.equal(cache.puts.length, 3, "a 404 under an address this manifest holds is cached too");
+    assert.equal(cache.puts.length, 3, "a 404 under an address this list holds is cached too");
     assert.equal((await pub("/robots.txt")).status, bundlePath ? 200 : 404);
     assert.equal(cache.puts.length, 3, "an asset path never goes through the cache");
 
-    // The manifest moves: every URL gets a new key, and nothing stale can be served.
-    const current = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-    const moved = await putManifest({
+    // The list moves: every URL gets a new key, and nothing stale can be served.
+    const current = (await listNow(OWNER));
+    const moved = await putList({
       ...current,
       seq: current.seq + 1,
       public: { ...current.public, sizes: { ...current.public.sizes, title: "Measurements" } },
@@ -3643,30 +3694,30 @@ await test("public: the root page serves at /; renders cache under the manifest'
     assert.equal(moved.status, 200);
     const renamed = await pub("/sizes");
     assert.ok(renamed.text.includes("<title>Measurements</title>"), "the new title, not the cached page");
-    assert.equal(cache.puts[cache.puts.length - 1], `https://cache.doklin/${webTag}/${moved.json.etag}/sizes`);
+    assert.equal(cache.puts[cache.puts.length - 1], `https://cache.doklin/${webTag}/${moved.json.seq}/sizes`);
     assert.equal(cache.hits, 1, "nothing under the old key was served");
   } finally {
     delete globalThis.caches;
   }
 
   // No root page: the landing page.
-  const current = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+  const current = (await listNow(OWNER));
   const withoutRoot = { ...current.public, home: { ...current.public.home, root: false } };
-  assert.equal((await putManifest({ ...current, seq: current.seq + 1, public: withoutRoot })).status, 200);
+  assert.equal((await putList({ ...current, seq: current.seq + 1, public: withoutRoot })).status, 200);
   const landing = await pub("/");
   assert.ok(landing.text.includes("<h1>Notes</h1>") && landing.text.includes("Download Doklin"));
   assert.equal((await pub("/home")).status, 200, "the page is still there under its slug");
 
   // The home page's document is deleted: no page outlives its file, so its
   // page goes in the same write, and the domain root is the landing page.
-  const now = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+  const now = (await listNow(OWNER));
   const { [fidOf("Home.md")]: home, ...files } = now.files;
   const { home: _page, ...pages } = now.public;
   const deleted = { ...now, seq: now.seq + 1, files, tombstones: { [fidOf("Home.md")]: { path: home.path, rev: home.rev + 1, ts: Date.now(), by: "m-1a2b3c4d" } } };
-  const kept = await putManifest({ ...deleted, public: { ...pages, home: { ...now.public.home, root: true } } });
+  const kept = await putList({ ...deleted, public: { ...pages, home: { ...now.public.home, root: true } } });
   assert.equal(kept.status, 400, "a page of a file that is gone is refused");
   assert.equal(kept.json.error, "the page at home shows a file that is not here");
-  assert.equal((await putManifest({ ...deleted, public: pages })).status, 200);
+  assert.equal((await putList({ ...deleted, public: pages })).status, 200);
   assert.ok((await pub("/")).text.includes("Download Doklin"), "the landing page");
   assert.equal((await pub("/home")).status, 404, "nothing is published there now");
 });
@@ -3675,8 +3726,8 @@ await test("public: the root page serves at /; renders cache under the manifest'
 
 // An agent has no copy of the folder, so everything below is the worker
 // itself reading and changing the workspace. "A Mac" in these tests is what a
-// Mac is to the worker: blobs PUT under /api/blobs, then the manifest
-// compare-and-swapped — the owner's token doing what the engine does.
+// Mac is to the worker: blobs PUT under /api/blobs, then its change sent over
+// the rows it read — the owner's token doing what the engine does.
 
 const HOUR = 60 * 60 * 1000;
 const ORIGIN = "https://notes.example.com";
@@ -3710,9 +3761,8 @@ const as = (agent) => (path, opts = {}) => call(path, { token: agent.token, devi
  *  the one before off (`sentAgain`, changes.ts). */
 const AGAIN = { "x-doklin-again": "1" };
 
-/* What the bucket holds, read directly — never the worker's own answer. */
-const storedManifest = () => JSON.parse(fake.store.get("manifest.json").bytes.toString("utf8"));
-const etagNow = () => fake.store.get("manifest.json").etag;
+/* What the database holds, read directly — never the worker's own answer. */
+const storedManifest = () => storedList("");
 /** `[fid, entry]` of the file at a path, or undefined. */
 const entryAt = (m, p) => Object.entries(m.files).find(([, f]) => f.path === p);
 const pathsOf = (m) => Object.values(m.files).map((f) => f.path).sort();
@@ -3722,17 +3772,18 @@ const textAt = (p) => {
   return hit ? fake.store.get(`blobs/${hit[0]}/${hit[1].hash}`)?.bytes.toString("utf8") : undefined;
 };
 const blobKeys = () => [...fake.store.keys()].filter((k) => k.startsWith("blobs/"));
-/** Every blob the manifest names. */
+/** Every blob the list names. */
 const liveBlobKeys = (m) => new Set(Object.entries(m.files).map(([fid, f]) => `blobs/${fid}/${f.hash}`));
 
 let macFiles = 0;
 /**
- * A Mac's write: its blobs go up first, then the manifest is compare-and-
- * swapped over what is there. `change` edits the current manifest, with
+ * A Mac's write: its blobs go up first, then its change goes over what is
+ * there. `change` edits the current list (a manifest's shape), with
  * `put(path, content, extra)` to add a file or give one new content.
+ * Answers the list's number after.
  */
 async function macWrite(change) {
-  const m = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+  const m = await listNow(OWNER);
   const uploads = [];
   const put = (p, content, extra = {}) => {
     const bytes = Buffer.from(content);
@@ -3748,21 +3799,24 @@ async function macWrite(change) {
     const stored = await call(`/api/blobs/${u.fid}/${u.hash}`, { method: "PUT", token: OWNER, body: u.bytes });
     assert.equal(stored.status, 200, stored.text);
   }
-  m.seq += 1;
-  const res = await putManifest(m);
+  const res = await putList(m);
   assert.equal(res.status, 200, res.text);
-  return res.json.etag;
+  return res.json.seq;
 }
+/** Thirty days on for a section's gone rows: the next change ages them out. */
+const monthOn = (space = "") => db.run("UPDATE files SET gone_at = gone_at - 31 * 86400000 WHERE space_id = ? AND gone = 1", space);
 /** Start from a workspace holding exactly these files — `{path: content}` —
- *  and no tags. */
-const freshWorkspace = (files, extra = {}) =>
-  macWrite((m, put) => {
+ *  and no tags: what an earlier one deleted is a month gone. */
+const freshWorkspace = (files, extra = {}) => {
+  monthOn();
+  return macWrite((m, put) => {
     m.files = {};
     m.tombstones = {};
     m.public = {};
     delete m.tags;
     for (const [p, content] of Object.entries(files)) put(p, content, extra[p] ?? {});
   });
+};
 /** A move's `links` where no note links to what moved: none written, none left. */
 const NO_LINKS = { rewritten: 0, left: 0 };
 /** The sidecar as the app writes one: a header, then a record a line. */
@@ -3859,7 +3913,7 @@ await test("agents: the owner adds one with its first code; the code is redeemed
     assert.equal((await call("/api/auth/agents", { method: "POST", token: OWNER, bindings, body: { name: "X", scopes: [], codeHash: sha256("x"), expiresAt: Date.now() + HOUR } })).status, 503);
     assert.equal((await call(`/api/auth/agents/${agent.id}`, { method: "DELETE", token: OWNER, bindings })).status, 503);
     assert.equal((await call("/api/agent/me", { token, device: null, bindings })).status, 503);
-    assert.equal((await call("/api/manifest", { token: OWNER, bindings })).status, 503, "nor does anybody sync");
+    assert.equal((await call("/api/files", { token: OWNER, bindings })).status, 503, "nor does anybody sync");
   }
   assert.equal((await call("/api/agent/me", { token, device: null })).status, 200, "and with it back, nothing was lost");
 
@@ -3918,14 +3972,15 @@ await test("agents: the owner adds one with its first code; the code is redeemed
   });
 
   // "Last used" is a date in a list: the first request writes it, and then
-  // nothing does for an hour — a request is one row read and no write.
+  // nothing does for an hour — a request reads its token, the section's row
+  // and the path it asks for, and writes nothing.
   const used = db.value("SELECT last_used_at FROM agents WHERE id = ?", agent.id);
   assert.ok(used >= before, "the first request said the agent was here");
   db.queries.length = 0;
   assert.equal((await call("/api/agent/doc?path=Library/Nowhere/at-all", { token, device: null })).status, 404);
   assert.ok(
-    db.queries.length === 1 && /^\s*SELECT/i.test(db.queries[0]),
-    `a request in Library, within the hour, is one read: ${db.queries.join(" | ")}`,
+    db.queries.length === 3 && db.queries.every((q) => /^\s*SELECT/i.test(q)),
+    `a request in Library, within the hour, is three reads: ${db.queries.join(" | ")}`,
   );
   db.run("UPDATE agents SET last_used_at = ? WHERE id = ?", Date.now() - 2 * HOUR, agent.id);
   await call("/api/agent/me", { token, device: null });
@@ -4078,7 +4133,7 @@ await test("agents: the gate — an agent's token is answered on /api/agent and 
   await freshWorkspace({ "Gate/note.md": "# Note\n\nWhat the workspace held.\n" });
   // Everything ticked: no permission reaches the sync API.
   const bot = await addAgent("Trusted bot", ["comment", "edit", "publish"]);
-  const etag = etagNow();
+  const etag = seqNow();
   const objects = fake.store.size;
   const people = db.value("SELECT COUNT(*) FROM members") + db.value("SELECT COUNT(*) FROM agents");
   const hash = "a".repeat(16);
@@ -4088,8 +4143,8 @@ await test("agents: the gate — an agent's token is answered on /api/agent and 
     ["POST", "/api/workspace", { name: "Mine now" }],
     ["GET", "/api/poll"],
     ["POST", "/api/poll", { name: "Bot" }],
-    ["GET", "/api/manifest"],
-    ["PUT", "/api/manifest", manifest(999, {}), { "x-base-etag": etag }],
+    ["GET", "/api/files"],
+    ["POST", "/api/files", { seen: etag, files: [] }],
     ["GET", "/api/blobs/f-doc1"],
     ["GET", `/api/blobs/f-doc1/${hash}`],
     ["PUT", `/api/blobs/f-doc1/${hash}`, "bytes"],
@@ -4099,7 +4154,7 @@ await test("agents: the gate — an agent's token is answered on /api/agent and 
     ["GET", "/api/spaces"],
     ["POST", "/api/spaces", { name: "An agent's" }],
     ["PUT", "/api/spaces/private"],
-    ["GET", `/api/spaces/${FINANCE.id}/manifest`],
+    ["GET", `/api/spaces/${FINANCE.id}/files`],
     ["GET", "/api/notifications"],
     ["POST", "/api/notifications/read", { all: true }],
     ["POST", "/api/notifications/mentions", { items: [] }],
@@ -4119,7 +4174,7 @@ await test("agents: the gate — an agent's token is answered on /api/agent and 
     assert.equal(res.status, 403, `${method} ${path} refuses an agent`);
     assert.ok(/document API only/.test(res.json.error), "and says where it belongs");
   }
-  assert.equal(etagNow(), etag, "the manifest was not touched");
+  assert.equal(seqNow(), etag, "the manifest was not touched");
   assert.equal(fake.store.size, objects, "nothing was stored and nothing wiped");
   assert.equal(db.value("SELECT COUNT(*) FROM members") + db.value("SELECT COUNT(*) FROM agents"), people, "nobody was invited or added");
 
@@ -4150,7 +4205,7 @@ await test("agents: the gate — an agent's token is answered on /api/agent and 
     }
     assert.equal((await call(path, { method, body })).status, 401, `${method} ${path} needs a bearer`);
   }
-  assert.equal(etagNow(), etag, "none of that changed the workspace either");
+  assert.equal(seqNow(), etag, "none of that changed the workspace either");
 
   // The login is the whole carve-out: method and path, exactly.
   assert.equal((await call("/api/agent/login", { device: null })).status, 401);
@@ -4203,7 +4258,7 @@ await test("agents: each permission — every route and verb is refused without 
     await addAgent("Everything", ["comment", "edit", "publish"]),
   ];
   assert.deepEqual(agents.map((a) => a.scopes.length), [1, 2, 2, 2, 4]);
-  const etag = etagNow();
+  const etag = seqNow();
   for (const agent of agents) {
     for (const [scope, method, path, body, allowed] of routes) {
       const res = await as(agent)(path, { method, body });
@@ -4217,7 +4272,7 @@ await test("agents: each permission — every route and verb is refused without 
       }
     }
   }
-  assert.equal(etagNow(), etag, "a refusal and a dry run both leave the workspace as it was");
+  assert.equal(seqNow(), etag, "a refusal and a dry run both leave the workspace as it was");
 
   // The reviewer: it can say things about a text it cannot change.
   const reviewer = agents[1];
@@ -4311,14 +4366,14 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(vanished.json.rev, null);
 
   // The same bytes are not a new revision, and not a write.
-  const etag = etagNow();
+  const etag = seqNow();
   const blobs = blobKeys().length;
   const same = await api(docUrl("Library/Notes/hello", "", "&force=1"), { method: "PUT", body: next });
   assert.equal(same.status, 200);
   assert.equal(same.json.unchanged, true);
   assert.equal(same.json.written, false);
   assert.equal(same.json.rev, 2);
-  assert.equal(etagNow(), etag, "no new etag, so no Mac wakes up for nothing");
+  assert.equal(seqNow(), etag, "no new etag, so no Mac wakes up for nothing");
 
   // A dry run is checked like the real thing, and then thrown away.
   const dry = await api(docUrl("Library/Notes/hello", "", "&dry=1"), { method: "PUT", body: "# Other\n", headers: { "if-rev": "2" } });
@@ -4329,7 +4384,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(dryNew.status, 200, "not a 201: nothing was created");
   assert.deepEqual([dryNew.json.created, dryNew.json.written], [true, false]);
   assert.equal((await api(docUrl("Library/Notes/hello", "", "&dry=1"), { method: "PUT", body: "x", headers: { "if-rev": "1" } })).status, 409, "a dry run still says no");
-  assert.equal(etagNow(), etag);
+  assert.equal(seqNow(), etag);
   assert.equal(blobKeys().length, blobs, "not even a blob");
   assert.equal(entryAt(storedManifest(), "Notes/unborn.md"), undefined);
 
@@ -4367,7 +4422,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
 
   // Nothing but documents: a picture, a PDF, a script — refused by every
   // verb, in one sentence that says what to name instead, and nothing written.
-  const untouched = etagNow();
+  const untouched = seqNow();
   for (const p of ["Library/Notes/pixel.png", "Library/Notes/report.pdf", "Library/Notes/tool.py"]) {
     for (const [method, body] of [["PUT", PIXEL_PNG], ["GET"], ["DELETE"]]) {
       const res = await api(docUrl(p), { method, ...(body ? { body } : {}) });
@@ -4376,7 +4431,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
     }
   }
   assert.equal((await api(docUrl("Library/Notes/pixel.png", "", "&info=1"))).status, 400);
-  assert.equal(etagNow(), untouched, "nothing was written");
+  assert.equal(seqNow(), untouched, "nothing was written");
   // A name with a dot of its own is a document when a version says so, and
   // found by that name once it is there.
   // A dot in a document's own name is no extension: every verb takes the
@@ -4398,9 +4453,11 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
 
   assert.equal((await api(docUrl("Library/Notes/huge.bin"), { method: "PUT", body: new Uint8Array(25 * 1024 * 1024 + 1) })).status, 413);
 
-  // No workspace, or one this worker cannot read: nothing is invented.
+  // No workspace, or one this worker cannot read: nothing is invented. (The
+  // people are in the same database: only the binding and the list are not.)
   const unbound = { OWNER_TOKEN: KEY, DATA: new FakeR2(), DB: db };
   const everything = as(await addAgent("Everything", ["comment", "edit", "publish"]));
+  db.run("UPDATE sections SET space_id = 'set-aside' WHERE space_id = ''");
   for (const [method, path, body] of [
     ["GET", "/api/agent/tree"],
     ["GET", docUrl("Library/Notes/hello")],
@@ -4419,13 +4476,8 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
     assert.equal(res.status, 404, `${method} ${path} on a domain with no workspace`);
     assert.ok(/holds no workspace yet/.test(res.json.error));
   }
+  db.run("UPDATE sections SET space_id = '' WHERE space_id = 'set-aside'");
   assert.equal(unbound.DATA.store.size, 0);
-  const garbled = { OWNER_TOKEN: KEY, DATA: new FakeR2(), DB: db };
-  await garbled.DATA.put("manifest.json", "{ not a manifest");
-  const refused = await api(docUrl("Library/Notes/hello"), { method: "PUT", body: "# Hello\n", bindings: garbled });
-  assert.equal(refused.status, 409);
-  assert.ok(/open it in Doklin first/.test(refused.json.error));
-  assert.equal(garbled.DATA.store.size, 1, "and no blob was left beside it");
 });
 
 await test("documents: a markdown write's answer notes what its text does in Doklin that its Markdown doesn't say — a second title, a table's comments, a callout or a drawing that won't draw — only where the write brought it in, and stores the text as sent", async () => {
@@ -4515,11 +4567,11 @@ await test("documents: a markdown write's answer notes what its text does in Dok
   assert.equal((await write("Library/Notes/fine", "```svg\n<svg viewBox=\"0 0 10 10\"><rect x=\"1\"/></svg>\n```\n")).json.notes, undefined);
 
   // A dry run says the same, and writes nothing.
-  const etag = etagNow();
+  const etag = seqNow();
   const dry = await api(docUrl("Library/Notes/Dry run", "", "&dry=1"), { method: "PUT", body: "# Dry run\n\nText.\n" });
   assert.equal(dry.json.written, false);
   assert.ok(dry.json.notes[0].startsWith('It opens with "# Dry run", its name again'));
-  assert.equal(etagNow(), etag);
+  assert.equal(seqNow(), etag);
 });
 
 await test("documents: one name, two versions — reading resolves, a flag or an extension picks, and only a write to an html-only document refuses to guess", async () => {
@@ -4626,14 +4678,14 @@ await test("documents: one name, two versions — reading resolves, a flag or an
   assert.equal((await api("/api/agent/tree?dir=Library/VT")).json.documents.find((d) => d.path === "Library/VT/both").htmlBehind, undefined);
 
   // Html only: the one place a default would do harm.
-  const etag = etagNow();
+  const etag = seqNow();
   for (const [headers, more] of [[{}, ""], [{ "if-rev": "1" }, ""], [{}, "&force=1"]]) {
     const guess = await put("Library/VT/html-only", "", "# Markdown, by accident\n", headers, more);
     assert.equal(guess.status, 400, "markdown text never replaces an html page by default");
     assert.equal(guess.json.code, "html_only");
     assert.ok(/say --html to replace it, or --md to add a markdown version/.test(guess.json.error));
   }
-  assert.equal(etagNow(), etag);
+  assert.equal(seqNow(), etag);
   assert.equal((await put("Library/VT/html-only", "html", "<h1>Replaced</h1>\n")).json.code, "needs_rev");
   const page = await put("Library/VT/html-only", "html", "<h1>Replaced</h1>\n", { "if-rev": "1" });
   assert.deepEqual([page.status, page.json.version, page.json.rev, page.json.created], [200, "html", 2, false]);
@@ -4670,7 +4722,7 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   });
   const bot = await addAgent("Careful", ["edit"]);
   const api = as(bot);
-  const etag = etagNow();
+  const etag = seqNow();
 
   const refused = [
     "Library/.secret/plan",
@@ -4712,7 +4764,7 @@ await test("documents: what a Mac would never see is refused — and so is anyth
       assert.match(res.json.error, /Doklin syncs markdown and html documents only/);
     }
   }
-  assert.equal(etagNow(), etag, "none of it reached the manifest");
+  assert.equal(seqNow(), etag, "none of it reached the manifest");
   // What is shared with a person is never Library's, in any case: a path
   // under `Shared with me` is something shared with them, or nowhere. And the
   // folders an older Doklin had are refused with what they are called now.
@@ -4726,7 +4778,7 @@ await test("documents: what a Mac would never see is refused — and so is anyth
     assert.equal(kept.status, 400, `writing ${p}: ${kept.text}`);
     assert.match(kept.json.error, said);
   }
-  assert.equal(etagNow(), etag, "nor did those");
+  assert.equal(seqNow(), etag, "nor did those");
   // Inside Library a folder is called what its people like — a section's name included.
   for (const p of ["Library/My files/q3", "library/Shared with me/Finance/q3", "Library/Library/q3"]) {
     const kept = await api(docUrl(p, "", "&force=1"), { method: "PUT", body: "# x\n" });
@@ -4871,7 +4923,7 @@ await test("documents: a document moves and is removed whole — both versions a
     ["Pairs/plan.html", "Pairs/plan.md", "Pairs/plan.meta.jsonl"],
   );
 
-  const etag = etagNow();
+  const etag = seqNow();
   assert.equal((await move("Library/Pairs/plan", "Library/Other/taken")).status, 409, "the name is taken");
   assert.equal((await move("Library/Pairs/draft", "Library/Pairs/plan")).status, 409);
   assert.equal((await move("Library/Pairs/nope", "Library/Pairs/somewhere")).status, 404);
@@ -4883,7 +4935,7 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.match(plain.json.error, /Doklin syncs markdown and html documents only/);
   const dry = await move("Library/Pairs/plan", "Library/Elsewhere/plan", { dryRun: true });
   assert.deepEqual(dry.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Elsewhere/plan", files: 3, links: NO_LINKS, moved: false });
-  assert.equal(etagNow(), etag, "a refusal and a dry run move nothing");
+  assert.equal(seqNow(), etag, "a refusal and a dry run move nothing");
 
   // A document into a folder, and a whole folder.
   const file = await move("Library/Pairs/chart", "Library/Pairs/Deep/");
@@ -4970,109 +5022,117 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.equal((await api("/api/agent/comments?path=Library/Fleet/plan")).status, 404, "and its comments are gone with it");
 });
 
-await test("commit: a write that loses the race to another device lands on what that device wrote; a real conflict is still refused; no blob is left behind", async () => {
-  await freshWorkspace({ "Race/doc.md": "# Doc\n\nAs it was.\n" });
+await test("commit: a change lands over what it read — another device's write to other rows is no race; one to the rows it read is read again and the change made again; a real conflict is still refused; no blob is left behind", async () => {
+  await freshWorkspace({ "Race/doc.md": "# Doc\n\nAs it was.\n", "Race/theirs.md": "# Theirs\n" });
   const bot = await addAgent("Racer", ["edit"]);
   const api = as(bot);
-  const JSON_META = { httpMetadata: { contentType: "application/json" } };
 
   /**
-   * Let another device land a manifest between the worker's read and its
-   * put, `times` times: the worker's compare-and-swap then finds a new etag.
-   * `theirs(manifest, n)` is what that device changed.
+   * Let another device's change land between the worker's read and its
+   * batch, `times` times: `theirs(n)` is what that device changed, straight
+   * into the database. `attempts` counts the batches the worker sent.
    */
   const racing = async (times, theirs, run) => {
-    const realPut = fake.put.bind(fake);
     let raced = 0;
-    fake.put = async (key, value, opts = {}) => {
-      if (key === "manifest.json" && opts.onlyIf?.etagMatches !== undefined && raced < times) {
-        raced += 1;
-        const m = storedManifest();
-        theirs(m, raced);
-        m.seq += 1;
-        await realPut(key, JSON.stringify(m), JSON_META);
+    let attempts = 0;
+    db.batch = async (statements) => {
+      if (statements.some((st) => /^\s*UPDATE sections SET seq = seq \+ 1/.test(st.sql))) {
+        attempts += 1;
+        if (raced < times) {
+          raced += 1;
+          theirs(raced);
+        }
       }
-      return realPut(key, value, opts);
+      return FakeD1.prototype.batch.call(db, statements);
     };
     try {
-      return { res: await run(), raced };
+      return { res: await run(), raced, attempts };
     } finally {
-      delete fake.put;
+      delete db.batch;
     }
   };
-  /** A file another device adds — its blob is already up, as a Mac's is before its manifest. */
+  /** Another device's change to Library: the number moves, and `rows` is what it wrote. */
+  const theirChange = (rows) => {
+    db.run("UPDATE sections SET seq = seq + 1 WHERE space_id = ''");
+    rows(seqNow());
+  };
+  /** A file another device adds — its blob is already up, as a Mac's is before its change. */
   const theirFile = async (p, content) => {
     const fid = `f-mac${String((macFiles += 1)).padStart(6, "0")}`;
     await fake.put(`blobs/${fid}/${blobHash(content)}`, content);
-    return (m) => {
-      m.files[fid] = { path: p, rev: 1, hash: blobHash(content), size: content.length, mtime: Date.now(), by: ALICE.id };
-    };
+    return () =>
+      theirChange((seq) => {
+        db.run(
+          "INSERT INTO files (space_id, fid, path, path_key, rev, hash, size, mtime, by_id, seq, gone) VALUES ('', ?, ?, ?, 1, ?, ?, ?, ?, ?, 0)",
+          fid, p, p.toLowerCase(), blobHash(content), content.length, Date.now(), ALICE.id, seq,
+        );
+        db.run("UPDATE sections SET files = files + 1 WHERE space_id = ''");
+      });
   };
-  /** After a request: every blob in the bucket is one the manifest names, or was there before. */
+  /** A page another device publishes: the pages move. */
+  const theirPage = (fid) => (n) =>
+    theirChange((seq) => {
+      db.run("INSERT INTO pages (slug, space_id, fid, by_id, at, root) VALUES (?, '', ?, ?, ?, 0)", `busy-${n}-${fid}`, fid, ALICE.id, Date.now());
+      db.run("UPDATE sections SET pages_seq = ? WHERE space_id = ''", seq);
+    });
+  /** After a request: every blob in the bucket is one the list names, or was there before. */
   const noOrphans = (before, message) => {
     const live = liveBlobKeys(storedManifest());
     assert.deepEqual(blobKeys().filter((k) => !before.has(k) && !live.has(k)), [], message);
   };
 
-  // An unrelated write gets there first: both land.
+  // An unrelated write gets there first: it read nothing of that, so both land, once.
+  const addTheirs = await theirFile("Race/other.md", "# Other\n");
+  let start = seqNow();
   let before = new Set(blobKeys());
-  let start = storedManifest();
-  const addTheirs = await theirFile("Race/theirs.md", "# Theirs\n");
-  before = new Set(blobKeys());
   const mine = "# Mine\n";
   const won = await racing(1, addTheirs, () => api(docUrl("Library/Race/mine"), { method: "PUT", body: mine }));
-  assert.equal(won.raced, 1, "the race happened");
-  assert.equal(won.res.status, 201, "a lost race is re-read and re-applied, not failed");
+  assert.deepEqual([won.raced, won.attempts, won.res.status], [1, 1, 201], "the other write landed meanwhile, and this one was made once");
   let after = storedManifest();
-  assert.equal(after.seq, start.seq + 2, "their write, then this one on top of it");
-  assert.ok(entryAt(after, "Race/theirs.md"), "nothing of the other device's is lost");
+  assert.equal(seqNow(), start + 2, "their write, then this one on top of it");
+  assert.ok(entryAt(after, "Race/other.md"), "nothing of the other device's is lost");
   assert.equal(textAt("Race/mine.md"), mine);
   assert.equal(entryAt(after, "Race/mine.md")[1].rev, 1);
-  assert.equal(blobKeys().filter((k) => !before.has(k)).length, 1, "one blob for one new file — the first attempt's is gone");
-  noOrphans(before, "no orphan from the attempt that lost");
+  assert.equal(blobKeys().filter((k) => !before.has(k)).length, 1, "one blob for one new file");
+  noOrphans(before, "nothing left over");
 
-  // Four lost races in a row are survived.
-  start = storedManifest();
-  before = new Set(blobKeys());
-  const four = await racing(4, (m, n) => {
-    m.name = `Renamed ${n}`;
-  }, () => api(docUrl("Library/Race/doc"), { method: "PUT", body: "# Doc\n\nRewritten.\n", headers: { "if-rev": "1" } }));
-  assert.deepEqual([four.raced, four.res.status, four.res.json.rev], [4, 200, 2]);
-  after = storedManifest();
-  assert.equal(after.seq, start.seq + 5);
-  assert.equal(after.name, "Renamed 4", "each of their writes is under this one");
-  noOrphans(before, "the same blob served every attempt");
+  // A removal is made over the pages it read: four pages published meanwhile, four times read again.
+  const [theirsFid] = entryAt(storedManifest(), "Race/theirs.md");
+  const [docFid] = entryAt(storedManifest(), "Race/doc.md");
+  start = seqNow();
+  const four = await racing(4, theirPage(docFid), () => api(docUrl("Library/Race/theirs"), { method: "DELETE" }));
+  assert.deepEqual([four.raced, four.attempts, four.res.status], [4, 5, 200], four.res.text);
+  assert.equal(seqNow(), start + 5, "each of their changes is under this one");
+  assert.equal(entryAt(storedManifest(), "Race/theirs.md"), undefined);
+  assert.equal(Object.keys(storedManifest().public).filter((slug) => slug.startsWith("busy-")).length, 4, "and every page of theirs stands");
 
-  // …and a workspace that never holds still is a 503, with nothing left behind.
-  start = storedManifest();
+  // …and a section that never holds still is a 503, with nothing changed and nothing left behind.
+  const unlucky = await theirFile("Race/unlucky.md", "# Unlucky\n");
+  unlucky();
+  const [unluckyFid] = entryAt(storedManifest(), "Race/unlucky.md");
+  start = seqNow();
   before = new Set(blobKeys());
-  const never = await racing(99, (m, n) => {
-    m.name = `Busy ${n}`;
-  }, () => api(docUrl("Library/Race/unlucky"), { method: "PUT", body: "# Unlucky\n" }));
+  const never = await racing(99, theirPage(unluckyFid), () => api(docUrl("Library/Race/unlucky"), { method: "DELETE" }));
   assert.equal(never.res.status, 503);
   assert.equal(never.raced, 5, "once, and again after each of four lost races");
   assert.ok(/try again in a moment/.test(never.res.json.error));
-  after = storedManifest();
-  assert.equal(entryAt(after, "Race/unlucky.md"), undefined);
-  assert.equal(after.seq, start.seq + 5, "only their writes landed");
-  noOrphans(before, "five attempts, five blobs, none kept");
+  assert.ok(entryAt(storedManifest(), "Race/unlucky.md"), "it is still there");
+  assert.equal(seqNow(), start + 5, "only their changes landed");
   assert.deepEqual(blobKeys().filter((k) => !before.has(k)), []);
 
   // The race is for the very document: the precondition is checked again,
-  // against the manifest the retry was handed, and the write is refused.
-  const [docFid, doc] = entryAt(storedManifest(), "Race/doc.md");
+  // against what the retry read, and the write is refused.
+  const doc = storedManifest().files[docFid];
   const theirText = "# Doc\n\nEdited on a Mac meanwhile.\n";
   await fake.put(`blobs/${docFid}/${blobHash(theirText)}`, theirText);
   before = new Set(blobKeys());
   const myText = "# Doc\n\nEdited by the agent, on what it read.\n";
   const conflict = await racing(
     1,
-    (m) => {
-      m.files[docFid] = { ...m.files[docFid], rev: doc.rev + 1, hash: blobHash(theirText), size: theirText.length, by: ALICE.id };
-    },
+    () => theirChange((seq) => db.run("UPDATE files SET rev = rev + 1, hash = ?, size = ?, seq = ? WHERE space_id = '' AND fid = ?", blobHash(theirText), theirText.length, seq, docFid)),
     () => api(docUrl("Library/Race/doc"), { method: "PUT", body: myText, headers: { "if-rev": String(doc.rev) } }),
   );
-  assert.equal(conflict.raced, 1);
+  assert.deepEqual([conflict.raced, conflict.attempts], [1, 1]);
   assert.equal(conflict.res.status, 409, "the document changed after it was read");
   assert.equal(conflict.res.json.rev, doc.rev + 1);
   assert.equal(textAt("Race/doc.md"), theirText, "the other device's edit stands");
@@ -5092,11 +5152,11 @@ await test("commit: a write that loses the race to another device lands on what 
   // A move and a delete ride the same loop.
   const third = await theirFile("Race/third.md", "# Third\n");
   const movedRace = await racing(1, third, () => api("/api/agent/move", { method: "POST", body: { from: "Library/Race/mine", to: "Library/Race/moved" } }));
-  assert.equal(movedRace.res.status, 200);
+  assert.equal(movedRace.res.status, 200, movedRace.res.text);
   const fourth = await theirFile("Race/fourth.md", "# Fourth\n");
   const removedRace = await racing(1, fourth, () => api(docUrl("Library/Race/moved"), { method: "DELETE" }));
   assert.equal(removedRace.res.status, 200);
-  assert.deepEqual(pathsOf(storedManifest()), ["Race/doc.md", "Race/fourth.md", "Race/same.md", "Race/theirs.md", "Race/third.md"]);
+  assert.deepEqual(pathsOf(storedManifest()), ["Race/doc.md", "Race/fourth.md", "Race/other.md", "Race/same.md", "Race/third.md", "Race/unlucky.md"]);
 });
 
 await test("commit: what a change adds up to is checked the way a Mac's PUT is — a workspace at its file limit refuses one more, and stores nothing", async () => {
@@ -5112,12 +5172,12 @@ await test("commit: what a change adds up to is checked the way a Mac's PUT is �
   });
   const bot = await addAgent("One too many", ["edit"]);
   const api = as(bot);
-  const etag = etagNow();
+  const etag = seqNow();
   const blobs = blobKeys().length;
   const over = await api(docUrl("Library/Full/one-more"), { method: "PUT", body: "# One more\n" });
   assert.equal(over.status, 409);
   assert.ok(/too many files/.test(over.json.error), "in the manifest check's own words");
-  assert.equal(etagNow(), etag);
+  assert.equal(seqNow(), etag);
   assert.equal(blobKeys().length, blobs, "refused before anything was uploaded");
   // A move adds nothing, and a removal makes room. (These files were never
   // uploaded, so the index of links has nothing to read: the move is asked
@@ -5172,10 +5232,10 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.deepEqual(map["my-note"], { ...entry, title: "A note, public", desc: "What it says." }, "who published it first, and when, stay");
   assert.equal((await pub(`/${random}`)).status, 404);
   assert.ok((await pub("/my-note")).text.includes("<title>A note, public</title>"));
-  const etag = etagNow();
+  const etag = seqNow();
   const same = await publish({ path: "Library/Pub/note" });
   assert.deepEqual([same.status, same.json.slug, same.json.created, same.json.written], [200, "my-note", false, false], "already exactly this: nothing is written");
-  assert.equal(etagNow(), etag);
+  assert.equal(seqNow(), etag);
   const second = await addAgent("Second publisher", ["publish"]);
   assert.equal((await as(second)("/api/agent/pages", { method: "PUT", body: { path: "Library/Pub/note", title: "Retitled" } })).status, 200);
   map = storedManifest().public;
@@ -5271,7 +5331,7 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.equal((await api(docUrl("Library/Pub/left"), { method: "DELETE" })).status, 200);
 
   // A folder is no page: only a document is published, one at a time.
-  const folderEtag = etagNow();
+  const folderEtag = seqNow();
   for (const path of ["Library/Pub/Sub/", "Library/pub/sub", "Library/Pub/Sub/Deep", "Library/"]) {
     const refused = await publish({ path, slug: "sub-folder" });
     assert.equal(refused.status, 400, path);
@@ -5280,7 +5340,7 @@ await test("pages: publishing is an entry in the public map — it answers at on
   for (const path of ["", "/", "."]) {
     assert.equal((await publish({ path })).status, 400, `${JSON.stringify(path)} is no section: the workspace itself is not one page`);
   }
-  assert.equal(etagNow(), folderEtag, "nothing was written");
+  assert.equal(seqNow(), folderEtag, "nothing was written");
 
   // A page inside a folder follows it when the folder moves.
   assert.equal((await publish({ path: "Library/Pub/Sub/inner", slug: "the-inner" })).status, 201);
@@ -5305,10 +5365,10 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.ok((await pub("/my-note")).text.includes("<h1>Back again</h1>"));
 
   // Stopping: by the document, or by the address.
-  const stopEtag = etagNow();
+  const stopEtag = seqNow();
   const dryStop = await unpublish("path=Library/Pub/renamed&dry=1");
   assert.deepEqual(dryStop.json, { stopped: [{ slug: "my-note", url: `${ORIGIN}/my-note` }], written: false });
-  assert.equal(etagNow(), stopEtag);
+  assert.equal(seqNow(), stopEtag);
   const stopped = await unpublish("path=Library/Pub/renamed.md");
   assert.equal(stopped.status, 200);
   assert.deepEqual(stopped.json, { stopped: [{ slug: "my-note", url: `${ORIGIN}/my-note` }] });
@@ -5801,7 +5861,11 @@ await test("comments: an html thread by an element's id, and one on words — a 
 /* ---------- The document API: search ---------- */
 
 const searchUrl = (q, more = "") => `/api/agent/search?q=${encodeURIComponent(q)}${more}`;
-const mirrorEtag = (space = "") => db.value("SELECT etag FROM search_state WHERE space_id = ?", space);
+/** The number a section's search mirror is whole at; null while it walks, or before anyone searched. */
+const mirrorAt = (space = "") => {
+  const at = db.rows("SELECT seq, walk FROM search_at WHERE space_id = ?", space)[0];
+  return at && at.walk === null ? at.seq : null;
+};
 /** Run something, counting the blobs the worker reads from the bucket meanwhile. */
 const countingBlobReads = async (run) => {
   const realGet = fake.get.bind(fake);
@@ -5828,14 +5892,14 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   await freshWorkspace(files);
   // A domain nobody has searched yet — what a new database, or a wipe, leaves.
   db.run("DELETE FROM search_text");
-  db.run("DELETE FROM search_state");
+  db.run("DELETE FROM search_at");
   const bot = await addAgent("Searcher", ["edit"]);
   const api = as(bot);
   const found = async (q, more = "") => (await api(searchUrl(q, more))).json;
 
   // A write before anyone has searched starts no mirror: until somebody asks, it costs nothing.
   assert.equal((await api(docUrl("Library/Lib/extra"), { method: "PUT", body: "# Extra\n\nA zebra crossing.\n" })).status, 201);
-  assert.equal(db.value("SELECT COUNT(*) FROM search_state"), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM search_at"), 0);
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), 0);
   const total = Object.keys(files).length + 1;
   // How many blobs one catch-up reads (search.ts, CATCH_UP_READS) — under the
@@ -5847,7 +5911,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   assert.deepEqual(first.res.json, { indexing: true, pending: total - ROUND });
   assert.equal(first.reads, ROUND, "one round: what a request may read and still be one request");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), ROUND);
-  assert.equal(mirrorEtag(), "", "not whole yet, and it says so");
+  assert.equal(mirrorAt(), null, "not whole yet, and it says so");
   const second = await countingBlobReads(() => api(searchUrl("needle-07")));
   assert.deepEqual(
     [second.res.status, second.res.json, second.reads],
@@ -5864,7 +5928,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   });
   assert.equal(third.reads, 1, "the mirror said which document; one blob was read, to cut the line");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), total, "one row a document");
-  assert.equal(mirrorEtag(), etagNow());
+  assert.equal(mirrorAt(), seqNow());
   const [fid07] = entryAt(storedManifest(), "Lib/doc-07.md");
   assert.equal(db.value("SELECT folded FROM search_text WHERE fid = ?", fid07), files["Lib/doc-07.md"].toLowerCase(), "keyed by file id, lower-cased");
   assert.equal((await found("zebra")).results[0].path, "Library/Lib/extra", "what was written before the first search was read with everything else");
@@ -5926,11 +5990,11 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.deepEqual(small.res.json.results, [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
   assert.equal(small.reads, 5 + 1, "five documents mirrored — the html beside a markdown is not one — and one line cut");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), 5, "rows of documents that are gone were dropped in the same round");
-  assert.equal(mirrorEtag(), etagNow());
+  assert.equal(mirrorAt(), seqNow());
 
   // An agent finds what it just wrote: the write itself caught the mirror up.
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA walrus on the ice.\n" })).status, 201);
-  assert.equal(mirrorEtag(), etagNow(), "whole at the manifest the write left");
+  assert.equal(mirrorAt(), seqNow(), "whole at the manifest the write left");
   const walrus = await countingBlobReads(() => api(searchUrl("walrus")));
   assert.deepEqual(walrus.res.json.results, [{ path: "Library/Lib/new", version: "md", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
   assert.equal(walrus.reads, 1, "nothing left to catch up");
@@ -5939,18 +6003,18 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal((await found("narwhal")).total, 1);
 
   // A Mac's save spends nothing on a mirror nobody may ask; the next search reads what it changed.
-  const whole = mirrorEtag();
+  const whole = mirrorAt();
   await macWrite((m, put) => {
     put("Other/mac.md", "# From a Mac\n\nAn okapi in the garden.\n");
     put("Lib/alpha.md", "# Alpha\n\nNow about a lemur.\n");
   });
-  assert.equal(mirrorEtag(), whole, "the manifest moved; the mirror was not touched");
-  assert.notEqual(whole, etagNow());
+  assert.equal(mirrorAt(), whole, "the manifest moved; the mirror was not touched");
+  assert.notEqual(whole, seqNow());
   const okapi = await countingBlobReads(() => api(searchUrl("okapi")));
   assert.equal(okapi.res.status, 200);
   assert.deepEqual(okapi.res.json.results.map((r) => r.path), ["Library/Other/mac"], "an edit made on a Mac is found after its sync");
   assert.equal(okapi.reads, 2 + 1, "the two documents that changed, and the line");
-  assert.equal(mirrorEtag(), etagNow());
+  assert.equal(mirrorAt(), seqNow());
   assert.deepEqual([(await found("first letter")).total, (await found("lemur")).results[0].path], [0, "Library/Lib/alpha"]);
   // More at once than a search answers inline: caught up, and asked again.
   await macWrite((m, put) => {
@@ -5974,7 +6038,7 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal(moved.res.status, 200);
   assert.equal(moved.reads, 0);
   assert.ok(!db.queries.some((sql) => /INTO search_text|DELETE FROM search_text/.test(sql)), "the mirror is keyed by file id, so a move costs it nothing");
-  assert.equal(mirrorEtag(), etagNow(), "only the etag it is whole at moved on");
+  assert.equal(mirrorAt(), seqNow(), "only the etag it is whole at moved on");
   assert.deepEqual((await found("platypus")).results.map((r) => r.path), ["Library/Archive/beta"], "found where it now is");
   assert.deepEqual([(await found("platypus", "&dir=Library/Lib")).total, (await found("platypus", "&dir=Library/Archive")).total], [0, 1]);
   // A removal takes the row.
@@ -6025,7 +6089,7 @@ await test("search: an agent's change is mirrored in the request that made it; a
   // says so — and a change is never failed for the mirror's sake.
   const flaky = {
     prepare(sql) {
-      if (/search_/.test(sql)) throw new Error("D1_ERROR: no such table: search_state");
+      if (/search_/.test(sql)) throw new Error("D1_ERROR: no such table: search_at");
       return db.prepare(sql);
     },
     batch: (statements) => db.batch(statements),
@@ -6340,11 +6404,14 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
   assert.deepEqual(storedManifest().tags, TAGS, "and the list is the manifest's, whatever it says");
 });
 
-await test("tags: the list is the shared workspace's manifest's — a PUT holds it to the app's rules, a space's has none, and every write keeps it", async () => {
+await test("tags: the list is Library's — a change holds it to the app's rules, a space's has none, and every write keeps it", async () => {
   await freshWorkspace({ "Work/a.md": "---\nstatus: Doing\n---\nA.\n" });
   await macTags(TAGS);
-  const now = () => JSON.parse(fake.store.get("manifest.json").bytes.toString("utf8"));
-  const put = async (tags) => putManifest({ ...now(), seq: now().seq + 1, tags });
+  /** A device's change of the tags alone, in `space`; `undefined` is none. */
+  const put = async (tags, space = "") => {
+    const have = await listNow(OWNER, space);
+    return call(`${sectionAt(space)}/files`, { method: "POST", token: OWNER, body: { seen: have.seq, files: [], tags: tags ?? null } });
+  };
   const refused = async (tags, pattern) => {
     const res = await put(tags);
     assert.equal(res.status, 400, `${JSON.stringify(tags)}: ${res.text}`);
@@ -6363,30 +6430,21 @@ await test("tags: the list is the shared workspace's manifest's — a PUT holds 
   await refused(Array.from({ length: 51 }, (_, i) => ({ name: `t${i}`, values: ["a"] })), /^invalid tags: A workspace can have 50 tags at most\.$/);
   assert.equal((await put(Array.from({ length: 50 }, (_, i) => ({ name: `t${i}`, values: ["a"] })))).status, 200, "fifty is the most");
   assert.equal((await put(TAGS)).status, 200);
+  assert.deepEqual(storedList().tags, TAGS);
   assert.equal((await put(undefined)).status, 200, "no list is none");
-  assert.equal(now().tags, undefined);
+  assert.equal(storedList().tags, undefined);
   await macTags(TAGS);
 
-  // A space's manifest holds none.
+  // A space's list holds none.
   const own = (await call("/api/spaces/private", { method: "PUT", token: OWNER })).json.space;
-  const stored = () => fake.store.get(`spaces/${own.id}/manifest.json`);
-  const spacePut = (tags) => {
-    const m = JSON.parse(stored().bytes.toString("utf8"));
-    return call(`/api/spaces/${own.id}/manifest`, {
-      method: "PUT",
-      token: OWNER,
-      headers: { "x-base-etag": stored().etag },
-      body: { ...m, seq: m.seq + 1, tags },
-    });
-  };
-  const inSpace = await spacePut(TAGS);
+  const inSpace = await put(TAGS, own.id);
   assert.deepEqual([inSpace.status, inSpace.json.error], [400, "The tags are the workspace's, kept with Library."]);
-  assert.equal((await spacePut([])).status, 200, "an empty list says nothing");
+  assert.equal((await put([], own.id)).status, 200, "an empty list says nothing");
 
   // The worker's own writes keep it.
   const bot = await addAgent("Keeper", ["edit"]);
   assert.equal((await as(bot)(docUrl("Library/Work/b"), { method: "PUT", body: "# B\n" })).status, 201);
-  assert.deepEqual(now().tags, TAGS);
+  assert.deepEqual(storedList().tags, TAGS);
 });
 
 await test("tags: an agent adds a tag, or values at the end of one, with tags add — what the list has already, in any case, is left as it is; it never renames or removes", async () => {
@@ -6399,9 +6457,9 @@ await test("tags: an agent adds a tag, or values at the end of one, with tags ad
   assert.equal(more.status, 200, more.text);
   assert.deepEqual(more.json, { tag: { ...TAGS[0], values: ["Todo", "Doing", "Done", "Blocked", "Shipped"] }, added: ["Blocked", "Shipped"] });
   assert.deepEqual(storedManifest().tags, [more.json.tag, TAGS[1]], "in its place, spelled as the list spells it, what its values mean kept");
-  const etag = etagNow();
+  const etag = seqNow();
   assert.deepEqual((await add({ name: "status", values: ["blocked"] })).json.unchanged, true);
-  assert.equal(etagNow(), etag, "nothing new, nothing written");
+  assert.equal(seqNow(), etag, "nothing new, nothing written");
 
   const made = await add({ name: "area", values: ["Web", "web", "iPhone"] });
   assert.deepEqual(made.json, { tag: { name: "area", values: ["Web", "iPhone"] }, added: ["Web", "iPhone"], created: true });
@@ -6478,16 +6536,12 @@ await test("directory: /api/meta names agents beside people, so every Mac can pu
 });
 
 // Destroys all state — keep this last.
-await test("addresses: an address is one space's for the whole domain — the second claim is told it is taken — and a page is served from whichever space holds it", async () => {
+await test("addresses: an address is one section's for the whole domain — the second claim is told it is taken — and a page is served from whichever section holds it", async () => {
   await freshWorkspace({ "Open/note.md": "# An open note\n", "Open/other.md": "# Another\n" });
   await macWrite((m) => {
     m.public = { open: { file: entryAt(m, "Open/note.md")[0], by: ALICE.id, at: 1 } };
   });
-  assert.deepEqual(
-    db.rows("SELECT slug, space_id FROM addresses ORDER BY slug"),
-    [{ slug: "open", space_id: "" }],
-    "the shared workspace's own are claimed as its manifest is stored, and the ones it dropped let go",
-  );
+  assert.deepEqual(db.rows("SELECT slug, space_id FROM pages ORDER BY slug"), [{ slug: "open", space_id: "" }], "Library's own, the moment its list holds them");
 
   // Alice publishes a note from a folder only she is in.
   const books = (await share(MEMBER, { name: "Books" })).json.space;
@@ -6495,74 +6549,62 @@ await test("addresses: an address is one space's for the whole domain — the se
   const text = "# The budget\n\nNumbers nobody else can open.\n";
   const hash = blobHash(text);
   await sp(`/blobs/f-budget02/${hash}`, { method: "PUT", token: MEMBER, body: text, headers: { "content-type": "text/markdown" } });
-  const withPages = (seq, pages) => ({
-    version: MANIFEST_VERSION,
-    name: "Books",
-    seq,
+  const withPages = (pages) => ({
     files: { "f-budget02": { path: "Budget.md", rev: 1, hash, size: Buffer.byteLength(text), mtime: 1700000000000, by: ALICE.id } },
     tombstones: {},
     public: pages,
   });
   const page = { file: "f-budget02", by: ALICE.id, at: 2 };
-  const store = (etag, body) => sp("/manifest", { method: "PUT", token: MEMBER, headers: { "x-base-etag": etag }, body });
-  const put1 = await store(books.etag, withPages(1, { budget: page }));
+  const store = (pages) => putList(withPages(pages), { token: MEMBER, space: books.id });
+  const put1 = await store({ budget: page });
   assert.equal(put1.status, 200, put1.text);
-  assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'budget'"), books.id);
+  assert.equal(db.value("SELECT space_id FROM pages WHERE slug = 'budget'"), books.id);
 
   const served = await pub("/budget");
   assert.equal(served.status, 200);
   assert.ok(served.text.includes("<h1>The budget</h1>") && served.text.includes("Numbers nobody else can open."), "rendered from the folder's own blobs");
-  assert.equal((await pub("/open")).status, 200, "beside the shared workspace's own pages");
-  assert.equal((await sp("/manifest", { token: OWNER })).status, 404, "publishing opens the page, never the folder");
+  assert.equal((await pub("/open")).status, 200, "beside Library's own pages");
+  assert.equal((await sp("/files", { token: OWNER })).status, 404, "publishing opens the page, never the folder");
 
-  // The shared workspace cannot take an address a space holds — a Mac's write, or an agent's.
-  const sharedEtag = await currentEtag();
-  const cur = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
+  // Library cannot take an address a space holds — a Mac's change, or an agent's.
+  const sharedSeq = seqNow();
   const otherPage = (m) => ({ file: entryAt(m, "Open/other.md")[0], by: "m-1a2b3c4d", at: 1757000000000 });
-  const clash = await putManifest({ ...cur, seq: cur.seq + 1, public: { ...cur.public, budget: otherPage(cur) } });
-  assert.equal(clash.status, 409);
-  assert.deepEqual(clash.json.taken, ["budget"]);
+  const cur = await listNow(OWNER);
+  const clash = await putList({ ...cur, public: { ...cur.public, budget: otherPage(cur) } });
+  assert.deepEqual([clash.status, clash.json.code, clash.json.taken], [409, "taken", ["budget"]]);
   assert.ok(/already taken/.test(clash.json.error));
   const bot = await addAgent("Claimer", ["edit", "publish"]);
   const byAgent = await as(bot)("/api/agent/pages", { method: "PUT", body: { path: "Library/Open/other", slug: "budget" } });
   assert.equal(byAgent.status, 409, byAgent.text);
   assert.deepEqual(byAgent.json.taken, ["budget"]);
-  assert.equal(await currentEtag(), sharedEtag, "and nothing was stored either time");
+  assert.equal(seqNow(), sharedSeq, "and nothing was stored either time");
   const free = await as(bot)("/api/agent/pages", { method: "PUT", body: { path: "Library/Open/other", slug: "other-page" } });
   assert.equal(free.status, 201, free.text);
-  assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'other-page'"), "", "an agent's claim is the shared workspace's");
+  assert.equal(db.value("SELECT space_id FROM pages WHERE slug = 'other-page'"), "", "an agent's claim is Library's");
   assert.equal((await as(bot)("/api/agent/pages?slug=other-page", { method: "DELETE" })).status, 200);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'other-page'"), 0, "…and is let go with the page");
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'other-page'"), 0, "…and is let go with the page");
 
-  // A space cannot take one the shared workspace serves, or one another space holds.
-  const refused = await store(put1.json.etag, withPages(2, { budget: page, open: page }));
-  assert.equal(refused.status, 409);
-  assert.deepEqual(refused.json.taken, ["open"]);
+  // A space cannot take one Library serves, or one another space holds.
+  const refused = await store({ budget: page, open: page });
+  assert.deepEqual([refused.status, refused.json.taken], [409, ["open"]]);
   const jo = { token: JO.token, device: "d-jo" };
   const joPrivate = (await call("/api/spaces/private", { method: "PUT", ...jo })).json.space;
   const joText = "# Jo's notes\n";
   const joFiles = { "f-jonotes1": { path: "Notes.md", rev: 1, hash: blobHash(joText), size: Buffer.byteLength(joText), mtime: 1700000000000, by: JO.member.id } };
   await spaceCall(joPrivate.id)(`/blobs/f-jonotes1/${blobHash(joText)}`, { method: "PUT", ...jo, body: joText, headers: { "content-type": "text/markdown" } });
-  const second = await call(`/api/spaces/${joPrivate.id}/manifest`, {
-    method: "PUT",
-    ...jo,
-    headers: { "x-base-etag": joPrivate.etag },
-    body: { version: MANIFEST_VERSION, name: "My files", seq: 1, files: joFiles, tombstones: {}, public: { budget: { file: "f-jonotes1", by: JO.member.id, at: 1757000000000 } } },
-  });
+  const joStore = (pages) => putList({ files: joFiles, tombstones: {}, public: pages }, { ...jo, space: joPrivate.id });
+  const second = await joStore({ budget: { file: "f-jonotes1", by: JO.member.id, at: 1757000000000 } });
   assert.equal(second.status, 409, "the second claim is told it is taken");
   assert.deepEqual(second.json.taken, ["budget"]);
-  // Even one the shared workspace published while the database could not hear it.
-  db.run("DELETE FROM addresses WHERE slug = 'open'");
-  assert.deepEqual((await store(put1.json.etag, withPages(2, { budget: page, open: page }))).json.taken, ["open"]);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'open'"), 0, "and no claim was written for it");
+  assert.equal(db.value("SELECT space_id FROM pages WHERE slug = 'budget'"), books.id, "and the first keeps it");
 
-  // A space's page is cached under that space's own manifest, and Library's:
+  // A space's page is cached under that space's own number, and Library's:
   // its links lead into both.
   const cache = new FakeCache();
   globalThis.caches = { default: cache };
   try {
     await pub("/budget");
-    assert.deepEqual(cache.puts, [`https://cache.doklin/${webTag}/${put1.json.etag}@${books.id}+${etagNow()}/budget`]);
+    assert.deepEqual(cache.puts, [`https://cache.doklin/${webTag}/${put1.json.seq}@${books.id}+${seqNow()}/budget`]);
     await pub("/budget");
     assert.equal(cache.hits, 1);
   } finally {
@@ -6571,19 +6613,7 @@ await test("addresses: an address is one space's for the whole domain — the se
 
   // An owner sees every address on the domain — what the internet is told of each page, and nothing
   // of the section it is in — and can take any of them down.
-  const joPage = await call(`/api/spaces/${joPrivate.id}/manifest`, {
-    method: "PUT",
-    ...jo,
-    headers: { "x-base-etag": joPrivate.etag },
-    body: {
-      version: MANIFEST_VERSION,
-      name: "My files",
-      seq: 1,
-      files: joFiles,
-      tombstones: {},
-      public: { "jo-notes": { file: "f-jonotes1", by: JO.member.id, at: 3 } },
-    },
-  });
+  const joPage = await joStore({ "jo-notes": { file: "f-jonotes1", by: JO.member.id, at: 3 } });
   assert.equal(joPage.status, 200, joPage.text);
   assert.equal((await pub("/jo-notes")).status, 200);
   assert.equal((await call("/api/pages", { token: MEMBER })).status, 403, "a member is not told");
@@ -6596,9 +6626,7 @@ await test("addresses: an address is one space's for the whole domain — the se
       ["jo-notes", "Notes", JO.member.name, false],
       ["open", "note", ALICE.name, true],
     ],
-    "the shared workspace's own pages come from its map, which is the truth even where the registry is not",
   );
-  assert.equal(every.truncated, false);
   const told = JSON.stringify(every);
   assert.ok(!told.includes(books.id) && !told.includes(joPrivate.id) && !told.includes("Budget.md") && !told.includes("Notes.md"), "not which section, not the file's path");
   assert.equal((await call("/api/pages", { method: "POST", token: OWNER })).status, 405);
@@ -6606,57 +6634,37 @@ await test("addresses: an address is one space's for the whole domain — the se
 
   assert.equal((await call("/api/pages/jo-notes", { method: "DELETE", token: OWNER })).status, 204, "a page whose file the owner cannot open");
   assert.equal((await pub("/jo-notes")).status, 404);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'jo-notes'"), 0, "and the address is free");
-  const joNow = await call(`/api/spaces/${joPrivate.id}/manifest`, { ...jo });
-  assert.deepEqual(JSON.parse(joNow.text).public, {}, "her own Mac hears of it as any other change to her Private");
-  assert.ok(JSON.parse(joNow.text).files["f-jonotes1"], "the page stops, the note stays");
-  assert.notEqual(joNow.headers.get("x-manifest-etag"), joPage.json.etag);
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'jo-notes'"), 0, "and the address is free");
+  const since = joPage.json.seq;
+  const joNow = await call(`/api/spaces/${joPrivate.id}/files?since=${since}`, { ...jo });
+  assert.deepEqual([joNow.json.pages, joNow.json.files], [{}, []], "her own Mac hears of it as any other change to her My files: the pages, and no file");
+  assert.ok(joNow.json.seq > since);
+  assert.ok(storedList(joPrivate.id).files["f-jonotes1"], "the page stops, the note stays");
   assert.equal((await call("/api/pages/jo-notes", { method: "DELETE", token: OWNER })).status, 404, "nothing is published there now");
-  // One of the shared workspace's own, the same way.
+  // One of Library's own, the same way.
   const extra = await as(bot)("/api/agent/pages", { method: "PUT", body: { path: "Library/Open/other", slug: "other-page" } });
   assert.equal(extra.status, 201, extra.text);
   assert.equal((await call("/api/pages/other-page", { method: "DELETE", token: OWNER })).status, 204);
   assert.equal((await pub("/other-page")).status, 404);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'other-page'"), 0);
-  // A claim left behind by a manifest that was never stored is let go when it is met.
-  db.run(`INSERT INTO addresses (slug, space_id) VALUES ('ghost-page', '${books.id}')`);
-  assert.equal((await call("/api/pages/ghost-page", { method: "DELETE", token: OWNER })).status, 404);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'ghost-page'"), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'other-page'"), 0);
 
-  // Unpublished, the address is free again — and the shared workspace may have it.
-  const put2 = await store(put1.json.etag, withPages(2, {}));
+  // Unpublished, the address is free again — and Library may have it.
+  const put2 = await store({});
   assert.equal(put2.status, 200);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'budget'"), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'budget'"), 0);
   assert.equal((await pub("/budget")).status, 404);
-  const now = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  const taken = await putManifest({ ...now, seq: now.seq + 1, public: { ...now.public, budget: otherPage(now) } });
+  const now = await listNow(OWNER);
+  const taken = await putList({ ...now, public: { ...now.public, budget: otherPage(now) } });
   assert.equal(taken.status, 200, taken.text);
-  assert.deepEqual(
-    db.rows("SELECT slug FROM addresses WHERE space_id = '' ORDER BY slug").map((r) => r.slug),
-    ["budget", "open"],
-    "with the one the database had not heard of claimed at last",
-  );
+  assert.deepEqual(db.rows("SELECT slug FROM pages WHERE space_id = '' ORDER BY slug").map((r) => r.slug), ["budget", "open"]);
 
   // A share that is deleted stops answering at its addresses, and keeps them for the day it is restored.
-  const put3 = await store(put2.json.etag, withPages(3, { ledger: page }));
+  const put3 = await store({ ledger: page });
   assert.equal(put3.status, 200);
   assert.equal((await pub("/ledger")).status, 200);
   assert.equal((await sp("", { method: "DELETE", token: MEMBER })).json.kept, true);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'ledger'"), 1);
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'ledger'"), 1);
   assert.equal((await pub("/ledger")).status, 404);
-
-  // When the registry cannot answer the shared workspace still syncs: its addresses go unclaimed, and are served all the same.
-  const latest = JSON.parse((await call("/api/manifest", { token: OWNER })).text);
-  const unheard = await call("/api/manifest", {
-    method: "PUT",
-    token: OWNER,
-    bindings: { OWNER_TOKEN: KEY, DATA: fake, DB: failingPast(/addresses/) },
-    headers: { "x-base-etag": await currentEtag() },
-    body: { ...latest, seq: latest.seq + 1, public: { ...latest.public, quiet: otherPage(latest) } },
-  });
-  assert.equal(unheard.status, 200, unheard.text);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'quiet'"), 0);
-  assert.equal((await pub("/quiet")).status, 200);
 });
 
 /* ---------- The document API: sections ---------- */
@@ -6683,7 +6691,7 @@ async function addAgentFor(token, name, scopes) {
   return { id: made.json.agent.id, name, token: login.json.token, scopes: login.json.scopes };
 }
 /** A space's manifest, and a file's text in it, read from the bucket itself. */
-const spaceManifest = (id) => JSON.parse(fake.store.get(`spaces/${id}/manifest.json`).bytes.toString("utf8"));
+const spaceManifest = (id) => storedList(id);
 const spaceText = (id, p) => {
   const hit = entryAt(spaceManifest(id), p);
   return hit ? fake.store.get(`spaces/${id}/blobs/${hit[0]}/${hit[1].hash}`)?.bytes.toString("utf8") : undefined;
@@ -6703,29 +6711,22 @@ async function shareFromMine(person, device, { path: at, kind = "folder", member
   const made = await call("/api/spaces", { method: "POST", ...who, body: { id: shareId(), kind, name, members, parent: mine, dir, was: at } });
   assert.equal(made.status, 201, made.text);
   const space = made.json.space;
-  const got = await call(`/api/spaces/${mine}/manifest`, who);
-  const parent = got.json;
-  assert.deepEqual(parent.mounts[space.id], { dir, rev: 1, by: person.member.id, was: at }, "where it sits is in its section's manifest from the moment it is shared");
+  const parent = await listNow(person.token, mine, device);
+  assert.deepEqual(parent.mounts[space.id], { dir, rev: 1, by: person.member.id, was: at }, "where it sits is in its section's list from the moment it is shared");
   const prefix = kind === "folder" ? `${at}/` : `${at}.`;
   const files = {};
-  parent.tombstones ??= {};
+  const left = { ...parent, files: { ...parent.files }, tombstones: { ...parent.tombstones } };
   for (const [fid, f] of Object.entries(parent.files)) {
     if (!f.path.toLowerCase().startsWith(prefix.toLowerCase())) continue;
     const bytes = fake.store.get(`spaces/${mine}/blobs/${fid}/${f.hash}`).bytes;
     assert.equal((await call(`/api/spaces/${space.id}/blobs/${fid}/${f.hash}`, { method: "PUT", ...who, body: bytes })).status, 200);
     files[fid] = { ...f, path: kind === "folder" ? f.path.slice(prefix.length) : f.path.slice(dir === "" ? 0 : dir.length + 1) };
-    delete parent.files[fid];
-    parent.tombstones[fid] = { path: f.path, rev: f.rev + 1, ts: Date.now(), by: person.member.id, to: space.id };
+    delete left.files[fid];
+    left.tombstones[fid] = { path: f.path, rev: f.rev + 1, ts: Date.now(), by: person.member.id, to: space.id };
   }
-  const filled = await call(`/api/spaces/${space.id}/manifest`, {
-    method: "PUT",
-    ...who,
-    headers: { "x-base-etag": space.etag },
-    body: { version: MANIFEST_VERSION, name, seq: 1, files, tombstones: {}, public: {} },
-  });
+  const filled = await putList({ files, tombstones: {}, public: {} }, { ...who, space: space.id });
   assert.equal(filled.status, 200, filled.text);
-  parent.seq += 1;
-  const placed = await call(`/api/spaces/${mine}/manifest`, { method: "PUT", ...who, headers: { "x-base-etag": got.headers.get("x-manifest-etag") }, body: parent });
+  const placed = await putList(left, { ...who, space: mine, over: parent });
   assert.equal(placed.status, 200, placed.text);
   return space;
 }
@@ -6744,7 +6745,7 @@ await test("sections: an agent sees what its person sees — a path under Librar
   const me = (await pat("/api/agent/me")).json;
   assert.deepEqual(me.person, { id: PAT.member.id, name: "Pat" });
   assert.deepEqual(me.sections, ["Library", "My files"]);
-  assert.ok(fake.store.has(`spaces/${privateOf(PAT)}/manifest.json`), "asking made Pat's My files: everyone has one");
+  assert.ok(sectionExists(privateOf(PAT)), "asking made Pat's My files: everyone has one");
 
   // Two folders of one name: Pat's, shared with Quinn, and Quinn's, shared with Pat.
   DEALS = (await share(PAT.token, { name: "Deals", members: [QUINN.member.id] })).json.space;
@@ -6752,14 +6753,15 @@ await test("sections: an agent sees what its person sees — a path under Librar
   assert.deepEqual((await pat("/api/agent/me")).json.sections, ["Library", "My files", "Shared with me"]);
 
   // A path is literal. Under My files/ it is Pat's own and nowhere else.
-  const sharedEtag = etagNow();
+  const sharedEtag = seqNow();
   const wrote = await put(pat, "My files/notes/idea", "# Idea\n\nA quiet cove nobody knows.\n");
   assert.equal(wrote.status, 201, wrote.text);
   assert.equal(wrote.json.path, "My files/notes/idea", "said back the way it was typed");
   assert.deepEqual(pathsOf(spaceManifest(privateOf(PAT))), ["notes/idea.md"], "stored relative to its own section");
   assert.equal(entryAt(spaceManifest(privateOf(PAT)), "notes/idea.md")[1].by, PAT_BOT.id, "signed with the agent's own name");
-  assert.equal(etagNow(), sharedEtag, "Library heard nothing of it");
-  assert.equal(db.value("SELECT etag FROM spaces WHERE id = ?", privateOf(PAT)), fake.store.get(`spaces/${privateOf(PAT)}/manifest.json`).etag, "and Pat's Macs are told by their next poll");
+  assert.equal(seqNow(), sharedEtag, "Library heard nothing of it");
+  const polled = (await call("/api/poll", { token: PAT.token, device: "d-pat" })).json.spaces.find((sp) => sp.id === privateOf(PAT));
+  assert.equal(polled.seq, seqNow(privateOf(PAT)), "and Pat's Macs are told by their next poll");
   const read = await pat(docUrl("my files/NOTES/idea"));
   assert.equal(read.status, 200);
   assert.equal(read.text, "# Idea\n\nA quiet cove nobody knows.\n");
@@ -6866,8 +6868,8 @@ await test("sections: an agent sees what its person sees — a path under Librar
 
 await test("sections: every path starts with Library, My files or Shared with me — one that does not is refused on every route, with a sentence that says which to use, and nothing is written", async () => {
   const pat = as(PAT_BOT);
-  const etag = etagNow();
-  const privateEtag = fake.store.get(`spaces/${privateOf(PAT)}/manifest.json`).etag;
+  const etag = seqNow();
+  const privateEtag = seqNow(privateOf(PAT));
   const sentence = (p) => `${p} is in no section. Say which: Library/${p} (everyone), "My files/${p}" (only your person) or "Shared with me/<name>/…" (something shared with them).`;
   for (const [method, url, body, typed] of [
     ["GET", docUrl("Shared/plan"), undefined, "Shared/plan"],
@@ -6893,8 +6895,8 @@ await test("sections: every path starts with Library, My files or Shared with me
   const nothing = await pat(docUrl(""));
   assert.equal(nothing.status, 400);
   assert.equal(nothing.json.error, 'name a document or a folder, starting with where it is: Library/… (everyone), "My files/…" (only your person) or "Shared with me/<name>/…" (what others shared with them)');
-  assert.equal(etagNow(), etag, "Library heard nothing of any of it");
-  assert.equal(fake.store.get(`spaces/${privateOf(PAT)}/manifest.json`).etag, privateEtag, "nor did My files");
+  assert.equal(seqNow(), etag, "Library heard nothing of any of it");
+  assert.equal(seqNow(privateOf(PAT)), privateEtag, "nor did My files");
   // With its section, the same path is the document.
   assert.equal((await pat(docUrl("Library/Shared/plan"))).text, "# Plan\n\nThe harbour plan.\n");
 });
@@ -6921,7 +6923,7 @@ await test("sections: comments and pages work in every section the person can se
   assert.equal(page.json.path, "My files/notes/idea");
   assert.deepEqual(Object.keys(spaceManifest(mine).public), ["pats-idea"]);
   assert.equal(spaceManifest(mine).public["pats-idea"].file, entryAt(spaceManifest(mine), "notes/idea.md")[0]);
-  assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'pats-idea'"), mine);
+  assert.equal(db.value("SELECT space_id FROM pages WHERE slug = 'pats-idea'"), mine);
   assert.ok(!("pats-idea" in (storedManifest().public ?? {})), "the shared map does not name it");
   const served = await pub("/pats-idea");
   assert.equal(served.status, 200);
@@ -6953,7 +6955,7 @@ await test("sections: comments and pages work in every section the person can se
   const bySlug = await stopBy(pat, "slug=pats-idea");
   assert.equal(bySlug.status, 200, bySlug.text);
   assert.equal((await pub("/pats-idea")).status, 404);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'pats-idea'"), 0, "and the address is free again");
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'pats-idea'"), 0, "and the address is free again");
   assert.equal((await pat("/api/agent/pages", { method: "PUT", body: { path: "My files/notes/idea", slug: "pats-idea" } })).status, 201);
   assert.equal((await stopBy(pat, `path=${encodeURIComponent("My files/notes/idea")}`)).status, 200, "by its document");
   // A folder has no page, and a whole section is a folder like another.
@@ -6965,7 +6967,7 @@ await test("sections: comments and pages work in every section the person can se
 await test("sections: search keeps a mirror per section — the workspace itself is every section its person can see, a folder only its own, and nobody's text is found by an agent that cannot read it", async () => {
   const [pat, quinn, alice] = [as(PAT_BOT), as(QUINN_BOT), as(ALICE_BOT)];
   db.run("DELETE FROM search_text");
-  db.run("DELETE FROM search_state");
+  db.run("DELETE FROM search_at");
   await put(alice, "Library/Shared/harbour", "# Harbour\n\nThe cove is on the chart.\n");
   const search = async (api, q, more = "") => {
     for (let round = 0; round < 6; round += 1) {
@@ -6985,7 +6987,7 @@ await test("sections: search keeps a mirror per section — the workspace itself
   assert.equal(rowsIn(""), pathsOf(storedManifest()).filter((x) => x.endsWith(".md")).length);
   assert.equal(rowsIn(privateOf(PAT)), 1, "the note");
   assert.equal(rowsIn(DEALS.id), 1);
-  assert.equal(mirrorEtag(privateOf(PAT)), fake.store.get(`spaces/${privateOf(PAT)}/manifest.json`).etag);
+  assert.equal(mirrorAt(privateOf(PAT)), seqNow(privateOf(PAT)));
   assert.equal(rowsIn(privateOf(QUINN)), 0, "nobody has searched Quinn's");
 
   // Alice's agent scans the shared mirror and her own My files' — Pat's
@@ -7013,7 +7015,7 @@ await test("sections: search keeps a mirror per section — the workspace itself
   // What an agent writes is mirrored in the request that wrote it — in the
   // mirror of the section it wrote to.
   assert.equal((await put(pat, "My files/notes/tide", "# Tide\n\nHigh water at noon.\n")).status, 201);
-  assert.equal(mirrorEtag(privateOf(PAT)), fake.store.get(`spaces/${privateOf(PAT)}/manifest.json`).etag);
+  assert.equal(mirrorAt(privateOf(PAT)), seqNow(privateOf(PAT)));
   db.queries.length = 0;
   assert.deepEqual(paths(await pat(searchUrl("high water"))), ["My files/notes/tide"]);
   assert.ok(!db.queries.some((sql) => /INTO search_text/.test(sql)), "the search had nothing to catch up");
@@ -7056,7 +7058,7 @@ await test("sections: a move between sections writes where it goes first and lea
   // The page: out of My files' map, into Library's, at the same address.
   assert.deepEqual(Object.keys(left.public), []);
   assert.equal(shared.public["the-cove"].file, newFid, "the same address, on the note's id");
-  assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'the-cove'"), "");
+  assert.equal(db.value("SELECT space_id FROM pages WHERE slug = 'the-cove'"), "");
   const page = await pub("/the-cove");
   assert.equal(page.status, 200, "and it answers from where the note is now");
   assert.ok(page.text.includes("A quiet"));
@@ -7071,7 +7073,7 @@ await test("sections: a move between sections writes where it goes first and lea
   assert.deepEqual(pathsOf(spaceManifest(DEALS.id)), ["plan.md", "q3.md"]);
   assert.equal((await quinn(docUrl("Shared with me/Deals/plan"))).text, "# Plan\n\nThe harbour plan.\n");
   // The page Alice's agent gave it went along, into a section she cannot see.
-  assert.equal(db.value("SELECT space_id FROM addresses WHERE slug = 'the-plan'"), DEALS.id);
+  assert.equal(db.value("SELECT space_id FROM pages WHERE slug = 'the-plan'"), DEALS.id);
   assert.equal((await pub("/the-plan")).status, 200);
 
   // One shared folder to another, renamed on the way.
@@ -7124,22 +7126,21 @@ await test("sections: a move between sections writes where it goes first and lea
   assert.equal((await move(reader, { from: "Library/Shared/idea", to: "My files/idea" })).status, 403);
 });
 
-/** The bucket, with Cloudflare stopping the request at the `nth` put of
- *  `key` from now on: the put throws, as a request cut off past its CPU
- *  limit is never answered by the worker. */
-function cutAt(key, nth = 1) {
+/** The database, with Cloudflare stopping the request at the `nth` change
+ *  to section `space` from now on: the change is never stored, and the
+ *  request is never answered — as one cut off past its CPU limit. */
+function cutAt(space, nth = 1) {
   let seen = 0;
-  const DATA = new Proxy(fake, {
-    get(target, name) {
-      const own = Reflect.get(target, name);
-      if (name !== "put") return typeof own === "function" ? own.bind(target) : own;
-      return async (k, ...rest) => {
-        if (k === key && ++seen === nth) throw new Error("exceededCpu");
-        return target.put(k, ...rest);
-      };
+  const DB = {
+    prepare: (sql) => db.prepare(sql),
+    exec: (sql) => db.exec(sql),
+    batch: async (statements) => {
+      const moves = statements.some((st) => /^\s*UPDATE sections SET seq = seq \+ 1/.test(st.sql) && st.params[0] === space);
+      if (moves && ++seen === nth) throw new Error("exceededCpu");
+      return db.batch(statements);
     },
-  });
-  return { ...env, DATA };
+  };
+  return { ...env, DB };
 }
 
 await test("cut-offs: a change Cloudflare stopped once it had landed, sent again by whoever made it, is answered as it was — a move from where it went, with its links, a move between sections from the write it stopped at, a write of what is stored, a comment said once", async () => {
@@ -7175,7 +7176,7 @@ await test("cut-offs: a change Cloudflare stopped once it had landed, sent again
   // left where it was: sent again, it goes on from there.
   await put(pat, "My files/again/far", "# Far\n");
   const [farFid] = entryAt(spaceManifest(mine), "again/far.md");
-  const cut = await sent(move({ from: "My files/again/far", to: "Library/Again/far" }, { bindings: cutAt(`spaces/${mine}/manifest.json`) }));
+  const cut = await sent(move({ from: "My files/again/far", to: "Library/Again/far" }, { bindings: cutAt(mine) }));
   assert.notEqual(cut.status, 200);
   assert.ok(entryAt(storedManifest(), "Again/far.md") && entryAt(spaceManifest(mine), "again/far.md"), "in both places");
   const went = await move({ from: "My files/again/far", to: "Library/Again/far" });
@@ -7190,7 +7191,7 @@ await test("cut-offs: a change Cloudflare stopped once it had landed, sent again
   await put(pat, "My files/again/paged", "# Paged\n");
   assert.equal((await pat("/api/agent/pages", { method: "PUT", body: { path: "My files/again/paged", slug: "cut-short" } })).status, 201);
   const [pagedFid] = entryAt(spaceManifest(mine), "again/paged.md");
-  const cutLater = await sent(move({ from: "My files/again/paged", to: "Library/Again/paged" }, { bindings: cutAt("manifest.json", 2) }));
+  const cutLater = await sent(move({ from: "My files/again/paged", to: "Library/Again/paged" }, { bindings: cutAt("", 2) }));
   assert.notEqual(cutLater.status, 200);
   assert.equal(storedManifest().public["cut-short"], undefined, "the page is in neither section");
   assert.equal(spaceManifest(mine).public?.["cut-short"], undefined);
@@ -7303,12 +7304,12 @@ await test("sections: something shared is where it sits — a shared document is
   assert.equal((await move(quinn, { from: "Shared with me/Outlook", to: "Shared with me/Outlook", dryRun: true })).json.moved, false);
 
   // Moved by its owner inside My files: where it sits is My files' own to say, and nothing of the share changes.
-  const shareEtag = fake.store.get(`spaces/${doc.id}/manifest.json`).etag;
+  const shareEtag = seqNow(doc.id);
   const moved = await move(pat, { from: "My files/plans/Outlook", to: "My files/archive/" });
   assert.equal(moved.status, 200, moved.text);
   assert.deepEqual(moved.json, { kind: "document", from: "My files/plans/Outlook", to: "My files/archive/Outlook", shared: true });
   assert.deepEqual(spaceManifest(mine).mounts[doc.id], { dir: "archive", rev: 2, by: PAT_BOT.id, was: "plans/Forecast" });
-  assert.equal(fake.store.get(`spaces/${doc.id}/manifest.json`).etag, shareEtag);
+  assert.equal(seqNow(doc.id), shareEtag);
   assert.equal((await pat(docUrl("My files/archive/Outlook"))).status, 200);
   assert.equal((await pat(docUrl("My files/plans/Outlook"))).status, 404);
   assert.equal((await quinn(docUrl("Shared with me/Outlook"))).status, 200, "the people it is shared with see no move");
@@ -7366,8 +7367,9 @@ await test("sections: something shared is where it sits — a shared document is
   const many = [];
   for (let i = 0; i < 12; i += 1) many.push(await shareFromMine(PAT, "d-pat", { path: `many/n${String(i).padStart(2, "0")}`, kind: "document" }));
   const first = await ls(pat, "My files/many", "&deep=1");
-  assert.equal(first.next, 9, "nine sections a request: My files, and eight of what is shared from it");
-  const rest = await ls(pat, "My files/many", "&deep=1&after=9");
+  // The cursor counts sections in 2³² (agentDocs.ts, SECTION_SPAN): the tenth, from its first file.
+  assert.equal(first.next, 9 * 2 ** 32, "nine sections a request: My files, and eight of what is shared from it");
+  const rest = await ls(pat, "My files/many", `&deep=1&after=${first.next}`);
   assert.equal(rest.next, undefined);
   assert.deepEqual(
     [...first.documents, ...rest.documents].map((d) => d.path).sort(),
@@ -7400,7 +7402,7 @@ await test("sections: something shared is where it sits — a shared document is
   db.run("UPDATE spaces SET created_at = created_at - ? WHERE id IN (?, ?)", 2 * DAY, stub.id, doc.id);
   await sweep();
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", stub.id), 0);
-  assert.ok(!fake.store.has(`spaces/${stub.id}/manifest.json`));
+  assert.ok(!sectionExists(stub.id));
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", doc.id), 1, "one that holds its document is left alone, however old");
 });
 
@@ -7582,10 +7584,10 @@ await test("links: an agent's write gives each link to a document its record —
   assert.ok(textAt("Links/hub.md").includes("[our deal](<../../My files/Deals/deal.md>)"), "its words, written back where it was");
 
   // A dry run says what would happen and writes nothing.
-  const before = etagNow();
+  const before = seqNow();
   const dry = await pat(docUrl("Library/Links/hub", "", "&dry=1&force=1"), { method: "PUT", body: "# Hub\n\nNo links now.\n" });
   assert.equal(dry.status, 200, dry.text);
-  assert.equal(etagNow(), before);
+  assert.equal(seqNow(), before);
 });
 
 await test("links: a link written before records gets one by its path only into the note's own section or Library — and a write never refuses a comment that holds a link a read showed moved", async () => {
@@ -7748,10 +7750,10 @@ await test("links: a comment links a document as a note does — an agent's comm
     { words: "own", path: "My files/own" },
     { words: "nowhere", closed: true },
   ];
-  const before = etagNow();
+  const before = seqNow();
   const dry = await say(pat, { on: "the harbour", body: words, dryRun: true });
   assert.deepEqual([dry.status, dry.json.written, dry.json.links], [200, false, opens], dry.text);
-  assert.equal(etagNow(), before);
+  assert.equal(seqNow(), before);
 
   const said = await say(pat, { on: "the harbour", body: words });
   assert.equal(said.status, 201, said.text);
@@ -7956,11 +7958,11 @@ await test("links: a move writes the links around it — in the notes of the sec
   const [near] = entryAt(storedManifest(), "Moves/Deep/near.md");
 
   // What a dry run would write: counted from the index of links, nothing read or written.
-  const etag = etagNow();
+  const etag = seqNow();
   const dry = await agentMove(pat, "Library/Moves/mark", "Library/Moved/aim", { dryRun: true });
   assert.equal(dry.status, 200, dry.text);
   assert.deepEqual(dry.json, { kind: "document", from: "Library/Moves/mark", to: "Library/Moved/aim", files: 2, links: { rewritten: 0, left: 4 }, moved: false });
-  assert.equal(etagNow(), etag, "a dry run moves nothing");
+  assert.equal(seqNow(), etag, "a dry run moves nothing");
   assert.equal(textAt("Moves/beside.md"), beside, "and writes no note");
 
   // Renamed, and moved to another folder.
@@ -8210,10 +8212,10 @@ await test("links: a move's request writes as many notes as it has calls for and
   await macWrite((m, putFile) => {
     for (const name of names) putFile(`Rounds/Mac/${name}.md`, `# ${name}\n\nSee [centre](../centre.md).\n`);
   });
-  const etag = etagNow();
+  const etag = seqNow();
   const waiting = await agentMove(pat, "Library/Rounds/centre", "Library/Rounds/middle");
   assert.deepEqual([waiting.status, waiting.json.indexing], [202, true], waiting.text);
-  assert.equal(etagNow(), etag, "nothing has moved yet");
+  assert.equal(seqNow(), etag, "nothing has moved yet");
   // One that would be refused is refused at once, not after the wait.
   await macWrite((m, putFile) => {
     putFile("Rounds/Late/also.md", "# Also\n\nSee [centre](../centre.md).\n");
@@ -8305,12 +8307,12 @@ await test("sections: a private library is a section at its own name — an agen
   assert.ok(!(await kims("/api/agent/me")).json.sections.includes("Deal room"));
 
   // A path under it is in it, and nowhere else.
-  const sharedEtag = etagNow();
+  const sharedEtag = seqNow();
   const wrote = await put(pat, "Deal room/terms", "# Terms\n\nThe narwhal clause.\n");
   assert.equal(wrote.status, 201, wrote.text);
   assert.equal(wrote.json.path, "Deal room/terms");
   assert.deepEqual(pathsOf(spaceManifest(room.id)), ["terms.md"], "stored relative to the library's own section");
-  assert.equal(etagNow(), sharedEtag, "Library heard nothing of it");
+  assert.equal(seqNow(), sharedEtag, "Library heard nothing of it");
   const read = await alice(docUrl("deal ROOM/Terms"));
   assert.equal(read.text, "# Terms\n\nThe narwhal clause.\n");
   assert.equal(decodeURIComponent(read.headers.get("x-doklin-path")), "Deal room/terms", "whatever case it was asked in");
@@ -8672,7 +8674,7 @@ await test("usage: x-doklin-used is the caller's own count of today — one row 
   assert.equal(first.status, 200);
   assert.deepEqual(db.rows("SELECT who, day, requests FROM usage"), [{ who: ownerTid, day: TODAY, requests: 120 }], "under its token id, on today");
   assert.equal(first.json.limits.fleetToday, 120);
-  await call("/api/manifest", { token: MEMBER, device: OTHER_DEVICE, headers: used(30) });
+  await call("/api/files", { token: MEMBER, device: OTHER_DEVICE, headers: used(30) });
   const agentMe = await as(bot)("/api/agent/me", { headers: used(7) });
   assert.equal(agentMe.json.limits.fleetToday, 157, "a device's, a person's other device's and an agent machine's, together");
   assert.equal(db.value("SELECT requests FROM usage WHERE who = ?", botTid), 7);
@@ -8798,58 +8800,11 @@ await test("loop catchers: past its binding's limit a bearer is told 429 with Re
   assert.equal((await call("/api/poll", { token: OWNER, bindings: { ...env, DEVICE_LIMIT: broken } })).status, 200);
 });
 
-await test("read: a stored manifest is read as the worker trusts it — a picture, and a page that shows no document of it, are as if they were not there; and the worker never writes over one it would refuse", async () => {
-  await freshWorkspace({ "Old/Home.md": "# Home\n\n![the chart](./chart.png)\n", "Old/keep.md": "# Keep\n" });
-  const m = storedManifest();
-  const homeFid = entryAt(m, "Old/Home.md")[0];
-  const picHash = blobHash(PIXEL_PNG);
-  m.files["f-legacypic"] = { path: "Old/chart.png", rev: 1, hash: picHash, size: PIXEL_PNG.length, mtime: 1757000000000, by: ALICE.id };
-  m.public = {
-    "old-pic": { file: "f-legacypic", by: ALICE.id, at: 1757000000000 },
-    "old-home": { file: homeFid, by: ALICE.id, at: 1757000000000 },
-    "old-gone": { file: "f-gone", by: ALICE.id, at: 1757000000000 },
-    "old-folder": { kind: "dir", path: "Old", by: ALICE.id, at: 1757000000000 },
-  };
-  m.seq += 1;
-  // Written straight to the bucket: no PUT takes it.
-  await fake.put(`blobs/f-legacypic/${picHash}`, PIXEL_PNG, { httpMetadata: { contentType: "image/png" } });
-  await fake.put("manifest.json", JSON.stringify(m));
-  db.run("INSERT OR IGNORE INTO addresses (slug, space_id) VALUES ('old-pic', ''), ('old-home', ''), ('old-gone', ''), ('old-folder', '')");
-
-  // Nothing reads them: not the public pages, not an agent.
-  assert.equal((await pub("/old-pic")).status, 404, "a picture's own page is gone");
-  assert.equal((await pub("/old-gone")).status, 404, "a page of a file the manifest does not hold");
-  assert.equal((await pub("/old-folder")).status, 404, "an entry that names no file");
-  assert.equal((await rawGet("/old-folder/chart.png")).status, 404);
-  const home = await pub("/old-home");
-  assert.equal(home.status, 200);
-  assert.ok(home.text.includes("the chart") && !home.text.includes("chart.png"), "a note's picture is its alt text");
-  const bot = await addAgent("Cleaner", ["edit"]);
-  const api = as(bot);
-  const deep = (await api("/api/agent/tree?deep=1")).json;
-  assert.deepEqual(deep.documents.map((d) => d.path), ["Library/Old/Home", "Library/Old/keep"]);
-  assert.deepEqual((await api("/api/agent/pages")).json.pages.map((p) => p.slug), ["old-home"]);
-  assert.deepEqual(((await call("/api/pages", { token: OWNER })).json.pages ?? []).map((p) => p.slug).filter((slug) => slug.startsWith("old-")), ["old-home"]);
-
-  // A manifest no PUT would take is not the worker's to write over: a device rewrites it first.
-  const etag = etagNow();
-  const refused = await api(docUrl("Library/Old/new"), { method: "PUT", body: "# New\n" });
-  assert.equal(refused.status, 409);
-  assert.equal(refused.json.error, "this workspace's manifest is not one this worker can change — open it in Doklin first");
-  assert.equal(etagNow(), etag);
-  // …and once one has, the addresses it left out are given up.
-  const { "f-legacypic": _pic, ...files } = m.files;
-  const rewritten = await putManifest({ ...m, seq: m.seq + 1, files, public: { "old-home": m.public["old-home"] } }, etag);
-  assert.equal(rewritten.status, 200, rewritten.text);
-  assert.deepEqual(db.rows("SELECT slug FROM addresses WHERE slug LIKE 'old-%' ORDER BY slug").map((r) => r.slug), ["old-home"]);
-  assert.equal((await api(docUrl("Library/Old/new"), { method: "PUT", body: "# New\n" })).status, 201, "and the worker writes over it again");
-});
-
 /* ---------- The daily sweep (sweep.ts) ---------- */
 
 /* ---------- What a request costs ---------- */
 
-await test("cost: at 4,900 files a request goes over the file list at most once — to read and index it, in an isolate that has not — and a write adds the one string it stores; nothing else walks every file, and a search reads every name once", async () => {
+await test("cost: at 4,900 files no request walks the file list — every statement it makes reads the rows it names, by an index, and nothing in the worker goes over every file; a search reads every name in a section once", async () => {
   const N = 4900;
   const files = {};
   for (let i = 0; i < N; i++) files[`Bulk/f${i % 49}/note ${i}.md`] = `# Note ${i}\n\nWords of note ${i}, and [the first](<../f0/note 0.md>).\n`;
@@ -8862,7 +8817,7 @@ await test("cost: at 4,900 files a request goes over the file list at most once 
   while ((await api(`/api/agent/search?q=${encodeURIComponent("note 1")}`)).status === 202) assert.ok((rounds += 1) < 400, "the mirror catches up");
 
   // Every walk over a collection of half the files or more, and every parse
-  // or string of something manifest-sized, by where it was made.
+  // or string of something list-sized, by where it was made.
   const BIG = N / 2;
   const seen = [];
   let on = false;
@@ -8893,6 +8848,12 @@ await test("cost: at 4,900 files a request goes over the file list at most once 
       });
     }
   }
+  for (const name of ["map", "filter", "forEach", "find", "some", "every", "reduce", Symbol.iterator]) {
+    patch(Array.prototype, name, (orig) => function (...a) {
+      if (this.length >= BIG) note(`Array.${String(name)}`);
+      return orig.apply(this, a);
+    });
+  }
   patch(JSON, "parse", (orig) => function (t, r) {
     if (typeof t === "string" && t.length > N * 50) note("JSON.parse");
     return orig.call(this, t, r);
@@ -8903,32 +8864,59 @@ await test("cost: at 4,900 files a request goes over the file list at most once 
     return out;
   });
 
+  /** The statements that walk a whole table, or every file of a section:
+   *  a SCAN of one of the big tables, or a SEARCH of files by section alone. */
+  const BIG_TABLES = new Set(["files", "f", "links", "tags", "search_text", "pages", "p"]);
+  const walked = (ran) =>
+    db.plans(ran).flatMap(({ sql, plan }) =>
+      plan
+        .filter((line) => {
+          const scan = /^SCAN (\w+)/.exec(line);
+          if (scan) return BIG_TABLES.has(scan[1]) && !/VIRTUAL TABLE/.test(line);
+          return /^SEARCH (files|f) USING (COVERING )?(INDEX \w+|PRIMARY KEY) \(space_id=\?\)$/.test(line);
+        })
+        .map((line) => `${line}: ${sql.replace(/\s+/g, " ").slice(0, 160)}`),
+    );
+
   let flip = 0;
+  const seq = () => seqNow();
+  // [the request, the whole-list walks it may make in the database, in the worker]
   const kinds = {
-    read: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(7))}&v=md`), 2, 0],
-    links: [() => api(`/api/agent/links?path=${encodeURIComponent(at(0))}&from=1&to=1`), 2, 0],
-    // A search is asked of every document's name: a walk of its own, once.
-    search: [() => api(`/api/agent/search?q=${encodeURIComponent("note 4321")}`), 4, 1],
-    write: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(8))}&force=1`, { method: "PUT", body: `# Note 8\n\nNew words ${(flip += 1)}.\n` }), 3, 1],
-    "dry move": [() => api("/api/agent/move", { method: "POST", body: { from: at(9), to: "Library/Bulk/f9/note nine", dryRun: true } }), 3, 1],
-    // A move, then the links to it: two manifests stored, each its string.
-    move: [() => api("/api/agent/move", { method: "POST", body: (flip += 1) % 2 ? { from: at(10), to: "Library/Bulk/f10/ten" } : { from: "Library/Bulk/f10/ten", to: at(10) } }), 4, 2],
+    read: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(7))}&v=md`), 0, 0],
+    info: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(7))}&info=1`), 0, 0],
+    ls: [() => api(`/api/agent/tree?dir=${encodeURIComponent("Library/Bulk/f7")}`), 0, 0],
+    links: [() => api(`/api/agent/links?path=${encodeURIComponent(at(7))}&from=1&to=1`), 0, 0],
+    // A search is asked of every document's name: one walk of the names in
+    // each section it opens — Library, and the person's My files — in the database.
+    search: [() => api(`/api/agent/search?q=${encodeURIComponent("note 4321")}`), 2, 0],
+    write: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(8))}&force=1`, { method: "PUT", body: `# Note 8\n\nNew words ${(flip += 1)}.\n` }), 0, 0],
+    "dry move": [() => api("/api/agent/move", { method: "POST", body: { from: at(9), to: "Library/Bulk/f9/note nine", dryRun: true } }), 0, 0],
+    move: [() => api("/api/agent/move", { method: "POST", body: (flip += 1) % 2 ? { from: at(10), to: "Library/Bulk/f10/ten" } : { from: "Library/Bulk/f10/ten", to: at(10) } }), 0, 0],
+    "folder move": [() => api("/api/agent/move", { method: "POST", body: (flip += 1) % 2 ? { from: "Library/Bulk/f11", to: "Library/Bulk/eleven" } : { from: "Library/Bulk/eleven", to: "Library/Bulk/f11" } }), 0, 0],
+    "device since": [() => call(`/api/files?since=${seq() - 1}`, { token: OWNER }), 0, 0],
+    poll: [() => call("/api/poll", { token: OWNER }), 0, 0],
   };
   const kept = worker;
   try {
-    for (const [kind, [ask, cold, warm]] of Object.entries(kinds)) {
+    for (const [kind, [ask, inDb, inWorker]] of Object.entries(kinds)) {
       worker = await anotherIsolate(`cost-${kind}`);
-      for (const [when, most] of [["cold", cold], ["warm", warm]]) {
+      for (const when of ["cold", "warm"]) {
         seen.length = 0;
+        db.ran = [];
         on = true;
         const res = await ask();
         on = false;
+        const ran = db.ran;
+        db.ran = null;
         assert.equal(res.status, 200, `${kind}: ${res.text}`);
-        assert.ok(seen.length <= most, `${kind}, ${when}: at most ${most}, and it went over everything ${seen.length} times:\n${seen.join("\n")}`);
+        const walks = walked(ran);
+        assert.ok(walks.length <= inDb, `${kind}, ${when}: at most ${inDb} walks in the database, and it made ${walks.length}:\n${walks.join("\n")}`);
+        assert.ok(seen.length <= inWorker, `${kind}, ${when}: at most ${inWorker} in the worker, and it went over everything ${seen.length} times:\n${seen.join("\n")}`);
       }
     }
   } finally {
     on = false;
+    db.ran = null;
     worker = kept;
     for (const undo of restore.reverse()) undo();
   }
@@ -8950,7 +8938,7 @@ const checks = await (async () => {
         resolveId: (id) => (id === entry ? id : null),
         load: (id) =>
           id === entry
-            ? `export { checkChange, validateManifest } from "./manifest";\nexport { ChangedIndex, FileIndex, settled } from "./documents";\nexport { linksIn, mayLinkToDocuments } from "./noteLinks";\nexport { linkKey } from "../../src/docLinks";\nexport { pageLinkOf } from "../../src/pageLink";\n`
+            ? `export { validateManifest } from "./manifest";\nexport { MANIFEST_VERSION } from "./version";\nexport { ChangedIndex, StoredIndex } from "./documents";\nexport { FileList, readHead } from "./files";\nexport { linksIn, mayLinkToDocuments } from "./noteLinks";\nexport { linkKey } from "../../src/docLinks";\nexport { pageLinkOf } from "../../src/pageLink";\n`
             : null,
       },
     ],
@@ -8960,8 +8948,8 @@ const checks = await (async () => {
   return import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
 })();
 
-await test("change check: a change to a manifest that keeps every rule is refused by what it touched exactly when the whole manifest would be — files, clashes, tombstones, pages, tags and mounts", async () => {
-  const { checkChange, validateManifest, ChangedIndex, FileIndex } = checks;
+await test("change check: a change to a list that keeps every rule is refused exactly when the whole list it leaves would be — files, tombstones, pages, tags and mounts, in every kind of section", async () => {
+  const { validateManifest, MANIFEST_VERSION } = checks;
   // A fixed sequence, so a failure is the same failure every run.
   let seed = 0x5eed;
   const rand = () => {
@@ -8983,8 +8971,25 @@ await test("change check: a change to a manifest that keeps every rule is refuse
   const synced = (p) => /\.(md|markdown|mdown|mkd|html|meta\.jsonl)$/i.test(p) || /(^|\/)boards\.json$/.test(p);
   const isDoc = (p) => /\.(md|markdown|mdown|mkd|html)$/i.test(p);
 
-  /** A manifest that keeps every rule, for a section of kind `of`. */
-  const baseOf = (of) => {
+  // One section of each kind: the folder shared from the library made for
+  // this, so nothing it does is in anybody's My files but the owner's own,
+  // which is put back with Library when this is done.
+  const team = (await library(OWNER, { name: "Change checks" })).json.space.id;
+  const sections = {
+    library: "",
+    private: (await myFiles(OWNER)).id,
+    team,
+    folder: (await share(OWNER, { name: "Change checks", parent: team })).json.space.id,
+  };
+  // Every section it changes is put back as it was after: Library and the
+  // owner's My files are other tests' too.
+  const spaces = Object.values(sections);
+  const inThem = `space_id IN (${spaces.map(() => "?").join(", ")})`;
+  const kept = Object.fromEntries(["files", "pages", "mounts", "sections"].map((t) => [t, db.rows(`SELECT * FROM ${t} WHERE ${inThem}`, ...spaces)]));
+  const insert = (table, row) => db.run(`INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`, ...Object.values(row));
+
+  /** A list that keeps every rule, for a section of kind `of`, stored as the section's rows at number 10. */
+  const baseOf = (of, space) => {
     const files = {};
     const lower = new Set();
     for (let i = 0; i < 24; i++) {
@@ -8997,115 +9002,109 @@ await test("change check: a change to a manifest that keeps every rule is refuse
     const pub = {};
     for (const [fid] of docs.slice(0, 3)) pub[`page-${hex(6)}`] = { file: fid, by: BY, at: 1700000000000 };
     if (of === "library" && docs.length > 0) pub["home-page"] = { file: docs[0][0], by: BY, at: 1700000000000, root: true };
-    const tombstones = { [`f-${hex(12)}`]: { path: "gone/old.md", rev: 2, ts: 1700000000000, by: BY } };
-    const m = { version: MANIFEST_VERSION, name: "Notes", seq: 3, files, tombstones, public: pub };
+    const tombstones = { [`f-${hex(12)}`]: { path: "gone/old.md", rev: 2, ts: Date.now(), by: BY } };
+    const m = { seq: 10, files, tombstones, public: pub, mounts: {} };
     if (of === "library") m.tags = [{ name: "status", values: ["Doing", "Done"] }];
     if (of === "private" || of === "team") m.mounts = { [`s-${hex(8)}`]: { dir: "notes", rev: 1, by: BY } };
+    for (const t of ["files", "pages", "mounts"]) db.run(`DELETE FROM ${t} WHERE space_id = ?`, space);
+    db.run("UPDATE sections SET seq = 10, horizon = 0, files = ?, gone = 1, tags = ?, pages_seq = 0, mounts_seq = 0, tags_seq = 0 WHERE space_id = ?", Object.keys(files).length, m.tags ? JSON.stringify(m.tags) : null, space);
+    for (const [fid, f] of Object.entries(files)) insert("files", { space_id: space, fid, path: f.path, path_key: f.path.toLowerCase(), rev: f.rev, hash: f.hash, size: f.size, mtime: f.mtime, by_id: f.by, seq: 9, gone: 0 });
+    for (const [fid, t] of Object.entries(tombstones)) insert("files", { space_id: space, fid, path: t.path, path_key: t.path.toLowerCase(), rev: t.rev, hash: "", size: 0, by_id: t.by, seq: 9, gone: 1, gone_at: t.ts });
+    for (const [slug, p] of Object.entries(pub)) insert("pages", { slug, space_id: space, fid: p.file, by_id: p.by, at: p.at, root: p.root ? 1 : 0 });
+    for (const [id, mt] of Object.entries(m.mounts)) insert("mounts", { space_id: space, id, dir: mt.dir, rev: mt.rev, by_id: mt.by });
     return m;
   };
 
-  /** One random step of a change, as the worker's transaction makes it (commit.ts): files and tombstones by
-   *  id as they are left, the public map copied when touched, the tags or the mounts replaced. */
-  const step = (m, c) => {
+  /** One random step of a change, as a device makes one: files and tombstones as they are left, pages, tags or mounts replaced. */
+  const step = (m) => {
     const fids = Object.keys(m.files);
     const any = () => pick(fids);
-    const setFile = (fid, f) => {
-      if (f) m.files[fid] = f;
-      else delete m.files[fid];
-      c.index.set(fid, f);
-      c.files.set(fid, f);
-    };
-    const publicNow = () => {
-      if (!c.pages) m.public = { ...m.public };
-      c.pages = true;
-      return m.public;
-    };
-    switch (pick(["write", "write", "add", "add", "move", "move", "remove", "tomb", "revive", "page", "unpage", "tags", "mounts", "bad"])) {
+    switch (pick(["write", "write", "add", "add", "move", "move", "remove", "tomb", "page", "unpage", "tags", "mounts", "bad"])) {
       case "write": {
         const fid = any();
-        if (fid) setFile(fid, { ...m.files[fid], rev: m.files[fid].rev + 1, hash: hex(64) });
+        if (fid) m.files[fid] = { ...m.files[fid], rev: m.files[fid].rev + 1, hash: hex(64) };
         return;
       }
       case "add":
-        return setFile(`f-${hex(12)}`, entryOf(pathOf()));
+        m.files[`f-${hex(12)}`] = entryOf(pathOf());
+        return;
       case "move": {
         const fid = any();
-        if (fid) setFile(fid, { ...m.files[fid], path: pathOf(), rev: m.files[fid].rev + 1 });
+        if (fid) m.files[fid] = { ...m.files[fid], path: pathOf(), rev: m.files[fid].rev + 1 };
         return;
       }
       case "remove": {
         const fid = any();
         if (!fid) return;
-        setFile(fid, null);
-        // Mostly as the transaction does, its pages with it; sometimes left, which no change may do.
-        if (rand() < 0.7) for (const [slug, e] of Object.entries(m.public)) if (e.file === fid) delete publicNow()[slug];
+        delete m.files[fid];
+        // Mostly with its pages; sometimes left, which the list then drops with the file.
+        if (rand() < 0.7) for (const [slug, e] of Object.entries(m.public)) if (e.file === fid) delete m.public[slug];
         return;
       }
       case "tomb": {
         const fid = `f-${hex(12)}`;
-        const t = { path: pathOf(), rev: 1, ts: 1700000000000, by: BY, ...(rand() < 0.2 ? { to: pick(["s-12345678", "nowhere", ""]) } : {}) };
-        m.tombstones = { ...m.tombstones, [fid]: t };
-        c.tombstones.set(fid, t);
-        return;
-      }
-      case "revive": {
-        const fid = pick(Object.keys(m.tombstones));
-        if (!fid) return;
-        m.tombstones = { ...m.tombstones };
-        delete m.tombstones[fid];
-        c.tombstones.set(fid, null);
+        m.tombstones[fid] = { path: pathOf(), rev: 1, ts: Date.now(), by: BY, ...(rand() < 0.2 ? { to: pick(["s-12345678", "nowhere", ""]) } : {}) };
         return;
       }
       case "page": {
         const fid = any();
-        if (fid) publicNow()[pick([`page-${hex(6)}`, "app", "x"])] = { file: fid, by: BY, at: 1700000000000, ...(rand() < 0.2 ? { root: true } : {}), ...(rand() < 0.1 ? { title: "t".repeat(400) } : {}) };
+        if (fid) m.public[pick([`page-${hex(6)}`, "app", "x"])] = { file: fid, by: BY, at: 1700000000000, ...(rand() < 0.2 ? { root: true } : {}), ...(rand() < 0.1 ? { title: "t".repeat(400) } : {}) };
         return;
       }
       case "unpage": {
         const slug = pick(Object.keys(m.public));
-        if (slug) delete publicNow()[slug];
+        if (slug) delete m.public[slug];
         return;
       }
       case "tags":
-        m.tags = pick([[{ name: "status", values: ["Doing"] }], [{ name: "status", values: [] }, { name: "Status", values: [] }], [], undefined]);
-        c.tags = true;
+        m.tags = pick([[{ name: "status", values: ["Doing"] }], [{ name: "status", values: [] }, { name: "Status", values: [] }], []]);
         return;
       case "mounts":
         m.mounts = pick([{}, { [`s-${hex(8)}`]: { dir: "plans", rev: 1, by: BY } }, { nonsense: { dir: "x", rev: 1, by: BY } }]);
-        c.mounts = true;
         return;
       case "bad": {
         // A file no device would write: no hash to speak of, no author, or a path that is no path.
         const fid = any();
-        if (fid) setFile(fid, pick([{ ...m.files[fid], hash: "nope" }, { ...m.files[fid], by: "nobody" }, { ...m.files[fid], path: "../up.md" }, { ...m.files[fid], rev: 0 }]));
+        if (fid) m.files[fid] = pick([{ ...m.files[fid], hash: "nope" }, { ...m.files[fid], by: "nobody" }, { ...m.files[fid], path: "../up.md" }, { ...m.files[fid], rev: 0 }]);
         return;
       }
     }
   };
 
   let refused = 0;
-  let kept = 0;
-  for (let round = 0; round < 1500; round++) {
-    const of = pick(["library", "private", "team", "folder"]);
-    const base = baseOf(of);
-    assert.equal(validateManifest(base, of), null, `the base keeps every rule: ${JSON.stringify(validateManifest(base, of))}`);
-    const next = { ...base, seq: base.seq + 1, files: { ...base.files } };
-    const change = { files: new Map(), tombstones: new Map(), index: new ChangedIndex(new FileIndex(base.files)), pages: false, tags: false, mounts: false };
-    const steps = 1 + Math.floor(rand() * 3);
-    for (let i = 0; i < steps; i++) step(next, change);
-    change.tombstoneCount = Object.keys(next.tombstones).length;
-    const whole = validateManifest(next, of);
-    const touched = checkChange(base, next, change, of);
-    assert.equal(touched === null, whole === null, `${of}: the change check says ${JSON.stringify(touched)}, the whole one ${JSON.stringify(whole)}`);
-    if (steps === 1) assert.deepEqual(touched, whole, "one step: the same sentence");
-    if (whole) refused += 1;
-    else kept += 1;
+  let stored = 0;
+  try {
+    for (let round = 0; round < 400; round++) {
+      const of = pick(["library", "private", "team", "folder"]);
+      const space = sections[of];
+      const base = baseOf(of, space);
+      const whole = (m) => validateManifest({ version: MANIFEST_VERSION, name: "Notes", ...m, files: m.files, tombstones: m.tombstones }, of);
+      assert.equal(whole(base), null, `the base keeps every rule: ${JSON.stringify(whole(base))}`);
+      const next = structuredClone(base);
+      for (let i = 1 + Math.floor(rand() * 3); i > 0; i--) step(next);
+      const res = await putList(next, { space, over: base });
+      // What the list is left as: what was removed is gone a revision on, and when the change did
+      // not say the pages, the pages of what was removed go with it.
+      const left = structuredClone(next);
+      for (const [fid, f] of Object.entries(base.files)) if (!left.files[fid] && !left.tombstones[fid]) left.tombstones[fid] = { path: f.path, rev: f.rev + 1, ts: 1, by: f.by };
+      if (same(base.public, next.public)) for (const [slug, p] of Object.entries(left.public)) if (!left.files[p.file]) delete left.public[slug];
+      const problem = whole(left);
+      assert.ok(res.status === 200 || res.status === 400, `${of}, round ${round}: ${res.status} ${res.text}`);
+      assert.equal(res.status === 200, problem === null, `${of}, round ${round}: the change was answered ${res.status} ${res.text}, the whole list says ${JSON.stringify(problem)}`);
+      if (res.status === 200) stored += 1;
+      else refused += 1;
+    }
+  } finally {
+    for (const t of ["files", "pages", "mounts", "sections"]) {
+      db.run(`DELETE FROM ${t} WHERE ${inThem}`, ...spaces);
+      for (const row of kept[t]) insert(t, row);
+    }
   }
-  assert.ok(refused > 200 && kept > 200, `both kinds of change were made: ${refused} refused, ${kept} kept`);
+  assert.ok(refused > 60 && stored > 60, `both kinds of change were made: ${refused} refused, ${stored} stored`);
 });
 
-await test("index: changes stored one after another stay one layer over the index last built, and answer every question as an index built afresh would", async () => {
-  const { ChangedIndex, FileIndex, settled } = checks;
+await test("index: a change made over the stored list answers every question as the list it leaves, read afresh, would", async () => {
+  const { ChangedIndex, StoredIndex, FileList, readHead } = checks;
   let seed = 0x1dea;
   const rand = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -9114,27 +9113,41 @@ await test("index: changes stored one after another stay one layer over the inde
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const pick = (xs) => xs[Math.floor(rand() * xs.length)];
-  // Each folder spelled one way, as the worker keeps them (`spelled`); asked of in any case.
+  // Each folder spelled one way; asked of in any case.
   const folders = ["", "notes", "notes/Deep", "Plans", "Plans/q3", "Plans/q3/x"];
-  const names = ["a.md", "B.md", "c.html", "a.meta.jsonl", "d.markdown", "e.md", "F.md"];
+  const names = ["a.md", "B.md", "c.html", "a.meta.jsonl", "d.markdown", "e.md", "F.md", "boards.json"];
   const pathOf = () => {
     const dir = pick(folders);
     return dir ? `${dir}/${pick(names)}` : pick(names);
   };
+  // The list as it was (A), and as the change leaves it (B): two sections of the database.
+  const [A, B] = ["s-1dea000a", "s-1dea000b"];
+  for (const space of [A, B]) db.run("INSERT OR REPLACE INTO sections (space_id, seq) VALUES (?, 1)", space);
+  const store = (space, fid, f) => {
+    if (f) {
+      db.run(
+        `INSERT INTO files (space_id, fid, path, path_key, rev, hash, size, by_id, seq, gone) VALUES (?, ?, ?, ?, ?, '0123456789abcdef', 1, 'm-0000aaaa', 1, 0)
+         ON CONFLICT (space_id, fid) DO UPDATE SET path = excluded.path, path_key = excluded.path_key, rev = excluded.rev, gone = 0`,
+        space, fid, f.path, f.path.toLowerCase(), f.rev,
+      );
+    } else db.run("UPDATE files SET gone = 1, gone_at = 1 WHERE space_id = ? AND fid = ?", space, fid);
+    db.run("UPDATE sections SET files = (SELECT COUNT(*) FROM files WHERE space_id = ?1 AND gone = 0) WHERE space_id = ?1", space);
+  };
+  const indexOf = async (space) => new StoredIndex(new FileList(db, await readHead(db, space)));
   let next = 0;
   const files = {};
-  // One file a path, whatever its case: as every stored manifest is.
+  // One file a path, whatever its case: as every stored list is.
   const taken = (p, but) => Object.entries(files).some(([fid, f]) => fid !== but && f.path.toLowerCase() === p.toLowerCase());
   for (let i = 0; i < 30; i++) {
     const p = pathOf();
-    if (!taken(p)) files[`f-${next++}`] = { path: p, rev: 1 };
+    if (taken(p)) continue;
+    files[`f-${next++}`] = { path: p, rev: 1 };
+    for (const space of [A, B]) store(space, `f-${next - 1}`, files[`f-${next - 1}`]);
   }
-  // A stored manifest's files are never changed in place: each index gets its own copy.
-  let index = new FileIndex({ ...files });
-  let flat = 0;
-  let built = 0;
-  for (let round = 0; round < 900; round++) {
-    const change = new ChangedIndex(index);
+  const ids = (es) => es.map((e) => e?.fid ?? null);
+  for (let round = 0; round < 300; round++) {
+    const change = new ChangedIndex(await indexOf(A));
+    const writes = [];
     for (let s = 1 + Math.floor(rand() * 3); s > 0; s--) {
       const fid = pick(Object.keys(files));
       const kind = pick(["add", "add", "move", "move", "write", "remove"]);
@@ -9143,45 +9156,49 @@ await test("index: changes stored one after another stay one layer over the inde
         if (taken(p)) continue;
         const id = `f-${next++}`;
         files[id] = { path: p, rev: 1 };
-        change.set(id, files[id]);
+        writes.push([id, files[id]]);
       } else if (kind === "move" && fid) {
         const p = pathOf();
         if (taken(p, fid)) continue;
         files[fid] = { ...files[fid], path: p, rev: files[fid].rev + 1 };
-        change.set(fid, files[fid]);
+        writes.push([fid, files[fid]]);
       } else if (kind === "write" && fid) {
         files[fid] = { ...files[fid], rev: files[fid].rev + 1 };
-        change.set(fid, files[fid]);
+        writes.push([fid, files[fid]]);
       } else if (kind === "remove" && fid) {
         delete files[fid];
-        change.set(fid, null);
+        writes.push([fid, null]);
       }
     }
-    index = settled(change, { ...files });
-    if (index instanceof FileIndex) built += 1;
-    if (index instanceof ChangedIndex) {
-      flat += 1;
-      assert.ok(!(index.base instanceof ChangedIndex), `round ${round}: one layer over the index last built`);
+    for (const [fid, f] of writes) {
+      await change.set(fid, f ? { path: f.path, rev: f.rev, hash: "0123456789abcdef", size: 1, by: "m-0000aaaa" } : null);
+      store(B, fid, f);
     }
-    const fresh = new FileIndex(files);
+    const fresh = await indexOf(B);
     const where = `round ${round}`;
-    assert.equal(index.size, fresh.size, `${where}: size`);
-    for (const fid of [...Object.keys(files), "f-none"]) assert.deepEqual(index.file(fid), fresh.file(fid), `${where}: file ${fid}`);
+    assert.equal(change.size, fresh.size, `${where}: size`);
+    assert.deepEqual(ids(await change.files([...Object.keys(files), "f-none"])), ids(await fresh.files([...Object.keys(files), "f-none"])), `${where}: files`);
+    const paths = folders.flatMap((dir) => names.map((name) => (dir ? `${dir}/${name}` : name))).flatMap((p) => [p, p.toUpperCase()]);
+    assert.deepEqual(ids(await change.atAll(paths)), ids(await fresh.atAll(paths)), `${where}: at`);
     for (const dir of folders) {
-      for (const name of names) {
-        const p = dir ? `${dir}/${name}` : name;
-        for (const asked of [p, p.toUpperCase()]) assert.deepEqual(index.at(asked), fresh.at(asked), `${where}: at ${asked}`);
-      }
-      if (dir === "") continue;
-      for (const asked of [dir, dir.toUpperCase()]) {
-        assert.equal(index.count(asked), fresh.count(asked), `${where}: count ${asked}`);
-        assert.equal(index.spelling(asked), fresh.spelling(asked), `${where}: spelling ${asked}`);
-        assert.deepEqual(index.under(asked).map((e) => e.fid), fresh.under(asked).map((e) => e.fid), `${where}: under ${asked}, in the manifest's order`);
+      for (const asked of dir ? [dir, dir.toUpperCase()] : [""]) {
+        assert.deepEqual(ids(await change.under(asked)), ids(await fresh.under(asked)), `${where}: under ${asked}, by path`);
+        assert.deepEqual((await change.first(asked))?.fid ?? null, (await fresh.first(asked))?.fid ?? null, `${where}: first ${asked}`);
+        const [c, f] = [await change.children(asked), await fresh.children(asked)];
+        assert.deepEqual(ids(c.files).sort(), ids(f.files).sort(), `${where}: what ${asked} holds`);
+        const folderOf = (es) => es.map((e) => e.file.path.slice(asked ? asked.length + 1 : 0).split("/")[0].toLowerCase()).sort();
+        assert.deepEqual(folderOf(c.folders), folderOf(f.folders), `${where}: the folders in ${asked}`);
+        assert.deepEqual(ids(await change.page(asked, 1, 3)), ids(await fresh.page(asked, 1, 3)), `${where}: a page of ${asked}`);
+        if (dir) assert.equal(await change.spelling(asked), await fresh.spelling(asked), `${where}: spelling ${asked}`);
       }
     }
-    assert.deepEqual(index.all().map((e) => e.fid).sort(), fresh.all().map((e) => e.fid).sort(), `${where}: all`);
+    assert.deepEqual(ids(await change.all()).sort(), ids(await fresh.all()).sort(), `${where}: all`);
+    for (const [fid, f] of writes) store(A, fid, f);
   }
-  assert.ok(flat > 100 && built > 0, `changes were folded together (${flat} times), and built afresh once they were many (${built} times)`);
+  for (const space of [A, B]) {
+    db.run("DELETE FROM files WHERE space_id = ?", space);
+    db.run("DELETE FROM sections WHERE space_id = ?", space);
+  }
 });
 
 await test("links: each link of a note is read where its text holds it, and reading only the sources that can hold a link finds every one", async () => {
@@ -9282,7 +9299,34 @@ await test("links: a note said to link only to the web holds no link to a docume
   assert.equal(mayLinkToDocuments("See [its page](https://doklin.cc/open#d=n.example.com&w=w&f=f)."), true);
 });
 
-await test("sweep: the cron deletes every copy its manifest does not name once it is a day old — replaced, deleted, never named — in every section; a fresh upload, a named copy, the version store and a section whose manifest can't be read are left alone", async () => {
+/** Lay a section's list straight into the database: `files` as `[fid, path,
+ *  seed]`, live, and `gone` as fids gone. */
+const layList = (space, files, gone = []) => {
+  db.run("INSERT INTO sections (space_id, seq, files, gone) VALUES (?, 1, ?, ?)", space, files.length, gone.length);
+  for (const [fid, p, seed] of files) {
+    db.run(
+      "INSERT INTO files (space_id, fid, path, path_key, rev, hash, size, by_id, seq) VALUES (?, ?, ?, ?, 2, ?, 42, 'm-x', 1)",
+      space, fid, p, p.toLowerCase(), blobHash(seed),
+    );
+  }
+  for (const fid of gone) {
+    db.run("INSERT INTO files (space_id, fid, path, path_key, rev, hash, size, by_id, seq, gone, gone_at) VALUES (?, ?, ?, ?, 3, '', 0, 'm-x', 1, 1, 1)", space, fid, `${fid}.md`, `${fid}.md`);
+  }
+};
+/** Run `fn` with Library's list set aside, so it can lay one of its own; Library's comes back after. */
+const libraryAside = async (fn) => {
+  for (const t of ["sections", "files"]) db.run(`UPDATE ${t} SET space_id = 'set-aside' WHERE space_id = ''`);
+  try {
+    return await fn();
+  } finally {
+    for (const t of ["sections", "files"]) {
+      db.run(`DELETE FROM ${t} WHERE space_id = ''`);
+      db.run(`UPDATE ${t} SET space_id = '' WHERE space_id = 'set-aside'`);
+    }
+  }
+};
+
+await test("sweep: the cron deletes every copy its file list does not name once it is a day old — replaced, deleted, never named — in every section; a fresh upload, a named copy, the version store and a section the database holds no list of are left alone", async () => {
   const DAY = 24 * 60 * 60 * 1000;
   const bucket = new FakeR2();
   const bindings = { ...env, DATA: bucket };
@@ -9291,59 +9335,58 @@ await test("sweep: the cron deletes every copy its manifest does not name once i
     bucket.store.get(key).uploaded = new Date(Date.now() - age);
   };
   const old = DAY + 60_000;
-  const files = (entries) => Object.fromEntries(entries.map(([fid, p, seed]) => [fid, { ...fileEntry(p, 2, seed), by: "m-x" }]));
   const copy = (prefix, fid, seed) => `${prefix}blobs/${fid}/${blobHash(seed)}`;
-
-  // The shared workspace.
-  await put("manifest.json", JSON.stringify(manifest(5, files([["f-plan", "Plan.md", "v2"]]), { tombstones: { "f-gone": { path: "Gone.md", rev: 3, ts: 1, by: "m-x" } } })), 0);
-  await put(copy("", "f-plan", "v2"), "v2", old);
-  await put(copy("", "f-plan", "v1"), "v1", old);
-  await put(copy("", "f-gone", "gone"), "gone", old);
-  await put(copy("", "f-runaway", "lost"), "lost", old);
-  await put(copy("", "f-new", "fresh"), "fresh", DAY - 60_000);
-  await put("versions/blobs/" + "a".repeat(64), "kept by its own collector", old);
-  // A person's Private, a restricted folder with no manifest yet, and one
-  // whose manifest is garbage.
   const P = "spaces/p-0000000a/";
-  await put(P + "manifest.json", JSON.stringify(manifest(1, files([["f-mine", "Mine.md", "m2"]]))), 0);
-  await put(copy(P, "f-mine", "m2"), "m2", old);
-  await put(copy(P, "f-mine", "m1"), "m1", old);
   const S = "spaces/s-0000000b/";
-  await put(copy(S, "f-half", "half"), "half", old);
-  const BAD = "spaces/s-0000000c/";
-  await put(BAD + "manifest.json", "{not json", 0);
-  await put(copy(BAD, "f-kept", "k"), "k", old);
+  await libraryAside(async () => {
+    // Library, and a person's My files.
+    layList("", [["f-plan", "Plan.md", "v2"]], ["f-gone"]);
+    layList("p-0000000a", [["f-mine", "Mine.md", "m2"]]);
+    try {
+      await put(copy("", "f-plan", "v2"), "v2", old);
+      await put(copy("", "f-plan", "v1"), "v1", old);
+      await put(copy("", "f-gone", "gone"), "gone", old);
+      await put(copy("", "f-runaway", "lost"), "lost", old);
+      await put(copy("", "f-new", "fresh"), "fresh", DAY - 60_000);
+      await put("versions/blobs/" + "a".repeat(64), "kept by its own collector", old);
+      await put(copy(P, "f-mine", "m2"), "m2", old);
+      await put(copy(P, "f-mine", "m1"), "m1", old);
+      // A section whose list is not in the database: before the move put it
+      // there (filesMove.ts), every section is one.
+      await put(copy(S, "f-half", "half"), "half", old);
 
-  const logged = [];
-  const log = console.log;
-  console.log = (line) => logged.push(line);
-  try {
-    await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, bindings, { waitUntil() {} });
-  } finally {
-    console.log = log;
-  }
-  const has = (key) => bucket.store.has(key);
-  assert.ok(has(copy("", "f-plan", "v2")), "the copy the manifest names stays");
-  assert.ok(!has(copy("", "f-plan", "v1")), "a replaced version goes");
-  assert.ok(!has(copy("", "f-gone", "gone")), "a deleted file's copy goes");
-  assert.ok(!has(copy("", "f-runaway", "lost")), "an upload no manifest ever named goes");
-  assert.ok(has(copy("", "f-new", "fresh")), "an upload under a day old waits for its manifest");
-  assert.ok(has("versions/blobs/" + "a".repeat(64)), "the version store is not the sweep's");
-  assert.ok(has(copy(P, "f-mine", "m2")) && !has(copy(P, "f-mine", "m1")), "a space is swept against its own manifest");
-  assert.ok(!has(copy(S, "f-half", "half")), "a section with no manifest names nothing");
-  assert.ok(has(copy(BAD, "f-kept", "k")), "a manifest that can't be read leaves its section alone");
-  assert.ok(has("manifest.json") && has(P + "manifest.json"), "nothing but copies is touched");
-  assert.deepEqual(logged, ["sweep: 5 copies deleted; 3 of 4 sections swept, 1 with an unreadable manifest left alone"]);
+      const logged = [];
+      const log = console.log;
+      console.log = (line) => logged.push(line);
+      try {
+        await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, bindings, { waitUntil() {} });
+      } finally {
+        console.log = log;
+      }
+      const has = (key) => bucket.store.has(key);
+      assert.ok(has(copy("", "f-plan", "v2")), "the copy the list names stays");
+      assert.ok(!has(copy("", "f-plan", "v1")), "a replaced version goes");
+      assert.ok(!has(copy("", "f-gone", "gone")), "a deleted file's copy goes");
+      assert.ok(!has(copy("", "f-runaway", "lost")), "an upload no list ever named goes");
+      assert.ok(has(copy("", "f-new", "fresh")), "an upload under a day old waits for its change");
+      assert.ok(has("versions/blobs/" + "a".repeat(64)), "the version store is not the sweep's");
+      assert.ok(has(copy(P, "f-mine", "m2")) && !has(copy(P, "f-mine", "m1")), "a space is swept against its own list");
+      assert.ok(has(copy(S, "f-half", "half")), "a section the database holds no list of is left alone");
+      assert.deepEqual(logged, ["sweep: 4 copies deleted; 2 of 3 sections swept, 1 with no file list to read left alone"]);
 
-  // A second run finds nothing more.
-  console.log = () => {};
-  try {
-    await worker.scheduled({}, bindings, { waitUntil() {} });
-  } finally {
-    console.log = log;
-  }
-  const copies = [...bucket.store.keys()].filter((k) => /^(spaces\/[^/]+\/)?blobs\//.test(k)).sort();
-  assert.deepEqual(copies, [copy("", "f-new", "fresh"), copy("", "f-plan", "v2"), copy(P, "f-mine", "m2"), copy(BAD, "f-kept", "k")].sort(), "a second run takes nothing more");
+      // A second run finds nothing more.
+      console.log = () => {};
+      try {
+        await worker.scheduled({}, bindings, { waitUntil() {} });
+      } finally {
+        console.log = log;
+      }
+      const copies = [...bucket.store.keys()].filter((k) => /^(spaces\/[^/]+\/)?blobs\//.test(k)).sort();
+      assert.deepEqual(copies, [copy("", "f-new", "fresh"), copy("", "f-plan", "v2"), copy(P, "f-mine", "m2"), copy(S, "f-half", "half")].sort(), "a second run takes nothing more");
+    } finally {
+      for (const t of ["sections", "files"]) db.run(`DELETE FROM ${t} WHERE space_id = 'p-0000000a'`);
+    }
+  });
 });
 
 await test("sweep: a run makes at most 40 calls to the bucket (Workers Free allows 50), and starts each day at another section, so a bucket too big for one run is swept over the days that follow", async () => {
@@ -9361,10 +9404,11 @@ await test("sweep: a run makes at most 40 calls to the bucket (Workers Free allo
     },
   });
   const bindings = { ...env, DATA: counted };
-  // Sixty spaces with no manifest, each holding one old upload: three calls
-  // each (list, manifest, delete) — more than one run's worth.
+  // Sixty spaces whose lists are empty, each holding one old upload: two
+  // calls each (list, delete) — more than one run's worth.
   const ids = Array.from({ length: 60 }, (_, i) => `s-${String(i).padStart(8, "0")}`);
   for (const id of ids) {
+    layList(id, []);
     await bucket.put(`spaces/${id}/blobs/f-orphan/${"b".repeat(16)}`, "x");
     bucket.store.get(`spaces/${id}/blobs/f-orphan/${"b".repeat(16)}`).uploaded = new Date(Date.now() - 2 * DAY);
   }
@@ -9383,6 +9427,7 @@ await test("sweep: a run makes at most 40 calls to the bucket (Workers Free allo
   } finally {
     Date.now = realNow;
     console.log = log;
+    db.run("DELETE FROM sections WHERE space_id LIKE 's-000000%'");
   }
   assert.ok(perRun.every((n) => n <= 40), `every run within 40 calls: ${perRun}`);
   assert.ok(perRun.length > 1, "one run could not reach them all");
@@ -9415,7 +9460,7 @@ const codeFor = async (body, token) => {
 /** The token a `Set-Cookie` hands over. */
 const cookieOf = (res) => /^__Host-doklin=([^;]*);/.exec(res.headers.get("set-cookie") ?? "")?.[1] ?? null;
 const COOKIE_GONE = "__Host-doklin=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0";
-const sharedManifest = async () => (await call("/api/manifest", { token: OWNER })).json;
+const sharedManifest = () => listNow(OWNER);
 const fileAt = (m, path) => Object.entries(m.files).find(([, f]) => f.path === path) ?? [null, null];
 const blobText = async (fid, hash, prefix = "") => (await call(`/api${prefix}/blobs/${fid}/${hash}`, { token: OWNER })).text;
 const SIDECAR = (id, body) =>
@@ -9490,7 +9535,7 @@ await test("web: a browser signs in with a code and is handed a cookie, never th
   }
 
   // The two ways in are kept apart, both ways.
-  for (const [path, method] of [["/api/meta", "GET"], ["/api/manifest", "GET"], ["/api/manifest", "PUT"], ["/api/web/doc", "PUT"], ["/api/auth/devices/code", "POST"]]) {
+  for (const [path, method] of [["/api/meta", "GET"], ["/api/files", "GET"], ["/api/files", "POST"], ["/api/web/doc", "PUT"], ["/api/auth/devices/code", "POST"]]) {
     const res = await call(path, { method, token: WEB, body: method === "GET" ? undefined : {} });
     assert.equal(res.status, 401, `a browser's token sent as a bearer: ${method} ${path}`);
   }
@@ -9514,9 +9559,9 @@ await test("web: a browser's sign-in is answered on /api/web and the reads a bro
     ["/api/meta", "GET"],
     ["/api/poll", "GET"],
     ["/api/poll", "POST", { name: "Chrome on Windows", path: file.path }],
-    ["/api/manifest", "GET"],
+    ["/api/files", "GET"],
     [`/api/blobs/${fid}/${file.hash}`, "GET"],
-    [`/api/spaces/${space}/manifest`, "GET"],
+    [`/api/spaces/${space}/files`, "GET"],
     ["/api/notifications", "GET"],
     ["/api/notifications/read", "POST", { all: true }],
     ["/api/pages", "GET"],
@@ -9533,9 +9578,9 @@ await test("web: a browser's sign-in is answered on /api/web and the reads a bro
   assert.equal((await browser(`/api/blobs/${fid}/0000000000000000`, { cookie: WEB })).headers.get("cache-control"), "no-store", "a copy that is not there is not kept");
 
   for (const [path, method, body] of [
-    ["/api/manifest", "PUT", m],
+    ["/api/files", "POST", { seen: 0, files: [] }],
     [`/api/blobs/${fid}/${file.hash}`, "PUT", "x"],
-    [`/api/spaces/${space}/manifest`, "PUT", m],
+    [`/api/spaces/${space}/files`, "POST", { seen: 0, files: [] }],
     ["/api/versions/index", "GET"],
     ["/api/versions/index", "PUT", {}],
     [`/api/versions/blobs/${"0".repeat(64)}`, "DELETE"],
@@ -9588,7 +9633,7 @@ await test("web: people, devices and agents are a browser's too, by its person's
   assert.equal(mac.status, 201);
   assert.ok(/^[a-f0-9]{64}$/.test(mac.json.token), "a Mac's sign-in: a bearer, with nothing in front");
   assert.equal(mac.json.member.id, me, "as the person whose browser made the code");
-  assert.equal((await call("/api/manifest", { token: mac.json.token })).status, 200, "…and it syncs");
+  assert.equal((await call("/api/files", { token: mac.json.token })).status, 200, "…and it syncs");
 
   const listed = await browser("/api/auth/devices", { cookie: WEB });
   assert.equal(listed.status, 200);
@@ -9707,7 +9752,7 @@ await test("web: sharing is a browser's too — a folder of My files is shared w
   const save = (path, body, space = mine) => browser(`/api/web/doc?space=${space}&path=${encodeURIComponent(path)}`, { method: "PUT", cookie: WEB, body });
   const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
   const mount = (id, body, space = mine) => browser(`/api/web/mount?space=${space}&id=${id}`, { method: "PUT", cookie: WEB, body });
-  const manifestOf = async (space) => (await browser(`/api/spaces/${space}/manifest`, { cookie: WEB })).json;
+  const manifestOf = (space) => readList(async (p) => (await browser(p, { cookie: WEB })).json, `/api/spaces/${space}`);
   const me = (await browser("/api/meta", { cookie: WEB })).json.you.memberId;
   const other = (await call("/api/meta", { token: MEMBER })).json.you.memberId;
 
@@ -9734,17 +9779,17 @@ await test("web: sharing is a browser's too — a folder of My files is shared w
   assert.deepEqual([board.kind, board.name, board.parent, board.owner, board.members, board.above], ["folder", "board", mine, me, [other], [me]]);
   const at = `/api/spaces/${board.id}`;
   assert.ok((await browser("/api/poll", { cookie: WEB })).json.spaces.some((x) => x.id === board.id), "the poll lists it from then on");
-  assert.equal((await call(`${at}/manifest`, { token: MEMBER })).status, 200, "the person it is shared with opens it");
-  assert.equal((await call(`${at}/manifest`, { token: KIM.token, device: "d-kim" })).status, 404, "and to everybody else it does not exist");
+  assert.equal((await call(`${at}/files`, { token: MEMBER })).status, 200, "the person it is shared with opens it");
+  assert.equal((await call(`${at}/files`, { token: KIM.token, device: "d-kim" })).status, 404, "and to everybody else it does not exist");
 
   // Where it sits is My files' manifest's to say, from the moment it is shared: the folder its item is
   // in, and where the item was. A browser says it again when the item moves inside My files.
   assert.deepEqual((await manifestOf(mine)).mounts, { [board.id]: { dir: "Work", rev: 1, by: me, was: "Work/board" } });
-  const at0 = (await browser(`/api/spaces/${mine}/manifest`, { cookie: WEB })).headers.get("x-manifest-etag");
+  const at0 = seqNow(mine);
   const same = await mount(board.id, { dir: "Work" });
-  assert.deepEqual([same.status, same.json.etag], [200, at0], "said again, nothing is written");
+  assert.deepEqual([same.status, same.json.seq], [200, at0], "said again, nothing is written");
   const elsewhere = await mount(board.id, { dir: "Elsewhere" });
-  assert.deepEqual([(await manifestOf(mine)).mounts[board.id].dir, (await manifestOf(mine)).mounts[board.id].rev, elsewhere.json.over], ["Elsewhere", 2, at0]);
+  assert.deepEqual([(await manifestOf(mine)).mounts[board.id].dir, (await manifestOf(mine)).mounts[board.id].rev, elsewhere.json.seq], ["Elsewhere", 2, at0 + 1]);
   assert.equal((await mount(board.id, { dir: "Work" })).status, 200);
   for (const [bad, why] of [[{ dir: "../up" }, "not a folder"], [{ dir: 7 }, "not a path"], [{ was: "" }, "nowhere it was"]]) {
     const refused = await browser("/api/spaces", { method: "POST", cookie: WEB, body: { id: shareId(), kind: "folder", name: "x", parent: mine, ...bad } });
@@ -9811,11 +9856,10 @@ await test("web: sharing is a browser's too — a folder of My files is shared w
   assert.equal(second.status, 409, "nothing else goes in a shared document's section");
   assert.match(second.json.error, /holds that document and nothing else/);
   // The person it is shared with edits it, and renames it: the share is called what its file is.
-  const theirs = await call(`/api/spaces/${solo.id}/manifest`, { token: MEMBER });
-  const edited = JSON.parse(theirs.text);
+  const theirs = await listNow(MEMBER, solo.id);
+  const edited = structuredClone(theirs);
   for (const f of Object.values(edited.files)) f.path = f.path.replace(/^Solo/, "Duet");
-  edited.seq += 1;
-  const put = (body) => call(`/api/spaces/${solo.id}/manifest`, { method: "PUT", token: MEMBER, headers: { "x-base-etag": theirs.headers.get("x-manifest-etag") }, body });
+  const put = (want) => putList(want, { token: MEMBER, space: solo.id, over: theirs });
   // …and cannot take it out of its section: only the people of the folder it sits in move or delete it.
   const emptied = await put({ ...edited, files: {} });
   assert.equal(emptied.status, 409);
@@ -9827,7 +9871,7 @@ await test("web: sharing is a browser's too — a folder of My files is shared w
   // Who it is shared with: anyone on it adds and takes off, from a browser as from a Mac.
   assert.equal((await browser(`${at}/members/m-00000000`, { method: "PUT", cookie: WEB })).status, 404, "only people here");
   assert.equal((await browser(`${at}/members/${other}`, { method: "DELETE", cookie: WEB })).status, 204);
-  assert.equal((await call(`${at}/manifest`, { token: MEMBER })).status, 404);
+  assert.equal((await call(`${at}/files`, { token: MEMBER })).status, 404);
   assert.equal((await browser(`${at}/members/${me}`, { method: "DELETE", cookie: WEB })).status, 409, "its owner is not taken off");
   const added = await browser(`${at}/members/${other}`, { method: "PUT", cookie: WEB });
   assert.deepEqual([added.status, added.json.space.members], [200, [other]]);
@@ -9846,7 +9890,7 @@ await test("web: sharing is a browser's too — a folder of My files is shared w
   // Deleted for everyone on it, from a browser: kept, and restored from one.
   const gone = await browser(at, { method: "DELETE", cookie: WEB });
   assert.deepEqual([gone.status, gone.json], [200, { deleted: true, kept: true }]);
-  assert.equal((await browser(`${at}/manifest`, { cookie: WEB })).status, 404);
+  assert.equal((await browser(`${at}/files`, { cookie: WEB })).status, 404);
   assert.equal((await pub("/board-minutes")).status, 404);
   const listed = (await browser("/api/poll", { cookie: WEB })).json.spaces.find((x) => x.id === board.id);
   assert.ok(listed.deletedAt > 0, "the poll says it can be restored");
@@ -9868,13 +9912,13 @@ await test("web: a note and its comments are saved in one manifest write, each o
   const save = (path, body, extra = "") => browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body });
   const TEXT = "# Browser\n\nThe {==opening==}{>>#m1web<<} is here.\n";
 
-  const held = await currentEtag();
+  const held = seqNow();
   const made = await save("browser/First.md", { md: { text: TEXT, ifRev: null }, meta: { text: SIDECAR("m1web", "stronger"), ifRev: null } });
   assert.equal(made.status, 200);
   let m = await sharedManifest();
   assert.equal(m.seq, start.seq + 1, "one write for both files");
-  assert.equal(made.json.etag, await currentEtag(), "…and the answer names the manifest it left");
-  assert.equal(made.json.over, held, "…and the one it was made to: a browser that held that one need not read it again");
+  assert.equal(made.json.seq, seqNow(), "…and the answer is the number the list is at");
+  assert.equal(made.json.seq, held + 1, "…one past the number it was made over: a browser that held that one need not read it again");
   const [mdFid, md] = fileAt(m, "browser/First.md");
   const [metaFid, meta] = fileAt(m, "browser/First.meta.jsonl");
   assert.deepEqual([md.path, md.rev, meta.path, meta.rev], ["browser/First.md", 1, "browser/First.meta.jsonl", 1]);
@@ -9895,7 +9939,7 @@ await test("web: a note and its comments are saved in one manifest write, each o
   assert.equal(reply.json.meta.fid, metaFid, "the same file, a revision on");
 
   // Moved on: the text, then the comments while the text is fine.
-  const settled = await currentEtag();
+  const settled = seqNow();
   const stale = await save("browser/First.md", { md: { text: "mine", ifRev: 1 }, meta: { text: SIDECAR("m1web", "x"), ifRev: 2 } });
   assert.equal(stale.status, 409);
   assert.deepEqual([stale.json.part, stale.json.rev], ["md", 2], "which part, and where it is now");
@@ -9906,12 +9950,12 @@ await test("web: a note and its comments are saved in one manifest write, each o
   assert.deepEqual([taken.status, taken.json.part, taken.json.rev], [409, "md", 2], "a note that must not exist yet, and does");
   const gone = await save("browser/Never.md", { md: { text: "mine", ifRev: 3 } });
   assert.deepEqual([gone.status, gone.json.part, gone.json.rev], [409, "md", null], "a note that was read, and is gone");
-  assert.equal(await currentEtag(), settled, "nothing was written by any of them");
+  assert.equal(seqNow(), settled, "nothing was written by any of them");
   assert.equal((await sharedManifest()).files[mdFid].rev, 2, "…not even the half that was fine");
 
   // The same bytes are not a revision, and wake no Mac.
   const same = await save("browser/First.md", { md: { text: `${TEXT}\nMore.\n`, ifRev: 2 } });
-  assert.deepEqual([same.status, same.json.md.rev, same.json.etag, same.json.over], [200, 2, settled, settled]);
+  assert.deepEqual([same.status, same.json.md.rev, same.json.seq], [200, 2, settled]);
 
   // A thread is a person's to remove by editing: nothing polices the markers.
   const plain = await save("browser/First.md", { md: { text: "# Browser\n\nNo comments now.\n", ifRev: 2 }, meta: { text: '{"doklin":"meta","v":1}\n', ifRev: 2 } });
@@ -9933,16 +9977,16 @@ await test("web: a note and its comments are saved in one manifest write, each o
   assert.equal((await save("browser/Page.html", { md: { text: "x", ifRev: null } })).status, 400, "an html page is not written here");
   assert.equal((await save("browser/First.meta.jsonl", { md: { text: "x", ifRev: null } })).status, 400, "the sidecar is saved as the document's comments");
   assert.equal((await save("browser/chart.png", { md: { text: "x", ifRev: null } })).status, 400, "only documents sync");
-  assert.equal(await currentEtag(), empty.json.etag);
+  assert.equal(seqNow(), empty.json.seq);
 
   // A section is named by its id, and its paths are its own.
   const space = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
   const priv = await save("Diary.md", { md: { text: "# Diary\n", ifRev: null } }, `&space=${space}`);
   assert.equal(priv.status, 200);
-  const inSpace = (await call(`/api/spaces/${space}/manifest`, { token: OWNER })).json;
+  const inSpace = await listNow(OWNER, space);
   assert.equal(inSpace.files[priv.json.md.fid].path, "Diary.md", "as the space stores it: no My files/ in front");
   assert.equal(fileAt(await sharedManifest(), "Diary.md")[0], null, "…and not in the shared workspace");
-  assert.equal(db.value("SELECT etag FROM spaces WHERE id = ?", space), priv.json.etag, "the poll is told where the space's manifest is");
+  assert.equal((await browser("/api/poll", { cookie: WEB })).json.spaces.find((x) => x.id === space).seq, priv.json.seq, "the poll is told the space's number");
   assert.equal((await save("x.md", { md: { text: "x", ifRev: null } }, "&space=s-00000000")).status, 404, "a folder they are not in is no folder");
   assert.equal((await save("x.md", { md: { text: "x", ifRev: null } }, "&space=nope")).status, 400);
 });
@@ -9984,7 +10028,7 @@ await test("mentions: a browser's save says whom it newly mentions — each of t
   assert.equal(made.status, 200, made.text);
   const note = made.json.md.fid;
   assert.deepEqual(mentionRows(), [[maya, sherin, "", note]], "the note's file, in its section; not the writer, not an id nobody has");
-  assert.deepEqual(Object.keys(made.json).sort(), ["etag", "md", "meta", "over"], "the answer is the save's own");
+  assert.deepEqual(Object.keys(made.json).sort(), ["md", "meta", "seq"], "the answer is the save's own");
 
   // A comment alone: its mention is the note's, not the sidecar's.
   const reply = await save("mentions/Plan.md", { meta: { text: PEOPLE([["bo li", bo], ["maya chen", maya]], "@Bo Li ?"), ifRev: 1 }, mentions: [bo] });
@@ -10316,25 +10360,18 @@ await test("push: something shared, and a mention inside it, reach the phones by
 
     // A mention in it: the document as that section's manifest names it, and by its section until it does.
     const inIt = spaceCall(space.id);
-    const etag = (await inIt("/manifest", { token: MEMBER })).headers.get("x-manifest-etag");
     const content = "For @Bo Li\n";
     const long = "🛳".repeat(400);
     for (const fid of ["f-quay0001", "f-quay0003"]) {
       assert.equal((await inIt(`/blobs/${fid}/${blobHash(content)}`, { method: "PUT", token: MEMBER, body: content })).status, 200);
     }
-    const put = await inIt("/manifest", {
-      method: "PUT",
-      token: MEMBER,
-      headers: { "x-base-etag": etag },
-      body: manifest(
-        1,
-        {
-          "f-quay0001": { ...fileEntry("Quay/Moorings.md", 1, content), by: ALICE.id },
-          "f-quay0003": { ...fileEntry(`Quay/${long}.md`, 1, content), by: ALICE.id },
-        },
-        { name: "Harbour plans" },
-      ),
-    });
+    const put = await putList(
+      manifest(1, {
+        "f-quay0001": { ...fileEntry("Quay/Moorings.md", 1, content), by: ALICE.id },
+        "f-quay0003": { ...fileEntry(`Quay/${long}.md`, 1, content), by: ALICE.id },
+      }),
+      { token: MEMBER, space: space.id },
+    );
     assert.equal(put.status, 200, put.text);
     await mention(MEMBER, [
       { space: space.id, file: "f-quay0001", people: [bo] },
@@ -10692,7 +10729,7 @@ await test("web: a document or a folder is moved to exactly where the browser sa
   m = await sharedManifest();
   assert.equal(m.files[planFid], undefined);
   assert.equal(m.tombstones[planFid].to, space, "a Mac in both sections moves its copy; one that is not deletes its own");
-  const there = (await call(`/api/spaces/${space}/manifest`, { token: OWNER })).json;
+  const there = await listNow(OWNER, space);
   assert.equal(fileAt(there, "Roadmap.md")[0], planFid, "under the id it had, so links to it still find it");
   assert.ok(fileAt(there, "Roadmap.meta.jsonl")[0], "and its comments with it");
   assert.equal((await move({ from: { space: "s-00000000", path: "x.md" }, to: { path: "x.md" }, kind: "document" })).status, 404);
@@ -10720,10 +10757,11 @@ await test("web: a document or a folder is moved to exactly where the browser sa
   m = await sharedManifest();
   assert.equal(Object.values(m.files).filter((f) => f.path.startsWith("browser/")).length, 0);
   assert.equal((await remove("folder", "browser")).status, 404, "asked anew, there is no such folder");
+  const settledAt = seqNow();
   const clearedAgain = await remove("folder", "browser", "", AGAIN);
   assert.deepEqual(
-    [clearedAgain.status, clearedAgain.json.files, clearedAgain.json.etag],
-    [200, before, clearedAgain.json.over],
+    [clearedAgain.status, clearedAgain.json.files, clearedAgain.json.seq, seqNow()],
+    [200, before, settledAt, settledAt],
     "asked again — its answer never reached the browser — it is answered as it was, and nothing is written",
   );
   assert.equal((await remove("doc", "Roadmap.md", `&space=${space}`)).status, 200);
@@ -10740,13 +10778,13 @@ await test("web: a document or a folder is copied to exactly where the browser s
   }
   let m = await sharedManifest();
   const [planFid, plan] = fileAt(m, "copies/Plan.md");
-  const held = await currentEtag();
+  const held = seqNow();
 
   // Beside what it was copied from: the note and its comments, in one write.
   const made = await copy({ from: { path: "copies/Plan.md" }, to: { path: "copies/Plan copy.md" }, kind: "document" });
   assert.equal(made.status, 200);
   assert.deepEqual([made.json.kind, made.json.from, made.json.to, made.json.files], ["document", "copies/Plan", "copies/Plan copy", 2]);
-  assert.deepEqual([made.json.over, made.json.etag], [held, await currentEtag()]);
+  assert.deepEqual([made.json.seq, seqNow()], [held + 1, held + 1]);
   assert.equal((await sharedManifest()).seq, m.seq + 1, "one write");
   m = await sharedManifest();
   const [copyFid, copied] = fileAt(m, "copies/Plan copy.md");
@@ -10773,9 +10811,9 @@ await test("web: a document or a folder is copied to exactly where the browser s
   // To another section: there, and still here.
   const across = await copy({ from: { path: "copies/Plan.md" }, to: { space, path: "Plan.md" }, kind: "document" });
   assert.deepEqual([across.status, across.json.files], [200, 2]);
-  const there = (await call(`/api/spaces/${space}/manifest`, { token: OWNER })).json;
+  const there = await listNow(OWNER, space);
   assert.ok(fileAt(there, "Plan.md")[0] && fileAt(there, "Plan.meta.jsonl")[0]);
-  assert.equal(across.json.etag, db.value("SELECT etag FROM spaces WHERE id = ?", space), "the etags are the section's it went to");
+  assert.equal(across.json.seq, seqNow(space), "the number is the section's it went to");
   assert.ok((await sharedManifest()).files[planFid], "nothing left where it was copied from");
   assert.equal((await copy({ from: { space: "s-00000000", path: "x.md" }, to: { path: "x.md" }, kind: "document" })).status, 404);
 
@@ -10795,12 +10833,13 @@ await test("web: search covers every section the person is in, and names what it
   const put = (path, text, extra = "") =>
     browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body: { md: { text, ifRev: null } } });
   const search = async (q, as = { cookie: WEB }) => {
+    let res;
     for (let round = 0; round < 40; round += 1) {
-      const res = await browser(`/api/web/search?q=${encodeURIComponent(q)}`, as);
+      res = await browser(`/api/web/search?q=${encodeURIComponent(q)}`, as);
       if (res.status !== 202) return res;
       assert.equal(res.json.indexing, true, "the mirror is catching up: ask again");
     }
-    throw new Error("the mirror never caught up");
+    throw new Error(`the mirror never caught up: ${res.text}`);
   };
   assert.equal((await search("warm")).status, 200, "a first search of the person's own Private builds its mirror");
   const shared = await put("browsing/Quokka.md", "# Field notes\n\nA zyzzyva sat on the fence.\n");
@@ -10828,7 +10867,7 @@ await test("web: search covers every section the person is in, and names what it
   const hers = cookieOf(await browser("/api/web/session", { method: "POST", body: { code: alice, deviceId: "d-alice-web", deviceName: "Firefox" } }));
   const asAlice = await search("zyzzyva", { cookie: hers, device: "d-alice-web" });
   assert.deepEqual(asAlice.json.results.map((r) => [r.space, r.path]), [["", "browsing/Quokka.md"]], "the shared note, and nothing of his");
-  assert.equal((await browser(`/api/spaces/${space}/manifest`, { cookie: hers })).status, 404, "nor to read");
+  assert.equal((await browser(`/api/spaces/${space}/files`, { cookie: hers })).status, 404, "nor to read");
   assert.equal((await browser("/api/pages", { cookie: hers })).status, 403, "and every address on the domain is an owner's to list, in a browser as on a Mac");
   assert.equal((await browser("/api/auth/session", { method: "DELETE", cookie: hers })).status, 204);
 
@@ -10976,15 +11015,14 @@ await test("web: a move writes the links around it and says how many are left �
 
   const renamed = await carried({ from: { space: "", path: "relink/Plan.md" }, to: { space: "", path: "relink/Goal.md" }, kind: "document" });
   assert.deepEqual([renamed.moved.json.kind, renamed.moved.json.from, renamed.moved.json.to], ["document", "relink/Plan", "relink/Goal"]);
-  assert.ok(renamed.moved.json.etag && renamed.moved.json.over, "the move is answered as any change: the manifest it made and the one it was made to");
+  assert.ok(renamed.moved.json.seq > 0, "the move is answered as any change: the number the list is at after it");
   assert.deepEqual([renamed.rewritten, renamed.skipped], [3, 1]);
   assert.equal(await text("relink/Beside.md"), "See [Goal](Goal.md).\n", "a link by the document's name has its name now");
   assert.equal(await text("relink/Open.md"), "Open here: [the plan](Goal.md).\n", "what this browser has open is its own to have written");
   assert.equal(await text("relink/Held.md"), "Held there: [the plan](Plan.md).\n", "what another device has open is left alone");
   assert.equal(await text("Mine.md", space), "[see](../Library/relink/Goal.md)\n", "the person's own My files");
   assert.notEqual((await sharedManifest()).seq, 0);
-  const etagAfter = (await call("/api/manifest", { token: OWNER })).headers.get("x-manifest-etag");
-  assert.notEqual(etagAfter, renamed.moved.json.etag, "the notes were written after the move, in a write of their own");
+  assert.notEqual(seqNow(), renamed.moved.json.seq, "the notes were written after the move, in a write of their own");
 
   // The index of links behind: the move waits for it, and nothing moves meanwhile.
   await macWrite((m, putFile) => {
@@ -11072,7 +11110,7 @@ await test("web: the tag list from a browser — a tag set in its place or made,
 
   const edited = await set("Status", { name: " Stage ", values: ["Todo", " Done"], desc: "  " });
   assert.equal(edited.status, 200, edited.text);
-  assert.deepEqual(edited.json, { tags: [{ name: "Stage", values: ["Todo", "Done"] }, TAGS[1]], etag: etagNow() }, "trimmed, in its place, and nothing said of its values is none");
+  assert.deepEqual(edited.json, { tags: [{ name: "Stage", values: ["Todo", "Done"] }, TAGS[1]], seq: seqNow() }, "trimmed, in its place, and nothing said of its values is none");
   assert.deepEqual(stored(), edited.json.tags);
   const made = await set("area", { name: "area", values: ["Web"], desc: "Which app." });
   assert.deepEqual(made.json.tags.at(-1), { name: "area", values: ["Web"], desc: "Which app." });
@@ -11154,8 +11192,9 @@ await test("web: publishing from a browser is the same entry in the public map �
   ]) {
     assert.equal((await publish(body)).status, status, why);
   }
-  const refused = await putManifest({ ...(await sharedManifest()), seq: (await sharedManifest()).seq + 1, public: { app: { file: entryAt(await sharedManifest(), "published/Handbook.md")[0], by: "m-1a2b3c4d", at: 1 } } });
-  assert.equal(refused.status, 400, "nor may a Mac's manifest name it");
+  const held = await sharedManifest();
+  const refused = await putList({ ...held, public: { app: { file: entryAt(held, "published/Handbook.md")[0], by: "m-1a2b3c4d", at: 1 } } }, { over: held });
+  assert.equal(refused.status, 400, "nor may a Mac's change name it");
   // Nothing is published there, and nothing can be: beside a web directory
   // the address is the browser version's own page, and a path under it that
   // names none of its files is nobody's.
@@ -11192,7 +11231,7 @@ await test("web: publishing from a browser is the same entry in the public map �
   // Stopping: in whichever section of theirs holds the address.
   assert.equal((await stop("mine-alone")).status, 200);
   assert.equal((await visit("/mine-alone")).status, 404);
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'mine-alone'"), 0, "the address is let go");
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'mine-alone'"), 0, "the address is let go");
   assert.equal((await stop("handbook")).status, 200);
   assert.equal((await stop("aside-notes")).status, 404, "taken down already");
   assert.equal((await stop("handbook")).status, 404);
@@ -11208,7 +11247,7 @@ await test("web: publishing from a browser is the same entry in the public map �
   assert.deepEqual(folderGone.json.unpublished, ["https://notes.example.com/aside-again"]);
   assert.equal((await visit("/aside-again")).status, 404);
   assert.ok(!("aside-again" in (await sharedManifest()).public), "out of the map in the same write");
-  assert.equal(db.value("SELECT COUNT(*) FROM addresses WHERE slug = 'aside-again'"), 0, "and its address let go");
+  assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE slug = 'aside-again'"), 0, "and its address let go");
   const docGone = await browser(`/api/web/doc?path=Mine.md&space=${space}`, { method: "DELETE", cookie: WEB });
   assert.equal(docGone.status, 200);
   assert.deepEqual(docGone.json.unpublished, ["https://notes.example.com/mine-again"]);
@@ -11252,8 +11291,8 @@ await test("boards: a folder's boards.json syncs as a document does — a Mac's 
   assert.ok(entryAt(m, "Empty/BOARDS.JSON"), "named exactly that, in any case, a Mac's manifest names it");
 
   // Everything a device reads carries it: the manifest, its bytes, a browser's reads of both.
-  assert.deepEqual((await call("/api/manifest", { token: OWNER })).json.files[boardFid], board);
-  assert.deepEqual((await browser("/api/manifest", { cookie: WEB })).json.files[boardFid], board);
+  assert.deepEqual((await listNow(OWNER)).files[boardFid], board);
+  assert.deepEqual((await readList(async (p) => (await browser(p, { cookie: WEB })).json)).files[boardFid], board);
   assert.equal((await browser(`/api/blobs/${boardFid}/${board.hash}`, { cookie: WEB })).text, boardText("status", KEPT));
 
   BOARD_BOT = await addAgent("Board bot", ["read", "edit", "comment", "publish"]);
@@ -11410,11 +11449,12 @@ await test("boards: a browser shows a folder as a board through one route — it
   const me = (await browser("/api/meta", { cookie: WEB })).json.you.memberId;
 
   // Made: in the folder as it is spelled, by the person, as JSON.
-  const held = await currentEtag();
+  const held = seqNow();
   const made = await board("team", { text: boardText("status"), ifRev: null });
   assert.equal(made.status, 200, made.text);
   const [fid, entry] = entryAt(storedManifest(), "Team/boards.json");
-  assert.deepEqual(made.json, { file: { fid, ...entry }, etag: await currentEtag(), over: held }, "the file as the manifest now has it, and the two etags");
+  assert.deepEqual(made.json, { file: { fid, ...entry }, seq: held + 1 }, "the file as the list now has it, and the number one past the one it was made over");
+  assert.equal(seqNow(), held + 1);
   assert.deepEqual([entry.rev, entry.by], [1, me]);
   assert.equal(textAt("Team/boards.json"), boardText("status"));
   assert.equal(fake.store.get(`blobs/${fid}/${entry.hash}`).httpMetadata.contentType, "application/json");
@@ -11423,7 +11463,7 @@ await test("boards: a browser shows a folder as a board through one route — it
   const next = boardText("priority");
   const changed = await board("Team", { text: next, ifRev: 1 });
   assert.deepEqual([changed.status, changed.json.file.fid, changed.json.file.rev], [200, fid, 2]);
-  const now = await currentEtag();
+  const now = seqNow();
   const stale = await board("Team", { text: boardText("status"), ifRev: 1 });
   assert.deepEqual([stale.status, stale.json.rev], [409, 2], "where it is now, for the browser to merge over");
   assert.match(stale.json.error, /changed somewhere else/);
@@ -11431,16 +11471,16 @@ await test("boards: a browser shows a folder as a board through one route — it
   assert.deepEqual([taken.status, taken.json.rev], [409, 2], "one that must not exist yet, and does");
   const gone = await board("Team/Sub", { text: boardText("status"), ifRev: 4 });
   assert.deepEqual([gone.status, gone.json.rev], [409, null], "one that was read, and is gone");
-  assert.equal(await currentEtag(), now, "nothing was written by any of them");
+  assert.equal(seqNow(), now, "nothing was written by any of them");
   const same = await board("Team", { text: next, ifRev: 2 });
-  assert.deepEqual([same.status, same.json.file.rev, same.json.etag, same.json.over], [200, 2, now, now], "the same bytes are no revision");
+  assert.deepEqual([same.status, same.json.file.rev, same.json.seq, seqNow()], [200, 2, now, now], "the same bytes are no revision");
 
   // One there under another case keeps its name.
   const cased = await board("cased", { text: boardText("priority"), ifRev: 1 });
   assert.deepEqual([cased.status, cased.json.file.path, cased.json.file.rev], [200, "Cased/BOARDS.JSON", 2]);
 
   // What is no board, and where none can be.
-  const before = await currentEtag();
+  const before = seqNow();
   for (const [path, body, why] of [
     ["Team", { text: "not json", ifRev: 2 }, /that is not a board/],
     ["Team", { text: '{"tag": "status"}', ifRev: 2 }, /that is not a board/],
@@ -11456,7 +11496,7 @@ await test("boards: a browser shows a folder as a board through one route — it
     assert.equal(res.status, 400, `${path}: ${res.text}`);
     assert.match(res.json.error, why);
   }
-  assert.equal(await currentEtag(), before);
+  assert.equal(seqNow(), before);
 
   // A section's top: never Library's or a My files', nor a shared document's — a shared folder's is a folder where it sits.
   const mine = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
@@ -11481,12 +11521,12 @@ await test("boards: a browser shows a folder as a board through one route — it
 
   // Show as Folder: the file goes as a deleted document does.
   const was = storedManifest().files[fid];
-  const over = await currentEtag();
+  const over = seqNow();
   const shown = await unboard("TEAM");
   assert.equal(shown.status, 200, shown.text);
   const m = storedManifest();
   assert.equal(m.files[fid], undefined);
-  assert.deepEqual(shown.json, { tombstone: { fid, ...m.tombstones[fid] }, etag: await currentEtag(), over }, "what the browser drops from the manifest it holds");
+  assert.deepEqual(shown.json, { tombstone: { fid, ...m.tombstones[fid] }, seq: over + 1 }, "what the browser drops from the list it holds");
   assert.deepEqual([m.tombstones[fid].path, m.tombstones[fid].rev, m.tombstones[fid].by, m.tombstones[fid].to], ["Team/boards.json", was.rev + 1, me, undefined]);
   assert.ok(entryAt(m, "Team/Fix.md") && entryAt(m, "Team/Sub/Deep.md"), "the folder is as it was");
   assert.equal((await unboard("Team")).status, 404);
@@ -11776,7 +11816,14 @@ await test("worker update: connecting Cloudflare finds this worker with the past
   await withCloudflare(world, async (asked) => {
     const before = await call("/api/worker", { token: OWNER });
     assert.equal(before.status, 200);
-    assert.deepEqual(before.json, { version: THIS_WORKER, connected: false, script: CF_SCRIPT, latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" }, update: null });
+    assert.deepEqual(before.json, {
+      version: THIS_WORKER,
+      connected: false,
+      script: CF_SCRIPT,
+      latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
+      update: null,
+      moving: 0,
+    });
     const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
     await call("/api/worker", { token: OWNER });
     assert.equal(asked.filter((a) => a.url.includes("github.com")).length, githubAsks, "the latest release is looked up at most hourly");
@@ -11972,6 +12019,164 @@ await test("worker update: nothing newer is nothing to do, a release that moves 
   });
 });
 
+await test("files move: once everyone is on the new worker, the update's last step moves each section's manifest into D1 a section a call, Library last — and until it has, a file list answers 503 in a sentence", async () => {
+  // A domain of the release before, in an isolate of its own: bound, its
+  // lists still manifests in the bucket, its sections without a row.
+  const isolate = await anotherIsolate("files-move");
+  const here = { DATA: new FakeR2(), DB: new FakeD1(), OWNER_TOKEN: "move-key" };
+  const ask = async (p, token, { method = "GET", body } = {}) => {
+    const res = await isolate.fetch(
+      new Request(`https://move.example.com${p}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-doklin-device": "d-move", "x-doklin-client": "0.0.0-test" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      here,
+    );
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const ada = (await ask("/api/auth/recover", "move-key", { method: "POST", body: { email: "ada@example.com", name: "Ada" } })).json;
+  const by = ada.member.id;
+  const token = ada.token;
+  const at = Date.now();
+  await here.DATA.put("workspace.json", JSON.stringify({ id: "w-0a0b0c", name: "Move Notes", createdAt: new Date(at).toISOString(), createdBy: { deviceId: "d-move", deviceName: "Ada's Mac" } }));
+  const file = (p, rev, hash, more = {}) => ({ path: p, rev, hash, size: 10 * rev, by, ...more });
+  const library = {
+    version: 7,
+    seq: 12,
+    name: "Move Notes",
+    files: {
+      "f-home0001": file("Home.md", 3, "aaaaaaaaaaaaaaaa", { mtime: at - DAY }),
+      "f-plan0001": file("Docs/Plan.md", 1, "bbbbbbbbbbbbbbbb"),
+      // A picture from before Doklin synced only documents: it stays behind.
+      "f-photo001": file("Docs/photo.png", 1, "cccccccccccccccc"),
+    },
+    tombstones: {
+      "f-gone0001": { path: "Old.md", rev: 2, ts: at - DAY, by, to: "s-0000aaaa" },
+      "f-pic00001": { path: "Docs/old.png", rev: 1, ts: at - DAY, by },
+    },
+    public: {
+      home: { file: "f-home0001", by, at: 1, root: true, title: "Home" },
+      plan: { file: "f-plan0001", by, at: 2 },
+      // The domain's addresses give this one to another section.
+      stray: { file: "f-plan0001", by, at: 3 },
+    },
+    tags: [{ name: "status", values: ["Todo", "Done"] }],
+  };
+  const libraryText = JSON.stringify(library);
+  await here.DATA.put("manifest.json", libraryText);
+  await here.DATA.put(
+    "spaces/p-11111111/manifest.json",
+    JSON.stringify({ version: 7, seq: 4, files: { "f-mine0001": file("Projects/Note.md", 2, "dddddddddddddddd") }, mounts: { "s-0000aaaa": { dir: "Projects", rev: 1, by } } }),
+  );
+  // A share nobody has written since manifest v6: in the Trash, say. Its
+  // file's page carries over; its folder's page has no file and stays behind.
+  await here.DATA.put(
+    "spaces/s-0000aaaa/manifest.json",
+    JSON.stringify({
+      version: 6,
+      seq: 2,
+      name: "Shared",
+      files: { "f-gone0001": file("Old.md", 3, "eeeeeeeeeeeeeeee") },
+      public: { "old-page": { kind: "file", file: "f-gone0001", path: "Old.md", title: "Old", by, at: 4 }, "a-folder": { kind: "dir", path: "", by, at: 5 } },
+    }),
+  );
+  // Two files whose paths differ only in case: no manifest the old worker
+  // stored could hold it, and the move refuses it rather than choose.
+  const broken = { version: 7, seq: 1, files: { "f-twin0001": file("Twin.md", 1, "ffffffffffffffff"), "f-twin0002": file("twin.md", 1, "ffffffffffffffff") } };
+  await here.DATA.put("spaces/s-0000cccc/manifest.json", JSON.stringify(broken));
+  const space = (id, kind, name, parent = null) =>
+    here.DB.run("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, '', ?)", id, kind, name, by, at, parent);
+  space("p-11111111", "private", "My files");
+  space("s-0000aaaa", "folder", "Shared", "p-11111111");
+  // A share whose list was never written: it moves as an empty one.
+  space("s-0000bbbb", "document", "Brief", "p-11111111");
+  space("s-0000cccc", "folder", "Twins", "p-11111111");
+  for (const id of ["p-11111111", "s-0000aaaa", "s-0000bbbb", "s-0000cccc"]) {
+    here.DB.run("INSERT INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)", by, id, by, at);
+  }
+  here.DB.run("INSERT INTO addresses (slug, space_id) VALUES ('home', ''), ('plan', ''), ('stray', 's-0000aaaa'), ('old-page', 's-0000aaaa'), ('a-folder', 's-0000aaaa')");
+
+  const MOVING = "This domain is finishing its worker update, and sync carries on once it has. If this lasts, the workspace's superadmin finishes it from Update the worker.";
+  const finish = () => ask("/api/worker/update/finish", token, { method: "POST" });
+  await withCloudflare({ offline: true }, async () => {
+    const waiting = await ask("/api/files?since=0", token);
+    assert.deepEqual([waiting.status, waiting.json.error], [503, MOVING], "a file list waits, in a sentence every client tries again on");
+    assert.equal((await ask("/api/poll", token)).status, 503);
+    assert.equal((await ask("/api/worker", token)).json.moving, 5, "the card offers to finish it");
+    assert.deepEqual((await ask("/api/worker/update", token, { method: "POST" })).json, { phase: "finish", left: 5 }, "an update finishes it first");
+
+    // Never while an update is under way: that is a version staged beside
+    // the one that serves, which still writes the manifests.
+    here.DB.run("INSERT INTO worker_update (id, tag, worker, phase, upload, release, by, at) VALUES (1, 'v9.9.9', ?, 'staged', 'u', '{}', ?, ?)", THIS_WORKER, by, at);
+    const early = await finish();
+    assert.equal(early.status, 409);
+    assert.equal(early.json.error, "The new worker isn't serving everyone yet: the file lists move once it is.");
+    assert.equal(here.DB.value("SELECT COUNT(*) FROM sections"), 0, "and nothing moved");
+    here.DB.run("UPDATE worker_update SET phase = 'switched'");
+
+    assert.deepEqual((await finish()).json, { left: 4 });
+    assert.deepEqual((await finish()).json, { left: 3 });
+    assert.deepEqual((await finish()).json, { left: 2 });
+    assert.equal((await ask("/api/files?since=0", token)).status, 503, "the spaces are in, Library isn't: still waiting");
+    const refused = await finish();
+    assert.equal(refused.status, 409);
+    assert.equal(refused.json.error, "Twins's file list can't move into the domain's database: duplicate path: twin.md. Nothing of it was stored, and sync waits.");
+    assert.equal(here.DB.value("SELECT COUNT(*) FROM files WHERE space_id = 's-0000cccc'"), 0);
+    // Its manifest was already set aside: fixed there, the next call takes it from there.
+    assert.equal(await (await here.DATA.get("spaces/s-0000cccc/manifest.json")).text(), '{"version":8}');
+    delete broken.files["f-twin0002"];
+    await here.DATA.put("spaces/s-0000cccc/manifest.v7.json", JSON.stringify(broken));
+    assert.deepEqual((await finish()).json, { left: 1 });
+    assert.deepEqual((await finish()).json, { left: 0 });
+    assert.deepEqual((await finish()).json, { left: 0 }, "asked again, nothing is left");
+    assert.equal((await ask("/api/worker", token)).json.moving, 0);
+  });
+
+  // Library: what syncs, its gone rows where they went, its pages the
+  // addresses give it, its tags — and every device reads it whole.
+  const list = await readList(async (p) => (await ask(p, token)).json);
+  assert.deepEqual(Object.keys(list.files).sort(), ["f-home0001", "f-plan0001"]);
+  assert.deepEqual(list.files["f-home0001"], { path: "Home.md", rev: 3, hash: "aaaaaaaaaaaaaaaa", size: 30, mtime: at - DAY, by });
+  assert.deepEqual(list.tombstones, { "f-gone0001": { path: "Old.md", rev: 2, ts: at - DAY, by, to: "s-0000aaaa" } });
+  assert.deepEqual(Object.keys(list.public).sort(), ["home", "plan"]);
+  assert.deepEqual(list.public.home, { file: "f-home0001", by, at: 1, root: true, title: "Home" });
+  assert.deepEqual(list.tags, library.tags);
+  assert.equal(list.name, "Move Notes");
+  assert.equal(list.seq, 1);
+  const mine = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/p-11111111");
+  assert.deepEqual(Object.values(mine.files).map((f) => f.path), ["Projects/Note.md"]);
+  assert.deepEqual(mine.mounts, { "s-0000aaaa": { dir: "Projects", rev: 1, by } });
+  const shared = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000aaaa");
+  assert.deepEqual(Object.values(shared.files).map((f) => f.path), ["Old.md"]);
+  assert.deepEqual(shared.public, { "old-page": { file: "f-gone0001", title: "Old", by, at: 4 } }, "the v6 list's file page, as today's");
+  assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000bbbb")).files), [], "the share never written is an empty list");
+  assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000cccc")).files), ["f-twin0001"]);
+  assert.deepEqual(
+    here.DB.rows("SELECT space_id, files, gone FROM sections ORDER BY space_id"),
+    [
+      { space_id: "", files: 2, gone: 1 },
+      { space_id: "p-11111111", files: 1, gone: 0 },
+      { space_id: "s-0000aaaa", files: 1, gone: 0 },
+      { space_id: "s-0000bbbb", files: 0, gone: 0 },
+      { space_id: "s-0000cccc", files: 1, gone: 0 },
+    ],
+  );
+
+  // Each manifest is kept as it was, and in its place a marker no older
+  // worker or app reads as a list.
+  assert.equal(await (await here.DATA.get("manifest.v7.json")).text(), libraryText);
+  assert.equal(await (await here.DATA.get("manifest.json")).text(), '{"version":8}');
+  assert.equal(await here.DATA.get("spaces/s-0000bbbb/manifest.json"), null);
+
+  // A change goes on from there like any other.
+  const changed = await ask("/api/files", token, {
+    method: "POST",
+    body: { seen: 1, files: [{ id: "f-new00001", base: null, path: "New.md", rev: 1, hash: "1234567890abcdef", size: 5, by }] },
+  });
+  assert.deepEqual(changed.json, { seq: 2 });
+});
+
 if (bundlePath) {
   await test("worker update: the release's description, as the bundle script wrote it, names every file of the web directory by wrangler's hash and where its base64 sits — and this worker reads it", async () => {
     const { createBLAKE3 } = await import("hash-wasm");
@@ -12021,14 +12226,16 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   const doomed = await addAgent("Doomed", ["edit"]);
   const unusedBody = nextCodeBody();
   assert.equal((await newCode(doomed.id, unusedBody)).status, 201);
-  assert.equal((await as(doomed)(searchUrl("anything"))).status, 200);
-  for (const table of ["agents", "agent_tokens", "agent_codes", "search_text", "search_state"]) {
+  let searched;
+  for (let round = 0; round < 50 && (searched = await as(doomed)(searchUrl("anything"))).status === 202; round += 1);
+  assert.equal(searched.status, 200);
+  for (const table of ["agents", "agent_tokens", "agent_codes", "search_text", "search_at"]) {
     assert.ok(db.value(`SELECT COUNT(*) FROM ${table}`) > 0, `${table} holds something to wipe`);
   }
   assert.equal((await as(doomed)("/api/admin/wipe", { method: "POST", body: { confirm: "wipe" } })).status, 403, "never an agent's to do");
   assert.ok(db.value("SELECT COUNT(*) FROM removed_tokens") > 0, "credentials were taken away along the way");
-  // Every space is the domain's too: a folder nobody is left in, people's Privates, the addresses.
-  for (const table of ["spaces", "space_members", "addresses"]) {
+  // Every space is the domain's too: a folder nobody is left in, people's Privates, their lists and pages.
+  for (const table of ["spaces", "space_members", "sections", "files", "pages"]) {
     assert.ok(db.value(`SELECT COUNT(*) FROM ${table}`) > 0, `${table} holds something to wipe`);
   }
   assert.ok([...fake.store.keys()].some((k) => k.startsWith("spaces/")), "and what they stored is in the bucket");
@@ -12079,11 +12286,11 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   assert.equal(fresh.status, 201);
   OWNER = fresh.json.token;
   // Agents go the same way, and the mirror of a workspace that is gone with them.
-  for (const table of ["agents", "agent_tokens", "agent_codes", "search_text", "search_state"]) {
+  for (const table of ["agents", "agent_tokens", "agent_codes", "search_text", "search_at"]) {
     assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, `${table} is empty`);
   }
   // And no space outlives the workspace it was in.
-  for (const table of ["spaces", "space_members", "addresses", "notifications", "push_devices"]) {
+  for (const table of ["spaces", "space_members", "sections", "files", "pages", "mounts", "notifications", "push_devices"]) {
     assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, `${table} is empty`);
   }
   assert.equal((await call("/api/spaces", { token: OWNER })).status, 200);
@@ -12099,7 +12306,7 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   const meta = await call("/api/meta", { token: OWNER });
   assert.equal(meta.status, 200);
   assert.equal(meta.json.workspace, null, "the domain is free");
-  assert.equal((await call("/api/manifest", { token: OWNER })).status, 404);
+  assert.equal((await call("/api/files", { token: OWNER })).status, 404);
 
   // The database is emptied, not dropped: the schema is re-run so the next
   // binding finds a migrated database rather than a half-built one.

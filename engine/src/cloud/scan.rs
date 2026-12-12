@@ -47,7 +47,7 @@ pub struct ScanEntry {
 /// `reach` is what of the folder the section is: the walk never enters a
 /// folder that is another section's, nor sees another section's document —
 /// and of a shared document's folder it sees that document's files alone,
-/// under the names its manifest has for them.
+/// under the names its list has for them.
 pub fn scan_local(root: &Path, reach: &Reach) -> Result<BTreeMap<String, ScanEntry>, String> {
     scan_section(root, reach).map(|scanned| scanned.files)
 }

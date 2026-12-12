@@ -46,7 +46,7 @@
   uses (`sidecarWhileWriting`, `src/metaFile.ts`); the records it drops go
   once the text is down. A save that stops between the two writes leaves
   records nothing uses, never a text without its records. A browser's save
-  is one manifest write, so it needs neither.
+  is one change to the list, so it needs neither.
 - **The editor's markdown ends with a records line** when its note has links
   to documents or mentions people: an html comment marked by a private-use
   character, holding the `link` and `person` records the sidecar is to hold
@@ -132,14 +132,14 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   listener added before the app's stops every key while the cover is up.
   The reload is `Saving.reload`: what waits is in the drafts, so it goes
   without the leave question, and the page it brings sends them.
-- `workspace.ts` holds every section's manifest and derives from them what
+- `workspace.ts` holds every section's file list and derives from them what
   the engine tells the UI on a Mac: one `CloudStatus`, the tree, what changed
   elsewhere. A path is the workspace's name as a root, then where the Mac
   app would put the same file (`settle`): `/<Name>/Library/…`
   (`LIBRARY_FOLDER`, `cloud-worker/src/layout.ts`), `/<Name>/My files/…`,
   a private library under its own name, as a device numbers two of one
   name (`/<Name>/Founders/…`, `/<Name>/Founders 2/…`),
-  and something shared where it sits — in the folder its parent's manifest
+  and something shared where it sits — in the folder its parent's list
   names, or under `/<Name>/Shared with me/` for somebody who cannot open
   that parent. A shared document's files are in the folder it sits in,
   under the name it wears there (`At`, `cloud-worker/src/mount.ts`). **A
@@ -147,13 +147,16 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   browser changes nothing there. What it sends
   is a section's id and the path inside it, never a UI path. It asks the
   worker by attention with the engine's numbers (`poll_gap`): change both.
+  It reads a list as the engine does: the rows changed since the number it
+  holds, a page at a time, whole when it holds none or the worker says so
+  (`readSection` ⇄ `list::read`, **change both**).
 - It reads the worker's answers with the worker's own types:
   `cloud-worker/src/wire.ts`, `manifest.ts`, `layout.ts`, `roles.ts`.
   **Those files import nothing of the worker's runtime; keep them so.** The
   app's typecheck has no Workers types, so one that came to import `env.ts`
   fails it.
 - A link is `/app#w=&s=&f=`, taken out of the address by the `shows` group
-  and resolved in the manifests held (`address.ts`). A page link of this
+  and resolved in the lists held (`address.ts`). A page link of this
   domain that the app hands to `openExternal` becomes that address, so it
   opens here. *Copy link* makes the link the engine makes
   (`engine/src/cloud/link.rs`, whose test holds `src/pageLink.ts` to it).
@@ -184,7 +187,7 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   links to a document is the worker's the same way (`GET /api/web/links`,
   *Linked from*).
 - Publishing is the worker's too; after a page is published, stopped or made
-  the home page, the section's manifest is read again.
+  the home page, the section's list is read again.
 - `verify-harness/drive-web.mjs` drives the built page, not a dev server.
 
 Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
@@ -215,8 +218,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   a text with an older copy of itself. A request made as the page goes
   carries 64 KB (`KEEPALIVE_BYTES`); the draft is what covers a larger note.
 - After its own save the page puts the files the worker answered into the
-  manifest it holds, and takes the answer's `etag` when it held `over`. A
-  move, a copy and a delete read the section's manifest again instead.
+  list it holds, and takes the answer's `seq` when it held the number before
+  it (`keep`). A move, a copy and a delete read the section's list again
+  instead.
 - An empty folder exists on the page that made it and nowhere else, until a
   document is in it.
 - The beat is the engine's (`PRESENCE_BEAT`, `beat_ttl`, `ACTIVITY_FRESH`,
@@ -473,8 +477,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   later line for the same name is plain frontmatter. A line that isn't a pair
   (a list, a map, an empty value, a line with an indented run) gives the note
   no value, and setting the tag replaces it.
-- **The list is a connected workspace's, never a file**: the shared
-  manifest's `tags` ([cloud.md](cloud.md)), read from the status
+- **The list is a connected workspace's, never a file**: Library's
+  list's `tags` ([cloud.md](cloud.md)), read from the status
   (`CloudStatus.tags`). A folder that isn't connected has no tags: no chips,
   no *+ Tag*, and Settings' *Tags* says why. People change it in Settings'
   *Tags* (`TagsSettings.tsx`) or a note's own dialogs (`TagDialogs.tsx`),

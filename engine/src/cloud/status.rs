@@ -78,7 +78,7 @@ pub enum Phase {
 }
 
 /// The browser version has no engine and makes this itself, from the
-/// manifests and the poll (`status`, src/web/workspace.ts): what a field
+/// file lists and the poll (`status`, src/web/workspace.ts): what a field
 /// means here it means there. Change both.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,7 +115,7 @@ pub struct CloudStatus {
     pub worker_version: Option<u32>,
     /// The version store's mirror.
     pub versions: VersionsMirror,
-    /// The public map as this device believes it: the last applied manifest
+    /// The public map as this device believes it: the last applied list
     /// overlaid with the ops queued here — so a page the user just
     /// published shows up immediately, not a CAS later.
     pub public: Vec<PublicPage>,
@@ -264,7 +264,7 @@ pub struct PublicPage {
     pub path: String,
     pub title: Option<String>,
     pub desc: Option<String>,
-    /// Who published it, in words: the engine resolves the manifest's member
+    /// Who published it, in words: the engine resolves the list's member
     /// id through the workspace's directory before it gets here, so no
     /// surface has to hold a second answer to "who is m-1a2b3c4d".
     pub by: String,
@@ -292,9 +292,9 @@ pub struct RecentFiles {
 pub struct RecentFile {
     /// Workspace-relative, as this device's folders spell it.
     pub path: String,
-    /// Null for a file made here that no manifest carries yet.
+    /// Null for a file made here that no list carries yet.
     pub file_id: Option<String>,
-    /// The manifest's content address (`hash16`): the first 16 hex of the
+    /// The list's content address (`hash16`): the first 16 hex of the
     /// sha256, so a prefix of the version store's. Null for a change made
     /// here that has not synced.
     pub hash: Option<String>,
@@ -320,7 +320,7 @@ pub struct RecentFile {
 pub struct WorkspaceDocument {
     /// Workspace-relative, as this device's folders spell it.
     pub path: String,
-    /// Null for a file no manifest carries yet, and in a folder that
+    /// Null for a file no list carries yet, and in a folder that
     /// doesn't sync.
     pub file_id: Option<String>,
     /// The space it is in; null for the shared workspace.

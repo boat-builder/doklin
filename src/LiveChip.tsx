@@ -252,7 +252,7 @@ export default function LiveChip({
     const shown = url.replace(/^https?:\/\//, "");
     const cut = shown.indexOf("/");
     // Somebody else's page, or your own. `me` is what this Mac signs with —
-    // a person since manifest v3 — so a page published from your other Mac
+    // a person — so a page published from your other Mac
     // reads as yours rather than as a stranger's.
     const byOther = page.by && page.by !== cloud.me;
     const canRename = !busy && typed !== "" && typed !== page.slug && typedProblem === null;

@@ -27,7 +27,7 @@
 // a device's own rewrite leaves it alone (engine/src/links/moved.rs).
 //
 // Best effort, always. Every function answers null when the database cannot
-// answer, and the poll answers the manifest etag regardless: sync never waits
+// answer, and the poll answers the lists' numbers regardless: sync never waits
 // on presence or a lease.
 //
 // By space. A beat names the space its document is in ('' the shared
@@ -54,7 +54,7 @@ import { OPEN_CTE, spacesStatement, toSpace, type SpaceRow } from "./spaces";
 import { unreadFrom, unreadStatement } from "./unread";
 import type { LeaseEntry, Limits, PresenceMap, Space, Unread } from "./wire";
 
-/** What the poll answers beside the etag. When the database cannot say, the
+/** What the poll answers beside the lists' numbers. When the database cannot say, the
  *  poll answers `presence: {}`, `leases: null`, `spaces: null`,
  *  `notifications: null` and the Free limits with no `fleetToday` — and an
  *  editor reads a null exactly as "nobody holds anything". */

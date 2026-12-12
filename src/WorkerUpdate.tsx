@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import type { CloudWorker } from "./backend";
-import { BUNDLED_WORKER_VERSION, workerAhead, workerBehind, workerStepLine, type CloudStatus, type WorkerProgress } from "./cloud";
+import { BUNDLED_WORKER_VERSION, WORKER_FINISHING, workerAhead, workerBehind, workerStepLine, type CloudStatus, type WorkerProgress } from "./cloud";
 import { useDismiss } from "./dismiss";
 import { RELEASES_PAGE } from "./updater";
 
@@ -117,7 +117,9 @@ export default function WorkerUpdate({
   }, [cloud.root, worker]);
 
   const latest = answer?.latest ?? null;
-  const target = latest && latest.worker > (answer?.version ?? 0) ? latest : null;
+  // An update switched but not finished is finished before anything newer.
+  const finishing = (answer?.moving ?? 0) > 0;
+  const target = !finishing && latest && latest.worker > (answer?.version ?? 0) ? latest : null;
   const version = answer?.version ?? cloud.workerVersion;
   const lastFailed = answer?.update?.phase === "failed" ? answer.update.error : null;
   const askToken = answer !== null && (!answer.connected || anotherToken) && !running && !updated;
@@ -130,6 +132,8 @@ export default function WorkerUpdate({
       "This device’s changes are waiting on the update: the worker doesn’t understand what the app is trying to sync yet. Everything else keeps working.";
   } else if (behind) {
     explain = "Doklin was built for a newer worker. Sync still works; the update brings the worker up to what this app expects.";
+  } else if (finishing) {
+    explain = `The update to v${version} isn’t finished yet.`;
   } else if (target) {
     explain = `Doklin ${target.tag} brings a newer worker.`;
   } else if (answer && !answer.latest) {
@@ -255,7 +259,16 @@ export default function WorkerUpdate({
             <>
               {error && <p className="cloud-hint cloud-warn">{error}</p>}
               {!error && lastFailed && <p className="cloud-hint cloud-warn">The last update didn’t go through: {lastFailed}</p>}
-              {target ? (
+              {finishing ? (
+                <>
+                  <p className="cloud-hint">{WORKER_FINISHING}</p>
+                  <div className="modal-buttons">
+                    <button className="modal-btn is-primary" data-testid="worker-finish" onClick={() => void update()}>
+                      Finish the update
+                    </button>
+                  </div>
+                </>
+              ) : target ? (
                 <>
                   <p className="cloud-hint">
                     It takes a minute or two, and sync keeps working meanwhile. Everyone moves to the new worker in one

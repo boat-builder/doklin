@@ -97,14 +97,13 @@ on one has an iPhone build older than 12.
 
 Not legacy, so not part of this plan:
 
-- **What an app does with a worker that is behind** ("a worker from before
-  push", "from before notifications", "from before tags", no `limits`): a
-  domain's admin decides when its worker updates, so an app meets these for as
-  long as it is in use.
-- **Cleaning a manifest written before the md + html rule**
-  (`forget_out_of_scope`, `in_scope`, `engine/src/cloud/unit.rs`): a device's
-  state has to let go of those files before any manifest does, or they read
-  as deletions.
+- **What an app does with a worker that is behind** (`MINIMUM_WORKER`,
+  `worker-outdated`): a domain's admin decides when its worker updates, so an
+  app meets one for as long as it is in use.
+- **Letting go of files the md + html rule took out of sync**
+  (`forget_out_of_scope`, `engine/src/cloud/unit.rs`): a device's state has
+  to let go of those files before a list it reads whole leaves them out, or
+  they read as deletions.
 - **The worker's schema steps** (`cloud-worker/src/schema.ts`): a database
   stores only the number it reached, so a shipped step is never removed.
 - **`asked-for-banners`** (`ios/Doklin/Alerts.swift`): iOS keeps what a build

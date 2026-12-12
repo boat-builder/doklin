@@ -12,8 +12,9 @@ import Foundation
 import Observation
 
 /// Where an update of the worker under way is: `step` is files, stage,
-/// check, switch or done; `done` of `total`, which is the files and the
-/// three steps after.
+/// check, switch or done, `done` of `total`, which is the files and the
+/// three steps after; or finish, `done` of `total` the sections whose file
+/// lists move into the domain's database.
 public struct WorkerProgress: Equatable, Sendable {
     public let step: String
     public let done: Int
@@ -41,6 +42,7 @@ public enum WorkerWords {
         case "stage": return "Putting the new worker beside the running one…"
         case "check": return "Checking that the new worker answers as it should…"
         case "switch": return "Switching everyone to the new worker…"
+        case "finish": return "Moving the file lists into the domain’s database — \(progress.done) of \(progress.total)…"
         default: return "Done."
         }
     }
@@ -49,6 +51,7 @@ public enum WorkerWords {
     /// would bring, or that there is none to make.
     public static func explain(_ answer: WorkerAnswer?, waiting: Bool, device: String) -> String {
         guard let answer else { return "Asking the worker…" }
+        if (answer.moving ?? 0) > 0 { return "The update to v\(answer.version) isn’t finished yet." }
         if waiting {
             return "This \(device)’s changes are waiting on the update: the worker doesn’t understand what the app is trying to sync yet. Everything else keeps working."
         }
@@ -58,6 +61,11 @@ public enum WorkerWords {
         if latest.worker > answer.version { return "Doklin \(latest.tag) brings a newer worker." }
         return "Up to date: this is the latest release’s worker."
     }
+
+    /// Said while an update that switched the worker has lists left to move
+    /// (`WORKER_FINISHING`, src/cloud.ts — change both).
+    public static let finishing =
+        "The last update switched the worker, but each section’s file list still has to move into the domain’s database, and nothing syncs until it has. It takes a moment."
 
     /// Said when this device waits on an update no release has yet.
     public static let noReleaseYet =
@@ -115,10 +123,14 @@ public final class WorkerUpdateModel {
 
     public var running: Bool { progress != nil && updated == nil }
 
+    /// The last update switched the worker but has file lists left to move:
+    /// finished before anything newer.
+    public var finishing: Bool { (answer?.moving ?? 0) > 0 }
+
     /// The release to update to: the latest, when it is newer than what the
     /// domain runs.
     public var target: WorkerRelease? {
-        guard let answer, let latest = answer.latest, latest.worker > answer.version else { return nil }
+        guard !finishing, let answer, let latest = answer.latest, latest.worker > answer.version else { return nil }
         return latest
     }
 

@@ -1,11 +1,12 @@
-//! The workspace manifest — the one mutable object in the bucket — as the
-//! engine and the worker both see it. These
-//! are the wire types the worker shape-checks on every `PUT`
-//! (cloud-worker/src/manifest.ts); the caps and grammars below mirror
-//! cloud-worker/src/layout.ts so the engine never builds a manifest the
-//! worker would refuse. Semantics — which revision wins, merges, what a
-//! tombstone means — live in engine.rs; this file is the vocabulary plus
-//! the pure helpers that keep a manifest valid.
+//! A section's file list as the engine holds it — every file, every one
+//! gone, its pages, where its shares sit, the workspace's tags — and the
+//! wire it travels on: the rows the worker keeps in its database, read a
+//! page at a time and changed a few rows at a time (`super::list`; the
+//! worker's side is cloud-worker/src/syncFiles.ts). The caps and grammars
+//! below mirror cloud-worker/src/layout.ts so the engine never sends a row
+//! the worker would refuse. Semantics — which revision wins, merges, what a
+//! gone file means — live in unit.rs; this file is the vocabulary plus the
+//! pure helpers that keep a list valid.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -13,10 +14,6 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::tags::TagDef;
-
-/// The schema this engine writes; parsed out of cloud-worker/src/version.ts
-/// at build time (build.rs) so the app and its worker can't drift apart.
-pub const MANIFEST_VERSION: u32 = super::parse_u32(env!("DOKLIN_MANIFEST_VERSION"));
 
 /* ---------- Caps and grammars (cloud-worker/src/layout.ts) ---------- */
 
@@ -51,24 +48,27 @@ const SLUG_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 pub const RANDOM_SLUG_LEN: usize = 8;
 const MAX_SLUG_LEN: usize = 64;
 
-/* ---------- Wire types ---------- */
+/* ---------- The list ---------- */
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// One section's file list, whole: what a device holds of it, at the number
+/// it read it at (`WorkspaceState::seq`), and what it makes the next one of.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
-    pub version: u32,
+    /// What the list was made with: Library's is the workspace's name, a
+    /// shared document's its document's.
     #[serde(default)]
     pub name: String,
     #[serde(default)]
-    pub seq: u64,
-    #[serde(default)]
     pub files: BTreeMap<String, ManifestFile>,
+    /// Files removed, by id, for thirty days: what tells a device that had
+    /// one that it went, and where, when it moved to another section.
     #[serde(default)]
     pub tombstones: BTreeMap<String, Tombstone>,
     /// The public map, keyed by slug — the only truth about what is public.
     #[serde(default)]
     pub public: BTreeMap<String, PublicEntry>,
-    /// The workspace's tags, in order (`super::tags`). Only Library's
-    /// manifest holds any.
+    /// The workspace's tags, in order (`super::tags`). Only Library's list
+    /// holds any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<TagDef>,
     /// Where the shares in this section sit, keyed by the share's id. Who
@@ -77,21 +77,6 @@ pub struct Manifest {
     /// that is not this section's is read by nobody.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mounts: BTreeMap<String, Mount>,
-}
-
-impl Default for Manifest {
-    fn default() -> Self {
-        Manifest {
-            version: MANIFEST_VERSION,
-            name: String::new(),
-            seq: 0,
-            files: BTreeMap::new(),
-            tombstones: BTreeMap::new(),
-            public: BTreeMap::new(),
-            tags: Vec::new(),
-            mounts: BTreeMap::new(),
-        }
-    }
 }
 
 /// Where one share sits in the section it is in (`Mount`,
@@ -140,14 +125,11 @@ pub struct Tombstone {
 /// One public page: the page of one document, by the id of the file it
 /// shows — its markdown, else its html — so a rename or a move carries it.
 /// A page lives as long as its file: whoever removes a file removes its pages
-/// in the same write (`fold_public`), and the worker refuses a manifest that
-/// names a file it does not hold (`PublicEntry`, cloud-worker/src/manifest.ts
-/// — change both). `root` on at most one entry makes it the page at `/`.
+/// in the same write (`fold_public`), and the worker refuses pages that name
+/// a file it does not hold (`PublicEntry`, cloud-worker/src/manifest.ts —
+/// change both). `root` on at most one entry makes it the page at `/`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublicEntry {
-    /// Empty only in an entry of an older manifest that named no file — a
-    /// folder's page — which no file is, so the next write drops it.
-    #[serde(default)]
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -159,13 +141,217 @@ pub struct PublicEntry {
     pub at: u64,
 }
 
-/// `GET /api/poll`, or the `POST` that carries a beat: whether the manifest
-/// moved, who else is here, and which documents they hold (`PollAnswer` and
-/// what it is made of, `cloud-worker/src/wire.ts` — change both).
+/* ---------- The wire (cloud-worker/src/syncFiles.ts — change both) ---------- */
+
+/// One row of a list as `GET /api/files` answers it and a change sends it
+/// (`WireRow`, cloud-worker/src/files.ts): a file, or — with `gone`, when it
+/// went — one removed, whose `to` says where it moved.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WireRow {
+    pub id: String,
+    pub path: String,
+    pub rev: u64,
+    /// The number of the change that last wrote it: answered, never sent.
+    #[serde(default, skip_serializing)]
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<u64>,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// A row, as the list holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    File(ManifestFile),
+    Gone(Tombstone),
+}
+
+impl WireRow {
+    pub fn of(id: &str, entry: &Entry) -> Self {
+        match entry {
+            Entry::File(f) => WireRow {
+                id: id.to_string(),
+                path: f.path.clone(),
+                rev: f.rev,
+                hash: Some(f.hash.clone()),
+                size: Some(f.size),
+                mtime: Some(f.mtime),
+                by: f.by.clone(),
+                ..Default::default()
+            },
+            Entry::Gone(t) => WireRow {
+                id: id.to_string(),
+                path: t.path.clone(),
+                rev: t.rev,
+                by: t.by.clone(),
+                gone: Some(t.ts),
+                to: t.to.clone(),
+                ..Default::default()
+            },
+        }
+    }
+
+    pub fn entry(self) -> (String, Entry) {
+        let entry = match self.gone {
+            Some(ts) => Entry::Gone(Tombstone { path: self.path, rev: self.rev, ts, by: self.by, to: self.to }),
+            None => Entry::File(ManifestFile {
+                path: self.path,
+                rev: self.rev,
+                hash: self.hash.unwrap_or_default(),
+                size: self.size.unwrap_or_default(),
+                mtime: self.mtime.unwrap_or_default(),
+                by: self.by,
+            }),
+        };
+        (self.id, entry)
+    }
+}
+
+/// `GET /api/files?since=<n>[&after=<next>]`: one page of the rows changed
+/// since the number a device read the list at — every row, `whole`, for a
+/// device that read none, or whose number is older than the oldest removal
+/// the list still keeps. A page that says `whole` where the ones before it
+/// did not started the list over. Every page but the last names the `next`;
+/// the last says the list's number and name, and each whole part — pages,
+/// mounts, the tags — that changed since, or every one, when whole.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ListPage {
+    #[serde(default)]
+    pub files: Vec<WireRow>,
+    #[serde(default)]
+    pub whole: bool,
+    #[serde(default)]
+    pub next: Option<String>,
+    #[serde(default)]
+    pub seq: Option<u64>,
+    /// Absent on a page that is not the last; null for a list made with
+    /// no name.
+    #[serde(default, deserialize_with = "present")]
+    pub name: Option<Option<String>>,
+    #[serde(default)]
+    pub pages: Option<BTreeMap<String, PublicEntry>>,
+    #[serde(default)]
+    pub mounts: Option<BTreeMap<String, Mount>>,
+    /// Library's alone; null when it has none.
+    #[serde(default, deserialize_with = "present")]
+    pub tags: Option<Option<Vec<TagDef>>>,
+}
+
+/// A field that is there, as `Some` even when it is null: what tells
+/// "unchanged" (absent) from "none" (null).
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+/// How a row was when a change was made over it: live at `rev`, or gone.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RowBase {
+    pub rev: u64,
+    pub gone: bool,
+}
+
+/// One row a change writes, over the row it was made over — null for a file
+/// the device never had.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ChangeRow {
+    #[serde(flatten)]
+    pub row: WireRow,
+    pub base: Option<RowBase>,
+}
+
+/// `POST /api/files`: the rows a device writes, each over the row it read,
+/// and each whole part that it changes, over the number it read the list
+/// at (`seen`). Stored whole or not at all; the answer is the change's own
+/// number.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Change {
+    pub seen: u64,
+    pub files: Vec<ChangeRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<BTreeMap<String, PublicEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mounts: Option<BTreeMap<String, Mount>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<TagDef>>,
+}
+
+impl Change {
+    /// Nothing to store: no request is made for it.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.pages.is_none() && self.mounts.is_none() && self.tags.is_none()
+    }
+}
+
+impl Manifest {
+    /// A row, as this list holds it.
+    pub fn entry(&self, id: &str) -> Option<Entry> {
+        match self.files.get(id) {
+            Some(f) => Some(Entry::File(f.clone())),
+            None => self.tombstones.get(id).map(|t| Entry::Gone(t.clone())),
+        }
+    }
+
+    /// Write a row as it now is.
+    pub fn set(&mut self, id: String, entry: Entry) {
+        match entry {
+            Entry::File(f) => {
+                self.tombstones.remove(&id);
+                self.files.insert(id, f);
+            }
+            Entry::Gone(t) => {
+                self.files.remove(&id);
+                self.tombstones.insert(id, t);
+            }
+        }
+    }
+
+    /// The change that makes `self`, read at `seen`, into `next`: each row
+    /// `next` writes, over the row as `self` has it, and each whole part
+    /// that differs. A removal `next` no longer names is not one: whoever
+    /// writes the list lets those go by their own clock.
+    pub fn change_to(&self, seen: u64, next: &Manifest) -> Change {
+        let base = |id: &str| match self.entry(id) {
+            Some(Entry::File(f)) => Some(RowBase { rev: f.rev, gone: false }),
+            Some(Entry::Gone(t)) => Some(RowBase { rev: t.rev, gone: true }),
+            None => None,
+        };
+        let mut files: Vec<ChangeRow> = Vec::new();
+        for (id, f) in &next.files {
+            if self.files.get(id) != Some(f) {
+                files.push(ChangeRow { row: WireRow::of(id, &Entry::File(f.clone())), base: base(id) });
+            }
+        }
+        for (id, t) in &next.tombstones {
+            if self.tombstones.get(id) != Some(t) {
+                files.push(ChangeRow { row: WireRow::of(id, &Entry::Gone(t.clone())), base: base(id) });
+            }
+        }
+        Change {
+            seen,
+            files,
+            pages: (next.public != self.public).then(|| next.public.clone()),
+            mounts: (next.mounts != self.mounts).then(|| next.mounts.clone()),
+            tags: (next.tags != self.tags).then(|| next.tags.clone()),
+        }
+    }
+}
+
+/// `GET /api/poll`, or the `POST` that carries a beat: whether Library's
+/// list moved, who else is here, and which documents they hold (`PollAnswer`
+/// and what it is made of, `cloud-worker/src/wire.ts` — change both).
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct PollResponse {
-    #[serde(rename = "manifestEtag")]
-    pub manifest_etag: String,
+    /// The number of Library's last change: past the one this device read
+    /// it at, there is something to read.
+    pub seq: u64,
     #[serde(default)]
     pub presence: BTreeMap<String, PresenceEntry>,
     /// Every live lease. `None` from a domain whose database could not
@@ -173,8 +359,9 @@ pub struct PollResponse {
     /// looks like.
     #[serde(default)]
     pub leases: Option<Vec<LeaseEntry>>,
-    /// Every space this person is in — their Private and the restricted
-    /// folders they were added to — each with its manifest's etag. The whole
+    /// Every space this person is in — their My files, their private
+    /// libraries, what is shared with them — each with the number of its
+    /// list's last change. The whole
     /// list every time: an id that is new is a folder to download, one that
     /// is gone is a folder to take off this Mac. `None` from a database that
     /// could not answer, which means "change nothing".
@@ -227,7 +414,7 @@ pub struct SpaceEntry {
     pub id: String,
     pub kind: SpaceKind,
     /// A private library's name or a shared folder's, or a shared document's
-    /// as its manifest last spelled it.
+    /// as its list last spelled it.
     #[serde(default)]
     pub name: String,
     /// Who made it, by member id.
@@ -235,9 +422,9 @@ pub struct SpaceEntry {
     pub by: String,
     #[serde(default)]
     pub created_at: u64,
-    /// Its manifest's etag, as the domain last noted it.
+    /// The number of its list's last change.
     #[serde(default)]
-    pub etag: String,
+    pub seq: u64,
     /// The section it sits in: None for a My files and for a private
     /// library, which sit in none — and for a share this person cannot
     /// place, because they cannot open the section it sits in.
@@ -464,9 +651,9 @@ pub fn clean_text(raw: Option<&str>, max: usize) -> Option<String> {
     }
 }
 
-/* ---------- Keeping a manifest valid ---------- */
+/* ---------- Keeping a list valid ---------- */
 
-/// Two manifest entries claiming one path (a raced create): keep the
+/// Two files of a list claiming one path (a raced create): keep the
 /// lexicographically-smaller fileId on the path, suffix the other. Every
 /// device runs the same rule, so they agree without coordinating. Paths
 /// compare case-insensitively, as the worker checks them — the workspace

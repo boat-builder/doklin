@@ -59,7 +59,7 @@ import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { SEED_FILES, blobHash, fidOf } from "../cloud-worker/test/seed.mjs";
+import { SEED_FILES, blobHash, changeFor, fidOf, readList } from "../cloud-worker/test/seed.mjs";
 
 const ROOT = new URL("../", import.meta.url).pathname;
 /** The superadmin's device sign-in, which serve-worker.mjs traded its key for and printed. */
@@ -122,6 +122,15 @@ await new Promise((resolve, reject) => {
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 const asOwner = { authorization: `Bearer ${OWNER}`, "content-type": "application/json", "x-doklin-device": "d-drive", "x-doklin-client": "0.0.0-drive" };
+
+/** A section's whole file list, read with `headers` as an engine reads it
+ *  (seed.mjs, `readList`); `at` is "/api" or "/api/spaces/<id>". */
+const listOf = (headers, at = "/api") =>
+  readList(async (path) => {
+    const res = await fetch(`${WORKER}${path}`, { headers });
+    if (!res.ok) throw new Error(`could not read ${path}: ${res.status} ${await res.text()}`);
+    return res.json();
+  }, at);
 
 if (!OWNER) throw new Error("the harness worker did not print the superadmin's token");
 
@@ -214,24 +223,21 @@ async function cyAndSherin(what) {
 }
 
 /** One note of Cy's — or of whoever `who` and `call` are — in the section
- *  `id`, at `path` there, as a Mac puts one: its bytes, then the section's
- *  manifest with it listed. */
+ *  `id`, at `path` there, as a Mac puts one: its bytes, then the change of
+ *  the section's list with it in. */
 async function cyPuts({ who, call }, id, path, text) {
   const note = Buffer.from(text, "utf8");
   const fid = fidOf(`${id}/${path}`);
   const hash = blobHash(note);
   await call(`/api/spaces/${id}/blobs/${fid}/${hash}`, { method: "PUT", headers: { "content-type": "text/markdown" }, body: note }, 200);
-  // On top of the manifest the domain holds, whose version is the domain's own.
-  const held = await call(`/api/spaces/${id}/manifest`, {}, 200);
-  const manifest = await held.json();
-  manifest.seq += 1;
-  manifest.files = { ...manifest.files, [fid]: { path, rev: 1, hash, size: note.length, mtime: Date.now(), by: who.member.id } };
-  await call(`/api/spaces/${id}/manifest`, { method: "PUT", headers: { "x-base-etag": held.headers.get("x-manifest-etag") }, body: JSON.stringify(manifest) }, 200);
+  const held = await listOf(who.headers, `/api/spaces/${id}`);
+  const change = changeFor(held, { files: { ...held.files, [fid]: { path, rev: 1, hash, size: note.length, mtime: Date.now(), by: who.member.id } }, tombstones: held.tombstones });
+  await call(`/api/spaces/${id}/files`, { method: "POST", body: JSON.stringify(change) }, 200);
 }
 
 /** A folder called `name`, holding one note, that Cy keeps in his My files
  *  and shares with Sherin: what she finds under Shared with me. Made as a Mac
- *  makes one — the share, its note's bytes, then its manifest. */
+ *  makes one — the share, its note's bytes, then its list. */
 async function sharedWithSherin(name) {
   const cy = await cyAndSherin(`share ${name}`);
   const mine = (await (await cy.call("/api/spaces/private", { method: "PUT" }, 200)).json()).space;
@@ -296,8 +302,7 @@ async function inLibrary(name, path) {
   if (!id) throw new Error(`Cy made no private library called ${name}`);
   const until = Date.now() + 30_000;
   for (;;) {
-    const manifest = await (await cy.call(`/api/spaces/${id}/manifest`, {}, 200)).json();
-    const paths = Object.values(manifest.files ?? {}).filter((file) => !file.deleted).map((file) => file.path);
+    const paths = Object.values((await listOf(cy.who.headers, `/api/spaces/${id}`)).files).map((file) => file.path);
     if (paths.includes(path)) return `${name} holds ${path}`;
     if (Date.now() > until) throw new Error(`${name} never held ${path} on the domain; it holds ${JSON.stringify(paths)}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -397,27 +402,22 @@ async function cyWasMentioned(path) {
   for (;;) {
     const rows = (await read("/api/notifications")).notifications.filter((n) => n.kind === "mention" && n.actor === sherin.id);
     for (const row of rows) {
-      const manifest = await read(`/api/spaces/${row.space}/manifest`);
-      if (manifest.files?.[row.file]?.path === path) return `Cy was told of the mention in ${path}`;
+      const list = await listOf(who.headers, `/api/spaces/${row.space}`);
+      if (list.files[row.file]?.path === path) return `Cy was told of the mention in ${path}`;
     }
     if (Date.now() > until) throw new Error(`Cy was never told that Sherin mentioned him in ${path}; his mentions: ${JSON.stringify(rows)}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }
 
-/** Whether the shared workspace's manifest lists a file at `path`. */
+/** Whether Library's file list holds a file at `path`. */
 async function onTheDomain(path) {
-  const res = await fetch(`${WORKER}/api/manifest`, { headers: asOwner });
-  if (!res.ok) throw new Error(`could not read the manifest: ${res.status}`);
-  const manifest = await res.json();
-  return Object.values(manifest.files ?? {}).some((file) => file.path === path && !file.deleted);
+  return Object.values((await listOf(asOwner)).files).some((file) => file.path === path);
 }
 
-/** The workspace's tags, as the domain's manifest holds them. */
+/** The workspace's tags, as Library's list holds them. */
 async function tagsOnTheDomain() {
-  const res = await fetch(`${WORKER}/api/manifest`, { headers: asOwner });
-  if (!res.ok) throw new Error(`could not read the manifest: ${res.status}`);
-  return (await res.json()).tags ?? [];
+  return (await listOf(asOwner)).tags ?? [];
 }
 
 /** Whether the domain holds the tags `want` — `among` others, when another
@@ -435,9 +435,7 @@ async function tagsAre(want, line, { among = false } = {}) {
 
 /** The text of a file in the shared workspace, as the domain holds it; null when it holds none. */
 async function textOnTheDomain(path) {
-  const res = await fetch(`${WORKER}/api/manifest`, { headers: asOwner });
-  if (!res.ok) throw new Error(`could not read the manifest: ${res.status}`);
-  const found = Object.entries((await res.json()).files ?? {}).find(([, file]) => file.path === path && !file.deleted);
+  const found = Object.entries((await listOf(asOwner)).files).find(([, file]) => file.path === path);
   if (!found) return null;
   const blob = await fetch(`${WORKER}/api/blobs/${found[0]}/${found[1].hash}`, { headers: asOwner });
   return blob.ok ? blob.text() : null;

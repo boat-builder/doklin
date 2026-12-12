@@ -1,6 +1,6 @@
 // A small synced workspace with something of everything a public page can
 // show, and a way to load it through the worker's own API (bind, blobs, the
-// manifest) — so the renderer tests in run.mjs and the browser harness in
+// file list) — so the renderer tests in run.mjs and the browser harness in
 // verify-harness/serve-worker.mjs walk the same site.
 //
 //   Home.md                          the root page; links to public, unpublished and external
@@ -191,7 +191,7 @@ export const SEED_PUBLIC = {
 const contentTypeOf = (path) =>
   path.endsWith(".html") ? "text/html" : path.endsWith(".jsonl") ? "application/jsonl" : "text/markdown";
 
-/** The manifest's file entries plus the blobs to upload for them. */
+/** The list's files, by id, plus the blobs to upload for them. */
 export function seedManifestFiles(files = SEED_FILES) {
   const entries = {};
   const blobs = [];
@@ -207,11 +207,87 @@ export function seedManifestFiles(files = SEED_FILES) {
   return { entries, blobs };
 }
 
+/* ---------- A section's file list, as a test or a harness syncs it ---------- */
+
+/** Keys in order, so two objects that say the same thing print the same. */
+const canonical = (v) =>
+  v === null || typeof v !== "object"
+    ? JSON.stringify(v)
+    : Array.isArray(v)
+      ? `[${v.map(canonical).join(",")}]`
+      : `{${Object.keys(v)
+          .filter((k) => v[k] !== undefined)
+          .sort()
+          .map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`)
+          .join(",")}}`;
+export const same = (a, b) => canonical(a) === canonical(b);
+
+/**
+ * A section's whole list as the worker has it — `GET <at>/files` from
+ * nothing, every page — in a manifest's shape: `files` and `tombstones` by
+ * id (a row's own number left off), `public`, `mounts`, `tags`, and the
+ * number it is all current at as `seq`. `get(path)` answers the parsed body
+ * of a 200 and throws on anything else. `at` is "/api", or
+ * "/api/spaces/<id>" for a space.
+ */
+export async function readList(get, at = "/api") {
+  const list = { seq: 0, name: null, files: {}, tombstones: {}, public: {}, mounts: {}, tags: undefined };
+  let after = null;
+  for (;;) {
+    const page = await get(`${at}/files?since=0${after ? `&after=${encodeURIComponent(after)}` : ""}`);
+    for (const { id, seq: _seq, gone, to, hash, size, mtime, ...row } of page.files) {
+      if (gone === undefined) list.files[id] = { ...row, hash, size, ...(mtime === undefined ? {} : { mtime }) };
+      else list.tombstones[id] = { path: row.path, rev: row.rev, ts: gone, by: row.by, ...(to === undefined ? {} : { to }) };
+    }
+    if (page.next) {
+      after = page.next;
+      continue;
+    }
+    list.seq = page.seq;
+    list.name = page.name ?? null;
+    list.public = page.pages ?? {};
+    list.mounts = page.mounts ?? {};
+    if (page.tags !== undefined) list.tags = page.tags ?? undefined;
+    return list;
+  }
+}
+
+/**
+ * The change that makes the list `have` (as `readList` answers it) into
+ * `want`, a manifest's shape: every file of `want` that is not as it is
+ * now, every tombstone that is not, each over the row it is made to; a
+ * file `want` names neither way goes, a revision on, signed by whoever
+ * last changed it. Its pages, mounts and tags are sent when `want` says
+ * them and they differ. `null` when nothing would change.
+ */
+export function changeFor(have, want, now = Date.now()) {
+  const files = [];
+  const baseOf = (id) =>
+    have.files[id] ? { rev: have.files[id].rev, gone: false } : have.tombstones[id] ? { rev: have.tombstones[id].rev, gone: true } : null;
+  for (const [id, f] of Object.entries(want.files ?? {})) {
+    if (!same(have.files[id], f)) files.push({ id, base: baseOf(id), ...f });
+  }
+  for (const [id, t] of Object.entries(want.tombstones ?? {})) {
+    if (want.files?.[id] || same(have.tombstones[id], t)) continue;
+    const { ts, ...rest } = t;
+    files.push({ id, base: baseOf(id), ...rest, gone: ts });
+  }
+  for (const [id, f] of Object.entries(have.files)) {
+    if (want.files?.[id] || want.tombstones?.[id]) continue;
+    files.push({ id, base: baseOf(id), path: f.path, rev: f.rev + 1, by: f.by, gone: now });
+  }
+  const body = { seen: have.seq, files };
+  if (want.public !== undefined && !same(have.public, want.public)) body.pages = want.public;
+  if (want.mounts !== undefined && !same(have.mounts, want.mounts)) body.mounts = want.mounts;
+  if (want.tags !== undefined && !same(have.tags ?? null, want.tags)) body.tags = want.tags;
+  return files.length === 0 && Object.keys(body).length === 2 ? null : body;
+}
+
 /**
  * Load the seed through the worker's API, as the engine would: bind the
- * domain if it is free, upload every blob, then compare-and-swap the manifest
- * on top of whatever it holds. `token` is a superadmin's device sign-in — a
- * bind is theirs. Answers the manifest etag.
+ * domain if it is free, upload every blob, then send the change that makes
+ * the list the seed, over whatever it holds. `token` is a superadmin's
+ * device sign-in — a bind is theirs. Answers the list's number after.
  */
 export async function seedThroughApi(worker, env, { token, files = SEED_FILES, publicMap = SEED_PUBLIC, name = "Notes" } = {}) {
   const base = "https://notes.example.com";
@@ -237,16 +313,15 @@ export async function seedThroughApi(worker, env, { token, files = SEED_FILES, p
     const res = await call(`/api/blobs/${b.fid}/${b.hash}`, { method: "PUT", headers: { "content-type": b.contentType }, body: b.bytes });
     if (res.status !== 200) throw new Error(`blob ${b.fid} failed: ${res.status}`);
   }
-  const current = await call("/api/manifest");
-  const etag = current.headers.get("x-manifest-etag");
-  // The format the worker made it in, which is the one it takes.
-  const { version, seq: was } = await current.json();
-  const seq = was + 1;
-  const put = await call("/api/manifest", {
-    method: "PUT",
-    headers: { "x-base-etag": etag, "content-type": "application/json" },
-    body: JSON.stringify({ version, name, seq, files: entries, tombstones: {}, public: publicMap }),
-  });
-  if (put.status !== 200) throw new Error(`manifest failed: ${put.status} ${await put.text()}`);
-  return (await put.json()).etag;
+  const get = async (path) => {
+    const res = await call(path);
+    if (res.status !== 200) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+    return res.json();
+  };
+  const have = await readList(get);
+  const change = changeFor(have, { files: entries, tombstones: {}, public: publicMap });
+  if (!change) return have.seq;
+  const put = await call("/api/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(change) });
+  if (put.status !== 200) throw new Error(`the seed's change failed: ${put.status} ${await put.text()}`);
+  return (await put.json()).seq;
 }

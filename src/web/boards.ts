@@ -1,5 +1,5 @@
 // A folder's `boards.json` in a browser (src/boards.ts): read from the
-// manifest this page holds, as any stored copy is; written by the worker
+// file list this page holds, as any stored copy is; written by the worker
 // (`/api/web/board`), over the revision it was read at. When it moved on,
 // the two are merged by record (`mergeBoards`) and written again, as the
 // engine merges them on a Mac, so a board's write never conflicts. A
@@ -29,7 +29,7 @@ const TAGS_TRIES = 6;
 const TAGS_AGAIN_MS = 1200;
 
 /** `/api/web/board`'s answer (cloud-worker/src/web.ts). */
-type Written = { file: ManifestFile & { fid: string }; etag: string; over: string };
+type Written = { file: ManifestFile & { fid: string }; seq: number };
 
 export function boardsOf(ws: Workspace, saving: Saving): Boards {
   // The last answer for each folder, kept while its notes stay as they were:
@@ -73,12 +73,12 @@ export function boardsOf(ws: Workspace, saving: Saving): Boards {
           const done = await askJson<Written>("PUT", at("board", place.space, place.path), {
             body: { text: ours, ifRev: from ? readOf(from.rev).rev : null },
           });
-          ws.keep(place.space, [done.file], done.etag, done.over);
+          ws.keep(place.space, [done.file], done.seq);
           return { text: ours, rev: revOf({ space: place.space, fid: done.file.fid, rev: done.file.rev }) };
         } catch (e) {
           if (!(e instanceof Refused && e.status === 409) || tries === WRITE_TRIES) throw e;
         }
-        // Somebody wrote it first, and the manifest held here doesn't say so yet.
+        // Somebody wrote it first, and the list held here doesn't say so yet.
         await ws.reread([place.space]);
         const now = await read(dir);
         if (now === null) {

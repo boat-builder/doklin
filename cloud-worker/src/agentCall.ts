@@ -8,10 +8,9 @@ import type { Auth } from "./auth";
 import { commit, type Committed, type Refusal, type Tx } from "./commit";
 import type { Env } from "./env";
 import { json } from "./http";
-import type { Manifest } from "./manifest";
 import type { Index } from "./documents";
 import { MAX_SECTIONS_READ } from "./spaces";
-import { openWorkspace } from "./workspace";
+import { openWorkspace, type Workspace } from "./workspace";
 
 /** Who is asking: the id a change is signed with, the name a comment carries,
  *  and what its person ticked. */
@@ -51,11 +50,11 @@ export const inSection = (c: Call, section: Section): Call => ({
 });
 
 /** The tree a call is in: its files under the names its caller uses, and
- *  the section's manifest as it stores it — or null when the domain holds no
+ *  the section as it stores them — or null when the domain holds no
  *  workspace. */
-export async function openTree(c: Pick<Call, "env" | "mount" | "named">): Promise<{ etag: string; index: Index; manifest: Manifest } | null> {
+export async function openTree(c: Pick<Call, "env" | "mount" | "named">): Promise<{ seq: number; index: Index; ws: Workspace } | null> {
   const ws = await openWorkspace(c.env);
-  return ws ? { etag: ws.etag, index: ws.tree(c), manifest: ws.manifest } : null;
+  return ws ? { seq: ws.seq, index: ws.tree(c), ws } : null;
 }
 
 /** `commit` in the section a call is in, signed with its agent. `before`

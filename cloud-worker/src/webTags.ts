@@ -1,7 +1,7 @@
 // The workspace's tag list from a browser: a tag set — made, or changed in
 // its place — or removed. It is the change a device queues
 // (engine/src/cloud/tags.rs), held to the same rules (src/tags.ts) and
-// written over the list as the shared workspace's manifest has it now
+// written over the list as the shared workspace's file list has it now
 // (tagList.ts): two changes of one tag at once, and the later one wins. A
 // rename here changes no note; the browser rewrites the notes that have the
 // old name, as the Mac does.
@@ -41,7 +41,7 @@ export async function putTags(c: WebCall): Promise<Response> {
     return { tags: withTag(tags, at, def), value: null };
   });
   if (done instanceof Refusal) return refuse(done);
-  return json({ tags: done.manifest.tags ?? [], etag: done.etag });
+  return json({ tags: done.tags ?? [], seq: done.seq });
 }
 
 /** `?name=`: the tag leaves the list, and the notes that have it keep their
@@ -53,5 +53,5 @@ export async function deleteTags(c: WebCall): Promise<Response> {
     tags.some((d) => same(d.name, name)) ? { tags: withoutTag(tags, name), value: null } : new Refusal(404, `There's no tag called ${name}.`),
   );
   if (done instanceof Refusal) return refuse(done);
-  return json({ tags: done.manifest.tags ?? [], etag: done.etag });
+  return json({ tags: done.tags ?? [], seq: done.seq });
 }

@@ -17,16 +17,16 @@
 //                                    you: who this bearer is — {role, memberId, email, name,
 //                                    tokenId, can: [what that role may do]}, superadmin: {id,
 //                                    name}|null, people: [{id, name, person?, gone?}] — the
-//                                    directory a manifest's `by` is read with (`person`: an
+//                                    directory a row's `by` is read with (`person`: an
 //                                    agent's, whose it is; `gone`: a person who was removed),
 //                                    limits, push: whether this domain tells phones whose app
 //                                    is closed}
 //   POST   /api/workspace            superadmin; bind this domain: body {name, deviceName?} → 201
 //                                    409 {workspace} when it already holds one (never overwrites)
 //   GET    /api/workspace            {id, name, createdAt, createdBy, files, bytes}
-//   GET    /api/poll                 {manifestEtag, presence, leases, spaces, notifications,
-//                                    limits} — the cheap poll; reads only. `spaces` is every
-//                                    space the caller is in, each with its manifest's etag;
+//   GET    /api/poll                 {seq, presence, leases, spaces, notifications, limits} —
+//                                    the cheap poll; reads only. `seq` is Library's number,
+//                                    `spaces` every space the caller is in, each with its own;
 //                                    `notifications` is {unread, latest}: how many of the
 //                                    caller's are unread, and when the newest of those was written
 //   POST   /api/poll                 the same poll, carrying this device's beat:
@@ -36,7 +36,7 @@
 //                                    {leave: true}. Presence, leases, spaces, notifications and
 //                                    the fleet are best effort: a database that cannot answer
 //                                    costs the lists ({}, and null for the three, come back, and
-//                                    the Free limits with no fleetToday), never the etag
+//                                    the Free limits with no fleetToday), never the number
 //   PUT    /api/settings/plan        superadmin; {plan: "free" | "paid"} → {limits}: which
 //                                    Cloudflare plan the account is on
 //   PUT    /api/settings/push        superadmin; {on: boolean} → {push}: whether this domain
@@ -44,16 +44,17 @@
 //   GET    /api/worker…              superadmin; the worker updating itself to the latest
 //                                    release: connecting Cloudflare once, then the update's
 //                                    steps (update.ts)
-//   GET    /api/manifest[?since=e]   the manifest + x-manifest-etag (304 when unchanged)
-//   PUT    /api/manifest             x-base-etag required; 412 + current etag on a lost race;
-//                                    400 on garbage, 426 on a schema this worker predates,
-//                                    409 {taken: [slug]} when its public map names an address
-//                                    another space holds (addresses.ts)
+//   GET    /api/files?since=N        the rows changed since the number N, a page at a time
+//                                    (`after` a page's `next`); `whole` when they are every row
+//   POST   /api/files                {seen, files, pages?, mounts?, tags?} → {seq}: a change,
+//                                    each row over the one it was made to; 409 {code: "stale"}
+//                                    when one moved on, {code: "taken"} when a page's address
+//                                    is another section's; 400 on what breaks a rule (syncFiles.ts)
 //   GET    /api/blobs/<fid>/<hash>   the bytes — a browser may keep them for good: a copy
 //                                    never changes under its address
 //   PUT    /api/blobs/<fid>/<hash>   store bytes (immutable — a re-PUT of the same hash is a no-op).
 //                                    Nobody deletes one: the daily sweep collects what no
-//                                    manifest names (sweep.ts)
+//                                    row names (sweep.ts)
 //   GET    /api/versions/index       the version store's index + x-versions-etag; 404 when none
 //   PUT    /api/versions/index       x-base-etag required ("*" creates); 412 + etag on a lost race
 //   GET    /api/versions/snapshots/<id>   the gzip'd workspace state
@@ -129,7 +130,7 @@
 //                                    members?: [memberId]} → 201 {space}: a share in the section
 //                                    `parent`, which the caller can open and is never Library —
 //                                    in its folder `dir` ("" its top), which that section's
-//                                    manifest says from then on (`mounts`), with `was`, where the
+//                                    list says from then on (`mounts`), with `was`, where the
 //                                    item was before. The device mints `id`; the same one from
 //                                    its maker again answers the same share. 409 when it is taken
 //   PUT    /api/spaces/private       {space} — the caller's own My files, made on first asking
@@ -147,7 +148,7 @@
 //   DELETE /api/spaces/<id>/members/<memberId>     stop, yourself included (204); 409 for
 //                                    somebody who opens it through the folder it sits in; an
 //                                    agent id takes a workspace agent off
-//   *      /api/spaces/<id>/manifest · blobs/… · versions/…   the sync routes above, on that space
+//   *      /api/spaces/<id>/files · blobs/… · versions/…   the sync routes above, on that space
 //
 //   What the caller is told (notifications.ts): what was shared with them, and where they
 //   were mentioned. A person's only.
@@ -163,7 +164,7 @@
 //
 //   Every public address (everyPage.ts) — an owner's, whichever section published the page.
 //
-//   GET    /api/pages                {pages: [{slug, kind, title, by, at, shared}], truncated} —
+//   GET    /api/pages                {pages: [{slug, kind, title, by, at, shared}]} —
 //                                    what the internet is told of each page, and no more
 //   DELETE /api/pages/<slug>         take the page down (204); 404 when nothing is published there
 //
@@ -184,11 +185,10 @@
 //   POST   /api/web/session          NO CREDENTIAL — the third route above the gate
 //   *      /api/web/…                a browser's sign-in only: listed in web.ts
 
-import { claimAddresses, releaseAddresses, takenError } from "./addresses";
 import { agentLogin, handleAgent, handleAgentAdmin } from "./agentApi";
 import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, sessionOf, type Auth } from "./auth";
 import { randomHex } from "./crypto";
-import { readManifestTotals, readWorkspace } from "./bucket";
+import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
@@ -198,10 +198,7 @@ import {
   AGENT_ID_RE,
   BLOB_HASH_RE,
   ID_RE,
-  MANIFEST_KEY,
-  manifestMetadata,
   MAX_FILE_BYTES,
-  MAX_MANIFEST_BYTES,
   MEMBER_ID_RE,
   RESERVED_TOPS,
   SHARE_ID_RE,
@@ -214,7 +211,6 @@ import {
   validName,
   validPath,
 } from "./layout";
-import { emptyManifest, validateManifest, type Manifest } from "./manifest";
 import { handleNotifications } from "./notifications";
 import { handlePush, pushAfter, readPush, setPush } from "./push";
 import {
@@ -251,11 +247,9 @@ import {
   deleteSpace,
   ensurePrivate,
   isInside,
-  kindOf,
   listSpaces,
   listUnowned,
   moveSpace,
-  noteEtag,
   openDeleted,
   openSpace,
   removeFromSpace,
@@ -263,7 +257,9 @@ import {
   restoreSpace,
   spaceEnv,
 } from "./spaces";
-import { NOT_YOURS_TO_TAKE, Refusal, takesShared } from "./commit";
+import { Refusal } from "./commit";
+import { makeSection, readHead, readTotals } from "./files";
+import { getFiles, postFiles } from "./syncFiles";
 import { dropMount, setMount, type Placing } from "./mounts";
 import { turnedAway } from "./clients";
 import { handleWorker } from "./update";
@@ -271,7 +267,7 @@ import { WORKER_VERSION } from "./version";
 import type { MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
 import { browserMay, handleWeb, signIn } from "./web";
 import { handleVersions } from "./versions";
-import { openWorkspace, remember } from "./workspace";
+import { dbOf, openWorkspace } from "./workspace";
 
 const JSON_OBJECT = { httpMetadata: { contentType: "application/json" } };
 
@@ -365,7 +361,7 @@ export async function handleApi(
   const method = request.method;
 
   // An agent's token and the document API belong to each other, both ways.
-  // A token that could `PUT /api/manifest` could rewrite the whole workspace,
+  // A token that could `POST /api/files` could rewrite the whole workspace,
   // and then no permission on its row would mean anything — so an agent gets
   // nothing but /api/agent. And a person's credential is not a limited
   // account, so it has no business on routes whose whole point is the limit.
@@ -381,7 +377,7 @@ export async function handleApi(
 
   // A browser's sign-in and the browser version's routes belong to each
   // other the same way. A browser holds no copy of the workspace and builds
-  // no manifest, so it has no business where one is put; and what it may not
+  // no change set, so it has no business where one is stored; and what it may not
   // reach, a page that got script onto this domain could not reach either.
   if (section === "web" ? !auth.browser : auth.browser && !browserMay(method, parts)) {
     return json(
@@ -405,7 +401,7 @@ export async function handleApi(
     //
     // It also answers identity: who the caller is, and what every person
     // here is called. Both belong on the route an engine already asks
-    // before it writes anything — a manifest it PUTs signs with `you.memberId`
+    // before it writes anything — a change it sends signs with `you.memberId`
     // and every `by` it reads resolves through `people`.
     //
     // `superadmin` is everyone's to know: it is whom the app says to ask for
@@ -474,16 +470,16 @@ export async function handleApi(
     if (method === "GET") {
       const workspace = await readWorkspace(env);
       if (!workspace) return notBound();
-      return json({ ...workspace, ...(await readManifestTotals(env)) });
+      return json({ ...workspace, ...(await readTotals(await dbOf(env), "")) });
     }
     return methodNotAllowed();
   }
 
-  // The work itself — the poll, the manifest, the blobs, the version store,
+  // The work itself — the poll, the file list, the blobs, the version store,
   // the spaces, which are those three again, what the caller is told of it,
   // and being told while the app is closed. Both roles hold it today; a role
   // that did not would stop here.
-  const working = ["poll", "manifest", "blobs", "versions", "spaces", "notifications", "push", "web"].includes(section);
+  const working = ["poll", "files", "blobs", "versions", "spaces", "notifications", "push", "web"].includes(section);
   if (working && !can(auth.role, "work")) return notAllowed("work");
 
   if (section === "web") return handleWeb(request, env, url, ctx, parts, auth);
@@ -581,7 +577,7 @@ async function recoverWithKey(request: Request, env: Env, keyHash: string): Prom
 
 /**
  * Who the bearer is, as the app has to write it down:
- * the id a manifest this Mac writes will carry in `by`, the role they hold,
+ * the id a change this Mac makes will carry in `by`, the role they hold,
  * and `can` — that role's row of the table in roles.ts, which is what the app
  * hides the rest by. All of it came off the token already — `authenticate`
  * resolved it in the row read that let them in — so this costs nothing.
@@ -817,10 +813,10 @@ async function changeRole(request: Request, env: Env, id: string): Promise<Respo
  * Bind this domain to a workspace. workspace.json is written with R2's
  * create-only put, so of two devices racing to bind exactly one wins and the
  * other is told what the domain now holds (409 + the record) — never a
- * second binding, never an overwrite. The empty manifest goes first, also
- * create-only: a bind that dies between its two writes leaves a FREE domain
- * with an empty manifest for the next bind to adopt, never a bound domain
- * with no manifest.
+ * second binding, never an overwrite. Library's empty list goes first, made
+ * only when there is none (files.ts, `makeSection`): a bind that dies
+ * between its two writes leaves a FREE domain with an empty list for the
+ * next bind to adopt, never a bound domain with no list.
  */
 async function bindWorkspace(request: Request, env: Env, auth: Auth): Promise<Response> {
   const body = await readJsonObject(request);
@@ -830,15 +826,7 @@ async function bindWorkspace(request: Request, env: Env, auth: Auth): Promise<Re
   const bound = await readWorkspace(env);
   if (bound) return json({ error: "already bound", workspace: bound }, 409);
 
-  let manifestEtag: string;
-  const created = await env.DATA.put(MANIFEST_KEY, JSON.stringify(emptyManifest(name)), { ...manifestMetadata(), onlyIf: { etagDoesNotMatch: "*" } });
-  if (created) {
-    manifestEtag = created.etag;
-  } else {
-    const head = await env.DATA.head(MANIFEST_KEY);
-    if (!head) return json({ error: "could not create the manifest" }, 500);
-    manifestEtag = head.etag;
-  }
+  await makeSection(await dbOf(env), "", name).run();
 
   const record: WorkspaceRecord = {
     id: `w-${randomHex(6)}`,
@@ -851,14 +839,14 @@ async function bindWorkspace(request: Request, env: Env, auth: Auth): Promise<Re
     onlyIf: { etagDoesNotMatch: "*" },
   });
   if (!put) return json({ error: "already bound", workspace: await readWorkspace(env) }, 409);
-  return json({ ...record, manifestEtag }, 201);
+  return json(record, 201);
 }
 
 /* ---------- Sync ---------- */
 
 /**
- * What a Mac syncs through — the manifest, the blobs, the version store — for
- * whichever space `env` is scoped to. `rest` is the path after `/api` for the
+ * What a Mac syncs through — the file list, the blobs, the version store —
+ * for whichever space `env` is scoped to. `rest` is the path after `/api` for the
  * shared workspace and after `/api/spaces/<id>` for a space. Null when it is
  * none of the three.
  */
@@ -866,9 +854,9 @@ async function sync(request: Request, env: Env, url: URL, rest: string[]): Promi
   const section = rest[0];
   const method = request.method;
 
-  if (section === "manifest" && rest.length === 1) {
-    if (method === "GET") return getManifest(env, url);
-    if (method === "PUT") return putManifest(request, env);
+  if (section === "files" && rest.length === 1) {
+    if (method === "GET") return getFiles(env, url);
+    if (method === "POST") return postFiles(request, env);
     return methodNotAllowed();
   }
 
@@ -881,7 +869,7 @@ async function sync(request: Request, env: Env, url: URL, rest: string[]): Promi
   }
 
   // The version store — its own prefix, its own CAS'd index, nothing to do
-  // with the manifest's per-file history.
+  // with the list's per-file revisions.
   if (section === "versions" && (rest.length === 2 || rest.length === 3)) {
     return handleVersions(request, env, url, rest[1], rest[2]);
   }
@@ -1031,16 +1019,9 @@ async function handleSpaces(
     return new Response(null, { status: 204 });
   }
 
-  // Everything else is the sync API again, on this space's part of the bucket.
-  const scoped = spaceEnv(env, space);
-  const res = await sync(request, scoped, url, parts.slice(3));
-  if (!res) return json({ error: "not found" }, 404);
-  // Every answer about the manifest says where it is; when that is not where
-  // the poll thinks it is, the poll is put right — after any read that finds
-  // an earlier write's note did not land. A write notes its own.
-  const etag = parts[3] === "manifest" && method === "GET" ? res.headers.get("x-manifest-etag") : null;
-  if (etag && etag !== space.etag) await noteEtag(scoped, etag);
-  return res;
+  // Everything else is the sync API again, on this space's list and part of the bucket.
+  const res = await sync(request, spaceEnv(env, space), url, parts.slice(3));
+  return res ?? json({ error: "not found" }, 404);
 }
 
 /** Where a share is to sit, as a request says it: `dir` the folder of the
@@ -1057,7 +1038,7 @@ function placingOf(body: Record<string, unknown>): Placing | Response {
 }
 
 /** Put a share in another section (`PATCH {parent, dir?}`): its rows say who
- *  can open it now, and the two sections' manifests where it sits. */
+ *  can open it now, and the two sections' lists where it sits. */
 async function placeSpace(env: Env, auth: Auth, space: Space, body: Record<string, unknown>): Promise<Response> {
   if (space.parent === null) return json({ error: NOT_YOURS_TO_PLACE }, 403);
   const at = placingOf(body);
@@ -1102,7 +1083,7 @@ async function sharedAlready(
   at: Placing,
 ): Promise<Space | "none" | null> {
   if (at.was === undefined) return "none";
-  const mounts = (await openWorkspace(spaceEnv(env, parent)))?.manifest.mounts ?? {};
+  const mounts = (await (await openWorkspace(spaceEnv(env, parent)))?.mounts()) ?? {};
   for (const [other, mount] of Object.entries(mounts)) {
     if (other === asked.id || mount.was !== at.was || mount.dir !== at.dir) continue;
     const space = await openSpace(env, auth, other);
@@ -1171,7 +1152,7 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
     await pushAfter({ env, ctx }, { actor: auth.memberId, ids: told });
     return refused ?? json({ space: now }, 201);
   }
-  // Where it sits is in its section's manifest before its rows are there:
+  // Where it sits is in its section's list before its rows are there:
   // nobody hears of a share before its place can be read.
   const first = async (): Promise<void> => {
     const placed = await setMount(spaceEnv(env, parent), auth.memberId, id, at);
@@ -1202,64 +1183,6 @@ async function handlePages(request: Request, env: Env, parts: string[], auth: Au
   return new Response(null, { status: 204 });
 }
 
-/* ---------- The manifest ---------- */
-
-async function getManifest(env: Env, url: URL): Promise<Response> {
-  const obj = await env.DATA.get(MANIFEST_KEY);
-  if (!obj) return notBound();
-  const since = url.searchParams.get("since");
-  if (since && since === obj.etag) {
-    return new Response(null, { status: 304, headers: { "x-manifest-etag": obj.etag } });
-  }
-  return new Response(obj.body, {
-    headers: {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "x-manifest-etag": obj.etag,
-    },
-  });
-}
-
-async function putManifest(request: Request, env: Env): Promise<Response> {
-  const baseEtag = request.headers.get("x-base-etag");
-  if (!baseEtag) return json({ error: "x-base-etag header required" }, 428);
-  const text = await request.text();
-  if (text.length > MAX_MANIFEST_BYTES) return json({ error: "manifest too large" }, 413);
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return json({ error: "invalid json body" }, 400);
-  }
-  const of = kindOf(env);
-  const inSpace = of !== "library";
-  const problem = validateManifest(data, of);
-  if (problem) return json({ error: problem.error }, problem.status);
-  if (takesShared(env, { size: Object.keys((data as Manifest).files).length })) return json({ error: NOT_YOURS_TO_TAKE }, 409);
-
-  // Its addresses are claimed before it is stored (addresses.ts). A database
-  // that cannot answer does not hold up the shared workspace; a space is its
-  // rows, so it does hold that up.
-  const claim = await claimAddresses(env, Object.keys((data as Manifest).public ?? {}));
-  if (claim === null && inSpace) return noDatabase();
-  if (claim && claim.taken.length > 0) return json(takenError(claim.taken), 409);
-
-  // Checked whole, so marked: a change made to it checks only what it changes.
-  const put = await env.DATA.put(MANIFEST_KEY, text, { ...manifestMetadata(), onlyIf: { etagMatches: baseEtag } });
-  if (!put) {
-    // Lost the race (or the domain is not bound). Tell the loser where the
-    // manifest is now so its next attempt starts from reality.
-    const current = await env.DATA.head(MANIFEST_KEY);
-    if (!current) return notBound();
-    return json({ error: "manifest changed", etag: current.etag }, 412, { "x-manifest-etag": current.etag });
-  }
-  if (claim) await releaseAddresses(env, claim.stale);
-  // What was stored is in hand, parsed: whatever reads it next here need not again.
-  remember(env, put.etag, data as Manifest);
-  await noteEtag(env, put.etag, data as Manifest);
-  return json({ etag: put.etag, seq: (data as Manifest).seq }, 200, { "x-manifest-etag": put.etag });
-}
-
 /* ---------- Blobs ---------- */
 
 /** One stored copy of a file: read it, or store it. */
@@ -1288,7 +1211,7 @@ async function blob(request: Request, env: Env, fileId: string, hash: string): P
     // bytes: create-only. The same bytes again are a push about to name this
     // copy — a file back to an earlier version — so they are stored again,
     // and its day starts over: the daily sweep (sweep.ts) cannot take it
-    // before the manifest write that names it lands.
+    // before the change that names it lands.
     const httpMetadata = { contentType: request.headers.get("content-type") || "application/octet-stream" };
     const put = await env.DATA.put(key, buf, { httpMetadata, onlyIf: { etagDoesNotMatch: "*" } });
     if (!put && (await sha256Hex(new Uint8Array(buf))).startsWith(hash)) await env.DATA.put(key, buf, { httpMetadata });
@@ -1300,10 +1223,10 @@ async function blob(request: Request, env: Env, fileId: string, hash: string): P
 /* ---------- The poll ---------- */
 
 /**
- * The 15-second question every engine asks — "has the manifest moved?" — and
- * the carrier of its presence beat, its leases, the spaces the caller is in
- * with where each one's manifest is, and how many of their notifications are
- * unread.
+ * The 15-second question every engine asks — "has the list changed?", by
+ * Library's number — and the carrier of its presence beat, its leases, the
+ * spaces the caller is in with each one's number, and how many of their
+ * notifications are unread.
  *
  * The method says whether anything is written. A `GET` reads; a `POST` says
  * "this device is here" (or is leaving), for as long as its `ttl` says, and
@@ -1314,11 +1237,11 @@ async function blob(request: Request, env: Env, fileId: string, hash: string): P
  *
  * Every answer carries the domain's `limits`, read in the same batch.
  *
- * The etag is the poll's job; presence, leases, spaces and the caller's
- * unread notifications are not. When the database cannot answer, presence
- * comes back `{}` and the other three `null` while the etag comes back as it
- * always has — so none is ever on the shared workspace's sync path, and no
- * lease is no lock. A beat this cannot
+ * The number is the poll's job; presence, leases, spaces and the caller's
+ * unread notifications are not. When the database cannot answer those,
+ * presence comes back `{}` and the other three `null` while the number comes
+ * back as it always has — so none is ever on the shared workspace's sync
+ * path, and no lease is no lock. A beat this cannot
  * attribute (no device header) or whose path is not one is still a poll: it
  * answers, and records what it can.
  */
@@ -1339,9 +1262,9 @@ async function poll(request: Request, env: Env, auth: Auth): Promise<Response> {
             ttl: beatTtl(body.ttl),
           };
   }
-  const answer = (etag: string, here: Here | null): Response => {
+  const answer = (seq: number, here: Here | null): Response => {
     const said: PollAnswer = {
-      manifestEtag: etag,
+      seq,
       presence: here?.presence ?? {},
       leases: here?.leases ?? null,
       spaces: here?.spaces ?? null,
@@ -1356,13 +1279,13 @@ async function poll(request: Request, env: Env, auth: Auth): Promise<Response> {
     // records nobody as being in it, or as holding anything. Most polls
     // carry no beat, so the round trip this costs is rare; the idle read
     // below stays parallel.
-    const head = await env.DATA.head(MANIFEST_KEY);
+    const head = await readHead(await dbOf(env), "");
     if (!head) return notBound();
-    return answer(head.etag, await recordBeat(env, auth, deviceId, beat));
+    return answer(head.seq, await recordBeat(env, auth, deviceId, beat));
   }
-  const [head, here] = await Promise.all([env.DATA.head(MANIFEST_KEY), readHere(env, auth)]);
+  const [head, here] = await Promise.all([dbOf(env).then((db) => readHead(db, "")), readHere(env, auth)]);
   if (!head) return notBound();
-  return answer(head.etag, here);
+  return answer(head.seq, here);
 }
 
 /* ---------- Wipe ---------- */

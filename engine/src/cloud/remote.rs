@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::manifest::{Beat, Manifest, PollResponse, SpaceEntry, SpaceKind};
+use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind};
 use super::pace::{Limits, Report, Usage};
 use super::push::SignUp;
 use super::versions::VersionsIndex;
@@ -186,9 +186,6 @@ pub struct Mentioned {
 #[derive(Clone, Debug)]
 pub struct Bound {
     pub workspace: WorkspaceRecord,
-    /// The etag of the empty manifest the bind created — the base of the
-    /// first real manifest.
-    pub manifest_etag: String,
 }
 
 /* ---------- Who the workspace's people are ---------- */
@@ -364,15 +361,12 @@ pub struct EveryPage {
     pub shared: bool,
 }
 
-/// `GET /api/pages`. `truncated` when more sections hold addresses than one
-/// request reads.
+/// `GET /api/pages`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EveryPages {
     #[serde(default)]
     pub pages: Vec<EveryPage>,
-    #[serde(default)]
-    pub truncated: bool,
 }
 
 /// One round of `POST /api/admin/wipe`; repeat while `remaining`.
@@ -465,19 +459,20 @@ pub enum RemoteError {
     Forbidden,
     /// Not bound, or the object is gone.
     NotFound,
-    /// Manifest CAS lost: the retry path refetches the manifest rather than
-    /// trusting the etag the worker answers with.
+    /// `409 {code: "stale"}` on a change of a file list: a row it was made
+    /// over, or a part it replaces, changed since it was read. Nothing was
+    /// stored; the list is read again and the change made again over it.
+    /// `412` on the version index, the same of its etag.
     Conflict,
-    /// `426`: the worker predates this app's manifest schema — update it.
-    Outdated(String),
     /// `410`: this app is older than the release the domain's worker marks
     /// mandatory (cloud-worker/src/clients.ts; change both) — update the app.
     /// The worker's sentence, which says so.
     TooOld(String),
     /// `409` on a bind: the domain already holds this workspace.
     AlreadyBound(WorkspaceRecord),
-    /// `409 {taken}` on a manifest: these public addresses are another
-    /// section's on this domain, so the manifest naming them was not stored.
+    /// `409 {taken}` on a change of a file list: these public addresses are
+    /// another section's on this domain, so the change naming them was not
+    /// stored.
     Taken(Vec<String>),
     /// `409 {code: "id_taken"}` on a share: the id this device minted is
     /// somebody else's. Mint another.
@@ -490,8 +485,8 @@ pub enum RemoteError {
     DailyLimit,
     /// Cloudflare's own page for a request it cut off (error 1102: on
     /// Workers Free, past 10 ms of CPU). The request may have landed: what
-    /// sync sends is safe to send again — a manifest by its etag, a blob by
-    /// its hash — and the next pass does. Counted where it is heard
+    /// sync sends is safe to send again — a change by the rows it was made
+    /// over, a blob by its hash — and the next pass does. Counted where it is heard
     /// (`HttpRemote::expect_status`), for the Cloud panel.
     CutOff,
     Other(String),
@@ -526,8 +521,7 @@ impl std::fmt::Display for RemoteError {
             RemoteError::Removed => write!(f, "your access to this workspace was removed"),
             RemoteError::Forbidden => write!(f, "only an owner can do that"),
             RemoteError::NotFound => write!(f, "not found"),
-            RemoteError::Conflict => write!(f, "manifest conflict"),
-            RemoteError::Outdated(m) => write!(f, "worker outdated: {}", m),
+            RemoteError::Conflict => write!(f, "changed since it was read"),
             RemoteError::TooOld(m) => write!(f, "{}", m),
             RemoteError::AlreadyBound(w) => write!(f, "already bound to \"{}\"", w.name),
             RemoteError::Taken(slugs) => write!(f, "already taken on this domain: {}", slugs.join(", ")),
@@ -599,7 +593,7 @@ pub trait Remote: Send + Sync + 'static {
 
     /* ----- spaces ----- */
 
-    /// This credential again, with every sync call — the manifest, the
+    /// This credential again, with every sync call — the file list, the
     /// blobs, the version store — aimed at one space: `/api/spaces/<id>/…`,
     /// the same routes behind the domain's check of who can open it. A
     /// `NotFound` from one means this person cannot open it any more, or it
@@ -665,15 +659,14 @@ pub trait Remote: Send + Sync + 'static {
     /// was shared from inside it. `NotFound` for one that has people again,
     /// or that the sweep has erased.
     fn adopt_library(&self, id: &str) -> impl std::future::Future<Output = RemoteResult<SpaceEntry>> + Send;
-    fn fetch_manifest(
-        &self,
-        since: Option<&str>,
-    ) -> impl std::future::Future<Output = RemoteResult<Option<(Manifest, String)>>> + Send;
-    fn put_manifest(
-        &self,
-        manifest: &Manifest,
-        base_etag: &str,
-    ) -> impl std::future::Future<Output = RemoteResult<String>> + Send;
+    /// `GET /api/files`: one page of this section's file list — the rows
+    /// changed since `since`, after the page `after` names (`super::list`).
+    fn list_page(&self, since: u64, after: Option<&str>) -> impl std::future::Future<Output = RemoteResult<ListPage>> + Send;
+    /// `POST /api/files`: store a change of this section's file list,
+    /// answering its number. `Conflict` when a row it was made over, or a
+    /// part it replaces, changed since; `Taken` when an address it names is
+    /// another section's.
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send;
     fn get_blob(
         &self,
         file_id: &str,
@@ -844,7 +837,7 @@ impl HttpRemote {
         format!("{}/api/{}", self.endpoint, tail)
     }
 
-    /// A sync route — manifest, blobs, versions — of whichever section this
+    /// A sync route — file list, blobs, versions — of whichever section this
     /// remote is aimed at.
     fn sync_url(&self, tail: &str) -> String {
         format!("{}/api/{}{}", self.endpoint, self.scope, tail)
@@ -1164,6 +1157,12 @@ pub struct WorkerAnswer {
     pub script: Option<String>,
     pub latest: Option<WorkerRelease>,
     pub update: Option<WorkerUpdateRow>,
+    /// How many sections' file lists are still to move from the bucket into
+    /// the domain's database (cloud-worker/src/filesMove.ts): an update that
+    /// switched isn't finished, and nothing syncs, until none is. 0 from a
+    /// worker before v63.
+    #[serde(default)]
+    pub moving: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1269,8 +1268,11 @@ async fn status_of(res: reqwest::Response) -> RemoteResult<reqwest::Response> {
                 Some(record) => RemoteError::AlreadyBound(record),
                 None => match taken.filter(|slugs| !slugs.is_empty()) {
                     Some(slugs) => RemoteError::Taken(slugs),
-                    None if v.get("code").and_then(|c| c.as_str()) == Some("id_taken") => RemoteError::IdTaken,
-                    None => RemoteError::Other(said("conflict")),
+                    None => match v.get("code").and_then(|c| c.as_str()) {
+                        Some("stale") => RemoteError::Conflict,
+                        Some("id_taken") => RemoteError::IdTaken,
+                        _ => RemoteError::Other(said("conflict")),
+                    },
                 },
             }
         }
@@ -1278,7 +1280,6 @@ async fn status_of(res: reqwest::Response) -> RemoteResult<reqwest::Response> {
         // worker answers nothing this old (cloud-worker/src/clients.ts).
         410 => RemoteError::TooOld(said("this Doklin is too old for the domain — update it")),
         412 => RemoteError::Conflict,
-        426 => RemoteError::Outdated(said("the worker predates this app's manifest")),
         429 => RemoteError::Slowed(retry_after.unwrap_or(60)),
         // Identity is the database, so a deployment with no `DB` binding says
         // so here rather than pretending nobody has been invited.
@@ -1356,18 +1357,14 @@ impl Remote for HttpRemote {
                 .await
                 .map_err(transport_err)?;
             let res = self.expect_status(res).await?;
-            let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
-            let manifest_etag = v
-                .get("manifestEtag")
-                .and_then(|e| e.as_str())
-                .unwrap_or_default()
-                .to_string();
-            let workspace: WorkspaceRecord = serde_json::from_value(v.clone())
+            let workspace: WorkspaceRecord = res
+                .json()
+                .await
                 .map_err(|_| RemoteError::Other("bind returned no workspace record".into()))?;
-            if manifest_etag.is_empty() || workspace.id.is_empty() {
-                return Err(RemoteError::Other("bind returned no id/etag".into()));
+            if workspace.id.is_empty() {
+                return Err(RemoteError::Other("bind returned no workspace id".into()));
             }
-            Ok(Bound { workspace, manifest_etag })
+            Ok(Bound { workspace })
         }
     }
 
@@ -1571,46 +1568,24 @@ impl Remote for HttpRemote {
         }
     }
 
-    fn fetch_manifest(
-        &self,
-        since: Option<&str>,
-    ) -> impl std::future::Future<Output = RemoteResult<Option<(Manifest, String)>>> + Send {
-        let since = since.map(String::from);
+    fn list_page(&self, since: u64, after: Option<&str>) -> impl std::future::Future<Output = RemoteResult<ListPage>> + Send {
+        let mut query = vec![("since", since.to_string())];
+        if let Some(after) = after {
+            query.push(("after", after.to_string()));
+        }
         async move {
-            let mut req = self.client.get(self.sync_url("manifest"));
-            if let Some(s) = &since {
-                req = req.query(&[("since", s.as_str())]);
-            }
+            let req = self.client.get(self.sync_url("files")).query(&query);
             let res = self.auth(req).send().await.map_err(transport_err)?;
-            if res.status().as_u16() == 304 {
-                return Ok(None);
-            }
             let res = self.expect_status(res).await?;
-            let etag = res
-                .headers()
-                .get("x-manifest-etag")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_string();
-            let manifest = res
-                .json::<Manifest>()
-                .await
-                .map_err(|e| RemoteError::Other(format!("unreadable manifest: {}", e)))?;
-            Ok(Some((manifest, etag)))
+            res.json::<ListPage>().await.map_err(|e| RemoteError::Other(format!("unreadable file list: {}", e)))
         }
     }
 
-    fn put_manifest(
-        &self,
-        manifest: &Manifest,
-        base_etag: &str,
-    ) -> impl std::future::Future<Output = RemoteResult<String>> + Send {
-        let body = serde_json::to_vec(manifest).unwrap_or_default();
-        let base = base_etag.to_string();
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send {
+        let body = serde_json::to_vec(change).unwrap_or_default();
         async move {
             let res = self
-                .auth(self.client.put(self.sync_url("manifest")))
-                .header("x-base-etag", base)
+                .auth(self.client.post(self.sync_url("files")))
                 .header("content-type", "application/json")
                 .body(body)
                 .send()
@@ -1618,7 +1593,9 @@ impl Remote for HttpRemote {
                 .map_err(transport_err)?;
             let res = self.expect_status(res).await?;
             let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
-            Ok(v.get("etag").and_then(|e| e.as_str()).unwrap_or_default().to_string())
+            v.get("seq")
+                .and_then(|n| n.as_u64())
+                .ok_or_else(|| RemoteError::Other("the domain stored the change without its number".into()))
         }
     }
 

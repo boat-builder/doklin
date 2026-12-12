@@ -3,7 +3,7 @@
 // The shape everything here rests on: an *identity* is not a *credential*.
 //
 //   member   permanent, one row per person, keyed by their normalized email.
-//            What the manifest, presence and leases name. Survives every
+//            What file lists, presence and leases name. Survives every
 //            Mac they ever use — lose the laptop, get invited again, same row
 //            — and survives being removed: the row is marked `disabled`, so
 //            their name stays on what they wrote and inviting the address
@@ -226,8 +226,8 @@ export async function listMembers(env: Env): Promise<MemberWithDevices[] | null>
 }
 
 /**
- * Everyone's id and display name, and nothing else — what a `by` in the
- * manifest is read with. People first, then agents: an
+ * Everyone's id and display name, and nothing else — what a `by` in a
+ * file list is read with. People first, then agents: an
  * agent signs what it changes with its own `a-` id (agents.ts), and a Mac has
  * to be able to put a name to that as well — and, as `person`, whose agent
  * it is, so an app can say "Maya's Research agent" to everyone in the

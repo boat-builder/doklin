@@ -44,6 +44,7 @@ import {
   waitWords,
   workerAhead,
   workerBehind,
+  WORKER_FINISHING,
   type CloudPendingAddsEvent,
   type CloudPlan,
   type CloudStatus,
@@ -178,7 +179,9 @@ export default function CloudPanel({
       gone = true;
     };
   }, [asksWorker, cloudRoot, worker]);
-  const newer = workerAnswer?.latest && workerAnswer.latest.worker > workerAnswer.version ? workerAnswer.latest : null;
+  // An update switched but not finished is finished before anything newer.
+  const finishing = (workerAnswer?.moving ?? 0) > 0;
+  const newer = !finishing && workerAnswer?.latest && workerAnswer.latest.worker > workerAnswer.version ? workerAnswer.latest : null;
 
   const copy = useCallback(async (key: string, text: string) => {
     try {
@@ -544,6 +547,17 @@ export default function CloudPanel({
             )}
           </div>
         )}
+        {updates && finishing && onUpdateWorker && (
+          <div className="cloud-card cloud-card--attention" data-testid="worker-finishing">
+            <div className="cloud-card-title">The worker’s update isn’t finished</div>
+            <p className="cloud-hint">{WORKER_FINISHING}</p>
+            <div className="modal-buttons">
+              <button className="modal-btn is-primary" data-testid="update-worker-finish" onClick={onUpdateWorker}>
+                Finish the update
+              </button>
+            </div>
+          </div>
+        )}
         {!behind && !ahead && updates && newer && onUpdateWorker && (
           <div className="cloud-card cloud-card--attention" data-testid="worker-newer">
             <div className="cloud-card-title">
@@ -725,7 +739,7 @@ export default function CloudPanel({
               Version settings
             </button>
           )}
-          {!behind && !newer && updates && onUpdateWorker && (
+          {!behind && !newer && !finishing && updates && onUpdateWorker && (
             <button className="modal-btn" data-testid="update-worker-quiet" onClick={onUpdateWorker}>
               Update the worker
             </button>

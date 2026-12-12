@@ -394,9 +394,9 @@ public struct RecentFiles: Decodable, Equatable, Sendable {
 public struct RecentFile: Decodable, Hashable, Sendable {
     /// Workspace-relative.
     public let path: String
-    /// Null for a file made here that no manifest carries yet.
+    /// Null for a file made here that no file list carries yet.
     public let fileId: String?
-    /// The manifest's content address: the first 16 hex of the sha256, so a
+    /// The list's content address: the first 16 hex of the sha256, so a
     /// prefix of a version's hash. Null for a change not synced yet.
     public let hash: String?
     /// When its content last changed, ms. A move is not a change.
@@ -428,7 +428,7 @@ public struct RecentFile: Decodable, Hashable, Sendable {
 public struct WorkspaceDocument: Decodable, Hashable, Sendable {
     /// Workspace-relative.
     public let path: String
-    /// Null for a file no manifest carries yet.
+    /// Null for a file no file list carries yet.
     public let fileId: String?
     /// The space it is in; null for Library.
     public let section: String?
@@ -607,7 +607,6 @@ public struct AgentAdded: Decodable, Sendable {
 /// `cloud_pages`: every public address of the domain this person may see.
 public struct EveryPages: Decodable, Equatable, Sendable {
     public let pages: [EveryPage]
-    public let truncated: Bool
 }
 
 public struct EveryPage: Decodable, Equatable, Sendable, Identifiable {
@@ -727,13 +726,19 @@ public struct WorkerAnswer: Decodable, Equatable, Sendable {
     public let latest: WorkerRelease?
     /// The update under way, or the last one.
     public let update: WorkerUpdateRow?
+    /// How many sections' file lists are still to move into the domain's
+    /// database (cloud-worker/src/filesMove.ts): an update that switched
+    /// isn't finished, and nothing syncs, until none is. nil from a worker
+    /// before v63.
+    public let moving: Int?
 
-    public init(version: Int, connected: Bool, script: String?, latest: WorkerRelease?, update: WorkerUpdateRow?) {
+    public init(version: Int, connected: Bool, script: String?, latest: WorkerRelease?, update: WorkerUpdateRow?, moving: Int? = nil) {
         self.version = version
         self.connected = connected
         self.script = script
         self.latest = latest
         self.update = update
+        self.moving = moving
     }
 }
 

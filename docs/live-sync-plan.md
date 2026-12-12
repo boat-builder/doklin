@@ -59,8 +59,8 @@ a slow safety net.
   so in the README).
 - **Rings** — the worker calls the object (RPC, in `ctx.waitUntil`, one
   subrequest) after:
-  - a won `PUT /api/manifest` → everyone;
-  - a won space manifest, an agent commit in a space (`commit.ts`) → that
+  - a change to Library's list (`POST /api/files`, a commit) → everyone;
+  - a change to a space's list, a device's or a commit (`commit.ts`) → that
     space's members;
   - spaces made, renamed, deleted, people added or removed → the people
     affected, and their sockets are closed with code `4001` ("connect again")
@@ -86,7 +86,7 @@ a slow safety net.
 
 ### The poll after it
 
-- `GET /api/poll` → `{manifestEtag, spaces, limits}`: presence and leases
+- `GET /api/poll` → `{seq, spaces, limits}`: presence and leases
   leave it. `POST /api/poll` is deleted (usage rides `x-doklin-used`).
 - D1 `presence` and `leases` go, by the README's schema rules; on the live D1
   the drop is a hand-run once the worker that stops using them is live.

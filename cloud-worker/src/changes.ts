@@ -1,14 +1,14 @@
-// What a change to the tree does to the manifest, whoever makes it.
+// What a change to the tree does to a section's file list, whoever makes it.
 //
 // An agent's routes (agentDocs.ts) and a person's in a browser (webDocs.ts)
 // take different requests, allow different things and word their answers for
-// different readers. What then happens to the manifest is one thing, and it
+// different readers. What then happens to the list is one thing, and it
 // is here, once: removing a document or one of its versions, moving a
 // document or a folder — inside a section, or from one to another — and
 // what each does to the pages of what it touches.
 //
 // Everything here goes through `commit` (commit.ts), so a document's files
-// land in one manifest write or not at all. A move from one section to
+// land in one write of the list or not at all. A move from one section to
 // another is the one change that is more than one write: the place it goes to
 // first. A copy is that first write and nothing after it.
 //
@@ -21,7 +21,7 @@
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
 import { VERSION_WORD, basename, docExists, locate, nameOf, pathProblem, without, type Doc, type Entry, type Index, type Named, type Version } from "./documents";
 import { blobKey, contentTypeOf } from "./layout";
-import type { Manifest, PublicEntry } from "./manifest";
+import type { PublicEntry } from "./manifest";
 import { mirrorAfter, type Known } from "./search";
 import type { Where } from "./spaces";
 import { openWorkspace } from "./workspace";
@@ -43,20 +43,14 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 
 /** Point every page that shows `from` at `to` instead — a document's page
  *  belongs to its markdown when it has one, and to its html when it has not. */
-export function repointPages(tx: Tx, from: string, to: Entry): void {
-  for (const [slug, entry] of Object.entries(tx.public)) {
+export async function repointPages(tx: Tx, from: string, to: Entry): Promise<void> {
+  const pages = await tx.pages();
+  for (const [slug, entry] of Object.entries(pages)) {
     if (entry.file !== from) continue;
-    tx.public[slug] = { ...entry, file: to.fid };
+    pages[slug] = { ...entry, file: to.fid };
     tx.touch();
   }
 }
-
-/** The addresses that show `fids`. */
-export const ownPages = (m: Manifest, origin: string, fids: readonly string[]): string[] =>
-  Object.entries(m.public ?? {})
-    .filter(([, e]) => fids.includes(e.file))
-    .map(([slug]) => `${origin}/${slug}`)
-    .sort();
 
 /** The addresses a change stopped by removing what they showed, said in an
  *  answer only when there are some (`Tx.unpublished`, commit.ts). */
@@ -67,13 +61,13 @@ export const unpublishedBy = (tx: Tx, origin: string): { unpublished?: string[] 
 
 /** The path a version of a document is at, or would be created at — or why
  *  nothing can be created there. */
-export function versionPath(index: Index, at: Named, version: Version): string | Refusal {
+export async function versionPath(index: Index, at: Named, version: Version): Promise<string | Refusal> {
   const current = version === "md" ? at.doc.md : at.doc.html;
   if (current) return current.file.path;
-  const target = index.spelled(version === "md" ? at.mdPath : at.htmlPath);
-  const place = index.placeProblem(target);
+  const target = await index.spelled(version === "md" ? at.mdPath : at.htmlPath);
+  const place = await index.placeProblem(target);
   if (place) return new Refusal(409, place);
-  const inTheWay = index.at(target);
+  const inTheWay = await index.at(target);
   return inTheWay ? new Refusal(409, `"${inTheWay.file.path}" is already there`) : target;
 }
 
@@ -98,10 +92,8 @@ export const sentAgain = (request: Request): boolean => request.headers.get("x-d
  * files under the folder `folder` — answered as the removal was. Null when
  * it removed nothing there.
  */
-export function removedAgain(tx: Tx, at: { stem: string; version: Version | null } | { folder: string }): Record<string, unknown> | null {
-  const there = tx
-    .laidSince(tx.now - AGAIN_MS)
-    .filter((t) =>
+export async function removedAgain(tx: Tx, at: { stem: string; version: Version | null } | { folder: string }): Promise<Record<string, unknown> | null> {
+  const there = (await tx.laidSince(tx.now - AGAIN_MS)).filter((t) =>
       "folder" in at
         ? t.path.toLowerCase().startsWith(`${at.folder.toLowerCase()}/`)
         : sameName(nameOf(t.path).stem, at.stem) && (at.version === null || nameOf(t.path).version === at.version),
@@ -117,9 +109,9 @@ export function removedAgain(tx: Tx, at: { stem: string; version: Version | null
 }
 
 /** Remove a document whole: both versions and its comments. */
-export function removeDocument(tx: Tx, doc: Doc, origin: string): Record<string, unknown> {
+export async function removeDocument(tx: Tx, doc: Doc, origin: string): Promise<Record<string, unknown>> {
   const parts = [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
-  for (const part of parts) tx.remove(part.fid);
+  for (const part of parts) await tx.remove(part.fid);
   return {
     kind: "document",
     path: doc.stem,
@@ -152,15 +144,15 @@ export async function removeVersion(tx: Tx, doc: Doc, version: Version): Promise
       threads = meta.hthreads.length;
       meta.hthreads = [];
     }
-    if (metaIsEmpty(meta)) tx.remove(doc.meta.fid);
+    if (metaIsEmpty(meta)) await tx.remove(doc.meta.fid);
     else await tx.write(doc.meta.fid, doc.meta.file.path, new TextEncoder().encode(serializeEntityMeta(meta)), contentTypeOf(doc.meta.file.path));
   }
   // A page that showed this file shows the document's other version now —
   // the markdown's page becoming the html's is the usual case, and a page a
   // Mac left on the html while the document had both is the other. Before
   // the file goes, or its page would go with it.
-  repointPages(tx, entry.fid, other);
-  tx.remove(entry.fid);
+  await repointPages(tx, entry.fid, other);
+  await tx.remove(entry.fid);
   return { kind: "document", path: doc.stem, versions: [version], ...(threads > 0 ? { threadsRemoved: threads } : {}) };
 }
 
@@ -187,7 +179,7 @@ export type MoveAsk = {
   what: "document" | "folder" | "either";
   /** Whether `to` means "into this folder" rather than "as this name" —
    *  asked of what is at the destination. */
-  into: (there: Index) => boolean;
+  into: (there: Index) => boolean | Promise<boolean>;
   /** Whether a folder of more files than a request carries between sections
    *  goes in parts, the asker asking again while the answer says `remaining`.
    *  Otherwise it is refused. */
@@ -205,14 +197,17 @@ type Picked = {
 /** What a path names, as something that moves: a document whole — both
  *  versions and its comments — whatever extension it was named by, or a
  *  folder: every file under it, its `boards.json` as much as its documents. */
-function pick(index: Index, from: string, what: MoveAsk["what"]): Picked | Refusal {
-  const at = what === "folder" ? null : locate(index, from, null);
+async function pick(index: Index, from: string, what: MoveAsk["what"]): Promise<Picked | Refusal> {
+  const at = what === "folder" ? null : await locate(index, from, null);
   if (at instanceof Refusal) return at;
   if (at && docExists(at.doc)) {
     const doc = at.doc;
     return { kind: "document", from, moving: [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null), doc };
   }
-  if (what !== "document" && index.isFolder(from)) return { kind: "folder", from, moving: index.under(from), doc: null };
+  if (what !== "document") {
+    const moving = await index.under(from);
+    if (moving.length > 0) return { kind: "folder", from, moving, doc: null };
+  }
   return new Refusal(404, `there is nothing at "${from}"`);
 }
 
@@ -233,12 +228,12 @@ const rebased = (path: string, from: string, to: string): string => {
  * destination that is a folder means "into it" when the asker said so;
  * folders are spelled the way the place already spells them.
  */
-function route(there: Index, picked: Picked, to: string, into: boolean): Route | Refusal {
+async function route(there: Index, picked: Picked, to: string, into: boolean): Promise<Route | Refusal> {
   const { kind, from, moving, doc } = picked;
   const plan: Route["plan"] = [];
   let label: Route["label"];
   if (doc) {
-    const stem = there.spelled(into ? `${to}/${basename(doc.stem)}` : nameOf(to).stem);
+    const stem = await there.spelled(into ? `${to}/${basename(doc.stem)}` : nameOf(to).stem);
     if (doc.md) plan.push({ fid: doc.md.fid, to: `${stem}${doc.md.file.path.slice(doc.stem.length)}` });
     if (doc.html) plan.push({ fid: doc.html.fid, to: `${stem}.html` });
     if (doc.meta) plan.push({ fid: doc.meta.fid, to: `${stem}${META_SUFFIX}` });
@@ -246,7 +241,7 @@ function route(there: Index, picked: Picked, to: string, into: boolean): Route |
   } else {
     // The folder as it is spelled, which is not always how it was named.
     const folder = moving[0].file.path.slice(0, from.length);
-    const dest = there.spelled(into ? `${to}/${basename(folder)}` : to);
+    const dest = await there.spelled(into ? `${to}/${basename(folder)}` : to);
     if (`${dest.toLowerCase()}/`.startsWith(`${from.toLowerCase()}/`) && dest.toLowerCase() !== from.toLowerCase()) {
       return new Refusal(400, "a folder cannot be moved inside itself");
     }
@@ -259,13 +254,29 @@ function route(there: Index, picked: Picked, to: string, into: boolean): Route |
     const sidecar = step.to.toLowerCase().endsWith(META_SUFFIX);
     const problem = pathProblem(sidecar ? step.to.slice(0, -META_SUFFIX.length) : step.to);
     if (problem) return new Refusal(400, problem);
-    const taken = there.at(step.to);
-    if (taken) return new Refusal(409, `"${taken.file.path}" is already there`);
-    const place = there.placeProblem(step.to);
-    if (place) return new Refusal(409, place);
+  }
+  // What is in the way, asked of every path at once: what is already at
+  // each, and a file at any folder above one.
+  const taken = (await there.atAll(plan.map((step) => step.to))).find((e): e is Entry => e !== null);
+  if (taken) return new Refusal(409, `"${taken.file.path}" is already there`);
+  const above = new Set<string>();
+  for (const step of plan) {
+    const segs = step.to.split("/");
+    for (let i = 1; i < segs.length; i += 1) above.add(segs.slice(0, i).join("/"));
+  }
+  const inTheWay = (await there.atAll([...above])).find((e): e is Entry => e !== null);
+  if (inTheWay) return new Refusal(409, `"${inTheWay.file.path}" is a file, so nothing can be put inside it`);
+  // And a folder by any of their names. A folder's files land in one
+  // folder, so what is already there is read once (a section's top, where
+  // only a move across lands, file by file).
+  const folders = kind === "document" || label.to === "" ? null : (await there.under(label.to)).map((e) => e.file.path.toLowerCase());
+  for (const step of plan) {
+    const prefix = `${step.to.toLowerCase()}/`;
+    const isFolder = folders ? folders.some((key) => key.startsWith(prefix)) : await there.isFolder(step.to);
+    if (isFolder) return new Refusal(409, `"${step.to}" is already a folder`);
   }
   if (kind === "document") {
-    const already = there.doc(label.to);
+    const already = await there.doc(label.to);
     if (docExists(already)) return new Refusal(409, `there is already a document at "${already.stem}"`);
   }
   return { plan, label };
@@ -276,28 +287,29 @@ const within = (path: string, folder: string): boolean =>
   sameName(path, folder) || path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
 
 /** Move or rename a document or a folder inside one section. */
-export function moveWithin(tx: Tx, ask: MoveAsk): Record<string, unknown> | Refusal {
+export async function moveWithin(tx: Tx, ask: MoveAsk): Promise<Record<string, unknown> | Refusal> {
   const index = tx.index;
-  const picked = pick(index, ask.from, ask.what);
+  const picked = await pick(index, ask.from, ask.what);
   if (picked instanceof Refusal) return picked;
   const { kind, moving } = picked;
 
-  const there = without(index, moving.map((e) => e.fid));
-  const routed = route(there, picked, ask.to, ask.into(index));
+  const there = await without(index, moving.map((e) => e.fid));
+  const routed = await route(there, picked, ask.to, await ask.into(index));
   if (routed instanceof Refusal) return routed;
   const { plan, label } = routed;
   // Two folders are never made one: after a move, everything under where a
   // folder went is what moved, which is how the links around it are written
   // (`Moved`, linkRewrite.ts).
-  if (kind === "folder" && there.isFolder(label.to)) return new Refusal(409, `there is already a folder at "${label.to}"`);
+  if (kind === "folder" && (await there.isFolder(label.to))) return new Refusal(409, `there is already a folder at "${label.to}"`);
 
   // A page is its file's, by id, so it moves with it.
-  for (const step of plan) tx.move(step.fid, step.to);
+  for (const step of plan) await tx.move(step.fid, step.to);
   if (kind === "folder") {
     // What is shared from inside it sits where its folder now is.
-    for (const [id, mount] of Object.entries(tx.mounts)) {
+    const mounts = await tx.mounts();
+    for (const [id, mount] of Object.entries(mounts)) {
       if (!within(mount.dir, label.from)) continue;
-      tx.mounts[id] = { ...mount, dir: rebased(mount.dir, label.from, label.to), rev: mount.rev + 1, by: tx.by };
+      mounts[id] = { ...mount, dir: rebased(mount.dir, label.from, label.to), rev: mount.rev + 1, by: tx.by };
       tx.touch();
     }
   }
@@ -333,7 +345,7 @@ function firstPart(moving: readonly Entry[]): Entry[] {
 async function lift(source: Where, ask: MoveAsk, limit: (files: number) => string): Promise<Lifted | Refusal> {
   const ws = await openWorkspace(source.env);
   if (!ws) return new Refusal(404, "this domain holds no workspace yet");
-  const whole = pick(ws.tree(source), ask.from, ask.what);
+  const whole = await pick(ws.tree(source), ask.from, ask.what);
   if (whole instanceof Refusal) return whole;
   const files = whole.moving.length;
   if (files > MAX_FILES_ACROSS && !(ask.parts && whole.kind === "folder")) return new Refusal(400, limit(files));
@@ -352,14 +364,16 @@ async function lift(source: Where, ask: MoveAsk, limit: (files: number) => strin
 type Landed = { label: Route["label"]; ids: [string, string][] };
 
 /** What landed, for the mirror of the section it landed in: its text is in
- *  hand, and none of it is read back from the bucket (`Known`, search.ts). */
+ *  hand, and none of it is read back from the bucket (`Known`, search.ts).
+ *  The same bytes, so the same hash, wherever they are written. */
 function carried(lifted: Lifted, arrived: Committed<Landed>): Known {
   const known = new Map<string, string>();
   const decoder = new TextDecoder();
+  const hashes = new Map(lifted.picked.moving.map((e) => [e.fid, e.file.hash]));
   for (const [was, fid] of arrived.value.ids) {
-    const file = arrived.manifest.files[fid];
+    const hash = hashes.get(was);
     const bytes = lifted.contents.get(was);
-    if (file && bytes) known.set(blobKey(fid, file.hash), decoder.decode(bytes));
+    if (hash && bytes) known.set(blobKey(fid, hash), decoder.decode(bytes));
   }
   return known;
 }
@@ -389,18 +403,20 @@ function land(
     async (tx) => {
       const index = tx.index;
       const { moving } = lifted.picked;
-      const here = moving.map((e) => tx.file(e.fid));
-      if (keep && here.every((f, i) => f !== null && f.hash === moving[i].file.hash)) {
-        const routed = route(without(index, moving.map((e) => e.fid)), lifted.picked, ask.to, ask.into(index));
-        if (!(routed instanceof Refusal) && routed.plan.every((step) => sameName(tx.file(step.fid)?.path ?? "", step.to))) {
+      const found = await index.files(moving.map((e) => e.fid));
+      const here = new Map(found.flatMap((e) => (e ? [[e.fid, e.file] as const] : [])));
+      const into = await ask.into(index);
+      if (keep && moving.every((e) => here.get(e.fid)?.hash === e.file.hash)) {
+        const routed = await route(await without(index, moving.map((e) => e.fid)), lifted.picked, ask.to, into);
+        if (!(routed instanceof Refusal) && routed.plan.every((step) => sameName(here.get(step.fid)?.path ?? "", step.to))) {
           return { label: routed.label, ids: routed.plan.map((step): [string, string] => [step.fid, step.fid]) };
         }
       }
-      const routed = route(index, lifted.picked, ask.to, ask.into(index));
+      const routed = await route(index, lifted.picked, ask.to, into);
       if (routed instanceof Refusal) return routed;
       const ids = new Map<string, string>();
       for (const step of routed.plan) {
-        const fid = keep && !tx.file(step.fid) ? step.fid : newFileId();
+        const fid = keep && !here.has(step.fid) ? step.fid : newFileId();
         ids.set(step.fid, fid);
         await tx.write(fid, step.to, lifted.contents.get(step.fid)!, contentTypeOf(step.to));
       }
@@ -428,9 +444,10 @@ export async function carryPages(who: Mover, dest: Where, pages: readonly [strin
     dest.env,
     who.by,
     async (tx) => {
-      const map = tx.public;
+      const map = await tx.pages();
+      const here = new Set((await tx.index.files(pages.map(([, entry]) => entry.file))).flatMap((e) => (e ? [e.fid] : [])));
       for (const [slug, entry] of pages) {
-        if (!tx.file(entry.file) || map[slug]?.file === entry.file) continue;
+        if (!here.has(entry.file) || map[slug]?.file === entry.file) continue;
         map[slug] = entry;
         tx.touch();
       }
@@ -513,8 +530,9 @@ export async function moveAcross(
   // Then out of where it was — as it was read: a file that changed meanwhile
   // is not removed, because what arrived is not what it now says.
   const left = await commit(source.env, who.by, async (tx) => {
-    for (const e of picked.moving) {
-      const now = tx.file(e.fid);
+    const found = await tx.index.files(picked.moving.map((e) => e.fid));
+    for (const [i, e] of picked.moving.entries()) {
+      const now = found[i]?.file;
       if (!now || now.hash !== e.file.hash || now.path !== e.file.path) {
         return new Refusal(
           409,
@@ -524,13 +542,14 @@ export async function moveAcross(
     }
     const gone = new Set(picked.moving.map((e) => e.fid));
     const pages: [string, PublicEntry][] = [];
-    const map = tx.public;
+    const map = await tx.pages();
     for (const [slug, entry] of Object.entries(map)) {
       if (!gone.has(entry.file)) continue;
       pages.push([slug, entry]);
       delete map[slug];
+      tx.touch();
     }
-    for (const e of picked.moving) tx.remove(e.fid, dest.space);
+    for (const e of picked.moving) await tx.remove(e.fid, dest.space);
     return pages;
   }, { at: source, before: notes && ((pages) => (pages.length > 0 ? notes.pages(answer, there(pages)) : Promise.resolve())) });
   if (left instanceof Refusal) {

@@ -8,17 +8,19 @@
 //   everything  the visitor's — no auth, GET/HEAD only; see public.ts
 //   else
 // and one daily run, the cron trigger wrangler.toml declares: the sweep of
-// stored copies no manifest points at (sweep.ts).
+// stored copies no file's row points at (sweep.ts).
 //
-// The worker holds no page content of its own: the bucket is the synced
-// workspace (manifest + content-addressed blobs), and a public page is a
-// rendering of those files. Deployed by an agent running wrangler from the
+// The worker holds no page content of its own: the bucket holds the synced
+// workspace's content-addressed blobs, D1 its file lists (files.ts), and a
+// public page is a rendering of those files. Deployed by an agent running wrangler from the
 // app's setup prompt; bundled to one file by scripts/bundle-worker.mjs.
 
 import { handleApi } from "./api";
 import type { Env } from "./env";
 import { handlePublic } from "./public";
 import { sweep } from "./sweep";
+import { Moving } from "./filesMove";
+import { DbDown } from "./workspace";
 
 function answer(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> | Response {
   const url = new URL(request.url);
@@ -34,7 +36,17 @@ function answer(request: Request, env: Env, ctx: ExecutionContext | undefined): 
 
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const res = await answer(request, env, ctx);
+    let res: Response;
+    try {
+      res = await answer(request, env, ctx);
+    } catch (e) {
+      // Every file list is in D1: one that cannot answer is the domain down
+      // for this moment, and one whose lists are still moving in is the
+      // domain finishing its update — each said as a sentence every client
+      // already tries again on.
+      if (!(e instanceof DbDown) && !(e instanceof Moving)) throw e;
+      res = Response.json({ error: e.message }, { status: 503 });
+    }
     // Every answer is what its Content-Type says and nothing a browser
     // guesses: a stored file is never sniffed into a script or a stylesheet.
     // The files Cloudflare serves beside the worker say the same (web/_headers).
@@ -47,7 +59,7 @@ export default {
     const r = await sweep(env, Date.now());
     console.log(
       `sweep: ${r.deleted} copies deleted; ${r.swept} of ${r.sections} sections swept` +
-        (r.unreadable > 0 ? `, ${r.unreadable} with an unreadable manifest left alone` : "") +
+        (r.unreadable > 0 ? `, ${r.unreadable} with no file list to read left alone` : "") +
         (r.erased > 0 ? `; ${r.erased} deleted shares erased` : ""),
     );
   },

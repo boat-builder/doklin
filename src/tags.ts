@@ -4,7 +4,7 @@
 // A note's tag is an unindented `key: value` line in its frontmatter block
 // (src/frontmatter.ts), `status: Doing`. The list says which keys are tags,
 // which values each takes and what they mean. It is a connected workspace's,
-// kept in its manifest with nothing in anyone's folder: the app reads it from
+// kept in Library's file list with nothing in anyone's folder: the app reads it from
 // the status (`CloudStatus.tags`) and changes it through the backend, and a
 // folder that isn't connected has none.
 //
@@ -305,7 +305,7 @@ export function tagProblem(def: TagDef, list: TagDef[], except?: string): string
 }
 
 /** Why a workspace's list can't be `list` (a sentence naming the tag), or
- *  null: what the worker refuses a manifest's `tags` for. */
+ *  null: what the worker refuses a list's `tags` for. */
 export function listProblem(list: TagDef[]): string | null {
   if (list.length > TAGS_MAX) return `A workspace can have ${TAGS_MAX} tags at most.`;
   for (let i = 0; i < list.length; i += 1) {

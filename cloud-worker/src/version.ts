@@ -11,14 +11,20 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 62;
+export const WORKER_VERSION = 63;
 
-// The manifest schema this worker understands.
-// A PUT carrying any other version is a 426 in both directions, with a
-// sentence naming which side is behind: an app newer than this worker pauses
-// in `worker-outdated` until the worker is updated, and an app older than it
-// is told to update itself (refuse politely, never
-// corrupt).
+// The oldest worker the apps of this release sync with: an app that finds
+// its domain's worker older (GET /api/meta, the engine's probe) waits in
+// `worker-outdated` until the worker is updated, and sends nothing. It moves
+// when what sync says changes — a route, a field a device relies on — and
+// never down; the other way round, an app too old for its worker, is the
+// minimums below. Keep the declaration on one line in exactly this shape:
+// the engine's build parses it with /^export const MINIMUM_WORKER = (\d+);$/m
+// (engine/build.rs).
+export const MINIMUM_WORKER = 63;
+
+// The format of the manifest each section's file list was kept in on the
+// bucket before it moved into D1 (filesMove.ts reads the last of them).
 export const MANIFEST_VERSION = 7;
 
 // The oldest clients this worker answers (clients.ts): an older one is

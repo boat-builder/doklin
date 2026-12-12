@@ -495,6 +495,105 @@ const STEPS: readonly Step[] = [
        )`,
     ],
   },
+  {
+    // Each section's file list, a row per file (files.ts), where it was one
+    // JSON object in the bucket: a request reads and writes the rows it
+    // touches, and a device asks for the rows changed since the number it
+    // last saw. Every table is new, so the worker this one replaces, which
+    // still serves while this step runs (the one-click update's check calls
+    // /api/meta), reads nothing different. The section's lists move in once
+    // the new worker serves alone (filesMove.ts).
+    //
+    // `sections` is a row per section: the number its last change was
+    // stamped with, how far deleted rows have been aged out (`horizon`), how
+    // many rows of each kind it holds (the caps), and what is the section's
+    // whole rather than any file's: its name, Library's tags, and the
+    // numbers its pages, mounts and tags last changed at.
+    //
+    // `files` keeps a deleted file a while as a row that is `gone`, with
+    // where it went (`to_space`): every device sees the delete. Only rows
+    // not gone are unique by path, whatever its case (`path_key`, the path
+    // lower-cased as JavaScript does it, never SQLite's `lower`).
+    //
+    // `pages` is every public address on the domain, a row each, so one slug
+    // is one section's by its key: it takes over from `addresses`, which
+    // the cleanup release drops with `spaces.etag`.
+    //
+    // A batch that finds the rows it read changed, or a path taken, or a cap
+    // passed, inserts a 1 into the column of `guard_fail` that says which,
+    // and its CHECK fails the batch, which D1 rolls back whole. The table
+    // never holds a row.
+    to: 19,
+    tables: ["sections", "files", "pages", "mounts", "search_at"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS sections (
+         space_id   TEXT PRIMARY KEY,           -- '' Library, the shared workspace
+         seq        INTEGER NOT NULL,           -- the number of its last change
+         horizon    INTEGER NOT NULL DEFAULT 0, -- the highest number a gone row aged out with
+         files      INTEGER NOT NULL DEFAULT 0, -- rows not gone
+         gone       INTEGER NOT NULL DEFAULT 0, -- rows gone
+         name       TEXT,                       -- what the list was made with: Library's is the workspace's
+         tags       TEXT,                       -- JSON: the workspace's tags, Library's alone
+         pages_seq  INTEGER NOT NULL DEFAULT 0, -- the number its pages last changed at
+         mounts_seq INTEGER NOT NULL DEFAULT 0,
+         tags_seq   INTEGER NOT NULL DEFAULT 0
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS files (
+         space_id TEXT NOT NULL,
+         fid      TEXT NOT NULL,
+         path     TEXT NOT NULL,
+         path_key TEXT NOT NULL,                -- the path lower-cased: what a path is the same by
+         rev      INTEGER NOT NULL,
+         hash     TEXT NOT NULL,                -- its content's address, '' for a gone row never seen live
+         size     INTEGER NOT NULL,
+         mtime    INTEGER,                      -- when its content last changed, epoch ms
+         by_id    TEXT NOT NULL,                -- who last changed it: a member id, an agent's
+         seq      INTEGER NOT NULL,             -- the number of the change that last wrote it
+         gone     INTEGER NOT NULL DEFAULT 0,   -- 1 once removed
+         gone_at  INTEGER,                      -- when
+         to_space TEXT,                         -- where it went, when it moved to another section ('' Library)
+         PRIMARY KEY (space_id, fid)
+       ) WITHOUT ROWID`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS files_path ON files(space_id, path_key) WHERE gone = 0`,
+      `CREATE INDEX IF NOT EXISTS files_seq ON files(space_id, seq)`,
+      `CREATE INDEX IF NOT EXISTS files_gone ON files(space_id, gone_at) WHERE gone = 1`,
+      `CREATE TABLE IF NOT EXISTS pages (
+         slug     TEXT PRIMARY KEY,
+         space_id TEXT NOT NULL,
+         fid      TEXT NOT NULL,                -- the file it shows: its document's markdown, else its html
+         title    TEXT,
+         desc     TEXT,
+         root     INTEGER NOT NULL DEFAULT 0,   -- 1 for the page at / (Library's, one at most)
+         by_id    TEXT NOT NULL,
+         at       INTEGER NOT NULL
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS pages_by_space ON pages(space_id, fid)`,
+      `CREATE TABLE IF NOT EXISTS mounts (
+         space_id TEXT NOT NULL,                -- the section the share sits in
+         id       TEXT NOT NULL,                -- the share
+         dir      TEXT NOT NULL,                -- the folder of that section it is in; '' its top
+         rev      INTEGER NOT NULL,
+         by_id    TEXT NOT NULL,
+         was      TEXT,                         -- where its item was in that section before it was shared
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS guard_fail (
+         stale INTEGER CHECK (stale = 0),       -- a row changed since it was read
+         clash INTEGER CHECK (clash = 0),       -- a file where a folder is, or one inside a file
+         full  INTEGER CHECK (full = 0)         -- past a cap
+       )`,
+      // Where a section's search mirror is (search.ts): every row current at
+      // the section's number `seq` — or, while a walk over every file goes
+      // on, once it ends: `walk` the path key it has reached, `walked` the
+      // files it has passed.
+      `CREATE TABLE IF NOT EXISTS search_at (
+         space_id TEXT PRIMARY KEY,
+         seq      INTEGER NOT NULL,
+         walk     TEXT,
+         walked   INTEGER NOT NULL DEFAULT 0
+       ) WITHOUT ROWID`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

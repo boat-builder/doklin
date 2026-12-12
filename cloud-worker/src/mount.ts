@@ -1,7 +1,7 @@
-// A section's manifest under the names its person uses.
+// A section's file list under the names its person uses.
 //
 // A section stores its paths relative to itself: a note in somebody's My
-// files is `notes/plan.md` in that space's manifest, and a Library note
+// files is `notes/plan.md` in that space's list, and a Library note
 // `notes/plan.md` in Library's. On that person's disk, and in every path an
 // agent of theirs types, they are `My files/notes/plan.md` and
 // `Library/notes/plan.md`. The document API works on the second form

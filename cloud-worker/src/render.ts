@@ -170,6 +170,9 @@ export type MarkdownInputs = {
   /** Stored column widths for this note's tables. */
   tcols: TableCols[];
   links: LinkResolver;
+  /** Called once with every link and picture's address before any is
+   *  drawn: what `links` answers from is looked up here. */
+  prepare?: (hrefs: readonly string[]) => Promise<void>;
 };
 
 /* ---------- Callouts ----------
@@ -204,7 +207,7 @@ function calloutHtml(kind: CalloutKind, body: string): string {
  * The stock output comes from our own base Renderer, borrowing the live
  * parser.
  */
-export function markdownHtml(md: string, inputs: MarkdownInputs): string {
+export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<string> {
   const byId = new Map(inputs.tcols.map((r) => [r.id, r.cols]));
   const seenSignatures = new Map<string, number>();
   let drawings = 0;
@@ -291,6 +294,15 @@ export function markdownHtml(md: string, inputs: MarkdownInputs): string {
   });
   const tokens = instance.lexer(md);
   markCallouts(tokens, (body) => instance.lexer(body));
+  if (inputs.prepare) {
+    // Every link and picture the note has, so their documents are looked
+    // up in one go before any is drawn.
+    const hrefs: string[] = [];
+    void instance.walkTokens(tokens, (t) => {
+      if (t.type === "link" || t.type === "image") hrefs.push((t as Tokens.Link).href);
+    });
+    await inputs.prepare(hrefs);
+  }
   return instance.parser(tokens);
 }
 
