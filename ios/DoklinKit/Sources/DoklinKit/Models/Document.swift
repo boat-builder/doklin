@@ -15,9 +15,11 @@ public final class DocumentModel {
 
     public let workspace: Workspace
     /// The file it opened as: a note's markdown, a page's html, or any file.
-    /// A new title moves it (`rename`).
+    /// A new title moves it (`rename`), and a page a note came beside is that
+    /// note's (`load`).
     public private(set) var path: String
-    public let kind: FileKind
+    /// What it is, by its file.
+    public var kind: FileKind { FileKind.of(path) }
     /// The markdown, as the file has it.
     public private(set) var text: String?
     /// The markdown, read into blocks, each link to a document resolved
@@ -57,7 +59,6 @@ public final class DocumentModel {
     public init(workspace: Workspace, path: String) {
         self.workspace = workspace
         self.path = path
-        self.kind = FileKind.of(path)
     }
 
     /// Its name, which is its title: the file's, without the extension.
@@ -116,18 +117,31 @@ public final class DocumentModel {
     }
 
     /// Whether a change of the workspace's files is this document's: one of
-    /// its files, or a folder it is in.
+    /// its files, a folder it is in, or the other half of its pair, there or
+    /// not — a page that came beside the note or went, a note that came
+    /// beside the page.
     public func isAffected(by changed: Set<String>) -> Bool {
-        let mine = [path, htmlPath, DocLinks.metaFile(of: path)].compactMap { $0?.lowercased() }
         let lower = path.lowercased()
-        return mine.contains { changed.contains($0) } || changed.contains { lower.hasPrefix($0 + "/") }
+        let mine = [lower, DocLinks.metaFile(of: path).lowercased()]
+        return changed.contains { mine.contains($0) || lower.hasPrefix($0 + "/") || isOtherHalf($0) }
+    }
+
+    /// Whether `file`, lower-cased as changes are, is the other half of this
+    /// document's pair: a page of its stem beside a note, a note of its stem
+    /// beside a page.
+    private func isOtherHalf(_ file: String) -> Bool {
+        guard isNote || kind == .html, FileKind.of(file) == (isNote ? FileKind.html : FileKind.markdown) else { return false }
+        return DocLinks.directory(of: file) == DocLinks.directory(of: path).lowercased()
+            && DocLinks.stem(of: DocLinks.name(of: file)) == title.lowercased()
     }
 
     /// Whether the note is still on this iPhone.
     public var exists: Bool { workspace.files.exists(path) }
 
-    /// Read it off the disk.
+    /// Read it off the disk. A page a note came beside is that note's page:
+    /// from then on the document is the note, and reads as one.
     public func load() {
+        if kind == .html, let note = workspace.files.note(of: path) { path = note }
         do {
             switch kind {
             case .markdown:
@@ -147,6 +161,13 @@ public final class DocumentModel {
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// Read the note's page again, and only that: it came, went or was
+    /// written while the note is edited, when nothing else is read.
+    public func readPage() {
+        guard isNote else { return }
+        html = htmlPath.flatMap { try? workspace.files.text($0) }
     }
 
     /// What the note's sidecar files for its links, its mentions and its

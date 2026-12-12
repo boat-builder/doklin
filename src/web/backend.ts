@@ -195,8 +195,8 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     remove: said((path, kind) => saving.remove(path, kind)),
     // A deletion here is a tombstone: there is no Trash to take it back out of.
     removeUndoes: false,
-    async watch(docs) {
-      ws.watch(docs);
+    async watch(paths) {
+      ws.watch(paths);
     },
     onChange: (cb) => ws.onChange(cb),
     search: (_root, query, _caseSensitive, tags) => search(ws, query, tags),

@@ -201,7 +201,6 @@ import {
   type Removed,
   type Restored,
   type Rev,
-  type WatchedDocument,
   type WindowInit,
 } from "./backend";
 
@@ -549,7 +548,7 @@ const openTabDoc = async (tab: StoredTab): Promise<LoadedDoc> => {
   try {
     return await backend.documents.open(tab.path);
   } catch (e) {
-    if (tab.kind === "untitled") return { text: "", rev: null, meta: null, rendition: null };
+    if (tab.kind === "untitled") return { text: "", rev: null, meta: null, rendition: null, note: null };
     throw e;
   }
 };
@@ -963,9 +962,7 @@ export default function App() {
   // the entity META file (see metaFile.ts). The ref
   // mirrors state for async readers (watcher events, debounced writes) —
   // same pattern as pathRef. `htmlSidecarExistsRef` remembers whether the
-  // meta file is on disk: an empty thread list never CREATES a file, and the
-  // first write re-arms the watcher (a file that didn't exist at watch time
-  // couldn't be watched).
+  // meta file is on disk: an empty thread list never CREATES a file.
   const [htmlThreads, setHtmlThreads] = useState<HtmlThread[]>([]);
   const htmlThreadsRef = useRef<HtmlThread[]>([]);
   const htmlSidecarExistsRef = useRef(false);
@@ -1222,6 +1219,9 @@ export default function App() {
   const openInPaneRef = useRef<(tabId: string, side: PaneSide, view?: DocView) => Promise<void>>(
     () => Promise.resolve(),
   );
+  // A page's tab becoming its note's (`takeNote`, below the tab operations it
+  // uses): the loaders above them find a page that has a note now.
+  const takeNoteRef = useRef<(tabId: string, note: string) => Promise<void>>(() => Promise.resolve());
 
   useEffect(() => {
     try {
@@ -1667,25 +1667,17 @@ export default function App() {
 
   // Tell the backend which documents are on screen: the active one and the
   // split pane's. It answers with `onChange` when one of them, its sidecar
-  // or its rendition changes somewhere else, and the change handler routes
-  // that by document. Told again whenever the set changes — and after a
-  // document's FIRST sidecar write, which a backend watching files could
-  // not have been watching for.
+  // or the other half of its pair is written, comes or goes somewhere else,
+  // and the change handler routes that by document. Told again whenever the
+  // set changes.
   const refreshWatchSet = useCallback(async () => {
-    const docs: WatchedDocument[] = [];
+    const docs: string[] = [];
     const active = tabsRef.current.find((t) => t.id === activeIdRef.current);
-    if (active?.kind === "file" && !active.missing) {
-      if (pathRef.current) {
-        docs.push({ path: pathRef.current, rendition: htmlPathRef.current });
-      } else if (htmlPathRef.current) {
-        // html-only document: the html is its text.
-        docs.push({ path: htmlPathRef.current, rendition: null });
-      }
-    }
+    // An html-only document's html is its text.
+    const activePath = pathRef.current ?? htmlPathRef.current;
+    if (active?.kind === "file" && !active.missing && activePath) docs.push(activePath);
     const sd = splitRef.current?.doc;
-    if (sd && sd.kind === "file" && !sd.missing && !isUnsupportedTab(sd)) {
-      docs.push({ path: sd.path, rendition: sd.htmlPath === sd.path ? null : sd.htmlPath });
-    }
+    if (sd && sd.kind === "file" && !sd.missing && !isUnsupportedTab(sd)) docs.push(sd.path);
     try {
       await backend.documents.watch(docs);
     } catch (e) {
@@ -1821,11 +1813,7 @@ export default function App() {
         mdOrphansRef.current = remaining;
         setMdOrphans(remaining);
       }
-      if (meta !== undefined && saved) {
-        const isNew = !htmlSidecarExistsRef.current;
-        htmlSidecarExistsRef.current = true;
-        if (isNew) await refreshWatchSet();
-      }
+      if (meta !== undefined && saved) htmlSidecarExistsRef.current = true;
       if (currentMarkdownRef.current === contents) setDirty(false);
       // A same-document mirror pane tracks the live editor through its
       // autosaves — the cheapest safe point to sync two Milkdown instances.
@@ -1852,7 +1840,7 @@ export default function App() {
         console.error("autosave failed", e);
       }
     }
-  }, [setSplitState, followMirror, metaWithMdThreads, composeActiveMeta, refreshWatchSet, sidecarLinks]);
+  }, [setSplitState, followMirror, metaWithMdThreads, composeActiveMeta, sidecarLinks]);
 
   // The active document's write in flight, if one is: a tag change waits for
   // it, so the two never go out over the same rev.
@@ -1987,13 +1975,11 @@ export default function App() {
     if (metaIsEmpty(meta) && !htmlSidecarExistsRef.current) return;
     try {
       await backend.documents.save(docPath, { meta: serializeEntityMeta(meta) }, null);
-      const isNew = !htmlSidecarExistsRef.current;
       htmlSidecarExistsRef.current = true;
-      if (isNew) await refreshWatchSet();
     } catch (e) {
       console.error("comment save failed", e);
     }
-  }, [refreshWatchSet, composeActiveMeta]);
+  }, [composeActiveMeta]);
 
   const scheduleSidecarWrite = useCallback(() => {
     if (sidecarWriteTimerRef.current != null) {
@@ -2185,12 +2171,14 @@ export default function App() {
   // Read a document from disk into a CompanionDoc for the split pane. A
   // failed read yields a missing record (the pane shows the ghost state and
   // retry re-runs this).
+  // `note`: the tab is a page whose note came beside it while it was not on
+  // screen, which the caller hands to `takeNote` once the pane shows it.
   const loadCompanionDoc = useCallback(
-    async (tab: Tab, viewPref?: DocView): Promise<{ doc: CompanionDoc; view: DocView }> => {
+    async (tab: Tab, viewPref?: DocView): Promise<{ doc: CompanionDoc; view: DocView; note: string | null }> => {
       const htmlOnly = tab.kind === "file" && isHtmlPath(tab.path);
       // No document in this pane: the file is gone (the ghost state), or it
       // is not a document and is never read (see isUnsupportedTab).
-      const noDocument = (missing: boolean): { doc: CompanionDoc; view: DocView } => ({
+      const noDocument = (missing: boolean): { doc: CompanionDoc; view: DocView; note: null } => ({
         doc: {
           path: tab.path,
           kind: tab.kind,
@@ -2213,6 +2201,7 @@ export default function App() {
           dirty: false,
         },
         view: "md",
+        note: null,
       });
       if (holdsNoDocument(tab)) {
         return noDocument(!(await backend.documents.exists(tab.path).catch(() => false)));
@@ -2277,6 +2266,7 @@ export default function App() {
           dirty: false,
         },
         view: view === "html" && htmlContentValue === null && !htmlOnly ? "md" : view,
+        note: opened.note,
       };
     },
     [],
@@ -2343,6 +2333,12 @@ export default function App() {
     // Everything is read; from here to the editor's key the document is
     // installed in one go — unless a newer load has started meanwhile.
     if (superseded()) return;
+    // A page whose note came beside it while the tab was not on screen: the
+    // tab is the note's now, and loads it.
+    if (opened?.note) {
+      await takeNoteRef.current(tab.id, opened.note);
+      return;
+    }
     if (opened === null) {
       // No document: pathRef stays null so autosave can't write (or recreate)
       // the file, and nothing is watched. The editor is not rendered — the
@@ -3912,11 +3908,12 @@ export default function App() {
       }
       const tab = tabsRef.current.find((t) => t.id === tabId);
       if (!tab) return;
-      const { doc, view: resolvedView } = await loadCompanionDoc(tab, view);
+      const { doc, view: resolvedView, note } = await loadCompanionDoc(tab, view);
       companionMdRef.current = { md: "", baseline: "", baselined: false };
       bumpEditorSeq(tabId);
       setSplitState({ side, tabId, view: resolvedView, doc });
       await refreshWatchSet();
+      if (note) await takeNoteRef.current(tabId, note);
     },
     [splitSameDoc, loadCompanionDoc, setSplitState, refreshWatchSet, bumpEditorSeq],
   );
@@ -3929,11 +3926,12 @@ export default function App() {
     if (!s || !s.doc) return;
     const tab = tabsRef.current.find((t) => t.id === s.tabId);
     if (!tab) return;
-    const { doc, view } = await loadCompanionDoc(tab, s.view);
+    const { doc, view, note } = await loadCompanionDoc(tab, s.view);
     companionMdRef.current = { md: "", baseline: "", baselined: false };
     bumpEditorSeq(s.tabId);
     setSplitState({ ...s, view, doc });
     await refreshWatchSet();
+    if (note) await takeNoteRef.current(s.tabId, note);
   }, [loadCompanionDoc, bumpEditorSeq, setSplitState, refreshWatchSet]);
 
   // The unfocused pane's HtmlView gets an inert threads sink (its comment
@@ -4608,6 +4606,45 @@ export default function App() {
       closeSplit,
     ],
   );
+
+  // A markdown note came beside a page that was html alone (an agent wrote
+  // it, sync brought it): the page is that note's from now on, and the tab
+  // that showed the page is the note's, still on the page, with the note a
+  // click away. Where the note is open in another tab already, that tab is
+  // the document's, and this one closes.
+  const takeNote = useCallback(
+    async (tabId: string, note: string) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab || tab.kind !== "file" || tab.path === note) return;
+      viewPrefsRef.current.set(note, "html");
+      const holder = tabsRef.current.find((t) => t.path === note);
+      if (holder) {
+        if (tabId === activeIdRef.current) await switchTab(holder.id);
+        await closeTab(tabId);
+        return;
+      }
+      const next: Tab = { ...tab, path: note };
+      const nextTabs = tabsRef.current.map((t) => (t.id === tabId ? next : t));
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      writeStoredSession(nextTabs, activeIdRef.current);
+      if (tabId === activeIdRef.current) {
+        await loadActiveContent(next);
+        return;
+      }
+      if (splitRef.current?.doc && splitRef.current.tabId === tabId) {
+        const { doc, view } = await loadCompanionDoc(next, "html");
+        const s = splitRef.current;
+        if (!s?.doc || s.tabId !== tabId) return;
+        companionMdRef.current = { md: "", baseline: "", baselined: false };
+        bumpEditorSeq(tabId);
+        setSplitState({ ...s, view, doc });
+        await refreshWatchSet();
+      }
+    },
+    [switchTab, closeTab, loadActiveContent, loadCompanionDoc, bumpEditorSeq, setSplitState, refreshWatchSet],
+  );
+  takeNoteRef.current = takeNote;
 
   // Close several tabs (a tab's menu: Close other tabs, to the right, all).
   // The active tab closes last, or `keep` comes to the front first, so no
@@ -5631,13 +5668,17 @@ export default function App() {
   }, [ready, windowReport]);
 
   useEffect(() => {
-    return backend.documents.onChange(({ path, part }: DocumentChange) => {
+    return backend.documents.onChange((change: DocumentChange) => {
+      const { path, part } = change;
       // The split pane's document changed somewhere else: refresh that pane.
       // It is never the active document (a same-document split has no record
       // and falls through to the active branches below).
       const sd = splitRef.current?.doc;
       if (sd && path === sd.path) {
-        if (part === "text") {
+        if (change.part === "note") {
+          const tabId = splitRef.current?.tabId;
+          if (tabId) void takeNoteRef.current(tabId, change.note);
+        } else if (part === "text") {
           void (async () => {
             try {
               const r = await backend.documents.read(sd.path);
@@ -5669,21 +5710,36 @@ export default function App() {
               // mid-rewrite; the next change covers it
             }
           })();
-        } else if (part === "rendition") {
-          const htmlPath = sd.htmlPath;
-          if (!htmlPath) return;
+        } else if (change.part === "rendition") {
+          // The pane's note's page was written, came or went: its toggle
+          // follows, and a pane on the page that went shows the note.
+          const rendition = change.rendition;
           void (async () => {
-            try {
-              const r = await backend.documents.read(htmlPath);
-              const cur = splitRef.current;
-              if (!cur?.doc || cur.doc.htmlPath !== htmlPath) return;
-              setSplitState({
-                ...cur,
-                doc: { ...cur.doc, htmlContent: cur.view === "html" ? r.text : null },
-              });
-            } catch {
-              // mid-rewrite; the next change covers it
+            let html: string | null = null;
+            if (rendition !== null && splitRef.current?.view === "html") {
+              try {
+                html = (await backend.documents.read(rendition)).text;
+              } catch {
+                return; // mid-rewrite; the next change covers it
+              }
             }
+            const cur = splitRef.current;
+            if (!cur?.doc || cur.doc.path !== sd.path) return;
+            const toNote = rendition === null && cur.view === "html";
+            if (toNote) {
+              viewPrefsRef.current.set(cur.doc.path, "md");
+              companionMdRef.current = { md: "", baseline: "", baselined: false };
+            }
+            setSplitState({
+              ...cur,
+              view: toNote ? "md" : cur.view,
+              doc: {
+                ...cur.doc,
+                htmlPath: rendition,
+                hasHtml: rendition !== null,
+                htmlContent: toNote || cur.view !== "html" ? null : (html ?? cur.doc.htmlContent),
+              },
+            });
           })();
         } else {
           // The pane entity's META changed (sync delivered a teammate's
@@ -5731,6 +5787,12 @@ export default function App() {
       }
       const activeDocPath = pathRef.current ?? htmlPathRef.current;
       if (activeDocPath === null || path !== activeDocPath) return;
+      // A note came beside the page on screen: the tab is the note's now.
+      if (change.part === "note") {
+        const tabId = activeIdRef.current;
+        if (tabId) void takeNoteRef.current(tabId, change.note);
+        return;
+      }
       // The active entity's META changed (cloud sync delivered a teammate's
       // thread, another window wrote): fold it in — unless a local write is
       // pending, which would clobber a comment mid-typing; that write lands
@@ -5779,11 +5841,42 @@ export default function App() {
         })();
         return;
       }
-      // The active document's html changed (e.g. regenerated by an AI tool):
-      // its rendition, or the text of a document that is html alone.
-      // Re-render it. The markdown editor — and its dirty/conflict flow — is
-      // untouched.
-      if (part === "rendition" || pathRef.current === null) {
+      // The note's page was written (regenerated by an AI tool, say), came,
+      // or went. The toggle follows it; what shows the page shows it anew,
+      // or, once it went, the note. The markdown editor — and its
+      // dirty/conflict flow — is untouched.
+      if (change.part === "rendition") {
+        const rendition = change.rendition;
+        htmlPathRef.current = rendition;
+        setHasHtml(rendition !== null);
+        if (rendition === null) {
+          setHtmlContent(null);
+          const sp = splitRef.current;
+          if (sp && !sp.doc && sp.tabId === activeIdRef.current && sp.view === "html") {
+            // The other pane showed the page: it mirrors the note instead.
+            setMirror((m) => ({ content: currentMarkdownRef.current, seq: m.seq + 1 }));
+            setSplitState({ ...sp, view: "md" });
+          }
+          if (docViewRef.current === "html") {
+            const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
+            if (tab) viewPrefsRef.current.set(tab.path, "md");
+            applyDocView("md");
+            restoreActiveScroll();
+          }
+          return;
+        }
+        void (async () => {
+          try {
+            const r = await backend.documents.read(rendition);
+            if (htmlPathRef.current === rendition) setHtmlContent(r.text);
+          } catch {
+            // mid-rewrite; the next change covers it
+          }
+        })();
+        return;
+      }
+      // The text of a document that is html alone: re-render it.
+      if (pathRef.current === null) {
         const htmlPath = htmlPathRef.current;
         if (!htmlPath) return;
         void (async () => {
@@ -5862,6 +5955,8 @@ export default function App() {
     setSplitState,
     readEntityMeta,
     adoptFrontmatter,
+    applyDocView,
+    restoreActiveScroll,
   ]);
 
 

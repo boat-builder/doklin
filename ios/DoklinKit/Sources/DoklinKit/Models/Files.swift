@@ -124,6 +124,22 @@ public struct WorkspaceFiles: Sendable {
         FileManager.default.fileExists(atPath: absolute(path))
     }
 
+    /// The note a page is the rendition of: a markdown file of its stem in
+    /// its folder, `.md` first, as a folder's rows pair them (`list`). A page
+    /// with one is that note's.
+    public func note(of page: String) -> String? {
+        guard FileKind.of(page) == .html else { return nil }
+        let dir = DocLinks.directory(of: page)
+        let stem = DocLinks.stem(of: DocLinks.name(of: page))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: absolute(dir))) ?? []
+        let notes = names.filter { FileKind.of($0) == .markdown && DocLinks.stem(of: $0) == stem }
+        let first = notes.sorted { a, b in
+            let (aMd, bMd) = (a.lowercased().hasSuffix(".md"), b.lowercased().hasSuffix(".md"))
+            return aMd != bMd ? aMd : a.localizedStandardCompare(b) == .orderedAscending
+        }.first
+        return first.map { join(dir, $0) }
+    }
+
     public func read(_ path: String) throws -> Data {
         do {
             return try Data(contentsOf: url(path))
