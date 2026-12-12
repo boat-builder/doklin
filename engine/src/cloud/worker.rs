@@ -244,7 +244,7 @@ pub(crate) fn describe_usage(domain: &str, e: StepFailure) -> String {
         StepFailure::Again(why) => format!("{} couldn't say just now ({}). Try again in a moment.", domain, why),
         StepFailure::Slowed(seconds) => format!("{} asks this device to slow down — try again in {} seconds.", domain, seconds),
         StepFailure::Remote(RemoteError::Forbidden) => "Only the workspace's superadmin and owners can see its Cloudflare usage.".to_string(),
-        // A worker from before v63 has no /api/usage.
+        // A worker from before v64 has no /api/usage.
         StepFailure::Remote(RemoteError::NotFound) => format!(
             "{}'s worker is older than this app, so it can't show the usage yet. It does once the worker is updated.",
             domain
