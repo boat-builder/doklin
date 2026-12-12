@@ -131,10 +131,8 @@ const STEPS: readonly Step[] = [
       "agent_codes",
       "agents",
       "search_text",
-      "search_state",
       "removed_tokens",
       "space_members",
-      "addresses",
       "spaces",
       "superadmin",
     ],
@@ -501,8 +499,8 @@ const STEPS: readonly Step[] = [
     // touches, and a device asks for the rows changed since the number it
     // last saw. Every table is new, so the worker this one replaces, which
     // still serves while this step runs (the one-click update's check calls
-    // /api/meta), reads nothing different. The section's lists move in once
-    // the new worker serves alone (filesMove.ts).
+    // /api/meta), reads nothing different. The section's lists moved in once
+    // the new worker served alone, by worker 63's last update step.
     //
     // `sections` is a row per section: the number its last change was
     // stamped with, how far deleted rows have been aged out (`horizon`), how
@@ -516,8 +514,7 @@ const STEPS: readonly Step[] = [
     // lower-cased as JavaScript does it, never SQLite's `lower`).
     //
     // `pages` is every public address on the domain, a row each, so one slug
-    // is one section's by its key: it takes over from `addresses`, which
-    // the cleanup release drops with `spaces.etag`.
+    // is one section's by its key: it takes over from `addresses`.
     //
     // A batch that finds the rows it read changed, or a path taken, or a cap
     // passed, inserts a 1 into the column of `guard_fail` that says which,
@@ -593,6 +590,16 @@ const STEPS: readonly Step[] = [
          walked   INTEGER NOT NULL DEFAULT 0
        ) WITHOUT ROWID`,
     ],
+  },
+  {
+    // What the file lists were kept by before they moved into D1 (step 19):
+    // `addresses` (now `pages`), `search_state` (now `search_at`) and each
+    // space's manifest etag. Worker 63 moved every list in as its update's
+    // last step and read none of them since.
+    to: 20,
+    tables: [],
+    sql: ["DROP TABLE IF EXISTS addresses", "DROP TABLE IF EXISTS search_state"],
+    drops: [{ table: "spaces", name: "etag" }],
   },
 ];
 

@@ -726,19 +726,13 @@ public struct WorkerAnswer: Decodable, Equatable, Sendable {
     public let latest: WorkerRelease?
     /// The update under way, or the last one.
     public let update: WorkerUpdateRow?
-    /// How many sections' file lists are still to move into the domain's
-    /// database (cloud-worker/src/filesMove.ts): an update that switched
-    /// isn't finished, and nothing syncs, until none is. nil from a worker
-    /// before v63.
-    public let moving: Int?
 
-    public init(version: Int, connected: Bool, script: String?, latest: WorkerRelease?, update: WorkerUpdateRow?, moving: Int? = nil) {
+    public init(version: Int, connected: Bool, script: String?, latest: WorkerRelease?, update: WorkerUpdateRow?) {
         self.version = version
         self.connected = connected
         self.script = script
         self.latest = latest
         self.update = update
-        self.moving = moving
     }
 }
 

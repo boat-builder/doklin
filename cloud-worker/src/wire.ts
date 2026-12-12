@@ -320,10 +320,6 @@ export type WorkerAnswer = {
     /** Why it failed, a sentence. */
     error: string | null;
   } | null;
-  /** How many sections' file lists are still to move from the bucket into
-   *  D1 (filesMove.ts): an update that switched isn't finished, and nothing
-   *  syncs, until none is. Absent from a worker before v63. */
-  moving: number;
 };
 
 /* ---------- What the Cloudflare account has used (GET /api/usage, usage.ts) ---------- */

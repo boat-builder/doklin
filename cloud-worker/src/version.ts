@@ -23,10 +23,6 @@ export const WORKER_VERSION = 64;
 // (engine/build.rs).
 export const MINIMUM_WORKER = 63;
 
-// The format of the manifest each section's file list was kept in on the
-// bucket before it moved into D1 (filesMove.ts reads the last of them).
-export const MANIFEST_VERSION = 7;
-
 // The oldest clients this worker answers (clients.ts): an older one is
 // refused on every request, with a sentence telling it to update. Only a
 // release marked mandatory moves them (release.yml's `bump`: a PR labelled

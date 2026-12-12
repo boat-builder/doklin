@@ -89,9 +89,8 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 19;
+const D1_SCHEMA = 20;
 const D1_TABLES = [
-  "addresses",
   "agent_codes",
   "agent_tokens",
   "agents",
@@ -111,7 +110,6 @@ const D1_TABLES = [
   "push_devices",
   "removed_tokens",
   "search_at",
-  "search_state",
   "search_text",
   "sections",
   "settings",
@@ -351,8 +349,9 @@ await test("d1: a database at schema 9 takes steps 10 to 17 — settings, usage,
   at9.run(
     "CREATE TABLE presence (device_id TEXT PRIMARY KEY, member_id TEXT, device_name TEXT NOT NULL, space_id TEXT NOT NULL DEFAULT '', path TEXT, ts INTEGER NOT NULL)",
   );
-  at9.run("DROP TABLE search_state");
   at9.run("CREATE TABLE search_state (space_id TEXT PRIMARY KEY, etag TEXT NOT NULL, held TEXT NOT NULL)");
+  at9.run("CREATE TABLE addresses (slug TEXT PRIMARY KEY, space_id TEXT NOT NULL)");
+  at9.run("ALTER TABLE spaces ADD COLUMN etag TEXT NOT NULL DEFAULT ''");
   at9.run("ALTER TABLE search_text DROP COLUMN signature");
   at9.run("DROP INDEX spaces_by_parent");
   at9.run("ALTER TABLE spaces DROP COLUMN parent");
@@ -371,6 +370,8 @@ await test("d1: a database at schema 9 takes steps 10 to 17 — settings, usage,
   assert.equal(at9.value("SELECT schema_version FROM meta WHERE key = 'schema'"), D1_SCHEMA);
   // A table that holds something gains its columns: its rows are kept, with nothing said in the new ones.
   assert.deepEqual(at9.rows("SELECT name, parent, deleted_at FROM spaces"), [{ name: "Kept", parent: null, deleted_at: null }]);
+  // …and loses those of what the file lists were kept by before they moved into D1.
+  assert.ok(!at9.rows("PRAGMA table_info(spaces)").some((c) => c.name === "etag"), "a space's manifest etag is gone");
 
   // A database whose columns were added by hand, its number left behind: the step looks first, and adds nothing twice.
   at9.run("UPDATE meta SET schema_version = 12 WHERE key = 'schema'");
@@ -388,8 +389,9 @@ await test("d1: a database at schema 15 moves what each mirror row was read from
     });
   assert.equal((await (await probe(await anotherIsolate("fifteen-a"))).json()).d1, D1_SCHEMA);
   // The mirror as schema 15 kept it: its rows, and one map per section of what each was read from.
-  at15.run("DROP TABLE search_state");
   at15.run("CREATE TABLE search_state (space_id TEXT PRIMARY KEY, etag TEXT NOT NULL, held TEXT NOT NULL)");
+  at15.run("CREATE TABLE addresses (slug TEXT PRIMARY KEY, space_id TEXT NOT NULL)");
+  at15.run("ALTER TABLE spaces ADD COLUMN etag TEXT NOT NULL DEFAULT ''");
   at15.run("ALTER TABLE search_text DROP COLUMN signature");
   at15.run("UPDATE meta SET schema_version = 15 WHERE key = 'schema'");
   for (const [space, fid] of [["", "f-a"], ["", "f-b"], ["p-1", "f-c"], ["s-2", "f-d"]]) {
@@ -410,12 +412,7 @@ await test("d1: a database at schema 15 moves what each mirror row was read from
     ],
     "each row says what it was read from; one a map couldn't say is read again",
   );
-  assert.deepEqual(
-    at15.rows("PRAGMA table_info(search_state)").map((c) => c.name),
-    ["space_id", "etag"],
-    "the map of every row is gone",
-  );
-  assert.deepEqual(at15.rows("SELECT space_id, etag FROM search_state ORDER BY space_id").map((r) => r.etag), ["e-shared", "e-mine", ""]);
+  assert.ok(!at15.tables().includes("search_state"), "the map of every row is gone, and so is where each mirror was: `search_at` says that now");
 
 });
 
@@ -8924,9 +8921,10 @@ await test("cost: at 4,900 files no request walks the file list — every statem
 
 /* ---------- A change checks what it changed ---------- */
 
-// The change check (manifest.ts, `checkChange`) and the whole one beside it,
-// compiled from the worker's own modules: a change made over a manifest that
-// keeps every rule is refused by the one exactly when it is by the other.
+// The change check (manifest.ts, `changeProblem`) and the whole one beside it
+// (`wholeListProblem`), compiled from the worker's own modules: a change made
+// over a list that keeps every rule is refused by the one exactly when it is
+// by the other.
 const checks = await (async () => {
   const entry = path.join(workerDir, "src", "__checks.ts");
   const out = await build({
@@ -8938,7 +8936,7 @@ const checks = await (async () => {
         resolveId: (id) => (id === entry ? id : null),
         load: (id) =>
           id === entry
-            ? `export { validateManifest } from "./manifest";\nexport { MANIFEST_VERSION } from "./version";\nexport { ChangedIndex, StoredIndex } from "./documents";\nexport { FileList, readHead } from "./files";\nexport { linksIn, mayLinkToDocuments } from "./noteLinks";\nexport { linkKey } from "../../src/docLinks";\nexport { pageLinkOf } from "../../src/pageLink";\n`
+            ? `export { wholeListProblem } from "./manifest";\nexport { ChangedIndex, StoredIndex } from "./documents";\nexport { FileList, readHead } from "./files";\nexport { linksIn, mayLinkToDocuments } from "./noteLinks";\nexport { linkKey } from "../../src/docLinks";\nexport { pageLinkOf } from "../../src/pageLink";\n`
             : null,
       },
     ],
@@ -8949,7 +8947,7 @@ const checks = await (async () => {
 })();
 
 await test("change check: a change to a list that keeps every rule is refused exactly when the whole list it leaves would be — files, tombstones, pages, tags and mounts, in every kind of section", async () => {
-  const { validateManifest, MANIFEST_VERSION } = checks;
+  const { wholeListProblem } = checks;
   // A fixed sequence, so a failure is the same failure every run.
   let seed = 0x5eed;
   const rand = () => {
@@ -9078,7 +9076,7 @@ await test("change check: a change to a list that keeps every rule is refused ex
       const of = pick(["library", "private", "team", "folder"]);
       const space = sections[of];
       const base = baseOf(of, space);
-      const whole = (m) => validateManifest({ version: MANIFEST_VERSION, name: "Notes", ...m, files: m.files, tombstones: m.tombstones }, of);
+      const whole = (m) => wholeListProblem({ name: "Notes", ...m, files: m.files, tombstones: m.tombstones }, of);
       assert.equal(whole(base), null, `the base keeps every rule: ${JSON.stringify(whole(base))}`);
       const next = structuredClone(base);
       for (let i = 1 + Math.floor(rand() * 3); i > 0; i--) step(next);
@@ -9351,8 +9349,7 @@ await test("sweep: the cron deletes every copy its file list does not name once 
       await put("versions/blobs/" + "a".repeat(64), "kept by its own collector", old);
       await put(copy(P, "f-mine", "m2"), "m2", old);
       await put(copy(P, "f-mine", "m1"), "m1", old);
-      // A section whose list is not in the database: before the move put it
-      // there (filesMove.ts), every section is one.
+      // A section whose list is not in the database: never one swept.
       await put(copy(S, "f-half", "half"), "half", old);
 
       const logged = [];
@@ -11832,7 +11829,6 @@ await test("worker update: connecting Cloudflare finds this worker with the past
       script: CF_SCRIPT,
       latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
       update: null,
-      moving: 0,
     });
     const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
     await call("/api/worker", { token: OWNER });
@@ -12027,164 +12023,6 @@ await test("worker update: nothing newer is nothing to do, a release that moves 
     world.offline = false;
     assert.equal((await owner("/api/worker")).json.update.phase, "staged", "still waiting to be switched to");
   });
-});
-
-await test("files move: once everyone is on the new worker, the update's last step moves each section's manifest into D1 a section a call, Library last — and until it has, a file list answers 503 in a sentence", async () => {
-  // A domain of the release before, in an isolate of its own: bound, its
-  // lists still manifests in the bucket, its sections without a row.
-  const isolate = await anotherIsolate("files-move");
-  const here = { DATA: new FakeR2(), DB: new FakeD1(), OWNER_TOKEN: "move-key" };
-  const ask = async (p, token, { method = "GET", body } = {}) => {
-    const res = await isolate.fetch(
-      new Request(`https://move.example.com${p}`, {
-        method,
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-doklin-device": "d-move", "x-doklin-client": "0.0.0-test" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      }),
-      here,
-    );
-    return { status: res.status, json: await res.json().catch(() => null) };
-  };
-  const ada = (await ask("/api/auth/recover", "move-key", { method: "POST", body: { email: "ada@example.com", name: "Ada" } })).json;
-  const by = ada.member.id;
-  const token = ada.token;
-  const at = Date.now();
-  await here.DATA.put("workspace.json", JSON.stringify({ id: "w-0a0b0c", name: "Move Notes", createdAt: new Date(at).toISOString(), createdBy: { deviceId: "d-move", deviceName: "Ada's Mac" } }));
-  const file = (p, rev, hash, more = {}) => ({ path: p, rev, hash, size: 10 * rev, by, ...more });
-  const library = {
-    version: 7,
-    seq: 12,
-    name: "Move Notes",
-    files: {
-      "f-home0001": file("Home.md", 3, "aaaaaaaaaaaaaaaa", { mtime: at - DAY }),
-      "f-plan0001": file("Docs/Plan.md", 1, "bbbbbbbbbbbbbbbb"),
-      // A picture from before Doklin synced only documents: it stays behind.
-      "f-photo001": file("Docs/photo.png", 1, "cccccccccccccccc"),
-    },
-    tombstones: {
-      "f-gone0001": { path: "Old.md", rev: 2, ts: at - DAY, by, to: "s-0000aaaa" },
-      "f-pic00001": { path: "Docs/old.png", rev: 1, ts: at - DAY, by },
-    },
-    public: {
-      home: { file: "f-home0001", by, at: 1, root: true, title: "Home" },
-      plan: { file: "f-plan0001", by, at: 2 },
-      // The domain's addresses give this one to another section.
-      stray: { file: "f-plan0001", by, at: 3 },
-    },
-    tags: [{ name: "status", values: ["Todo", "Done"] }],
-  };
-  const libraryText = JSON.stringify(library);
-  await here.DATA.put("manifest.json", libraryText);
-  await here.DATA.put(
-    "spaces/p-11111111/manifest.json",
-    JSON.stringify({ version: 7, seq: 4, files: { "f-mine0001": file("Projects/Note.md", 2, "dddddddddddddddd") }, mounts: { "s-0000aaaa": { dir: "Projects", rev: 1, by } } }),
-  );
-  // A share nobody has written since manifest v6: in the Trash, say. Its
-  // file's page carries over; its folder's page has no file and stays behind.
-  await here.DATA.put(
-    "spaces/s-0000aaaa/manifest.json",
-    JSON.stringify({
-      version: 6,
-      seq: 2,
-      name: "Shared",
-      files: { "f-gone0001": file("Old.md", 3, "eeeeeeeeeeeeeeee") },
-      public: { "old-page": { kind: "file", file: "f-gone0001", path: "Old.md", title: "Old", by, at: 4 }, "a-folder": { kind: "dir", path: "", by, at: 5 } },
-    }),
-  );
-  // Two files whose paths differ only in case: no manifest the old worker
-  // stored could hold it, and the move refuses it rather than choose.
-  const broken = { version: 7, seq: 1, files: { "f-twin0001": file("Twin.md", 1, "ffffffffffffffff"), "f-twin0002": file("twin.md", 1, "ffffffffffffffff") } };
-  await here.DATA.put("spaces/s-0000cccc/manifest.json", JSON.stringify(broken));
-  const space = (id, kind, name, parent = null) =>
-    here.DB.run("INSERT INTO spaces (id, kind, name, created_by, created_at, etag, parent) VALUES (?, ?, ?, ?, ?, '', ?)", id, kind, name, by, at, parent);
-  space("p-11111111", "private", "My files");
-  space("s-0000aaaa", "folder", "Shared", "p-11111111");
-  // A share whose list was never written: it moves as an empty one.
-  space("s-0000bbbb", "document", "Brief", "p-11111111");
-  space("s-0000cccc", "folder", "Twins", "p-11111111");
-  for (const id of ["p-11111111", "s-0000aaaa", "s-0000bbbb", "s-0000cccc"]) {
-    here.DB.run("INSERT INTO space_members (member_id, space_id, added_by, added_at) VALUES (?, ?, ?, ?)", by, id, by, at);
-  }
-  here.DB.run("INSERT INTO addresses (slug, space_id) VALUES ('home', ''), ('plan', ''), ('stray', 's-0000aaaa'), ('old-page', 's-0000aaaa'), ('a-folder', 's-0000aaaa')");
-
-  const MOVING = "This domain is finishing its worker update, and sync carries on once it has. If this lasts, the workspace's superadmin finishes it from Update the worker.";
-  const finish = () => ask("/api/worker/update/finish", token, { method: "POST" });
-  await withCloudflare({ offline: true }, async () => {
-    const waiting = await ask("/api/files?since=0", token);
-    assert.deepEqual([waiting.status, waiting.json.error], [503, MOVING], "a file list waits, in a sentence every client tries again on");
-    assert.equal((await ask("/api/poll", token)).status, 503);
-    assert.equal((await ask("/api/worker", token)).json.moving, 5, "the card offers to finish it");
-    assert.deepEqual((await ask("/api/worker/update", token, { method: "POST" })).json, { phase: "finish", left: 5 }, "an update finishes it first");
-
-    // Never while an update is under way: that is a version staged beside
-    // the one that serves, which still writes the manifests.
-    here.DB.run("INSERT INTO worker_update (id, tag, worker, phase, upload, release, by, at) VALUES (1, 'v9.9.9', ?, 'staged', 'u', '{}', ?, ?)", THIS_WORKER, by, at);
-    const early = await finish();
-    assert.equal(early.status, 409);
-    assert.equal(early.json.error, "The new worker isn't serving everyone yet: the file lists move once it is.");
-    assert.equal(here.DB.value("SELECT COUNT(*) FROM sections"), 0, "and nothing moved");
-    here.DB.run("UPDATE worker_update SET phase = 'switched'");
-
-    assert.deepEqual((await finish()).json, { left: 4 });
-    assert.deepEqual((await finish()).json, { left: 3 });
-    assert.deepEqual((await finish()).json, { left: 2 });
-    assert.equal((await ask("/api/files?since=0", token)).status, 503, "the spaces are in, Library isn't: still waiting");
-    const refused = await finish();
-    assert.equal(refused.status, 409);
-    assert.equal(refused.json.error, "Twins's file list can't move into the domain's database: duplicate path: twin.md. Nothing of it was stored, and sync waits.");
-    assert.equal(here.DB.value("SELECT COUNT(*) FROM files WHERE space_id = 's-0000cccc'"), 0);
-    // Its manifest was already set aside: fixed there, the next call takes it from there.
-    assert.equal(await (await here.DATA.get("spaces/s-0000cccc/manifest.json")).text(), '{"version":8}');
-    delete broken.files["f-twin0002"];
-    await here.DATA.put("spaces/s-0000cccc/manifest.v7.json", JSON.stringify(broken));
-    assert.deepEqual((await finish()).json, { left: 1 });
-    assert.deepEqual((await finish()).json, { left: 0 });
-    assert.deepEqual((await finish()).json, { left: 0 }, "asked again, nothing is left");
-    assert.equal((await ask("/api/worker", token)).json.moving, 0);
-  });
-
-  // Library: what syncs, its gone rows where they went, its pages the
-  // addresses give it, its tags — and every device reads it whole.
-  const list = await readList(async (p) => (await ask(p, token)).json);
-  assert.deepEqual(Object.keys(list.files).sort(), ["f-home0001", "f-plan0001"]);
-  assert.deepEqual(list.files["f-home0001"], { path: "Home.md", rev: 3, hash: "aaaaaaaaaaaaaaaa", size: 30, mtime: at - DAY, by });
-  assert.deepEqual(list.tombstones, { "f-gone0001": { path: "Old.md", rev: 2, ts: at - DAY, by, to: "s-0000aaaa" } });
-  assert.deepEqual(Object.keys(list.public).sort(), ["home", "plan"]);
-  assert.deepEqual(list.public.home, { file: "f-home0001", by, at: 1, root: true, title: "Home" });
-  assert.deepEqual(list.tags, library.tags);
-  assert.equal(list.name, "Move Notes");
-  assert.equal(list.seq, 1);
-  const mine = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/p-11111111");
-  assert.deepEqual(Object.values(mine.files).map((f) => f.path), ["Projects/Note.md"]);
-  assert.deepEqual(mine.mounts, { "s-0000aaaa": { dir: "Projects", rev: 1, by } });
-  const shared = await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000aaaa");
-  assert.deepEqual(Object.values(shared.files).map((f) => f.path), ["Old.md"]);
-  assert.deepEqual(shared.public, { "old-page": { file: "f-gone0001", title: "Old", by, at: 4 } }, "the v6 list's file page, as today's");
-  assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000bbbb")).files), [], "the share never written is an empty list");
-  assert.deepEqual(Object.keys((await readList(async (p) => (await ask(p, token)).json, "/api/spaces/s-0000cccc")).files), ["f-twin0001"]);
-  assert.deepEqual(
-    here.DB.rows("SELECT space_id, files, gone FROM sections ORDER BY space_id"),
-    [
-      { space_id: "", files: 2, gone: 1 },
-      { space_id: "p-11111111", files: 1, gone: 0 },
-      { space_id: "s-0000aaaa", files: 1, gone: 0 },
-      { space_id: "s-0000bbbb", files: 0, gone: 0 },
-      { space_id: "s-0000cccc", files: 1, gone: 0 },
-    ],
-  );
-
-  // Each manifest is kept as it was, and in its place a marker no older
-  // worker or app reads as a list.
-  assert.equal(await (await here.DATA.get("manifest.v7.json")).text(), libraryText);
-  assert.equal(await (await here.DATA.get("manifest.json")).text(), '{"version":8}');
-  assert.equal(await here.DATA.get("spaces/s-0000bbbb/manifest.json"), null);
-
-  // A change goes on from there like any other.
-  const changed = await ask("/api/files", token, {
-    method: "POST",
-    body: { seen: 1, files: [{ id: "f-new00001", base: null, path: "New.md", rev: 1, hash: "1234567890abcdef", size: 5, by }] },
-  });
-  assert.deepEqual(changed.json, { seq: 2 });
 });
 
 if (bundlePath) {
