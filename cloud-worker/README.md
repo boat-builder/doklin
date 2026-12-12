@@ -812,8 +812,8 @@ versions/snapshots/<id>.json.gz  id = <ts13>-<deviceId>; immutable
 versions/blobs/<hash>   gzip'd, FULL sha256; immutable
 spaces/<spaceId>/…      one space: blobs/, versions/ again, under its prefix
 manifest.json           on a domain bound before worker 63, under the section's prefix:
-manifest.v7.json        {"version":8}, which turns away a worker or app from before then, and the
-                        file list as it was when it moved into D1; nothing reads either
+                        {"version":8}, which turns away a worker or app from before then; nothing
+                        reads it
 ```
 
 Bind makes Library's row in `sections`, then puts `workspace.json`
