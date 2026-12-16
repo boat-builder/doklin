@@ -58,7 +58,7 @@ import type {
 } from "./cloud";
 import type { UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
 import type { WorkspaceDocument } from "./docLinks";
-import type { TagDef, TagFilter } from "./tags";
+import type { DocFacts, TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
 import type {
   DeletedFile,
@@ -161,8 +161,10 @@ export type TreeNode =
 /** `line`: null in a document whose lines are not numbered (html, searched
  *  as the text it shows). */
 export type SearchMatch = { line: number | null; column: number; preview: string };
-/** `named`: the document's name holds the query. */
-export type FileMatches = { path: string; name: string; named: boolean; matches: SearchMatch[] };
+/** `named`: the document's name holds the query. `facts`: when the
+ *  document was made and last changed, and by whom; none where the backend
+ *  cannot say (a folder that doesn't sync). */
+export type FileMatches = { path: string; name: string; named: boolean; matches: SearchMatch[]; facts?: DocFacts | null };
 /** `more`: documents that matched and are not among `files`, where the
  *  backend lists only the first of many. */
 export type SearchResults = { files: FileMatches[]; more: number };
@@ -235,9 +237,17 @@ export interface Documents {
   onChange(cb: (change: DocumentChange) => void): Unsubscribe;
   /** The documents whose name or text holds `query`, among the notes that
    *  have every one of `tags` (src/tags.ts: tokens split off the text, spelled
-   *  as the tag list spells them). With tags and no query, every note that
-   *  has them, with no lines. */
+   *  as the tag list spells them), and the documents whose facts hold an
+   *  automatic tag's. With tags and no query, every such document, with no
+   *  lines. A filter of Created or Edited carries its day's span where this
+   *  device is (`withSpans`), which a browser sends as its time zone. */
   search(root: string, query: string, caseSensitive: boolean, tags: TagFilter[]): Promise<SearchResults>;
+  /** Each document's automatic tags in the workspace at `root` (`DocFacts`,
+   *  src/tags.ts), under the absolute path of every file it is made of: on a
+   *  Mac as its engine holds the lists (`cloud_facts`), with what is not
+   *  synced yet this device's person's; in a browser as its lists are. Empty
+   *  for a folder that doesn't sync. */
+  facts(root: string): Promise<Map<string, DocFacts>>;
   /** Whether a search can be told to match case. */
   readonly searchByCase: boolean;
 }

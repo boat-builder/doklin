@@ -430,6 +430,11 @@ export type DirectoryPerson = {
 export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
   directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
+/** The agents of a directory: whom Created by and Edited by can name
+ *  beside the people (`personFilters`, src/tags.ts). */
+export const agentsOf = (directory: DirectoryPerson[]): Person[] =>
+  directory.filter((row) => row.person !== null || row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
+
 export type CloudRecentFile = {
   /** Workspace-relative. */
   path: string;
@@ -988,6 +993,16 @@ export function timeAgo(ms: number, now = Date.now()): string {
   const hours = Math.round(mins / 60);
   if (hours < 24) return `${hours} h ago`;
   return `${Math.round(hours / 24)} d ago`;
+}
+
+/** When something was, as a list says it: how long ago within a week
+ *  ("3 h ago", `timeAgo`), else its day ("3 Dec", "3 Dec 2025" in another
+ *  year). */
+export function agoOrDay(ms: number, now = Date.now()): string {
+  if (now - ms < 7 * 24 * 3600 * 1000) return timeAgo(ms, now);
+  const at = new Date(ms);
+  const year = at.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  return at.toLocaleDateString(undefined, { day: "numeric", month: "short", year });
 }
 
 /** How long something has left: "6 days", "3 h", "12 min", "any moment now".

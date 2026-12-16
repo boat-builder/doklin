@@ -1,6 +1,8 @@
 // Settings' *Tags*: the workspace's tags, each with its values and what they
 // mean, *New tag*, and *Edit* on each. New and Edit are TagDialogs.tsx's
 // forms, as pages of this card; Cancel and a save come back to the list.
+// Below them, the four automatic tags every document has, each shown in the
+// tags row once the list holds it — none, until somebody asks.
 //
 // The list is the status's (`CloudStatus.tags`), so a folder that isn't
 // connected has none, and the page says so. The host changes it and the
@@ -8,7 +10,7 @@
 
 import { useState } from "react";
 import { EditTagForm, NewTagForm, TagShell, type TagEdit } from "./TagDialogs";
-import type { TagDef } from "./tags";
+import { AUTO_KINDS, AUTO_NAMES, isAutoTag, type TagDef } from "./tags";
 
 type View = { kind: "list" } | { kind: "new" } | { kind: "edit"; def: TagDef };
 
@@ -34,6 +36,9 @@ export default function TagsSettings({
 }) {
   const [view, setView] = useState<View>({ kind: "list" });
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  // The tags people set; the automatic ones are switches of their own.
+  const set = list.filter((d) => !isAutoTag(d));
   // A form left is no longer busy, though a rename's notes are still being
   // changed after it (with a notice of their own).
   const back = () => {
@@ -81,13 +86,13 @@ export default function TagsSettings({
             Everyone in the workspace sees the same tags, and a note has one value of each: one of a tag's values, or a
             day. Agents read what they mean.
           </p>
-          {list.length === 0 ? (
+          {set.length === 0 ? (
             <p className="cloud-hint" data-testid="tags-none">
               No tags yet.
             </p>
           ) : (
             <ul className="tags-page-list">
-              {list.map((def) => (
+              {set.map((def) => (
                 <li className="tags-page-row" key={def.name} data-testid={`tags-row-${def.name}`}>
                   <div className="tags-page-head">
                     <span className="tags-page-name">{def.name}</span>
@@ -124,6 +129,36 @@ export default function TagsSettings({
               </button>
             </div>
           )}
+          <div className="tags-auto" data-testid="tags-auto">
+            <div className="tags-page-name">Automatic</div>
+            <p className="cloud-hint">
+              Every document has these: when it was made and last edited, and by whom. Nobody sets them. A note’s Info
+              and search always say them; switched on, its tags row does too, for everyone.
+            </p>
+            {AUTO_KINDS.map((kind) => {
+              const name = AUTO_NAMES[kind];
+              const on = list.some((d) => d.kind === kind);
+              return (
+                <label className="tags-auto-row" key={kind}>
+                  <input
+                    type="checkbox"
+                    data-testid={`tags-auto-${kind}`}
+                    checked={on}
+                    disabled={!canEdit || busy}
+                    onChange={async () => {
+                      setBusy(true);
+                      setFailed(null);
+                      const wrong = on ? await onDelete(name) : await onCreate({ name, values: [], kind });
+                      setBusy(false);
+                      setFailed(wrong);
+                    }}
+                  />
+                  Show {name}
+                </label>
+              );
+            })}
+            {failed && <p className="modal-error">{failed}</p>}
+          </div>
         </>
       )}
     </TagShell>

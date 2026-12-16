@@ -54,7 +54,7 @@ export const AUTO_NAMES: Record<AutoKind, string> = {
   editedBy: "Edited by",
 };
 
-const AUTO_KINDS = Object.keys(AUTO_NAMES) as AutoKind[];
+export const AUTO_KINDS = Object.keys(AUTO_NAMES) as AutoKind[];
 
 /** An unindented `key: …` line of a block. `value` is null when the line
  *  isn't a pair: an empty value, a list or map, a block scalar, or a line

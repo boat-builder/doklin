@@ -362,7 +362,8 @@ pub fn documents_of(files: impl IntoIterator<Item = WorkspaceDocument>) -> Vec<W
 /// `cloud_facts`: each document's automatic tags as this device holds
 /// them (`facts_of`, tags.rs), under the path of every file it is made of
 /// — a note's markdown and its html rendition are one document, made when
-/// the first was and changed when the last was.
+/// the first was and changed when the last was. A browser groups its own
+/// (`facts`, src/web/workspace.ts — change both).
 pub fn facts_by_file(files: impl IntoIterator<Item = RecentFile>) -> BTreeMap<String, DocFacts> {
     const EXTENSIONS: [&str; 5] = [".md", ".markdown", ".mdown", ".mkd", ".html"];
     let mut documents: BTreeMap<String, Vec<RecentFile>> = BTreeMap::new();

@@ -92,7 +92,9 @@ async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<
       return `&tag=${encodeURIComponent(value === null ? t.name : `${t.name}:${t.op ?? ""}${value}`)}`;
     })
     .join("");
-  const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}`;
+  // A day of Created or Edited is the whole of it where this browser is.
+  const zone = `&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`;
+  const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}${zone}`;
   const needle = query.toLowerCase();
   const files: SearchResults["files"] = [];
   let more = 0;
@@ -111,6 +113,7 @@ async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<
           column: Math.max(0, m.text.toLowerCase().indexOf(needle)),
           preview: m.text,
         })),
+        facts: hit.facts,
       });
     }
     more += found.total - found.results.length;
@@ -209,6 +212,7 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     search: (_root, query, _caseSensitive, tags) => search(ws, query, tags),
     // The worker searches a lower-cased mirror.
     searchByCase: false,
+    facts: async () => ws.facts(),
   };
 }
 

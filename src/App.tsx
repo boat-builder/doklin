@@ -22,6 +22,7 @@ import {
   mayOn,
   MY_FILES_DIR,
   audienceOf,
+  agentsOf,
   peopleOf,
   placeOf,
   relPathIn,
@@ -44,6 +45,7 @@ import {
 } from "./cloud";
 import CloudPanel from "./CloudPanel";
 import type { AccessTab } from "./CloudPeople";
+import InfoDialog from "./InfoDialog";
 import PeopleDialog from "./PeopleDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
@@ -181,7 +183,7 @@ import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
 import { splitFrontmatter } from "./frontmatter";
-import { TAGS_MAX, keyedLines, personTagMentions, writeTag, type TagDef, type TagFilter } from "./tags";
+import { TAGS_MAX, isAutoTag, keyedLines, personTagMentions, writeTag, type DocFacts, type TagDef, type TagFilter } from "./tags";
 import { TagsRow, type RowPeople } from "./TagsRow";
 import { EditTagDialog, NewTagDialog, ShowAsBoardDialog, type TagEdit } from "./TagDialogs";
 import TagsSettings from "./TagsSettings";
@@ -1357,7 +1359,7 @@ export default function App() {
   // read with the documents, as its backend holds them, and asked for anew
   // when an `@` list opens (`fresh`), so somebody invited a minute ago is
   // in it. None in a folder that doesn't sync.
-  const [directory, setDirectory] = useState<{ root: string; people: Person[] } | null>(null);
+  const [directory, setDirectory] = useState<{ root: string; people: Person[]; agents: Person[] } | null>(null);
   const readDirectory = useCallback(
     (fresh: boolean) => {
       if (!workspaceRoot || !syncsHere) return;
@@ -1366,7 +1368,12 @@ export default function App() {
         .directory(root, fresh)
         .then((rows) => {
           const people = peopleOf(rows);
-          setDirectory((prev) => (prev && prev.root === root && samePersons(prev.people, people) ? prev : { root, people }));
+          const agents = agentsOf(rows);
+          setDirectory((prev) =>
+            prev && prev.root === root && samePersons(prev.people, people) && samePersons(prev.agents, agents)
+              ? prev
+              : { root, people, agents },
+          );
         })
         .catch((e) => console.error("reading the people failed", e));
     },
@@ -1375,6 +1382,7 @@ export default function App() {
   useEffect(() => readDirectory(false), [readDirectory, treeRefreshToken]);
   const askForPeople = useCallback(() => readDirectory(true), [readDirectory]);
   const workspacePeople = directory && syncsHere && directory.root === workspaceRoot ? directory.people : null;
+  const workspaceAgents = directory && syncsHere && directory.root === workspaceRoot ? directory.agents : NO_PEOPLE;
   useEffect(() => {
     peopleRef.current = workspacePeople ?? [];
   }, [workspacePeople]);
@@ -3416,6 +3424,25 @@ export default function App() {
     loadEntityMeta,
     adoptFrontmatter,
   ]);
+
+  /* ---------- Info ---------- */
+
+  // A document's *Info…*: when it was made and last edited, and by whom, as
+  // this device holds its workspace's lists. Only where the workspace syncs.
+  const [infoFor, setInfoFor] = useState<{ path: string; facts: DocFacts | null } | null>(null);
+  const openInfo = useCallback(
+    async (path: string) => {
+      if (!workspaceRoot) return;
+      try {
+        const facts = (await backend.documents.facts(workspaceRoot)).get(path) ?? null;
+        setInfoFor({ path, facts });
+      } catch (e) {
+        pushToast("error", e instanceof Error ? e.message : String(e));
+      }
+    },
+    [workspaceRoot, pushToast],
+  );
+  const onInfo = syncsHere ? (path: string) => void openInfo(path) : undefined;
 
   /* ---------- Version history ---------- */
 
@@ -6628,6 +6655,7 @@ export default function App() {
       more.push({ label: "Reveal in Finder", onClick: () => void revealInFinder(tab.path) });
     }
     if (doc && onHistory) more.push({ label: "Version history…", onClick: () => onHistory(tab.path) });
+    if (doc && !tab.missing && onInfo) more.push({ label: "Info…", onClick: () => onInfo(tab.path) });
     return [copy, more];
   };
   const activeFilePath = activeTab?.kind === "file" ? activeTab.path : null;
@@ -7020,6 +7048,15 @@ export default function App() {
   // for a private library is called what the library is (`folderWithin`).
   const inSection = useCallback((rel: string) => sections !== null && placeOf(sections, rel).kind !== "nowhere", [sections]);
   const meId = cloudForRoot?.meId ?? null;
+  // Whom a document's facts name: a person's name or an agent's, "you".
+  const nameOfMember = useCallback(
+    (id: string | null): string | null => {
+      if (id === null) return null;
+      if (id === meId) return "you";
+      return [...(workspacePeople ?? NO_PEOPLE), ...workspaceAgents].find((p) => p.id === id)?.name ?? null;
+    },
+    [meId, workspacePeople, workspaceAgents],
+  );
   // The shares and the private libraries this person can open, as a
   // sentence about a document in one names it (`Sections.named`,
   // ios/DoklinKit — change both).
@@ -7157,6 +7194,29 @@ export default function App() {
      note, through the save path when it is open. */
   const tagsSaid = JSON.stringify(cloudForRoot?.tags ?? []);
   const tagList = useMemo((): TagDef[] => JSON.parse(tagsSaid), [tagsSaid]);
+  // Each document's automatic tags, for the tags row of the notes shown:
+  // read only while the list shows one, again as the workspace changes and
+  // once a save lands.
+  const showsAuto = useMemo(() => tagList.some(isAutoTag), [tagList]);
+  const [docFacts, setDocFacts] = useState<{ root: string; facts: Map<string, DocFacts> } | null>(null);
+  useEffect(() => {
+    if (!showsAuto || !workspaceRoot || !syncsHere || dirty) return;
+    let live = true;
+    const root = workspaceRoot;
+    backend.documents
+      .facts(root)
+      .then((facts) => {
+        if (live) setDocFacts({ root, facts });
+      })
+      .catch((e) => console.error("reading the documents' facts failed", e));
+    return () => {
+      live = false;
+    };
+  }, [showsAuto, workspaceRoot, syncsHere, treeRefreshToken, activeFilePath, dirty]);
+  const rowFacts = (path: string) =>
+    showsAuto && docFacts && docFacts.root === workspaceRoot
+      ? { facts: docFacts.facts.get(path) ?? null, nameOf: nameOfMember }
+      : undefined;
   const tagListRef = useRef<TagDef[]>(tagList);
   tagListRef.current = tagList;
   const tagRoot = cloudForRoot?.root ?? null;
@@ -7744,6 +7804,7 @@ export default function App() {
               onEditTag={editTagNamed}
               addToken={addTagToken}
               people={focused || isMirror ? activeTagPeople : companionTagPeople}
+              auto={rowFacts(paneTab.path)}
             />
           )}
           {editorHere && (
@@ -8115,6 +8176,7 @@ export default function App() {
           focusToken={wsFocusToken}
           tagList={tagList}
           people={workspacePeople ?? NO_PEOPLE}
+          agents={workspaceAgents}
           me={workspacePeople?.find((p) => p.id === meId) ?? null}
         />
       )}
@@ -8232,6 +8294,7 @@ export default function App() {
           onCopyPageLink={cloudForRoot ? (path) => void copyPageLink(path) : undefined}
           onCopyAgentPath={cloudForRoot ? copyAgentPath : undefined}
           onHistory={onHistory}
+          onInfo={onInfo}
           onWorkspaceHistory={versionStore ? (dir) => setHistoryRoot(dir ?? libraryDir) : undefined}
           deletedCount={deletedCount}
           onRecentlyDeleted={
@@ -8253,6 +8316,14 @@ export default function App() {
           onClose={() => setHistoryRoot(null)}
           onRestored={(report, paths) => snapshotRestored(historyRoot, report, paths)}
           onError={(message) => pushToast("error", message)}
+        />
+      )}
+      {infoFor && (
+        <InfoDialog
+          name={infoFor.path.slice(infoFor.path.lastIndexOf("/") + 1).replace(/\.(md|markdown|mdown|mkd|html)$/i, "")}
+          facts={infoFor.facts}
+          nameOf={nameOfMember}
+          onClose={() => setInfoFor(null)}
         />
       )}
       {accessTab && cloudForRoot && access && (

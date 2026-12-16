@@ -502,6 +502,17 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   means. `me` and a name one person has are the person (`personFilters`);
   any other name is held to its words. Being put in one tells the person
   once, as a new mention does; being taken out tells nobody.
+- **Four tags are automatic**: *Created*, *Created by*, *Edited* and
+  *Edited by* (`AUTO_NAMES`, names no other tag takes) are a document's
+  facts (`DocFacts`, `factsOf` over its files' rows: the first made, the
+  last changed), never a line. The domain keeps them ([cloud.md](cloud.md));
+  an edit not synced yet is this device's person at the disk's time.
+  `Documents.facts` has them by path (the engine's `cloud_facts`, a
+  browser's own lists). A search filters, says and orders by them whether or
+  not the list has them; the list holding one (Settings' *Automatic*) only
+  shows it as a chip nobody sets. *Info…* (the tab's and the tree's menu)
+  always shows them. A day compared with a time is that whole day here
+  (`withSpans`, `localSpan`); a browser's search sends its zone.
 - **A tag's line is the first line keyed by its name**, whatever the case. A
   later line for the same name is plain frontmatter. A line that isn't a pair
   (a list, a map, an empty value, a line with an indented run) gives the note

@@ -4,21 +4,55 @@
 // those who can open the note first), removes the tag or opens the tag's
 // editor; *+ Tag* offers the tags the note doesn't have and *New tag…*. A
 // date tag's chip says its day as "Dec 20"; a person tag's, whom its record
-// names by their name now, grey once they were removed. The rest of the
-// block, when there is any, is a closed *Frontmatter* disclosure under the
-// chips, as the file has it.
+// names by their name now, grey once they were removed. An automatic tag
+// the list shows (Created, Created by, Edited, Edited by) is a chip nobody
+// sets, from the note's facts. The rest of the block, when there is any, is
+// a closed *Frontmatter* disclosure under the chips, as the file has it.
 //
 // Nothing here writes. The host does (App.tsx: through the save path), and
 // the rules are src/tags.ts's.
 
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { agoOrDay } from "./cloud";
 import { DayPicker } from "./DayPicker";
 import { useDismiss } from "./dismiss";
 import { todayHere } from "./docDates";
 import { foldName, peopleFor, shownPerson, type Person } from "./docPeople";
 import { splitFrontmatter } from "./frontmatter";
 import type { PersonRecord } from "./metaFile";
-import { hasOtherFrontmatter, isAutoTag, noteTags, taggedPeople, tagShown, type NoteTag, type TagDef } from "./tags";
+import {
+  hasOtherFrontmatter,
+  isAutoTag,
+  noteTags,
+  taggedPeople,
+  tagShown,
+  type DocFacts,
+  type NoteTag,
+  type TagDef,
+} from "./tags";
+
+/** What an automatic tag's chip says: the note's facts, and whom an id
+ *  names ("you", a person's or an agent's name, or null). */
+export type RowFacts = { facts: DocFacts | null; nameOf: (id: string | null) => string | null };
+
+/** An automatic tag's value for a note, as its chip says it; null when its
+ *  facts don't say. */
+function autoShown(def: TagDef, auto: RowFacts): string | null {
+  const f = auto.facts;
+  if (!f) return null;
+  switch (def.kind) {
+    case "created":
+      return f.created === null ? null : agoOrDay(f.created);
+    case "edited":
+      return f.edited === null ? null : agoOrDay(f.edited);
+    case "createdBy":
+      return auto.nameOf(f.createdBy);
+    case "editedBy":
+      return auto.nameOf(f.editedBy);
+    default:
+      return null;
+  }
+}
 
 /** Whom the note's person tags can name, and by which records they do. */
 export type RowPeople = {
@@ -190,6 +224,7 @@ export function TagsRow({
   onEditTag,
   addToken,
   people,
+  auto,
 }: {
   /** The note's frontmatter block, both fences included ("" for none). */
   head: string;
@@ -207,8 +242,21 @@ export function TagsRow({
   addToken?: number;
   /** Whom person tags name; absent where the note is in no section. */
   people?: RowPeople;
+  /** The note's facts, for the automatic tags the list shows; absent where
+   *  nothing says them (a version, a folder that doesn't sync). */
+  auto?: RowFacts;
 }) {
   const tags = useMemo(() => noteTags(head, list), [head, list]);
+  // The chips in the list's order: the note's tags, and the automatic ones
+  // the list shows that its facts say.
+  const chips = list.flatMap((d): ({ tag: NoteTag } | { auto: TagDef; value: string })[] => {
+    if (isAutoTag(d)) {
+      const value = auto ? autoShown(d, auto) : null;
+      return value === null ? [] : [{ auto: d, value }];
+    }
+    const tag = tags.find((t) => t.name === d.name);
+    return tag ? [{ tag }] : [];
+  });
   const tagged = useMemo(() => taggedPeople(head, list, people?.records ?? []), [head, list, people]);
   // A person tag's chip: whom its record names, by their name now.
   const personOf = (t: NoteTag) => {
@@ -267,8 +315,22 @@ export function TagsRow({
   // never followed).
   return (
     <div className="doc-tags" ref={rowRef} data-testid="doc-tags">
-      <div className={`doc-tags-row ${tags.length === 0 ? "is-empty" : ""}`}>
-        {tags.map((t) => {
+      <div className={`doc-tags-row ${chips.length === 0 ? "is-empty" : ""}`}>
+        {chips.map((chip) => {
+          if ("auto" in chip) {
+            return (
+              <span
+                key={chip.auto.name}
+                className="tag-chip is-auto"
+                data-testid={`tag-chip-${chip.auto.name}`}
+                title={`${chip.auto.name}: every document has it, and nobody sets it.`}
+              >
+                <span className="tag-chip-name">{chip.auto.name}</span>
+                <span className="tag-chip-value">{chip.value}</span>
+              </span>
+            );
+          }
+          const t = chip.tag;
           const person = personOf(t);
           return (
           <button
@@ -304,7 +366,7 @@ export function TagsRow({
             <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
               <path d="M8 3v10M3 8h10" />
             </svg>
-            {tags.length === 0 ? "Add tag" : "Tag"}
+            {chips.length === 0 ? "Add tag" : "Tag"}
           </button>
         )}
       </div>

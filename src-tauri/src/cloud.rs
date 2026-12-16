@@ -3,6 +3,8 @@
 //! the engine's command of the same name (engine/src/cloud/mod.rs, where what
 //! it does is written down) with this app's running engine handed in.
 
+use std::collections::BTreeMap;
+
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::invite::Pasted;
@@ -11,7 +13,7 @@ use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
 };
-use doklin_engine::cloud::tags::TagDef;
+use doklin_engine::cloud::tags::{DocFacts, TagDef};
 use doklin_engine::links::Rewritten;
 use tauri::{AppHandle, Manager};
 
@@ -389,6 +391,13 @@ pub(crate) async fn cloud_wipe(app: AppHandle, root: String) -> Result<u64, Stri
 #[tauri::command]
 pub(crate) async fn cloud_recent(app: AppHandle, root: String, limit: Option<usize>) -> Result<RecentFiles, String> {
     cloud::cloud_recent(&core(&app)?, root, limit).await
+}
+
+/// Each document's automatic tags in a workspace, by the workspace-relative
+/// path of each of its files: what a note's Info says, and its tags row.
+#[tauri::command]
+pub(crate) async fn cloud_facts(app: AppHandle, root: String) -> Result<BTreeMap<String, DocFacts>, String> {
+    cloud::cloud_facts(&core(&app)?, root).await
 }
 
 /// The people and agents of a workspace, for a mention; `fresh` asks the

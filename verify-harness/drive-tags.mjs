@@ -15,8 +15,9 @@
 // tag's lines stay as plain frontmatter; a change from elsewhere to the
 // open note's block shows without a reload; an html document has no tags;
 // a tag that takes a day, and one that takes a person, picked from the
-// workspace's people and found by whom it means; and a folder that isn't
-// connected has none.
+// workspace's people and found by whom it means; the four automatic tags,
+// off until Settings shows them, in Info and in search; and a folder that
+// isn't connected has none.
 //
 // `PORT` picks the vite server (default 1420).
 import { chromium } from "playwright";
@@ -536,6 +537,97 @@ await poll(async () => (await chips().count()) === 2);
   await open(`${ROOT}/Roadmap.md`, "Roadmap");
   await chip("Owner").click();
   await menuItem("Remove").click();
+  await poll(async () => (await chips().count()) === 2);
+}
+
+/* 14c — the automatic tags: Settings has a switch for each, all off, so no
+         row shows one; switched on, Edited by is a chip of the open note
+         nobody sets, saying whom its facts name, an agent too. Info… says
+         when it was made and last edited, and by whom; search finds notes
+         by them, says when each was edited and by whom, and lists them by
+         when they were made. */
+{
+  const H = 3600 * 1000;
+  const now = Date.now();
+  await page.evaluate(
+    ({ root, now, H }) => {
+      window.__tags.facts(`${root}/Roadmap.md`, { created: now - 40 * 24 * H, createdBy: "m-maya", edited: now - 2 * H, editedBy: "a-scout" });
+      window.__tags.facts(`${root}/Launch plan.md`, { created: now - 3 * H, createdBy: "m-you", edited: now - H, editedBy: "m-you" });
+    },
+    { root: ROOT, now, H },
+  );
+  await open(`${ROOT}/Roadmap.md`, "Roadmap");
+  await poll(async () => (await chips().count()) === 2);
+  const before = await chipTexts();
+  await openTagsPage();
+  const switches = page_().locator('[data-testid="tags-auto"] input[type="checkbox"]');
+  const offAtFirst = await switches.evaluateAll((els) => els.map((el) => el.checked));
+  await page_().locator('[data-testid="tags-auto-editedBy"]').click();
+  await poll(async () => (await tagsNow()).some((d) => d.kind === "editedBy"));
+  const listedRows = await page_().locator(".tags-page-row .tags-page-name").allInnerTexts();
+  await settle(250);
+  await page.screenshot({ path: SHOTS + "tags-14c-auto.png" });
+  await page.keyboard.press("Escape");
+  await poll(async () => (await page_().count()) === 0);
+  await poll(async () => (await chipTexts()).includes("Edited by Scout"));
+  const autoChip = chip("Edited by");
+  const isSpan = await autoChip.evaluate((el) => el.tagName === "SPAN");
+
+  // Info…, from the note's row in the tree.
+  await row(`${ROOT}/Roadmap.md`).click({ button: "right" });
+  await page.locator(".tree-context-menu button", { hasText: "Info…" }).click();
+  const info = page.locator(".info-modal");
+  await poll(async () => (await info.count()) === 1);
+  const created = await info.locator('[data-testid="info-created"]').innerText();
+  const edited = await info.locator('[data-testid="info-edited"]').innerText();
+  await settle(250);
+  await page.screenshot({ path: SHOTS + "tags-14c-info.png" });
+  await page.keyboard.press("Escape");
+  await poll(async () => (await info.count()) === 0);
+
+  // Search: by who made it, by when, and in the order they were made.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+F" : "Control+Shift+F");
+  const input = page.locator(".ws-search-input");
+  await poll(async () => (await input.count()) === 1);
+  const names = () => page.locator(".ws-result-file-name").evaluateAll((els) => els.map((el) => el.innerText));
+  const lines = () => page.locator(".ws-result-facts").evaluateAll((els) => els.map((el) => el.innerText));
+  await input.fill('"created by":"maya chen"');
+  await poll(async () => JSON.stringify(await names()) === JSON.stringify(["Roadmap"]));
+  const byMaya = await lines();
+  await input.fill("edited:today");
+  await poll(async () => JSON.stringify((await names()).sort()) === JSON.stringify(["Launch plan", "Roadmap"]));
+  await page.locator(".ws-search-order").selectOption("created-old");
+  await poll(async () => JSON.stringify(await names()) === JSON.stringify(["Roadmap", "Launch plan"]));
+  const byCreated = await lines();
+  await input.fill('"edited by":scout');
+  await poll(async () => JSON.stringify(await names()) === JSON.stringify(["Roadmap"]));
+  await input.fill("created:<today");
+  await poll(async () => JSON.stringify(await names()) === JSON.stringify(["Roadmap"]));
+  await settle(250);
+  await page.screenshot({ path: SHOTS + "tags-14c-search.png" });
+  await input.press("Escape");
+  const after = await chipTexts();
+
+  step(
+    "the automatic tags are off until switched on in Settings; Edited by then shows as a chip nobody sets, Info says when and by whom, and search finds, says and orders by them",
+    JSON.stringify(offAtFirst) === JSON.stringify([false, false, false, false]) &&
+      before.length === 2 &&
+      !listedRows.includes("Edited by") &&
+      JSON.stringify(after) === JSON.stringify([...before, "Edited by Scout"]) &&
+      isSpan &&
+      /by Maya Chen/.test(created) &&
+      /2 h ago · by Scout/.test(edited) &&
+      JSON.stringify(byMaya) === JSON.stringify(["Edited 2 h ago by Scout"]) &&
+      byCreated[1] === "Created 3 h ago by you" &&
+      /^Created .+ by Maya Chen$/.test(byCreated[0]) &&
+      !byCreated[0].includes("ago"),
+    JSON.stringify({ offAtFirst, before, after, listedRows, created, edited, byMaya, byCreated }),
+  );
+  // Off again, for the next walk.
+  await openTagsPage();
+  await page_().locator('[data-testid="tags-auto-editedBy"]').click();
+  await poll(async () => !(await tagsNow()).some((d) => d.kind === "editedBy"));
+  await page.keyboard.press("Escape");
   await poll(async () => (await chips().count()) === 2);
 }
 

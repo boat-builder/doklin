@@ -45,7 +45,7 @@ import type {
   WireRow,
 } from "../../cloud-worker/src/wire";
 import type { DocumentChange, TreeNode } from "../backend";
-import type { TagDef } from "../tags";
+import { factsOf, type DocFacts, type TagDef } from "../tags";
 import { isBoardsFile } from "../boards";
 import type {
   CloudAppliedEvent,
@@ -132,6 +132,7 @@ const fileOf = (row: WireRow): ManifestFile => ({
   size: row.size ?? 0,
   ...(row.mtime === undefined ? {} : { mtime: row.mtime }),
   by: row.by,
+  ...(row.made === undefined || row.madeBy === undefined ? {} : { made: row.made, madeBy: row.madeBy }),
 });
 
 /** One section as this browser holds it. */
@@ -583,6 +584,31 @@ export class Workspace {
       if (section && file && section.files.has(file.path)) return `${this.root}/${shownPath(section.at, file.path)}`;
     }
     return null;
+  }
+
+  /** Each document's automatic tags as the lists held here say them
+   *  (`factsOf`, src/tags.ts), under the path of every file it is made of:
+   *  a note's markdown and its html are one document (`facts_by_file`,
+   *  engine/src/cloud/status.rs — change both). A page's writes are sent as
+   *  they are made, so nothing here is unsynced. */
+  facts(): Map<string, DocFacts> {
+    const documents = new Map<string, { path: string; file: ManifestFile }[]>();
+    for (const section of this.sections.values()) {
+      if (!section.placed) continue;
+      for (const { file } of section.files.values()) {
+        const path = `${this.root}/${shownPath(section.at, file.path)}`;
+        const ext = /\.(md|markdown|mdown|mkd|html)$/i.exec(path);
+        if (!ext) continue;
+        const key = path.slice(0, ext.index).toLowerCase();
+        documents.set(key, [...(documents.get(key) ?? []), { path, file }]);
+      }
+    }
+    const out = new Map<string, DocFacts>();
+    for (const files of documents.values()) {
+      const facts = factsOf(files.map((f) => f.file));
+      for (const f of files) out.set(f.path, facts);
+    }
+    return out;
   }
 
   /* ---------- Reading ---------- */
