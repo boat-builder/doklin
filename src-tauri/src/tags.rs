@@ -12,11 +12,66 @@
 use serde::Deserialize;
 
 /// A search's tag token: a note's tag holds `value`, or (None) the note has
-/// the tag at all.
+/// the tag at all. With `op`, a date tag's: the note's day is before or after
+/// `value`, a day written "2026-12-20".
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct TagFilter {
     pub name: String,
     pub value: Option<String>,
+    #[serde(default)]
+    pub op: Option<DayCompare>,
+}
+
+/// How a date tag's filter compares a note's day with its own (`DayCompare`,
+/// src/tags.ts).
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub(crate) enum DayCompare {
+    #[serde(rename = "<")]
+    Before,
+    #[serde(rename = "<=")]
+    NotAfter,
+    #[serde(rename = ">")]
+    After,
+    #[serde(rename = ">=")]
+    NotBefore,
+}
+
+/// Whether `value` is a day written "2026-12-20" that exists (`dayOfIso`,
+/// src/docDates.ts).
+fn is_day(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let digits = |r: std::ops::Range<usize>| -> Option<u32> {
+        b[r].iter().try_fold(0u32, |n, c| c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0')))
+    };
+    let (Some(year), Some(month), Some(day)) = (digits(0..4), digits(5..7), digits(8..10)) else {
+        return false;
+    };
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+/// Whether the day `held` is `op` the day `asked` (`dayHolds`, src/tags.ts):
+/// both must be days written "2026-12-20", which compare as text.
+fn day_holds(held: &str, op: DayCompare, asked: &str) -> bool {
+    if !is_day(held) || !is_day(asked) {
+        return false;
+    }
+    match op {
+        DayCompare::Before => held < asked,
+        DayCompare::NotAfter => held <= asked,
+        DayCompare::After => held > asked,
+        DayCompare::NotBefore => held >= asked,
+    }
 }
 
 /// A block's line keyed `key`; `value` is None when the line isn't a pair.
@@ -184,9 +239,11 @@ pub(crate) fn matches_tags(text: &str, filters: &[TagFilter]) -> bool {
     filters.iter().all(|f| {
         let name = f.name.to_lowercase();
         match lines.iter().find(|l| l.key.to_lowercase() == name) {
-            Some(KeyedLine { value: Some(v), .. }) => {
-                f.value.as_ref().is_none_or(|want| want.to_lowercase() == v.to_lowercase())
-            }
+            Some(KeyedLine { value: Some(v), .. }) => match (f.op, &f.value) {
+                (Some(op), Some(want)) => day_holds(v, op, want),
+                (Some(_), None) => false,
+                (None, want) => want.as_ref().is_none_or(|want| want.to_lowercase() == v.to_lowercase()),
+            },
             _ => false,
         }
     })
