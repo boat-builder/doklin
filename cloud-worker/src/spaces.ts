@@ -57,7 +57,7 @@ import { makeSection, readHead } from "./files";
 import { AGENT_ID_RE, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
 import { ERASE_QUERIES } from "./limits";
 import { Budget, UNCOUNTED, idsOf, leaving, metered, withDb, type Queries } from "./schema";
-import type { Space, SpaceKind, Unowned } from "./wire";
+import type { AnySpace, Space, SpaceKind, Unowned } from "./wire";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /* ---------- A space's part of the bucket ---------- */
@@ -95,7 +95,7 @@ function scoped(bucket: R2Bucket, prefix: string): R2Bucket {
 
 /** What `spaceEnv` is told of a space: which kind it is, and whether the
  *  caller can open the section it sits in. */
-type Opened = Pick<Space, "id" | "kind" | "parent">;
+type Opened = Pick<Space, "id" | "kind" | "parent"> | Pick<Space<"drive">, "id" | "kind" | "parent">;
 
 /** The `Env` a space's routes run with: `DATA` is that space alone. Never a
  *  Drive share's: it has no file list, and nothing lists it as a place for
@@ -122,7 +122,7 @@ export function sharedEnv(env: Env): Env {
 export const spaceOf = (env: Env): string => env.SPACE?.id ?? "";
 
 /** Which kind of section `env` is scoped to. */
-export const kindOf = (env: Env): Exclude<SpaceKind, "drive"> | "library" => env.SPACE?.kind ?? "library";
+export const kindOf = (env: Env): SpaceKind | "library" => env.SPACE?.kind ?? "library";
 
 /** A section of the workspace as somewhere to work: its part of the bucket,
  *  and the folder its paths are under as the caller names them — "" when the
@@ -228,12 +228,11 @@ const ids = (list: string | null): string[] => (list ?? "").split(",").filter(Bo
  *  `member_id` column: the rest are workspace agents'. */
 const A_PERSON = (column: string): string => `${column} LIKE 'm-%'`;
 
-export const toSpace = (r: SpaceRow): Space => {
+export const toSpace = (r: SpaceRow): AnySpace => {
   const on = ids(r.members);
   const members = on.filter((id) => MEMBER_ID_RE.test(id));
-  return {
+  const told = {
     id: r.id,
-    kind: r.kind === "private" || r.kind === "team" || r.kind === "document" || r.kind === "drive" ? r.kind : "folder",
     name: r.name,
     by: r.created_by,
     createdAt: Number(r.created_at),
@@ -245,7 +244,12 @@ export const toSpace = (r: SpaceRow): Space => {
     above: ids(r.above).filter((id) => MEMBER_ID_RE.test(id) && !members.includes(id)),
     ...(r.deleted_at == null ? {} : { deletedAt: Number(r.deleted_at) }),
   };
+  if (r.kind === "drive") return { ...told, kind: "drive" };
+  return { ...told, kind: r.kind === "private" || r.kind === "team" || r.kind === "document" ? r.kind : "folder" };
 };
+
+/** One of the documents' sections: what their lists name, never a Drive share. */
+export const isDocSpace = (space: AnySpace): space is Space => space.kind !== "drive";
 
 /** The statement behind `listSpaces`, for a batch of the caller's own. */
 export const spacesStatement = (db: D1Database, auth: Auth): D1PreparedStatement =>
@@ -257,7 +261,7 @@ export const spacesStatement = (db: D1Database, auth: Auth): D1PreparedStatement
 export async function listSpaces(env: Env, auth: Auth): Promise<Space[] | null> {
   return withDb(env, async (db) => {
     const { results } = await spacesStatement(db, auth).all<SpaceRow>();
-    return results.map(toSpace);
+    return results.map(toSpace).filter(isDocSpace);
   });
 }
 
@@ -267,7 +271,7 @@ export async function listOpenSpaces(env: Env, auth: Auth): Promise<Space[] | nu
   return all === null ? null : all.filter((s) => s.deletedAt === undefined);
 }
 
-export async function readSpace(db: D1Database, auth: Auth, id: string): Promise<Space | null> {
+export async function readSpace(db: D1Database, auth: Auth, id: string): Promise<AnySpace | null> {
   const row = await db.prepare(ONE_SQL).bind(auth.memberId, id).first<SpaceRow>();
   return row ? toSpace(row) : null;
 }
@@ -277,7 +281,7 @@ export async function readSpace(db: D1Database, auth: Auth, id: string): Promise
  * which is also the answer for a space that does not exist and for a deleted
  * one, so the three cannot be told apart; null when the database cannot say.
  */
-export async function openSpace(env: Env, auth: Auth, id: string): Promise<Space | "none" | null> {
+export async function openSpace(env: Env, auth: Auth, id: string): Promise<AnySpace | "none" | null> {
   return withDb(env, async (db) => {
     const space = await readSpace(db, auth, id);
     return space && space.deletedAt === undefined ? space : ("none" as const);
@@ -311,7 +315,7 @@ export async function canOpen(db: D1Database, who: string, space: string): Promi
 /** A deleted space, for whoever can restore it: for a share somebody who can
  *  open the section it sat in, for a private library one of its people.
  *  "none" otherwise. */
-export async function openDeleted(env: Env, auth: Auth, id: string): Promise<Space | "none" | null> {
+export async function openDeleted(env: Env, auth: Auth, id: string): Promise<AnySpace | "none" | null> {
   return withDb(env, async (db) => {
     const space = await readSpace(db, auth, id);
     const theirs = space !== null && (space.kind === "team" ? space.members.includes(auth.memberId) : space.parent !== null);
@@ -334,7 +338,7 @@ export async function ensurePrivate(env: Env, auth: Auth): Promise<Space | null>
     const me = auth.memberId;
     const id = `p-${me.slice(2)}`;
     const have = await readSpace(db, auth, id);
-    if (have) return have;
+    if (have && isDocSpace(have)) return have;
     const now = Date.now();
     await db.batch([
       makeSection(db, id, MY_FILES_FOLDER),
@@ -346,7 +350,7 @@ export async function ensurePrivate(env: Env, auth: Auth): Promise<Space | null>
         .bind(me, id, me, now),
     ]);
     const made = await readSpace(db, auth, id);
-    if (!made) throw new Error("the space did not land");
+    if (!made || !isDocSpace(made)) throw new Error("the space did not land");
     return made;
   });
 }
@@ -415,7 +419,7 @@ export const toldIn = (batch: readonly D1PreparedStatement[], answers: readonly 
 
 /** A share or a private library as it now is, and the rows that told the
  *  people newly on it, by their ids. */
-export type Shared = { space: Space; told: string[] };
+export type Shared = { space: AnySpace; told: string[] };
 
 /** What a share is made from. The device that makes it mints `id`. */
 export type ShareAsk = {
@@ -581,7 +585,7 @@ export async function createTeam(
 /** Rename a shared folder or a private library. The space as it now is —
  *  "named" for a private library when the caller already has one called
  *  that. */
-export async function renameSpace(env: Env, auth: Auth, space: Space, name: string): Promise<Space | "named" | null> {
+export async function renameSpace(env: Env, auth: Auth, space: AnySpace, name: string): Promise<AnySpace | "named" | null> {
   return withDb(env, async (db) => {
     if (space.kind === "team" && (await namedAlready(db, auth.memberId, name, space.id))) return "named" as const;
     await db.prepare("UPDATE spaces SET name = ? WHERE id = ?").bind(name, space.id).run();
@@ -613,7 +617,7 @@ export async function isInside(env: Env, to: string, id: string): Promise<boolea
  * Who can open the share changes with it, and nothing else does: where in
  * that section it sits is the section's file list's to say (`mounts`).
  */
-export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): Promise<Space | null> {
+export async function moveSpace(env: Env, auth: Auth, space: AnySpace, to: AnySpace): Promise<AnySpace | null> {
   return withDb(env, async (db) => {
     await db.prepare("UPDATE spaces SET parent = ?1 WHERE id = ?2").bind(to.id, space.id).run();
     return (await readSpace(db, auth, space.id)) ?? space;
@@ -632,7 +636,7 @@ export async function moveSpace(env: Env, auth: Auth, space: Space, to: Space): 
 export async function addToSpace(
   env: Env,
   auth: Auth,
-  space: Space,
+  space: AnySpace,
   person: string,
   at = Date.now(),
 ): Promise<Shared | "missing" | null> {
@@ -684,7 +688,7 @@ export async function addToSpace(
  */
 export async function removeFromSpace(
   env: Env,
-  space: Space,
+  space: AnySpace,
   person: string,
 ): Promise<true | "missing" | "above" | "last" | null> {
   if (AGENT_ID_RE.test(person)) {
@@ -761,7 +765,7 @@ async function holdsAnything(db: D1Database, id: string): Promise<boolean> {
  */
 export async function deleteSpace(
   env: Env,
-  space: Space,
+  space: AnySpace,
 ): Promise<{ kept: true } | { kept: false; purged: number; remaining: boolean } | null> {
   const holds = await withDb(env, (db) => holdsAnything(db, space.id));
   if (holds === null) return null;
@@ -791,9 +795,9 @@ export async function deleteSpace(
 export async function restoreSpace(
   env: Env,
   auth: Auth,
-  space: Space,
+  space: AnySpace,
   placed: (db: D1Database) => Promise<D1PreparedStatement[]> = async () => [],
-): Promise<Space | "orphan" | null> {
+): Promise<AnySpace | "orphan" | null> {
   return withDb(env, async (db) => {
     const parent =
       space.kind === "team"
@@ -886,7 +890,7 @@ export async function listUnowned(env: Env): Promise<Unowned[] | null> {
  * nobody minted, a library that has people, one the sweep has erased. Asked
  * twice, the second is answered the library as it now is.
  */
-export async function adoptTeam(env: Env, auth: Auth, id: string): Promise<Space | "none" | null> {
+export async function adoptTeam(env: Env, auth: Auth, id: string): Promise<AnySpace | "none" | null> {
   return withDb(env, async (db) => {
     const me = auth.memberId;
     const gone = await db

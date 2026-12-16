@@ -50,7 +50,7 @@ import type { Env } from "./env";
 import { MAX_PRESENCE_TTL_MS, PRESENCE_TTL_MS } from "./layout";
 import { limitsFrom, limitsReads } from "./limits";
 import { withDb } from "./schema";
-import { OPEN_CTE, spacesStatement, toSpace, type SpaceRow } from "./spaces";
+import { isDocSpace, OPEN_CTE, spacesStatement, toSpace, type SpaceRow } from "./spaces";
 import { unreadFrom, unreadStatement } from "./unread";
 import type { LeaseEntry, Limits, PresenceMap, Space, Unread } from "./wire";
 
@@ -150,7 +150,7 @@ const answer = (results: D1Result[]): Here => {
   return toHere(
     (presence?.results ?? []) as PresenceRow[],
     (leases?.results ?? []) as LeaseRow[],
-    ((spaces?.results ?? []) as SpaceRow[]).map(toSpace),
+    ((spaces?.results ?? []) as SpaceRow[]).map(toSpace).filter(isDocSpace),
     unreadFrom(unread),
     limitsFrom(limits),
   );

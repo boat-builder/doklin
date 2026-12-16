@@ -270,6 +270,7 @@ import {
   createTeam,
   deleteSpace,
   ensurePrivate,
+  isDocSpace,
   isInside,
   listSpaces,
   listUnowned,
@@ -289,7 +290,7 @@ import { turnedAway } from "./clients";
 import { handleWorker } from "./update";
 import { handleUsage } from "./usage";
 import { WORKER_VERSION } from "./version";
-import type { MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
+import type { AnySpace, MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
 import { browserMay, handleWeb, signIn } from "./web";
 import { handleVersions } from "./versions";
 import { dbOf, openWorkspace } from "./workspace";
@@ -1168,7 +1169,7 @@ async function parentOf(env: Env, auth: Auth, raw: unknown): Promise<Space | Res
 /** The section a Drive share is to sit in, as a request names it: one the
  *  caller can open that has a Drive — a My files, a private library or a
  *  shared Drive folder. */
-async function driveParentOf(env: Env, auth: Auth, raw: unknown): Promise<{ space: Space; drive: DriveSection } | Response> {
+async function driveParentOf(env: Env, auth: Auth, raw: unknown): Promise<{ space: AnySpace; drive: DriveSection } | Response> {
   if (raw === "") return json({ error: "Nothing in Library is shared separately: it is everyone's." }, 400);
   if (typeof raw !== "string" || !SPACE_ID_RE.test(raw)) return json({ error: "parent is the id of the section it sits in" }, 400);
   const parent = await openSpace(env, auth, raw);
@@ -1185,7 +1186,7 @@ async function driveParentOf(env: Env, auth: Auth, raw: unknown): Promise<{ spac
  * `{folder, parent?}` puts it in that folder of the section it sits in, or
  * of another (`parent`), by somebody who can open the section it sits in.
  */
-async function changeDriveShare(env: Env, auth: Auth, share: Space, body: Record<string, unknown>): Promise<Response> {
+async function changeDriveShare(env: Env, auth: Auth, share: Space<"drive">, body: Record<string, unknown>): Promise<Response> {
   const db = await dbOf(env);
   const said = (refused: Refusal | null): Promise<Response> | Response =>
     refused ? json({ error: refused.error, ...refused.extra }, refused.status) : readShare(env, auth, share.id);
@@ -1261,7 +1262,7 @@ async function sharedAlready(
     if (other === asked.id || mount.was !== at.was || mount.dir !== at.dir) continue;
     const space = await openSpace(env, auth, other);
     if (space === null) return null;
-    if (space !== "none" && space.parent === parent.id && space.kind === asked.kind && space.name === asked.name) return space;
+    if (space !== "none" && isDocSpace(space) && space.parent === parent.id && space.kind === asked.kind && space.name === asked.name) return space;
   }
   return "none";
 }
@@ -1318,7 +1319,7 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
   // phones of the rows that wrote (`pushAfter`).
   const when = Date.now();
   if (twin !== "none") {
-    let now: Space = twin;
+    let now: AnySpace = twin;
     let refused: Response | null = null;
     const told: string[] = [];
     for (const person of people.filter((p) => p !== auth.memberId && !twin.members.includes(p))) {
