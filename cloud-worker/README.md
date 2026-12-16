@@ -192,7 +192,7 @@ A cron trigger (`[triggers] crons`, once a day) deletes every `blobs/<fid>/<hash
 shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
 and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
 `engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
-bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (40) bucket calls a run (Free: 50 an invocation); each day
+bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive-plan.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation); each day
 starts `SWEEP_STRIDE` (10) sections further round, since every shared document is a section and a
 bucket soon holds more than a run goes through. `versions/` is not its: the engine collects the
 version store.

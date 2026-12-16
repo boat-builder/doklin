@@ -148,13 +148,16 @@ one step while the stack is unmerged. `space_id` `''` is Library, as in
 ```sql
 drive_sections ((space_id) PK, bytes, files)
     -- a section's Drive: the bytes its versions hold (each stored object once), its live
-    -- and deleted files. Made by the first upload there. The cap is checked against SUM(bytes).
+    -- and deleted files. Made by the first upload or folder there, so the sweep finds every
+    -- section that holds anything. The cap is checked against SUM(bytes).
 drive_folders ((space_id, id) PK, parent, name, name_key, by_id, at,
                placed_by, placed_at, deleted_at, deleted_by, deleted_with)
     -- parent '' = the section's top. placed_* = who last named or moved it (Sent again).
-    -- deleted_with = the folder whose delete took this one with it, NULL when deleted itself.
+    -- deleted_with says how it was deleted: '' itself (what Recently deleted lists), else the
+    -- folder whose delete took it; NULL while live.
     -- by (space_id, parent, name_key) WHERE deleted_at IS NULL, unique;
-    -- by (space_id, deleted_at) WHERE deleted_at IS NOT NULL
+    -- by (space_id, deleted_at) WHERE deleted_with = '';
+    -- by (space_id, deleted_with, parent, name_key) WHERE deleted_with IS NOT NULL
 drive_files ((space_id, id) PK, folder, name, name_key, ext, n, version_id, size, sha256,
              by_id, at, created_by, created_at, description,
              placed_by, placed_at, deleted_at, deleted_by, deleted_with)
@@ -162,25 +165,28 @@ drive_files ((space_id, id) PK, folder, name, name_key, ext, n, version_id, size
     -- created_* = version 1's; description '' until phase 17.
     -- by (space_id, folder, name_key) WHERE deleted_at IS NULL, unique; by (id), unique:
     -- an id is the workspace's, whichever section holds it;
-    -- by (space_id, deleted_at) WHERE deleted_at IS NOT NULL
+    -- by (space_id, deleted_at) WHERE deleted_with = '';
+    -- by (space_id, deleted_with, folder, name_key) WHERE deleted_with IS NOT NULL
 drive_versions ((space_id, file, n) PK, id UNIQUE, size, sha256, stored, bytes, by_id, at, made_from)
     -- stored = '<file id>/<version id>' of the object that holds it; bytes = size when this
     -- row is the first to name that object, else 0 (what drive_sections.bytes sums);
     -- made_from = the number Make current took it from, else NULL. by (stored)
 drive_seen ((member_id, space_id, file) PK, n)
-    -- the newest version of the file this person opened or uploaded, on any device
+    -- the newest version of the file this person opened or uploaded, on any device.
+    -- by (space_id, file)
 drive_uploads ((id) PK, space_id, file, folder, name, size, sha256, r2_upload, by_id,
                started_at, touched_at, state, answer)
     -- id = the version it becomes; file = the file its key is under; folder, name = where it
     -- was aimed by name, both '' when it was aimed at a file; state open | stored (the bucket
     -- holds it whole, no version yet) | done; answer = the commit's, {status, body} as JSON.
-    -- by (touched_at)
+    -- by (touched_at); by (space_id)
 drive_parts ((upload, n) PK, etag, size)
 drive_thumbs ((space_id, version) PK, file, state, small, w, h, tried_at)
     -- state pending | made | failed | later; small = the small thumbnail, base64 WebP, or
     -- NULL; w, h = the picture's own size when Cloudflare said it. by (state, tried_at)
 drive_links ((hash) PK, id UNIQUE, space_id, file, n, kind, by_id, at, until, revoked_at)
-    -- hash = sha256 of the link's secret; kind share | view. by (space_id, file); by (until)
+    -- hash = sha256 of the link's secret; kind download | view. by (space_id, file);
+    -- by (until); by (by_id)
 drive_comments ((space_id, id) PK, file, thread, n, by_id, at, body, people,
                 resolved_at, resolved_by)
     -- thread = the id of the comment that began it (its own for that one); n = the file's
@@ -189,7 +195,8 @@ drive_comments ((space_id, id) PK, file, thread, n, by_id, at, body, people,
 drive_mounts ((space_id) PK, parent, folder)
     -- a Drive share (spaces.kind 'drive'): the space it sits in and that Drive's folder ('' the top)
 drive_leftovers ((key) PK, at)
-    -- bucket keys nothing names any more that could not be removed yet
+    -- bucket keys nothing names any more that could not be removed yet; at = when one was
+    -- last tried. by (at)
 ```
 
 - A name taken by a file or by a folder is found by two point reads in the
@@ -203,7 +210,12 @@ drive_leftovers ((key) PK, at)
   `drive_files` row. Nothing before phase 17 writes those two tables for a
   Drive file.
 - Removing a person deletes their `drive_seen` rows and revokes the links
-  they made; what they uploaded keeps their id, shown as somebody gone.
+  they and their agents made; what they uploaded keeps their id, shown as
+  somebody gone.
+- The planner does not pick the two indexes of deleted rows over a section's
+  own: what reads deleted files or folders names its index (`INDEXED BY`),
+  and so does what reads a file's comments, *seen* rows or links by
+  `(space_id, file)`.
 
 ## Shapes
 
@@ -246,7 +258,7 @@ POST   D/folders  {parent, name} → 201 {folder}; 409 {code: "exists"}; 400 a n
        or DRIVE_MAX_FOLDERS
 PATCH  D/folders/<id>  {name?, parent?} → {folder}; 400 into itself; 409 {code: "exists"};
        409 {code: "moved_on"} when it was renamed or moved while this was asked (a file's too)
-DELETE D/folders/<id>  → {deleted: {folders, files}}: it and everything in it, in one statement
+DELETE D/folders/<id>  → {deleted: {folders, files}}: it and everything in it, in one batch
 POST   D/folders/<id>/restore  → {folder, restored: {folders, files}, rest?}: it and what its
        delete took, under its name or, when that is taken, a "Keep both" name
 GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, folders: [folder],
@@ -254,7 +266,8 @@ GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, fo
        DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail; `after` is the page
        before's `next`, and `folders` rides the first page alone
 GET    D/deleted[?after=]  {folders: [folder], files: [file], next?}: Recently deleted, newest
-       first: what was deleted itself, never what a folder's delete took with it
+       first: what was deleted itself, never what a folder's delete took with it;
+       DRIVE_PAGE_ROWS a page, folders and files together, `after` the page before's `next`
 GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, links: [link]}:
        usedIn = the documents the caller can open that link to it (phase 14; ≤ 50, then
        usedInMore: true); links = its unexpired download links
@@ -275,12 +288,14 @@ POST   D/seen  {file, version} → 204: the caller opened that version; never mo
 POST   D/uploads · GET|DELETE D/uploads/<id> · PUT D/uploads/<id>/parts/<n> ·
        POST D/uploads/<id>/commit   (Uploading)
 POST   D/files/<id>/links  {kind: "download"|"view", version?, hours?} → 201 {link} with url
-DELETE D/links/<id>  204: revoked, by anyone who can open the section
+DELETE D/links/<id>  204: revoked, by anyone who can open the section, however often it is
+       asked while the link's time is not up; 404 for one past its time or not the section's
 GET    D/files/<id>/comments · POST D/files/<id>/comments · POST|DELETE D/comments/<thread>
        (Comments, phase 15)
 POST   D/links/words  {file, was, after?} → {rewritten, left, next?}: the next round of a
        rename's links (phase 14)
-GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes (Links for other tools)
+GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes, also HEAD (Links for other
+       tools)
 GET    /api/drive/storage  superadmin (`workspace.manage`): the storage view (Limits)
 PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, capBytes?} →
        {limits}; 400 with a sentence outside the bounds
@@ -292,6 +307,11 @@ PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, cap
   its section, and nothing else.
 - `restore` and *Recently deleted* are for anyone who can open the section,
   as a deleted file in a section is.
+- The first `POST D/uploads` to the caller's own My files makes it, as `PUT
+  /api/spaces/private` does; every other route there is `404` until it is
+  made.
+- A move's `to.space` is `""` for Library, and a section the caller cannot
+  open is `404` as one that is not there.
 - `GET` changes nothing (a browser's rule, `ALSO`): that is why *seen* is a
   `POST` of its own. An app sends it when a person opens a file in the viewer
   or downloads it to open it; a commit records it for the uploader. The
@@ -303,7 +323,9 @@ PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, cap
 Under `/api/agent/drive/`, the same operations by path. A path is literal and
 starts with its section, by the documents' rule (`agentPlace.ts`):
 `Library/Brand/logo.svg`, `My files/…`, a private library by its name. A
-section's own name is its Drive's top. `Shared with me/<name>/…` reaches a
+section's own name is its Drive's top. An agent reaches what its person
+reaches; a workspace agent Library and the private libraries it is on, and
+no My files. `Shared with me/<name>/…` reaches a
 Drive share, named as a Mac names something shared (`shownNames`); a
 document's share is not there. A path in no section is told its choices as a document's is. Missing scope →
 `403 {error, need, scopes}`. `dry=1` / `dryRun: true` on every change.
@@ -313,14 +335,14 @@ read:
 GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [file], next?};
      dir "" = {dir, sections: [{path, kind}]}, the sections with a Drive as the document API's
      tree names them; deep = everything beneath, by path, `after` then a count of files;
-     `folders` rides the first page alone; deleted = that section's Recently deleted, each
-     with its id
+     `folders` rides the first page alone; deleted = that section's Recently deleted (`dir` is
+     the section alone), each with its id, the path it had and `deletedByName`
 GET  info?path=[&v=<n>]  {file, versions: [version] (newest 20), usedIn: [{path}], links: [link],
      link, thumbnail?}: link = its Copy link (pinned with v; `link` and `v` from phase 14);
      thumbnail = its small one's data: address (phase 9)
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
-POST link  {path, version?, hours?} → 201 {link} with url: a download link (it hands bytes
-     outside, and an agent that reads could do the same)
+POST link  {path, version?, hours?} → 201 {link} with url, `path` and `byName`: a download
+     link (it hands bytes outside, and an agent that reads could do the same)
 GET  comments?path=  (phase 15)
 edit:
 POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads; a dry run →
@@ -336,7 +358,9 @@ POST   move  {from, to, dryRun?} → {kind: "file"|"folder", from, to, links?, n
        (409); nowSeenBy = "everyone" | [names] when the section or the share changed
 DELETE item?path=[&dry=1]  → {kind, path, files?, usedIn?}: a file, or a folder and all in it
 POST   restore  {path} | {id} → {kind, path, renamedFrom?, rest?}: path = the newest deleted
-       thing that had it, and also names a file or folder that a folder's delete took
+       thing that had it, and also names a file or folder that a folder's delete took;
+       `path` in the answer is where it is now and renamedFrom the name it had, when a
+       "Keep both" name was taken; what is there and not deleted is answered {kind, path}
 POST   current  {path, version, ifRev} → {file}
 DELETE link?path=&id=<k-…>[&dry=1]  → {removed: id, path}: revoked, as D/links/<id>; 404 when
        the file has no such unexpired link. It needs `edit`, as making one needs `read`:
@@ -661,7 +685,12 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   looked up anyway, and no domain holds a signing secret. The secret is 32
   random bytes, base64url.
 - It is listed on the file (`links`) for everyone who can open the section,
-  with its maker, and any of them revokes it (`DELETE D/links/<id>`).
+  with its maker, and any of them revokes it (`DELETE D/links/<id>`). A
+  revoked link's row stays until its time is up, so revoking it again is the
+  same answer; the sweep deletes rows past their time, revoked or not.
+- A link goes with its file to another section, and is then served while its
+  maker can open that one. A removed person's links, and their agents', are
+  revoked.
 - It is served while it is unexpired and unrevoked, its file is not deleted,
   and **its maker can still open the section**; otherwise `404`, the same for
   every reason. `GET` and `HEAD` only, with ranges, the headers of
@@ -669,8 +698,8 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   `attachment`.
 - `kind: "view"` is the same link for an app's own player: a browser's
   viewer and downloads, the iPhone's video and its WebM web view. It lasts
-  `DRIVE_VIEW_LINK_MS` (6 hours), is listed nowhere and is never handed to
-  anyone. An agent makes `download` links only. "Share" means sharing with
+  `DRIVE_VIEW_LINK_MS` (6 hours) whatever `hours` says, is listed nowhere and
+  is never handed to anyone. An agent makes `download` links only. "Share" means sharing with
   people; this is a download link, and the CLI calls it a download address.
 - Trap: a player asks for a video in many ranges, each a request of the
   account's day. Clients ask for ranges of ≥ 4 MB where the player lets them.
@@ -772,18 +801,25 @@ number the history showed.
   rows and no byte (*Bucket*): the file's row and its versions, thumbnails,
   comments, *seen* rows and links take the other section, and both sections'
   `bytes` and `files` change. The id stays. A folder goes with everything
-  beneath it, by the same statements over its subtree. A name taken there is
-  `409` before anything changes.
+  live beneath it, by the same statements over its subtree. A name taken
+  there is `409` before anything changes.
+- **What was deleted from a folder stays behind when the folder moves to
+  another section**: it is in the Recently deleted of the section it was
+  deleted in, whose people deleted it, and never appears to the people of
+  the other one. Its restore finds the folders above it gone from the
+  section and lands at the section's top.
 - **The move's question**: title "Move Partner kit to Library?" Below, who
   will see it and who does today: "Everyone in Boat Builder will see its 14
   files. Today only you, Maya and Arjun can." (a file: "will see it"; to a
   private library: its people's names, or "The 4 people in Growth team"; to
   My files: "Only you will see it."). **Cancel**, **Move to Library**. An
   agent's `move` says the same in `nowSeenBy`.
-- **Delete** puts a file in Recently deleted: `deleted_at`, `deleted_by`. A
-  folder's delete marks it and everything beneath it in one statement, each
-  with `deleted_with` = that folder, so Recently deleted shows the folder
-  once and its restore brings back exactly what it took.
+- **Delete** puts a file in Recently deleted: `deleted_at`, `deleted_by`,
+  and `deleted_with` `''`. A folder's delete marks it and everything live
+  beneath it in one batch (its files, then its folders), each with
+  `deleted_with` = that folder, so Recently deleted shows the folder once
+  and its restore brings back exactly what it took. Something deleted
+  itself before its folder was keeps its own place in Recently deleted.
 - A deleted file holds no name: another may be uploaded under it. `restore`
   puts a file back under its name, or a "Keep both" name when that is taken
   now, and answers which.
@@ -794,8 +830,10 @@ number the history showed.
   came from stays in Recently deleted with the rest, and that folder's own
   restore brings back what is left. A deleted folder whose name is taken by
   then comes back under a "Keep both" name, as a file does, and the answer
-  says it. The answer of a restore that left siblings behind carries `rest:
-  {folder, files}`: the deleted folder's id and how many files stay in it.
+  says it. The answer of a restore of something a folder's delete took
+  carries `rest: {folder, files}`: that deleted folder's id and how many
+  files stay in it, 0 when it was the last. A deleted folder's restore
+  answers `restored: {folders, files}`, itself among the folders.
 - `GET D/deleted` and an agent's `ls?deleted=1` list only what was deleted
   itself. A file inside a deleted folder is reached by its path (an agent) or
   from the deleted folder's own listing (the apps: `GET D/list?folder=<deleted
@@ -894,10 +932,10 @@ change again as they do a document's.
 | Dropping an upload | `204`, whether or not it was there. |
 | Rename or move by id | The row already says so: answered as done. |
 | An agent's `move` | Nothing at `from`, and what is at `to` was placed there by the same asker (`placed_by`) within `AGAIN_MS`: answered as moved, its links' rounds going on. Asked anew: `404`. |
-| A move to another section | The rows already say so: answered `{file}` where it is. |
-| Delete by id | Already deleted by the caller within `AGAIN_MS`: answered as deleted. Asked anew: `404`. |
+| A move to another section | The rows already say so: answered `{file}` or `{folder}` where it is, marked or not. |
+| Delete by id | Already deleted by the caller within `AGAIN_MS`: answered as deleted, a folder with the counts its delete took. Asked anew: `404`. |
 | An agent's delete | Nothing at the path, and the same signer deleted a file or folder of that name there within `AGAIN_MS`: answered as removed. A dry run is still `404`. |
-| Restore | A file that is not deleted is answered as it is, marked or not. |
+| Restore | A file or folder that is not deleted is answered as it is, marked or not. |
 | A new folder | One of that name the caller made within `AGAIN_MS`: `201` with it. Asked anew: `409`. |
 | Make current | The current version is `made_from` that version, by the caller, within `AGAIN_MS`: answered with it. |
 | *Seen*, a setting, revoking a link, resolving a thread | Say what is to be so: the same answer every time. |
@@ -1097,15 +1135,25 @@ drive: {maxFileBytes, capBytes, partBytes}
   10,000,000,000) and `capBytes` (settings `drive.cap`, default
   `DRIVE_CAP_BYTES`, 100,000,000,000) are the superadmin's to set, in the
   Cloud panel on the Mac and in a browser and in Settings on the iPhone:
-  `PUT /api/settings/drive`. Bounds: `partBytes ≤ maxFileBytes ≤ 10,000 ×
-  partBytes`, `capBytes ≥ 1,000,000,000`; outside them `400` with a
-  sentence. A cap below what is stored is taken: uploads are refused until
-  the Drive is under it.
-- `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes are in `limits.ts` too,
-  the Worker's to apply; no client reads them (rule 8).
+  `PUT /api/settings/drive`, either or both, whole numbers of bytes. Bounds:
+  `partBytes ≤ maxFileBytes ≤ DRIVE_MOST_PARTS (10,000) × partBytes`,
+  `capBytes ≥ DRIVE_MIN_CAP_BYTES` (1,000,000,000); outside them `400` and
+  nothing is set: "The largest file the Drive takes is set between 50 MB and
+  500 GB, in bytes.", "The Drive holds at least 1 GB: set its limit to that
+  or more, in bytes.", and with neither "Say maxFileBytes, capBytes or both,
+  in bytes." A cap below what is stored is taken: uploads are refused until
+  the Drive is under it. A stored value outside the bounds reads as the
+  default.
+- Every other number of the Drive is in `limits.ts` too (`DRIVE_MAX_FOLDERS`,
+  `DRIVE_PAGE_ROWS`, the uploads' and the links' times, `DRIVE_SWEEP_CALLS`;
+  from phase 9 `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes), the
+  Worker's to apply; no client reads them (rule 8).
 - They ride the read `limits` already makes of `settings`; D1 down → the
-  defaults. `Limits` is a contract (`wire.ts` ⇄ `pace.rs` ⇄ `cli/src/usage.rs`
-  ⇄ `src/cloud.ts` ⇄ the iPhone's `Payloads.swift`): **change all**.
+  defaults. `DriveLimits` is `wire.ts`'s and the engine's (`pace.rs`, where
+  `drive` is absent from a worker without a Drive): **change both**. The
+  browser version imports `wire.ts`'s type, the CLI keeps `limits` as the
+  worker sent them, and the Mac and the iPhone read them through the engine:
+  each shows the Drive's numbers in its own phase.
 - Refusals, at an upload's start and at its commit:
   - `413 {code: "too_large", size, maxFileBytes}` "intro.mov is 12.4 GB. The
     largest file this workspace's Drive takes is 10 GB; its superadmin,
@@ -1118,16 +1166,18 @@ drive: {maxFileBytes, capBytes, partBytes}
 
   ```
   {used, capBytes, states: {current, older, deleted},
-   sections: [{space, kind, name, bytes, files}], myFiles: {bytes, files},
+   sections: [{space, kind: "library"|"team", name, bytes, files}], myFiles: {bytes, files},
    hidden: {bytes}, people: [{id, bytes}]}
   ```
 
   `used` is every section's bytes. `sections` are Library and the private
   libraries the superadmin is in; `myFiles` is everybody's My files as one
   line; `hidden` is every private library they are not in, **one line with
-  no name and no people**. `states` and `people` (by who uploaded) cover
-  everything but `hidden`. A version is `deleted` when its file is in
-  Recently deleted, `current` when it is its file's newest, else `older`.
+  no name, no count of files and no people**. `states` and `people` (by who
+  uploaded, largest first) cover everything but `hidden`. Stored bytes are
+  `deleted` when their file is in Recently deleted, `current` when its
+  newest version names them (*Make current* names an older version's
+  again), else `older`; each object is counted once.
   This is the one Drive route that reads over a section's versions, through
   D1's own sums (`GROUP BY`), never rows brought into the Worker; it is read
   when the panel is opened, never by a timer.
@@ -1238,25 +1288,39 @@ trigger. `SWEEP_CALLS` goes from 40 to 28 and the Drive's duties make
 ≤ `DRIVE_SWEEP_CALLS` (16) bucket calls a run, in this order, each going on
 the next day from where it stopped:
 
-1. **Purge**: every file and folder deleted `DELETED_KEPT_MS` ago, oldest
-   first. Bucket first, rows after: the objects its versions name that no
-   other file's version names, its thumbnails, then its versions, thumbnail
-   rows, comments, *seen* rows, links, notifications and its own row, and the
-   section's bytes go down. R2 takes 1,000 keys a delete.
+1. **Purge**: every file and folder deleted `DELETED_KEPT_MS` ago: the
+   files deleted themselves, oldest first, then the files a folder deleted
+   that long ago took, then that folder's rows once its delete holds no
+   file. **A file with a version younger than that stays**, each version's
+   own `at` checked, and the folder that took it with it. Bucket first, rows
+   after: the objects its versions name that no other file's version names,
+   its thumbnails, then its versions, thumbnail rows, comments, *seen* rows,
+   links and its own row, and the section's bytes go down (its
+   notifications from phase 15). One call to the bucket removes up to 500
+   versions of one section, through `removeStored`, the one function that
+   removes the Drive's stored bytes; R2 takes 1,000 keys a delete.
 2. **Uploads**: abandoned ones dropped, `done` ones' rows removed
    (*Uploading*, 5).
-3. **Leftovers**: `drive_leftovers` keys removed; one a lock still refuses
-   stays.
-4. **Links**: expired and revoked rows deleted.
-5. **Thumbnails**: `later` once the month has turned and `pending` an hour
-   old, ≤ `DRIVE_SWEEP_THUMBS` (4) a run.
+3. **Leftovers**: `drive_leftovers` keys removed, the ones tried longest ago
+   first. A call the bucket refuses is halved and each half tried while the
+   run has calls, so one key under a lock does not hold the others; a key
+   refused on its own goes to the back of the line.
+4. **Links**: rows past their time deleted, revoked or not.
+5. **Thumbnails** (phase 9): `later` once the month has turned and `pending`
+   an hour old, ≤ `DRIVE_SWEEP_THUMBS` (4) a run.
+
+The purge stops with six of the run's calls left and the uploads with two,
+so a long purge starves no duty after it. Trap: a removal the bucket refuses
+may have removed the keys it could or none of them; nothing is assumed, the
+keys are all noted, and removing one that is gone is no error.
 
 **A private library's Drive goes with it.** Deleting the library hides its
 Drive (the gate); restoring it, and the superadmin taking it over, bring the
 Drive back as it was, with nothing marked on any file. `eraseSpace` also
 erases its Drive by its rows, batched as it is today: its open uploads
 aborted, the objects and thumbnails its versions name that no other
-section's version names, then its `drive_` rows. **A section with a Drive file, live or deleted, holds something**: a
+section's version names (500 versions a call, their rows deleted as it
+goes), then its `drive_` rows in the batch that deletes the section's own. **A section with a Drive file, live or deleted, holds something**: a
 `DELETE /api/spaces/<id>` keeps it for its thirty days and never erases it at
 once. A person's removal leaves their My files, and its Drive, as it leaves
 their documents.
@@ -1265,9 +1329,13 @@ their documents.
 rest: every open upload aborted, every object under `drive/` and
 `drive-thumbs/`, and in its last round every `drive_`
 table; settings `drive.maxFile` and `drive.cap` stay, as `plan` does. It is
-the one caller that removes versions younger than 30 days. An object a
-bucket lock refuses is passed over, not asked for again in that wipe, and
-counted: the last answer carries `driveKept: <n>`. The Worker cannot see a
+the one caller that removes versions younger than 30 days. A round makes at
+most 40 calls to the bucket: everything not under `drive/` first, then the
+uploads and `drive/`. A removal the bucket refuses is halved until the
+objects it holds on to stand alone; each is passed over, not asked for
+again in that wipe, and counted: the last answer carries `driveKept: <n>`
+when any stayed. Where the wipe is in `drive/` and its count are kept
+between rounds in `settings` (`drive.wipe`), removed with the last round. The Worker cannot see a
 lock, so the app's words never depend on one: *Delete everything…* always
 says "If the bucket has a lock on Drive files, files younger than 30 days
 stay in it until the lock lets go.", and with `driveKept` the teardown
@@ -1296,7 +1364,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | --- | --- | --- | --- |
 | 1 | Contract | this file | `docs/drive-plan.md`, `CLAUDE.md` |
 | 2 | Worker: files and versions | the D1 step; Library's Drive: folders, list, info, uploads with resume, bytes with ranges, rename, move; versions, `ifRev`, *seen*, the commit and *Replacing a file*; *Sent again*; plan tests | `cloud-worker/src/drive.ts` (the routes), `driveFiles.ts`, `driveUploads.ts`, `driveBytes.ts`, `driveTypes.ts`, `agentDrive.ts`; `schema.ts`, `wire.ts`, `layout.ts`, `api.ts`, `web.ts`, `agentApi.ts`; `cloud-worker/test/run.mjs` |
-| 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore (folders above remade, an upload's row 3 too), Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveSweep.ts`, `driveStorage.ts`, `driveLinks.ts`; `sweep.ts`, `spaces.ts`, `limits.ts`, `roles.ts` |
+| 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore (folders above remade, an upload's row 3 too), Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveDeleted.ts`, `driveMoves.ts`, `driveLinks.ts`, `driveSweep.ts`, `driveStorage.ts`; `drive.ts`, `agentDrive.ts`, `agentPlace.ts`, `driveUploads.ts`, `sweep.ts`, `spaces.ts`, `members.ts`, `limits.ts`, `api.ts`, `web.ts`; `engine/src/cloud/pace.rs` |
 | 4 | Worker: Drive shares | *Sharing a folder or a file* | `driveShares.ts`; `spaces.ts`, `mounts.ts`, `notifications.ts`, `notificationWords.ts`, `agentPlace.ts` |
 | 5 | CLI design | done: *The CLI*, above | this file |
 | 6 | CLI | *The CLI*: the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`, `text.rs`; `verify-harness/drive-cli.mjs` |
