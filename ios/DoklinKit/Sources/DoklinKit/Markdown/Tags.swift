@@ -1,9 +1,15 @@
-// Tags: a note's choice tags, as lines of its frontmatter, and the rules of
-// the workspace's one list of them — the Mac's (src/tags.ts), ported.
+// Tags: a note's tags, as lines of its frontmatter, and the rules of the
+// workspace's one list of them — the Mac's (src/tags.ts), ported.
 //
 // A note's tag is an unindented `key: value` line in its frontmatter block,
-// `status: Doing`. The list says which keys are tags, which values each
-// takes and what they mean. It is Library's file list's, with nothing
+// `status: Doing`. The list says which keys are tags, what each takes and
+// what it means. A choice tag takes one of its values; a date tag takes a
+// day, written as YAML writes one, `due: 2026-12-20`; a person tag takes a
+// person of the workspace, by name, `owner: Maya Chen`. Four more are every
+// document's without anybody writing them (`TagKind.automatic`): when it
+// was made and by whom, and when its text last changed and by whom. They
+// come from the file list, never from a note's lines, and are found by
+// their names whether or not the list holds them. It is Library's file list's, with nothing
 // in anyone's folder: the app reads it from the engine's status
 // (`CloudStatus.tags`) and changes it through the engine (Tagging.swift),
 // which refuses a change the worker would, in the same words — the limits
@@ -22,18 +28,63 @@
 
 import Foundation
 
-/// A tag of the list: its name, the values a note can have, in order, and
-/// what they mean, for the people and agents who set them.
+/// What a tag holds, beside a choice tag's values (no kind): a day, a
+/// person, or one of the four automatic ones. Any word a list holds is kept
+/// as it is (the engine keeps it so too); only these mean something here.
+public struct TagKind: RawRepresentable, Codable, Equatable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+
+    public static let date = TagKind(rawValue: "date")
+    public static let person = TagKind(rawValue: "person")
+    public static let created = TagKind(rawValue: "created")
+    public static let createdBy = TagKind(rawValue: "createdBy")
+    public static let edited = TagKind(rawValue: "edited")
+    public static let editedBy = TagKind(rawValue: "editedBy")
+
+    /// The four tags every document has, each with its only name, one no
+    /// other tag can take (src/tags.ts `AUTO_NAMES`), and what it shows.
+    public static let automatic: [(kind: TagKind, name: String, says: String)] = [
+        (.created, "Created", "when a document was made"),
+        (.createdBy, "Created by", "who made a document"),
+        (.edited, "Edited", "when a document last changed"),
+        (.editedBy, "Edited by", "who last changed a document"),
+    ]
+
+    /// Whether it is one of the four every document has, never a line.
+    public var isAutomatic: Bool { Self.automatic.contains { $0.kind == self } }
+    /// Its own name, for one of the four.
+    public var autoName: String? { Self.automatic.first { $0.kind == self }?.name }
+}
+
+/// A tag of the list: its name, what a note can hold for it, and what that
+/// means, for the people and agents who set it. A choice tag's `values`, in
+/// order; any other kind has none.
 public struct TagDef: Codable, Equatable, Hashable, Sendable {
     public var name: String
     public var values: [String]
     public var desc: String?
+    public var kind: TagKind?
 
-    public init(name: String, values: [String], desc: String? = nil) {
+    public init(name: String, values: [String], desc: String? = nil, kind: TagKind? = nil) {
         self.name = name
         self.values = values
         self.desc = desc
+        self.kind = kind
     }
+
+    /// Whether a note holds a day for it rather than one of its values.
+    public var isDate: Bool { kind == .date }
+    /// Whether it is one of the four every document has, never a line.
+    public var isAutomatic: Bool { kind?.isAutomatic ?? false }
+    /// Whether a filter of it compares days: a date tag's, and the two
+    /// automatic times'.
+    public var comparesDays: Bool { kind == .date || kind == .created || kind == .edited }
 }
 
 /// An unindented `key: …` line of a block. `value` is nil when the line
@@ -45,22 +96,37 @@ public struct KeyedLine: Equatable, Sendable {
 }
 
 /// A note's tag, spelled as the list spells it. `known`: the value is one of
-/// the tag's; a value that isn't shows marked.
+/// the tag's, or a date tag's a day that exists; a value that isn't shows
+/// marked.
 public struct NoteTag: Equatable, Hashable, Sendable {
     public let name: String
     public let value: String
     public let known: Bool
 }
 
+/// How a filter compares: a day before or after (a date tag's, or an
+/// automatic time's), or `!=`, a value other than its own.
+public enum TagCompare: String, Equatable, Hashable, Sendable, CaseIterable {
+    case before = "<"
+    case notAfter = "<="
+    case after = ">"
+    case notBefore = ">="
+    case other = "!="
+}
+
 /// A search's tag token: notes whose tag holds `value`, or (nil) that have
-/// the tag at all.
+/// the tag at all. With `op`: `!=`, notes whose tag holds another value;
+/// else a date tag's, notes whose day is before or after `value`, a day
+/// written "2026-12-20".
 public struct TagFilter: Equatable, Hashable, Sendable {
     public let name: String
     public let value: String?
+    public let op: TagCompare?
 
-    public init(name: String, value: String?) {
+    public init(name: String, value: String?, op: TagCompare? = nil) {
         self.name = name
         self.value = value
+        self.op = op
     }
 }
 
@@ -112,6 +178,20 @@ public enum Tags {
     public static let valueMax = 60
 
     static func same(_ a: String, _ b: String) -> Bool { a.lowercased() == b.lowercased() }
+
+    /// The automatic tag a name means, in any case, or nil.
+    public static func autoKind(named name: String) -> TagKind? {
+        let name = jsTrim(name)
+        return TagKind.automatic.first { same($0.name, name) }?.kind
+    }
+
+    /// The tag `name` means: the list's, else an automatic one's, which
+    /// every document has whether or not the list shows it.
+    public static func tagNamed(_ name: String, list: [TagDef]) -> TagDef? {
+        if let listed = list.first(where: { same($0.name, name) }) { return listed }
+        guard let kind = autoKind(named: name), let own = kind.autoName else { return nil }
+        return TagDef(name: own, values: [], kind: kind)
+    }
 
     /* ---------- The block, line by line ---------- */
 
@@ -290,14 +370,23 @@ public enum Tags {
 
     /* ---------- A note's tags ---------- */
 
+    /// A note's tag from the value its line holds, spelled as the list
+    /// spells it; nil for an automatic tag, which no line holds.
+    public static func noteTag(_ def: TagDef, value: String) -> NoteTag? {
+        if def.isAutomatic { return nil }
+        if def.kind == .person { return NoteTag(name: def.name, value: value, known: true) }
+        if def.kind == .date { return NoteTag(name: def.name, value: value, known: Dates.day(iso: value) != nil) }
+        let known = def.values.first { same($0, value) }
+        return NoteTag(name: def.name, value: known ?? value, known: known != nil)
+    }
+
     /// The note's tags, in the list's order. A tag's line is the first line
     /// keyed by its name; one that isn't a pair gives the note no value.
     public static func noteTags(_ text: String, list: [TagDef]) -> [NoteTag] {
         let lines = keyedLines(text)
         return list.compactMap { def in
             guard let line = lines.first(where: { same($0.key, def.name) }), let value = line.value else { return nil }
-            let known = def.values.first { same($0, value) }
-            return NoteTag(name: def.name, value: known ?? value, known: known != nil)
+            return noteTag(def, value: value)
         }
     }
 
@@ -306,7 +395,7 @@ public enum Tags {
     public static func hasOtherFrontmatter(_ text: String, list: [TagDef]) -> Bool {
         guard let block = blockOf(Scalars(text)) else { return false }
         var tagLines = Set<Int>()
-        for def in list {
+        for def in list where !def.isAutomatic {
             if let entry = block.entries.first(where: { same($0.key, def.name) }), entry.value != nil { tagLines.insert(entry.from) }
         }
         return block.lines.contains { !tagLines.contains($0.from) && !jsTrim($0.text).isEmpty }
@@ -374,7 +463,8 @@ public enum Tags {
     }
 
     /// Why `name` can't be a tag's name in `list` (a sentence), or nil.
-    /// `except` is the tag being renamed, whose own name doesn't count.
+    /// `except` is the tag being renamed, whose own name doesn't count. The
+    /// automatic tags' names are theirs alone.
     public static func nameProblem(_ name: String, list: [TagDef], except: String? = nil) -> String? {
         let s = Array(name.unicodeScalars)
         if s.isEmpty { return "A tag needs a name." }
@@ -382,6 +472,9 @@ public enum Tags {
         let shaped = letterOrDigit(s[0]) && s.allSatisfy { letterOrDigit($0) || $0 == " " || $0 == "_" || $0 == "-" } && s.last != " "
         if !shaped {
             return "A tag's name holds letters, digits, spaces, _ and -, and starts and ends with a letter or a digit."
+        }
+        if let auto = TagKind.automatic.first(where: { same($0.name, jsTrim(name)) }) {
+            return "\(auto.name) is the tag that shows \(auto.says): give this one another name."
         }
         let renamed = { (def: TagDef) in except.map { same(def.name, $0) } ?? false }
         if let taken = list.first(where: { same($0.name, name) && !renamed($0) }) {
@@ -406,8 +499,20 @@ public enum Tags {
     /// own name doesn't count. How many values it has and how long what they
     /// mean is are the engine's to refuse.
     public static func tagProblem(_ def: TagDef, list: [TagDef], except: String? = nil) -> String? {
-        if let named = nameProblem(def.name, list: list, except: except) { return named }
-        if def.values.isEmpty { return "A tag needs at least one value." }
+        if let kind = def.kind, kind != .date, kind != .person, !kind.isAutomatic {
+            return "A tag takes one of its values, a date or a person."
+        }
+        if let auto = TagKind.automatic.first(where: { $0.kind == def.kind }) {
+            if def.name != auto.name { return "The tag that shows \(auto.says) is called \(auto.name)." }
+            let renamed = { (d: TagDef) in except.map { same(d.name, $0) } ?? false }
+            if list.contains(where: { same($0.name, auto.name) && !renamed($0) }) { return "\(auto.name) is already shown." }
+        } else if let named = nameProblem(def.name, list: list, except: except) {
+            return named
+        }
+        if def.kind == nil && def.values.isEmpty { return "A tag needs at least one value." }
+        if def.kind == .date && !def.values.isEmpty { return "A date tag has no values: a note holds a day." }
+        if def.kind == .person && !def.values.isEmpty { return "A person tag has no values: a note holds a person." }
+        if def.isAutomatic && !def.values.isEmpty { return "\(def.name) has no values." }
         for i in def.values.indices {
             if let wrong = valueProblem(def.values[i], others: Array(def.values[..<i])) { return wrong }
         }
@@ -416,12 +521,87 @@ public enum Tags {
 
     /* ---------- Search ---------- */
 
+    /// A filter of a tag that compares days (`comparesDays`) from what
+    /// follows its name: a day, or `<`, `<=`, `>`, `>=` or `!=` and a day, in
+    /// any words `Dates.named` reads ("today", "friday", "dec 20",
+    /// "2026-12-20"), on the day `today`. The day is written "2026-12-20";
+    /// words that name none are kept as typed, and find nothing.
+    public static func dayFilter(name: String, typed: String, today: Day) -> TagFilter {
+        let (op, rest) = compared(typed, among: TagCompare.allCases)
+        let value = Dates.named(rest, today: today).map(Dates.iso) ?? rest
+        return TagFilter(name: name, value: value, op: op)
+    }
+
+    /// A filter of `def` from what follows its name, `=` gone: a day for one
+    /// that compares days (`dayFilter`), else a value — spelled as the list
+    /// spells it — with `!=` before it for any other. Another comparison is
+    /// part of the value.
+    public static func tagFilter(_ def: TagDef, typed: String, today: Day) -> TagFilter {
+        if def.comparesDays { return dayFilter(name: def.name, typed: typed, today: today) }
+        let (op, rest) = compared(typed, among: [.other])
+        return TagFilter(name: def.name, value: def.values.first { same($0, rest) } ?? rest, op: op)
+    }
+
+    /// The comparison `typed` starts with, of `ops`, longest first, and what
+    /// follows it, its spaces gone: `/^(<=|>=|!=|<|>)?\s*(.*)$/s`.
+    private static func compared(_ typed: String, among ops: [TagCompare]) -> (TagCompare?, String) {
+        let t = jsTrim(typed)
+        let op = ops.sorted { $0.rawValue.count > $1.rawValue.count }.first { t.hasPrefix($0.rawValue) }
+        guard let op else { return (nil, t) }
+        let rest = Array(t.unicodeScalars.dropFirst(op.rawValue.unicodeScalars.count))
+        let from = rest.firstIndex { !isSpace($0) } ?? rest.count
+        return (op, String(String.UnicodeScalarView(rest[from...])))
+    }
+
+    /// Whether the day `held` (a line's value) is `op` the day `asked`: both
+    /// must be days written "2026-12-20", which compare as text.
+    public static func dayHolds(_ held: String, _ op: TagCompare, _ asked: String) -> Bool {
+        guard Dates.day(iso: held) != nil, Dates.day(iso: asked) != nil else { return false }
+        switch op {
+        case .other: return held != asked
+        case .before: return held < asked
+        case .notAfter: return held <= asked
+        case .after: return held > asked
+        case .notBefore: return held >= asked
+        }
+    }
+
+    /// Whether a note's value for a tag (nil: it has none) holds a filter.
+    /// `!=` asks for another value, so a note with none holds no filter.
+    public static func valueHolds(_ held: String?, _ f: TagFilter) -> Bool {
+        guard let held else { return false }
+        guard let value = f.value else { return f.op == nil }
+        switch f.op {
+        case nil: return same(held, value)
+        case .other: return !same(held, value)
+        case let op?: return dayHolds(held, op, value)
+        }
+    }
+
+    /// Why a filter of `def` asks for nothing a note can hold (a sentence),
+    /// or nil. Only a tag that compares days takes `<`, `<=`, `>` and `>=`,
+    /// and its value must then be a day written "2026-12-20".
+    public static func filterProblem(_ def: TagDef, _ f: TagFilter) -> String? {
+        if let op = f.op, f.value == nil { return "\(def.name)\(op.rawValue) needs a value after it." }
+        if let op = f.op, op != .other, !def.comparesDays {
+            return "\(def.name) is not a date: only = and != ask for its values."
+        }
+        if def.comparesDays, let value = f.value, Dates.day(iso: value) == nil {
+            return "\(def.name) takes a day, as 2026-12-20, today, tomorrow, friday or \"dec 20\": \"\(value)\" is none."
+        }
+        return nil
+    }
+
     /// A search box's text, split into the words a search looks for and its
     /// tag tokens: `name:value`, either side in double quotes when it holds
-    /// a space (`status:"In progress"`). Only a listed tag's name makes a
-    /// token; any other `x:y` is text. Values are spelled as the list spells
-    /// them. With no token, the text is the query as typed.
-    public static func searchQuery(_ q: String, list: [TagDef]) -> (text: String, tags: [TagFilter]) {
+    /// a space (`status:"In progress"`). Only a listed tag's name, or an
+    /// automatic one's, makes a token; any other `x:y` is text. `!=` before
+    /// a value asks for the notes with another (`status:!=Done`). Values are
+    /// spelled as the list spells them; a date's is a day, with `<`, `<=`,
+    /// `>` or `>=` before it to ask for the days before or after
+    /// (`due:<today`, `due:>="dec 20"`), read on the day `today`
+    /// (`tagFilter`). With no token, the text is the query as typed.
+    public static func searchQuery(_ q: String, list: [TagDef], today: Day) -> (text: String, tags: [TagFilter]) {
         let s = Scalars(q)
         var words: [String] = []
         var i = 0
@@ -444,19 +624,19 @@ public enum Tags {
         var tags: [TagFilter] = []
         var text: [String] = []
         for word in words {
-            guard let found = token(word), let def = list.first(where: { same($0.name, found.name) }) else {
+            guard let found = token(word), let def = tagNamed(found.name, list: list) else {
                 text.append(word)
                 continue
             }
-            let value = jsTrim(found.value)
-            tags.append(TagFilter(name: def.name, value: def.values.first { same($0, value) } ?? value))
+            tags.append(tagFilter(def, typed: (found.op?.rawValue ?? "") + jsTrim(found.value), today: today))
         }
         return tags.isEmpty ? (jsTrim(q), tags) : (text.joined(separator: " "), tags)
     }
 
-    /// A word that is `name:value`, either side in double quotes:
-    /// `/^(?:"([^"]+)"|([^\s:"]+)):(?:"([^"]+)"|([^\s"]+))$/`.
-    private static func token(_ word: String) -> (name: String, value: String)? {
+    /// A word that is `name:value`, either side in double quotes, a
+    /// comparison before the value:
+    /// `/^(?:"([^"]+)"|([^\s:"]+)):(<=|>=|!=|<|>)?(?:"([^"]+)"|([^\s"]+))$/`.
+    private static func token(_ word: String) -> (name: String, op: TagCompare?, value: String)? {
         let s = Scalars(word)
         var at: Int
         let name: String
@@ -472,12 +652,25 @@ public enum Tags {
         }
         guard at < s.count, s[at] == ":" else { return nil }
         at += 1
+        // The comparison, longest first; the regex gives it back when the
+        // value after it can't match without it (`status:<` is no token).
+        let rest = s.string(at)
+        let ops = TagCompare.allCases.sorted { $0.rawValue.count > $1.rawValue.count }.filter { rest.hasPrefix($0.rawValue) }
+        for op in ops + [nil] {
+            if let value = tokenValue(s, from: at + (op?.rawValue.unicodeScalars.count ?? 0)) { return (name, op, value) }
+        }
+        return nil
+    }
+
+    /// The value of a token from `at` to its end: one in double quotes, or
+    /// a run of anything but spaces and quotes.
+    private static func tokenValue(_ s: Scalars, from at: Int) -> String? {
         if at < s.count, s[at] == "\"" {
             guard let close = s.find("\"", from: at + 1), close > at + 1, close == s.count - 1 else { return nil }
-            return (name, s.string(at + 1, close))
+            return s.string(at + 1, close)
         }
         guard at < s.count, !(at..<s.count).contains(where: { isSpace(s[$0]) || s[$0] == "\"" }) else { return nil }
-        return (name, s.string(at))
+        return s.string(at)
     }
 
     /// Whether a note's text has the tags a search asks for.
@@ -485,8 +678,7 @@ public enum Tags {
         if filters.isEmpty { return true }
         let lines = keyedLines(text)
         return filters.allSatisfy { filter in
-            guard let line = lines.first(where: { same($0.key, filter.name) }), let value = line.value else { return false }
-            return filter.value.map { same(value, $0) } ?? true
+            valueHolds(lines.first(where: { same($0.key, filter.name) })?.value, filter)
         }
     }
 }

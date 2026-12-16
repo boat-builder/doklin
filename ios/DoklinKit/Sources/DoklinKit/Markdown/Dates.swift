@@ -8,8 +8,8 @@
 // date is text, and tells nobody.
 //
 // A port of src/docDates.ts (`dateWords`, `datesFor`, `dateBegun`,
-// `todayHere`): change both; verify-harness/dates-fixture.json holds them
-// to it. The note's own list is the editor's page's (src/ios-editor/), so
+// `todayHere`, and a date tag's `isoDay`, `dayOfIso` and `dayNamed`):
+// change both; verify-harness/dates-fixture.json holds them to it. The note's own list is the editor's page's (src/ios-editor/), so
 // only a comment's fields ask here.
 
 import Foundation
@@ -206,6 +206,56 @@ public enum Dates {
         if parts.count == 1 { return true }
         if parts.count == 2 { return parts[1].isEmpty || digits(parts[1], 1, 2) != nil }
         return digits(parts[1], 1, 2) != nil && parts[2].count <= 4 && parts[2].allSatisfy(isDigit)
+    }
+
+    /* ---------- A day in a date tag's line, and the words that name one ---------- */
+
+    /// A day as a date tag's line holds it: "2026-12-20", the date YAML and
+    /// every Markdown tool read, which sorts as text.
+    public static func iso(_ d: Day) -> String {
+        func pad(_ n: Int, _ width: Int) -> String {
+            let digits = String(n)
+            return String(repeating: "0", count: max(0, width - digits.count)) + digits
+        }
+        return "\(pad(d.year, 4))-\(pad(d.month, 2))-\(pad(d.day, 2))"
+    }
+
+    /// The day a line's value holds, when it is a day written "2026-12-20"
+    /// that exists: nothing else is one.
+    public static func day(iso value: String) -> Day? {
+        let parts = Substring(value).unicodeScalars.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let year = digits(parts[0], 4, 4), let month = digits(parts[1], 2, 2), let day = digits(parts[2], 2, 2)
+        else { return nil }
+        let d = Day(year: year, month: month, day: day)
+        return exists(d) ? d : nil
+    }
+
+    /// The day `words` name, whole: a day written "2026-12-20", `today`,
+    /// `tomorrow`, `yesterday`, a weekday (the next one, as the `@` list's),
+    /// the words the `@` list writes ("December 20, 2026"), or a date typed as
+    /// it reads one ("dec 20", "20/12/2026"). Any case. Where a filter or a
+    /// date tag's picker takes words; never a part of a word, which only the
+    /// `@` list offers from.
+    public static func named(_ words: String, today: Day) -> Day? {
+        let q = spaced(words).trimmingCharacters(in: CharacterSet(charactersIn: " "))
+        if let iso = day(iso: q) { return iso }
+        let low = q.lowercased()
+        if low == "today" { return today }
+        if low == "tomorrow" { return plus(today, 1) }
+        if low == "yesterday" { return plus(today, -1) }
+        for ahead in 1...7 {
+            let d = plus(today, ahead)
+            if weekdays[weekday(d)].lowercased() == low { return d }
+        }
+        // The words the `@` list writes: "December 20, 2026".
+        let parts = q.unicodeScalars.split(separator: " ", omittingEmptySubsequences: false)
+        if parts.count == 3, letters(parts[0]), parts[1].last == ",",
+           let dayWritten = digits(parts[1].dropLast(), 1, 2), let year = digits(parts[2], 4, 4) {
+            let d = Day(year: year, month: month(named: String(parts[0])), day: dayWritten)
+            return d.month > 0 && exists(d) ? d : nil
+        }
+        return typed(q, today)
     }
 
     /// Today, as this device has it.

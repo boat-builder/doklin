@@ -1,7 +1,7 @@
 // Dates a comment's field offers, held to the cases the Mac's rules are
 // (verify-harness/dates-fixture.json, which verify-harness/people.test.mjs
-// checks the TypeScript against): what a query offers on a day, and which
-// queries are the start of a typed date.
+// checks the TypeScript against): what a query offers on a day, which
+// queries are the start of a typed date, and the day a date tag's words name.
 
 import XCTest
 @testable import DoklinKit
@@ -12,8 +12,10 @@ final class DatesTests: XCTestCase {
         struct Offer: Decodable, Equatable { let label: String; let hint: String; let words: String }
         struct Offers: Decodable { let q: String; let today: Today; let offers: [Offer] }
         struct Begun: Decodable { let q: String; let begun: Bool }
+        struct Named: Decodable { let words: String; let today: Today; let day: String? }
         let offers: [Offers]
         let begun: [Begun]
+        let named: [Named]
     }
 
     private static let fixture: Fixture = {
@@ -41,6 +43,20 @@ final class DatesTests: XCTestCase {
         for c in Self.fixture.begun {
             XCTAssertEqual(Dates.begun(c.q), c.begun, "\"\(c.q)\"")
         }
+    }
+
+    func testWordsNameTheDayTheMacsDo() {
+        XCTAssertFalse(Self.fixture.named.isEmpty)
+        for c in Self.fixture.named {
+            let today = Day(year: c.today.year, month: c.today.month, day: c.today.day)
+            let got = Dates.named(c.words, today: today)
+            XCTAssertEqual(got.map(Dates.iso), c.day, "\"\(c.words)\" on \(Dates.words(today))")
+            // The day it names is a day a line holds, and back.
+            if let got { XCTAssertEqual(Dates.day(iso: Dates.iso(got)), got) }
+        }
+        XCTAssertEqual(Dates.iso(Day(year: 999, month: 1, day: 5)), "0999-01-05")
+        XCTAssertNil(Dates.day(iso: "2026-1-05"))
+        XCTAssertNil(Dates.day(iso: "２０２６-01-05"), "digits are ASCII ones")
     }
 
     func testADateIsWrittenAsWords() {

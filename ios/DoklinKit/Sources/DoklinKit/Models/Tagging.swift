@@ -115,6 +115,7 @@ extension Workspace {
     private func setTag(at: String, _ def: TagDef) async throws {
         var fields: [String: JSONValue] = ["name": .string(def.name), "values": .strings(def.values)]
         if let desc = def.desc { fields["desc"] = .string(desc) }
+        if let kind = def.kind { fields["kind"] = .string(kind.rawValue) }
         try await Engine.shared.run("cloud_set_tag", ["root": .string(root), "at": .string(at), "def": .object(fields)])
     }
 
@@ -164,10 +165,10 @@ extension Workspace {
         }
         let twoNames = edit.renamesTag && !Tags.same(edit.from, edit.def.name)
         return await changeList {
-            try await setTag(at: edit.from, TagDef(name: edit.def.name, values: both, desc: edit.def.desc))
+            try await setTag(at: edit.from, TagDef(name: edit.def.name, values: both, desc: edit.def.desc, kind: edit.def.kind))
             // The engine refuses a tag more than a list holds: then the old
             // name goes now.
-            if twoNames { try? await setTag(at: edit.from, TagDef(name: edit.from, values: both)) }
+            if twoNames { try? await setTag(at: edit.from, TagDef(name: edit.from, values: both, kind: edit.def.kind)) }
         }
     }
 

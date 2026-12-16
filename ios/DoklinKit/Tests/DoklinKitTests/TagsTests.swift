@@ -31,13 +31,24 @@ final class TagsTests: XCTestCase {
     private func string(_ value: Any?) -> String? { value as? String }
 
     private func def(_ value: [String: Any]) -> TagDef {
-        TagDef(name: value["name"] as! String, values: value["values"] as! [String], desc: value["desc"] as? String)
+        TagDef(
+            name: value["name"] as! String, values: value["values"] as! [String], desc: value["desc"] as? String,
+            kind: (value["kind"] as? String).map(TagKind.init(rawValue:))
+        )
+    }
+
+    /// The fixture's day, which a query's words are read on.
+    private var today: Day {
+        let t = Self.fixture["today"] as! [String: Int]
+        return Day(year: t["year"]!, month: t["month"]!, day: t["day"]!)
     }
 
     private func defs(_ value: Any?) -> [TagDef] { (value as? [[String: Any]] ?? []).map(def) }
 
     private func filters(_ value: Any?) -> [TagFilter] {
-        (value as? [[String: Any]] ?? []).map { TagFilter(name: $0["name"] as! String, value: $0["value"] as? String) }
+        (value as? [[String: Any]] ?? []).map {
+            TagFilter(name: $0["name"] as! String, value: $0["value"] as? String, op: ($0["op"] as? String).map { TagCompare(rawValue: $0)! })
+        }
     }
 
     func testKeyedLines() {
@@ -109,6 +120,34 @@ final class TagsTests: XCTestCase {
         }
     }
 
+    /// What a filter asks for that no note can hold, said as the domain says
+    /// it to an agent (cloud-worker/src/tagList.ts reads src/tags.ts's).
+    func testAFilterThatAsksForNothing() {
+        let due = TagDef(name: "due", values: [], kind: .date)
+        let status = TagDef(name: "status", values: ["Done"])
+        XCTAssertNil(Tags.filterProblem(due, TagFilter(name: "due", value: "2026-12-20", op: .before)))
+        XCTAssertEqual(Tags.filterProblem(status, TagFilter(name: "status", value: "Done", op: .before)), "status is not a date: only = and != ask for its values.")
+        XCTAssertNil(Tags.filterProblem(status, TagFilter(name: "status", value: "Done", op: .other)))
+        XCTAssertEqual(
+            Tags.filterProblem(due, TagFilter(name: "due", value: "soon")),
+            "due takes a day, as 2026-12-20, today, tomorrow, friday or \"dec 20\": \"soon\" is none."
+        )
+        XCTAssertEqual(Tags.filterProblem(due, TagFilter(name: "due", value: nil, op: .other)), "due!= needs a value after it.")
+        // An automatic tag is every document's, listed or not.
+        XCTAssertEqual(Tags.tagNamed("edited BY", list: []), TagDef(name: "Edited by", values: [], kind: .editedBy))
+        XCTAssertNil(Tags.tagNamed("updated", list: []))
+        XCTAssertNil(Tags.noteTag(TagDef(name: "Edited", values: [], kind: .edited), value: "yesterday"))
+    }
+
+    /// A list's kind is kept as the engine keeps it: one this app doesn't
+    /// know reads, and writes back, as it was.
+    func testAKindIsKeptAsWritten() throws {
+        let read = try JSONDecoder().decode([TagDef].self, from: Data(#"[{"name":"due","values":[],"kind":"date"},{"name":"s","values":["a"]},{"name":"x","values":[],"kind":"later"}]"#.utf8))
+        XCTAssertEqual(read.map(\.kind), [.date, nil, TagKind(rawValue: "later")])
+        let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(read)) as! [[String: Any]]
+        XCTAssertEqual(back.map { $0["kind"] as? String }, ["date", nil, "later"])
+    }
+
     /// The limits are src/tags.ts's, which the engine reads too.
     func testTheLimitsAreTheMacs() throws {
         let source = try String(contentsOf: Self.repo.appendingPathComponent("src/tags.ts"), encoding: .utf8)
@@ -123,7 +162,7 @@ final class TagsTests: XCTestCase {
     func testSearchQuery() {
         for c in cases("query") {
             let q = string(c["q"])!
-            let got = Tags.searchQuery(q, list: defs(c["list"]))
+            let got = Tags.searchQuery(q, list: defs(c["list"]), today: today)
             XCTAssertEqual(got.text, string(c["text"]), "query text of \(q.debugDescription)")
             XCTAssertEqual(got.tags, filters(c["tags"]), "query tags of \(q.debugDescription)")
         }
