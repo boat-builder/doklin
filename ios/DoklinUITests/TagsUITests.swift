@@ -4,8 +4,12 @@
 // Settings' Tags, which lists the tag, and that value renamed there, which
 // changes the note to match; the note found by its tag in Search; and a
 // tag that takes a day, made from the note, shown as "Dec 16" and set to
-// tomorrow from its chip; and a tag that takes a person, made from the note
-// for nobody yet, then set to the person at this iPhone from Tag.
+// tomorrow from its chip; a tag that takes a person, made from the note
+// for nobody yet, then set to the person at this iPhone from Tag; the
+// note's Info, saying when it was made and last edited and by whom; Edited
+// by switched on in Settings and shown on the note as a chip nobody sets;
+// and the note found by when it was edited, the results in the order it
+// was made.
 
 import XCTest
 
@@ -99,5 +103,36 @@ final class TagsUITests: UITestCase {
         expect(app.buttons["Me"], "Me under Lead").tap()
         expect(app.buttons["Lead, Sherin"], "the chip, with the person at this iPhone")
         record("a person tag, set")
+
+        // Info: when the note was made and last edited, and by whom.
+        marked("more").tap()
+        expect(marked("info"), "Info in More").tap()
+        let edited = expect(marked("info-edited"), "Info's Edited")
+        XCTAssertTrue(edited.label.contains("by you"), "who last edited it, in \(edited.label)")
+        let created = expect(marked("info-created"), "Info's Created")
+        XCTAssertFalse(created.label.contains("Not recorded"), "when it was made, in \(created.label)")
+        record("a note's info")
+        expect(app.buttons["Done"], "Info's Done").tap()
+
+        // Edited by, switched on in Settings' Tags: a chip on the note that
+        // nobody sets.
+        setting("Tags")
+        tick(reveal(marked("tags-auto-editedBy"), "Show Edited by in Settings' Tags"))
+        record("an automatic tag, switched on")
+        browse()
+        reveal(marked("entry-Ideas"), "the Ideas note").tap()
+        XCTAssertEqual(expect(marked("tag-Edited by"), "the note's Edited by chip").label, "Edited by, you")
+        record("an automatic tag, on a note")
+
+        // Search finds it by when it was edited, and lists by when it was made.
+        tab("Search")
+        let field = expect(app.searchFields.firstMatch, "the search field")
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "edited:today", into: field)
+        expect(marked("result-Ideas"), "the note, found by when it was edited")
+        expect(marked("search-order"), "the order menu").tap()
+        expect(app.buttons["Oldest created"], "Oldest created in the order menu").tap()
+        let found = expect(marked("result-Ideas"), "the note, in the order it was made")
+        XCTAssertTrue(found.label.contains("Created"), "when it was made, in \(found.label)")
+        record("search, by an automatic tag")
     }
 }

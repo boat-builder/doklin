@@ -25,36 +25,67 @@ struct TagActions {
 }
 
 /// A note's tags, right below its title, as the Mac shows them
-/// (src/TagsRow.tsx): a chip per tag in the list's order, then *Tag*. A
+/// (src/TagsRow.tsx): a chip per tag in the list's order, the automatic
+/// ones the list shows among them (nobody sets those: no menu), then *Tag*. A
 /// chip's menu sets the value (a date tag's: today, tomorrow, or a day from
 /// the calendar; a person tag's: me, or a person found in a list), removes
 /// the tag or edits it; *Tag* offers the tags the note lacks, and *New
 /// tag…*. A value the list lacks, or a date tag's line that isn't a day,
 /// shows dashed; a day shows as "Dec 20"; a person as their name now, grey
-/// once removed. A note with no tags has no row: *Add tag* is in its More
-/// menu.
+/// once removed. A note with no chips has no row: *Add tag* is in its
+/// More menu.
 struct TagsRow: View {
     let tags: [NoteTag]
     let list: [TagDef]
     var actions: TagActions?
+    /// An automatic tag's value for the note (`FactWords.chip`), nil when
+    /// its facts don't say.
+    var auto: (TagDef) -> String? = { _ in nil }
     /// Whom a person tag names, by their name now (`DocumentModel.person`).
     var person: (NoteTag) -> (name: String, gone: Bool)? = { _ in nil }
 
+    private enum Chip: Identifiable {
+        case tag(NoteTag, TagDef)
+        case auto(TagDef, String)
+
+        var id: String {
+            switch self {
+            case .tag(let tag, _): return tag.name
+            case .auto(let def, _): return def.name
+            }
+        }
+    }
+
+    /// In the list's order: the note's tags, and the automatic ones the
+    /// list shows that its facts say.
+    private var chips: [Chip] {
+        list.compactMap { (def: TagDef) -> Chip? in
+            if def.isAutomatic { return self.auto(def).map { Chip.auto(def, $0) } }
+            return tags.first { $0.name == def.name }.map { Chip.tag($0, def) }
+        }
+    }
+
     var body: some View {
-        if !tags.isEmpty {
+        let shown = chips
+        if !shown.isEmpty {
             ChipFlow {
-                ForEach(tags, id: \.name) { tag in
-                    let def = list.first { $0.name == tag.name }
-                    if let actions, let def {
-                        Menu {
-                            TagMenus.values(of: def, current: tag, actions: actions)
-                        } label: {
-                            TagChip(tag: tag, def: def, person: person(tag))
-                        }
-                        .accessibilityIdentifier("tag-\(tag.name)")
-                    } else {
-                        TagChip(tag: tag, def: def, person: person(tag))
+                ForEach(shown) { chip in
+                    switch chip {
+                    case .auto(let def, let value):
+                        AutoChip(name: def.name, value: value)
+                            .accessibilityIdentifier("tag-\(def.name)")
+                    case .tag(let tag, let def):
+                        if let actions {
+                            Menu {
+                                TagMenus.values(of: def, current: tag, actions: actions)
+                            } label: {
+                                TagChip(tag: tag, def: def, person: person(tag))
+                            }
                             .accessibilityIdentifier("tag-\(tag.name)")
+                        } else {
+                            TagChip(tag: tag, def: def, person: person(tag))
+                                .accessibilityIdentifier("tag-\(tag.name)")
+                        }
                     }
                 }
                 if let actions {
@@ -104,6 +135,27 @@ struct TagChip: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tag.known ? "\(tag.name), \(value)" : "\(tag.name), \(value), \(why)")
+    }
+}
+
+/// An automatic tag, as a chip nobody sets: outlined, with no menu.
+struct AutoChip: View {
+    let name: String
+    let value: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(name).foregroundStyle(Theme.text3)
+            Text(value).foregroundStyle(Theme.text1)
+        }
+        .font(.subheadline)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .overlay { Capsule().strokeBorder(Theme.border) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(value)")
+        .accessibilityHint("Every document has it, and nobody sets it.")
     }
 }
 

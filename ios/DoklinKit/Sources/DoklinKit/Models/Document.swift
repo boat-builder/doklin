@@ -55,6 +55,9 @@ public final class DocumentModel {
     public private(set) var linkedFrom: [LinkedNote] = []
     /// How often they were asked for: only the last answer is taken.
     private var linkersAsked = 0
+    /// When it was made and last changed, and by whom: its automatic tags.
+    public private(set) var facts: DocFacts?
+    private var factsAsked = 0
 
     public init(workspace: Workspace, path: String) {
         self.workspace = workspace
@@ -246,6 +249,19 @@ public final class DocumentModel {
         guard asked == linkersAsked else { return }
         let notes = LinkedFrom.notes(at: paths)
         if notes != linkedFrom { linkedFrom = notes }
+    }
+
+    /* ---------- Its automatic tags ---------- */
+
+    /// Ask the engine when it was made and last changed, and by whom
+    /// (`Workspace.facts`). What was said stays when the engine can't say.
+    public func loadFacts() async {
+        guard isNote || kind == .html else { return }
+        factsAsked += 1
+        let asked = factsAsked
+        let all = await workspace.facts()
+        guard asked == factsAsked, let found = all[path] else { return }
+        if found != facts { facts = found }
     }
 
     /* ---------- What was read ---------- */

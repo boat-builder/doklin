@@ -20,9 +20,9 @@
 // the note's, shown marked and never dropped. Matching is case-insensitive
 // everywhere, and what shows is the list's spelling.
 //
-// Held to verify-harness/tags-fixture.json with src/tags.ts, the Mac's
-// search in Rust (src-tauri/src/tags.rs) and the sync engine
-// (engine/src/cloud/tags.rs): change all four. The text is worked on as
+// Held to verify-harness/tags-fixture.json with src/tags.ts and the sync
+// engine (engine/src/cloud/tags.rs), which the Mac's search reads notes
+// with: change all three. The text is worked on as
 // unicode scalars, which is what the TypeScript counts a character as where
 // it counts them, and never splits `\r\n`.
 
@@ -116,22 +116,71 @@ public enum TagCompare: String, Equatable, Hashable, Sendable, CaseIterable {
     case other = "!="
 }
 
+/// When a day begins and the next one does where whoever asks is, in ms:
+/// what a time is compared with for a filter of Created or Edited.
+public struct DaySpan: Equatable, Hashable, Sendable {
+    public let start: Int64
+    public let next: Int64
+
+    public init(start: Int64, next: Int64) {
+        self.start = start
+        self.next = next
+    }
+}
+
 /// A search's tag token: notes whose tag holds `value`, or (nil) that have
 /// the tag at all. With `op`: `!=`, notes whose tag holds another value;
 /// else a date tag's, notes whose day is before or after `value`, a day
-/// written "2026-12-20". `person`: a person tag's, the member id of whom
-/// `value` names (`Tags.personFilters`), held to whom a note's line names.
+/// written "2026-12-20". `person`: a person tag's, or Created by's or
+/// Edited by's, the member id of whom `value` names (`Tags.personFilters`),
+/// held to whom a note's line names. `span`: Created's or Edited's, the day
+/// `value` is where the asker is (`Tags.withSpans`): a time is compared
+/// with that whole day.
 public struct TagFilter: Equatable, Hashable, Sendable {
     public let name: String
     public let value: String?
     public let op: TagCompare?
     public let person: String?
+    public let span: DaySpan?
 
-    public init(name: String, value: String?, op: TagCompare? = nil, person: String? = nil) {
+    public init(name: String, value: String?, op: TagCompare? = nil, person: String? = nil, span: DaySpan? = nil) {
         self.name = name
         self.value = value
         self.op = op
         self.person = person
+        self.span = span
+    }
+}
+
+/// When a document was made and last changed, and by whom (member ids or
+/// agents'). Nil where nothing says: a file made before the domain kept
+/// its making. The engine's `DocFacts` (`cloud_facts`).
+public struct DocFacts: Codable, Equatable, Hashable, Sendable {
+    public let created: Int64?
+    public let createdBy: String?
+    public let edited: Int64?
+    public let editedBy: String?
+
+    public init(created: Int64?, createdBy: String?, edited: Int64?, editedBy: String?) {
+        self.created = created
+        self.createdBy = createdBy
+        self.edited = edited
+        self.editedBy = editedBy
+    }
+}
+
+/// One file of a document, as the file list's row says.
+public struct FileFacts: Equatable, Sendable {
+    public let made: Int64?
+    public let madeBy: String?
+    public let mtime: Int64?
+    public let by: String?
+
+    public init(made: Int64?, madeBy: String?, mtime: Int64?, by: String?) {
+        self.made = made
+        self.madeBy = madeBy
+        self.mtime = mtime
+        self.by = by
     }
 }
 
@@ -689,16 +738,84 @@ public enum Tags {
         return s.string(at)
     }
 
-    /// Whether a note's text has the tags a search asks for. `records`: the
-    /// person records of its sidecar, which a filter of a person reads.
-    public static func matches(_ text: String, _ filters: [TagFilter], records: [PersonRecord] = []) -> Bool {
+    /// Whether a document has the tags a search asks for: its text's lines
+    /// (none for a document with no markdown), and for the four automatic
+    /// tags its `facts`, which a document whose making nobody recorded has
+    /// none of. `records`: the person records of its sidecar, which a filter
+    /// of a person reads.
+    public static func matches(_ text: String, _ filters: [TagFilter], records: [PersonRecord] = [], facts: DocFacts? = nil) -> Bool {
         if filters.isEmpty { return true }
         let lines = keyedLines(text)
         let filed = filedPeople(records)
         return filters.allSatisfy { filter in
+            if autoKind(named: filter.name) != nil { return factsHold(facts, filter) }
             let held = lines.first(where: { same($0.key, filter.name) })?.value
             return valueHolds(held, filter, member: held.flatMap { filed[Mentions.fold($0)] })
         }
+    }
+
+    /* ---------- The automatic tags ----------
+       Every document's four, from the file list: never a line, never
+       written. A file's row says when it was made and by whom (`made`,
+       `madeBy`, kept by the domain from its first write) and when its text
+       last changed and by whom (`mtime`, `by`; a rename or a move is no
+       change). A document is its markdown and its html: made when the first
+       of them was, changed when the last was. Held to
+       verify-harness/tags-fixture.json with src/tags.ts and the engine:
+       change all three. */
+
+    /// A document's facts from its files: made by whoever made the first of
+    /// them, changed by whoever changed the last; of two at once, the first.
+    public static func factsOf(_ files: [FileFacts]) -> DocFacts {
+        var made: FileFacts?
+        var changed: FileFacts?
+        for f in files {
+            if let at = f.made, made.map({ at < $0.made! }) ?? true { made = f }
+            if let at = f.mtime, changed.map({ at > $0.mtime! }) ?? true { changed = f }
+        }
+        return DocFacts(created: made?.made, createdBy: made?.madeBy, edited: changed?.mtime, editedBy: changed?.by)
+    }
+
+    /// Whether a document's facts hold a filter of an automatic tag. Created
+    /// and Edited compare a time with the whole day the filter names, where
+    /// its asker is (`span`); Created by and Edited by are a person, held as
+    /// a filter of a person tag holds a line.
+    public static func factsHold(_ facts: DocFacts?, _ f: TagFilter) -> Bool {
+        guard let kind = autoKind(named: f.name), let facts else { return false }
+        if kind == .createdBy || kind == .editedBy {
+            let by = kind == .createdBy ? facts.createdBy : facts.editedBy
+            return valueHolds(by, f, member: by)
+        }
+        guard let at = kind == .created ? facts.created : facts.edited else { return false }
+        guard f.value != nil else { return f.op == nil }
+        guard let span = f.span else { return false }
+        switch f.op {
+        case nil: return at >= span.start && at < span.next
+        case .other: return at < span.start || at >= span.next
+        case .before: return at < span.start
+        case .notAfter: return at < span.next
+        case .after: return at >= span.next
+        case .notBefore: return at >= span.start
+        }
+    }
+
+    /// The filters with the span of each day Created or Edited is compared
+    /// with: `spanOf` says when a day begins and the next does where the
+    /// asker is. A value that is no day gets none, and finds nothing.
+    public static func withSpans(_ filters: [TagFilter], spanOf: (Day) -> DaySpan) -> [TagFilter] {
+        filters.map { f in
+            let kind = autoKind(named: f.name)
+            guard kind == .created || kind == .edited, let value = f.value, let day = Dates.day(iso: value) else { return f }
+            return TagFilter(name: f.name, value: value, op: f.op, person: f.person, span: spanOf(day))
+        }
+    }
+
+    /// When a day begins and the next does on this device's clock, in ms.
+    public static func localSpan(_ day: Day, calendar: Calendar = .current) -> DaySpan {
+        let start = calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day)) ?? .distantPast
+        let next = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+        let ms = { (d: Date) in Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+        return DaySpan(start: ms(start), next: ms(next))
     }
 
     /* ---------- People in tags ----------
@@ -747,15 +864,22 @@ public enum Tags {
     /// person who has it, when exactly one person here does, somebody
     /// removed counted, since their name still filters. The value is then
     /// spelled as that person's name is. Any other is left to be held to
-    /// its words.
-    public static func personFilters(_ filters: [TagFilter], list: [TagDef], people: [MentionPerson], me: MentionPerson?) -> [TagFilter] {
+    /// its words. Created by and Edited by are asked the same, and can also
+    /// name one of `agents`, who make and change documents and are put in
+    /// no tag.
+    public static func personFilters(
+        _ filters: [TagFilter], list: [TagDef], people: [MentionPerson], me: MentionPerson?, agents: [MentionPerson] = []
+    ) -> [TagFilter] {
         filters.map { f in
-            guard let value = f.value, tagNamed(f.name, list: list)?.kind == .person else { return f }
+            guard let value = f.value, let kind = tagNamed(f.name, list: list)?.kind,
+                  kind == .person || kind == .createdBy || kind == .editedBy
+            else { return f }
             let key = Mentions.fold(value)
+            let among = kind == .person ? people : people + agents
             let named: [MentionPerson]
-            if key == "me", let me { named = [me] } else { named = people.filter { Mentions.fold($0.name) == key } }
+            if key == "me", let me { named = [me] } else { named = among.filter { Mentions.fold($0.name) == key } }
             guard named.count == 1 else { return f }
-            return TagFilter(name: f.name, value: named[0].name, op: f.op, person: named[0].id)
+            return TagFilter(name: f.name, value: named[0].name, op: f.op, person: named[0].id, span: f.span)
         }
     }
 }

@@ -45,6 +45,8 @@ struct DocumentView: View {
     private let foundLine: Int?
     /// A note just made: it opens in the editor, to be named.
     @State private var naming: Bool
+    /// *Info*, while its sheet is up.
+    @State private var showingInfo = false
     /// The changes since it was read, while they are marked.
     @State private var changesShown = true
     @State private var changeIndex: Int?
@@ -90,6 +92,7 @@ struct DocumentView: View {
                 ShareSheet(workspace: workspace, target: target)
             }
             .sheet(item: $tagSheet) { TagSheetView(sheet: $0, workspace: workspace, toaster: toaster) }
+            .sheet(isPresented: $showingInfo) { InfoSheet(model: model) }
             .sheet(item: $dayPick) { pick in
                 DaySheet(name: pick.name, held: pick.held) { day in Task { await model.setTag(pick.name, to: day) } }
             }
@@ -142,12 +145,15 @@ struct DocumentView: View {
             .toolbar { editingToolbar }
             .toolbar(.hidden, for: .tabBar)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
-            // *Linked from*: asked of the engine when the document shows,
-            // and again whenever a file of the workspace changes, by sync
-            // or by a save here. Not while it is edited: the reader, whose
-            // end the list is at, is away then.
+            // *Linked from*, and when it was made and changed and by whom:
+            // asked of the engine when the document shows, and again
+            // whenever a file of the workspace changes, by sync or by a
+            // save here. Not while it is edited: the reader, whose end the
+            // list is at, is away then, and a save is on its way.
             .task(id: LinkedFromAsk(path: model.path, changes: workspace.changes, reading: session == nil)) {
-                if session == nil { await model.loadLinkedFrom() }
+                guard session == nil else { return }
+                await model.loadLinkedFrom()
+                await model.loadFacts()
             }
     }
 
@@ -364,7 +370,7 @@ struct DocumentView: View {
     /// and what changed, then the rest of the block at its top.
     private var underTitle: some View {
         VStack(alignment: .leading, spacing: 16) {
-            TagsRow(tags: model.tags, list: workspace.tagList, actions: mayTag ? tagActions : nil) { tag in
+            TagsRow(tags: model.tags, list: workspace.tagList, actions: mayTag ? tagActions : nil, auto: { autoValue($0) }) { tag in
                 guard workspace.tag(named: tag.name)?.kind == .person else { return nil }
                 let shown = model.person(of: tag)
                 return (shown.name, shown.gone)
@@ -394,6 +400,12 @@ struct DocumentView: View {
             newTag: { tagSheet = .new(note: model.path) },
             edit: { tagSheet = workspace.tag(named: $0).map(TagSheet.edit) }
         )
+    }
+
+    /// An automatic tag's value on the note's chip, nil when its facts
+    /// don't say.
+    private func autoValue(_ def: TagDef) -> String? {
+        def.kind.flatMap { FactWords.chip($0, model.facts, workspace: workspace) }
     }
 
     /// A person tag set to `person`: what that tells the author first, as a
@@ -795,8 +807,9 @@ struct DocumentView: View {
                 Label("Linked from \(LinkedFrom.count(model.linkedFrom.count))", systemImage: "arrow.turn.up.left")
             }
         }
-        // A note with no tags has no row of chips: its first is added here.
-        if mayTag, model.isNote, model.tags.isEmpty {
+        // A note with no chips has no row of them: its first tag is added
+        // here.
+        if mayTag, model.isNote, model.tags.isEmpty, !workspace.tagList.contains(where: { $0.isAutomatic && autoValue($0) != nil }) {
             Menu {
                 TagMenus.add(workspace.tagList, actions: tagActions)
             } label: {
@@ -830,6 +843,14 @@ struct DocumentView: View {
             } label: {
                 Label("Version history", systemImage: "clock.arrow.circlepath")
             }
+        }
+        if model.isNote || model.kind == .html {
+            Button {
+                showingInfo = true
+            } label: {
+                Label("Info", systemImage: "info.circle")
+            }
+            .accessibilityIdentifier("info")
         }
         if let status = workspace.status, model.isNote || model.kind == .html, let words = publishWords(status) {
             Section {

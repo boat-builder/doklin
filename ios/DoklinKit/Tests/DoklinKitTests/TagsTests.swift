@@ -49,9 +49,17 @@ final class TagsTests: XCTestCase {
         (value as? [[String: Any]] ?? []).map {
             TagFilter(
                 name: $0["name"] as! String, value: $0["value"] as? String, op: ($0["op"] as? String).map { TagCompare(rawValue: $0)! },
-                person: $0["person"] as? String
+                person: $0["person"] as? String,
+                span: ($0["span"] as? [NSNumber]).map { DaySpan(start: $0[0].int64Value, next: $0[1].int64Value) }
             )
         }
+    }
+
+    private func int(_ value: Any?) -> Int64? { (value as? NSNumber)?.int64Value }
+
+    private func facts(_ value: Any?) -> DocFacts? {
+        guard let f = value as? [String: Any] else { return nil }
+        return DocFacts(created: int(f["created"]), createdBy: f["createdBy"] as? String, edited: int(f["edited"]), editedBy: f["editedBy"] as? String)
     }
 
     private func records(_ value: Any?) -> [PersonRecord] {
@@ -75,10 +83,37 @@ final class TagsTests: XCTestCase {
         for c in cases("match") {
             let text = string(c["text"])!
             XCTAssertEqual(
-                Tags.matches(text, filters(c["filters"]), records: records(c["records"])), c["matches"] as? Bool,
+                Tags.matches(text, filters(c["filters"]), records: records(c["records"]), facts: facts(c["facts"])), c["matches"] as? Bool,
                 "match \(c["filters"] ?? "") in \(text.debugDescription)"
             )
         }
+    }
+
+    // A document's four automatic tags from its files' rows, and what a
+    // filter of one finds.
+    func testADocumentsFactsAndTheirFilters() {
+        for c in cases("facts") {
+            let files = (c["files"] as! [[String: Any]]).map {
+                FileFacts(made: int($0["made"]), madeBy: $0["madeBy"] as? String, mtime: int($0["mtime"]), by: $0["by"] as? String)
+            }
+            XCTAssertEqual(Tags.factsOf(files), facts(c["facts"]), "facts of \(c["files"] ?? "")")
+        }
+        for c in cases("auto") {
+            XCTAssertEqual(
+                Tags.factsHold(facts(c["facts"]), filters([c["filter"]!])[0]), c["holds"] as? Bool,
+                "\(c["filter"] ?? "") of \(c["facts"] ?? "nothing")"
+            )
+        }
+        // A day's span here begins at its midnight and ends at the next.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let span = Tags.localSpan(Day(year: 2026, month: 12, day: 16), calendar: calendar)
+        XCTAssertEqual(span, DaySpan(start: 1_797_359_400_000, next: 1_797_445_800_000))
+        let spanned = Tags.withSpans(
+            [TagFilter(name: "edited", value: "2026-12-16", op: .before), TagFilter(name: "Due", value: "2026-12-16"), TagFilter(name: "Created", value: "soon")],
+            spanOf: { Tags.localSpan($0, calendar: calendar) }
+        )
+        XCTAssertEqual(spanned.map(\.span), [span, nil, nil])
     }
 
     // Whom a note's person tags name, and the mentions a save keeps their
@@ -102,7 +137,10 @@ final class TagsTests: XCTestCase {
         for c in cases("who") {
             let people = (c["people"] as! [Any]).compactMap(person)
             XCTAssertEqual(
-                Tags.personFilters(filters(c["filters"]), list: defs(c["list"]), people: people, me: person(c["me"])), filters(c["out"]),
+                Tags.personFilters(
+                    filters(c["filters"]), list: defs(c["list"]), people: people, me: person(c["me"]),
+                    agents: (c["agents"] as? [Any] ?? []).compactMap(person)
+                ), filters(c["out"]),
                 "who \(c["filters"] ?? "") asks for"
             )
         }
@@ -313,5 +351,60 @@ final class TaggingTests: XCTestCase {
         let search = SearchModel(workspace: workspace)
         await search.run("owner:Ada")
         XCTAssertEqual(search.query, "owner:Ada", "a name the list doesn't have is words")
+    }
+
+    // The automatic tags narrow a search by each document's facts, a page's
+    // too, and the results carry them, to be put in order by them.
+    func testTheAutomaticTagsNarrowASearchAndOrderIt() throws {
+        try put("Library/a.md", "---\nstatus: Doing\n---\nThe heron.\n")
+        try put("Library/b.md", "The heron.\n")
+        try put("Library/heron.html", "<p>A page, found by its name.</p>")
+        try put("Library/old.md", "The heron.\n")
+        let facts: [String: DocFacts] = [
+            "Library/a.md": DocFacts(created: 1000, createdBy: "m-1", edited: 5000, editedBy: "a-2"),
+            "Library/b.md": DocFacts(created: 2000, createdBy: "m-2", edited: 3000, editedBy: "m-2"),
+            "Library/heron.html": DocFacts(created: 1500, createdBy: "m-1", edited: 4000, editedBy: "m-1"),
+        ]
+        let files = workspace.files
+        let byMaya = [TagFilter(name: "Created by", value: "Maya Chen", person: "m-1")]
+        XCTAssertEqual(files.search("", in: ["Library"], tags: byMaya, facts: facts).map(\.path), ["Library/a.md", "Library/heron.html"])
+        let span = DaySpan(start: 2500, next: 4500)
+        let editedThen = [TagFilter(name: "edited", value: "2026-12-16", span: span)]
+        XCTAssertEqual(files.search("", in: ["Library"], tags: editedThen, facts: facts).map(\.path), ["Library/b.md", "Library/heron.html"])
+        let both = byMaya + [TagFilter(name: "status", value: "Doing")]
+        XCTAssertEqual(files.search("", in: ["Library"], tags: both, facts: facts).map(\.path), ["Library/a.md"], "a page has no lines")
+
+        let found = files.search("heron", in: ["Library"], facts: facts)
+        XCTAssertEqual(found.first { $0.path == "Library/a.md" }?.facts, facts["Library/a.md"])
+        XCTAssertNil(found.first { $0.path == "Library/old.md" }?.facts)
+        XCTAssertEqual(SearchOrder.editedNew.sorted(found).map(\.path), ["Library/a.md", "Library/heron.html", "Library/b.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.createdOld.sorted(found).map(\.path), ["Library/a.md", "Library/heron.html", "Library/b.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.createdNew.sorted(found).map(\.path), ["Library/b.md", "Library/heron.html", "Library/a.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.found.sorted(found), found)
+    }
+
+    // What a chip, a result and Info say of a document's facts.
+    func testTheFactsInWords() {
+        workspace.directory = [
+            DirectoryPerson(id: "m-1", name: "Maya Chen", person: nil),
+            DirectoryPerson(id: "a-2", name: "Scout", person: "m-1"),
+        ]
+        let now = 10 * 24 * 3600 * 1000
+        let facts = DocFacts(created: 1000, createdBy: "m-1", edited: Int64(now - 3 * 3600 * 1000), editedBy: "a-2")
+        XCTAssertEqual(FactWords.chip(.edited, facts, workspace: workspace, now: now), "3 h ago")
+        XCTAssertEqual(FactWords.chip(.createdBy, facts, workspace: workspace, now: now), "Maya Chen")
+        XCTAssertEqual(FactWords.chip(.editedBy, facts, workspace: workspace, now: now), "Maya’s Scout")
+        XCTAssertEqual(FactWords.chip(.editedBy, nil, workspace: workspace, now: now), nil)
+        XCTAssertEqual(FactWords.line(facts, created: false, workspace: workspace, now: now), "Edited 3 h ago by Maya’s Scout")
+        XCTAssertEqual(FactWords.info(facts, created: false, workspace: workspace, now: now)?.sub, "3 h ago · by Maya’s Scout")
+        let unknown = DocFacts(created: nil, createdBy: nil, edited: 5, editedBy: nil)
+        XCTAssertNil(FactWords.line(unknown, created: true, workspace: workspace, now: now))
+        XCTAssertEqual(FactWords.line(unknown, created: false, workspace: workspace, now: now)?.hasPrefix("Edited "), true)
+        // Another year's day says its year.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let dec16 = 1_797_379_200_000
+        XCTAssertFalse(Clock.agoOrDay(dec16 - 40 * 24 * 3600 * 1000, now: dec16, calendar: calendar).contains("2026"))
+        XCTAssertTrue(Clock.agoOrDay(dec16 - 400 * 24 * 3600 * 1000, now: dec16, calendar: calendar).contains("2025"))
     }
 }

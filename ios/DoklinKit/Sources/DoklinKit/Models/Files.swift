@@ -94,6 +94,15 @@ public struct SearchHit: Hashable, Sendable {
 public struct SearchResult: Hashable, Identifiable, Sendable {
     public let path: String
     public let hits: [SearchHit]
+    /// When it was made and last changed, and by whom, when the search was
+    /// handed them (`Workspace.facts`).
+    public let facts: DocFacts?
+
+    public init(path: String, hits: [SearchHit], facts: DocFacts? = nil) {
+        self.path = path
+        self.hits = hits
+        self.facts = facts
+    }
 
     public var id: String { path }
     public var name: String { DocLinks.stem(of: DocLinks.name(of: path)) }
@@ -439,10 +448,14 @@ public struct WorkspaceFiles: Sendable {
     /// each line it is on, trimmed. A note is read for its text; a page is
     /// found by its name alone (the Mac's `search_workspace` and the worker's
     /// search match the same name). Not other files. `tags` narrows it to
-    /// the notes that have every one (Tags.swift), a person tag's by whom
-    /// the note's sidecar files its name as; with tags and no text, it is
-    /// every such note, by name, with no lines.
-    public func search(_ query: String, in folders: [String], tags: [TagFilter] = [], limit: Int = 2000) -> [SearchResult] {
+    /// the documents that have every one (Tags.swift), a person tag's by
+    /// whom the note's sidecar files its name as, an automatic one's by the
+    /// document's `facts` (by the path of any of its files); with tags and
+    /// no text, it is every such document, by name, with no lines. Each
+    /// result carries its facts.
+    public func search(
+        _ query: String, in folders: [String], tags: [TagFilter] = [], facts: [String: DocFacts] = [:], limit: Int = 2000
+    ) -> [SearchResult] {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty || !tags.isEmpty else { return [] }
         var named: [SearchResult] = []
@@ -463,15 +476,21 @@ public struct WorkspaceFiles: Sendable {
         for row in documents.prefix(limit) {
             var hits: [SearchHit] = []
             let text = row.isHTML ? nil : try? text(row.path)
-            // Only a note has a frontmatter block, and so tags.
-            if !tags.isEmpty, !(text.map { Tags.matches($0, tags, records: byPerson ? people(of: row.path) : []) } ?? false) { continue }
+            let known = facts[row.path]
+            // Only a note has a frontmatter block, and so lines; a page has
+            // the automatic tags alone.
+            if !tags.isEmpty {
+                let lines = row.isHTML ? "" : text
+                let records = byPerson && !row.isHTML ? people(of: row.path) : []
+                guard let lines, Tags.matches(lines, tags, records: records, facts: known) else { continue }
+            }
             if !wanted.isEmpty, let text {
                 for (number, line) in MarkdownLines.split(text).enumerated() where line.lowercased().contains(wanted) {
                     hits.append(SearchHit(line: number, preview: String(line.trimmingCharacters(in: .whitespaces).prefix(200))))
                     if hits.count == 200 { break }
                 }
             }
-            let result = SearchResult(path: row.path, hits: hits)
+            let result = SearchResult(path: row.path, hits: hits, facts: known)
             if wanted.isEmpty || result.name.lowercased().contains(wanted) {
                 named.append(result)
             } else if !hits.isEmpty {

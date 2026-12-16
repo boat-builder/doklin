@@ -450,6 +450,11 @@ export type CloudRecentFile = {
   rev: number;
   /** The space it is in; null for Library. */
   section: string | null;
+  /** When it was made and by whom, as the domain keeps them; for one made
+   *  here that no list carries yet, its time on disk and this device's
+   *  person. Null each for a file from before the domain kept them. */
+  made: number | null;
+  madeBy: string | null;
 };
 
 /** The two halves of an invite found in one paste — either may be missing,
@@ -996,8 +1001,9 @@ export function timeAgo(ms: number, now = Date.now()): string {
 }
 
 /** When something was, as a list says it: how long ago within a week
- *  ("3 h ago", `timeAgo`), else its day ("3 Dec", "3 Dec 2025" in another
- *  year). */
+ *  ("3 h ago", `timeAgo`), else its day ("Dec 3", "Dec 3, 2025" in another
+ *  year, as the locale writes it). The iPhone writes it the same
+ *  (`Clock.agoOrDay`, ios/DoklinKit) — change both. */
 export function agoOrDay(ms: number, now = Date.now()): string {
   if (now - ms < 7 * 24 * 3600 * 1000) return timeAgo(ms, now);
   const at = new Date(ms);

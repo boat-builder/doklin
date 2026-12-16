@@ -35,6 +35,83 @@ public enum SearchScope: Hashable, Sendable {
     }
 }
 
+/// How a search's results are listed: as it found them, or by when each
+/// document was last changed or made, newest or oldest first, one with no
+/// time last. The Mac's `ORDERS` (src/WorkspaceSearch.tsx): change both.
+public enum SearchOrder: String, CaseIterable, Hashable, Sendable {
+    case found
+    case editedNew
+    case editedOld
+    case createdNew
+    case createdOld
+
+    public var label: String {
+        switch self {
+        case .found: return "Best match"
+        case .editedNew: return "Newest edit"
+        case .editedOld: return "Oldest edit"
+        case .createdNew: return "Newest created"
+        case .createdOld: return "Oldest created"
+        }
+    }
+
+    /// Whether it goes by when documents were made.
+    public var byCreated: Bool { self == .createdNew || self == .createdOld }
+
+    /// `results` in this order; of two at the same time, or with none, as
+    /// they were found.
+    public func sorted(_ results: [SearchResult]) -> [SearchResult] {
+        guard self != .found else { return results }
+        let newest = self == .editedNew || self == .createdNew
+        let time = { (r: SearchResult) in byCreated ? r.facts?.created : r.facts?.edited }
+        return results.enumerated().sorted { a, b in
+            switch (time(a.element), time(b.element)) {
+            case let (x?, y?) where x != y: return newest ? x > y : x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+}
+
+/// A document's automatic tags in words: a chip's value (the Mac's
+/// TagsRow `autoShown`), a result's line (WorkspaceSearch's `FactsLine`) and
+/// Info's rows (InfoDialog.tsx).
+@MainActor
+public enum FactWords {
+    /// An automatic tag's value, as its chip says it: "3 h ago", "Nov 6",
+    /// "Maya Chen", "you". Nil when the facts don't say.
+    public static func chip(_ kind: TagKind, _ facts: DocFacts?, workspace: Workspace, now: Int = Clock.now) -> String? {
+        guard let facts else { return nil }
+        switch kind {
+        case .created: return facts.created.map { Clock.agoOrDay(Int($0), now: now) }
+        case .edited: return facts.edited.map { Clock.agoOrDay(Int($0), now: now) }
+        case .createdBy: return facts.createdBy.map { workspace.whoWords($0, sentence: false) }
+        case .editedBy: return facts.editedBy.map { workspace.whoWords($0, sentence: false) }
+        default: return nil
+        }
+    }
+
+    /// When a result was last edited and by whom, or made (`created`):
+    /// "Edited 3 h ago by Maya". Nil when the facts don't say.
+    public static func line(_ facts: DocFacts?, created: Bool, workspace: Workspace, now: Int = Clock.now) -> String? {
+        guard let facts, let at = created ? facts.created : facts.edited else { return nil }
+        let lead = "\(created ? "Created" : "Edited") \(Clock.agoOrDay(Int(at), now: now))"
+        guard let by = created ? facts.createdBy : facts.editedBy else { return lead }
+        return "\(lead) by \(workspace.whoWords(by, sentence: false))"
+    }
+
+    /// Info's row for when it was made (`created`) or last changed: the day
+    /// and time, then how long ago and by whom. Nil when nothing says.
+    public static func info(_ facts: DocFacts?, created: Bool, workspace: Workspace, now: Int = Clock.now) -> (at: String, sub: String)? {
+        guard let facts, let at = created ? facts.created : facts.edited else { return nil }
+        let date = Date(timeIntervalSince1970: Double(at) / 1000)
+        let by = (created ? facts.createdBy : facts.editedBy).map { " · by \(workspace.whoWords($0, sentence: false))" } ?? ""
+        return (date.formatted(date: .abbreviated, time: .shortened), Clock.agoOrDay(Int(at), now: now) + by)
+    }
+}
+
 /// One line a search found, cut to show the words around what was found.
 public struct SearchSnippet: Equatable, Sendable {
     public let before: String
@@ -82,13 +159,18 @@ public final class SearchModel {
     /// The tags that were last searched for.
     public private(set) var tags: [TagFilter] = []
     public var scope: SearchScope = .all
+    public var order: SearchOrder = .found
     @ObservationIgnored private var asked = 0
 
     public init(workspace: Workspace) {
         self.workspace = workspace
     }
 
-    private var shown: [SearchResult] { results.filter(scope.keeps) }
+    private var shown: [SearchResult] { order.sorted(results.filter(scope.keeps)) }
+
+    /// Whether anything found says when it was made or changed: only then
+    /// can it be put in that order.
+    public var hasFacts: Bool { results.contains { $0.facts != nil } }
 
     /// A search for tags alone: every note that has them, by name.
     public var onlyTags: Bool { query.isEmpty && !tags.isEmpty }
@@ -122,7 +204,10 @@ public final class SearchModel {
         let query = split.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let people = workspace.mentionable
         let me = people.first { $0.id == workspace.status?.meId }
-        let tags = Tags.personFilters(split.tags, list: list, people: people, me: me)
+        let tags = Tags.withSpans(
+            Tags.personFilters(split.tags, list: list, people: people, me: me, agents: workspace.agents),
+            spanOf: { Tags.localSpan($0) }
+        )
         guard !query.isEmpty || !tags.isEmpty else {
             results = []
             self.query = ""
@@ -133,10 +218,12 @@ public final class SearchModel {
         phase = .loading
         let files = workspace.files
         let status = workspace.status
+        let facts = await workspace.facts()
+        guard ticket == asked else { return }
         // The sections, a private library's among them, never what is in
         // none at the top of the workspace.
         let found = await Task.detached(priority: .userInitiated) {
-            files.search(query, in: files.sectionFolders(in: status), tags: tags)
+            files.search(query, in: files.sectionFolders(in: status), tags: tags, facts: facts)
         }.value
         guard ticket == asked else { return }
         self.query = query

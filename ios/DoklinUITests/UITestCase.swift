@@ -273,6 +273,12 @@ class UITestCase: XCTestCase {
         }
     }
 
+    /// Tick a switch in a form: its knob, not its words.
+    func tick(_ toggle: XCUIElement) {
+        let knob = toggle.switches.firstMatch
+        if knob.exists { knob.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+    }
+
     func type(_ words: String, into field: XCUIElement) {
         focus(field)
         field.typeText(words)
