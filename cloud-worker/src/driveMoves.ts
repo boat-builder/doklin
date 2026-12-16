@@ -10,8 +10,9 @@
 // the caller can open the two sections is the route's to ask (the gate).
 
 import { Refusal } from "./commit";
-import { LIVE_SUB } from "./driveDeleted";
+import { LIVE_SUB, holdsShare, shareGuard } from "./driveDeleted";
 import {
+  ONE_FILE,
   TOO_MANY_FOLDERS,
   depthBelow,
   driveFailed,
@@ -20,6 +21,7 @@ import {
   folderById,
   folderGuard,
   heldByAnother,
+  holdsShared,
   keyOf,
   nameGuard,
   nameOf,
@@ -27,6 +29,7 @@ import {
   placeFile,
   placeFolder,
   placeName,
+  sharedOnItsOwn,
   takenRefusal,
   trailOf,
   type DriveCaller,
@@ -42,7 +45,7 @@ const movedOn = (name: string): Refusal =>
   new Refusal(409, `${name} was moved or renamed a moment ago. Look again, then move it.`, { code: "moved_on" });
 
 /** The tables whose rows are a file's, each read by its index on `(space_id, file)`. */
-const BY_FILE = [
+export const BY_FILE = [
   "drive_versions",
   "drive_comments INDEXED BY drive_comments_thread",
   "drive_seen INDEXED BY drive_seen_file",
@@ -70,6 +73,8 @@ export async function moveFile(
     const there = row ? null : await fileById(db, to, caller, id);
     return there && there.deleted_at === null && there.folder === dest.folder ? there : notFound();
   }
+  if (from.file === id) return sharedOnItsOwn(row.name);
+  if (to.file !== undefined) return new Refusal(400, ONE_FILE);
   const name = dest.name === undefined ? row.name : nameOf(dest.name);
   if (name instanceof Refusal) return name;
   const trail = await trailOf(db, to, dest.folder);
@@ -158,6 +163,7 @@ export async function moveFolder(
     const there = row ? null : await folderById(db, to, id);
     return there && there.deleted_at === null && there.parent === dest.parent ? there : notFound();
   }
+  if (to.file !== undefined) return new Refusal(400, ONE_FILE);
   const name = dest.name === undefined ? row.name : nameOf(dest.name);
   if (name instanceof Refusal) return name;
   const trail = await trailOf(db, to, dest.parent);
@@ -177,6 +183,7 @@ export async function moveFolder(
     )
     .bind(...sub, DRIVE_MAX_FOLDERS);
   if (dry) {
+    if (await holdsShare(db, from, id)) return holdsShared(row.name);
     if (await heldByAnother(db, to, dest.parent, name, id)) return taken();
     const room = await db
       .prepare(
@@ -196,6 +203,7 @@ export async function moveFolder(
            SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM drive_folders WHERE space_id = ?1 AND id = ?2 AND parent = ?3 AND name = ?4 AND deleted_at IS NULL)`,
         )
         .bind(from.space, id, row.parent, row.name),
+      shareGuard(db, from, id),
       ...folderGuard(db, to, dest.parent),
       nameGuard(db, to, dest.parent, name),
       full,
@@ -239,6 +247,7 @@ export async function moveFolder(
     const failed = driveFailed(e);
     if (failed === "clash") return taken();
     if (failed === "full") return new Refusal(400, TOO_MANY_FOLDERS);
+    if (failed === "shared") return holdsShared(row.name);
     if (failed === "stale") return movedOn(row.name);
     throw e;
   }

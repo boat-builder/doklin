@@ -98,6 +98,7 @@ const D1_TABLES = [
   "drive_comments",
   "drive_files",
   "drive_folders",
+  "drive_guard",
   "drive_leftovers",
   "drive_links",
   "drive_mounts",
@@ -11624,7 +11625,8 @@ await test("boards: a browser reads the tags of a whole folder in one request �
 // these tests is what one is to the worker: an upload started, its parts
 // PUT each as a request, and committed with the SHA-256 it computed.
 
-const DRIVE_TABLES = D1_TABLES.filter((t) => t.startsWith("drive_"));
+// `drive_guard` holds no row: it is what fails a batch (`guard_fail`).
+const DRIVE_TABLES = D1_TABLES.filter((t) => t.startsWith("drive_") && t !== "drive_guard");
 const DRIVE_PART = 50_000_000;
 const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const bytesOf = (text) => new TextEncoder().encode(text);
@@ -11674,7 +11676,7 @@ const alice = (p, opts) => driveAs(MEMBER)(p, opts);
 await test("drive: folders are made, listed, renamed and moved inside Library; a name is one folder's or one file's whatever its case; a folder never goes into itself or deeper than a path does", async () => {
   SHERIN = (await call("/api/meta", { token: OWNER })).json.you;
   assert.deepEqual((await owner("/folders")).json, { folders: [] }, "an empty Drive");
-  assert.deepEqual((await owner("/list?folder=")).json, { folder: { id: "", name: "Library", trail: [] }, folders: [], files: [] });
+  assert.deepEqual((await owner("/list?folder=")).json, { folder: { id: "", name: "Library", trail: [] }, folders: [], files: [], shares: [] });
 
   const made = await owner("/folders", { method: "POST", body: { parent: "", name: " Brand " } });
   assert.equal(made.status, 201, made.text);
@@ -12031,7 +12033,7 @@ await test("drive: replacing a file, for an agent — no *seen*: it replaces wit
   // Row 7: ifRev names a version that is no longer the current one (A3).
   const a3 = await bot("/uploads", { method: "POST", body: { path, size: v3.length, ifRev: 1 } });
   assert.equal(a3.status, 409);
-  assert.equal(a3.json.error, `${path} moved on: ${SHERIN.name} uploaded version 2 at ${utcClock(second.json.file.at)}. Get it again with doklin drive get, then put with --if-rev 2.`);
+  assert.equal(a3.json.error, `${path} moved on: ${SHERIN.name} uploaded version 2 at ${utcClock(second.json.file.at)}. Get theirs beside yours (doklin drive get ${path} -o <another name>), make your change on it, then put it with --if-rev 2.`);
   assert.deepEqual([a3.json.code, a3.json.current.version, a3.json.current.byName], ["moved_on", 2, SHERIN.name]);
   // A time on another day says its date.
   const then = Date.UTC(2026, 0, 5, 10, 2);
@@ -13690,7 +13692,8 @@ await test("drive: a request costs what it touches — every query of every rout
   /** A statement that walks a Drive table: a SCAN of one (under its own
    *  name or the one a join gives it), or a SEARCH by the section
    *  alone — of anything but its folders read on their own, whose tree is
-   *  one answer by design. `drive_sections` is a row a section. */
+   *  one answer by design. `drive_sections` is a row a section, and
+   *  `drive_mounts` a row a Drive share. */
   const tableOf = (sql, name) => (name.startsWith("drive_") ? name : (new RegExp(`\\b(drive_\\w+)\\s+(?:AS\\s+)?${name}\\b`).exec(sql)?.[1] ?? null));
   const walked = (ran) =>
     db.plans(ran.filter(({ sql }) => /drive_/.test(sql))).flatMap(({ sql, plan }) =>
@@ -13700,6 +13703,8 @@ await test("drive: a request costs what it touches — every query of every rout
           const table = name && tableOf(sql, name);
           if (!table) return false;
           if (table === "drive_sections") return false;
+          // A Drive share's place is one row, by its space alone.
+          if (table === "drive_mounts" && / USING PRIMARY KEY \(space_id=\?\)$/.test(line)) return false;
           // The keys to try again are read oldest first, a run's worth, off their index.
           if (table === "drive_leftovers" && / USING COVERING INDEX drive_leftovers_at$/.test(line)) return false;
           return how === "SCAN" || (table !== "drive_folders" && /\(space_id=\?\)$/.test(line));

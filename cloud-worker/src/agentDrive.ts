@@ -3,16 +3,25 @@
 // documents' rule (agentPlace.ts): `Library/Brand/logo.svg`, `My files/…`, a
 // private library by its name. A section's own name is its Drive's top. An
 // agent reaches what its person reaches; a workspace agent Library and the
-// private libraries it is on.
+// private libraries it is on. A Drive share (driveShares.ts) is reached at its
+// place in the section it sits in, `My files/Work/Partner kit/…`, or when its
+// person opens it through no section, `Shared with me/Partner kit/…`; a
+// shared file's path is its file's. An agent changes what is in a shared
+// folder as anywhere, and never the share itself: it makes, deletes, renames
+// and moves none (`shared`).
 //
 //   read:
-//   GET  ls?dir=[&deep=1][&deleted=1][&after=]   {dir, folders, files, next?}: what is directly in
-//                                    a folder, or with `deep` everything beneath it, by path; dir ""
-//                                    is {dir, sections}; `deleted` a section's Recently deleted
-//   GET  info?path=                  {file, versions (newest 20), usedIn, links}
+//   GET  ls?dir=[&deep=1][&deleted=1][&after=]   {dir, folders, files, shares, next?}: what is
+//                                    directly in a folder, or with `deep` everything beneath it, by
+//                                    path, the Drive shares sitting there never descended into; dir
+//                                    "" is {dir, sections}; `Shared with me` its shares; `deleted` a
+//                                    section's Recently deleted
+//   GET  info?path=[&after=<n>]      {file, versions (20, newest first), next?, usedIn, links}: `after`
+//                                    is the page before's `next`
 //   GET  get?path=[&v=<n>]           the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
-//   POST link                        {path, version?, hours?} → 201 {link}, with its address: a
-//                                    download link
+//   POST link                        {path, version?, hours?, dryRun?} → 201 {link}, with its
+//                                    address: a download link; a dry run {dryRun, link: {version,
+//                                    until, path}}
 //   edit:
 //   POST uploads                     {path, size, sha256?, ifRev?, force?, dryRun?} → 201 {upload} |
 //                                    200 {unchanged: true, file, message} | {dryRun: true, path,
@@ -24,7 +33,8 @@
 //                                    into; nowSeenBy when it went to another section
 //   DELETE item?path=[&dry=1]        {kind, path, files?}: a file, or a folder and all in it
 //   POST restore                     {path} | {id}, dryRun? → {kind, path, renamedFrom?, rest?}
-//   POST current                     {path, version, ifRev} → {file}
+//   POST current                     {path, version, ifRev, dryRun?} → {file}; a dry run the file as
+//                                    it would be
 //   DELETE link?path=&id=[&dry=1]    {removed: id, path}: a download link revoked
 //
 // An agent has no *seen*: it replaces a file with `ifRev` or `force`, and
@@ -38,14 +48,17 @@ import { AGAIN_MS, sentAgain } from "./changes";
 import { Refusal } from "./commit";
 import { askedOf, countOf, refuse, sizeOf } from "./drive";
 import { serveBytes } from "./driveBytes";
-import { deleteFile, deleteFolder, filesWithin, findDeleted, listDeleted, restoreById, trailsOf } from "./driveDeleted";
+import { deleteFile, deleteFolder, filesWithin, findDeleted, holdsShare, listDeleted, restoreById, trailsOf } from "./driveDeleted";
 import {
+  ONE_FILE,
   fileById,
   fileByName,
   filesBeneath,
   folderById,
   folderByName,
   foldersBeneath,
+  heldByAnother,
+  holdsShared,
   listFolder,
   listVersions,
   makeCurrent,
@@ -53,9 +66,11 @@ import {
   nameOf,
   namesFor,
   notFound,
+  shareSpot,
   takenRefusal,
   toFile,
   toFolder,
+  trailOf,
   versionOf,
   whereIs,
   type Crumb,
@@ -66,10 +81,12 @@ import {
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { moveFile, moveFolder } from "./driveMoves";
-import { commitUpload, dropUpload, pathIn, putPart, readUpload, startUpload, unchangedSentence, uploadSpace, wouldUpload } from "./driveUploads";
+import { sharesIn } from "./driveShares";
+import { commitUpload, dropUpload, pathIn, putPart, readUpload, sayTime, startUpload, unchangedSentence, uploadSpace, wouldUpload } from "./driveUploads";
 import { json, readJsonObject } from "./http";
-import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER } from "./layout";
-import type { DriveCommitted } from "./wire";
+import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER, SHARED_FOLDER, SPACE_ID_RE } from "./layout";
+import { openSpace } from "./spaces";
+import type { DriveCommitted, DriveCurrent, DriveShare } from "./wire";
 import { dbOf } from "./workspace";
 
 const badBody = (): Refusal => new Refusal(400, "invalid json body");
@@ -80,8 +97,61 @@ const INFO_VERSIONS = 20;
 const callerOf = (c: Call): DriveCaller => ({ id: c.who.id, person: null });
 
 /** A path as an agent typed it: its section's Drive, the names after it,
- *  and the section itself, which says who sees what is there. */
-type Typed = { section: DriveSection; names: string[]; place: Section };
+ *  and the section at its top, which says who sees what is there — null for
+ *  a share in Shared with me. */
+type Typed = { section: DriveSection; names: string[]; place: Section | null };
+
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** A Drive share's Drive as an agent names its paths: under `path`, its own
+ *  path, which a shared file's one file goes by. */
+const shareDrive = (share: Pick<DriveShare, "id" | "kind" | "file">, path: string): DriveSection => ({
+  space: share.id,
+  name: path,
+  shared: true,
+  ...(share.kind === "file" && share.file ? { file: share.file.id } : {}),
+});
+
+/** What an agent is told of changing a share itself. */
+const sharedRefusal = (path: string): Refusal =>
+  new Refusal(
+    409,
+    `${path} is shared. An agent does not make, delete, rename or move what is shared, or change who it is shared with: its people do, in the app.`,
+    { code: "shared" },
+  );
+
+/**
+ * Into the Drive shares a path passes through: from `section`, each name a
+ * folder of it until one is a share sitting there, whose Drive the rest of
+ * the path is then in, and so on. One read of a section's shares, and its
+ * folders by name only while it has any.
+ */
+async function intoShares(db: D1Database, section: DriveSection, names: string[], caller: DriveCaller): Promise<{ section: DriveSection; names: string[] }> {
+  let at = section;
+  let left = names;
+  for (let hops = 0; hops < 32 && at.file === undefined && left.length > 0; hops += 1) {
+    const shares = await sharesIn(db, at, caller, null);
+    if (shares.length === 0) break;
+    let folder = "";
+    const trail: string[] = [];
+    let crossed = false;
+    for (const [i, name] of left.entries()) {
+      const share = shares.find((s) => s.folder === folder && same(s.name, name));
+      if (share) {
+        at = shareDrive(share, [at.name, ...trail, share.name].join("/"));
+        left = left.slice(i + 1);
+        crossed = true;
+        break;
+      }
+      const next = await folderByName(db, at, folder, name);
+      if (!next) break;
+      folder = next.id;
+      trail.push(next.name);
+    }
+    if (!crossed) break;
+  }
+  return { section: at, names: left };
+}
 
 /** A section's Drive, as an agent names its paths: under the folder the
  *  section is at. */
@@ -92,24 +162,48 @@ async function typed(c: Call, raw: unknown): Promise<Typed | Refusal> {
   const path = typeof raw === "string" ? raw.replace(/^\/+|\/+$/g, "") : "";
   if (path === "") return new Refusal(400, `Name a file or a folder of the Drive, starting with its section: ${LIBRARY_FOLDER}/…`);
   const [top, ...rest] = path.split("/");
-  // The documents' rule says which section a first name is, and what to say of one that is none.
-  const place = await c.places.driveAt(top);
-  if (place instanceof Refusal) return place;
-  if (place === "none") return notFound();
   const names: string[] = [];
   for (const seg of rest) {
     const name = nameOf(seg);
     if (name instanceof Refusal) return name;
     names.push(name);
   }
-  return { section: driveOf(place), names, place };
+  const db = await dbOf(c.env);
+  // What others shared with the agent's person, by the names it goes by there.
+  if (same(top, SHARED_FOLDER)) {
+    if (names.length === 0) return new Refusal(400, `${SHARED_FOLDER} holds what others shared. Name something in it: ${SHARED_FOLDER}/…`);
+    const one = (await c.places.driveShared()).find((s) => same(s.shown, names[0]));
+    if (!one) {
+      return new Refusal(404, `Nothing called "${names[0]}" is shared with this agent's person. See what is with doklin drive ls "${SHARED_FOLDER}".`);
+    }
+    const into = await intoShares(db, shareDrive(one.share, `${SHARED_FOLDER}/${one.shown}`), names.slice(1), callerOf(c));
+    return { ...into, place: null };
+  }
+  // The documents' rule says which section a first name is, and what to say of one that is none.
+  const place = await c.places.driveAt(top);
+  if (place instanceof Refusal) return place;
+  if (place === "none") return notFound();
+  return { ...(await intoShares(db, driveOf(place), names, callerOf(c))), place };
 }
 
 /** The Drive of a section the agent can open, by the section's id: for what
- *  is named by an id, which says nothing of where it is. */
-async function sectionOf(c: Call, space: string): Promise<DriveSection | null> {
+ *  is named by an id, which says nothing of where it is. A Drive share's is
+ *  named by its path: in Shared with me, or at its place in the section it
+ *  sits in. */
+async function sectionOf(c: Call, space: string, hops = 0): Promise<DriveSection | null> {
   const place = (await c.places.drives())?.find((s) => s.space === space);
-  return place ? driveOf(place) : null;
+  if (place) return driveOf(place);
+  const top = (await c.places.driveShared()).find((s) => s.share.id === space);
+  if (top) return shareDrive(top.share, `${SHARED_FOLDER}/${top.shown}`);
+  if (hops >= 32 || !SPACE_ID_RE.test(space)) return null;
+  const db = await dbOf(c.env);
+  const spot = await shareSpot(db, space);
+  const parent = spot ? await sectionOf(c, spot.section.space, hops + 1) : null;
+  if (!spot || !parent || parent.file !== undefined) return null;
+  const share = await sharesIn(db, parent, callerOf(c), spot.folder);
+  const one = share.find((s) => s.id === space);
+  const trail = one ? await trailOf(db, parent, spot.folder) : null;
+  return one && trail ? shareDrive(one, [parent.name, ...trail.map((t) => t.name), one.name].join("/")) : null;
 }
 
 /** The folders of a path that are there, from the section's top, and the
@@ -134,6 +228,11 @@ type Found = { kind: "file"; file: FileRow; trail: Crumb[] } | { kind: "folder";
 const isSection = (section: DriveSection, then: string): Refusal => new Refusal(400, `${section.name} is a section. ${then}`);
 
 async function find(db: D1Database, at: Typed, caller: DriveCaller): Promise<Found | Refusal> {
+  // A shared file's path is its one file's.
+  if (at.section.file !== undefined) {
+    const file = at.names.length === 0 ? await fileById(db, at.section, caller, at.section.file) : null;
+    return file && file.deleted_at === null ? { kind: "file", file, trail: [] } : notThere(at.section, at.names);
+  }
   if (at.names.length === 0) return isSection(at.section, `Name something in it: ${at.section.name}/…`);
   const { trail, rest } = await walk(db, at.section, at.names.slice(0, -1));
   if (rest.length > 0) return notThere(at.section, at.names);
@@ -171,6 +270,13 @@ const folderAnswer = (folder: FolderRow, path: string, names: ReadonlyMap<string
   ...named(names, "byName", folder.by_id),
 });
 
+/** A Drive share as an agent is answered it: at its path, a shared file's
+ *  row at its file's. */
+const shareAnswer = (share: DriveShare & { folder?: string }, path: string): Record<string, unknown> => {
+  const { folder: _, ...rest } = share;
+  return { ...rest, path, ...(rest.file ? { file: { ...rest.file, path } } : {}) };
+};
+
 /** One file as an agent is answered it, where it is now. */
 async function oneFile(db: D1Database, section: DriveSection, file: FileRow, caller: DriveCaller, trail?: readonly Crumb[]): Promise<Record<string, unknown>> {
   const folders = trail ?? (await whereIs(db, section, file.folder))?.trail ?? [];
@@ -181,10 +287,16 @@ async function oneFile(db: D1Database, section: DriveSection, file: FileRow, cal
 
 async function getLs(c: Call): Promise<Response | Refusal> {
   const dir = (c.url.searchParams.get("dir") ?? "").replace(/^\/+|\/+$/g, "");
-  // The workspace itself: the sections that have a Drive, as the documents' tree names them.
+  // The workspace itself: the sections that have a Drive, as the documents'
+  // tree names them, and Shared with me while it holds a Drive share.
   if (dir === "") {
     const sections = await c.places.sections(false);
-    return json({ dir, sections: (sections ?? []).filter((s) => s.kind !== "shared").map(({ path, kind }) => ({ path, kind })) });
+    const shared = (await c.places.driveShared()).length > 0 ? [{ path: SHARED_FOLDER, kind: "shared" }] : [];
+    return json({ dir, sections: [...(sections ?? []).filter((s) => s.kind !== "shared").map(({ path, kind }) => ({ path, kind })), ...shared] });
+  }
+  if (same(dir, SHARED_FOLDER)) {
+    const shared = await c.places.driveShared();
+    return json({ dir: SHARED_FOLDER, folders: [], files: [], shares: shared.map((s) => shareAnswer(s.share, `${SHARED_FOLDER}/${s.shown}`)) });
   }
   const at = await typed(c, dir);
   if (at instanceof Refusal) return at;
@@ -220,10 +332,14 @@ async function getLs(c: Call): Promise<Response | Refusal> {
     const offset = cursorOf(c.url);
     const [folders, page] = await Promise.all([offset === 0 ? foldersBeneath(db, at.section, folder) : null, filesBeneath(db, at.section, folder, offset)]);
     const names = await namesFor(db, [...(folders ?? []).map((f) => f.by_id), ...page.files.flatMap((f) => [f.by_id, f.created_by])]);
+    // The shares beneath ride the first page, by path, as its folders do.
+    const under = new Map([[folder, ""], ...(folders ?? []).map((f): [string, string] => [f.id, `${f.path}/`])]);
+    const shares = folders ? (await sharesIn(db, at.section, caller, null)).filter((s) => under.has(s.folder)) : null;
     return json({
       dir: base.slice(0, -1),
       ...(folders ? { folders: folders.map((f) => folderAnswer(f, `${base}${f.path}`, names)) } : {}),
       files: page.files.map((f) => fileAnswer(f, `${base}${f.under}${f.name}`, names, caller)),
+      ...(shares ? { shares: shares.map((s) => shareAnswer(s, `${base}${under.get(s.folder)}${s.name}`)) } : {}),
       ...(page.next === undefined ? {} : { next: page.next }),
     });
   }
@@ -231,10 +347,12 @@ async function getLs(c: Call): Promise<Response | Refusal> {
   const listing = await listFolder(db, at.section, caller, folder, after);
   if (listing instanceof Refusal) return listing;
   const names = await namesFor(db, [...(listing.folders ?? []).map((f) => f.by_id), ...listing.files.flatMap((f) => [f.by_id, f.created_by])]);
+  const shares = listing.folders ? await sharesIn(db, at.section, caller, folder) : null;
   return json({
     dir: base.slice(0, -1),
     ...(listing.folders ? { folders: listing.folders.map((f) => folderAnswer(f, `${base}${f.name}`, names)) } : {}),
     files: listing.files.map((f) => fileAnswer(f, `${base}${f.name}`, names, caller)),
+    ...(shares ? { shares: shares.map((s) => shareAnswer(s, `${base}${s.name}`)) } : {}),
     ...(listing.next === undefined ? {} : { next: listing.next }),
   });
 }
@@ -246,11 +364,14 @@ async function getInfo(c: Call): Promise<Response | Refusal> {
   const caller = callerOf(c);
   const found = await findFile(db, at, caller);
   if (found instanceof Refusal) return found;
-  const { versions } = await listVersions(db, at.section, found.file.id, null, INFO_VERSIONS);
+  const after = c.url.searchParams.get("after");
+  if (after !== null && countOf(after) === null) return new Refusal(400, "after is the next of the page before.");
+  const { versions, next } = await listVersions(db, at.section, found.file.id, after === null ? null : countOf(after), INFO_VERSIONS);
   const names = await namesFor(db, [found.file.by_id, found.file.created_by, ...versions.map((v) => v.by)]);
   return json({
     file: fileAnswer(found.file, pathIn(at.section, found.trail, found.file.name), names, caller),
     versions: versions.map((v) => ({ ...v, ...named(names, "byName", v.by) })),
+    ...(next === undefined ? {} : { next }),
     usedIn: [],
     links: await listLinks(db, at.section, found.file.id),
   });
@@ -295,7 +416,8 @@ async function postUploads(c: Call): Promise<Response | Refusal> {
   if (!body) return badBody();
   const at = await typed(c, body.path);
   if (at instanceof Refusal) return at;
-  if (at.names.length === 0) return isSection(at.section, `Name the file to put in it: ${at.section.name}/…`);
+  if (at.names.length === 0 && at.section.file === undefined) return isSection(at.section, `Name the file to put in it: ${at.section.name}/…`);
+  if (at.names.length > 0 && at.section.file !== undefined) return notThere(at.section, at.names);
   const size = sizeOf(body.size);
   if (size instanceof Refusal) return size;
   const asked = askedOf(body, true);
@@ -306,7 +428,8 @@ async function postUploads(c: Call): Promise<Response | Refusal> {
   if (rest.length > 0) {
     return new Refusal(404, `There is no folder ${pathIn(at.section, trail, rest[0])}. Make it with doklin drive mkdir.`);
   }
-  const claim = { folder: trail.at(-1)?.id ?? "", name: at.names[at.names.length - 1] };
+  // A shared file's path is its one file: an upload there is a new version of it.
+  const claim = at.section.file !== undefined ? { file: at.section.file } : { folder: trail.at(-1)?.id ?? "", name: at.names[at.names.length - 1] };
   const unchanged = async (file: FileRow): Promise<Response> =>
     json({ unchanged: true, file: await oneFile(db, at.section, file, caller), message: await unchangedSentence(db, at.section, file) });
 
@@ -361,6 +484,7 @@ async function postFolder(c: Call): Promise<Response | Refusal> {
   if (!body) return badBody();
   const at = await typed(c, body.path);
   if (at instanceof Refusal) return at;
+  if (at.section.file !== undefined) return new Refusal(400, ONE_FILE);
   if (at.names.length === 0) return new Refusal(409, `${at.section.name} is a section: it is there already.`, { code: "exists" });
   const db = await dbOf(c.env);
   const caller = callerOf(c);
@@ -377,7 +501,7 @@ async function postFolder(c: Call): Promise<Response | Refusal> {
   }
   if (body.dryRun === true) {
     const parent = trail.at(-1)?.id ?? "";
-    if (await fileByName(db, at.section, caller, parent, rest[0])) {
+    if (await heldByAnother(db, at.section, parent, rest[0], "")) {
       return takenRefusal(db, at.section, parent, rest[0], trail.at(-1)?.name ?? at.section.name);
     }
     return json({ dryRun: true, path: pathIn(at.section, trail, rest.join("/")) });
@@ -401,7 +525,8 @@ async function postMove(c: Call): Promise<Response | Refusal> {
   if (from instanceof Refusal) return from;
   const to = await typed(c, body.to);
   if (to instanceof Refusal) return to;
-  if (from.names.length === 0) return isSection(from.section, "It is not moved or renamed.");
+  if (from.names.length === 0) return from.section.shared ? sharedRefusal(from.section.name) : isSection(from.section, "It is not moved or renamed.");
+  if (to.section.file !== undefined) return new Refusal(400, ONE_FILE);
   const db = await dbOf(c.env);
   const caller = callerOf(c);
 
@@ -455,10 +580,17 @@ async function postMove(c: Call): Promise<Response | Refusal> {
 }
 
 /** Who sees what is in a section: everyone for Library, a private library's
- *  people by name, and for a My files its person. */
+ *  people by name, for a My files its person, and for a Drive share its
+ *  people and those of the section it sits in. */
 async function seenBy(c: Call, db: D1Database, at: Typed): Promise<"everyone" | string[]> {
   if (at.section.space === "") return "everyone";
-  const ids = at.place.kind === "team" ? (at.place.people ?? []) : [c.auth.memberId];
+  const share = at.section.shared ? await openSpace(c.env, c.places.auth, at.section.space) : null;
+  const ids =
+    share && share !== "none"
+      ? [...new Set([...share.members, ...share.above])]
+      : at.place?.kind === "team"
+        ? (at.place.people ?? [])
+        : [c.auth.memberId];
   const names = await namesFor(db, ids);
   return ids.flatMap((id) => names.get(id) ?? []).sort((a, b) => a.localeCompare(b));
 }
@@ -468,6 +600,7 @@ async function seenBy(c: Call, db: D1Database, at: Typed): Promise<"everyone" | 
 async function deleteItem(c: Call): Promise<Response | Refusal> {
   const at = await typed(c, c.url.searchParams.get("path"));
   if (at instanceof Refusal) return at;
+  if (at.section.shared && (at.names.length === 0 || at.section.file !== undefined)) return sharedRefusal(at.section.name);
   if (at.names.length === 0) return isSection(at.section, "It is not removed.");
   const dry = c.url.searchParams.get("dry") === "1";
   const db = await dbOf(c.env);
@@ -493,7 +626,10 @@ async function deleteItem(c: Call): Promise<Response | Refusal> {
     const gone = await deleteFile(db, at.section, caller, found.file.id, again);
     return gone instanceof Refusal ? gone : json({ kind: "file", path: path(found.trail, gone.name) });
   }
-  if (dry) return json({ kind: "folder", path: path(found.trail, found.folder.name), files: await filesWithin(db, at.section, found.folder.id), dryRun: true });
+  if (dry) {
+    if (await holdsShare(db, at.section, found.folder.id)) return holdsShared(found.folder.name);
+    return json({ kind: "folder", path: path(found.trail, found.folder.name), files: await filesWithin(db, at.section, found.folder.id), dryRun: true });
+  }
   const gone = await deleteFolder(db, at.section, caller, found.folder.id, again);
   return gone instanceof Refusal ? gone : json({ kind: "folder", path: path(found.trail, gone.folder.name), files: gone.files });
 }
@@ -506,11 +642,24 @@ async function byId(c: Call, db: D1Database, id: string): Promise<DriveSection |
     return space === null ? null : sectionOf(c, space);
   }
   if (!DRIVE_FOLDER_ID_RE.test(id)) return null;
-  for (const place of (await c.places.drives()) ?? []) {
-    if (await folderById(db, driveOf(place), id)) return driveOf(place);
+  // A folder's id is its section's: each the agent reaches is asked, the
+  // shared folders sitting in one among them, a few at most.
+  const queue: DriveSection[] = [
+    ...((await c.places.drives()) ?? []).map(driveOf),
+    ...(await c.places.driveShared()).map((s) => shareDrive(s.share, `${SHARED_FOLDER}/${s.shown}`)),
+  ];
+  for (let i = 0; i < queue.length && i < BY_ID_SECTIONS; i += 1) {
+    const at = queue[i];
+    if (await folderById(db, at, id)) return at.name === "" ? sectionOf(c, at.space) : at;
+    for (const share of await sharesIn(db, at, callerOf(c), null)) {
+      if (share.kind === "folder") queue.push({ space: share.id, name: "", shared: true });
+    }
   }
   return null;
 }
+
+/** How many sections a restore by a folder's id looks in. */
+const BY_ID_SECTIONS = 16;
 
 async function postRestore(c: Call): Promise<Response | Refusal> {
   const body = await readJsonObject(c.request);
@@ -567,6 +716,7 @@ async function postLink(c: Call): Promise<Response | Refusal> {
     return new Refusal(404, `${path} has no version ${String(body.version)}. Its newest is version ${found.file.n}.`);
   }
   // An agent makes download links only: a `view` link is an app's own player's.
+  const dry = body.dryRun === true;
   const link = await makeLink(
     db,
     at.section,
@@ -574,9 +724,13 @@ async function postLink(c: Call): Promise<Response | Refusal> {
     c.url.origin,
     found.file.id,
     { kind: "download", version: body.version === undefined ? undefined : countOf(body.version), hours: body.hours },
-    sentAgain(c.request),
+    !dry && sentAgain(c.request),
+    Date.now(),
+    dry,
   );
-  return link instanceof Refusal ? link : json({ link: { ...link, path, ...named(await namesFor(db, [link.by]), "byName", link.by) } }, 201);
+  if (link instanceof Refusal) return link;
+  if (dry) return json({ dryRun: true, link: { version: link.version, until: link.until, path } });
+  return json({ link: { ...link, path, ...named(await namesFor(db, [link.by]), "byName", link.by) } }, 201);
 }
 
 async function deleteLink(c: Call): Promise<Response | Refusal> {
@@ -612,8 +766,19 @@ async function postCurrent(c: Call): Promise<Response | Refusal> {
   if (!(await versionOf(db, at.section, found.file.id, version))) {
     return new Refusal(404, `${path} has no version ${version}. Its newest is version ${found.file.n}.`);
   }
-  const made = await makeCurrent(db, at.section, caller, found.file.id, version, ifRev, sentAgain(c.request));
-  return made instanceof Refusal ? made : json({ file: await oneFile(db, at.section, made, caller, found.trail) });
+  const dry = body.dryRun === true;
+  const made = await makeCurrent(db, at.section, caller, found.file.id, version, ifRev, !dry && sentAgain(c.request), Date.now(), dry);
+  if (made instanceof Refusal) {
+    const told = made.extra.current as DriveCurrent | undefined;
+    if (made.extra.code !== "moved_on" || !told) return made;
+    const when = sayTime(told.at, Date.now());
+    return new Refusal(
+      409,
+      `${path} moved on: ${told.byName} uploaded version ${told.version} ${when.today ? "" : `on ${when.day} `}at ${when.clock}. Look at it (doklin drive versions), then revert with --if-rev ${told.version}.`,
+      made.extra,
+    );
+  }
+  return json({ file: await oneFile(db, at.section, made, caller, found.trail), ...(dry ? { dryRun: true } : {}) });
 }
 
 /* ---------- The routes ---------- */

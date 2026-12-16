@@ -80,6 +80,9 @@ export type Sealed = {
    *  workspace) and, for a mention, the document's file. */
   space: string;
   file?: string;
+  /** A `shared` one about a Drive share: what it shares. It opens in the
+   *  Drive (docs/drive-plan.md). */
+  drive?: "folder" | "file";
   /** The sentence. */
   text: string;
   at: number;
@@ -238,7 +241,7 @@ type Found = {
   /** Who did it, in words. */
   by: string;
   /** The sections the rows are about, by id. */
-  spaces: Map<string, { kind: string; name: string }>;
+  spaces: Map<string, { kind: string; name: string; item: string | null }>;
   /** How many each person has unread. */
   unread: Map<string, number>;
 };
@@ -259,14 +262,19 @@ async function found(db: D1Database, told: Told): Promise<Found | null> {
   const sections = [...new Set(rows.map((r) => r.space_id).filter(Boolean))];
   const [who, named, ...counts] = await db.batch([
     db.prepare("SELECT name FROM members WHERE id = ?1 UNION ALL SELECT name FROM agents WHERE id = ?1").bind(told.actor),
-    db.prepare("SELECT id, kind, name FROM spaces WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(sections)),
+    db
+      .prepare(
+        `SELECT s.id, s.kind, s.name, m.item FROM spaces s LEFT JOIN drive_mounts m ON m.space_id = s.id
+          WHERE s.id IN (SELECT value FROM json_each(?1))`,
+      )
+      .bind(JSON.stringify(sections)),
     ...people.map((person) => unreadStatement(db, person)),
   ]);
   return {
     rows,
     // An id nobody can name stays an id, as it does in the apps.
     by: String((who?.results?.[0] as { name?: unknown } | undefined)?.name ?? told.actor),
-    spaces: new Map(((named?.results ?? []) as { id: string; kind: string; name: string }[]).map((s) => [s.id, s])),
+    spaces: new Map(((named?.results ?? []) as { id: string; kind: string; name: string; item: string | null }[]).map((s) => [s.id, s])),
     unread: new Map(people.map((person, i) => [person, unreadFrom(counts[i]).unread])),
   };
 }
@@ -321,6 +329,9 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
       const kind: Kind = row.kind === "mention" ? "mention" : "shared";
       const section = sectionName(row.space_id);
       const library = said.spaces.get(row.space_id)?.kind === "team";
+      // A Drive share opens in the Drive: what it shares.
+      const item = kind === "shared" ? said.spaces.get(row.space_id)?.item : null;
+      const drive = item ? (item.startsWith("d-") ? "file" : "folder") : null;
       const name = kind === "shared" ? section : row.file_id ? await documentName(row.space_id, row.file_id) : null;
       const sealed = await seal(row.key, {
         v: 1,
@@ -330,6 +341,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
         kind,
         space: row.space_id,
         ...(row.file_id ? { file: row.file_id } : {}),
+        ...(drive ? { drive } : {}),
         text: clipped(notificationText(kind, said.by, name, section, library)),
         at: Number(row.at),
         unread: said.unread.get(row.member_id) ?? 0,

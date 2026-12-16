@@ -34,5 +34,6 @@ export interface Env {
    *  the bucket itself. `kind` is which kind of section it is, and `placed`
    *  whether the caller can open the section it sits in: only they take its
    *  item out of it. Absent for Library. */
-  SPACE?: { id: string; whole: R2Bucket; kind: SpaceKind; placed: boolean };
+  /** A section with a file list: never a Drive share, which has none. */
+  SPACE?: { id: string; whole: R2Bucket; kind: Exclude<SpaceKind, "drive">; placed: boolean };
 }

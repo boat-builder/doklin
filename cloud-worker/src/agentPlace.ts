@@ -58,8 +58,9 @@ import { listDirectory } from "./members";
 import { splitName } from "./mount";
 import { withDb } from "./schema";
 import { ensurePrivate, listOpenSpaces, sharedEnv, spaceEnv, type Where } from "./spaces";
-import type { Space } from "./wire";
-import { isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
+import { sharedWith } from "./driveShares";
+import type { DriveShare, Space } from "./wire";
+import { dbOf, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 
 /** Where a share's item is, as its person names paths. */
 export type Shared = {
@@ -197,6 +198,7 @@ export class Places {
   private rows: Promise<Space[] | null> | undefined;
   private names: Promise<Map<string, string>> | undefined;
   private tops: Promise<Section[] | null> | undefined;
+  private driveTops: Promise<{ share: DriveShare; shown: string }[]> | undefined;
   private readonly opened = new Map<string, Promise<Workspace | null>>();
 
   constructor(
@@ -431,6 +433,29 @@ export class Places {
   private async mine(): Promise<Section | null> {
     const mine = this.nobodys ? undefined : (await this.spaces())?.find((r) => r.kind === "private");
     return mine ? { space: mine.id, kind: "private", mount: MY_FILES_FOLDER, env: spaceEnv(this.shared.env, mine) } : null;
+  }
+
+  /** The Drive shares at the top of the person's Shared with me — what
+   *  others shared with them that they open through no section — each by
+   *  the name it goes by there, as a Mac names something shared
+   *  (`shownNames`). A workspace agent is on none. */
+  driveShared(): Promise<{ share: DriveShare; shown: string }[]> {
+    this.driveTops ??= (async () => {
+      if (this.nobodys) return [];
+      const db = await dbOf(this.shared.env);
+      const shares = await sharedWith(db, this.caller, { id: this.caller.agent?.id ?? this.caller.memberId, person: null });
+      const asShares = shares.map((s) => ({ id: s.id, kind: "folder" as const, name: s.name, owner: s.owner }));
+      const empty = (): Taken => ({ folders: new Set(), documents: new Set() });
+      let names = shownNames(asShares, empty(), () => "");
+      // The owners' names are read only where one is needed: a name taken twice.
+      if (!shares.every((s) => same(names.get(s.id) ?? "", fileName(s.name)))) {
+        const owners = new Map<string, string>();
+        for (const s of shares) if (!owners.has(s.owner)) owners.set(s.owner, await this.ownerName(s.owner));
+        names = shownNames(asShares, empty(), (id) => owners.get(id) ?? "");
+      }
+      return shares.map((share) => ({ share, shown: names.get(share.id) ?? share.name }));
+    })();
+    return this.driveTops;
   }
 
   /** The sections with a Drive: Library, the person's My files and the

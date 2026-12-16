@@ -192,16 +192,20 @@ drive_comments ((space_id, id) PK, file, thread, n, by_id, at, body, people,
     -- thread = the id of the comment that began it (its own for that one); n = the file's
     -- current version when it was written; people = JSON [{name, id}], whom its @names
     -- mean; resolved_* on the comment that began the thread. by (space_id, file, thread, at)
-drive_mounts ((space_id) PK, parent, folder)
-    -- a Drive share (spaces.kind 'drive'): the space it sits in and that Drive's folder ('' the top)
+drive_mounts ((space_id) PK, parent, folder, item, name_key)
+    -- a Drive share (spaces.kind 'drive'): the space it sits in, that Drive's folder it shows
+    -- in ('' the top), the folder (g-) or file (d-) that was shared, and its name's key there.
+    -- by (parent, folder, name_key); by (item)
+drive_guard (shared)
+    -- fails a batch (CHECK shared = 0) whose folder holds a share, as guard_fail fails others
 drive_leftovers ((key) PK, at)
     -- bucket keys nothing names any more that could not be removed yet; at = when one was
     -- last tried. by (at)
 ```
 
-- A name taken by a file or by a folder is found by two point reads in the
-  batch that would take it, and refused through `guard_fail` (`clash`), as a
-  path is.
+- A name taken by a file, a folder or a share sitting there is found by three
+  point reads in the batch that would take it, and refused through
+  `guard_fail` (`clash`), as a path is.
 - `by_id` is a member's id, or an agent's.
 - **For tags** (phase 17): a Drive file's tags are rows of the documents'
   `tags` table and its name and description a row of `search_text`, under its
@@ -227,6 +231,7 @@ file    = {id, space, folder, name, size, type, kind, view, version, sha256, by,
 version = {id, version, size, sha256, by, at, madeFrom?, thumb}
 upload  = {id, file, size, partBytes, parts, received: [n], state}
 link    = {id, kind, file, version, by, at, until, url?}   kind "download" | "view"
+share   = {id, kind, name, by, owner, people, file?}   kind "folder" | "file"
 ```
 
 - `space` is `""` for Library. `type` is the extension; `kind` the icon to
@@ -236,6 +241,9 @@ link    = {id, kind, file, version, by, at, until, url?}   kind "download" | "vi
 - `version` is the current version's number; `seen` the caller's (a person
   only; absent for an agent, `null` when they saw none); `threads` the
   comment threads not resolved (from phase 15).
+- A `share` is a Drive share: `by` who made it, `owner` whose My files it is
+  in at the end of its chain (`""` in a private library), `people` the
+  member ids it is shared with, and for a shared file `file`, its row.
 - An agent's answers also carry `path`, the literal path that starts with the
   section, and `byName`, `createdByName` (*Agents*).
 - These are `wire.ts` types (`DriveFile`…) mirrored by the engine
@@ -262,9 +270,10 @@ DELETE D/folders/<id>  → {deleted: {folders, files}}: it and everything in it,
 POST   D/folders/<id>/restore  → {folder, restored: {folders, files}, rest?}: it and what its
        delete took, under its name or, when that is taken, a "Keep both" name
 GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, folders: [folder],
-       files: [file], next?}: what is directly in it (`folder=` empty: the top), files by name,
-       DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail; `after` is the page
-       before's `next`, and `folders` rides the first page alone
+       files: [file], shares: [share], next?}: what is directly in it (`folder=` empty: the
+       top), files by name, DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail;
+       `after` is the page before's `next`, and `folders` and `shares` (the Drive shares
+       sitting in it) ride the first page alone
 GET    D/deleted[?after=]  {folders: [folder], files: [file], trails, next?}: Recently deleted, newest
        first: what was deleted itself, never what a folder's delete took with it;
        DRIVE_PAGE_ROWS a page, folders and files together, `after` the page before's `next`;
@@ -298,6 +307,7 @@ POST   D/links/words  {file, was, after?} → {rewritten, left, next?}: the next
        rename's links (phase 14)
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes, also HEAD (Links for other
        tools)
+GET    /api/drive/places  {sections, shared}: the Drive's places (Sharing a folder or a file)
 GET    /api/drive/storage  superadmin (`workspace.manage`): the storage view (Limits)
 PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, capBytes?} →
        {limits}; 400 with a sentence outside the bounds
@@ -334,17 +344,22 @@ document's share is not there. A path in no section is told its choices as a doc
 
 ```
 read:
-GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [file], next?};
-     dir "" = {dir, sections: [{path, kind}]}, the sections with a Drive as the document API's
-     tree names them; deep = everything beneath, by path, `after` then a count of files;
+GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [file], shares:
+     [share], next?}; dir "" = {dir, sections: [{path, kind}]}, the sections with a Drive as
+     the document API's tree names them, and `Shared with me` (kind `shared`) while it holds
+     a Drive share; `shares` = the Drive shares sitting there, each with `path`, never
+     descended into (deep lists those beneath, by path, too); deep = everything beneath, by path, `after` then a count of files;
      `folders` rides the first page alone; deleted = that section's Recently deleted (`dir` is
      the section alone), each with its id, the path it had and `deletedByName`
-GET  info?path=[&v=<n>]  {file, versions: [version] (newest 20), usedIn: [{path}], links: [link],
-     link, thumbnail?}: link = its Copy link (pinned with v; `link` and `v` from phase 14);
-     thumbnail = its small one's data: address (phase 9)
+GET  info?path=[&v=<n>][&after=<n>]  {file, versions: [version] (newest 20), next?, usedIn:
+     [{path}], links: [link], link, thumbnail?}: link = its Copy link (pinned with v; `link`
+     and `v` from phase 14); thumbnail = its small one's data: address (phase 9); `next` =
+     the number to pass as `after` for the 20 older versions, absent at the last page; every
+     page carries the rest of info
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
-POST link  {path, version?, hours?} → 201 {link} with url, `path` and `byName`: a download
-     link (it hands bytes outside, and an agent that reads could do the same)
+POST link  {path, version?, hours?, dryRun?} → 201 {link} with url, `path` and `byName`: a
+     download link (it hands bytes outside, and an agent that reads could do the same); a dry
+     run → 200 {dryRun: true, link: {version, until, path}}: no url, and no link made
 GET  comments?path=  (phase 15)
 edit:
 POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads; a dry run →
@@ -363,7 +378,8 @@ POST   restore  {path} | {id} → {kind, path, renamedFrom?, rest?}: path = the 
        thing that had it, and also names a file or folder that a folder's delete took;
        `path` in the answer is where it is now and renamedFrom the name it had, when a
        "Keep both" name was taken; what is there and not deleted is answered {kind, path}
-POST   current  {path, version, ifRev} → {file}
+POST   current  {path, version, ifRev, dryRun?} → {file}; a dry run → {dryRun: true, file}: the
+       file as the change would leave it, after the same refusals
 DELETE link?path=&id=<k-…>[&dry=1]  → {removed: id, path}: revoked, as D/links/<id>; 404 when
        the file has no such unexpired link. It needs `edit`, as making one needs `read`:
        anyone who can open the section revokes a link, and an agent is no different
@@ -863,45 +879,76 @@ shared on its own: everyone has it.
   shared folder.
 - **Making one is a change of rows, never of bytes** (*Bucket*): `POST
   /api/spaces {id, kind: "drive", parent, item: {folder} | {file}, members}`
-  makes the space, moves the folder with everything beneath it, or the one
-  file, into it (`space_id`), records where it sits, and puts its people on
-  it, each told `shared`, in its batches. Asked again by its maker it is the
-  same share (`sharedAlready`'s rule); somebody else's id is `409 {code:
-  "id_taken"}`.
-- **Where it sits** is its parent's to say: `drive_mounts ((space_id) PK,
-  parent, folder)`, the folder of the parent's Drive it shows in (`''` the
-  top). Folders keep their ids, so moving that folder inside its section
-  carries the share. The parent's `D/list` adds what sits in the folder it
-  lists: `shares: [{id, kind: "folder" | "file", name, people, file?}]`, a
-  shared file with its row, so its owner sees it among that folder's files,
-  marked shared.
+  (`driveShares.ts`) makes the space, moves what the folder holds that is
+  live, with everything live beneath it, to the share's top, or the one file,
+  into it (`space_id`), as a move to another section does, records where it
+  sits, and puts its people on it, each told `shared`, in one batch. The
+  shared folder's own row goes: the share is that folder now, under its name.
+  What was deleted from it stays in its section's Recently deleted, as a
+  move to another section leaves it. A share sitting in the folder or beneath
+  it comes along, sitting where it was in the new share. Asked again by its
+  maker, the same id, or the same item (`drive_mounts.item`) from another of
+  their devices, is the same share with these people added; somebody else's
+  id is `409 {code: "id_taken"}`. Its parent is `400` when it is Library, a
+  document's share or a shared file, and the item `404` when it is not live
+  there.
+- **Where it sits** is its parent's to say: `drive_mounts`, the folder of
+  the parent's Drive it shows in (`''` the top). Folders keep their ids, so
+  moving that folder inside its section carries the share. **Its name is
+  held there** as a file's or a folder's is: nothing else of that name is
+  made, uploaded, renamed or moved there (`409 {code: "exists"}`), a restore
+  takes a "Keep both" name, and the share's own rename, move and restore are
+  refused or renamed the same way. The parent's `D/list` adds what sits in
+  the folder it lists (`shares`), a shared file with its row, so its owner
+  sees it among that folder's files, marked shared.
 - **A shared file** holds that one file at its top and nothing else: an
-  upload there is a new version of it, and a name of its own is `400`.
-  Renaming the file renames the share (`spaces.name`, in the same batch). A
-  shared folder's `spaces.name` is its name.
+  upload there is a new version of it; an upload by another name, "Keep
+  both", a new folder and a move into it are `400` "A shared file holds that
+  one file and nothing else." Renaming the file renames the share
+  (`spaces.name`, in the same batch). Its file is deleted, moved to another
+  section and restored only as the share (`/api/spaces/<id>`): `DELETE
+  D/files/<id>` and its `move` there are `409 {code: "shared"}`. A shared
+  folder's `spaces.name` is its name.
+- **The share's own routes** are the documents' (`/api/spaces/<id>`), with
+  `kind: "drive"` in its `space`: `PATCH {name}` renames it; `PATCH {folder,
+  parent?}` moves it to that folder of the section it sits in, or of another
+  section (`parent`: a My files, a private library or a shared Drive folder
+  the caller can open, never one beneath the share); `DELETE` and `restore`;
+  `PUT|DELETE members/<id>`. Its documents' routes (`files`, `blobs`…) are
+  `404`: it has no file list.
 - **Rights are a document share's**: anyone who can open it renames it,
   shares it with more people and stops sharing with one, themselves included,
   which is leaving it. Only somebody who can open the section it sits in
-  moves it inside that section, deletes it and restores it; anyone else is
-  `403` with the sentence that says to leave it instead. A share shared with
-  nobody stays a share. It is deleted, kept `DELETED_KEPT_MS` and restored as
-  a document's share is; one that holds nothing is erased at once.
+  moves it, deletes it and restores it; anyone else is `403` with the
+  documents' sentence, "This is shared with you: only the people of the
+  folder it sits in can move or delete it. You can leave it instead." A share shared with nobody stays a
+  share. It is deleted, kept `DELETED_KEPT_MS` and restored as a document's
+  share is, its restore at the top of its section when the folder it sat in
+  is gone; one that holds no file, live or deleted, is erased at once.
 - **A folder that holds a share** is not deleted or moved to another
   section: `409 {code: "shared"}` "Brand holds something shared. Stop sharing
-  it or move it out first."
+  it or move it out first." (`drive_guard`, in the change's batch).
 - **The Drive's places**: `GET /api/drive/places` → `{sections: [{space,
-  kind, name, people}], shared: [{id, kind: "folder" | "file", name, owner,
-  above}]}`, read when the Drive is shown. `shared` is what others shared
-  with the caller and the caller cannot open through a section; the Drive
-  lists *Shared with me* only while it holds something.
-- **Agents** reach one by `Shared with me/<name>/…`. They make, delete and
-  move to another section no share and change nobody's access (`409 {code:
-  "shared"}`), as with documents. A workspace agent is never on one.
+  kind, name, people}], shared: [share]}`, read when the Drive is shown.
+  `sections` are Library (`kind` `library`, `space` `""`), the caller's My
+  files (`private`, its id whether or not it is made yet) and their private
+  libraries (`team`, with `people`). `shared` is what others shared with the
+  caller and the caller cannot open through a section, oldest first; the
+  Drive lists *Shared with me* only while it holds something.
+- **Agents** reach one by `Shared with me/<name>/…`, named as a Mac names
+  something shared (`shownNames`), and one their person reaches through its
+  section by its place there: `My files/Work/Partner kit/…`. A shared file's
+  path is the file's. They make, delete, rename and move no share and change
+  nobody's access (`409 {code: "shared"}`), as with documents; what is in a
+  shared folder they change as anywhere. A workspace agent is never on one.
 - **Its bytes count in the section it sits in**: the storage view's
   `sections` include the shares in each.
 - **Told**: each person newly put on one gets the documents' `shared` row,
-  with `space_id` the share's id; its words are "Sherin shared logo.svg with
-  you" or "Sherin shared Brand with you", and it opens in the Drive.
+  with `space_id` the share's id; its words are "Sherin shared “logo.svg”
+  with you" or "Sherin shared “Brand” with you", and it opens in the Drive.
+  The apps cannot name a Drive share from the poll, which never lists one,
+  so `GET /api/notifications` gives such a row `name` and `drive: "folder" |
+  "file"`, and a phone's sealed push `drive` the same.
 - A person removed from the workspace is off every Drive share; what they
   shared stays for the people it is shared with, as a document's does.
 - **The dialog** is the documents' Share dialog (`ShareDialog.tsx` /
@@ -1327,7 +1374,7 @@ one, the schema's check in a new isolate too, and one past the budget is
 refused before it reaches D1. A refusal is a wall, never a way to stop: each
 duty reads what it may still make and stops before a step it cannot finish,
 going on the next day. Erasing what is over (`eraseSpace`, `dropMount`) is
-given `ERASE_QUERIES` (20, `sweep.ts`), the Drive's duties
+given `ERASE_QUERIES` (20, `limits.ts`), the Drive's duties
 `DRIVE_SWEEP_QUERIES` (15), and the sections' file lists, last, what is
 left, one a list. Batch what can go together, so a step is one round trip:
 
@@ -1345,7 +1392,12 @@ left, one a list. Batch what can go together, so a step is one round trip:
   section each sits in.
 
 Every function a run calls that can loop on D1 takes what it may still make
-(`Queries`) and plans by it; a request's callers pass none (`UNCOUNTED`).
+(`Queries`) and plans by it; a request's callers pass none (`UNCOUNTED`),
+but `DELETE /api/spaces/<id>`, whose erasing of a share or a library that
+holds nothing runs `metered` on `ERASE_QUERIES` of its own and answers
+`remaining: true` for the app to ask again. A Drive share sits in no file
+list: its place (`drive_mounts`) goes with its rows, and nothing calls
+`dropMount` for one.
 Trap: `dropMount` is a commit, planned as one attempt (3 queries); one that
 loses a race reads and writes again past erasing's share, and the duties
 after it make fewer that day.
@@ -1401,7 +1453,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 1 | Contract | this file | `docs/drive-plan.md`, `CLAUDE.md` |
 | 2 | Worker: files and versions | the D1 step; Library's Drive: folders, list, info, uploads with resume, bytes with ranges, rename, move; versions, `ifRev`, *seen*, the commit and *Replacing a file*; *Sent again*; plan tests | `cloud-worker/src/drive.ts` (the routes), `driveFiles.ts`, `driveUploads.ts`, `driveBytes.ts`, `driveTypes.ts`, `agentDrive.ts`; `schema.ts`, `wire.ts`, `layout.ts`, `api.ts`, `web.ts`, `agentApi.ts`; `cloud-worker/test/run.mjs` |
 | 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore (folders above remade, an upload's row 3 too), Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveDeleted.ts`, `driveMoves.ts`, `driveLinks.ts`, `driveSweep.ts`, `driveStorage.ts`; `drive.ts`, `agentDrive.ts`, `agentPlace.ts`, `driveUploads.ts`, `sweep.ts`, `spaces.ts`, `members.ts`, `limits.ts`, `api.ts`, `web.ts`; `engine/src/cloud/pace.rs` |
-| 4 | Worker: Drive shares | *Sharing a folder or a file* | `driveShares.ts`; `spaces.ts`, `mounts.ts`, `notifications.ts`, `notificationWords.ts`, `agentPlace.ts` |
+| 4 | Worker: Drive shares | *Sharing a folder or a file*; the erase budget of `DELETE /api/spaces/<id>`; `info`'s pages and dry runs of `current` and `link` (asked by phase 6) | `driveShares.ts`; `spaces.ts`, `api.ts`, `drive.ts`, `driveFiles.ts`, `driveMoves.ts`, `driveDeleted.ts`, `driveUploads.ts`, `driveStorage.ts`, `agentDrive.ts`, `agentPlace.ts`, `notifications.ts`, `push.ts`, `sweep.ts`, `schema.ts`, `wire.ts` |
 | 5 | CLI design | done: *The CLI*, above | this file |
 | 6 | CLI | *The CLI*: the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`, `text.rs`; `verify-harness/drive-cli.mjs` |
 | 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`); `pace.rs` |

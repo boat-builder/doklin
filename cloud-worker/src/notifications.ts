@@ -2,7 +2,9 @@
 //
 // Three kinds. `shared`: something was shared with them, or they were added
 // to a private library, written by the people routes in the batch that puts
-// them on it (spaces.ts). `mention`: they were mentioned in a document, said
+// them on it (spaces.ts, driveShares.ts). One about a Drive share carries
+// its name and what it shares (`drive`): the poll never lists a Drive share,
+// so no app could name it. `mention`: they were mentioned in a document, said
 // by whoever wrote the mention (`tellMentioned`). `unowned`: a private
 // library was left with nobody, written for the superadmin in the batch that
 // removed its last person from the workspace (`emptiedBy`, spaces.ts); its
@@ -34,7 +36,7 @@
 // is a browser's `mentions`: its save says whom it mentions.
 //
 //   GET  /api/notifications[?before=<next>]   {notifications: [{id, kind, actor, space, file?,
-//                                             at, read}], unread, next?}: 50 a page, newest
+//                                             name?, drive?, at, read}], unread, next?}: 50 a page, newest
 //                                             first; `next` is the `before` of the page after;
 //                                             `unread` says 100 at most
 //   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}; the person's
@@ -76,8 +78,10 @@ type Row = {
   file_id: string;
   at: number;
   read_at: number | null;
-  /** An `unowned` one's library, by name. */
+  /** An `unowned` one's library, or a Drive share's, by name. */
   name: string | null;
+  /** A `shared` one's Drive share: what it shares. */
+  drive: "folder" | "file" | null;
 };
 
 const toNotification = (r: Row): Notification => ({
@@ -86,7 +90,8 @@ const toNotification = (r: Row): Notification => ({
   actor: r.actor,
   space: r.space_id,
   ...(r.file_id ? { file: r.file_id } : {}),
-  ...(r.kind === "unowned" && r.name !== null ? { name: r.name } : {}),
+  ...(r.name !== null ? { name: r.name } : {}),
+  ...(r.drive !== null ? { drive: r.drive } : {}),
   at: Number(r.at),
   read: r.read_at !== null,
 });
@@ -108,7 +113,10 @@ async function listNotifications(
         .prepare(
           `${OPEN}
            SELECT id, kind, actor, space_id, file_id, at, read_at,
-                  CASE kind WHEN 'unowned' THEN (SELECT s.name FROM spaces s WHERE s.id = space_id) END AS name
+                  CASE kind WHEN 'shared' THEN (SELECT CASE WHEN m.item LIKE 'd-%' THEN 'file' ELSE 'folder' END
+                                                  FROM drive_mounts m WHERE m.space_id = notifications.space_id) END AS drive,
+                  CASE WHEN kind = 'unowned' OR (kind = 'shared' AND EXISTS (SELECT 1 FROM drive_mounts m WHERE m.space_id = notifications.space_id))
+                       THEN (SELECT s.name FROM spaces s WHERE s.id = notifications.space_id) END AS name
              FROM notifications
             WHERE member_id = ?1 AND ${SHOWN}${before ? " AND (at, id) < (?2, ?3)" : ""}
             ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}`,

@@ -15,6 +15,7 @@
 import { Refusal } from "./commit";
 import { remakeAbove, type Remade } from "./driveDeleted";
 import {
+  ONE_FILE,
   SOMEBODY,
   currentOf,
   driveFailed,
@@ -73,14 +74,18 @@ const gone = (): Refusal => new Refusal(404, "That upload is gone. Start it agai
 
 /** A time as a sentence to an agent says one, in UTC: the clock, and
  *  whether it is today's or which day's. */
-function sayTime(at: number, now: number): { today: boolean; day: string; clock: string } {
+export function sayTime(at: number, now: number): { today: boolean; day: string; clock: string } {
   const iso = new Date(at).toISOString();
   return { today: iso.slice(0, 10) === new Date(now).toISOString().slice(0, 10), day: iso.slice(0, 10), clock: iso.slice(11, 16) };
 }
 
 /** A file's path as an agent names it: its section, its folders, its name. */
 export const pathIn = (section: DriveSection, trail: readonly Crumb[], name: string): string =>
-  [section.name, ...trail.map((c) => c.name), name].join("/");
+  // A shared file's one file is at the share's own path.
+  section.file !== undefined ? section.name : [section.name, ...trail.map((c) => c.name), name].join("/");
+
+/** A path as a command line takes it: quoted when it holds a space. */
+export const quoted = (path: string): string => (/\s/.test(path) ? `"${path}"` : path);
 
 /** The path of a file where it is now. */
 async function pathOfFile(db: D1Database, section: DriveSection, file: FileRow): Promise<string> {
@@ -138,6 +143,8 @@ async function decide(
     current: await currentOf(db, file),
   });
 
+  // A shared file takes a new version of its one file, and nothing else.
+  if (section.file !== undefined && asked.keepBoth) return new Refusal(400, ONE_FILE);
   let row: FileRow | null;
   if ("file" in claim) {
     row = await fileById(db, section, caller, claim.file);
@@ -146,6 +153,7 @@ async function decide(
     const at = await whereIs(db, section, claim.folder);
     if (!at?.live) return notFound();
     row = await fileByName(db, section, caller, claim.folder, claim.name);
+    if (!row && section.file !== undefined) return new Refusal(400, ONE_FILE);
     if (!row) {
       const fresh = (name: string, keptBoth: boolean): Decided | Refusal =>
         fitProblem(at.trail, name, "file") ?? { kind: "new", folder: claim.folder, trail: at.trail, name, keptBoth };
@@ -203,7 +211,7 @@ async function decide(
   if (asked.ifRev !== undefined) {
     return new Refusal(
       409,
-      `${path} moved on: ${told.byName} uploaded version ${told.version} ${when.today ? "" : `on ${when.day} `}at ${when.clock}. Get it again with doklin drive get, then put with --if-rev ${told.version}.`,
+      `${path} moved on: ${told.byName} uploaded version ${told.version} ${when.today ? "" : `on ${when.day} `}at ${when.clock}. Get theirs beside yours (doklin drive get ${quoted(path)} -o <another name>), make your change on it, then put it with --if-rev ${told.version}.`,
       { code: "moved_on", file: toFile(row, caller), current: told },
     );
   }

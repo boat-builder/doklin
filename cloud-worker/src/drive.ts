@@ -1,8 +1,9 @@
 // The Drive's routes for a person's device and a browser's sign-in: the
 // store for files that are not documents, beside the file lists and never in
 // them. `D` is `/api/drive` for Library's Drive, which everyone here can
-// open, and `/api/spaces/<id>/drive` for a private library's or a My files',
-// behind the documents' gate (api.ts). An agent's bearer never reaches these;
+// open, and `/api/spaces/<id>/drive` for a private library's, a My files' or
+// a Drive share's (driveShares.ts), behind the documents' gate (api.ts). A
+// shared file's holds its one file and nothing else. An agent's bearer never reaches these;
 // its own routes are agentDrive.ts. A browser is answered on every one of
 // them (`ALSO`, web.ts), so no GET here changes anything: *seen* is a POST
 // of its own.
@@ -13,10 +14,11 @@
 //   DELETE D/folders/<id>            {deleted: {folders, files}}: it and everything in it
 //   POST   D/folders/<id>/restore    {folder, restored: {folders, files}, rest?}
 //   POST   D/folders/<id>/move       {to: {space, folder}} → {folder}: to another section
-//   GET    D/list?folder=<id>[&after=]   {folder: {id, name, trail}, folders, files, next?}: what is
-//                                    directly in it ("" the top), files by name, a page at a time;
-//                                    the folders on the first page. A deleted folder's: what its
-//                                    delete took
+//   GET    D/list?folder=<id>[&after=]   {folder: {id, name, trail}, folders, files, shares, next?}:
+//                                    what is directly in it ("" the top), files by name, a page at
+//                                    a time; the folders and the Drive shares sitting there
+//                                    (driveShares.ts) on the first page. A deleted folder's: what
+//                                    its delete took
 //   GET    D/deleted[?after=]        {folders, files, next?}: Recently deleted, newest first
 //   GET    D/files/<id>              {file, trail, usedIn, links}
 //   PATCH  D/files/<id>              {name?, folder?} → {file}: rename, or move inside the section
@@ -69,6 +71,7 @@ import {
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { moveFile, moveFolder } from "./driveMoves";
+import { sharesIn } from "./driveShares";
 import { commitUpload, dropUpload, putPart, readUpload, startUpload, type Asked, type Claim } from "./driveUploads";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
@@ -225,10 +228,13 @@ async function route(
     if (folder instanceof Refusal) return folder;
     const listing = await listFolder(db, section, caller, folder, url.searchParams.get("after"));
     if (listing instanceof Refusal) return listing;
+    // The Drive shares sitting in it ride the first page, as its folders do.
+    const shares = listing.folders ? (await sharesIn(db, section, caller, folder)).map(({ folder: _, ...share }) => share) : null;
     return json({
       folder: listing.folder,
       ...(listing.folders ? { folders: listing.folders.map(toFolder) } : {}),
       files: listing.files.map((f) => toFile(f, caller)),
+      ...(shares ? { shares } : {}),
       ...(listing.next === undefined ? {} : { next: listing.next }),
     });
   }

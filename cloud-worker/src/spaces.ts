@@ -55,7 +55,8 @@ import { driveRowsGo, eraseDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { makeSection, readHead } from "./files";
 import { AGENT_ID_RE, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
-import { UNCOUNTED, idsOf, leaving, withDb, type Queries } from "./schema";
+import { ERASE_QUERIES } from "./limits";
+import { Budget, UNCOUNTED, idsOf, leaving, metered, withDb, type Queries } from "./schema";
 import type { Space, SpaceKind, Unowned } from "./wire";
 import { META_SUFFIX } from "../../src/metaFile";
 
@@ -96,8 +97,11 @@ function scoped(bucket: R2Bucket, prefix: string): R2Bucket {
  *  caller can open the section it sits in. */
 type Opened = Pick<Space, "id" | "kind" | "parent">;
 
-/** The `Env` a space's routes run with: `DATA` is that space alone. */
+/** The `Env` a space's routes run with: `DATA` is that space alone. Never a
+ *  Drive share's: it has no file list, and nothing lists it as a place for
+ *  documents (`SPACES_SQL`). */
 export function spaceEnv(env: Env, space: Opened): Env {
+  if (space.kind === "drive") throw new Error("a Drive share has no file list");
   const whole = env.SPACE?.whole ?? env.DATA;
   const placed = space.kind === "private" || space.kind === "team" || space.parent !== null;
   return { ...env, DATA: scoped(whole, spacePrefix(space.id)), SPACE: { id: space.id, whole, kind: space.kind, placed } };
@@ -118,7 +122,7 @@ export function sharedEnv(env: Env): Env {
 export const spaceOf = (env: Env): string => env.SPACE?.id ?? "";
 
 /** Which kind of section `env` is scoped to. */
-export const kindOf = (env: Env): SpaceKind | "library" => env.SPACE?.kind ?? "library";
+export const kindOf = (env: Env): Exclude<SpaceKind, "drive"> | "library" => env.SPACE?.kind ?? "library";
 
 /** A section of the workspace as somewhere to work: its part of the bucket,
  *  and the folder its paths are under as the caller names them — "" when the
@@ -175,7 +179,12 @@ const MEMBERS = "(SELECT group_concat(x.member_id) FROM space_members x WHERE x.
  *  everyone who can, and the deleted ones they can restore: the shares that
  *  sat in a section they can open, and the private libraries they are on.
  *  One statement, so the poll can carry it in the batch it already sends
- *  (presence.ts). */
+ *  (presence.ts).
+ *
+ *  Never a Drive share (`kind = 'drive'`, driveShares.ts): this is every
+ *  list of places for documents — the poll, the document tree, sync — and
+ *  an app that knows no Drive would show one as an empty shared folder. A
+ *  statement that lists spaces without naming a kind says so too. */
 export const SPACES_SQL = `WITH RECURSIVE ${OPEN_CTE},
   listed(id) AS (
     SELECT id FROM open
@@ -194,6 +203,7 @@ SELECT ${COLUMNS},
        (SELECT group_concat(DISTINCT x.member_id) FROM up u JOIN space_members x ON x.space_id = u.anc WHERE u.id = s.id) AS above,
        COALESCE((SELECT u.anc FROM up u JOIN spaces a ON a.id = u.anc WHERE u.id = s.id AND a.parent IS NULL), s.id) AS root
   FROM listed l JOIN spaces s ON s.id = l.id
+ WHERE s.kind <> 'drive'
  ORDER BY s.created_at, s.id`;
 
 /** One space (?2) as the caller (?1) sees it, when they are on it or on
@@ -223,7 +233,7 @@ export const toSpace = (r: SpaceRow): Space => {
   const members = on.filter((id) => MEMBER_ID_RE.test(id));
   return {
     id: r.id,
-    kind: r.kind === "private" || r.kind === "team" || r.kind === "document" ? r.kind : "folder",
+    kind: r.kind === "private" || r.kind === "team" || r.kind === "document" || r.kind === "drive" ? r.kind : "folder",
     name: r.name,
     by: r.created_by,
     createdAt: Number(r.created_at),
@@ -257,7 +267,7 @@ export async function listOpenSpaces(env: Env, auth: Auth): Promise<Space[] | nu
   return all === null ? null : all.filter((s) => s.deletedAt === undefined);
 }
 
-async function readSpace(db: D1Database, auth: Auth, id: string): Promise<Space | null> {
+export async function readSpace(db: D1Database, auth: Auth, id: string): Promise<Space | null> {
   const row = await db.prepare(ONE_SQL).bind(auth.memberId, id).first<SpaceRow>();
   return row ? toSpace(row) : null;
 }
@@ -345,7 +355,7 @@ export async function ensurePrivate(env: Env, auth: Auth): Promise<Space | null>
 const IN_CHUNK = 90;
 
 /** Which of these ids are people here now (not removed). */
-async function peopleHere(db: D1Database, ids: readonly string[]): Promise<Set<string>> {
+export async function peopleHere(db: D1Database, ids: readonly string[]): Promise<Set<string>> {
   const here = new Set<string>();
   for (let i = 0; i < ids.length; i += IN_CHUNK) {
     const chunk = ids.slice(i, i + IN_CHUNK);
@@ -382,7 +392,7 @@ async function workspaceAgentsHere(db: D1Database, ids: readonly string[]): Prom
  * It answers the ids of the rows it wrote, which is how whoever sends them
  * on to a phone knows them (`toldIn`, and `pushAfter` in push.ts).
  */
-const tellShared = (db: D1Database, me: string, share: string, people: readonly string[], now: number): D1PreparedStatement[] =>
+export const tellShared = (db: D1Database, me: string, share: string, people: readonly string[], now: number): D1PreparedStatement[] =>
   people.length === 0
     ? []
     : [
@@ -400,7 +410,7 @@ const tellShared = (db: D1Database, me: string, share: string, people: readonly 
 
 /** The rows `tell` (what `tellShared` gave) wrote in the batch it ran in,
  *  by their ids: `answers` are that batch's, one for each of `batch`. */
-const toldIn = (batch: readonly D1PreparedStatement[], answers: readonly D1Result[], tell: readonly D1PreparedStatement[]): string[] =>
+export const toldIn = (batch: readonly D1PreparedStatement[], answers: readonly D1Result[], tell: readonly D1PreparedStatement[]): string[] =>
   tell.flatMap((statement) => idsOf(answers[batch.indexOf(statement)]));
 
 /** A share or a private library as it now is, and the rows that told the
@@ -746,7 +756,8 @@ async function holdsAnything(db: D1Database, id: string): Promise<boolean> {
  * open the section it sat in — a private library's own people — can restore
  * it for thirty days (sweep.ts). One that holds nothing — its item was moved
  * out, or it never got one — has nothing to restore and is erased now,
- * batched as `eraseSpace` is: the caller repeats while `remaining`.
+ * batched as `eraseSpace` is, on `ERASE_QUERIES` of D1's queries counted as
+ * the sweep counts them (`metered`): the caller repeats while `remaining`.
  */
 export async function deleteSpace(
   env: Env,
@@ -755,7 +766,9 @@ export async function deleteSpace(
   const holds = await withDb(env, (db) => holdsAnything(db, space.id));
   if (holds === null) return null;
   if (!holds) {
-    const erased = await eraseSpace(env, space.id);
+    const queries = new Budget(ERASE_QUERIES);
+    const run: Env = env.DB ? { ...env, DB: metered(env.DB, queries) } : env;
+    const erased = await eraseSpace(run, space.id, 40, queries);
     return erased === null ? null : { kept: false, purged: erased.purged, remaining: erased.remaining };
   }
   const marked = await withDb(env, (db) =>
@@ -772,8 +785,15 @@ export async function deleteSpace(
 
 /** Bring a deleted share or private library back, with every share that was
  *  deleted with it: its people, what it stored and its addresses are as they
- *  were. "orphan" for a share when the section it sat in is itself deleted. */
-export async function restoreSpace(env: Env, auth: Auth, space: Space): Promise<Space | "orphan" | null> {
+ *  were. "orphan" for a share when the section it sat in is itself deleted.
+ *  `placed` is what goes in the batch that brings it back: where a Drive
+ *  share sits now (driveShares.ts). */
+export async function restoreSpace(
+  env: Env,
+  auth: Auth,
+  space: Space,
+  placed: (db: D1Database) => Promise<D1PreparedStatement[]> = async () => [],
+): Promise<Space | "orphan" | null> {
   return withDb(env, async (db) => {
     const parent =
       space.kind === "team"
@@ -783,10 +803,12 @@ export async function restoreSpace(env: Env, auth: Auth, space: Space): Promise<
             .bind(space.id)
             .first<{ gone: number | null }>();
     if (!parent || parent.gone !== null) return "orphan" as const;
-    await db
-      .prepare(`${SUB_CTE} UPDATE spaces SET deleted_at = NULL WHERE deleted_at = ?2 AND id IN (SELECT id FROM sub)`)
-      .bind(space.id, space.deletedAt ?? 0)
-      .run();
+    await db.batch([
+      ...(await placed(db)),
+      db
+        .prepare(`${SUB_CTE} UPDATE spaces SET deleted_at = NULL WHERE deleted_at = ?2 AND id IN (SELECT id FROM sub)`)
+        .bind(space.id, space.deletedAt ?? 0),
+    ]);
     return (await readSpace(db, auth, space.id)) ?? "orphan";
   });
 }
