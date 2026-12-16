@@ -129,7 +129,7 @@ pub enum NotificationKind {
 
 /// One notification as the worker tells it: ids, and no name of anything
 /// (`Notification`, cloud-worker/src/wire.ts). The engine names the thing as
-/// this device has it (`Engine::named`).
+/// this device has it (`notices::named`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct NotificationRecord {
     pub id: String,
@@ -458,7 +458,7 @@ pub struct UnownedLibrary {
 
 /* ---------- Errors ---------- */
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum RemoteError {
     /// Transport-level failure — the domain is unreachable, not wrong.
     Offline(String),

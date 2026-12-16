@@ -1224,7 +1224,7 @@ export class Workspace {
    *  What is not held has no path, and a document no name: the row says its
    *  section. A private library left with nobody is not held at all, and is
    *  named by the row itself. The engine names one the same way (`named`,
-   *  engine/src/cloud/engine.rs): change both. So does the worker, for a
+   *  engine/src/cloud/notices.rs): change both. So does the worker, for a
    *  phone whose app is closed (`pushTold`, cloud-worker/src/push.ts). */
   private named(row: NotificationRow): CloudNotification {
     let name: string | null = null;
@@ -1278,14 +1278,14 @@ export class Workspace {
 
   /** The domain said how many are unread, outside a poll: a page read, or a
    *  mark made. `newest` is the newest unread one's time where the answer
-   *  showed it (`heard_unread`, engine.rs). */
+   *  showed it (`Notices::hear_unread`, engine/src/cloud/notices.rs). */
   private heardUnread(unread: number, newest?: number): void {
     this.unread = { unread, latest: unread === 0 ? 0 : (newest ?? this.unread.latest) };
     this.restate();
   }
 
   /** One page of what this person was told, newest first, each row named
-   *  (`Engine::notifications`, engine/src/cloud/engine.rs — change both).
+   *  (`List::page`, engine/src/cloud/notices.rs — change both).
    *  The newest page read is this browser showing it: nothing in it is then
    *  shown as new. */
   async notifications(before: string | null): Promise<CloudNotifications> {
@@ -1302,7 +1302,8 @@ export class Workspace {
    *  A notification is a sentence that says who, and a banner says it once,
    *  so this waits out no gap: whoever just did something is here, and the
    *  answer names them. An id it does not name is asked about once, never
-   *  once a page (`learn_actors`, engine/src/cloud/engine.rs — change both). */
+   *  once a page (`learn_actors`, engine/src/cloud/notices.rs and engine.rs —
+   *  change all three). */
   private async learnActors(rows: NotificationRow[]): Promise<void> {
     const strangers = [...new Set(rows.map((row) => row.actor))].filter((actor) => !this.people.has(actor) && !this.unnamed.has(actor));
     if (strangers.length === 0) return;
@@ -1315,7 +1316,8 @@ export class Workspace {
   }
 
   /** Mark notifications read: the ones named, or — null — every one shown
-   *  (`Engine::read_notifications`). Resolves to how many are unread after. */
+   *  (`List::read`, engine/src/cloud/notices.rs). Resolves to how many are
+   *  unread after. */
   async notificationsRead(ids: string[] | null): Promise<number> {
     if (ids !== null && ids.length === 0) return this.unread.unread;
     const { unread } = await askJson<{ unread: number }>("POST", "/api/notifications/read", {

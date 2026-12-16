@@ -2405,6 +2405,16 @@ impl Device {
     fn phase(&self) -> Phase {
         self.status().phase
     }
+    /// A page of the Notifications list as the app reads it: beside the
+    /// task, from what the task wrote down at the end of its last turn.
+    async fn notifications(&self, before: Option<&str>) -> Result<Notifications, String> {
+        self.engine.write_down();
+        self.engine.notices_list(None).page(before).await
+    }
+    /// Notifications marked read as the app marks them: beside the task.
+    async fn read_notifications(&self, ids: Option<&[String]>) -> Result<u32, String> {
+        self.engine.notices_list(None).read(ids).await
+    }
     fn pages(&self) -> Vec<PublicPage> {
         self.status().public
     }
@@ -8314,7 +8324,7 @@ async fn a_private_library_is_a_folder_at_the_top_that_only_its_people_receive()
     assert_eq!(got(&bob, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"));
     let his = space_of(&bob, &founders);
     assert_eq!((his.path.as_str(), his.parent.clone(), his.placed), ("Founders", None, true));
-    let page = bob.engine.notifications(None).await.unwrap();
+    let page = bob.notifications(None).await.unwrap();
     assert_eq!(page.items[0].text, "Alice added you to “Founders”");
     assert_eq!((page.items[0].path.as_deref(), page.items[0].dir, page.items[0].library), (Some("Founders"), true, true));
     put(&bob, "Founders/Deals/terms.md", "the terms, by Bob\n");
@@ -8635,7 +8645,7 @@ async fn the_superadmin_is_told_of_a_private_library_left_with_nobody() {
 
     FakeRemote::new(&be, "d-owner").delete_member(&member_of(&alice)).await.unwrap();
     ada.engine.probe_worker().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let row = &page.items[0];
     assert_eq!(row.kind, NotificationKind::Unowned);
     assert_eq!(row.text, "“Founders” has nobody in it now: Alice was removed");
@@ -8694,7 +8704,7 @@ async fn the_superadmin_takes_over_a_private_library_left_with_nobody() {
     // It is nobody's to take over twice, and the list and the row are gone.
     assert!(ada.engine.unowned_libraries().await.unwrap().is_empty());
     ada.engine.adopt_library(&founders).await.unwrap();
-    assert!(ada.engine.notifications(None).await.unwrap().items.iter().all(|row| row.kind != NotificationKind::Unowned));
+    assert!(ada.notifications(None).await.unwrap().items.iter().all(|row| row.kind != NotificationKind::Unowned));
     assert_eq!(
         ada.engine.adopt_library("s-0000dead").await.unwrap_err(),
         "That library can't be taken over any more: somebody is in it again, or its thirty days are up."
@@ -9581,12 +9591,12 @@ async fn the_first_poll_shows_nothing_and_what_comes_after_is_shown_once() {
     // Seen in the list before a poll heard of it: the list showed it.
     alice.engine.change_share_member(&plans, ADA, false).await.unwrap();
     alice.engine.change_share_member(&plans, ADA, true).await.unwrap();
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!((page.unread, page.items[0].read, page.items[0].name.as_deref()), (1, false, Some("Plans")));
     assert_eq!(ada.status().notifications.unread, 1, "the status has the page's count at once");
     ada.engine.poll_for_test().await;
     assert!(ada.events.of(EV_NOTIFIED).is_empty());
-    let folder = &ada.engine.notifications(None).await.unwrap().items[0];
+    let folder = &ada.notifications(None).await.unwrap().items[0];
     assert_eq!((folder.path.as_deref(), folder.dir), (Some("Shared with me/Plans"), true), "a folder, once it is here");
 }
 
@@ -9614,16 +9624,16 @@ async fn a_notification_from_somebody_new_asks_who_they_are() {
     assert_eq!(told[0]["text"].as_str(), Some("Cy shared “Budget” with you"), "what is said once names who");
     assert_eq!(be.lock().unwrap().meta_calls, before + 1, "the stranger is what asked");
     assert!(ada.engine.directory(false).await.iter().any(|p| p.name == "Cy"), "and whom a mention can mean has them");
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(page.items[0].by, "Cy");
     assert_eq!(be.lock().unwrap().meta_calls, before + 1, "named now: nobody is asked again");
 
     // An id nobody can name stays an id, and is asked about once.
     be.lock().unwrap().tell(ADA, NotificationKind::Mention, "m-nobody", &budget, Some("f-none"));
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(page.items[0].by, "m-nobody");
     assert_eq!(be.lock().unwrap().meta_calls, before + 2);
-    ada.engine.notifications(None).await.unwrap();
+    ada.notifications(None).await.unwrap();
     ada.engine.poll_for_test().await;
     assert_eq!(be.lock().unwrap().meta_calls, before + 2, "once for an id, not once a page or a poll");
 }
@@ -9650,7 +9660,7 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
     mention(&be, &writer, &finance, &q1, ADA);
 
     // Her device has heard of neither document, nor yet of the share.
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(page.unread, 3, "the share, and the two mentions");
     let told = |page: &Notifications, kind: NotificationKind| -> Vec<Notification> {
         page.items.iter().filter(|n| n.kind == kind).cloned().collect()
@@ -9668,7 +9678,7 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
 
     // A poll lists the share and its pass brings both documents.
     ada.sync().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let mentions = told(&page, NotificationKind::Mention);
     assert_eq!(
         (mentions[0].name.as_deref(), mentions[0].path.as_deref(), mentions[0].section.as_deref()),
@@ -9686,7 +9696,7 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
     alice.rename("Launch notes.md", "My files/Finance/Launch notes.md");
     alice.sync().await;
     ada.sync().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(told(&page, NotificationKind::Mention)[1].path.as_deref(), Some("Shared with me/Finance/Launch notes.md"));
 
     // A mention a poll is the first to hear of is shown named: the pass comes first.
@@ -9724,9 +9734,9 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     assert_eq!(notified(&ada).len(), 50, "so many at once: the newest page's worth is shown as new, and no more");
 
     // Fifty a page, and the page after is asked for with what the first ended on.
-    let first = ada.engine.notifications(None).await.unwrap();
+    let first = ada.notifications(None).await.unwrap();
     assert_eq!((first.items.len(), first.unread), (50, 60));
-    let second = ada.engine.notifications(first.next.as_deref()).await.unwrap();
+    let second = ada.notifications(first.next.as_deref()).await.unwrap();
     assert_eq!((second.items.len(), second.next.as_deref()), (10, None));
     assert_eq!(second.items.last().map(|n| n.kind), Some(NotificationKind::Shared), "the oldest, last");
     assert!(first.items.iter().all(|a| second.items.iter().all(|b| a.id != b.id)));
@@ -9735,14 +9745,14 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     be.lock().unwrap().d1_down = true;
     ada.engine.poll_for_test().await;
     assert_eq!(ada.status().notifications.unread, 60);
-    assert!(ada.engine.notifications(None).await.unwrap_err().contains("database"), "the list says why in a sentence");
+    assert!(ada.notifications(None).await.unwrap_err().contains("database"), "the list says why in a sentence");
     be.lock().unwrap().d1_down = false;
 
     // One read here: the status has it without a poll.
     let polls = be.lock().unwrap().polls.len();
-    assert_eq!(ada.engine.read_notifications(Some(&[first.items[0].id.clone()])).await.unwrap(), 59);
+    assert_eq!(ada.read_notifications(Some(&[first.items[0].id.clone()])).await.unwrap(), 59);
     assert_eq!(ada.status().notifications.unread, 59);
-    assert_eq!(ada.engine.read_notifications(Some(&[])).await.unwrap(), 59, "none named is nothing to send");
+    assert_eq!(ada.read_notifications(Some(&[])).await.unwrap(), 59, "none named is nothing to send");
     assert_eq!(be.lock().unwrap().polls.len(), polls);
 
     // Taken off the share: its row is out of the count. (The worker deletes
@@ -9752,9 +9762,9 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     assert_eq!(ada.status().notifications.unread, 58);
 
     // All of them.
-    assert_eq!(ada.engine.read_notifications(None).await.unwrap(), 0);
+    assert_eq!(ada.read_notifications(None).await.unwrap(), 0);
     assert_eq!(ada.status().notifications, Unread::default());
-    assert!(ada.engine.notifications(None).await.unwrap().items.iter().all(|n| n.read));
+    assert!(ada.notifications(None).await.unwrap().items.iter().all(|n| n.read));
     ada.engine.poll_for_test().await;
     assert_eq!(ada.events.of(EV_NOTIFIED).len(), 1, "and nothing read is ever shown as new");
 }
@@ -10411,7 +10421,7 @@ async fn a_private_note_and_a_note_moved_in_tell_nobody() {
     assert_eq!(mention_requests(&be), vec![vec![Mentioned { space: team.clone(), file: draft, people: vec![ADA.to_string()], tagged: vec![] }]]);
     ada.sync().await;
     ada.engine.poll_for_test().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let row = page.items.iter().find(|n| n.kind == NotificationKind::Mention).expect("the mention");
     assert_eq!(row.text, "Alice mentioned you in “Draft”");
     assert_eq!(row.path.as_deref(), Some("Shared with me/Team/Draft.md"));
@@ -11225,6 +11235,122 @@ async fn a_link_to_a_held_page_is_found_while_the_engine_waits_on_its_domain() {
     let missing = super::cloud_link_target(&core, link("f-not-here")).unwrap();
     assert_eq!((missing.root.as_deref(), missing.path), (Some(root_str.as_str()), None));
     assert!(tokio::time::timeout(Duration::from_millis(300), super::cloud_follow_link(&core, link("f-not-here"))).await.is_err());
+}
+
+/// A domain that answers who is here (`/api/meta`) and the Notifications
+/// list at once, and takes every other request without ever answering, as
+/// a slow one does for seconds: an engine's first pass there never ends.
+/// Counts the requests it holds.
+fn domain_answering_only_notifications(held: Arc<std::sync::atomic::AtomicUsize>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let meta = format!(
+        r#"{{"version":{MINIMUM_WORKER},"you":{{"role":"member","can":[],"tokenId":"t-1","memberId":"m-ada","name":"Ada"}},"people":[{{"id":"m-ada","name":"Ada"}},{{"id":"m-cy","name":"Cy"}}]}}"#
+    );
+    let page = r#"{"notifications":[{"id":"n-0123456789abcdef","kind":"mention","actor":"m-cy","space":"","file":"f-q3","at":1700000000000,"read":false}],"unread":1}"#;
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            // The head, and whatever body it says follows.
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            let head_end = loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break None;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(at + 4);
+                }
+            };
+            let Some(head_end) = head_end else { continue };
+            let head = String::from_utf8_lossy(&got[..head_end]).to_string();
+            let length: usize = head
+                .lines()
+                .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse().unwrap_or(0)))
+                .unwrap_or(0);
+            while got.len() < head_end + length {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+            }
+            let line = head.lines().next().unwrap_or_default().to_string();
+            let body = if line.starts_with("GET /api/meta ") {
+                meta.clone()
+            } else if line.starts_with("GET /api/notifications ") {
+                page.to_string()
+            } else if line.starts_with("POST /api/notifications/read ") {
+                r#"{"unread":0}"#.to_string()
+            } else {
+                held.fetch_add(1, Ordering::SeqCst);
+                kept.push(stream);
+                continue;
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+        }
+    });
+    endpoint
+}
+
+/// The Notifications list is read, named and marked at once, whatever the
+/// workspace's engine is busy with: here its first pass, with a domain that
+/// takes the pass's requests and never answers, as a slow one does for
+/// seconds. A list that asked the engine's task waited out the whole pass
+/// before its own request went.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notifications_list_never_waits_on_the_engines_pass() {
+    let held = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let endpoint = domain_answering_only_notifications(held.clone());
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    // What this Mac synced when it last ran: Library/Plans/q3.md.
+    std::fs::create_dir_all(root.path().join("Library/Plans")).unwrap();
+    std::fs::write(root.path().join("Library/Plans/q3.md"), "the plan\n").unwrap();
+    let mut state = super::unit::WorkspaceState::default();
+    let synced = super::unit::FileState { path: "Plans/q3.md".into(), rev: 1, hash: hash16(b"the plan\n"), size: 9, mtime_ms: 0 };
+    state.files.insert("f-q3".into(), synced);
+    let state_dir = super::config::state_dir(data.path(), "w-1");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    super::scan::write_json(&state_dir.join("state.json"), &state).unwrap();
+    let core = mac_holding(data.path(), &root_str, &endpoint);
+
+    // The engine has heard who is here, and is in its pass, waiting.
+    for _ in 0..200 {
+        if held.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(held.load(Ordering::SeqCst) > 0, "the engine's pass is waiting on its domain");
+
+    let page = tokio::time::timeout(Duration::from_secs(2), super::cloud_notifications(&core, root_str.clone(), None))
+        .await
+        .expect("the list answers without waiting on the pass")
+        .unwrap();
+    assert_eq!(page.unread, 1);
+    let row = &page.items[0];
+    assert_eq!(row.text, "Cy mentioned you in “q3”", "named from what the engine last wrote down");
+    assert_eq!(row.path.as_deref(), Some("Library/Plans/q3.md"));
+    let unread = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.notifications.unread);
+    assert_eq!(unread(), Some(1), "the status has the page's count at once");
+
+    let left = tokio::time::timeout(Duration::from_secs(2), super::cloud_notifications_read(&core, root_str.clone(), None))
+        .await
+        .expect("marking read doesn't wait on the pass either")
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(unread(), Some(0), "and the status says so at once");
 }
 
 #[tokio::test(flavor = "multi_thread")]
