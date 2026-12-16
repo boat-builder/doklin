@@ -91,7 +91,7 @@ export type SweepReport = {
   /** Shares erased: deleted thirty days ago, or never given a document. */
   erased: number;
   /** The Drive: files purged, uploads dropped, leftover keys removed. */
-  drive: { purged: number; uploads: number; leftovers: number };
+  drive: { purged: number; uploads: number; thumbs: number; leftovers: number };
 };
 
 
@@ -118,7 +118,7 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const budget = new Budget(SWEEP_CALLS);
   const queries = new Budget(D1_QUERIES_PER_INVOCATION);
   const run: Env = env.DB ? { ...env, DB: metered(env.DB, queries) } : env;
-  const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, leftovers: 0 } };
+  const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, thumbs: 0, leftovers: 0 } };
   const over = await withDb(run, async (db) => {
     const [, shares, unfilled] = await db.batch<Over>([
       db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS),

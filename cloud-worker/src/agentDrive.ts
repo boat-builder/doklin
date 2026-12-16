@@ -82,6 +82,7 @@ import {
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { moveFile, moveFolder } from "./driveMoves";
 import { sharesIn } from "./driveShares";
+import { thumbOf } from "./driveThumbs";
 import { commitUpload, dropUpload, pathIn, putPart, readUpload, sayTime, startUpload, unchangedSentence, uploadSpace, wouldUpload } from "./driveUploads";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER, SHARED_FOLDER, SPACE_ID_RE } from "./layout";
@@ -366,14 +367,17 @@ async function getInfo(c: Call): Promise<Response | Refusal> {
   if (found instanceof Refusal) return found;
   const after = c.url.searchParams.get("after");
   if (after !== null && countOf(after) === null) return new Refusal(400, "after is the next of the page before.");
-  const { versions, next } = await listVersions(db, at.section, found.file.id, after === null ? null : countOf(after), INFO_VERSIONS);
+  const { versions, next } = await listVersions(db, at.section, found.file, after === null ? null : countOf(after), INFO_VERSIONS);
   const names = await namesFor(db, [found.file.by_id, found.file.created_by, ...versions.map((v) => v.by)]);
+  const small = thumbOf(found.file.ext, found.file.size, found.file).small;
   return json({
     file: fileAnswer(found.file, pathIn(at.section, found.trail, found.file.name), names, caller),
     versions: versions.map((v) => ({ ...v, ...named(names, "byName", v.by) })),
     ...(next === undefined ? {} : { next }),
     usedIn: [],
     links: await listLinks(db, at.section, found.file.id),
+    // What the file looks like, for an agent that reads pictures.
+    ...(small === undefined ? {} : { thumbnail: `data:image/webp;base64,${small}` }),
   });
 }
 
@@ -473,7 +477,7 @@ async function upload(c: Call, rest: readonly string[]): Promise<Response | Refu
   if (!body) return badBody();
   const asked = askedOf(body, true);
   if (asked instanceof Refusal) return asked;
-  const done = await commitUpload(c.env, db, section, caller, id, null, asked);
+  const done = await commitUpload(c, db, section, caller, id, null, asked);
   return done instanceof Refusal ? done : json(await committed(db, section, caller, done.body), done.status);
 }
 

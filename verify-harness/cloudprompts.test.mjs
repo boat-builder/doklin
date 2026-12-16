@@ -226,6 +226,15 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
     ok(new RegExp(`^\\s+${name}\\?: RateLimit;$`, "m").test(envSource), `the worker reads ${name}`);
   }
 
+  // The Drive's thumbnails: the setup prompt and the template bind Images and
+  // Media Transformations by the same names, which the worker reads.
+  const mediaBindings = (toml) => [...toml.matchAll(/^\[(images|media)\]\nbinding = "(\w+)"$/gm)].map((m) => `${m[1]} ${m[2]}`);
+  const mediaFromPrompt = mediaBindings(setup({ kind: "domain", domain: "notes.example.com" }));
+  eq(JSON.stringify(mediaFromPrompt), JSON.stringify(["images IMAGES", "media MEDIA"]), "the setup prompt binds both");
+  eq(JSON.stringify(mediaBindings(setup({ kind: "workers-dev", name: "sherin-notes" }))), JSON.stringify(mediaFromPrompt), "on a workers.dev address too");
+  eq(JSON.stringify(mediaBindings(example)), JSON.stringify(mediaFromPrompt), "…and so does the template");
+  ok(/^\s+IMAGES\?: ImagesBinding;$/m.test(envSource) && /^\s+MEDIA\?: MediaBinding;$/m.test(envSource), "the worker reads both");
+
   // The web directory: the archive unpacks to the directory every writer of
   // wrangler.toml names, which is the one the bundle script writes, and the
   // release attaches the archive under the name the setup prompt downloads.

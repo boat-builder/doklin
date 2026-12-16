@@ -45,10 +45,12 @@ export const DRIVE_PREFIX = "drive/";
 /** Where a Drive version's bytes are, from what its row says holds them
  *  (`stored`, `<file id>/<version id>`). */
 export const driveKey = (stored: string): string => `${DRIVE_PREFIX}${stored}`;
-/** A version's larger thumbnail, outside `drive/` so that a bucket lock on
- *  the files never holds one. */
+/** The larger thumbnail of what a version row names (`stored`): one per
+ *  stored object, so a version *Make current* made shares its source's. It
+ *  sits outside `drive/`, so that a bucket lock on the files never holds one,
+ *  and goes when its object does. */
 export const DRIVE_THUMBS_PREFIX = "drive-thumbs/";
-export const driveThumbKey = (file: string, version: string): string => `${DRIVE_THUMBS_PREFIX}${file}/${version}`;
+export const driveThumbKey = (stored: string): string => `${DRIVE_THUMBS_PREFIX}${stored}`;
 
 /** File, device and workspace ids — what the engine mints. */
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/;

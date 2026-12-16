@@ -457,9 +457,14 @@ export type DriveKind =
  *  `none` by its thumbnail or icon, with Download. */
 export type DriveView = "image" | "preview" | "svg" | "pdf" | "video" | "none";
 
-/** A version's thumbnail: `small` is a `data:`-ready base64 WebP, there once
- *  one was `made`; `w` and `h` the picture's own size when it is known. */
-export type DriveThumb = { state: "none" | "pending" | "made" | "failed" | "later"; small?: string; w?: number; h?: number };
+/** A version's thumbnail: `none` its type has none, or it is past the size;
+ *  `self` an SVG the apps draw themselves; `pending` not made yet; `made`;
+ *  `failed` Cloudflare could not read it, never tried again; `later` the
+ *  month's allowance was used up, tried again once it is back. `small` is a
+ *  `data:`-ready base64 WebP, there once one was `made` (when it is small
+ *  enough); `w` and `h` the picture's own size when Cloudflare said it. */
+export type DriveThumbState = "none" | "self" | "pending" | "made" | "failed" | "later";
+export type DriveThumb = { state: DriveThumbState; small?: string; w?: number; h?: number };
 
 /** A Drive folder. `parent` is "" at its section's top. */
 export type DriveFolder = {

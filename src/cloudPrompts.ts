@@ -146,6 +146,12 @@ const RATE_LIMITS = [
   `simple = { limit = 120, period = 60 }`,
 ];
 
+/** What makes the Drive's thumbnails (cloud-worker/src/driveThumbs.ts):
+ *  the Images binding and Media Transformations'. The same lines are in
+ *  cloud-worker/wrangler.toml.example, which a release reads; held to each
+ *  other by verify-harness/cloudprompts.test.mjs. */
+const MEDIA_BINDINGS = [`[images]`, `binding = "IMAGES"`, `[media]`, `binding = "MEDIA"`];
+
 /** The config the setup prompt writes verbatim. Two fill-ins, both captured
  *  by an earlier step and neither guessable: the account id from `whoami`,
  *  and the database id `d1 create` prints. */
@@ -173,6 +179,7 @@ function wranglerToml(
     `binding = "DB"`,
     `database_name = "${database}"`,
     `database_id = "<from d1 create>"`,
+    ...MEDIA_BINDINGS,
     ...RATE_LIMITS,
   ].join("\n");
 }

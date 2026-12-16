@@ -47,6 +47,7 @@ import {
 } from "./driveFiles";
 import { bucketOf } from "./driveBytes";
 import { removeLetGo } from "./driveSweep";
+import { pendingWrite, thumbAfter } from "./driveThumbs";
 import { extOf } from "./driveTypes";
 import type { Env } from "./env";
 import { driveKey } from "./layout";
@@ -504,7 +505,7 @@ async function store(env: Env, db: D1Database, section: DriveSection, caller: Dr
  * aims the upload elsewhere (*Replace*).
  */
 export async function commitUpload(
-  env: Env,
+  c: { env: Env; ctx: ExecutionContext | undefined },
   db: D1Database,
   section: DriveSection,
   caller: DriveCaller,
@@ -513,6 +514,7 @@ export async function commitUpload(
   asked: Asked,
   now = Date.now(),
 ): Promise<Committed | Refusal> {
+  const env = c.env;
   const sha256 = asked.sha256;
   if (sha256 === undefined) return new Refusal(400, "A commit says the file's SHA-256, which its uploader computed while sending.");
 
@@ -559,6 +561,9 @@ export async function commitUpload(
     const restore = decided.kind === "version" ? decided.restore : null;
     const name = decided.kind === "new" ? decided.name : (restore?.name ?? decided.file.name);
     const placed = base && !restore ? { by: base.placed_by, at: base.placed_at } : { by: caller.id, at: now };
+    // Its thumbnail, to be made once the answer is on its way.
+    const thumb = pendingWrite(env, db, { space: section.space, file: fileId, version: id, ext: extOf(name), size: row.size }, now);
+    const thumbCols = { thumb_state: thumb ? "pending" : null, thumb_small: null, thumb_w: null, thumb_h: null };
     const file: FileRow = {
       space_id: section.space,
       id: fileId,
@@ -581,12 +586,13 @@ export async function commitUpload(
       deleted_by: null,
       deleted_with: null,
       seen: caller.person === null ? null : n,
+      ...thumbCols,
     };
     const answer: Committed = {
       status: base ? 200 : 201,
       body: {
         file: toFile(file, caller),
-        version: toVersion({ id, n, size: row.size, sha256, by_id: caller.id, at: now, made_from: null }),
+        version: toVersion({ id, n, size: row.size, sha256, by_id: caller.id, at: now, made_from: null, ...thumbCols }, file.ext),
         created: !base,
         ...(decided.kind === "new" && decided.keptBoth ? { keptBoth: true as const } : {}),
         ...(restore ? { restored: true as const } : {}),
@@ -657,6 +663,7 @@ export async function commitUpload(
           )
           .bind(section.space, row.size, base ? 0 : 1),
         ...(caller.person === null ? [] : [seenWrite(db, section, caller.person, fileId, n)]),
+        ...(thumb ? [thumb] : []),
         ...doneWrite(db, id, answer, now),
       ]);
     } catch (e) {
@@ -670,6 +677,7 @@ export async function commitUpload(
       // lost to, with the bytes still held.
       continue;
     }
+    if (thumb) await thumbAfter(c, db, { stored, ext: file.ext, size: row.size });
     return answer;
   }
   return new Refusal(503, "The Drive is busy: this upload lost its turn several times. Commit it again.");

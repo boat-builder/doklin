@@ -253,11 +253,21 @@ export async function describeRelease(webDir, code) {
   const worker = Number(code.match(/^const WORKER_VERSION = (\d+);$/m)?.[1]);
   const compatibilityDate = version.match(/^export const COMPATIBILITY_DATE = "(\d{4}-\d{2}-\d{2})";$/m)?.[1];
   const crons = toml.match(/^crons = \[(.*)\]$/m)?.[1].split(",").map((c) => JSON.parse(c.trim()));
-  const bindings = [...toml.matchAll(/^\[\[ratelimits\]\]\nname = "([A-Z_]+)"\nnamespace_id = "(\d+)"\nsimple = \{ limit = (\d+), period = (\d+) \}$/gm)].map(
+  const limits = [...toml.matchAll(/^\[\[ratelimits\]\]\nname = "([A-Z_]+)"\nnamespace_id = "(\d+)"\nsimple = \{ limit = (\d+), period = (\d+) \}$/gm)].map(
     (m) => ({ type: "ratelimit", name: m[1], namespace_id: m[2], simple: { limit: Number(m[3]), period: Number(m[4]) } }),
   );
-  if (!worker || !compatibilityDate || !crons?.length || bindings.length !== (toml.match(/^\[\[ratelimits\]\]$/gm) ?? []).length || bindings.length === 0) {
-    throw new Error("the release's worker version, compatibility date, cron or rate limits didn't parse");
+  // The Drive's thumbnails: `[images]` and `[media]`, each one binding.
+  const media = [...toml.matchAll(/^\[(images|media)\]\nbinding = "([A-Z_]+)"$/gm)].map((m) => ({ type: m[1], name: m[2] }));
+  const bindings = [...media, ...limits];
+  if (
+    !worker ||
+    !compatibilityDate ||
+    !crons?.length ||
+    limits.length !== (toml.match(/^\[\[ratelimits\]\]$/gm) ?? []).length ||
+    limits.length === 0 ||
+    media.length !== 2
+  ) {
+    throw new Error("the release's worker version, compatibility date, cron, rate limits or thumbnail bindings didn't parse");
   }
 
   const hasher = await createBLAKE3();

@@ -610,6 +610,9 @@ fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             t => t.to_string(),
         };
         lines.push(format!("{}{}", label("type"), kind));
+        if let Some(said) = thumbnail_line(&file["thumb"]) {
+            lines.push(format!("{}{}", label("thumbnail"), said));
+        }
         if !text(file, "description").is_empty() {
             lines.push(format!("{}{}", label("about"), text(file, "description")));
         }
@@ -635,6 +638,24 @@ fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         lines.join("\n")
     });
     Ok(())
+}
+
+/// What `info` says of a file's thumbnail (the worker's `thumb.state`); none
+/// for a type that has none. The picture itself is `thumbnail` in `--json`.
+fn thumbnail_line(thumb: &Value) -> Option<String> {
+    let size = match (thumb.get("w").and_then(Value::as_u64), thumb.get("h").and_then(Value::as_u64)) {
+        (Some(w), Some(h)) => format!(", of a {} × {} picture", w, h),
+        _ => String::new(),
+    };
+    match text(thumb, "state") {
+        "made" if thumb.get("small").is_some() => Some(format!("made{}; --json carries it as a data: address", size)),
+        "made" => Some(format!("made{}", size)),
+        "pending" => Some("being made".to_string()),
+        "later" => Some("waits for Cloudflare's monthly allowance to come back".to_string()),
+        "failed" => Some("none: Cloudflare could not read this file".to_string()),
+        "self" => Some("none needed: the apps draw the file itself".to_string()),
+        _ => None,
+    }
 }
 
 fn versions(args: &Args, ctx: &Ctx) -> Result<(), Failure> {

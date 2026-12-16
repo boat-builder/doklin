@@ -72,6 +72,7 @@ import {
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { moveFile, moveFolder } from "./driveMoves";
 import { sharesIn } from "./driveShares";
+import { servePreview } from "./driveThumbs";
 import { commitUpload, dropUpload, putPart, readUpload, startUpload, type Asked, type Claim } from "./driveUploads";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
@@ -155,19 +156,21 @@ async function destinationOf(body: Record<string, unknown>, open: OpenSection): 
 export async function handleDrive(
   request: Request,
   env: Env,
+  ctx: ExecutionContext | undefined,
   url: URL,
   rest: readonly string[],
   auth: Auth,
   section: DriveSection,
   open: OpenSection,
 ): Promise<Response> {
-  const answer = await route(request, env, url, rest, { id: auth.memberId, person: auth.memberId }, section, open);
+  const answer = await route(request, env, ctx, url, rest, { id: auth.memberId, person: auth.memberId }, section, open);
   return answer instanceof Refusal ? refuse(answer) : answer;
 }
 
 async function route(
   request: Request,
   env: Env,
+  ctx: ExecutionContext | undefined,
   url: URL,
   rest: readonly string[],
   caller: DriveCaller,
@@ -311,8 +314,9 @@ async function route(
       if (method !== "GET") return methodNotAllowed();
       const after = url.searchParams.get("after");
       if (after !== null && countOf(after) === null) return new Refusal(400, "after is the last version number of the page before.");
-      if (!(await fileById(db, section, caller, id))) return notFound();
-      return json(await listVersions(db, section, id, after === null ? null : countOf(after)));
+      const file = await fileById(db, section, caller, id);
+      if (!file) return notFound();
+      return json(await listVersions(db, section, file, after === null ? null : countOf(after)));
     }
 
     if (sub === "bytes") {
@@ -323,6 +327,16 @@ async function route(
       if (!file) return notFound();
       const version = await versionOf(db, section, id, countOf(asked) ?? file.n);
       return version ? serveBytes(env, request, file, version, asked !== null) : notFound();
+    }
+
+    if (sub === "preview") {
+      if (method !== "GET") return methodNotAllowed();
+      const asked = url.searchParams.get("v");
+      if (asked !== null && countOf(asked) === null) return notFound();
+      const file = await fileById(db, section, caller, id);
+      if (!file) return notFound();
+      const version = await versionOf(db, section, id, countOf(asked) ?? file.n);
+      return version ? servePreview(env, file, version, asked !== null) : notFound();
     }
 
     if (sub === "current") {
@@ -396,7 +410,7 @@ async function route(
       if (claim instanceof Refusal) return claim;
       const asked = askedOf(body, false);
       if (asked instanceof Refusal) return asked;
-      const done = await commitUpload(env, db, section, caller, id, claim, asked);
+      const done = await commitUpload({ env, ctx }, db, section, caller, id, claim, asked);
       return done instanceof Refusal ? done : json(done.body, done.status);
     }
   }

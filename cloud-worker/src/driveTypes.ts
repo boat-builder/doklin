@@ -5,8 +5,9 @@
 import type { DriveKind, DriveView } from "./wire";
 
 /** How a type's thumbnail is made: through the Images binding, or one frame
- *  through Media Transformations. Null: it has none. */
-type Thumbnail = "images" | "media" | null;
+ *  through Media Transformations; `self`, the apps draw the file. Null: it
+ *  has none (driveThumbs.ts). */
+type Thumbnail = "images" | "media" | "self" | null;
 
 type Type = {
   kind: DriveKind;
@@ -34,7 +35,7 @@ const TYPES: ReadonlyMap<string, Type> = new Map([
   ...of("image", "preview", "images", { heic: "image/heic", heif: "image/heif", tif: "image/tiff", tiff: "image/tiff" }),
   ...of("image", "image", null, { avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon" }),
   // Drawn as an <img>, never framed: a script in one would run as its reader.
-  ...of("vector", "svg", null, { svg: "image/svg+xml" }),
+  ...of("vector", "svg", "self", { svg: "image/svg+xml" }),
   ...of("pdf", "pdf", null, { pdf: "application/pdf" }),
   ...of("video", "video", "media", { mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm" }),
   ...of("video", "none", null, { m4v: "video/x-m4v", avi: "video/x-msvideo", mkv: "video/x-matroska" }),

@@ -28,6 +28,7 @@ import { build } from "vite";
 import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
 import { FakeD1, brokenD1, reads } from "./fake-d1.mjs";
+import { FakeImages, FakeMedia } from "./fake-media.mjs";
 import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, changeFor, fidOf, readList, same, seedThroughApi } from "./seed.mjs";
 
 /* ---------- The worker under test: compiled from src/, or a bundle ---------- */
@@ -11782,10 +11783,10 @@ await test("drive: an upload is a new file — started, its bytes piped to R2 un
       createdBy: SHERIN.memberId,
       createdAt: LOGO.at,
       description: "",
-      thumb: { state: "none" },
+      thumb: { state: "self" },
       seen: 1,
     },
-    version: { id: upload.id, version: 1, size: svg.length, sha256: hashOf(svg), by: SHERIN.memberId, at: LOGO.at, thumb: { state: "none" } },
+    version: { id: upload.id, version: 1, size: svg.length, sha256: hashOf(svg), by: SHERIN.memberId, at: LOGO.at, thumb: { state: "self" } },
     created: true,
     usedIn: [],
   });
@@ -13779,6 +13780,142 @@ await test("drive: an agent pages through a file's versions with info, twenty at
   assert.equal(driveState(), state, "nothing changed");
 });
 
+await test("drive: thumbnails are the worker's, made after the commit has answered — an image through Images, a video's first frame through Media, a small WebP in the listing and a larger one at preview; an SVG is the apps' own, and Cloudflare's allowance used up, a file it cannot read or a binding the worker lacks never fail an upload", async () => {
+  const images = new FakeImages();
+  const media = new FakeMedia();
+  env.IMAGES = images;
+  env.MEDIA = media;
+  const folder = await mkdir(owner, "", "Pictures");
+  const put = async (name, text) => {
+    const done = await drivePut(owner, { folder: folder.id, name }, bytesOf(text));
+    assert.equal(done.status, 201, done.text);
+    return done;
+  };
+  const listed = async (id) => (await owner(`/list?folder=${folder.id}`)).json.files.find((f) => f.id === id);
+  const thumbKey = (file) => `drive-thumbs/${db.value("SELECT stored FROM drive_versions WHERE id = ?", file.thumbVersion ?? db.value("SELECT version_id FROM drive_files WHERE id = ?", file.id))}`;
+  try {
+    // An image: the commit answers `pending`, and by the time anyone lists
+    // the folder it is made — its own size, the small one, the larger one.
+    const sunrise = await put("sunrise.png", "IMG 4000x3000");
+    assert.deepEqual(sunrise.json.file.thumb, { state: "pending" }, "the commit's answer does not wait for it");
+    const made = await listed(sunrise.json.file.id);
+    assert.equal(made.thumb.state, "made");
+    assert.deepEqual([made.thumb.w, made.thumb.h], [4000, 3000], "the picture's own size, as Cloudflare said it");
+    assert.equal(atob(made.thumb.small).slice(0, 13), "WEBP 192x144.", "the small one fits 192 × 192, WebP, base64");
+    assert.deepEqual(
+      images.outputs.map(([t, o]) => [t.width, t.height, t.fit, o.format, o.anim ?? true]),
+      [
+        [1280, 1280, "scale-down", "image/webp", false],
+        [192, 192, "scale-down", "image/webp", true],
+      ],
+      "the larger one first, still; the small one from it",
+    );
+    const preview = await owner(`/files/${sunrise.json.file.id}/preview`);
+    assert.equal(preview.status, 200);
+    assert.deepEqual([preview.headers.get("content-type"), preview.text], ["image/webp", "WEBP 1280x960"]);
+    assert.match(preview.headers.get("content-security-policy"), /sandbox/);
+    assert.equal(preview.headers.get("cache-control"), "private, no-cache");
+    assert.equal((await owner(`/files/${sunrise.json.file.id}/preview?v=1`)).headers.get("cache-control"), "private, max-age=31536000, immutable");
+    assert.ok(fake.store.has(thumbKey(sunrise.json.file)), "the larger one is in the bucket, outside drive/");
+    const info = await owner(`/files/${sunrise.json.file.id}`);
+    assert.equal(info.json.file.thumb.state, "made");
+    assert.equal((await owner(`/files/${sunrise.json.file.id}/versions`)).json.versions[0].thumb.state, "made", "a version carries its own");
+
+    // An agent is shown it too: the small one as an address it can read.
+    const bot = agentDriveAs(DRIVE_BOT);
+    const told = await bot(`/info?path=${encodeURIComponent("Library/Pictures/sunrise.png")}`);
+    assert.equal(told.json.thumbnail, `data:image/webp;base64,${made.thumb.small}`);
+
+    // A video: its first frame through Media, at the larger size, then Images.
+    images.outputs.length = 0;
+    const intro = await put("intro.mp4", "IMG 1920x1080");
+    assert.deepEqual(media.outputs.map(([t, o]) => [t.width, t.fit, o.mode, o.time, o.format]), [[1280, "scale-down", "frame", "0s", "jpg"]]);
+    const video = await listed(intro.json.file.id);
+    assert.equal(video.thumb.state, "made");
+    assert.equal("w" in video.thumb, false, "a frame's size is not the video's");
+    assert.equal(images.outputs.length, 2);
+
+    // An SVG is drawn by the apps, up to its size; a type with none has none.
+    assert.deepEqual((await put("mark.svg", "<svg/>")).json.file.thumb, { state: "self" });
+    assert.deepEqual((await put("huge.svg", "x".repeat(1_000_001))).json.file.thumb, { state: "none" });
+    assert.deepEqual((await put("notes.txt", "words")).json.file.thumb, { state: "none" });
+    assert.equal((await owner(`/files/${(await put("other.txt", "x")).json.file.id}/preview`)).status, 404, "none: no preview");
+
+    // A file Cloudflare cannot read: `failed`, the upload unharmed.
+    const broken = await put("broken.jpg", "not a picture");
+    assert.deepEqual((await listed(broken.json.file.id)).thumb, { state: "failed" });
+    assert.equal((await owner(`/files/${broken.json.file.id}/preview`)).status, 404);
+
+    // The month's allowance used up: `later`, and nothing else is tried.
+    images.refuse = 9422;
+    const late = await put("late.webp", "IMG 800x800");
+    assert.deepEqual((await listed(late.json.file.id)).thumb, { state: "later" });
+    // Cloudflare out of reach: still `pending`, taken again an hour later.
+    images.refuse = 9529;
+    const slow = await put("slow.gif", "IMG 300x200");
+    assert.deepEqual((await listed(slow.json.file.id)).thumb, { state: "pending" });
+    images.refuse = null;
+
+    // The next commit takes what waits beside its own, once it is due.
+    const due = (id) => db.value("SELECT state FROM drive_thumbs WHERE version = (SELECT version_id FROM drive_files WHERE id = ?)", id);
+    await put("fresh.png", "IMG 10x10");
+    assert.deepEqual([due(late.json.file.id), due(slow.json.file.id)], ["later", "pending"], "not yet: the month has not turned, the hour not passed");
+    const lastMonth = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1) - DAY;
+    db.run("UPDATE drive_thumbs SET tried_at = ? WHERE state IN ('later', 'pending')", lastMonth);
+    await put("fresher.png", "IMG 10x10");
+    assert.deepEqual([due(late.json.file.id), due(slow.json.file.id)], ["made", "made"]);
+
+    // The daily sweep takes them too, a few a run; a second miss is `failed`.
+    images.refuse = 9529;
+    const flaky = await put("flaky.png", "IMG 10x10");
+    images.refuse = 9422;
+    const later = await put("later.png", "IMG 10x10");
+    images.refuse = null;
+    db.run("UPDATE drive_thumbs SET tried_at = ? WHERE state IN ('later', 'pending')", lastMonth);
+    images.refuse = 9529;
+    await dailyRun();
+    assert.deepEqual([due(flaky.json.file.id), due(later.json.file.id)], ["failed", "failed"], "tried twice, never again");
+    images.refuse = null;
+    const again = await put("again.png", "IMG 10x10");
+    db.run("UPDATE drive_thumbs SET state = 'later', tried_at = ? WHERE version = ?", lastMonth, again.upload);
+    await dailyRun();
+    assert.equal(due(again.json.file.id), "made", "the sweep made it once the month had turned");
+
+    // A small one too large for D1 is left out; the larger one is still there.
+    images.smallBytes = 9000;
+    const wide = await listed((await put("wide.png", "IMG 5000x100")).json.file.id);
+    assert.equal(wide.thumb.state, "made");
+    assert.equal("small" in wide.thumb, false);
+    images.smallBytes = 600;
+
+    // Make current names an older version's object, and has its thumbnail.
+    const v2 = await drivePut(owner, { file: sunrise.json.file.id }, bytesOf("IMG 50x50"));
+    assert.equal(v2.status, 200, v2.text);
+    const back = await owner(`/files/${sunrise.json.file.id}/current`, { method: "POST", body: { version: 1, ifRev: 2 } });
+    assert.deepEqual(back.json.file.thumb, made.thumb, "the answer has it");
+    assert.deepEqual((await listed(sunrise.json.file.id)).thumb, made.thumb);
+    assert.equal((await owner(`/files/${sunrise.json.file.id}/preview`)).text, "WEBP 1280x960", "one larger one, the object's");
+
+    // A worker without the bindings makes none, and says `none`.
+    delete env.IMAGES;
+    const plain = await put("plain.png", "IMG 10x10");
+    assert.deepEqual(plain.json.file.thumb, { state: "none" });
+    assert.equal(db.value("SELECT COUNT(*) FROM drive_thumbs WHERE version = ?", plain.upload), 0);
+    env.IMAGES = images;
+
+    // A purged file takes its thumbnails with its objects.
+    const keys = [thumbKey(intro.json.file)];
+    await owner(`/files/${intro.json.file.id}`, { method: "DELETE" });
+    ageDeleted("", 31 * DAY);
+    await dailyRun();
+    assert.equal(keys.some((k) => fake.store.has(k)), false);
+    assert.equal(db.value("SELECT COUNT(*) FROM drive_thumbs WHERE file = ?", intro.json.file.id), 0);
+  } finally {
+    delete env.IMAGES;
+    delete env.MEDIA;
+  }
+});
+
 await test("drive: a request costs what it touches — every query of every route reads by an index: no walk of a drive_ table, only the folder tree by its section alone, and only the storage view over a section's versions", async () => {
   const bot = agentDriveAs(DRIVE_BOT);
   const text = bytesOf("planned");
@@ -13957,6 +14094,27 @@ await test("drive: a request costs what it touches — every query of every rout
       return eliBot("/restore", { method: "POST", body: { id: kitLogos } });
     },
     "storage": () => call("/api/drive/storage", { token: OWNER }),
+    // Thumbnails: made after a commit, with what waits beside it; served; taken by the sweep.
+    "thumbnails, made after a commit": async () => {
+      env.IMAGES = new FakeImages();
+      try {
+        db.run("UPDATE drive_thumbs SET state = 'pending', tried_at = 0 WHERE state = 'made'");
+        return await drivePut(owner, { folder: folder.id, name: `shot ${(n += 1)}.png` }, bytesOf("IMG 64x48"));
+      } finally {
+        delete env.IMAGES;
+      }
+    },
+    "a preview": () => owner(`/files/${db.value("SELECT id FROM drive_files WHERE name LIKE 'shot %.png' ORDER BY created_at DESC, id LIMIT 1")}/preview`),
+    "the sweep, thumbnails": async () => {
+      env.IMAGES = new FakeImages();
+      try {
+        db.run("UPDATE drive_thumbs SET state = 'later', tried_at = 0");
+        await dailyRun();
+        return { status: 200, text: "" };
+      } finally {
+        delete env.IMAGES;
+      }
+    },
     "the sweep": async () => {
       const doomed = (await drivePut(owner, { folder: bin.id, name: `doomed ${(n += 1)}.txt` }, text)).json.file;
       const dir = (await owner("/folders", { method: "POST", body: { parent: "", name: `Doomed ${n}` } })).json.folder;

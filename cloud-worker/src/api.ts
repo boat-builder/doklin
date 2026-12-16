@@ -557,7 +557,7 @@ export async function handleApi(
       return json(await drivePlaces(await dbOf(env), auth));
     }
     // Library's Drive: everyone here can open it.
-    return handleDrive(request, env, url, parts.slice(2), auth, LIBRARY_DRIVE, driveSections(env, auth));
+    return handleDrive(request, env, ctx, url, parts.slice(2), auth, LIBRARY_DRIVE, driveSections(env, auth));
   }
 
   if (section === "notifications") return handleNotifications(request, env, url, ctx, parts, auth);
@@ -1054,7 +1054,7 @@ async function handleSpaces(
   // Its Drive: the routes of Library's (drive.ts).
   if (parts[3] === "drive") {
     const drive = await driveSection(await dbOf(env), space);
-    return drive ? handleDrive(request, env, url, parts.slice(4), auth, drive, driveSections(env, auth)) : json({ error: "not found" }, 404);
+    return drive ? handleDrive(request, env, ctx, url, parts.slice(4), auth, drive, driveSections(env, auth)) : json({ error: "not found" }, 404);
   }
 
   if (parts.length === 3) {

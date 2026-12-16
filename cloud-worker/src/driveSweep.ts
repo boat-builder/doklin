@@ -11,7 +11,10 @@
 //      bytes go down. A file with a version younger than that stays.
 //   2. Uploads: abandoned ones dropped, finished ones' rows removed; and
 //      links' rows past their time deleted, in the same batch.
-//   3. Leftovers: keys the bucket refused to remove, tried again.
+//   3. Thumbnails: `pending` ones an hour old, `later` ones once their
+//      month has turned (driveThumbs.ts), each with `THUMB_CALLS` calls:
+//      read in the uploads' batch, written in the leftovers' read.
+//   4. Leftovers: keys the bucket refused to remove, tried again.
 //
 // A run makes at most `DRIVE_SWEEP_CALLS` calls to the bucket and
 // `DRIVE_SWEEP_QUERIES` queries to D1 (limits.ts), every round trip one: a
@@ -26,6 +29,7 @@
 
 import { bucketOf } from "./driveBytes";
 import type { Env } from "./env";
+import { sweepThumbs, sweepThumbsMost, waitingOf, waitingRead } from "./driveThumbs";
 import { DRIVE_PREFIX, driveKey, driveThumbKey } from "./layout";
 import { DRIVE_UPLOAD_DONE_KEPT_MS, DRIVE_UPLOAD_KEPT_MS } from "./limits";
 import { UNCOUNTED, leaving, type Queries } from "./schema";
@@ -172,7 +176,7 @@ async function purge(env: Env, db: D1Database, now: number, cutoff: number, call
     const rows = next.filter((r) => r.space_id === space);
     const versions = rows.flatMap((r) => (r.id === null || r.stored === null ? [] : [{ file: r.file, id: r.id, stored: r.stored, bytes: r.bytes ?? 0, shared: r.shared === 1 }]));
     const files = [...new Set(rows.map((r) => r.file))];
-    const keys = [...new Set(versions.flatMap((v) => [...(v.shared ? [] : [driveKey(v.stored)]), driveThumbKey(v.file, v.id)]))];
+    const keys = [...new Set(versions.flatMap((v) => v.shared ? [] : [driveKey(v.stored), driveThumbKey(v.stored)]))];
     let refused: string[] = [];
     if (keys.length > 0) {
       calls.take();
@@ -277,9 +281,13 @@ async function sweepUploads(env: Env, db: D1Database, now: number, calls: Calls,
  * does not hold the others. A key refused on its own goes to the back of
  * the line. Answers how many went.
  */
-async function sweepLeftovers(env: Env, db: D1Database, now: number, calls: Calls, queries: Queries): Promise<number> {
-  if (calls.remaining === 0 || queries.remaining < DUTY_QUERIES) return 0;
-  const { results } = await db.prepare("SELECT key FROM drive_leftovers ORDER BY at LIMIT ?1").bind(DELETE_BATCH).all<{ key: string }>();
+async function sweepLeftovers(env: Env, db: D1Database, now: number, calls: Calls, queries: Queries, before: D1PreparedStatement[]): Promise<number> {
+  if (calls.remaining === 0 || queries.remaining < DUTY_QUERIES) {
+    if (before.length > 0 && queries.remaining > 0) await db.batch(before);
+    return 0;
+  }
+  const read = db.prepare("SELECT key FROM drive_leftovers ORDER BY at LIMIT ?1").bind(DELETE_BATCH);
+  const results = ((await db.batch([...before, read])).at(-1)?.results ?? []) as { key: string }[];
   const removed: string[] = [];
   const refused: string[] = [];
   const attempt = async (keys: readonly string[]): Promise<void> => {
@@ -299,25 +307,33 @@ async function sweepLeftovers(env: Env, db: D1Database, now: number, calls: Call
 
 /* ---------- The daily sweep ---------- */
 
-export type DriveSweepReport = { purged: number; uploads: number; leftovers: number };
+export type DriveSweepReport = { purged: number; uploads: number; thumbs: number; leftovers: number };
 
 /**
  * The Drive's duties in one run of the daily sweep. `kept` is how long a
  * deleted file stays; `calls` what the run may ask of the bucket, `queries`
  * what it may ask of D1. Each duty leaves the next ones a call or two and
  * the queries they make, so a long purge starves none of them: the uploads,
- * with the links past their time in their batch, then the leftovers.
+ * with the links past their time in their batch, the thumbnails, then the
+ * leftovers.
  */
 export async function sweepDrive(env: Env, db: D1Database, now: number, kept: number, calls: Calls, queries: Queries): Promise<DriveSweepReport> {
   const purged = await purge(env, db, now, now - kept, calls, 6, leaving(queries, 2 * DUTY_QUERIES));
   let uploads = 0;
+  let thumbs = { taken: 0, writes: [] as D1PreparedStatement[] };
   if (leaving(queries, DUTY_QUERIES).remaining >= DUTY_QUERIES) {
     const swept = await sweepUploads(env, db, now, calls, 2);
-    await db.batch([...swept.statements, db.prepare("DELETE FROM drive_links WHERE until < ?1").bind(now)]);
+    const most = sweepThumbsMost(calls.remaining);
+    const answers = await db.batch([
+      ...swept.statements,
+      db.prepare("DELETE FROM drive_links WHERE until < ?1").bind(now),
+      ...(most > 0 ? [waitingRead(db, now, most)] : []),
+    ]);
     uploads = swept.dropped;
+    if (most > 0) thumbs = await sweepThumbs(env, db, waitingOf(answers.at(-1)?.results ?? [], most), now, calls);
   }
-  const leftovers = await sweepLeftovers(env, db, now, calls, queries);
-  return { purged, uploads, leftovers };
+  const leftovers = await sweepLeftovers(env, db, now, calls, queries, thumbs.writes);
+  return { purged, uploads, thumbs: thumbs.taken, leftovers };
 }
 
 /* ---------- Erasing a section ---------- */
@@ -379,7 +395,7 @@ export async function eraseDrive(
       continue;
     }
     if (!budget.take()) return { spent, purged, done: false };
-    const keys = [...new Set(left.versions.flatMap((v) => [...(v.shared === 1 ? [] : [driveKey(v.stored)]), driveThumbKey(v.file, v.id)]))];
+    const keys = [...new Set(left.versions.flatMap((v) => v.shared === 1 ? [] : [driveKey(v.stored), driveThumbKey(v.stored)]))];
     const removed = await removeStored(env, keys);
     purged += left.versions.length;
     left = await round([

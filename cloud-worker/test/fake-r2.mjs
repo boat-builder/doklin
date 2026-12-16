@@ -68,7 +68,8 @@ export class FakeR2 {
       uploaded: rec.uploaded,
       httpMetadata: rec.httpMetadata,
       customMetadata: rec.customMetadata,
-      body: new Uint8Array(bytes),
+      // A stream, as R2's is: read once.
+      body: new Response(new Uint8Array(bytes)).body,
       json: async () => JSON.parse(bytes.toString("utf8")),
       text: async () => bytes.toString("utf8"),
       arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),

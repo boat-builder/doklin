@@ -73,6 +73,28 @@ export const DRIVE_SWEEP_CALLS = 16;
 /** Queries to D1 the Drive's duties make in one run of the daily sweep, at
  *  most: a share of the run's `D1_QUERIES_PER_INVOCATION`. */
 export const DRIVE_SWEEP_QUERIES = 15;
+/** The thumbnails one run of the daily sweep makes, at most, inside the
+ *  Drive's calls and queries: `later` ones once their month has passed,
+ *  `pending` ones `DRIVE_THUMB_PENDING_MS` old. */
+export const DRIVE_SWEEP_THUMBS = 4;
+/** The waiting thumbnails a commit that made one also takes, after its
+ *  answer: so a month's backlog clears as people upload. */
+export const DRIVE_THUMBS_BESIDE = 2;
+/** How old a `pending` thumbnail is before it is taken again: its maker was
+ *  cut off, or Cloudflare could not answer then. */
+export const DRIVE_THUMB_PENDING_MS = 60 * 60 * 1000;
+/** The largest image the Images binding is given, and the largest video
+ *  Media Transformations is: Cloudflare's own limits. Larger: no thumbnail. */
+export const DRIVE_IMAGE_THUMB_BYTES = 20_000_000;
+export const DRIVE_VIDEO_THUMB_BYTES = 100_000_000;
+/** The box each thumbnail fits in: the small one, sent with every listing,
+ *  and the larger one, `preview`'s. */
+export const DRIVE_THUMB_SMALL_PX = 192;
+export const DRIVE_THUMB_LARGE_PX = 1280;
+/** The small thumbnail is kept in D1 only up to this many bytes of WebP. */
+export const DRIVE_THUMB_SMALL_BYTES = 8000;
+/** An SVG up to this size is drawn by the apps themselves (`self`). */
+export const DRIVE_SVG_SELF_BYTES = 1_000_000;
 /** Queries to D1 erasing what is over makes, at most: in a run of the daily
  *  sweep, where the shares leave one document's erasing of it for the
  *  documents never filled, and in a `DELETE /api/spaces/<id>` that erases

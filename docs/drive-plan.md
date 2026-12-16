@@ -116,7 +116,7 @@ ships as one release (*Phases*, at the end).
 
 ```
 drive/<file id>/<version id>          a version's bytes, in every section; immutable
-drive-thumbs/<file id>/<version id>   its larger thumbnail (WebP)
+drive-thumbs/<file id>/<version id>   the larger thumbnail (WebP) of drive/<file id>/<version id>
 ```
 
 - **One prefix for every section.** A Drive file's id is unique in the
@@ -131,7 +131,9 @@ drive-thumbs/<file id>/<version id>   its larger thumbnail (WebP)
   another file than its upload was aimed at. **Bytes are removed only when no
   version row names them.**
 - Thumbnails sit outside `drive/`, so a bucket lock on `drive/` never holds
-  one.
+  one. A thumbnail is its stored object's (`drive-thumbs/<stored>`): a
+  version that names another's bytes (*Make current*) has that one's, and
+  it is removed with its object, in the same call.
 - **The bucket lock is optional and never checked** (the Worker cannot see
   it). Setup and the Cloud panel recommend a 30-day R2 lock on the prefix
   `drive/`, which covers every section's files.
@@ -183,7 +185,10 @@ drive_uploads ((id) PK, space_id, file, folder, name, size, sha256, r2_upload, b
 drive_parts ((upload, n) PK, etag, size)
 drive_thumbs ((space_id, version) PK, file, state, small, w, h, tried_at)
     -- state pending | made | failed | later; small = the small thumbnail, base64 WebP, or
-    -- NULL; w, h = the picture's own size when Cloudflare said it. by (state, tried_at)
+    -- NULL; w, h = the picture's own size when Cloudflare said it. by (state, tried_at).
+    -- A row is a version's, what it says its stored object's: making one writes every row
+    -- that names the object (drive_versions by stored); Make current copies its source's.
+    -- No row: the version's thumbnail is `none` (or `self`, which has none)
 drive_links ((hash) PK, id UNIQUE, space_id, file, n, kind, by_id, at, until, revoked_at)
     -- hash = sha256 of the link's secret; kind download | view. by (space_id, file);
     -- by (until); by (by_id)
@@ -1031,28 +1036,41 @@ client holds one icon per `kind` and one viewer per `view`.
 - **Thumbnails** (phase 9; `driveThumbs.ts`). Made after the commit has
   answered (`ctx.waitUntil`), from the stored object, once per version:
   - An image ≤ `DRIVE_IMAGE_THUMB_BYTES` (20 MB) through the Images binding
-    (`IMAGES`). A video ≤ `DRIVE_VIDEO_THUMB_BYTES` (100 MB) through Media
-    Transformations (`MEDIA`), which gives the frame at thumbnail size;
-    Cloudflare refuses one longer than 10 minutes.
+    (`IMAGES`), its own size read first (`info`, free). A video ≤
+    `DRIVE_VIDEO_THUMB_BYTES` (100 MB) through Media Transformations
+    (`MEDIA`), which gives its first frame as a JPEG fitting 1280 × 1280,
+    made WebP by Images like a picture; Cloudflare refuses one longer than 10
+    minutes. A video needs both bindings.
   - Two outputs, both WebP: a small one fitting 192 × 192, kept in D1
     (`drive_thumbs.small`, base64, only when ≤ `DRIVE_THUMB_SMALL_BYTES`,
     8,000) and sent with every listing; a larger one fitting 1280 × 1280 in
-    the bucket (`drive-thumbs/…`), served by `preview`. Each output counts
-    against Cloudflare's monthly allowance.
+    the bucket (`drive-thumbs/…`), served by `preview`; the small one is made
+    from the larger. Each output counts against Cloudflare's monthly
+    allowance: two an image, three a video. One makes `THUMB_CALLS` (5)
+    calls: the object, Cloudflare three times, the larger one put.
   - `thumb.state`: `none` the type has none, or the file is past the size;
     `self` an SVG ≤ `DRIVE_SVG_SELF_BYTES` (1,000,000): the app gets its
     bytes into the cache when its tile is first shown and draws it as an
     `<img>`, never framed, in the grid, the side panel and the replace
     question (a larger SVG is `none`); `pending` not made yet; `made`; `failed` Cloudflare could not read it
-    (a MOV or a WebM it has no decoder for, a damaged picture), **never
-    tried again**, the icon stays; `later` Cloudflare refused because the
-    month's allowance is used up: the sweep tries again once the UTC month
-    of `tried_at` has passed. The sweep also takes a `pending` an hour old.
-  - A binding the env lacks: every thumbnail is `none`, and nothing fails.
+    (a MOV or a WebM it has no decoder for, a damaged picture: codes 9401,
+    9402, 9412, 9413, 9432, 9520, 9523), **never tried again**, the icon
+    stays; `later` Cloudflare refused because the month's allowance is used
+    up (9422): tried again once the UTC month of `tried_at` has passed. Any
+    other refusal (Cloudflare out of reach, the maker cut off) leaves it
+    `pending`, taken again once `DRIVE_THUMB_PENDING_MS` (an hour) old; a
+    second try that does no better is `failed`.
+  - **What waits is taken** by the daily sweep (*The sweep*, 3) and by every
+    commit that made one: after its own, up to `DRIVE_THUMBS_BESIDE` (2)
+    more, so a month's backlog clears as people upload. One refused with
+    9422 takes none beside it.
+  - A binding the env lacks: every thumbnail is `none`, and nothing fails
+    (the commit writes no row; one waiting is deleted when taken).
   - The two bindings are declared in `cloud-worker/wrangler.toml.example`,
     which is where a release reads its bindings from (`describeRelease`,
-    `scripts/bundle-worker.mjs`, which reads only `[[ratelimits]]` today:
-    teach it these two), so a domain's next Update adds them.
+    `scripts/bundle-worker.mjs`: `[images]` and `[media]`, each `binding =`,
+    and `[[ratelimits]]`), so a domain's next Update adds them; the setup
+    prompt writes the same lines (`src/cloudPrompts.ts`).
     `verify-harness/cloudprompts.test.mjs` holds the setup prompt to the
     same lines.
 
@@ -1356,13 +1374,14 @@ on the next day from where it stopped:
 2. **Uploads and links**: abandoned uploads dropped, `done` ones' rows
    removed (*Uploading*, 5); and, in the same batch, links' rows past their
    time deleted, revoked or not.
-3. **Leftovers**: `drive_leftovers` keys removed, the ones tried longest ago
+3. **Thumbnails** (phase 9): `pending` an hour old, then `later` once the
+   month has turned, ≤ `DRIVE_SWEEP_THUMBS` (4) a run and `THUMB_CALLS`
+   each, inside the Drive's calls and queries: read in the uploads' batch,
+   written in the leftovers' read, so they cost no query of their own.
+4. **Leftovers**: `drive_leftovers` keys removed, the ones tried longest ago
    first. A call the bucket refuses is halved and each half tried while the
    run has calls, so one key under a lock does not hold the others; a key
    refused on its own goes to the back of the line.
-4. **Thumbnails** (phase 9): `later` once the month has turned and `pending`
-   an hour old, ≤ `DRIVE_SWEEP_THUMBS` (4) a run, inside the Drive's calls
-   and queries.
 
 The purge stops with six of the run's calls left and the uploads with two,
 so a long purge starves no duty after it. Trap: a removal the bucket refuses
@@ -1387,8 +1406,9 @@ left, one a list. Batch what can go together, so a step is one round trip:
   delete holds nothing more, and reads the next round's files; the purge's
   first query is the folders and the first files;
 - the uploads are a read and one batch (their rows, the refused keys
-  noted, the links), the leftovers a read and a batch: the purge leaves
-  them those four queries;
+  noted, the links, the thumbnails waiting read), the leftovers a read
+  (after the thumbnails' writes) and a batch: the purge leaves them those
+  four queries;
 - `eraseDrive`'s round is one batch the same way: what the round took out
   deleted, what is left read;
 - the run's first query is one batch: the notifications past their time
@@ -1462,7 +1482,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 6 | CLI | *The CLI*: the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`, `text.rs`; `verify-harness/drive-cli.mjs` |
 | 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`, `drive_uploads.rs`, `remote.rs`, `status.rs`, `mod.rs`, `engine.rs`, `pace.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`) |
 | 8 | App design | done: *What the apps show*, and the words in *Replacing a file*, *Moving* and *Sharing* | this file |
-| 9 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails, and `self` for an SVG | `driveThumbs.ts`; `env.ts`, `limits.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
+| 9 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails, and `self` for an SVG; `doklin drive info` says it | `driveThumbs.ts`; `driveFiles.ts`, `driveUploads.ts`, `driveSweep.ts`, `drive.ts`, `agentDrive.ts`, `env.ts`, `limits.ts`, `layout.ts`, `wire.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `src/cloudPrompts.ts`; `cli/src/drive.rs` |
 | 10 | Viewer design | done: *The viewer*, above | this file |
 | 11 | Mac and web: the Drive, with its viewer | Drive calls on `src/backend.ts`; *What the apps show* but the Cloud panel and *Links*' parts: the switch, folders with thumbnails, the panel, uploads, the questions, history, Recently deleted, sharing; *The viewer*, its Details panel without Comments, PDF drawn by the app, video by ranges | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`, `src/DriveViewer*.tsx`, the PDF renderer (pdf.js, a chunk loaded when a PDF is first opened); `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx`, `ShareDialog.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
 | 12 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |

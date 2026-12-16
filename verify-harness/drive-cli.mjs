@@ -2229,6 +2229,7 @@ await check("drive put: a new file into folders that are made on the way, hashed
   const forced = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/logo.svg", "--force"]);
   const ls = (await doklin(editorBox, ["drive", "ls", "Library/Brand"])).json;
   const info = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json;
+  const infoWords = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"], { tty: true })).out;
   return {
     "a new file, version 1, its folder made": first.code === 0 && first.json.refused === 0 && same(first.json.madeFolders, ["Library/Brand"]) &&
       first.json.put.length === 1 && first.json.put[0].path === "Library/Brand/logo.svg" && first.json.put[0].version === 1 && first.json.put[0].created === true,
@@ -2245,6 +2246,7 @@ await check("drive put: a new file into folders that are made on the way, hashed
     "--force: version 3": forced.code === 0 && forced.json.put[0].version === 3,
     "ls lists it with its version": ls.files.length === 1 && ls.files[0].path === "Library/Brand/logo.svg" && ls.files[0].version === 3 && ls.files[0].sha256 === sha256(LOGO_3),
     "info says who": info.file.byName === "Editor bot" && info.versions.length === 3,
+    "…and of its thumbnail, an SVG's: the apps draw it": info.file.thumb.state === "self" && /^  thumbnail none needed: the apps draw the file itself$/m.test(infoWords),
   };
 });
 

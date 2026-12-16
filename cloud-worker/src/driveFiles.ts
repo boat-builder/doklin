@@ -11,6 +11,7 @@
 import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
 import { randomHex } from "./crypto";
+import { THUMB_COLS, copyWrite, thumbOf, type ThumbCols } from "./driveThumbs";
 import { extOf, typeOf } from "./driveTypes";
 import { failedOn } from "./files";
 import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MAX_PATH_DEPTH, MAX_PATH_LEN, MY_FILES_FOLDER, validItemName } from "./layout";
@@ -108,7 +109,7 @@ export type FileRow = {
   deleted_with: string | null;
   /** The newest version the person asking saw; null when none, and for an agent. */
   seen: number | null;
-};
+} & ThumbCols;
 
 export type VersionRow = {
   id: string;
@@ -119,23 +120,27 @@ export type VersionRow = {
   by_id: string;
   at: number;
   made_from: number | null;
-};
+} & ThumbCols;
 
 export const FOLDER_COLS = "id, parent, name, name_key, by_id, at, placed_by, placed_at, deleted_at, deleted_by, deleted_with";
 
 /** A file's row with what its asker saw of it: ?1 the section, ?2 the person
  *  ('' for an agent, whom no row names). */
 export const FILE_READ = `SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
-          f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, s.n AS seen
+          f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, s.n AS seen,
+          ${THUMB_COLS}
      FROM drive_files f
-     LEFT JOIN drive_seen s ON s.member_id = ?2 AND s.space_id = f.space_id AND s.file = f.id`;
+     LEFT JOIN drive_seen s ON s.member_id = ?2 AND s.space_id = f.space_id AND s.file = f.id
+     LEFT JOIN drive_thumbs t ON t.space_id = f.space_id AND t.version = f.version_id`;
 
 /** `FILE_READ`, by the index named: for what is read of deleted files,
  *  whose indexes the planner does not pick over the section's own. */
 export const fileReadBy = (index: "drive_files_deleted" | "drive_files_gone"): string =>
   FILE_READ.replace("FROM drive_files f", `FROM drive_files f INDEXED BY ${index}`);
 
-const VERSION_COLS = "id, n, size, sha256, stored, by_id, at, made_from";
+/** A version's row with its thumbnail's, from `drive_versions v`. */
+const VERSION_READ = `SELECT v.id, v.n, v.size, v.sha256, v.stored, v.by_id, v.at, v.made_from, ${THUMB_COLS}
+     FROM drive_versions v LEFT JOIN drive_thumbs t ON t.space_id = v.space_id AND t.version = v.id`;
 
 export const toFolder = (r: FolderRow): DriveFolder => ({
   id: r.id,
@@ -164,13 +169,14 @@ export function toFile(r: FileRow, caller: DriveCaller): DriveFile {
     createdBy: r.created_by,
     createdAt: r.created_at,
     description: r.description,
-    thumb: { state: "none" },
+    thumb: thumbOf(r.ext, r.size, r),
     ...(caller.person === null ? {} : { seen: r.seen }),
     ...(r.deleted_at === null ? {} : { deletedAt: r.deleted_at, ...(r.deleted_by === null ? {} : { deletedBy: r.deleted_by }) }),
   };
 }
 
-export const toVersion = (r: Omit<VersionRow, "stored">): DriveVersion => ({
+/** A version of a file whose type is `ext`. */
+export const toVersion = (r: Omit<VersionRow, "stored">, ext: string): DriveVersion => ({
   id: r.id,
   version: r.n,
   size: r.size,
@@ -178,7 +184,7 @@ export const toVersion = (r: Omit<VersionRow, "stored">): DriveVersion => ({
   by: r.by_id,
   at: r.at,
   ...(r.made_from === null ? {} : { madeFrom: r.made_from }),
-  thumb: { state: "none" },
+  thumb: thumbOf(ext, r.size, r),
 });
 
 /* ---------- Reading ---------- */
@@ -404,8 +410,10 @@ export async function filesBeneath(
           WHERE tree.depth < ?3
        )
        SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
-              f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, NULL AS seen, tree.path AS under
+              f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, NULL AS seen,
+              ${THUMB_COLS}, tree.path AS under
          FROM tree CROSS JOIN drive_files f INDEXED BY drive_files_name ON f.space_id = ?1 AND f.folder = tree.id AND f.deleted_at IS NULL
+              LEFT JOIN drive_thumbs t ON t.space_id = f.space_id AND t.version = f.version_id
         ORDER BY tree.key || f.name_key
         LIMIT ?4 OFFSET ?5`,
     )
@@ -420,22 +428,22 @@ export async function filesBeneath(
 export async function listVersions(
   db: D1Database,
   section: DriveSection,
-  file: string,
+  file: Pick<FileRow, "id" | "ext">,
   after: number | null,
   rows = DRIVE_PAGE_ROWS,
 ): Promise<{ versions: DriveVersion[]; next?: number }> {
   const { results } = await db
-    .prepare(`SELECT ${VERSION_COLS} FROM drive_versions WHERE space_id = ?1 AND file = ?2 AND n < ?3 ORDER BY n DESC LIMIT ?4`)
-    .bind(section.space, file, after ?? Number.MAX_SAFE_INTEGER, rows + 1)
+    .prepare(`${VERSION_READ} WHERE v.space_id = ?1 AND v.file = ?2 AND v.n < ?3 ORDER BY v.n DESC LIMIT ?4`)
+    .bind(section.space, file.id, after ?? Number.MAX_SAFE_INTEGER, rows + 1)
     .all<VersionRow>();
   const shown = results.slice(0, rows);
-  return { versions: shown.map(toVersion), ...(results.length > rows ? { next: shown[shown.length - 1].n } : {}) };
+  return { versions: shown.map((v) => toVersion(v, file.ext)), ...(results.length > rows ? { next: shown[shown.length - 1].n } : {}) };
 }
 
 /** One version of a file. */
 export function versionOf(db: D1Database, section: DriveSection, file: string, n: number): Promise<VersionRow | null> {
   return db
-    .prepare(`SELECT ${VERSION_COLS} FROM drive_versions WHERE space_id = ?1 AND file = ?2 AND n = ?3`)
+    .prepare(`${VERSION_READ} WHERE v.space_id = ?1 AND v.file = ?2 AND v.n = ?3`)
     .bind(section.space, file, n)
     .first<VersionRow>();
 }
@@ -913,6 +921,11 @@ export async function makeCurrent(
     by_id: caller.id,
     at: now,
     seen: caller.person === null ? null : Math.max(row.seen ?? 0, row.n + 1),
+    // Its object's thumbnail, as the version it was made from has it.
+    thumb_state: from.thumb_state,
+    thumb_small: from.thumb_small,
+    thumb_w: from.thumb_w,
+    thumb_h: from.thumb_h,
   };
   // A dry run: the file as the change would leave it, after the same refusals.
   if (dry) return made;
@@ -930,6 +943,7 @@ export async function makeCurrent(
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10)`,
         )
         .bind(section.space, id, row.n + 1, version, from.size, from.sha256, from.stored, caller.id, now, n),
+      copyWrite(db, section.space, from.id, version),
       db
         .prepare("UPDATE drive_files SET n = ?3, version_id = ?4, size = ?5, sha256 = ?6, by_id = ?7, at = ?8 WHERE space_id = ?1 AND id = ?2")
         .bind(section.space, id, row.n + 1, version, from.size, from.sha256, caller.id, now),

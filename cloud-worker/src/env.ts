@@ -23,6 +23,12 @@ export interface Env {
    *  tests or the harness. */
   DEVICE_LIMIT?: RateLimit;
   AGENT_LIMIT?: RateLimit;
+  /** What makes the Drive's thumbnails (driveThumbs.ts): the Images binding
+   *  (`[images] binding = "IMAGES"`) and Media Transformations' (`[media]
+   *  binding = "MEDIA"`), both declared by a release. Optional: without one
+   *  every thumbnail it would make is `none`, and nothing fails. */
+  IMAGES?: ImagesBinding;
+  MEDIA?: MediaBinding;
   /** A Cloudflare API token that may edit this worker: the one the
    *  superadmin pasted, which the worker set as its own secret through
    *  Cloudflare's API (update.ts). Absent until somebody connects
