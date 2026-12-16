@@ -55,6 +55,9 @@ public final class DocumentModel {
     public private(set) var linkedFrom: [LinkedNote] = []
     /// How often they were asked for: only the last answer is taken.
     private var linkersAsked = 0
+    /// When it was made and last changed, and by whom: its automatic tags.
+    public private(set) var facts: DocFacts?
+    private var factsAsked = 0
 
     public init(workspace: Workspace, path: String) {
         self.workspace = workspace
@@ -86,6 +89,33 @@ public final class DocumentModel {
         return Tags.noteTags(text, list: workspace.tagList)
     }
 
+    /// Whom a person tag of the note means, as its chip shows them: the
+    /// person whose record the sidecar files its name under, by their name
+    /// now, and whether they were removed (grey). A name no record holds
+    /// shows as written.
+    public func person(of tag: NoteTag) -> (id: String?, name: String, gone: Bool) {
+        guard let text, let member = Tags.taggedPeople(text, list: workspace.tagList, records: people)[tag.name] else {
+            return (nil, tag.value, false)
+        }
+        let now = Mentions.shown(member, written: tag.value, people: workspace.mentionable)
+        return (member, now.name, now.gone)
+    }
+
+    /// What picking `person` for one of the note's person tags tells the
+    /// author, as a comment's pick does (`CommentsModel.notice`): another
+    /// person of their name is filed here already, so the tag means them;
+    /// or they can't open the note, with whether it can be shared with them.
+    public func notice(onTagging person: MentionPerson) -> (text: String, share: Bool)? {
+        let name = JSString(Mentions.fold(person.name))
+        if let held = people.first(where: { $0.id == name }), held.member.string != person.id {
+            return (Mentions.sameNameNotice(person), false)
+        }
+        if !Mentions.canOpen(person, readers: workspace.readers(of: path)) {
+            return (Mentions.cannotOpenNotice(person), workspace.shareable(ShareTarget(path: path, isFolder: false)))
+        }
+        return nil
+    }
+
     /// What its *Frontmatter* disclosure shows: the block, unless it holds
     /// the note's tags alone.
     public var otherFrontmatter: String? {
@@ -96,15 +126,17 @@ public final class DocumentModel {
     /// Give the note `value` for the tag `name`, both spelled as the list
     /// spells them, or (nil) clear it: the tag's line alone changes, and the
     /// note is saved as any change of it is. A change sync made meanwhile is
-    /// read first, and the tag set on it.
-    public func setTag(_ name: String, to value: String?) async {
+    /// read first, and the tag set on it. A person tag's value is the name
+    /// of the person picked (`person`), whose record the sidecar files.
+    public func setTag(_ name: String, to value: String?, person: MentionPerson? = nil) async {
         guard canEdit, lease == nil else { return }
+        let picked = person.map { [PersonRecord(id: JSString(Mentions.fold($0.name)), member: JSString($0.id))] } ?? []
         for _ in 0..<2 {
             guard let source = text else { return }
             let next = Tags.writeTag(source, at: name, tag: value.map { (name: name, value: $0) })
             guard next != source else { return }
             do {
-                try await save(next, over: source)
+                try await save(next, picked: picked, over: source)
                 return
             } catch is ChangedElsewhere {
                 load()
@@ -219,6 +251,19 @@ public final class DocumentModel {
         if notes != linkedFrom { linkedFrom = notes }
     }
 
+    /* ---------- Its automatic tags ---------- */
+
+    /// Ask the engine when it was made and last changed, and by whom
+    /// (`Workspace.facts`). What was said stays when the engine can't say.
+    public func loadFacts() async {
+        guard isNote || kind == .html else { return }
+        factsAsked += 1
+        let asked = factsAsked
+        let all = await workspace.facts()
+        guard asked == factsAsked, let found = all[path] else { return }
+        if found != facts { facts = found }
+    }
+
     /* ---------- What was read ---------- */
 
     /// It is on screen: what changed since this person last read it here is
@@ -278,8 +323,13 @@ public final class DocumentModel {
     /// the sidecar with only the new records: whatever stops a save halfway
     /// leaves every link of the text on disk its record. If the sidecar
     /// can't be written, neither is the text.
+    ///
+    /// The records of the text's person tags are kept with them, and when
+    /// the records are not this save's, the sidecar gains the ones its
+    /// person tags now need, `picked` among them (`MetaFile.withTagged`).
     public func save(
-        _ source: String, links: [LinkRecord]? = nil, people: [PersonRecord] = [], tables: [TableCols] = [], over expected: String
+        _ source: String, links: [LinkRecord]? = nil, people: [PersonRecord] = [], tables: [TableCols] = [],
+        picked: [PersonRecord] = [], over expected: String
     ) async throws {
         guard isNote else { throw DoklinError("Only a note's markdown can be edited here.") }
         guard exists else {
@@ -288,20 +338,28 @@ public final class DocumentModel {
         let now = try workspace.files.text(path)
         guard now == expected || now == source else { throw ChangedElsewhere() }
         let sidecar = DocLinks.metaFile(of: path)
+        let named = Tags.personTagMentions(source, list: workspace.tagList)
         var plan: (whileWriting: String?, then: String?)?
+        // A sidecar that is there but can't be read is never written over.
         if let links {
-            // A sidecar that is there but can't be read is never written over.
             plan = MetaFile.withRecords(
-                workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links: links, people: people, tables: tables,
-                directory: workspace.mentionable, from: path, section: workspace.section(of: path), documents: workspace.knownDocuments
+                workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, links: links, people: people, named: named,
+                tables: tables, directory: workspace.mentionable, from: path, section: workspace.section(of: path),
+                documents: workspace.knownDocuments
             )
+        } else if !picked.isEmpty || named != Tags.personTagMentions(now, list: workspace.tagList) {
+            let during = MetaFile.withTagged(
+                workspace.files.exists(sidecar) ? try workspace.files.text(sidecar) : nil, named: named, picked: picked,
+                directory: workspace.mentionable
+            )
+            plan = (during, nil)
         }
         var wrote: [String] = []
         if let during = plan?.whileWriting { wrote += try workspace.files.write(sidecar, Data(during.utf8)) }
         if now != source { wrote += try workspace.files.write(path, Data(source.utf8)) }
         if let after = plan?.then { wrote += try workspace.files.write(sidecar, Data(after.utf8)) }
         text = source
-        if links != nil { readRecords() }
+        if plan != nil { readRecords() }
         show(reading(source))
         if !wrote.isEmpty { await workspace.wrote(Array(Set(wrote))) }
     }

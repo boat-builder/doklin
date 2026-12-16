@@ -89,7 +89,7 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 20;
+const D1_SCHEMA = 22;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -233,6 +233,10 @@ const manifest = (seq, files, extra = {}) => ({
   public: {},
   ...extra,
 });
+/** A search's results without who made and changed each document, which a
+ *  test of what was found leaves to its own. */
+const bare = (results) =>
+  results.map(({ created: _c, createdBy: _cb, createdByName: _cn, edited: _e, editedBy: _eb, editedByName: _en, facts: _f, ...r }) => r);
 const fileEntry = (p, rev, seed) => ({
   path: p,
   rev,
@@ -1317,9 +1321,11 @@ await test("files: the list from nothing, the rows changed since a number, a cha
   assert.equal((await call("/api/files?since=9", { token: OWNER })).json.whole, true, "a number past the list's is another list's: read whole");
 
   const put1 = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 1, files: [{ id: "f-doc1", base: null, ...fileEntry("Projects/plan.md", 1, "v1") }] } });
-  assert.deepEqual([put1.status, put1.json], [200, { seq: 2 }], put1.text);
+  const making = { "f-doc1": { made: fileEntry("Projects/plan.md", 1, "v1").mtime, madeBy: fileEntry("Projects/plan.md", 1, "v1").by } };
+  assert.deepEqual([put1.status, put1.json], [200, { seq: 2, making }], put1.text);
   const since1 = (await call("/api/files?since=1", { token: OWNER })).json;
-  assert.deepEqual(since1, { files: [{ id: "f-doc1", seq: 2, ...fileEntry("Projects/plan.md", 1, "v1") }], seq: 2, name: "Notes" });
+  // Made when its first write says, by whom: the domain's to keep.
+  assert.deepEqual(since1, { files: [{ id: "f-doc1", seq: 2, ...fileEntry("Projects/plan.md", 1, "v1"), made: 1700000000000, madeBy: "m-1a2b3c4d" }], seq: 2, name: "Notes" });
   assert.deepEqual((await call("/api/files?since=2", { token: OWNER })).json.files, []);
 
   // A row is made over the row the device read: one that moved on since is another device's race.
@@ -2323,6 +2329,65 @@ await test("spaces: a space syncs like the workspace does — its own list, blob
   const home = await putList({ ...next, public: { front: { file: "f-budget01", root: true, by: "m-1a2b3c4d", at: 1757000000000 } } }, { token: MEMBER, space: FINANCE.id });
   assert.equal(home.status, 400);
   assert.ok(/home page/.test(home.json.error));
+});
+
+await test("files: a file's making is its first write's — an edit, a move and a move to another section keep it, by the file's id; put back where it was deleted from with its bytes, it has it again; other bytes there are a new file", async () => {
+  const entry = (p, rev, seed, mtime, by) => ({ ...fileEntry(p, rev, seed), mtime, by });
+  const made = async (fid, space = "") => (await listNow(MEMBER, space)).made[fid];
+  const change = async (space, edit) => {
+    const have = await listNow(MEMBER, space);
+    const res = await putList(edit(have), { token: MEMBER, space });
+    assert.equal(res.status, 200, res.text);
+    return res.json;
+  };
+  const MAKER = "m-0000aaaa";
+  const EDITOR = "m-0000bbbb";
+  const first = { at: 1800000000000, by: MAKER };
+
+  const stored = await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 1, "one", first.at, MAKER) } }));
+  assert.deepEqual(await made("f-made01"), first, "made when its first write says, by whom");
+  assert.deepEqual(stored.making, { "f-made01": { made: first.at, madeBy: MAKER } }, "and the change's answer says so, as the device cannot know it");
+  const edited = await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 2, "one, edited", first.at + 1000, EDITOR) } }));
+  assert.deepEqual(edited.making, { "f-made01": { made: first.at, madeBy: MAKER } }, "every file a change leaves live, edited too");
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": { ...l.files["f-made01"], path: "made/one again.md", rev: 3 } } }));
+  assert.deepEqual(await made("f-made01"), first, "an edit and a rename change who last changed it, never its making");
+
+  // To another section, by its id: written there first, then gone from here.
+  const arrived = await change(FINANCE.id, (l) => ({ ...l, files: { ...l.files, "f-made01": entry("one.md", 1, "one, edited", first.at + 1000, EDITOR) } }));
+  assert.deepEqual(await made("f-made01", FINANCE.id), first, "a move between sections keeps it");
+  assert.deepEqual(arrived.making, { "f-made01": { made: first.at, madeBy: MAKER } }, "…which the answer says, as the device that moved it cannot know it");
+  await change("", (l) => {
+    const { "f-made01": _moved, ...files } = l.files;
+    return { ...l, files, tombstones: { ...l.tombstones, "f-made01": { path: "made/one again.md", rev: 4, ts: Date.now(), by: EDITOR, to: FINANCE.id } } };
+  });
+
+  // Deleted, then put back with a new id: with the bytes it had, the making it had.
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made02": entry("made/two.md", 1, "two", first.at + 5000, MAKER) } }));
+  const removed = await change("", (l) => {
+    const { "f-made02": _gone, ...files } = l.files;
+    return { ...l, files, tombstones: { ...l.tombstones, "f-made02": { path: "made/two.md", rev: 2, ts: Date.now(), by: EDITOR } } };
+  });
+  assert.deepEqual(removed.making, {}, "a file gone has none to say");
+  const back = await change("", (l) => ({ ...l, files: { ...l.files, "f-made03": entry("Made/Two.md", 1, "two", first.at + 9000, EDITOR) } }));
+  assert.deepEqual(await made("f-made03"), { at: first.at + 5000, by: MAKER }, "put back as it was: the same file");
+  assert.deepEqual(back.making, { "f-made03": { made: first.at + 5000, madeBy: MAKER } });
+  await change("", (l) => {
+    const { "f-made03": _gone, ...files } = l.files;
+    return { ...l, files, tombstones: { ...l.tombstones, "f-made03": { path: "Made/Two.md", rev: 2, ts: Date.now(), by: EDITOR } } };
+  });
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made04": entry("made/two.md", 1, "another two", first.at + 9000, EDITOR) } }));
+  assert.deepEqual(await made("f-made04"), { at: first.at + 9000, by: EDITOR }, "other bytes at that place: a new file");
+
+  const gone = db.rows("SELECT made_at, made_by FROM files WHERE space_id = '' AND fid = 'f-made01'")[0];
+  assert.deepEqual([gone.made_at, gone.made_by], [first.at, MAKER], "…and its gone row keeps it");
+  await change("", (l) => {
+    const { "f-made04": _a, ...files } = l.files;
+    return { ...l, files };
+  });
+  await change(FINANCE.id, (l) => {
+    const { "f-made01": _a, ...files } = l.files;
+    return { ...l, files };
+  });
 });
 
 await test("spaces: everyone has a My files of their own — made the first time they ask, never anybody else's, and not a thing to rename, share, move or delete", async () => {
@@ -4900,8 +4965,11 @@ await test("documents: a document moves and is removed whole — both versions a
     const now = one.files[fid];
     assert.equal(now.path, `Archive/plan-2026${suffix}`, "the same file, by its id, at its new path");
     assert.equal(now.rev, was.rev + 1, "a move is a revision");
-    assert.deepEqual([now.hash, now.size, now.mtime], [was.hash, was.size, was.mtime], "…of the same bytes — a Mac renames in place, and the content's date stands");
-    assert.equal(now.by, bot.id);
+    assert.deepEqual(
+      [now.hash, now.size, now.mtime, now.by],
+      [was.hash, was.size, was.mtime, was.by],
+      "…of the same bytes — a Mac renames in place, and the content's date stands, and who last changed it",
+    );
   }
   assert.deepEqual(one.tombstones, start.tombstones, "nothing was deleted to do it");
   assert.equal((await api(docUrl("Library/Pairs/plan"))).status, 404);
@@ -5917,7 +5985,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   );
   const third = await countingBlobReads(() => api(searchUrl("needle-07")));
   assert.equal(third.res.status, 200);
-  assert.deepEqual(third.res.json, {
+  assert.deepEqual({ ...third.res.json, results: bare(third.res.json.results) }, {
     query: "needle-07",
     dir: "",
     results: [{ path: "Library/Lib/doc-07", version: "md", matches: [{ line: 4, text: "Only this one says needle-07." }] }],
@@ -5945,7 +6013,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   const nine = await found("needle-0");
   assert.deepEqual([nine.total, nine.results.length, nine.truncated], [9, 9, undefined]);
   const ripple = await found("ripple");
-  assert.deepEqual(ripple.results, [
+  assert.deepEqual(bare(ripple.results), [
     {
       path: "Library/Lib/many",
       version: "md",
@@ -5984,7 +6052,7 @@ await test("search: an agent's change is mirrored in the request that made it; a
   // A handful of stale documents are read and answered in one request.
   const small = await countingBlobReads(() => api(searchUrl("needle")));
   assert.equal(small.res.status, 200, "no 202 for a small workspace");
-  assert.deepEqual(small.res.json.results, [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
+  assert.deepEqual(bare(small.res.json.results), [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
   assert.equal(small.reads, 5 + 1, "five documents mirrored — the html beside a markdown is not one — and one line cut");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), 5, "rows of documents that are gone were dropped in the same round");
   assert.equal(mirrorAt(), seqNow());
@@ -5993,7 +6061,7 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA walrus on the ice.\n" })).status, 201);
   assert.equal(mirrorAt(), seqNow(), "whole at the manifest the write left");
   const walrus = await countingBlobReads(() => api(searchUrl("walrus")));
-  assert.deepEqual(walrus.res.json.results, [{ path: "Library/Lib/new", version: "md", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
+  assert.deepEqual(bare(walrus.res.json.results), [{ path: "Library/Lib/new", version: "md", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
   assert.equal(walrus.reads, 1, "nothing left to catch up");
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA narwhal instead.\n", headers: { "if-rev": "1" } })).status, 200);
   assert.equal((await found("walrus")).total, 0, "the old text is not found any more");
@@ -6024,8 +6092,8 @@ await test("search: an agent's change is mirrored in the request that made it; a
   const said = await api("/api/agent/comments", { method: "POST", body: { path: "Library/Lib/beta", on: "needle", body: "A platypus would say otherwise." } });
   assert.equal(said.status, 201);
   assert.ok(textAt("Lib/beta.md").includes("{==needle==}"));
-  assert.deepEqual((await found("platypus")).results, [{ path: "Library/Lib/beta", version: "md", matches: [], inComments: true }]);
-  assert.deepEqual((await found("says needle.")).results, [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
+  assert.deepEqual(bare((await found("platypus")).results), [{ path: "Library/Lib/beta", version: "md", matches: [], inComments: true }]);
+  assert.deepEqual(bare((await found("says needle.")).results), [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
   assert.equal((await found("{==")).total, 0, "markers are not text");
 
   // A move changes no text: no document is read and no row rewritten.
@@ -6044,17 +6112,17 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal(db.value("SELECT COUNT(*) FROM search_text WHERE fid = ?", betaFid), 0);
 
   // An html-only document is searched by what it says — not its markup, its style or its title.
-  assert.deepEqual((await found("aardvark sighting")).results, [{ path: "Library/Lib/page", version: "html", matches: [{ text: "An aardvark sighting" }] }]);
+  assert.deepEqual(bare((await found("aardvark sighting")).results), [{ path: "Library/Lib/page", version: "html", matches: [{ text: "An aardvark sighting" }] }]);
   assert.equal((await found("color: teal")).total, 0);
   assert.equal((await found("hidden title")).total, 0);
   assert.equal((await found("<b>")).total, 0);
   assert.equal((await api("/api/agent/comments", { method: "POST", body: { path: "Library/Lib/page", on: "Sightings", body: "A capybara, surely." } })).status, 201);
-  assert.deepEqual((await found("capybara")).results, [{ path: "Library/Lib/page", version: "html", matches: [], inComments: true }]);
+  assert.deepEqual(bare((await found("capybara")).results), [{ path: "Library/Lib/page", version: "html", matches: [], inComments: true }]);
   // The html beside a markdown is that document's other version, not a text of its own…
   assert.equal((await found("quokka")).total, 0);
   // …until it is all the document has.
   assert.equal((await api(docUrl("Library/Lib/pair", "md"), { method: "DELETE" })).status, 200);
-  assert.deepEqual((await found("quokka")).results, [{ path: "Library/Lib/pair", version: "html", matches: [{ text: "The quokka is only on the page." }] }]);
+  assert.deepEqual(bare((await found("quokka")).results), [{ path: "Library/Lib/pair", version: "html", matches: [{ text: "The quokka is only on the page." }] }]);
   assert.equal((await found("markdown side")).total, 0);
 
   // Too large to hold: listed as not searched, rather than silently never found.
@@ -6118,7 +6186,7 @@ await test("search: a document is found by its name as well as its text — its 
   assert.equal((await api(searchUrl("warm the mirror"))).status, 200);
 
   const otter = await countingBlobReads(() => api(searchUrl("otter")));
-  assert.deepEqual(otter.res.json.results, [
+  assert.deepEqual(bare(otter.res.json.results), [
     { path: "Library/Lib/Otter Poster", version: "html", matches: [], inName: true },
     { path: "Library/Lib/otter", version: "md", matches: [], inName: true },
     { path: "Library/Lib/sea-otter-facts", version: "md", matches: [{ line: 3, text: "The otter holds hands." }], inName: true },
@@ -6130,14 +6198,14 @@ await test("search: a document is found by its name as well as its text — its 
   const first = await found("otter", "&limit=1");
   assert.deepEqual([first.results.map((r) => r.path), first.total, first.truncated], [["Library/Lib/Otter Poster"], 4, true], "a name before a line, whatever the path order");
   assert.equal((await found("otter", "&dir=Library/Otter")).total, 0);
-  assert.deepEqual((await found("zoo", "&dir=Library/Otter")).results, [{ path: "Library/Otter/zoo", version: "md", matches: [], inName: true }]);
+  assert.deepEqual(bare((await found("zoo", "&dir=Library/Otter")).results), [{ path: "Library/Otter/zoo", version: "md", matches: [], inName: true }]);
   assert.deepEqual([(await found(".md")).total, (await found(".html")).total], [0, 0], "the extension is not part of the name");
-  assert.deepEqual((await found("twin")).results, [{ path: "Library/Lib/twin", version: "md", matches: [], inName: true }], "the html beside a markdown is the same document");
+  assert.deepEqual(bare((await found("twin")).results), [{ path: "Library/Lib/twin", version: "md", matches: [], inName: true }], "the html beside a markdown is the same document");
 
   // A rename is found at once, under the new name: the name is the manifest's, never the mirror's.
   assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Lib/otter", to: "Library/Lib/beaver" } })).status, 200);
   const beaver = await countingBlobReads(() => api(searchUrl("beaver")));
-  assert.deepEqual([beaver.res.json.results, beaver.reads], [[{ path: "Library/Lib/beaver", version: "md", matches: [], inName: true }], 0]);
+  assert.deepEqual([bare(beaver.res.json.results), beaver.reads], [[{ path: "Library/Lib/beaver", version: "md", matches: [], inName: true }], 0]);
   assert.ok(!(await found("otter")).results.some((r) => r.path === "Library/Lib/beaver"));
 
   // Too large to mirror, but its name is still its name.
@@ -6145,7 +6213,7 @@ await test("search: a document is found by its name as well as its text — its 
     put("Lib/leviathan-log.md", `# Log\n\n${"whale ".repeat(200_000)}\n`);
   });
   const big = await countingBlobReads(() => api(searchUrl("leviathan")));
-  assert.deepEqual([big.res.json.results, big.res.json.notSearched], [[{ path: "Library/Lib/leviathan-log", version: "md", matches: [], inName: true }], undefined]);
+  assert.deepEqual([bare(big.res.json.results), big.res.json.notSearched], [[{ path: "Library/Lib/leviathan-log", version: "md", matches: [], inName: true }], undefined]);
   assert.equal(big.reads, 0);
   assert.deepEqual((await found("whale")).notSearched, ["Library/Lib/leviathan-log"], "what it says still is not searched");
 });
@@ -6241,7 +6309,7 @@ await test("tags: the index holds each note's pairs, filled and cleared with the
   const alpha = (await api(searchUrl("alpha", where("status:Doing")))).json;
   assert.deepEqual([alpha.where, alpha.results.map((r) => r.path)], [[{ name: "status", value: "Doing" }], ["Library/Work/a"]], "the text and the tag");
   const only = await countingBlobReads(() => api(`/api/agent/search?q=${where("status:doing")}`));
-  assert.deepEqual(only.res.json.results, [
+  assert.deepEqual(bare(only.res.json.results), [
     { path: "Library/Work/a", version: "md", matches: [] },
     { path: "Library/Work/b", version: "md", matches: [] },
   ]);
@@ -6399,6 +6467,92 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
   assert.equal((await write("Library/Tags", "---\nanything: at all\nother: [Todo, Doing]\n---\n")).status, 201);
   assert.equal((await tag({ path: "Library/Tags", set: { status: "Done" } })).status, 200);
   assert.deepEqual(storedManifest().tags, TAGS, "and the list is the manifest's, whatever it says");
+});
+
+await test("tags: a date tag holds a day — where compares days on the caller's day, != asks for another value, tag writes a day from its words, a write is held to the day's form, and the four automatic names are Doklin's", async () => {
+  await freshWorkspace({
+    "Plans/a.md": "---\ndue: 2026-12-10\nstatus: Doing\n---\nA.\n",
+    "Plans/b.md": "---\ndue: 2026-12-20\nstatus: Done\n---\nB.\n",
+    "Plans/c.md": "---\ndue: next week\nstatus: Todo\n---\nC.\n",
+    "Plans/d.md": "No block.\n",
+  });
+  const DUE = { name: "due", values: [], kind: "date" };
+  await macTags([...TAGS, DUE]);
+  const bot = await addAgent("Planner", ["edit"]);
+  const api = as(bot);
+  const found = async (filters, more = "") => {
+    const res = await api(treeUrl("Library/Plans", where(...filters) + more));
+    assert.equal(res.status, 200, res.text);
+    return pathsIn(res.json);
+  };
+
+  assert.deepEqual((await api("/api/agent/tags")).json.tags[2], DUE, "the list says its kind");
+  assert.deepEqual(await found(["due:<2026-12-16"]), ["Library/Plans/a"], "a day before");
+  assert.deepEqual(await found(["due:>=2026-12-10", "due:<=2026-12-20"]), ["Library/Plans/a", "Library/Plans/b"], "two make a span; a line that is no day is in none");
+  assert.deepEqual(await found(["due:<=friday"], "&today=2026-12-16"), ["Library/Plans/a"], "words read on the caller's day: friday is the 18th");
+  assert.deepEqual(await found(["due:>=today"], "&today=2026-12-20"), ["Library/Plans/b"]);
+  assert.deepEqual(await found(["due:2026-12-20"]), ["Library/Plans/b"], "one day");
+  assert.deepEqual(await found(["due"]), ["Library/Plans/a", "Library/Plans/b", "Library/Plans/c"], "any value at all");
+  assert.deepEqual(await found(["status:!=done"]), ["Library/Plans/a", "Library/Plans/c"], "another value; a note with none holds none");
+  const said = (await api(treeUrl("Library/Plans", where("due:<=friday") + "&today=2026-12-16"))).json.where;
+  assert.deepEqual(said, [{ name: "due", value: "2026-12-18", op: "<=" }], "said back as the day it read");
+  const tagsOf = (await api(treeUrl("Library/Plans"))).json.documents.map((d) => d.tags?.find((t) => t.name === "due"));
+  assert.deepEqual(tagsOf, [
+    { name: "due", value: "2026-12-10", known: true },
+    { name: "due", value: "2026-12-20", known: true },
+    { name: "due", value: "next week", known: false },
+    undefined,
+  ]);
+  const searched = await api(`/api/agent/search?q=&dir=Library${where("due:>2026-12-15")}`);
+  assert.equal(searched.status, 200, searched.text);
+  assert.deepEqual(searched.json.results.map((r) => r.path), ["Library/Plans/b"], "a search narrows the same way");
+
+  const refusedWhere = async (filter, pattern) => {
+    const res = await api(treeUrl("Library/Plans", where(filter)));
+    assert.deepEqual([res.status, res.json.code], [400, "where"], res.text);
+    assert.match(res.json.error, pattern);
+  };
+  await refusedWhere("status:<Doing", /status is not a date: only = and != ask for its values/);
+  await refusedWhere("due:<soon", /due takes a day, as 2026-12-20, today, tomorrow, friday or "dec 20": "soon" is none/);
+  await refusedWhere("due:<2026-02-30", /"2026-02-30" is none/);
+
+  // tag: a day from its words, on the caller's day; the line holds the day.
+  const tag = (body) => api("/api/agent/tag", { method: "POST", body });
+  const set = await tag({ path: "Library/Plans/d", set: { due: "Friday" }, today: "2026-12-16" });
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(set.json.tags, [{ name: "due", value: "2026-12-18", known: true }]);
+  assert.equal(textAt("Plans/d.md"), "---\ndue: 2026-12-18\n---\nNo block.\n");
+  assert.equal((await tag({ path: "Library/Plans/d", set: { due: "December 24, 2026" } })).status, 200, "the words the @ list writes");
+  assert.match(textAt("Plans/d.md"), /due: 2026-12-24/);
+  const soon = await tag({ path: "Library/Plans/d", set: { due: "soon" } });
+  assert.deepEqual([soon.status, soon.json.code, soon.json.kind], [400, "tag_value", "date"]);
+  assert.match(soon.json.error, /due takes a day, written as 2026-12-20, not "soon"/);
+
+  // A write of the line itself holds the day's form; a line left as it was is never checked.
+  const write = (p, text, rev) => api(docUrl(p), { method: "PUT", body: text, headers: rev ? { "if-rev": String(rev) } : {} });
+  const words = await write("Library/Plans/e", "---\ndue: tomorrow\n---\nE.\n");
+  assert.deepEqual([words.status, words.json.code], [400, "tag_value"]);
+  assert.equal((await write("Library/Plans/e", "---\ndue: 2027-01-05\n---\nE.\n")).status, 201);
+  assert.equal((await write("Library/Plans/c", "---\ndue: next week\nstatus: Todo\n---\nC, edited.\n", 1)).status, 200);
+  const many = await write("Library/Plans/f", "---\ndue: [2027-01-05]\n---\n");
+  assert.equal(many.json.error, 'due takes one value — write its line as "due: 2026-12-20", with a day');
+
+  // tags add: a date tag, made once; a tag of another kind is not made one.
+  const add = (body) => api("/api/agent/tags", { method: "POST", body });
+  const made = await add({ name: "start", kind: "date" });
+  assert.deepEqual(made.json, { tag: { name: "start", values: [], kind: "date" }, added: [], created: true });
+  assert.deepEqual((await add({ name: "Start", kind: "date" })).json, { tag: { name: "start", values: [], kind: "date" }, added: [], unchanged: true, written: false });
+  const kindOf = await add({ name: "status", kind: "date" });
+  assert.deepEqual([kindOf.status, kindOf.json.error], [400, "status is a tag with values already — ask the person you work for which to use"]);
+  assert.equal((await add({ name: "due", values: ["Soon"] })).status, 400, "a date tag takes no values");
+  assert.equal((await add({ name: "when", kind: "time" })).status, 400);
+
+  // The four automatic names are Doklin's: never a tag's, never set.
+  const reserved = await add({ name: "Edited", values: ["Yes"] });
+  assert.deepEqual([reserved.status, reserved.json.error], [400, "Edited is the tag that shows when a document last changed: give this one another name."]);
+  const kept = await tag({ path: "Library/Plans/d", set: { "edited by": "Sam" } });
+  assert.deepEqual([kept.status, kept.json.error], [400, "Edited by is kept by Doklin itself, from the document's changes: nobody sets it"]);
+  assert.equal((await write("Library/Plans/g", "---\nedited: 2024-01-01\ncreated: whenever\n---\nG.\n")).status, 201, "a line of that name is the note's own");
 });
 
 await test("tags: the list is Library's — a change holds it to the app's rules, a space's has none, and every write keeps it", async () => {
@@ -9919,8 +10073,10 @@ await test("web: a note and its comments are saved in one manifest write, each o
   const [mdFid, md] = fileAt(m, "browser/First.md");
   const [metaFid, meta] = fileAt(m, "browser/First.meta.jsonl");
   assert.deepEqual([md.path, md.rev, meta.path, meta.rev], ["browser/First.md", 1, "browser/First.meta.jsonl", 1]);
-  assert.deepEqual(made.json.md, { fid: mdFid, ...md }, "each file as the manifest now has it");
-  assert.deepEqual(made.json.meta, { fid: metaFid, ...meta });
+  const making = (fid) => ({ made: m.made[fid].at, madeBy: m.made[fid].by });
+  assert.deepEqual(made.json.md, { fid: mdFid, ...md, ...making(mdFid) }, "each file as the list now has it, its making too");
+  assert.deepEqual(made.json.meta, { fid: metaFid, ...meta, ...making(metaFid) });
+  assert.deepEqual(making(mdFid), { made: md.mtime, madeBy: md.by }, "made by this save");
   assert.equal(md.by, (await browser("/api/meta", { cookie: WEB })).json.you.memberId, "signed with the person, as their Mac's write would be");
   assert.equal(await blobText(mdFid, md.hash), TEXT, "the text as the editor made it, markers and all");
   assert.equal(await blobText(metaFid, meta.hash), SIDECAR("m1web", "stronger"));
@@ -9929,6 +10085,7 @@ await test("web: a note and its comments are saved in one manifest write, each o
   const again = await save("browser/First.md", { md: { text: `${TEXT}\nMore.\n`, ifRev: 1 } });
   assert.equal(again.status, 200);
   assert.equal(again.json.md.rev, 2);
+  assert.deepEqual([again.json.md.made, again.json.md.madeBy], [md.mtime, md.by], "an edit says the making it keeps");
   assert.equal(again.json.meta, undefined, "the comments were not sent, so they were not touched");
   const reply = await save("browser/first", { meta: { text: SIDECAR("m1web", "stronger still"), ifRev: 1 } });
   assert.equal(reply.status, 200, "named by its stem, in any case");
@@ -10134,6 +10291,169 @@ await test("mentions: an agent's write gives a name exactly one person has its r
   assert.equal(onPage.status, 201, onPage.text);
   const [html] = entryAt(storedManifest(), "Ping/page.html");
   assert.deepEqual(mentionRows(), [[maya, PAT_BOT.id, "", html]]);
+});
+
+/** Every person tag told, as (whom, who by, where, which file, which tag), in the order of whom. */
+const taggedRows = () =>
+  db
+    .rows("SELECT member_id, actor, space_id, file_id, tag FROM notifications WHERE kind = 'tagged' ORDER BY member_id, file_id, tag")
+    .map((r) => [r.member_id, r.actor, r.space_id, r.file_id, r.tag]);
+
+await test("tags: a person tag holds a person by name — tag and a write give the name its record and tell whom they put in it, me is the agent's own person, a name nobody or two people have is refused, and where finds a person's notes by who they are, renamed or not", async () => {
+  db.run("DELETE FROM notifications");
+  const OWNER_TAG = { name: "Owner", values: [], kind: "person" };
+  await macTags([...TAGS, OWNER_TAG]);
+  const pat = as(PAT_BOT);
+  const [maya, bo, patId] = [MAYA.member.id, BO.member.id, PAT.member.id];
+  const tag = (body) => pat("/api/agent/tag", { method: "POST", body });
+  for (const name of ["a", "b"]) assert.equal((await put(pat, `Library/Owners/${name}`, `${name.toUpperCase()}.\n`)).status, 201);
+  const fileOf = (p) => entryAt(storedManifest(), p)[0];
+
+  // tag: the name as the directory spells it, its record, and she is told.
+  const set = await tag({ path: "Library/Owners/a", set: { owner: "maya  chen" } });
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(set.json.tags, [{ name: "Owner", value: "Maya Chen", known: true }]);
+  assert.equal(textAt("Owners/a.md"), "---\nOwner: Maya Chen\n---\nA.\n");
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/a.meta.jsonl")), [{ id: "maya chen", member: maya }]);
+  const a = fileOf("Owners/a.md");
+  assert.deepEqual(taggedRows(), [[maya, PAT_BOT.id, "", a, "Owner"]], "by the agent, of the note, with the tag");
+  const told = (await notified(MAYA.token, "d-maya")).notifications.filter((n) => n.kind === "tagged");
+  assert.deepEqual(told.map(plain), [{ kind: "tagged", actor: PAT_BOT.id, space: "", file: a, tag: "Owner", read: false }]);
+
+  // The same again tells nobody anew; taken out tells nobody.
+  db.run("UPDATE notifications SET at = 1");
+  assert.equal((await tag({ path: "Library/Owners/a", set: { Owner: "Maya Chen" } })).json.unchanged, true);
+  assert.equal((await tag({ path: "Library/Owners/a", set: { owner: null } })).status, 200);
+  assert.equal(db.value("SELECT MAX(at) FROM notifications"), 1);
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/a.meta.jsonl")), [], "a record nothing uses goes");
+  assert.equal((await tag({ path: "Library/Owners/a", set: { owner: "Maya Chen" } })).status, 200);
+
+  // me: the person the agent belongs to, who is told like anybody.
+  const me = await tag({ path: "Library/Owners/b", set: { owner: "ME" } });
+  assert.equal(me.status, 200, me.text);
+  assert.equal(textAt("Owners/b.md"), "---\nOwner: Pat\n---\nB.\n");
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/b.meta.jsonl")), [{ id: "pat", member: patId }]);
+  assert.ok(taggedRows().some(([whom, , , file]) => whom === patId && file === fileOf("Owners/b.md")));
+
+  // Nobody of that name, two of it, somebody removed, an agent: refused, saying who the people are.
+  const gone = db.value("SELECT name FROM members WHERE disabled = 1 ORDER BY id LIMIT 1");
+  for (const [name, why] of [
+    ["Nobody Here", /nobody here is called "Nobody Here"/],
+    ["Sam Lee", /2 people here are called Sam Lee, so the name alone can't say which/],
+    [gone, new RegExp(`${gone} is no longer in this workspace`)],
+    ["Pat's bot", /Pat's bot is an agent, and a person tag holds a person/],
+  ]) {
+    const refused = await tag({ path: "Library/Owners/b", set: { owner: name } });
+    assert.deepEqual([refused.status, refused.json.code, refused.json.kind], [400, "tag_value", "person"], refused.text);
+    assert.match(refused.json.error, /^Owner takes a person of this workspace, by name: /);
+    assert.match(refused.json.error, why);
+    assert.ok(refused.json.people.includes("Maya Chen"));
+  }
+  assert.equal(textAt("Owners/b.md"), "---\nOwner: Pat\n---\nB.\n", "and nothing was written");
+
+  // A write of the line itself: held to the same rule; a name it holds gets its record, and is told.
+  const wrote = await put(pat, "Library/Owners/c", "---\nowner: bo li\n---\nC.\n");
+  assert.equal(wrote.status, 201, wrote.text);
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/c.meta.jsonl")), [{ id: "bo li", member: bo }]);
+  assert.ok(taggedRows().some(([whom, , , file, t]) => whom === bo && file === fileOf("Owners/c.md") && t === "Owner"));
+  const asMe = await put(pat, "Library/Owners/d", "---\nowner: me\n---\nD.\n");
+  assert.deepEqual([asMe.status, asMe.json.code], [400, "tag_value"]);
+  assert.match(asMe.json.error, /"me" is no name — doklin tag writes your person's name for Owner=me/);
+
+  // A device says whom a note it synced puts in a person tag, as it says whom it mentions.
+  const said = await mention(MAYA.token, [{ space: "", file: a, people: [], tagged: [{ tag: "Owner", person: bo }] }], "d-maya");
+  assert.equal(said.status, 202, said.text);
+  assert.ok(taggedRows().some((r) => JSON.stringify(r) === JSON.stringify([bo, maya, "", a, "Owner"])), "by the person whose device it is");
+  for (const tagged of ["Owner", [{ tag: "", person: bo }], [{ tag: "Owner" }], [{ tag: "x".repeat(41), person: bo }]]) {
+    const bad = await mention(MAYA.token, [{ space: "", file: a, people: [], tagged }], "d-maya");
+    assert.equal(bad.status, 400, JSON.stringify(tagged));
+  }
+
+  // where: by who they are. me is the agent's own person; != asks for anyone else.
+  const found = async (...filters) => {
+    const res = await pat(treeUrl("Library/Owners", where(...filters)));
+    assert.equal(res.status, 200, res.text);
+    return pathsIn(res.json);
+  };
+  assert.deepEqual(await found("owner:me"), ["Library/Owners/b"]);
+  assert.deepEqual(await found("owner:Maya Chen"), ["Library/Owners/a"]);
+  assert.deepEqual(await found("owner:!=me"), ["Library/Owners/a", "Library/Owners/c"]);
+  // Renamed: the line still says her old name until somebody saves the note in Doklin, and is still hers.
+  db.run("UPDATE members SET name = 'Maya Thomas' WHERE id = ?", maya);
+  try {
+    assert.deepEqual(await found("owner:maya thomas"), ["Library/Owners/a"]);
+    assert.deepEqual(await found("owner:Maya Chen"), ["Library/Owners/a"], "her old name is still the line's words");
+    const searched = await pat(`/api/agent/search?q=&dir=Library${where("owner:Maya Thomas")}`);
+    assert.deepEqual(searched.json.results.map((r) => r.path), ["Library/Owners/a"], "a search narrows the same way");
+  } finally {
+    db.run("UPDATE members SET name = 'Maya Chen' WHERE id = ?", maya);
+  }
+});
+
+await test("tags: the four automatic tags are every document's — a listing, info and a search say who made and last changed it and when, by name; where compares Created and Edited with the caller's whole day where it is, finds Created by and Edited by by people, me and agents, and a search finds by them with no text", async () => {
+  await macTags(TAGS);
+  const pat = as(PAT_BOT);
+  const [maya, patId] = [MAYA.member.id, PAT.member.id];
+  const EARLY = Date.parse("2026-11-02T10:00:00Z");
+  // Nov 16 in UTC, and already Nov 17 in Kolkata.
+  const LATE = Date.parse("2026-11-16T20:00:00Z");
+  await macWrite((m, put) => {
+    put("Facts/old.md", "Old.\n", { mtime: EARLY, by: maya });
+    put("Facts/late.md", "Late.\n", { mtime: LATE, by: patId });
+    put("Facts/pair.md", "Pair.\n", { mtime: EARLY, by: maya });
+    put("Facts/pair.html", "<p>Pair.</p>\n", { mtime: LATE, by: patId });
+  });
+  const edit = await put(pat, "Library/Facts/old", "Old, and changed by the bot.\n", "&force=1");
+  assert.equal(edit.status, 200, edit.text);
+
+  const listed = (await pat(treeUrl("Library/Facts"))).json.documents;
+  const row = (p) => listed.find((d) => d.path === `Library/Facts/${p}`);
+  const old = row("old");
+  assert.deepEqual([old.created, old.createdBy, old.createdByName, old.editedBy, old.editedByName], [EARLY, maya, "Maya Chen", PAT_BOT.id, "Pat's bot"]);
+  assert.ok(old.edited > LATE, "changed now, by the agent");
+  assert.deepEqual([old.md.made, old.md.madeBy], [EARLY, maya], "each version says its own making too");
+  const pair = row("pair");
+  assert.deepEqual([pair.created, pair.createdBy, pair.edited, pair.editedBy], [EARLY, maya, LATE, patId], "a document is made when its first version was, and changed when its last was");
+  const info = (await pat(docUrl("Library/Facts/pair", "", "&info=1"))).json;
+  assert.deepEqual([info.created, info.createdByName, info.edited, info.editedByName], [EARLY, "Maya Chen", LATE, "Pat"]);
+
+  const found = async (...filters) => {
+    const res = await pat(treeUrl("Library/Facts", where(...filters)));
+    assert.equal(res.status, 200, res.text);
+    return pathsIn(res.json).map((p) => p.slice("Library/Facts/".length));
+  };
+  const KOLKATA = "&zone=Asia%2FKolkata";
+  assert.deepEqual(await found("Created:2026-11-16"), ["late"], "the day in UTC, for a caller that says no zone");
+  assert.deepEqual(await found("Created:2026-11-17"), []);
+  const inKolkata = await pat(treeUrl("Library/Facts", where("Created:2026-11-17") + KOLKATA));
+  assert.deepEqual(pathsIn(inKolkata.json), ["Library/Facts/late"], "…and the caller's own day where it is");
+  assert.deepEqual(inKolkata.json.where, [{ name: "Created", value: "2026-11-17" }], "said back as asked");
+  assert.deepEqual(await found("created:<2026-11-10"), ["old", "pair"]);
+  assert.deepEqual(await found("Created:<=2026-11-02"), ["old", "pair"], "the whole day it names");
+  assert.deepEqual(await found("Created:>2026-11-02"), ["late"]);
+  assert.deepEqual(await found("Created:!=2026-11-02"), ["late"]);
+  assert.deepEqual(await found("Edited:>=2026-11-16"), ["late", "old", "pair"]);
+  assert.deepEqual(await found("Created by:me"), ["late"], "me is the agent's person");
+  assert.deepEqual(await found("created by:maya chen"), ["old", "pair"]);
+  assert.deepEqual(await found("Edited by:Pat's bot"), ["old"], "an agent is somebody who changes documents");
+  assert.deepEqual(await found("Edited by:!=me", "Created:<2026-11-10"), ["old"], "every filter at once");
+  assert.deepEqual(await found("Created by:Nobody"), [], "a name nobody has finds nothing");
+  const bad = await pat(treeUrl("Library/Facts", where("Created:<soon")));
+  assert.deepEqual([bad.status, bad.json.code], [400, "where"]);
+
+  // A search with no text finds by them; one with text narrows by them.
+  const searched = async (q, ...filters) => {
+    const res = await pat(searchUrl(q, where(...filters)));
+    assert.equal(res.status, 200, res.text);
+    return res.json.results.filter((r) => r.path.startsWith("Library/Facts/")).map((r) => r.path.slice("Library/Facts/".length));
+  };
+  assert.deepEqual((await searched("", "Created:<2026-11-10")).sort(), ["old", "pair"]);
+  assert.deepEqual(await searched("", "Edited:2026-11-16", "Created:2026-11-02"), ["pair"], "a document whose html alone is late is found by its markdown");
+  assert.deepEqual(await searched("", "Edited by:Pat's bot"), ["old"]);
+  assert.deepEqual(await searched("pair", "Edited:2026-11-16"), ["pair"]);
+  assert.deepEqual(await searched("pair", "Edited:2026-11-15"), []);
+  const hit = (await pat(searchUrl("late"))).json.results.find((r) => r.path === "Library/Facts/late");
+  assert.deepEqual([hit.created, hit.createdByName, hit.edited, hit.editedByName], [LATE, "Pat", LATE, "Pat"]);
 });
 
 /* ---------- Being told while the app is closed ---------- */
@@ -11088,7 +11408,9 @@ await test("web: a search narrows by tags — tag=name:value or a name alone, wi
   const paths = (res) => res.json.results.map((r) => r.path);
 
   assert.deepEqual(paths(await search("tag=status%3ADoing")), ["tagged/Doing one.md"], "no text: every note with the tag");
-  assert.deepEqual((await search("tag=status%3ADoing")).json.results[0], { space: "", fid: doing.json.md.fid, path: "tagged/Doing one.md", matches: [] });
+  const hit = (await search("tag=status%3ADoing")).json.results[0];
+  assert.deepEqual(hit, { space: "", fid: doing.json.md.fid, path: "tagged/Doing one.md", matches: [], facts: hit.facts });
+  assert.deepEqual(hit.facts, { created: hit.facts.edited, createdBy: hit.facts.editedBy, edited: hit.facts.edited, editedBy: hit.facts.editedBy }, "made and changed once");
   assert.deepEqual(paths(await search("tag=status")), ["tagged/Doing one.md", "tagged/Done one.md"], "a name alone: any value");
   assert.deepEqual(paths(await search("q=kakapo&tag=status%3ADONE")), ["tagged/Done one.md"], "with the text, whatever the case");
   assert.equal((await search("q=&tag=status%3A")).status, 400);
@@ -11450,7 +11772,7 @@ await test("boards: a browser shows a folder as a board through one route — it
   const made = await board("team", { text: boardText("status"), ifRev: null });
   assert.equal(made.status, 200, made.text);
   const [fid, entry] = entryAt(storedManifest(), "Team/boards.json");
-  assert.deepEqual(made.json, { file: { fid, ...entry }, seq: held + 1 }, "the file as the list now has it, and the number one past the one it was made over");
+  assert.deepEqual(made.json, { file: { fid, ...entry, made: entry.mtime, madeBy: me }, seq: held + 1 }, "the file as the list now has it, its making too, and the number one past the one it was made over");
   assert.equal(seqNow(), held + 1);
   assert.deepEqual([entry.rev, entry.by], [1, me]);
   assert.equal(textAt("Team/boards.json"), boardText("status"));

@@ -378,21 +378,23 @@ public enum MetaFile {
     /// `section`, among `documents` (`DocLinks.forSidecar`); a person's by
     /// the record it has, else by a name exactly one person of `directory`
     /// has (`Mentions.forSidecar`). A record nothing uses goes with the
-    /// second write.
+    /// second write. `named` are the text's person tags, each as a mention
+    /// of its name (`Tags.personTagMentions`): their records are kept as a
+    /// comment's are.
     ///
     /// `tables` are the widths of the columns of the text's tables, every
     /// table that has any: the editor says all of them with every change,
     /// so a table whose header was renamed takes its widths along and one
     /// that is gone leaves none behind.
     public static func withRecords(
-        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], tables: [TableCols], directory: [MentionPerson],
-        from path: String, section: String?, documents: DocumentIndex?
+        _ onDisk: String?, links: [LinkRecord], people: [PersonRecord], named: [String] = [], tables: [TableCols],
+        directory: [MentionPerson], from path: String, section: String?, documents: DocumentIndex?
     ) -> (whileWriting: String?, then: String?) {
         let meta = onDisk.map(parse) ?? EntityMeta()
-        if onDisk == nil, links.isEmpty, people.isEmpty, tables.isEmpty { return (nil, nil) }
+        if onDisk == nil, links.isEmpty, people.isEmpty, named.isEmpty, tables.isEmpty { return (nil, nil) }
         var next = meta
         next.links = DocLinks.forSidecar(note: links, bodies: meta.bodies, records: meta.links, from: path, section: section, documents: documents)
-        next.people = Mentions.forSidecar(note: people, bodies: meta.bodies, records: meta.people, people: directory)
+        next.people = Mentions.forSidecar(note: people, bodies: meta.bodies + named, records: meta.people, people: directory)
         next.tcols = tables
         var both = next
         let kept = Set(next.links.map(\.id))
@@ -404,6 +406,24 @@ public enum MetaFile {
         let during = serialize(both)
         let after = serialize(next)
         return (during == onDisk ? nil : during, after == during ? nil : after)
+    }
+
+    /// What a save that is not the editor's (a tag set, a task ticked)
+    /// writes to a note's sidecar (`onDisk`, nil: it has none) for its
+    /// person tags, `named` as in `withRecords`, before the text: every
+    /// record there is stays, since nothing here says which the text's
+    /// mentions use; somebody picked for a tag (`picked`) gets theirs
+    /// unless the name has one, as a comment's pick does; and a name a tag
+    /// holds that exactly one person of `directory` has gets one. Nil
+    /// where nothing is to be written.
+    public static func withTagged(_ onDisk: String?, named: [String], picked: [PersonRecord], directory: [MentionPerson]) -> String? {
+        var meta = onDisk.map(parse) ?? EntityMeta()
+        var records = meta.people
+        for record in picked where !records.contains(where: { $0.id == record.id }) { records.append(record) }
+        meta.people = Mentions.forSidecar(note: nil, bodies: named, records: records, people: directory)
+        if onDisk == nil, meta.people.isEmpty { return nil }
+        let after = serialize(meta)
+        return after == onDisk ? nil : after
     }
 
     static func roundTrip(md: JSString?, meta: EntityMeta) -> (md: JSString?, meta: EntityMeta) {

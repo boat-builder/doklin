@@ -201,6 +201,9 @@ type Props = {
   // Version history for a document — the rail, for any workspace, cloud or
   // not.
   onHistory?: (path: string) => void;
+  // When a document was made and last edited, and by whom: in a workspace
+  // that syncs.
+  onInfo?: (path: string) => void;
   // The first list's whole timeline (Library's, in a connected workspace),
   // a modal — or, with a folder, that section's: each has a history of its
   // own.
@@ -439,6 +442,7 @@ export default function Sidebar({
   onOpenWorkspace,
   onJoinWorkspace,
   onHistory,
+  onInfo,
   onWorkspaceHistory,
   deletedCount = 0,
   onRecentlyDeleted,
@@ -1482,6 +1486,9 @@ export default function Sidebar({
     if (target.kind === "file" && target.openable !== false && onHistory) {
       items.push({ label: "Version history…", onClick: () => onHistory(target.path) });
     }
+    if (target.kind === "file" && target.openable !== false && onInfo) {
+      items.push({ label: "Info…", onClick: () => onInfo(target.path) });
+    }
     // Who can open it. A folder or a document in My files, or in something
     // shared, is shared where it is; what is in Library is everyone's
     // already. Something shared with this person, which is not theirs to
@@ -1594,6 +1601,7 @@ export default function Sidebar({
     root,
     cloud,
     onHistory,
+    onInfo,
     onWorkspaceHistory,
     onRecentlyDeleted,
     deletedCount,

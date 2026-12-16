@@ -141,7 +141,8 @@ import { makeTitle } from "./title";
 import { TablePanelSession, tableAt, tableCommand, type PanelPart, type TableAt, type TablePanel } from "./tableBar";
 import { SheetSession, type SheetShown, type SheetsSet } from "./sheet";
 import { insertTable } from "../tableCommands";
-import { noteTags, type TagDef } from "../tags";
+import { todayHere } from "../docDates";
+import { noteTags, tagShown, type TagDef } from "../tags";
 
 // Crepe's common stylesheet, as scripts/editor-styles.mjs takes it.
 import "../styles/crepe.css";
@@ -264,7 +265,7 @@ function showTags() {
       name.className = "tag-chip-name";
       name.textContent = tag.name;
       const value = document.createElement("span");
-      value.textContent = tag.value;
+      value.textContent = tagShown(tagList.find((d) => d.name === tag.name), tag, todayHere());
       chip.append(name, value);
       return chip;
     }),

@@ -63,6 +63,7 @@ import {
   serializeEntityMeta,
   sidecarWhileWriting,
 } from "../metaFile";
+import type { DocFacts } from "../tags";
 import type { DeletedFile, FileHistory, SnapshotMeta, StoreInfo, VersionsStatus } from "../versions";
 
 /** Hear one of the Rust side's events until the answer is called. */
@@ -393,6 +394,9 @@ const documents: Documents = {
     more: 0,
   }),
   searchByCase: true,
+  // The engine says them by workspace-relative path.
+  facts: async (root) =>
+    new Map(Object.entries(await invoke<Record<string, DocFacts>>("cloud_facts", { root })).map(([rel, f]) => [`${root}/${rel}`, f])),
 };
 
 /* ---------- The file clipboard (`FileClipboard` in lib.rs) ---------- */

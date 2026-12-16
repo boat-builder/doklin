@@ -44,7 +44,7 @@ use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
 use super::MINIMUM_WORKER;
 use super::push::{self, SharedPush};
 use super::remote::{
-    Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
+    Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult, Tagged,
     UnownedLibrary,
 };
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
@@ -52,12 +52,12 @@ use super::layout;
 use super::located::Located;
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
-    documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
+    documents_of, emit_statuses, facts_by_file, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
     PresenceDevice, PublicPage, PushStatus, RecentFiles, SectionAt, SectionTable, SpaceStatus, StatusTable,
     UsageStatus, VersionsMirror, WorkspaceDocument, EV_APPLIED, EV_CONFLICT, EV_NOTIFIED, EV_PENDING_ADDS, EV_SPACE_LEFT,
     EV_SPACE_MOVED,
 };
-use super::tags::TagOp;
+use super::tags::{DocFacts, TagOp};
 use super::unit::{lock, Ctx, FileState, MovedOut, PendingPublic, PublicOp, Survey, Unit, UnitConfig};
 use super::versions::{VersionsIndex, MIRROR_EVERY};
 use crate::versions::store::Snapshot as VersionSnapshot;
@@ -301,6 +301,11 @@ pub enum EngineCmd {
     },
     Documents {
         reply: oneshot::Sender<Result<Vec<WorkspaceDocument>, String>>,
+    },
+    /// `cloud_facts`: each document's automatic tags, under each of its
+    /// files' workspace-relative paths.
+    Facts {
+        reply: oneshot::Sender<Result<BTreeMap<String, DocFacts>, String>>,
     },
     /// `cloud_linkers`: what says which notes link to the document at `rel`
     /// (workspace-relative) reads. None for a path in no section.
@@ -1083,6 +1088,14 @@ impl<R: Remote> Engine<R> {
         }))
     }
 
+    /// `cloud_facts`: when each document on this device was made and last
+    /// changed, and by whom — as the lists say, and for what is not synced
+    /// yet, as `recent` does.
+    pub(crate) fn facts(&self) -> BTreeMap<String, DocFacts> {
+        let me = self.me.as_deref().unwrap_or("");
+        facts_by_file(self.units.values().flat_map(|unit| unit.recent(me)))
+    }
+
     /// `cloud_linkers`: where every section is on this device, and the
     /// document at `ws_rel` with the ids of its files — what the walk that
     /// says which notes link to it reads (`links::linkers`). The walk is not
@@ -1185,7 +1198,7 @@ impl<R: Remote> Engine<R> {
                 let dir = at.as_ref().is_some_and(|(_, dir)| *dir);
                 (self.section_name(&row.space), at.map(|(path, _)| path), dir)
             }
-            NotificationKind::Mention => {
+            NotificationKind::Mention | NotificationKind::Tagged => {
                 let path = row.file.as_deref().and_then(|file| self.follow(Some(&row.space), file));
                 let name = path.as_deref().map(|path| split_name(file_name(path)).0.to_string());
                 (name, path, false)
@@ -1193,6 +1206,8 @@ impl<R: Remote> Engine<R> {
         };
         let by = self.name_of(&row.actor);
         let section = self.section_name(&row.space);
+        // A `tagged` one says its tag; the worker always gives one.
+        let made = row.tag.as_deref().map_or_else(|| "named you on".to_string(), |tag| format!("made you {tag} of"));
         let text = match (kind, &name, &section) {
             (NotificationKind::Shared, Some(name), _) if library => format!("{by} added you to “{name}”"),
             (NotificationKind::Shared, Some(name), _) => format!("{by} shared “{name}” with you"),
@@ -1202,6 +1217,9 @@ impl<R: Remote> Engine<R> {
             (NotificationKind::Mention, Some(name), _) => format!("{by} mentioned you in “{name}”"),
             (NotificationKind::Mention, None, Some(section)) => format!("{by} mentioned you in a document in {section}"),
             (NotificationKind::Mention, None, None) => format!("{by} mentioned you in a document"),
+            (NotificationKind::Tagged, Some(name), _) => format!("{by} {made} “{name}”"),
+            (NotificationKind::Tagged, None, Some(section)) => format!("{by} {made} a document in {section}"),
+            (NotificationKind::Tagged, None, None) => format!("{by} {made} a document"),
         };
         Some(Notification {
             id: row.id.clone(),
@@ -1902,16 +1920,25 @@ impl<R: Remote> Engine<R> {
     async fn tell_mentioned(&mut self) {
         let mut items: Vec<Mentioned> = Vec::new();
         let mut sent: Vec<(String, Vec<String>)> = Vec::new();
-        for unit in self.units.values().filter(|u| !u.gone && !u.state.mentions.is_empty()) {
+        for unit in self.units.values().filter(|u| !u.gone) {
             let room = MENTION_DOCS - items.len();
             if room == 0 {
                 break;
             }
+            let files: Vec<String> = unit.owed_mentions().into_iter().take(room).collect();
+            if files.is_empty() {
+                continue;
+            }
             let space = if unit.is_library() { String::new() } else { unit.id.clone() };
-            let files: Vec<String> = unit.state.mentions.keys().take(room).cloned().collect();
             for file in &files {
-                let people = unit.state.mentions[file].iter().cloned().collect();
-                items.push(Mentioned { space: space.clone(), file: file.clone(), people });
+                let people = unit.state.mentions.get(file).map(|p| p.iter().cloned().collect()).unwrap_or_default();
+                let tagged = unit
+                    .state
+                    .tagged
+                    .get(file)
+                    .map(|t| t.iter().map(|(tag, person)| Tagged { tag: tag.clone(), person: person.clone() }).collect())
+                    .unwrap_or_default();
+                items.push(Mentioned { space: space.clone(), file: file.clone(), people, tagged });
             }
             sent.push((unit.id.clone(), files));
         }
@@ -2115,8 +2142,15 @@ impl<R: Remote> Engine<R> {
         let unplaced = unit.is_document()
             && !self.spaces.iter().flatten().any(|s| s.id == unit.id && s.parent.is_some());
         let my_files = space::top(&self.cfg.root, MY_FILES_DIR);
+        // The workspace's tags, Library's: which of a note's lines name a
+        // person (`new_mentions`). Library's own cycle has it in hand.
+        let tags = match self.units.get(LIBRARY) {
+            Some(library) => library.effective_tags(),
+            None => unit.effective_tags(),
+        };
         let ctx = Ctx {
             signature: &signature,
+            tags: &tags,
             people: &self.people,
             events: self.events.as_ref(),
             ws_root: &ws_root,
@@ -4268,6 +4302,9 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::Documents { reply }) => {
                         let _ = reply.send(Ok(self.documents()));
+                    }
+                    Some(EngineCmd::Facts { reply }) => {
+                        let _ = reply.send(Ok(self.facts()));
                     }
                     Some(EngineCmd::Linkers { rel, reply }) => {
                         let _ = reply.send(Ok(self.linkers_ask(&rel)));

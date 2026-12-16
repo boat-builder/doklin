@@ -363,7 +363,7 @@ const STEPS: readonly Step[] = [
       `CREATE TABLE IF NOT EXISTS notifications (
          id        TEXT PRIMARY KEY DEFAULT ('n-' || lower(hex(randomblob(8)))),
          member_id TEXT NOT NULL,               -- whose it is to read
-         kind      TEXT NOT NULL,               -- 'shared' | 'mention'
+         kind      TEXT NOT NULL,               -- 'shared' | 'mention' | 'unowned' | 'tagged'
          actor     TEXT NOT NULL,               -- m-xxxxxxxx, or an agent's a-xxxxxxxx
          space_id  TEXT NOT NULL,               -- 'shared': the share. 'mention': the document's section, '' the shared workspace
          file_id   TEXT NOT NULL DEFAULT '',    -- 'mention': the document's file. '' for a share itself
@@ -600,6 +600,41 @@ const STEPS: readonly Step[] = [
     tables: [],
     sql: ["DROP TABLE IF EXISTS addresses", "DROP TABLE IF EXISTS search_state"],
     drops: [{ table: "spaces", name: "etag" }],
+  },
+  {
+    // People in tags. A pair's `member`: whom its value names, by the
+    // person record the note's sidecar files that name under (search.ts,
+    // `pairsOf`), so a filter of a person tag finds a person's notes by who
+    // they are, a line still saying a renamed person's old name too. NULL
+    // where no record holds the name. And a `tagged` notification's `tag`:
+    // the person tag they were put in, by the name it had then
+    // (notifications.ts).
+    to: 21,
+    tables: [],
+    sql: [],
+    columns: [
+      { table: "tags", name: "member", type: "TEXT" },
+      { table: "notifications", name: "tag", type: "TEXT" },
+    ],
+  },
+  {
+    // Who made each file and when: a row's first write sets `made_at` and
+    // `made_by`, and no later write changes them (files.ts,
+    // `changeStatements`). A file a move between sections takes along keeps
+    // its id, and the making its row has where it was (`files_fid`); one put
+    // back where it was deleted from, with the bytes it had, the making its
+    // gone row kept (`files_gone_path`). A row written before this step has
+    // none: nothing guesses it.
+    to: 22,
+    tables: [],
+    columns: [
+      { table: "files", name: "made_at", type: "INTEGER" },
+      { table: "files", name: "made_by", type: "TEXT" },
+    ],
+    sql: [
+      `CREATE INDEX IF NOT EXISTS files_fid ON files(fid)`,
+      `CREATE INDEX IF NOT EXISTS files_gone_path ON files(space_id, path_key) WHERE gone = 1`,
+    ],
   },
 ];
 

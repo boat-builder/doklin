@@ -3,8 +3,11 @@
 // list, one with other frontmatter beside its tags, and one with none. The
 // list is the status's, as a Mac's engine says it, and changed the way the
 // engine changes it (src/tags.ts's rules and `withTag`). The search reads
-// tags the way the Mac's does (src-tauri/src/tags.rs), through the same
-// rules in TypeScript. Nothing is kept: a reload starts again.
+// tags the way the Mac's does (the engine's `matches_tags`), through the
+// same rules in TypeScript, a person tag's by the note's person records, an
+// automatic tag's by the facts a test gives a note (`__tags.facts`). Its
+// people: you, Maya Chen, two Sam Lees and Bo, who was removed; its agent,
+// Scout. Nothing is kept: a reload starts again.
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "../src/App";
@@ -21,7 +24,9 @@ import {
   type Rev,
   type TreeNode,
 } from "../src/backend";
-import { TAGS_MAX, matchesTags, tagProblem, withTag, withoutTag, type TagDef } from "../src/tags";
+import type { DirectoryPerson } from "../src/cloud";
+import { parseEntityMeta } from "../src/metaFile";
+import { TAGS_MAX, matchesTags, tagProblem, withTag, withoutTag, type DocFacts, type TagDef } from "../src/tags";
 
 const ROOT = "/Team notes";
 const LIB = `${ROOT}/Library`;
@@ -33,6 +38,8 @@ type File = { text: string; rev: number; meta: string | null };
 const files = new Map<string, File>();
 const dirs = new Set<string>([ROOT, LIB, `${LIB}/Projects`]);
 const put = (path: string, text: string) => files.set(path, { text, rev: 1, meta: null });
+// Each document's automatic tags, by its path, as an engine would say them.
+const facts = new Map<string, DocFacts>();
 
 put(
   `${LIB}/Launch plan.md`,
@@ -190,10 +197,10 @@ const documents: Documents = {
     const out = [];
     for (const [path, f] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (!path.startsWith(`${root}/`) || !isMd(path)) continue;
-      if (!matchesTags(f.text, tags)) continue;
+      if (!matchesTags(f.text, tags, f.meta ? parseEntityMeta(f.meta).people : [], facts.get(path) ?? null)) continue;
       const name = baseName(path);
       if (!q) {
-        out.push({ path, name, named: false, matches: [] });
+        out.push({ path, name, named: false, matches: [], facts: facts.get(path) ?? null });
         continue;
       }
       const matches = f.text
@@ -201,11 +208,12 @@ const documents: Documents = {
         .map((line, i) => ({ line: i + 1, column: norm(line).indexOf(q) + 1, preview: line }))
         .filter((m) => m.column > 0);
       const named = norm(name.replace(/\.md$/, "")).includes(q);
-      if (named || matches.length) out.push({ path, name, named, matches });
+      if (named || matches.length) out.push({ path, name, named, matches, facts: facts.get(path) ?? null });
     }
     return { files: out, more: 0 };
   },
   searchByCase: true,
+  facts: async () => new Map(facts),
 };
 
 let clip: FileClipboardPayload | null = null;
@@ -222,6 +230,14 @@ let connected = true;
 let tags: TagDef[] = [
   { name: "Status", values: ["Todo", "Doing", "Done"], desc: "Where a piece of work is." },
   { name: "Priority", values: ["p1", "p2", "p3"], desc: "How soon it matters: p1 first." },
+];
+const DIRECTORY: DirectoryPerson[] = [
+  { id: "m-you", name: "You", person: null, workspaceAgent: false, gone: false },
+  { id: "m-maya", name: "Maya Chen", person: null, workspaceAgent: false, gone: false },
+  { id: "m-sam1", name: "Sam Lee", person: null, workspaceAgent: false, gone: false },
+  { id: "m-sam2", name: "Sam Lee", person: null, workspaceAgent: false, gone: false },
+  { id: "m-bo", name: "Bo", person: null, workspaceAgent: false, gone: true },
+  { id: "a-scout", name: "Scout", person: "m-you", workspaceAgent: false, gone: false },
 ];
 const statusListeners = new Set<(statuses: CloudStatus[]) => void>();
 const statusNow = (): CloudStatus[] =>
@@ -271,6 +287,7 @@ const cloud = new Proxy({} as Cloud, {
     }
     if (name.startsWith("on")) return () => () => {};
     if (name === "setActivity") return async () => {};
+    if (name === "directory") return async () => DIRECTORY;
     if (name === "setTag") {
       return async (_root: string, at: string, def: TagDef) => {
         const was = tags.find((d) => same(d.name, at));
@@ -346,6 +363,10 @@ window.__tags = {
   tags: () => tags,
   // Each change of the list, in order.
   tagCalls: () => tagCalls,
+  // A document's automatic tags, as its workspace's lists say them.
+  facts(path: string, said: DocFacts) {
+    facts.set(path, said);
+  },
   // The folder is no longer a connected workspace's.
   disconnect() {
     connected = false;

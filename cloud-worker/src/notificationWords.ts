@@ -8,10 +8,11 @@ import type { NotificationKind } from "./wire";
 /**
  * What one says. `by` is who did it, in words. `name` is what it is about —
  * the share, the private library, or the document somebody was mentioned
- * in — or null where that cannot be named: a document that is not held says
- * its `section` instead, when that can be. `library` says what was shared is
- * a private library, which a person is added to; one left with nobody
- * (`unowned`) says who was removed last.
+ * in or put in a person tag of — or null where that cannot be named: a
+ * document that is not held says its `section` instead, when that can be.
+ * `library` says what was shared is a private library, which a person is
+ * added to; one left with nobody (`unowned`) says who was removed last.
+ * `tag` is a `tagged` one's tag.
  */
 export function notificationText(
   kind: NotificationKind,
@@ -19,6 +20,7 @@ export function notificationText(
   name: string | null,
   section: string | null,
   library: boolean,
+  tag: string | null = null,
 ): string {
   if (kind === "unowned") {
     return name === null
@@ -28,6 +30,12 @@ export function notificationText(
   if (kind === "shared") {
     if (name === null) return `${by} shared something with you`;
     return library ? `${by} added you to “${name}”` : `${by} shared “${name}” with you`;
+  }
+  if (kind === "tagged") {
+    // The worker always gives one its tag.
+    const made = tag === null ? "named you on" : `made you ${tag} of`;
+    if (name !== null) return `${by} ${made} “${name}”`;
+    return section === null ? `${by} ${made} a document` : `${by} ${made} a document in ${section}`;
   }
   if (name !== null) return `${by} mentioned you in “${name}”`;
   return section === null ? `${by} mentioned you in a document` : `${by} mentioned you in a document in ${section}`;

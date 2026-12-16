@@ -14,7 +14,7 @@
 // at once, answered from the index the search catch-up keeps (search.ts): a
 // board of 500 cards is one request, never one per card.
 
-import { Refusal, commit, newFileId } from "./commit";
+import { Refusal, commit, newFileId, storedAs } from "./commit";
 import { pathProblem, type Index } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, contentTypeOf } from "./layout";
@@ -102,15 +102,14 @@ export async function putBoard(c: WebCall): Promise<Response> {
       const place = current ? null : await index.placeProblem(target);
       if (place) return new Refusal(409, place);
       const fid = current?.fid ?? newFileId();
-      const file = await tx.write(fid, target, bytes, contentTypeOf(target));
-      return { file: { fid, ...file } };
+      return { fid, file: await tx.write(fid, target, bytes, contentTypeOf(target)) };
     },
     { at: where },
   );
   if (made instanceof Refusal) return refuse(made);
   // A board changes no text, but it moves the number the mirror is whole at.
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
-  return json({ ...made.value, seq: made.seq });
+  return json({ file: storedAs(made, made.value.fid, made.value.file), seq: made.seq });
 }
 
 /** *Show as Folder*: the board's file goes as a deleted document does, with
@@ -173,8 +172,8 @@ export async function getTags(c: WebCall): Promise<Response> {
   for (const fid of notes) {
     const pairs = held.pairs.get(`${where.space}/${fid}`);
     answer[fid] = list.flatMap((d) => {
-      const value = pairs?.get(d.name.toLowerCase());
-      return value === undefined ? [] : [{ name: d.name, value }];
+      const pair = pairs?.get(d.name.toLowerCase());
+      return pair === undefined ? [] : [{ name: d.name, value: pair.value }];
     });
   }
   return json({ notes: answer });

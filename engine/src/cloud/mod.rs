@@ -63,7 +63,7 @@ mod unit;
 pub mod versions;
 mod worker;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1752,6 +1752,17 @@ pub async fn cloud_recent(core: &Arc<Core>, root: String, limit: Option<usize>) 
     let tx = engine_of(core, &root)?;
     let limit = limit.unwrap_or(200).clamp(1, 2000);
     ask(tx, |reply| EngineCmd::Recent { limit, reply }).await
+}
+
+/// When each document of the workspace at `root` on this device was made
+/// and last changed, and by whom: its automatic tags (tags.rs, `facts_of`),
+/// under the workspace-relative path of each of its files. Read off the
+/// synced lists and the folders, so it works offline and asks the domain
+/// nothing; what is not synced yet is this device's person's, at its time
+/// on disk. Empty for a folder that doesn't sync.
+pub async fn cloud_facts(core: &Arc<Core>, root: String) -> Result<BTreeMap<String, tags::DocFacts>, String> {
+    let Ok(tx) = engine_of(core, &root) else { return Ok(BTreeMap::new()) };
+    ask(tx, |reply| EngineCmd::Facts { reply }).await
 }
 
 /// Every document of the workspace at `root` on this device, in every

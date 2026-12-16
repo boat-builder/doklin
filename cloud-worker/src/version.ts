@@ -11,7 +11,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 65;
+export const WORKER_VERSION = 66;
 
 // The oldest worker the apps of this release sync with: an app that finds
 // its domain's worker older (GET /api/meta, the engine's probe) waits in
@@ -21,7 +21,7 @@ export const WORKER_VERSION = 65;
 // minimums below. Keep the declaration on one line in exactly this shape:
 // the engine's build parses it with /^export const MINIMUM_WORKER = (\d+);$/m
 // (engine/build.rs).
-export const MINIMUM_WORKER = 63;
+export const MINIMUM_WORKER = 66;
 
 // The oldest clients this worker answers (clients.ts): an older one is
 // refused on every request, with a sentence telling it to update. Only a

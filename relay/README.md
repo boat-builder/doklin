@@ -20,7 +20,7 @@ One request carries 40 notifications at most. Each is:
 |---|---|
 | `to` | The device's address: the token Apple gave the app there, lower-case hex. |
 | `env` | `production` (a build from TestFlight or the App Store) or `sandbox` (one run from Xcode). An address is good on its own service only. |
-| `kind` | `mention` or `shared`: which fixed line goes beside it. Or `read`: no notification, but word that its person has read some somewhere else. |
+| `kind` | `mention`, `tagged` or `shared`: which fixed line goes beside it. Or `read`: no notification, but word that its person has read some somewhere else. |
 | `id` | The notification's own id. One told again takes the place of itself on the phone. For a `read`, a name for what it says, by the same rule. |
 | `sealed` | The notification, or what a `read` says, sealed for that device, in base64. |
 | `key` | Which of the device's keys it was sealed with: 16 hex digits. |

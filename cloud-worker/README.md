@@ -58,7 +58,8 @@ GET  /api/files?since=N[&after=c]  {files: [row], whole?, next?, seq?, name?, pa
      changed; `next` on every page but the last, which has `seq` and `name`, and `pages`,
      `mounts`, `tags` (Library's) when whole or changed since N. 400 a bad since or after
 POST /api/files  {seen, files: [{id, base: {rev, gone}|null, …row}], pages?, mounts?, tags?} →
-     {seq}; 409 {error, code: "stale"} a row or part moved on; 409 {error, code: "taken",
+     {seq, making?: {fid: {made, madeBy}}} (each file it left live, but one from before the
+     making was kept; a change of nothing answers {seq}); 409 {error, code: "stale"} a row or part moved on; 409 {error, code: "taken",
      taken: [slug]} a page's address is another section's; 400 a row that breaks a rule;
      413 > 4 MB
 GET    /api/blobs/<fid>/<hash>  bytes, content-type as uploaded; private, immutable (Browser version)
@@ -287,15 +288,16 @@ who cannot open its parent that would leave it without its document is `409`.
 ## Notifications (`src/notifications.ts`; any person, never an agent)
 
 ```
-GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention|unowned, actor,
-     space, file?, name?, at, read}], unread, next?}: the caller's, newest first, 50 a page;
+GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention|tagged|unowned,
+     actor, space, file?, tag?, name?, at, read}], unread, next?}: the caller's, newest first, 50 a page;
      `next` is the `before` of the page after; 400 a `before` that is no `next`
 POST /api/notifications/read  {ids: [id]} (≤ 100) | {all: true} → {unread}; another person's id
      marks nothing. Where it marked any, the caller's other phones are told what is left (*Push*)
-POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} → 202 {}: the
-     documents the caller's device just synced a new mention in (≤ 20, `MENTION_DOCS`,
-     src/docPeople.ts; `space` "" = the shared workspace); 400 anything else. Of `people`, what is
-     no member's id is passed over, and the first 50 that are, are told
+POST /api/notifications/mentions  {items: [{space, file, people: [memberId], tagged?: [{tag,
+     person}]}]} → 202 {}: the documents the caller's device just synced a new mention, or a
+     person newly put in a person tag, in (≤ 20, `MENTION_DOCS`, src/docPeople.ts; `space` "" =
+     the shared workspace; `tag` as the list spells it); 400 anything else. Of `people` and
+     `tagged`, what is no member's id is passed over, and the first 50 that are, are told
 ```
 
 - **A notification shows only while its reader can open what it is about.** The list, `unread`
@@ -305,15 +307,16 @@ POST /api/notifications/mentions  {items: [{space, file, people: [memberId]}]} �
 - A row holds ids and no name. `shared`: `space` is the share, or the private library the
   reader was added to; `actor` who put the reader on it, no `file`. `mention`: `space` is the
   section the document is in, `file` its file id, `actor` the writer (a member id, or an
-  agent's).
+  agent's). `tagged`: the same, and `tag`, the person tag the writer put the reader in.
 - **`unowned` is the one exception to both.** A private library was left with nobody: written
   for the superadmin in the batch that removed its last person from the workspace (`emptiedBy`,
   `spaces.ts`), `space` the library, `actor` that person. Its reader cannot open the library,
   so the answer names it (`name`, read from `spaces` as the list is read), and the row shows
   while the library still has nobody (`UNOWNED_SQL`): gone once it is taken over or erased.
-- `mentions` writes a `mention` row for each person named who is here and can open `space`:
-  never the caller, and nothing for a `space` the caller cannot open (the answer is the same).
-  The same person, actor and file again while that row is unread moves its `at`; no second row.
+- `mentions` writes a `mention` row for each person named who is here and can open `space`, and
+  a `tagged` row for each person put in a tag: never the caller, and nothing for a `space` the
+  caller cannot open (the answer is the same). The same person, actor, file, kind and tag again
+  while that row is unread moves its `at`; no second row.
   The worker takes the caller's word for which mentions are new: it reads no document.
 - The same rows are written (`tellMentioned`, after the response) for a browser's save, which
   says whom it newly mentions (`PUT /api/web/doc`, `mentions`), and for an agent's write or
@@ -340,7 +343,7 @@ DELETE /api/push  → 204: no longer, however often it is said
 - A row a sign-in (`push_devices`, by `token_id`). An address is one sign-in's: a sign-up
   takes it from any other. The row goes with its sign-in, however that ends, and when the
   relay answers `gone` for its address.
-- **Every `shared` and `mention` row written is sent to its reader's signed-up devices**
+- **Every `shared`, `mention` and `tagged` row written is sent to its reader's signed-up devices**
   (`pushAfter`, after the response): by `mentions`, a browser's save, an agent's write, and
   each route that puts somebody on a share or in a private library. Found again by their
   ids: a statement that writes them ends `RETURNING id`, and its route passes `pushAfter`
@@ -348,7 +351,7 @@ DELETE /api/push  → 204: no longer, however often it is said
   person's can read the same millisecond, and the later would send the earlier's row again.
   200 device rows a telling at most; a row read before it is sent is not sent.
   An `unowned` row is never sent: it waits in the superadmin's list, and the relay has a line
-  for the two kinds alone.
+  for the three kinds alone.
 - **Best effort, never queued, never the request's failure.** What is not sent is in the
   list. `settings.push = off` (absent = on) sends nothing and keeps who signed up.
 - **What leaves the domain** is one `POST https://push.doklin.cc/v1/push` (`RELAY`;
@@ -358,7 +361,7 @@ DELETE /api/push  → 204: no longer, however often it is said
 - `sealed` = base64 of nonce (12) ‖ AES-256-GCM ciphertext ‖ tag (16), no associated data,
   under the row's `key`, of the JSON
   `{v: 1, id, ws, title, kind, space, file?, text, at, unread}`: `ws` and `title` the
-  workspace's id and name, `kind` `shared` or `mention`, `text` the sentence the apps show
+  workspace's id and name, `kind` `shared`, `mention` or `tagged`, `text` the sentence the apps show
   for the row — "… added you to …" of a private library (`notificationWords.ts` ⇄
   `Engine::named`, **change both**; 300 characters at most),
   `unread` the reader's count as the poll says it, this row counted. A field is added,
@@ -500,14 +503,21 @@ GET    me     {agent: {id, name, kind}, person: {id, name}|null, scopes, section
        workspace listing's order), workspace, version, limits}; kind `personal` | `workspace`, and
        a workspace agent's `person` is null
 read:
-GET tree?dir=&deep=1[&where=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
-    tags?: [{name, value, known}]} | {path, shared: true}], tagsBehind?, next?}; a version is
-    {file, rev, size, changed, by}; a listing that is not deep names a shared document, and no more;
-    404 empty. where=name:value | name (repeatable, ≤ 8, listed names) → only those notes, no
-    folders, `where` said back; 202 {indexing, pending} while the index catches up
+GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
+    tags?: [{name, value, known}], created, createdBy, createdByName?, edited, editedBy,
+    editedByName?} | {path, shared: true}], tagsBehind?, next?}; a version is {file, rev, size,
+    changed, by, made?, madeBy?}; created the earlier making of its versions, edited the later
+    change (null each when none says); a listing that is not deep names a shared document, and no
+    more; 404 empty. where=name:value | name:<op>value | name (repeatable, ≤ 8, listed names; op !=
+    for any tag, < <= > >= for a date tag's day or a Created or Edited time; a person tag's, Created
+    by's or Edited by's value me, or a person's or an agent's name, goes by whom it names) → only
+    those notes, no folders, `where` said back ([{name, value, op?}], a day's words as the day read
+    on today=YYYY-MM-DD, else UTC's; a day against Created or Edited is that whole day in zone=, an
+    IANA name, else UTC); 202 {indexing, pending} while the index catches up
 GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
     -version, -html-behind: 1; values percent-encoded. clean=1 strips markers; info=1 → JSON
-    row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName. Markdown with link
+    row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName, the facts
+    as tree's, named. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
 GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
     links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
@@ -515,15 +525,17 @@ GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, co
 GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
     document by its stem; a file that moved to another section is followed there. 404 for every
     page this agent cannot open, alike
-GET search?q=&dir=&limit=[&where=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
-    moreLines?, inName?, inComments?}], total, truncated?, notSearched?, next?} | 202
+GET search?q=&dir=&limit=[&where=][&today=][&zone=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
+    moreLines?, inName?, inComments?, created, createdBy, createdByName?, edited, editedBy,
+    editedByName?}], total, truncated?, notSearched?, next?} | 202
     {indexing, pending}; limit ≤ 30; named documents first. where as tree's; q may then be empty:
     every such note, no lines, no limit
 GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words, closed: true}], to?: [{path}],
     next?} | 202 {indexing, pending}; neither flag = both. from: the markdown's links to
     documents; to: the documents this agent's person can open that link here (D1 `links`)
 GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
-GET tags  {tags: [{name, values, desc?}]}: Library's list's
+GET tags  {tags: [{name, values, desc?, kind?}]}: Library's list's; kind date | person | created |
+    createdBy | edited | editedBy, none for a tag of values
 edit:
 PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
        file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?,
@@ -536,11 +548,13 @@ PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → 
 DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, unpublished?, threadsRemoved?};
        unpublished: the addresses of its pages, which went with it (a version's page moves to the other)
        409 {code: "shared"} a shared document whole: it is its owner's to delete
-POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, tags, unchanged?}; a
-       note's markdown
-POST   tags {name, values, dryRun?} → {tag, added, created?, unchanged?}: a new tag at the end of the
-       list, or values at the end of a tag's; one it has, in any case, is left. Never a rename or
-       a removal
+POST   tag {path, set: {<tag>: value | null}, today?, dryRun?} → {path, version, rev, tags,
+       unchanged?}; a note's markdown. A date tag's value is a day's words, read on today, written
+       as 2026-12-20; a person tag's, a name one person here has, or me (a personal agent's
+       person), written as their name, their record filed in the same commit
+POST   tags {name, values | kind: date|person, dryRun?} → {tag, added, created?, unchanged?}: a new
+       tag at the end of the list, or values at the end of a tag's; one it has, in any case, is
+       left. Never a rename or a removal
 POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a section's own
        folder, = into → {kind, from, to, files?, unpublished?, links?}; with `wait`, 202
        {indexing, pending} and nothing moved while the index of links reads up (*The links
@@ -577,8 +591,9 @@ DELETE pages?path= | ?slug= → {stopped: [...]}; a path in no section that is a
 | `anchor` | 404 · 409 | words absent / ambiguous or unplaceable; `occurrences` or `candidates` |
 | `slug_taken` | 409 | slug in use |
 | `comments` | 400 | a write would drop, change or add a comment marker, or lose an html thread's element; `threads`, `added` |
-| `tag_value` | 400 | a write or `tag` gives a listed tag a value the list lacks, or more than one; `tag`, `values` |
+| `tag_value` | 400 | a write or `tag` gives a listed tag a value the list lacks, or more than one, a date tag no day, or a person tag a name that is no one person's here; `tag`, `values`, or `kind: date`, or `kind: person` and `people` |
 | `no_tag` | 400 | `tag` or `where` names a tag the list lacks; `tags` |
+| `where` | 400 | a `where` without a value, `<` `<=` `>` `>=` on a tag that is not a date's, or no day in a date tag's words |
 | `tag_list` | 400 | `tags` would break the list's rules: a name, a value, the most it can hold |
 
 There are no plain files: only documents sync (`syncs`, `src/layout.ts`),
@@ -643,7 +658,7 @@ Commit lost 5 times → `503`.
 POST   session  no credential; {code, deviceId?, deviceName?} → 201 {tokenId, member} + the cookie;
        400 not a code; 401 unknown/expired (identical); 403 not the app's own script; 503
 PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [memberId]} →
-       {md?, meta?, seq}; each saved file is {fid, …its row}. ONE change to the list.
+       {md?, meta?, seq}; each saved file is {fid, …its row, made?, madeBy?}. ONE change to the list.
        ifRev = the revision read, null = the file must not exist yet. Either part
        moved on → 409 {part: "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's
        whole text. No marker or anchor check: a thread is a person's to move or remove. An html
@@ -680,11 +695,12 @@ GET    tags?space=&dir=  {notes: {<fid>: [{name, value}]}}: every markdown note 
        top; never one beneath it), keyed by its file id, with its pairs for the listed tags — names as
        the list spells them, values as the note does, [] for none — from D1 `tags`, caught up first as
        a search with `tag` is: 202 {indexing, pending}. One request for a whole board
-GET    search?q=&limit=&tag=&after=  every section the person can open, as many as a request opens →
-       {query, results: [{space, fid, path, matches, moreLines?, inName?, inComments?}], total,
-       truncated?, notSearched?: [{space, path}], next?}; `next` is the `after` of the request that
-       goes on. 202 {indexing, pending}. tag=name:value | name (repeatable):
-       only those notes; q may then be empty, and every such note is listed
+GET    search?q=&limit=&tag=&today=&zone=&after=  every section the person can open, as many as a
+       request opens → {query, results: [{space, fid, path, matches, moreLines?, inName?,
+       inComments?, facts: {created, createdBy, edited, editedBy}}], total, truncated?,
+       notSearched?: [{space, path}], next?}; `next` is the `after` of the request that goes on.
+       202 {indexing, pending}. tag= as the document API's where=: only those notes; q may then
+       be empty, and every such note is listed
 PUT    pages  {space?, path, slug?, title?, desc?} → 201|200 {slug, url, path, created}: a document;
        a folder → 400, as the document API's
 DELETE pages?slug=  in whichever section of theirs holds it; elsewhere or nowhere → 404
@@ -850,7 +866,7 @@ and per gone one, `pages` and `mounts`. A row on the wire (`WireRow`,
 
 ```json
 { "id": "f-3kq8x1", "path": "Projects/plan.md", "rev": 7, "seq": 812, "hash": "9c1e…", "size": 4310,
-  "mtime": 1757000000000, "by": "m-1a2b3c4d" }
+  "mtime": 1757000000000, "by": "m-1a2b3c4d", "made": 1756000000000, "madeBy": "m-1a2b3c4d" }
 { "id": "f-old", "path": "Scratch.md", "rev": 3, "seq": 790, "by": "m-1a2b3c4d", "gone": 1756800000000 }
 ```
 
@@ -877,7 +893,17 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   nothing is stored: the batch is one D1 transaction (`changeStatements`,
   `guard_fail`).
 - Every row and page has `by`: a member's id or an agent's (`m-` or `a-` +
-  8 hex). A gone row may carry `to`: the file moved to another section, not
+  8 hex). `mtime` and `by` are the last edit's: a move or a rename keeps
+  both (`Tx.move` ⇄ `build_manifest`, `engine/src/cloud/unit.rs`, **change
+  both**).
+- **A file's making is the domain's** (`made`, `madeBy`; `made_at`,
+  `made_by`): set by its row's first write, never sent by a writer and never
+  changed — from the same id's row in another section (a move between
+  sections), else from the latest gone row at its path with its bytes (put
+  back as it was), else that write's `mtime` (or now) and `by`. A gone row
+  keeps it; a row from before schema 22 has none. A writer holds its own
+  change without reading it back, so a change's answer says the making of
+  every file it left live (`storedAnswer`). A gone row may carry `to`: the file moved to another section, not
   deleted — a space id, or `""` for the shared workspace; sharing is that
   move, for every file of the item.
 - `mounts` says where each share that sits in this section is: the folder of
@@ -924,7 +950,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
 
-## D1 (`src/schema.ts`, schema 20)
+## D1 (`src/schema.ts`, schema 22)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -943,8 +969,10 @@ search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md f
 search_at    (space_id PK, seq, walk, walked)  the number the mirror is current at; while a walk
              over every file goes on, the path key it reached and the files it passed
 links        ((space_id, fid, target) PK)  a note's md file id → each file it links to; '' shared; by target
-tags         ((space_id, fid, name) PK, value, folded)  a note's md file id → each pair of its block;
-             name and folded lower-cased; by (space_id, name, folded)
+tags         ((space_id, fid, name) PK, value, folded, member)  a note's md file id → each pair of
+             its block; name and folded lower-cased; member = whom the value names, the member
+             id the note's person records file its name under (NULL none), which a person tag's
+             filter compares; by (space_id, name, folded)
 superadmin     (id = 1 PK, member_id)   who last traded the key; one row or none
 spent_keys     (hash PK, spent_at)      keys already traded; a wipe keeps it
 removed_tokens (hash PK, removed_at)    credentials an owner took away; emptied by a wipe
@@ -957,18 +985,20 @@ sections      (space_id PK, seq, horizon, files, gone, name, tags, pages_seq, mo
                a section's list: its number, how far gone rows aged out, its counts (the caps),
                its name, Library's tags (JSON), the numbers its parts last changed at
 files         ((space_id, fid) PK, path, path_key, rev, hash, size, mtime, by_id, seq, gone,
-               gone_at, to_space)   a row per file and gone one; unique (space_id, path_key)
-               where not gone; by (space_id, seq); gone ones by (space_id, gone_at)
+               gone_at, to_space, made_at, made_by)   a row per file and gone one; unique
+               (space_id, path_key) where not gone; by (space_id, seq); by fid; gone ones by
+               (space_id, gone_at) and (space_id, path_key)
 pages         (slug PK, space_id, fid, title, desc, root, by_id, at)   every public address; by
                (space_id, fid)
 mounts        ((space_id, id) PK, dir, rev, by_id, was)   where a share sits in its section
 guard_fail    (stale, clash, full)      CHECK (= 0) each: a batch that finds a row moved on, a
                                         path taken or a cap passed inserts a 1, and fails whole;
                                         never holds a row
-notifications (id n-… minted by the table, member_id, kind shared|mention|unowned, actor,
-               space_id, file_id, at, read_at)   member_id = whose it is to read; actor = a
+notifications (id n-… minted by the table, member_id, kind shared|mention|tagged|unowned, actor,
+               space_id, file_id, tag, at, read_at)   member_id = whose it is to read; actor = a
                member or an agent; space_id = the share or private library, or a mention's
-               section ('' = shared); file_id = a mention's file, '' otherwise; by (member_id,
+               section ('' = shared); file_id = a mention's file, '' otherwise; tag = the
+               person tag a `tagged` row puts its reader in, NULL otherwise; by (member_id,
                at, id), and the unread rows by (member_id, at, space_id)
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
