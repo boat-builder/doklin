@@ -500,11 +500,13 @@ GET    me     {agent: {id, name, kind}, person: {id, name}|null, scopes, section
        workspace listing's order), workspace, version, limits}; kind `personal` | `workspace`, and
        a workspace agent's `person` is null
 read:
-GET tree?dir=&deep=1[&where=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
+GET tree?dir=&deep=1[&where=][&today=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
     tags?: [{name, value, known}]} | {path, shared: true}], tagsBehind?, next?}; a version is
     {file, rev, size, changed, by}; a listing that is not deep names a shared document, and no more;
-    404 empty. where=name:value | name (repeatable, ≤ 8, listed names) → only those notes, no
-    folders, `where` said back; 202 {indexing, pending} while the index catches up
+    404 empty. where=name:value | name:<op>value | name (repeatable, ≤ 8, listed names; op != for
+    any tag, < <= > >= for a date tag's day) → only those notes, no folders, `where` said back
+    ([{name, value, op?}], a day's words as the day read on today=YYYY-MM-DD, else UTC's); 202
+    {indexing, pending} while the index catches up
 GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
     -version, -html-behind: 1; values percent-encoded. clean=1 strips markers; info=1 → JSON
     row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName. Markdown with link
@@ -515,7 +517,7 @@ GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, co
 GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
     document by its stem; a file that moved to another section is followed there. 404 for every
     page this agent cannot open, alike
-GET search?q=&dir=&limit=[&where=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
+GET search?q=&dir=&limit=[&where=][&today=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
     moreLines?, inName?, inComments?}], total, truncated?, notSearched?, next?} | 202
     {indexing, pending}; limit ≤ 30; named documents first. where as tree's; q may then be empty:
     every such note, no lines, no limit
@@ -523,7 +525,8 @@ GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words,
     next?} | 202 {indexing, pending}; neither flag = both. from: the markdown's links to
     documents; to: the documents this agent's person can open that link here (D1 `links`)
 GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
-GET tags  {tags: [{name, values, desc?}]}: Library's list's
+GET tags  {tags: [{name, values, desc?, kind?}]}: Library's list's; kind date | person | created |
+    createdBy | edited | editedBy, none for a tag of values
 edit:
 PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
        file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?,
@@ -536,11 +539,12 @@ PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → 
 DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, unpublished?, threadsRemoved?};
        unpublished: the addresses of its pages, which went with it (a version's page moves to the other)
        409 {code: "shared"} a shared document whole: it is its owner's to delete
-POST   tag {path, set: {<tag>: value | null}, dryRun?} → {path, version, rev, tags, unchanged?}; a
-       note's markdown
-POST   tags {name, values, dryRun?} → {tag, added, created?, unchanged?}: a new tag at the end of the
-       list, or values at the end of a tag's; one it has, in any case, is left. Never a rename or
-       a removal
+POST   tag {path, set: {<tag>: value | null}, today?, dryRun?} → {path, version, rev, tags,
+       unchanged?}; a note's markdown. A date tag's value is a day's words, read on today, written
+       as 2026-12-20
+POST   tags {name, values | kind: date|person, dryRun?} → {tag, added, created?, unchanged?}: a new
+       tag at the end of the list, or values at the end of a tag's; one it has, in any case, is
+       left. Never a rename or a removal
 POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a section's own
        folder, = into → {kind, from, to, files?, unpublished?, links?}; with `wait`, 202
        {indexing, pending} and nothing moved while the index of links reads up (*The links
@@ -577,8 +581,9 @@ DELETE pages?path= | ?slug= → {stopped: [...]}; a path in no section that is a
 | `anchor` | 404 · 409 | words absent / ambiguous or unplaceable; `occurrences` or `candidates` |
 | `slug_taken` | 409 | slug in use |
 | `comments` | 400 | a write would drop, change or add a comment marker, or lose an html thread's element; `threads`, `added` |
-| `tag_value` | 400 | a write or `tag` gives a listed tag a value the list lacks, or more than one; `tag`, `values` |
+| `tag_value` | 400 | a write or `tag` gives a listed tag a value the list lacks, or more than one, or a date tag no day; `tag`, `values`, or `kind: date` |
 | `no_tag` | 400 | `tag` or `where` names a tag the list lacks; `tags` |
+| `where` | 400 | a `where` without a value, `<` `<=` `>` `>=` on a tag that is not a date's, or no day in a date tag's words |
 | `tag_list` | 400 | `tags` would break the list's rules: a name, a value, the most it can hold |
 
 There are no plain files: only documents sync (`syncs`, `src/layout.ts`),

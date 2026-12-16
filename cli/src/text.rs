@@ -42,6 +42,16 @@ fn local_clock(ms: u64) -> Option<String> {
     (!filled.is_null()).then(|| format!("{:02}:{:02}", tm.tm_hour, tm.tm_min))
 }
 
+/// Today on this machine's calendar, written as a day is (`2026-12-16`):
+/// the day the domain reads `today`, `friday` or `dec 20` on.
+pub fn local_day(ms: u64) -> Option<String> {
+    let secs = libc::time_t::try_from(ms / 1000).ok()?;
+    // SAFETY: as in `local_clock`.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let filled = unsafe { libc::localtime_r(&secs, &mut tm) };
+    (!filled.is_null()).then(|| format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday))
+}
+
 pub fn size(bytes: u64) -> String {
     match bytes {
         b if b < 1024 => format!("{} B", b),
@@ -123,5 +133,12 @@ mod tests {
         assert!(said == "00:00 UTC" || (said.ends_with(" (00:00 UTC)") && !said.starts_with("00:00")), "{}", said);
         let clock = local_clock(1_763_251_200_000).expect("a local clock");
         assert!(clock.len() == 5 && clock.as_bytes()[2] == b':', "{}", clock);
+    }
+
+    #[test]
+    fn today_is_a_day_on_this_machines_calendar() {
+        // 2025-11-16 12:00 UTC is the 16th in every zone but the farthest.
+        let day = local_day(1_763_294_400_000).expect("a local day");
+        assert!(["2025-11-15", "2025-11-16", "2025-11-17"].contains(&day.as_str()), "{}", day);
     }
 }

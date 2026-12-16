@@ -32,7 +32,7 @@ Getting in
   whoami                       which workspace and agent this is, whose, and what it may do
 
 Reading
-  ls [folder] [--deep]         what a folder holds            [--where tag=value]
+  ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
   info <doc>                   a document's versions, tags, comments, link and public addresses
   read <doc>                   a document's text              [--md|--html] [--clean] [-o file]
   search <text>                documents by name or text      [--in folder] [--limit n] [--where tag=value]
@@ -193,23 +193,41 @@ Nothing else in a comment is formatting. A comment is kept as it was written:
 
 const TAGS: &str = r#"TAGS
 
-A tag is a name and a short list of values, the same for the whole workspace:
-status takes Todo, Doing or Done. A document holds at most one value of each tag.
-People set them in the Doklin app, under a document's title; you set them here.
+A tag is a name the whole workspace shares, and what it takes:
+  · a value from a short list: status takes Todo, Doing or Done
+  · a day, for a date tag: due: 2026-12-20
+A document holds at most one of each tag. People set them in the Doklin app,
+under a document's title; you set them here.
 
-  doklin tags                                        every tag and what its values mean
+  doklin tags                                        every tag and what it takes
   doklin tag Library/Projects/plan status=Doing      set one, or several at once
+  doklin tag Library/Projects/plan due=friday        a day: written as 2026-12-18
   doklin tag Library/Projects/plan status=           remove one
   doklin ls Library/Projects --where status=Doing    the documents that have it
   doklin ls --deep --where status                    the ones with any status
+  doklin ls --deep --where status!=Done              a status, and not Done
+  doklin ls --deep --where "due<=friday" --sort due  due by Friday, soonest first
   doklin search "launch" --where priority=p1         text and tags together
   doklin tags add status Blocked                     a value at the end of a tag's
   doklin tags add area Web iPhone                    a new tag, with its values
+  doklin tags add due --date                         a new tag that takes a day
 
 Only a value the tag lists can be set, in any case. A write that gives a tag any
 other value is refused, and so is one that gives it two. Never invent a value or
 a tag: ask the person you work for, and add it with `doklin tags add` only when
 they agree.
+
+A date tag takes a day. `doklin tag` and --where read 2026-12-20, today,
+tomorrow, yesterday, a weekday (the next one: friday), "dec 20" or
+"December 20, 2026", on this machine's day, and a document holds the day as
+2026-12-20. --where compares a day with <, <=, > and >= (quote them for the
+shell); != is any other value, and = that one. A document without the tag is
+in none of these. A day says nothing more: it may be a deadline, a launch or a
+meeting, and Doklin does not mark one as late.
+
+--sort <tag> lists the documents in the order of the tag's value: days in
+order, a list's values in its order; --sort -<tag> the other way. Those without
+the tag come last.
 
 People keep the list in the app's Settings, where they rename and remove tags and
 say what each value means — a rename there changes every document that has it.
@@ -219,6 +237,7 @@ In a document, a tag is a line at the top of its markdown, between two --- lines
 
   ---
   status: Doing
+  due: 2026-12-20
   ---
 
 `read` shows these lines as they are, and `doklin tag` writes them for you. Any
@@ -738,16 +757,17 @@ fn options_of(command: &str) -> &'static str {
             "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --md, --html   which version the words are in (default: the markdown, or the one the name's extension picks)"
         }
         "search" => {
-            "  --in <folder>  only under this folder\n  --limit <n>    how many documents to show (default 20, at most 30). Where much is\n                 shared the search takes several requests, and shows that many of each\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value. Repeat it for\n                 several. With no text, every document that has them"
+            "  --in <folder>  only under this folder\n  --limit <n>    how many documents to show (default 20, at most 30). Where much is\n                 shared the search takes several requests, and shows that many of each\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's <, <=, > and >= a day before or after one.\n                 Repeat it for several. With no text, every document that has them"
         }
         "links" => "  --from         only what the document links to\n  --to           only the documents that link to it",
         "publish" => {
             "  --slug <s>     the last part of the address (default: a random one)\n  --title <t>    the page's title, where it differs from the document's\n  --desc <d>     its description, for link previews\n  --dry-run      say the address it would have"
         }
         "ls" => {
-            "  --deep         everything beneath the folder, not only what is directly in it\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value. Repeat it for\n                 several"
+            "  --deep         everything beneath the folder, not only what is directly in it\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's <, <=, > and >= a day before or after one.\n                 Repeat it for several\n  --sort <tag>   in the order of the tag's value; -<tag> the other way"
         }
-        "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
+        "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags); for a date tag a\n                 day: 2026-12-20, today, friday or \"dec 20\" (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
+        "tags" => "  --date         add <tag> --date: a tag that takes a day\n  --person       add <tag> --person: a tag that takes a person",
         "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --dry-run      say what would happen",
         _ => "",
     }

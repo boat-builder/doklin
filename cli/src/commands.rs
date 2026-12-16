@@ -15,7 +15,7 @@ use crate::args::Args;
 use crate::creds::{self, Workspace};
 use crate::http::{not_a_worker, too_old, Body, Client, Reply};
 use crate::link::PageLink;
-use crate::text::{ago, list, plural, size, stamp, version_word};
+use crate::text::{ago, list, local_day, now_ms, plural, size, stamp, version_word};
 use crate::{usage, Failure};
 
 /// What every command is told about the line it was run from.
@@ -286,39 +286,70 @@ fn versions_of(row: &Value) -> String {
     format!("[{}{}]", have.join(" · "), behind)
 }
 
+/// How `--where` compares a tag with a value, longest first: `due<=friday`
+/// is `<=`, not `<`.
+const COMPARE: &[&str] = &["<=", ">=", "!=", "<", ">", "="];
+
 /// `--where status=Doing` (repeatable), as the worker reads it:
-/// `status:Doing`, or a tag's name alone for any value.
+/// `status:Doing`; `due<=friday` and `status!=Done` with how it compares
+/// before the value (`due:<=friday`); a tag's name alone for any value. A
+/// tag's name holds none of `<>!=`, so the first of them ends it. Words of a
+/// day are the domain's to read, on this machine's day (`today_query`).
 fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
     args.values("where")
         .iter()
         .map(|w| {
-            let (name, value) = match w.split_once('=') {
-                Some((name, value)) => (name.trim(), Some(value.trim())),
-                None => (w.trim(), None),
+            let parsed = match w.find(['<', '>', '!', '=']) {
+                None => Some((w.trim(), "", None)),
+                Some(at) => COMPARE
+                    .iter()
+                    .find(|op| w[at..].starts_with(*op))
+                    .map(|op| (w[..at].trim(), if *op == "=" { "" } else { *op }, Some(w[at + op.len()..].trim()))),
             };
-            if name.is_empty() || value == Some("") {
-                return Err(Failure::usage("--where takes a tag and a value, as status=Doing — or a tag's name alone, for any value"));
+            match parsed {
+                Some((name, op, value)) if !name.is_empty() && value != Some("") => Ok(match value {
+                    Some(value) => format!("{}:{}{}", name, op, value),
+                    None => name.to_string(),
+                }),
+                _ => Err(Failure::usage(
+                    "--where takes a tag and a value, as status=Doing, status!=Done or due<=friday — or a tag's name alone, for any value",
+                )),
             }
-            Ok(match value {
-                Some(value) => format!("{}:{}", name, value),
-                None => name.to_string(),
-            })
         })
         .collect()
 }
 
-/// What `--where` asked for, as the worker said it back: "status: Doing and a priority".
+/// This machine's day, for a request that may hold words of a day.
+fn today_query() -> String {
+    local_day(now_ms()).unwrap_or_default()
+}
+
+/// What `--where` asked for, as the worker said it back: "status: Doing,
+/// due on or before 2026-12-18 and a priority".
 fn where_words(v: &Value) -> String {
     let said: Vec<String> = v["where"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|f| match f.get("value").and_then(Value::as_str) {
-            Some(value) => format!("{}: {}", text(f, "name"), value),
-            None => format!("a {}", text(f, "name")),
+        .map(|f| {
+            let name = text(f, "name");
+            match (f.get("value").and_then(Value::as_str), f.get("op").and_then(Value::as_str)) {
+                (Some(value), Some(op)) => {
+                    let how = match op {
+                        "<" => "before",
+                        "<=" => "on or before",
+                        ">" => "after",
+                        ">=" => "on or after",
+                        _ => "other than",
+                    };
+                    format!("{} {} {}", name, how, value)
+                }
+                (Some(value), None) => format!("{}: {}", name, value),
+                (None, _) => format!("a {}", name),
+            }
         })
         .collect();
-    said.join(" and ")
+    list(&said)
 }
 
 /// A document's tags in words — `status: Doing, priority: p1` — a value the
@@ -490,8 +521,12 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("deep", "1"));
     }
     query.extend(wheres.iter().map(|w| ("where", w.as_str())));
+    let today = today_query();
+    if !wheres.is_empty() {
+        query.push(("today", today.as_str()));
+    }
     let said = Cell::new(false);
-    let v = LISTING.all(&query, |q| {
+    let mut v = LISTING.all(&query, |q| {
         if wheres.is_empty() {
             s.client.send("GET", "tree", q, &[], None)?.json()
         } else {
@@ -501,6 +536,10 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     // A worker from before tags lists everything, and says nothing of them.
     if !wheres.is_empty() && v.get("where").is_none() {
         return Err(too_old(s.ws.domain()));
+    }
+    if let Some(by) = args.value("sort") {
+        let list = s.client.send("GET", "tags", &[], &[], None)?.json()?;
+        sort_rows(&mut v, by, &list)?;
     }
     ctx.answer(&v, || {
         let mut lines = Vec::new();
@@ -1321,6 +1360,10 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("limit", limit));
     }
     query.extend(wheres.iter().map(|w| ("where", w.as_str())));
+    let today = today_query();
+    if !wheres.is_empty() {
+        query.push(("today", today.as_str()));
+    }
     let said = Cell::new(false);
     let v = FOUND.all(&query, |q| indexed(&s, ctx, "search", q, "search index", &said))?;
     // A worker from before tags searches the text alone, and says nothing of them.
@@ -1401,13 +1444,17 @@ fn list_tags(ctx: &Ctx) -> Result<(), Failure> {
         let width = tags.iter().map(|t| text(t, "name").chars().count()).max().unwrap_or(0);
         let mut lines = vec!["The tags:".to_string()];
         for t in &tags {
-            lines.push(format!("  {:<width$}  {}", text(t, "name"), strings(&t["values"]).join(" · "), width = width));
+            let takes = match t.get("kind").and_then(Value::as_str) {
+                Some(kind) => takes_words(kind),
+                None => strings(&t["values"]).join(" · "),
+            };
+            lines.push(format!("  {:<width$}  {}", text(t, "name"), takes, width = width));
             // What its values mean, under them.
             for line in text(t, "desc").lines() {
                 lines.push(format!("  {:<width$}  {}", "", line, width = width).trim_end().to_string());
             }
         }
-        lines.push("Set one with `doklin tag <doc> <tag>=<value>`; add a tag, or a value, with `doklin tags add <tag> <value>…`.".to_string());
+        lines.push("Set one with `doklin tag <doc> <tag>=<value>`; add a tag, or a value, with `doklin tags add <tag> <value>…` (`--date` or `--person` for one that takes a day or a person). Created, Created by, Edited and Edited by are every document's: find by them with --where, as any tag.".to_string());
         lines.join("\n")
     });
     Ok(())
@@ -1417,19 +1464,41 @@ fn list_tags(ctx: &Ctx) -> Result<(), Failure> {
 /// values at the end of a tag the list has. Renaming and removing are the
 /// app's.
 fn add_tag(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
-    let usage = "which tag and which values — doklin tags add status Blocked";
+    let usage = "which tag and which values — doklin tags add status Blocked, or doklin tags add due --date";
     let name = args.need(1, usage)?;
     let values = &args.positionals[2..];
-    if values.is_empty() {
+    let kind = match (args.has("date"), args.has("person")) {
+        (true, true) => return Err(Failure::usage("a tag is a date or a person, not both")),
+        (true, false) => Some("date"),
+        (false, true) => Some("person"),
+        (false, false) => None,
+    };
+    if kind.is_some() && !values.is_empty() {
+        return Err(Failure::usage("a date or a person tag has no values — doklin tags add due --date"));
+    }
+    if kind.is_none() && values.is_empty() {
         return Err(Failure::usage(format!("say {}", usage)));
     }
     let s = session(ctx)?;
-    let body = json!({ "name": name, "values": values, "dryRun": ctx.dry_run });
+    let body = match kind {
+        Some(kind) => json!({ "name": name, "kind": kind, "dryRun": ctx.dry_run }),
+        None => json!({ "name": name, "values": values, "dryRun": ctx.dry_run }),
+    };
     let v = s.client.send("POST", "tags", &[], &[], Some(Body::Json(&body)))?.json()?;
     ctx.answer(&v, || {
         let tag = &v["tag"];
         let all = strings(&tag["values"]).join(" · ");
         let name = text(tag, "name");
+        if let Some(kind) = tag.get("kind").and_then(Value::as_str) {
+            let holds = takes_words(kind);
+            return if v.get("unchanged").is_some() {
+                format!("{} is there already, taking {}. Nothing was written.", name, holds)
+            } else if ctx.dry_run {
+                format!("There would be a tag {}, taking {}.", name, holds)
+            } else {
+                format!("Added the tag {}, taking {}.", name, holds)
+            };
+        }
         if v.get("unchanged").is_some() {
             format!("{} has those already — {}. Nothing was written.", name, all)
         } else if ctx.dry_run && v.get("created").is_some() {
@@ -1442,6 +1511,72 @@ fn add_tag(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             format!("{} now takes {}.", name, all)
         }
     });
+    Ok(())
+}
+
+/// What a tag of `kind` holds, in words.
+fn takes_words(kind: &str) -> String {
+    match kind {
+        "date" => "a day (2026-12-20)".to_string(),
+        "person" => "a person, by name".to_string(),
+        "created" => "when the document was made, kept by Doklin".to_string(),
+        "createdBy" => "who made the document, kept by Doklin".to_string(),
+        "edited" => "when the document last changed, kept by Doklin".to_string(),
+        "editedBy" => "who last changed the document, kept by Doklin".to_string(),
+        other => format!("a {}", other),
+    }
+}
+
+/// The automatic tag a name means, in any case (`autoKindNamed`,
+/// src/tags.ts) — of the four, the two a listing's rows say.
+fn auto_time(name: &str) -> Option<&'static str> {
+    match name.trim().to_lowercase().as_str() {
+        "edited" => Some("changed"),
+        "created" => Some("made"),
+        _ => None,
+    }
+}
+
+/// `--sort <tag>`, `--sort -<tag>` for the other way: a listing's documents
+/// in the order of a tag's value — days in order, a choice tag's values in
+/// the list's order, names alphabetically, Edited and Created by their
+/// times — those without one last, either way, as they were listed.
+fn sort_rows(v: &mut Value, by: &str, tags: &Value) -> Result<(), Failure> {
+    let (down, name) = match by.strip_prefix('-') {
+        Some(name) => (true, name.trim()),
+        None => (false, by.trim()),
+    };
+    let def = tags["tags"].as_array().into_iter().flatten().find(|d| text(d, "name").to_lowercase() == name.to_lowercase());
+    let time = auto_time(name);
+    if def.is_none() && time.is_none() {
+        let names: Vec<String> = tags["tags"].as_array().into_iter().flatten().map(|d| text(d, "name").to_string()).collect();
+        return Err(Failure::usage(format!(
+            "there is no tag called \"{}\" to sort by — the tags are {}, and Edited and Created are every document's",
+            name,
+            if names.is_empty() { "none yet".to_string() } else { list(&names) }
+        )));
+    }
+    let values = def.map(|d| strings(&d["values"])).unwrap_or_default();
+    // The key a row sorts by: a rank among the tag's values, else its words.
+    let key = |row: &Value| -> Option<(usize, String)> {
+        if let Some(time) = time {
+            let at = ["md", "html"].iter().filter_map(|v| row[v][time].as_u64());
+            let at = if time == "made" { at.min() } else { at.max() };
+            return at.map(|ms| (0, format!("{:020}", ms)));
+        }
+        let value = row["tags"].as_array()?.iter().find(|t| text(t, "name").to_lowercase() == name.to_lowercase()).map(|t| text(t, "value"))?;
+        let rank = values.iter().position(|v| v.to_lowercase() == value.to_lowercase()).unwrap_or(values.len());
+        Some((rank, value.to_lowercase()))
+    };
+    if let Some(rows) = v.get_mut("documents").and_then(Value::as_array_mut) {
+        rows.sort_by(|a, b| match (key(a), key(b)) {
+            (Some(x), Some(y)) if down => y.cmp(&x),
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+    }
     Ok(())
 }
 
@@ -1460,7 +1595,7 @@ pub fn tag(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         set.insert(name.to_string(), if value.is_empty() { Value::Null } else { json!(value) });
     }
     let s = session(ctx)?;
-    let body = json!({ "path": path, "set": set, "dryRun": ctx.dry_run });
+    let body = json!({ "path": path, "set": set, "today": today_query(), "dryRun": ctx.dry_run });
     let v = s.client.send("POST", "tag", &[], &[], Some(Body::Json(&body)))?.json()?;
     ctx.answer(&v, || {
         let now = tags_of(&v).unwrap_or_else(|| "no tags".to_string());
@@ -1481,6 +1616,26 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
+
+    #[test]
+    fn where_is_said_back_in_words() {
+        let v = json!({ "where": [
+            { "name": "status", "value": "Doing" },
+            { "name": "due", "value": "2026-12-18", "op": "<=" },
+            { "name": "status", "value": "Done", "op": "!=" },
+            { "name": "priority", "value": null }
+        ] });
+        assert_eq!(where_words(&v), "status: Doing, due on or before 2026-12-18, status other than Done and a priority");
+    }
+
+    #[test]
+    fn sort_by_a_tag_nobody_has_names_the_tags() {
+        let mut v = json!({ "documents": [] });
+        let tags = json!({ "tags": [{ "name": "status", "values": ["Todo"] }, { "name": "due", "kind": "date" }] });
+        let refused = sort_rows(&mut v, "owner", &tags).unwrap_err();
+        assert!(format!("{:?}", refused).contains("the tags are status and due"), "{:?}", refused);
+        assert!(sort_rows(&mut v, "-Edited", &tags).is_ok(), "every document's own");
+    }
 
     /// A domain that answers one page after another, and keeps what it was asked.
     struct Scripted {
