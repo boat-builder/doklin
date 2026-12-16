@@ -5,7 +5,14 @@
 // (src/frontmatter.ts), `status: Doing`. The list says which keys are tags,
 // what each takes and what it means. A choice tag takes one of its values;
 // a date tag takes a day, written as YAML writes one, `due: 2026-12-20`, so
-// that it reads as a date everywhere and sorts as text. It is a connected workspace's,
+// that it reads as a date everywhere and sorts as text; a person tag takes a
+// person of the workspace, by name, `owner: Maya Chen`.
+//
+// Four more are every document's without anybody writing them: when it was
+// made and by whom, and when its text last changed and by whom (`AutoKind`).
+// They come from the file list, never from a note's lines. They are found
+// by their names whether or not the list holds them; the list holding one
+// is what shows it under every note's title. It is a connected workspace's,
 // kept in Library's file list with nothing in anyone's folder: the app reads it from
 // the status (`CloudStatus.tags`) and changes it through the backend, and a
 // folder that isn't connected has none.
@@ -25,10 +32,28 @@
 import { dayNamed, dayOfIso, isoDay, type Day } from "./docDates";
 import { splitFrontmatter } from "./frontmatter";
 
+/** The four tags every document has without anybody writing them. */
+export type AutoKind = "created" | "createdBy" | "edited" | "editedBy";
+
+/** What a tag holds, beside a choice tag's values (no kind): a day, a
+ *  person, or one of the four automatic ones. */
+export type TagKind = "date" | "person" | AutoKind;
+
 /** A tag of the list: its name, what a note can hold for it, and what that
  *  means, for the people and agents who set it. A choice tag's `values`, in
- *  order; a date tag (`kind: "date"`) has none, and a note holds a day. */
-export type TagDef = { name: string; values: string[]; desc?: string; kind?: "date" };
+ *  order; any other kind has none. */
+export type TagDef = { name: string; values: string[]; desc?: string; kind?: TagKind };
+
+/** Each automatic tag's name: the only name it has, and one no other tag
+ *  can take. */
+export const AUTO_NAMES: Record<AutoKind, string> = {
+  created: "Created",
+  createdBy: "Created by",
+  edited: "Edited",
+  editedBy: "Edited by",
+};
+
+const AUTO_KINDS = Object.keys(AUTO_NAMES) as AutoKind[];
 
 /** An unindented `key: …` line of a block. `value` is null when the line
  *  isn't a pair: an empty value, a list or map, a block scalar, or a line
@@ -43,10 +68,15 @@ export type NoteTag = { name: string; value: string; known: boolean };
 /** How a filter of a date tag compares a note's day with its own. */
 export type DayCompare = "<" | "<=" | ">" | ">=";
 
+/** How a filter compares: a day before or after (a date tag's, or an
+ *  automatic time's), or `!=`, a value other than its own. */
+export type TagCompare = DayCompare | "!=";
+
 /** A search's tag token: notes whose tag holds `value`, or (null) that have
- *  the tag at all. With `op`, a date tag's: notes whose day is before or
- *  after `value`, a day written "2026-12-20". */
-export type TagFilter = { name: string; value: string | null; op?: DayCompare };
+ *  the tag at all. With `op`: `!=`, notes whose tag holds another value;
+ *  else a date tag's, notes whose day is before or after `value`, a day
+ *  written "2026-12-20". */
+export type TagFilter = { name: string; value: string | null; op?: TagCompare };
 
 // The engine reads these from here (engine/build.rs): keep each on one line
 // in exactly this shape.
@@ -62,6 +92,28 @@ const length = (s: string) => [...s].length;
 
 /** Whether a note holds a day for the tag rather than one of its values. */
 export const isDateTag = (def: TagDef): boolean => def.kind === "date";
+
+/** Whether the tag is one of the four every document has, never a line. */
+export const isAutoTag = (def: TagDef): boolean => AUTO_KINDS.includes(def.kind as AutoKind);
+
+/** The automatic tag a name means, in any case, or null. */
+export function autoKindNamed(name: string): AutoKind | null {
+  return AUTO_KINDS.find((k) => same(AUTO_NAMES[k], name.trim())) ?? null;
+}
+
+/** Whether a filter of the tag compares days: a date tag's, and the two
+ *  automatic times'. */
+export const comparesDays = (def: TagDef): boolean =>
+  def.kind === "date" || def.kind === "created" || def.kind === "edited";
+
+/** The tag `name` means: the list's, else an automatic one's, which every
+ *  document has whether or not the list shows it. */
+export function tagNamed(name: string, list: readonly TagDef[]): TagDef | null {
+  const listed = list.find((d) => same(d.name, name));
+  if (listed) return listed;
+  const auto = autoKindNamed(name);
+  return auto ? { name: AUTO_NAMES[auto], values: [], kind: auto } : null;
+}
 
 /* ---------- The block, line by line ---------- */
 
@@ -209,9 +261,14 @@ export function noteTags(text: string, list: TagDef[]): NoteTag[] {
   const lines = keyedLines(text);
   const out: NoteTag[] = [];
   for (const def of list) {
+    if (isAutoTag(def)) continue;
     const line = lines.find((l) => same(l.key, def.name));
     if (!line || line.value === null) continue;
     const value = line.value;
+    if (def.kind === "person") {
+      out.push({ name: def.name, value, known: true });
+      continue;
+    }
     if (isDateTag(def)) {
       out.push({ name: def.name, value, known: dayOfIso(value) !== null });
       continue;
@@ -229,6 +286,7 @@ export function hasOtherFrontmatter(text: string, list: TagDef[]): boolean {
   if (!block) return false;
   const tagLines = new Set<number>();
   for (const def of list) {
+    if (isAutoTag(def)) continue;
     const entry = block.entries.find((e) => same(e.key, def.name));
     if (entry && entry.value !== null) tagLines.add(entry.from);
   }
@@ -283,14 +341,25 @@ export function writeTag(text: string, at: string, tag: { name: string; value: s
 
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _-]*$/u;
 
+/** What each automatic tag shows, for a sentence about its name. */
+const AUTO_SAYS: Record<AutoKind, string> = {
+  created: "when a document was made",
+  createdBy: "who made a document",
+  edited: "when a document last changed",
+  editedBy: "who last changed a document",
+};
+
 /** Why `name` can't be a tag's name in `list` (a sentence), or null. `except`
- *  is the tag being renamed, whose own name doesn't count. */
+ *  is the tag being renamed, whose own name doesn't count. The automatic
+ *  tags' names are theirs alone. */
 export function nameProblem(name: string, list: TagDef[], except?: string): string | null {
   if (name === "") return "A tag needs a name.";
   if (length(name) > NAME_MAX) return `A tag's name can be ${NAME_MAX} characters at most.`;
   if (!NAME_RE.test(name) || /\s$/.test(name)) {
     return "A tag's name holds letters, digits, spaces, _ and -, and starts and ends with a letter or a digit.";
   }
+  const auto = autoKindNamed(name);
+  if (auto) return `${AUTO_NAMES[auto]} is the tag that shows ${AUTO_SAYS[auto]}: give this one another name.`;
   const taken = list.find((d) => same(d.name, name) && !(except !== undefined && same(d.name, except)));
   return taken ? `There's already a tag called ${taken.name}.` : null;
 }
@@ -308,11 +377,22 @@ export function valueProblem(value: string, others: string[]): string | null {
 /** Why `def` can't be a tag beside the others of `list` (a sentence), or
  *  null. `except` is the tag being renamed, whose own name doesn't count. */
 export function tagProblem(def: TagDef, list: TagDef[], except?: string): string | null {
-  const named = nameProblem(def.name, list, except);
-  if (named) return named;
-  if (def.kind !== undefined && def.kind !== "date") return "A tag takes one of its values, or a date.";
-  if (isDateTag(def) && def.values.length > 0) return "A date tag has no values: a note holds a day.";
-  if (!isDateTag(def) && def.values.length === 0) return "A tag needs at least one value.";
+  if (def.kind !== undefined && def.kind !== "date" && def.kind !== "person" && !isAutoTag(def)) {
+    return "A tag takes one of its values, a date or a person.";
+  }
+  if (isAutoTag(def)) {
+    const own = AUTO_NAMES[def.kind as AutoKind];
+    if (def.name !== own) return `The tag that shows ${AUTO_SAYS[def.kind as AutoKind]} is called ${own}.`;
+    const twin = list.find((d) => same(d.name, own) && !(except !== undefined && same(d.name, except)));
+    if (twin) return `${own} is already shown.`;
+  } else {
+    const named = nameProblem(def.name, list, except);
+    if (named) return named;
+  }
+  if (def.kind === undefined && def.values.length === 0) return "A tag needs at least one value.";
+  if (def.kind === "date" && def.values.length > 0) return "A date tag has no values: a note holds a day.";
+  if (def.kind === "person" && def.values.length > 0) return "A person tag has no values: a note holds a person.";
+  if (isAutoTag(def) && def.values.length > 0) return `${def.name} has no values.`;
   if (def.values.length > VALUES_MAX) return `A tag can have ${VALUES_MAX} values at most.`;
   for (let i = 0; i < def.values.length; i += 1) {
     const wrong = valueProblem(def.values[i], def.values.slice(0, i));
@@ -354,22 +434,36 @@ export const withoutTag = (list: TagDef[], name: string): TagDef[] => list.filte
 
 /* ---------- Search ---------- */
 
-/** A date tag's filter from what follows its name: a day, or `<`, `<=`, `>`
- *  or `>=` and a day, in any words `dayNamed` reads ("today", "friday",
- *  "dec 20", "2026-12-20"), on the day `today`. The day is written
- *  "2026-12-20"; words that name none are kept as typed, and find nothing. */
+/** A filter of a tag that compares days (`comparesDays`) from what follows
+ *  its name: a day, or `<`, `<=`, `>`, `>=` or `!=` and a day, in any words
+ *  `dayNamed` reads ("today", "friday", "dec 20", "2026-12-20"), on the day
+ *  `today`. The day is written "2026-12-20"; words that name none are kept
+ *  as typed, and find nothing. */
 export function dayFilter(name: string, typed: string, today: Day): TagFilter {
-  const m = /^(<=|>=|<|>)?\s*(.*)$/s.exec(typed.trim())!;
+  const m = /^(<=|>=|!=|<|>)?\s*(.*)$/s.exec(typed.trim())!;
   const day = dayNamed(m[2], today);
   const value = day ? isoDay(day) : m[2];
-  return m[1] ? { name, value, op: m[1] as DayCompare } : { name, value };
+  return m[1] ? { name, value, op: m[1] as TagCompare } : { name, value };
+}
+
+/** A filter of `def` from what follows its name, `=` gone: a day for one
+ *  that compares days (`dayFilter`), else a value — spelled as the list
+ *  spells it — with `!=` before it for any other. Another comparison is
+ *  part of the value. */
+export function tagFilter(def: TagDef, typed: string, today: Day): TagFilter {
+  if (comparesDays(def)) return dayFilter(def.name, typed, today);
+  const m = /^(!=)?\s*(.*)$/s.exec(typed.trim())!;
+  const value = def.values.find((v) => same(v, m[2])) ?? m[2];
+  return m[1] ? { name: def.name, value, op: "!=" } : { name: def.name, value };
 }
 
 /** Whether the day `held` (a line's value) is `op` the day `asked`: both
  *  must be days written "2026-12-20", which compare as text. */
-export function dayHolds(held: string, op: DayCompare, asked: string): boolean {
+export function dayHolds(held: string, op: TagCompare, asked: string): boolean {
   if (!dayOfIso(held) || !dayOfIso(asked)) return false;
   switch (op) {
+    case "!=":
+      return held !== asked;
     case "<":
       return held < asked;
     case "<=":
@@ -383,11 +477,13 @@ export function dayHolds(held: string, op: DayCompare, asked: string): boolean {
 
 /** A search box's text, split into the words a search looks for and its
  *  tag tokens: `name:value`, either side in double quotes when it holds a
- *  space (`status:"In progress"`). Only a listed tag's name makes a token;
- *  any other `x:y` is text. Values are spelled as the list spells them; a
- *  date tag's is a day, with `<`, `<=`, `>` or `>=` before it to ask for the
- *  days before or after (`due:<today`, `due:>="dec 20"`), read on the day
- *  `today` (`dayFilter`). With no token, the text is the query as typed. */
+ *  space (`status:"In progress"`). Only a listed tag's name, or an automatic
+ *  one's, makes a token; any other `x:y` is text. `!=` before a value asks
+ *  for the notes with another (`status:!=Done`). Values are spelled as the
+ *  list spells them; a date's is a day, with `<`, `<=`, `>` or `>=` before
+ *  it to ask for the days before or after (`due:<today`, `due:>="dec 20"`),
+ *  read on the day `today` (`tagFilter`). With no token, the text is the
+ *  query as typed. */
 export function searchQuery(q: string, list: TagDef[], today: Day): { text: string; tags: TagFilter[] } {
   const words: string[] = [];
   for (let i = 0; i < q.length; ) {
@@ -410,19 +506,13 @@ export function searchQuery(q: string, list: TagDef[], today: Day): { text: stri
   const tags: TagFilter[] = [];
   const text: string[] = [];
   for (const word of words) {
-    const m = /^(?:"([^"]+)"|([^\s:"]+)):(<=|>=|<|>)?(?:"([^"]+)"|([^\s"]+))$/.exec(word);
-    const def = m ? list.find((d) => same(d.name, m[1] ?? m[2])) : undefined;
+    const m = /^(?:"([^"]+)"|([^\s:"]+)):(<=|>=|!=|<|>)?(?:"([^"]+)"|([^\s"]+))$/.exec(word);
+    const def = m ? tagNamed(m[1] ?? m[2], list) : null;
     if (!m || !def) {
       text.push(word);
       continue;
     }
-    const typed = (m[4] ?? m[5]).trim();
-    if (isDateTag(def)) {
-      tags.push(dayFilter(def.name, `${m[3] ?? ""}${typed}`, today));
-    } else {
-      const value = `${m[3] ?? ""}${typed}`;
-      tags.push({ name: def.name, value: def.values.find((v) => same(v, value)) ?? value });
-    }
+    tags.push(tagFilter(def, `${m[3] ?? ""}${(m[4] ?? m[5]).trim()}`, today));
   }
   return tags.length === 0 ? { text: q.trim(), tags } : { text: text.join(" "), tags };
 }
@@ -434,6 +524,7 @@ export function matchesTags(text: string, filters: TagFilter[]): boolean {
   return filters.every((f) => {
     const line = lines.find((l) => same(l.key, f.name));
     if (!line || line.value === null) return false;
+    if (f.op === "!=") return f.value !== null && !same(line.value, f.value);
     if (f.op) return f.value !== null && dayHolds(line.value, f.op, f.value);
     return f.value === null || same(line.value, f.value);
   });

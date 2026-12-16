@@ -3553,7 +3553,7 @@ async fn custom_slug_race_suffixes_the_loser() {
 /* ---------- The tag list ---------- */
 
 fn tag(name: &str, values: &[&str]) -> TagDef {
-    TagDef { name: name.into(), values: values.iter().map(|v| v.to_string()).collect(), desc: None }
+    TagDef { name: name.into(), values: values.iter().map(|v| v.to_string()).collect(), desc: None, kind: None }
 }
 
 fn set_tag(at: &str, def: &TagDef) -> TagOp {

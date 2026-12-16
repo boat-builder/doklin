@@ -26,14 +26,37 @@ pub const VALUES_MAX: usize = parse_u32(env!("DOKLIN_TAG_VALUES_MAX")) as usize;
 
 /* ---------- Wire types ---------- */
 
-/// A tag of the list: its name, the values a note can have, in order, and
-/// what they mean, for the people and agents who set them.
+/// A tag of the list: its name, what a note can hold for it, and what that
+/// means, for the people and agents who set it. A choice tag (no `kind`)
+/// has its values, in order; any other kind has none (`TagKind`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagDef {
     pub name: String,
     pub values: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desc: Option<String>,
+    /// Kept as the list spells it, so a kind a newer app knows goes back
+    /// up as it came: `tag_problem` says which this one knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// The kinds of tag besides a choice tag (`TagKind`, src/tags.ts): a day, a
+/// person, and the four every document has without anybody writing them,
+/// with the one name each has (`AUTO_NAMES`) and what it shows.
+pub const DATE: &str = "date";
+pub const PERSON: &str = "person";
+const AUTO: [(&str, &str, &str); 4] = [
+    ("created", "Created", "when a document was made"),
+    ("createdBy", "Created by", "who made a document"),
+    ("edited", "Edited", "when a document last changed"),
+    ("editedBy", "Edited by", "who last changed a document"),
+];
+
+/// The automatic tag of `kind`: its name and what it shows.
+fn auto_of(kind: Option<&str>) -> Option<(&'static str, &'static str)> {
+    let kind = kind?;
+    AUTO.iter().find(|(k, _, _)| *k == kind).map(|(_, name, says)| (*name, *says))
 }
 
 /// A change of the tags this device owes the list. Kept, in order, until
@@ -99,6 +122,10 @@ pub fn name_problem(name: &str, list: &[TagDef], except: Option<&str>) -> Option
             "A tag's name holds letters, digits, spaces, _ and -, and starts and ends with a letter or a digit.".into(),
         );
     }
+    let trimmed = name.trim_matches(js_space);
+    if let Some((_, own, says)) = AUTO.iter().find(|(_, own, _)| same(own, trimmed)) {
+        return Some(format!("{} is the tag that shows {}: give this one another name.", own, says));
+    }
     list.iter()
         .find(|d| same(&d.name, name) && !except.is_some_and(|e| same(&d.name, e)))
         .map(|taken| format!("There's already a tag called {}.", taken.name))
@@ -124,11 +151,29 @@ pub fn value_problem(value: &str, others: &[String]) -> Option<String> {
 /// Why `def` can't be a tag beside the others of `list` (a sentence), or
 /// None. `except` is the tag being renamed, whose own name doesn't count.
 pub fn tag_problem(def: &TagDef, list: &[TagDef], except: Option<&str>) -> Option<String> {
-    if let Some(named) = name_problem(&def.name, list, except) {
+    let kind = def.kind.as_deref();
+    let auto = auto_of(kind);
+    if kind.is_some() && kind != Some(DATE) && kind != Some(PERSON) && auto.is_none() {
+        return Some("A tag takes one of its values, a date or a person.".into());
+    }
+    if let Some((own, says)) = auto {
+        if def.name != own {
+            return Some(format!("The tag that shows {} is called {}.", says, own));
+        }
+        if list.iter().any(|d| same(&d.name, own) && !except.is_some_and(|e| same(&d.name, e))) {
+            return Some(format!("{} is already shown.", own));
+        }
+    } else if let Some(named) = name_problem(&def.name, list, except) {
         return Some(named);
     }
-    if def.values.is_empty() {
-        return Some("A tag needs at least one value.".into());
+    match kind {
+        None if def.values.is_empty() => return Some("A tag needs at least one value.".into()),
+        Some(DATE) if !def.values.is_empty() => return Some("A date tag has no values: a note holds a day.".into()),
+        Some(PERSON) if !def.values.is_empty() => {
+            return Some("A person tag has no values: a note holds a person.".into());
+        }
+        Some(_) if auto.is_some() && !def.values.is_empty() => return Some(format!("{} has no values.", def.name)),
+        _ => {}
     }
     if def.values.len() > VALUES_MAX {
         return Some(format!("A tag can have {} values at most.", VALUES_MAX));
@@ -163,6 +208,7 @@ pub fn cleaned(def: TagDef) -> TagDef {
         name: trim(&def.name),
         values: def.values.iter().map(|v| trim(v)).collect(),
         desc: def.desc.map(|d| trim(&d)).filter(|d| !d.is_empty()),
+        kind: def.kind,
     }
 }
 
@@ -248,6 +294,7 @@ mod tests {
             name: "s".into(),
             values: (0..values).map(|i| format!("v{}", i)).collect(),
             desc,
+            kind: None,
         };
         assert_eq!(tag_problem(&tag(VALUES_MAX, None), &[], None), None);
         assert_eq!(tag_problem(&tag(VALUES_MAX + 1, None), &[], None), Some(format!("A tag can have {} values at most.", VALUES_MAX)));
@@ -274,7 +321,7 @@ mod tests {
 
     #[test]
     fn changes_fold_in_order_and_one_that_would_break_the_list_is_passed_over() {
-        let tag = |name: &str| TagDef { name: name.into(), values: vec!["a".into()], desc: None };
+        let tag = |name: &str| TagDef { name: name.into(), values: vec!["a".into()], desc: None, kind: None };
         let full: Vec<TagDef> = (0..TAGS_MAX).map(|i| tag(&format!("t{}", i))).collect();
         let ops = [
             TagOp::Set { at: "extra".into(), def: tag("extra") },
@@ -289,7 +336,15 @@ mod tests {
 
     #[test]
     fn a_typed_tag_is_trimmed() {
-        let typed = TagDef { name: " status ".into(), values: vec![" Todo".into(), "Done\u{feff}".into()], desc: Some("  \n ".into()) };
-        assert_eq!(cleaned(typed), TagDef { name: "status".into(), values: vec!["Todo".into(), "Done".into()], desc: None });
+        let typed = TagDef {
+            name: " status ".into(),
+            values: vec![" Todo".into(), "Done\u{feff}".into()],
+            desc: Some("  \n ".into()),
+            kind: None,
+        };
+        assert_eq!(
+            cleaned(typed),
+            TagDef { name: "status".into(), values: vec!["Todo".into(), "Done".into()], desc: None, kind: None }
+        );
     }
 }

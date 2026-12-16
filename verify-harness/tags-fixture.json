@@ -424,6 +424,61 @@
         }
       ],
       "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "status",
+          "value": "Done",
+          "op": "!="
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "status",
+          "value": "doing",
+          "op": "!="
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\npriority: p1\n---\n",
+      "filters": [
+        {
+          "name": "status",
+          "value": "Done",
+          "op": "!="
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-21",
+          "op": "!="
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "op": "!="
+        }
+      ],
+      "matches": false
     }
   ],
   "tags": [
@@ -640,6 +695,39 @@
           "name": "Due",
           "value": "2026-02-30",
           "known": false
+        }
+      ],
+      "other": true
+    },
+    {
+      "text": "---\nowner: Maya Chen\nedited: yesterday\ndue: 2026-12-20\n---\n",
+      "list": [
+        {
+          "name": "Edited",
+          "values": [],
+          "kind": "edited"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "tags": [
+        {
+          "name": "Owner",
+          "value": "Maya Chen",
+          "known": true
+        },
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "known": true
         }
       ],
       "other": true
@@ -974,6 +1062,22 @@
     {
       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "ok": false
+    },
+    {
+      "name": "Created",
+      "ok": false
+    },
+    {
+      "name": "edited by",
+      "ok": false
+    },
+    {
+      "name": "Created at",
+      "ok": true
+    },
+    {
+      "name": "editor",
+      "ok": true
     }
   ],
   "values": [
@@ -1634,6 +1738,287 @@
           "value": "<Doing"
         }
       ]
+    },
+    {
+      "q": "status:!=done",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Status",
+          "value": "Done",
+          "op": "!="
+        }
+      ]
+    },
+    {
+      "q": "owner:me due:!=today",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Owner",
+          "value": "me"
+        },
+        {
+          "name": "Due",
+          "value": "2026-12-16",
+          "op": "!="
+        }
+      ]
+    },
+    {
+      "q": "owner:\"Maya Chen\"",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Owner",
+          "value": "Maya Chen"
+        }
+      ]
+    },
+    {
+      "q": "edited:>=monday \"edited by\":me",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Edited",
+          "value": "2026-12-21",
+          "op": ">="
+        },
+        {
+          "name": "Edited by",
+          "value": "me"
+        }
+      ]
+    },
+    {
+      "q": "CREATED:<2026-12-01 plan",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "plan",
+      "tags": [
+        {
+          "name": "Created",
+          "value": "2026-12-01",
+          "op": "<"
+        }
+      ]
+    },
+    {
+      "q": "\"created by\":!=me",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Created by",
+          "value": "me",
+          "op": "!="
+        }
+      ]
+    },
+    {
+      "q": "updated:today",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        },
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "text": "updated:today",
+      "tags": []
     }
   ],
   "defs": [
@@ -1791,7 +2176,7 @@
         "kind": "time"
       },
       "list": [],
-      "problem": "A tag takes one of its values, or a date."
+      "problem": "A tag takes one of its values, a date or a person."
     },
     {
       "def": {
@@ -1808,6 +2193,108 @@
         }
       ],
       "problem": "There's already a tag called Due."
+    },
+    {
+      "def": {
+        "name": "owner",
+        "values": [],
+        "kind": "person"
+      },
+      "list": [],
+      "problem": null
+    },
+    {
+      "def": {
+        "name": "owner",
+        "values": [
+          "Maya"
+        ],
+        "kind": "person"
+      },
+      "list": [],
+      "problem": "A person tag has no values: a note holds a person."
+    },
+    {
+      "def": {
+        "name": "Edited",
+        "values": [],
+        "kind": "edited"
+      },
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        }
+      ],
+      "problem": null
+    },
+    {
+      "def": {
+        "name": "Created by",
+        "values": [],
+        "kind": "createdBy"
+      },
+      "list": [],
+      "problem": null
+    },
+    {
+      "def": {
+        "name": "edited",
+        "values": [],
+        "kind": "edited"
+      },
+      "list": [],
+      "problem": "The tag that shows when a document last changed is called Edited."
+    },
+    {
+      "def": {
+        "name": "Edited",
+        "values": [],
+        "kind": "edited"
+      },
+      "list": [
+        {
+          "name": "Edited",
+          "values": [],
+          "kind": "edited"
+        }
+      ],
+      "problem": "Edited is already shown."
+    },
+    {
+      "def": {
+        "name": "Edited",
+        "values": [
+          "x"
+        ],
+        "kind": "edited"
+      },
+      "list": [],
+      "problem": "Edited has no values."
+    },
+    {
+      "def": {
+        "name": "created",
+        "values": [
+          "Yes"
+        ]
+      },
+      "list": [],
+      "problem": "Created is the tag that shows when a document was made: give this one another name."
+    },
+    {
+      "def": {
+        "name": "Edited By",
+        "values": [],
+        "kind": "date"
+      },
+      "list": [],
+      "problem": "Edited by is the tag that shows who last changed a document: give this one another name."
     }
   ],
   "changes": [
