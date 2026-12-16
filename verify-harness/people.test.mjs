@@ -185,6 +185,7 @@ for (const c of fx.sidecar) same(dp.peopleForSidecar(c.note, c.bodies, c.records
     same(day && dd.isoDay(day), c.day, `the day ${JSON.stringify(c.words)} names`);
     if (c.day) same(dd.dayOfIso(c.day), day, `${c.day} reads back`);
   }
+  for (const c of dates.short) same(dd.dayShort(c.day, c.today), c.short, `${JSON.stringify(c.day)} on a chip`);
 }
 
 /* ---------- The `@` list (at-fixture.json; the iPhone's port answers it too) ---------- */

@@ -7445,7 +7445,7 @@ export default function App() {
       const keepOld = renamedTag && !same(from, def.name) && tagListRef.current.length < TAGS_MAX;
       const failed = await changeTagList(async (root) => {
         await backend.cloud.setTag(root, from, { ...def, values: both });
-        if (keepOld) await backend.cloud.setTag(root, from, { name: from, values: both });
+        if (keepOld) await backend.cloud.setTag(root, from, { ...def, name: from, values: both });
       });
       if (failed) return failed;
       saved();

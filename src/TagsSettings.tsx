@@ -78,8 +78,8 @@ export default function TagsSettings({
       ) : (
         <>
           <p className="cloud-hint">
-            Everyone in the workspace sees the same tags, and a note has one value of each. Agents read what the values
-            mean.
+            Everyone in the workspace sees the same tags, and a note has one value of each: one of a tag's values, or a
+            day. Agents read what they mean.
           </p>
           {list.length === 0 ? (
             <p className="cloud-hint" data-testid="tags-none">
@@ -102,11 +102,15 @@ export default function TagsSettings({
                     )}
                   </div>
                   <div className="tags-page-values">
-                    {def.values.map((v) => (
-                      <span className="tag-chip is-value" key={v}>
-                        <span className="tag-chip-value">{v}</span>
-                      </span>
-                    ))}
+                    {def.kind === "date" ? (
+                      <span className="tags-page-takes">A day</span>
+                    ) : (
+                      def.values.map((v) => (
+                        <span className="tag-chip is-value" key={v}>
+                          <span className="tag-chip-value">{v}</span>
+                        </span>
+                      ))
+                    )}
                   </div>
                   {def.desc && <p className="tags-page-desc">{def.desc}</p>}
                 </li>

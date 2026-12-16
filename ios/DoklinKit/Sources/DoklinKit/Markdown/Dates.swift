@@ -8,7 +8,7 @@
 // date is text, and tells nobody.
 //
 // A port of src/docDates.ts (`dateWords`, `datesFor`, `dateBegun`,
-// `todayHere`, and a date tag's `isoDay`, `dayOfIso` and `dayNamed`):
+// `todayHere`, and a date tag's `isoDay`, `dayOfIso`, `dayNamed` and `dayShort`):
 // change both; verify-harness/dates-fixture.json holds them to it. The note's own list is the editor's page's (src/ios-editor/), so
 // only a comment's fields ask here.
 
@@ -229,6 +229,12 @@ public enum Dates {
         else { return nil }
         let d = Day(year: year, month: month, day: day)
         return exists(d) ? d : nil
+    }
+
+    /// A day as a date tag's chip shows it: "Dec 20", with the year when it
+    /// isn't `today`'s, "Dec 20, 2027".
+    public static func short(_ d: Day, today: Day) -> String {
+        "\(months[d.month - 1].prefix(3)) \(d.day)" + (d.year == today.year ? "" : ", \(d.year)")
     }
 
     /// The day `words` name, whole: a day written "2026-12-20", `today`,

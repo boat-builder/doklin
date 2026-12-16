@@ -24,8 +24,8 @@ export type Day = { year: number; month: number; day: number };
  *  date as picking it writes it. */
 export type DateOffer = { label: string; hint: string; words: string };
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** How many offers a query gets at most. */
 const MOST = 3;
@@ -33,13 +33,19 @@ const MOST = 3;
 /** A date as it is written: "November 28, 2026". */
 export const dateWords = (d: Day): string => `${MONTHS[d.month - 1]} ${d.day}, ${d.year}`;
 
+/** A day as a date tag's chip shows it: "Dec 20", with the year when it
+ *  isn't `today`'s, "Dec 20, 2027". */
+export const dayShort = (d: Day, today: Day): string =>
+  `${MONTHS[d.month - 1].slice(0, 3)} ${d.day}${d.year === today.year ? "" : `, ${d.year}`}`;
+
 /** The day `days` after `d`. */
-function plus(d: Day, days: number): Day {
+export function plus(d: Day, days: number): Day {
   const at = new Date(d.year, d.month - 1, d.day + days);
   return { year: at.getFullYear(), month: at.getMonth() + 1, day: at.getDate() };
 }
 
-const weekdayOf = (d: Day): number => new Date(d.year, d.month - 1, d.day).getDay();
+/** The day of the week, Sunday 0. */
+export const weekdayOf = (d: Day): number => new Date(d.year, d.month - 1, d.day).getDay();
 
 /** Whether there is such a day. */
 function exists(d: Day): boolean {

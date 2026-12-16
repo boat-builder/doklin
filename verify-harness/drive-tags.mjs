@@ -401,7 +401,89 @@ await poll(async () => (await chips().count()) === 2);
   step("an html document has no tags row", (await page.locator(".editor-pane.is-focused .doc-tags").count()) === 0);
 }
 
-/* 14 — a folder that isn't connected has no tags: no chips, no Add tag,
+/* 14 — a date tag: made in Settings' Tags as one that takes a day; a note
+        gets a day from words or from the calendar, by pointer or by keys,
+        written as 2026-12-20 and shown as Dec 20; a line that isn't a day
+        is marked; search finds the days before or after one; and a board
+        is never grouped by it. */
+{
+  await openTagsPage();
+  await page_().locator('[data-testid="tags-new"]').click();
+  await page_().locator('[data-testid="tag-new-name"]').fill("Due");
+  await page_().locator('[data-testid="tag-new-kind-date"]').click();
+  const valuesField = await page_().locator('[data-testid="tag-new-values"]').count();
+  await page_().locator('[data-testid="tag-new-create"]').click();
+  await poll(async () => (await tagsNow()).some((d) => d.name === "Due"));
+  await poll(async () => (await page_().locator(".tags-page-row").count()) === 4);
+  const listed = await page_().locator('[data-testid="tags-row-Due"]').innerText();
+  await page.keyboard.press("Escape");
+  await poll(async () => (await page_().count()) === 0);
+
+  await open(`${ROOT}/Roadmap.md`, "Roadmap");
+  const thisYear = new Date().getFullYear();
+  const short = (d) => (thisYear === 2026 ? d : `${d}, 2026`);
+  await pane().locator('[data-testid="tag-add"]').click();
+  await menuItem("Due").click();
+  const words = menu().locator('[data-testid="day-picker-words"]');
+  const focused = await words.evaluate((el) => el === document.activeElement);
+  await words.fill("dec 2026");
+  const none = await menu().locator(".day-picker-said").innerText();
+  await words.fill("2026-12-20");
+  const said = await menu().locator(".day-picker-said").innerText();
+  await settle(250); // past the menus' and dialogs' fade-in
+  await page.screenshot({ path: SHOTS + "tags-06-day.png" });
+  await words.press("Enter");
+  await poll(async () => (await text(`${ROOT}/Roadmap.md`)).includes("Due: 2026-12-20\n"));
+  const chipped = await chipTexts();
+
+  // The calendar, by pointer: it opens on the note's day.
+  await chip("Due").click();
+  const held = await menu().locator(".day-picker-day.is-held").getAttribute("data-testid");
+  await menu().locator('[data-testid="day-2026-12-24"]').click();
+  await poll(async () => (await text(`${ROOT}/Roadmap.md`)).includes("Due: 2026-12-24\n"));
+  // And by keys: ↓ from the words to the day, → a day on, Enter.
+  await chip("Due").click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await poll(async () => (await text(`${ROOT}/Roadmap.md`)).includes("Due: 2026-12-25\n"));
+  step(
+    "a date tag is made as one that takes a day; a note gets a day from words or the calendar, by pointer or keys, written 2026-12-20 and shown Dec 20",
+    valuesField === 0 &&
+      JSON.stringify((await tagsNow()).at(-1)) === JSON.stringify({ name: "Due", values: [], kind: "date" }) &&
+      listed.replace(/\s+/g, " ").trim() === "Due Edit A day" &&
+      focused &&
+      none.startsWith("No day in that") &&
+      said === "Sunday, December 20, 2026" &&
+      JSON.stringify(chipped) === JSON.stringify(["Stage Done", "Priority p3", `Due ${short("Dec 20")}`]) &&
+      held === "day-2026-12-20" &&
+      JSON.stringify(await chipTexts()) === JSON.stringify(["Stage Done", "Priority p3", `Due ${short("Dec 25")}`]),
+    JSON.stringify({ chipped, said, none, held, listed, last: (await tagsNow()).at(-1), now: await chipTexts(), valuesField, focused }),
+  );
+
+  await page.evaluate((p) => window.__tags.external(p, "---\nStage: Done\nDue: next week\n---\n## Now\n\nTags on notes.\n"), `${ROOT}/Roadmap.md`);
+  await poll(async () => JSON.stringify(await chipTexts()) === JSON.stringify(["Stage Done", "Due next week"]));
+  const marked = await chip("Due").evaluate((el) => ({ unknown: el.classList.contains("is-unknown"), title: el.title }));
+  await page.evaluate((p) => window.__tags.external(p, "---\nStage: Done\nDue: 2026-12-20\n---\n## Now\n\nTags on notes.\n"), `${ROOT}/Roadmap.md`);
+  await poll(async () => (await chipTexts()).includes(`Due ${short("Dec 20")}`));
+  step("a date tag's line that isn't a day shows marked, with why", marked.unknown && marked.title === "next week isn't a day.", JSON.stringify(marked));
+
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+F" : "Control+Shift+F");
+  const input = page.locator(".ws-search-input");
+  await poll(async () => (await input.count()) === 1);
+  const names = () => page.locator(".ws-result-file-name").evaluateAll((els) => els.map((el) => el.innerText));
+  await input.fill("due:<2026-12-31");
+  await poll(async () => JSON.stringify(await names()) === JSON.stringify(["Roadmap"]));
+  await input.fill('due:>="dec 21 2026"');
+  await input.fill("due:>2026-12-20");
+  await poll(async () => (await page.locator(".sidebar-message", { hasText: "No results" }).count()) === 1);
+  await input.fill("stage:!=done");
+  await poll(async () => (await names()).length > 0 && !(await names()).includes("Roadmap"));
+  step("search finds the days before or after one, and the notes with another value", true);
+  await input.press("Escape");
+}
+
+/* 15 — a folder that isn't connected has no tags: no chips, no Add tag,
         and Settings' Tags says why. */
 {
   await open(`${ROOT}/Roadmap.md`, "Roadmap");

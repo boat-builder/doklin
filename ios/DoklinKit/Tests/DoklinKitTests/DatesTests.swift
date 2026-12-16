@@ -13,9 +13,11 @@ final class DatesTests: XCTestCase {
         struct Offers: Decodable { let q: String; let today: Today; let offers: [Offer] }
         struct Begun: Decodable { let q: String; let begun: Bool }
         struct Named: Decodable { let words: String; let today: Today; let day: String? }
+        struct Short: Decodable { let day: Today; let today: Today; let short: String }
         let offers: [Offers]
         let begun: [Begun]
         let named: [Named]
+        let short: [Short]
     }
 
     private static let fixture: Fixture = {
@@ -57,6 +59,15 @@ final class DatesTests: XCTestCase {
         XCTAssertEqual(Dates.iso(Day(year: 999, month: 1, day: 5)), "0999-01-05")
         XCTAssertNil(Dates.day(iso: "2026-1-05"))
         XCTAssertNil(Dates.day(iso: "２０２６-01-05"), "digits are ASCII ones")
+    }
+
+    func testAChipShowsADayAsTheMacDoes() {
+        XCTAssertFalse(Self.fixture.short.isEmpty)
+        for c in Self.fixture.short {
+            let today = Day(year: c.today.year, month: c.today.month, day: c.today.day)
+            let day = Day(year: c.day.year, month: c.day.month, day: c.day.day)
+            XCTAssertEqual(Dates.short(day, today: today), c.short)
+        }
     }
 
     func testADateIsWrittenAsWords() {

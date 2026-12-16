@@ -29,7 +29,7 @@
 // (engine/src/cloud/tags.rs). All four are held to
 // verify-harness/tags-fixture.json: change all four.
 
-import { dayNamed, dayOfIso, isoDay, type Day } from "./docDates";
+import { dayNamed, dayOfIso, dayShort, isoDay, type Day } from "./docDates";
 import { splitFrontmatter } from "./frontmatter";
 
 /** The four tags every document has without anybody writing them. */
@@ -89,6 +89,9 @@ export const VALUES_MAX = 50;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const length = (s: string) => [...s].length;
+
+/** Whether the tag takes one of its values: a tag with no kind. */
+export const isChoiceTag = (def: TagDef): boolean => def.kind === undefined;
 
 /** Whether a note holds a day for the tag rather than one of its values. */
 export const isDateTag = (def: TagDef): boolean => def.kind === "date";
@@ -263,6 +266,14 @@ export function noteTagOf(def: TagDef, value: string): NoteTag | null {
   if (def.kind === "date") return { name: def.name, value, known: dayOfIso(value) !== null };
   const known = def.values.find((v) => same(v, value));
   return { name: def.name, value: known ?? value, known: known !== undefined };
+}
+
+/** What a chip says for a note's tag of `def`: a date tag's day as
+ *  "Dec 20" (`dayShort`, on the day `today`), anything else as its line
+ *  holds it. */
+export function tagShown(def: TagDef | undefined, tag: NoteTag, today: Day): string {
+  const day = def?.kind === "date" ? dayOfIso(tag.value) : null;
+  return day ? dayShort(day, today) : tag.value;
 }
 
 /** The note's tags, in the list's order. A tag's line is the first line

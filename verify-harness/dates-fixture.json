@@ -1,5 +1,5 @@
 {
-  "about": "Dates the @ list offers: what src/docDates.ts (datesFor, dateBegun, and dayNamed: the whole words a date tag's picker and a filter take, written as isoDay writes a day) and its port, ios/DoklinKit/Sources/DoklinKit/Markdown/Dates.swift, both answer. verify-harness/people.test.mjs and DatesTests.swift hold them to it.",
+  "about": "Dates the @ list offers: what src/docDates.ts (datesFor, dateBegun, dayNamed: the whole words a date tag's picker and a filter take, written as isoDay writes a day, and dayShort: a date tag's chip) and its port, ios/DoklinKit/Sources/DoklinKit/Markdown/Dates.swift, both answer. verify-harness/people.test.mjs and DatesTests.swift hold them to it.",
   "offers": [
     {
       "q": "",
@@ -1198,6 +1198,73 @@
         "day": 16
       },
       "day": null
+    }
+  ],
+  "short": [
+    {
+      "day": {
+        "year": 2026,
+        "month": 12,
+        "day": 20
+      },
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "short": "Dec 20"
+    },
+    {
+      "day": {
+        "year": 2026,
+        "month": 1,
+        "day": 5
+      },
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "short": "Jan 5"
+    },
+    {
+      "day": {
+        "year": 2027,
+        "month": 12,
+        "day": 20
+      },
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "short": "Dec 20, 2027"
+    },
+    {
+      "day": {
+        "year": 2025,
+        "month": 9,
+        "day": 30
+      },
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "short": "Sep 30, 2025"
+    },
+    {
+      "day": {
+        "year": 2026,
+        "month": 5,
+        "day": 1
+      },
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "short": "May 1"
     }
   ]
 }

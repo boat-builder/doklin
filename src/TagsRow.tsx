@@ -1,31 +1,37 @@
 // A note's tags, right below its title: a chip per tag, in the list's order,
-// and *+ Tag*. A chip's menu sets the value, removes the tag or opens the
-// tag's editor; *+ Tag* offers the tags the note doesn't have and *New
-// tag…*. The rest of the block, when there is any, is a closed
+// and *+ Tag*. A chip's menu sets the value (a date tag's, a day: the
+// calendar of DayPicker.tsx), removes the tag or opens the tag's editor;
+// *+ Tag* offers the tags the note doesn't have and *New tag…*. A date
+// tag's chip says its day as "Dec 20". The rest of the block, when there is any, is a closed
 // *Frontmatter* disclosure under the chips, as the file has it.
 //
 // Nothing here writes. The host does (App.tsx: through the save path), and
 // the rules are src/tags.ts's.
 
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { DayPicker } from "./DayPicker";
 import { useDismiss } from "./dismiss";
+import { todayHere } from "./docDates";
 import { splitFrontmatter } from "./frontmatter";
-import { hasOtherFrontmatter, noteTags, type NoteTag, type TagDef } from "./tags";
+import { hasOtherFrontmatter, isAutoTag, noteTags, tagShown, type NoteTag, type TagDef } from "./tags";
 
 type MenuState =
   | { kind: "chip"; tag: NoteTag; x: number; y: number }
   | { kind: "add"; open: string | null; x: number; y: number };
 
 const MENU_W = 220;
+/** A menu with a date tag's calendar in it. */
+const DAY_MENU_W = 252;
 
 function placeUnder(el: HTMLElement): { x: number; y: number } {
   const r = el.getBoundingClientRect();
-  return { x: Math.min(r.left, window.innerWidth - MENU_W - 8), y: r.bottom + 4 };
+  return { x: Math.min(r.left, window.innerWidth - DAY_MENU_W - 8), y: r.bottom + 4 };
 }
 
-/** ↑ and ↓ move between a menu's items. */
+/** ↑ and ↓ move between a menu's items; a calendar keeps its own keys. */
 function menuKeys(e: KeyboardEvent<HTMLDivElement>) {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  if ((e.target as HTMLElement).closest("[data-own-keys]")) return;
   e.preventDefault();
   const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
   const at = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -37,10 +43,12 @@ function Menu({
   at,
   holder,
   label,
+  width = MENU_W,
   onClose,
   children,
 }: {
   at: { x: number; y: number };
+  width?: number;
   /** What a press inside doesn't close it for: the row with its trigger. */
   holder: React.RefObject<HTMLElement | null>;
   label: string;
@@ -56,7 +64,8 @@ function Menu({
     if (!el) return;
     const r = el.getBoundingClientRect();
     if (r.bottom > window.innerHeight - 8) el.style.top = `${Math.max(8, window.innerHeight - r.height - 8)}px`;
-    el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    // A date tag's calendar: its field for words first.
+    (el.querySelector<HTMLElement>("input") ?? el.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
   }, []);
   return (
     <div
@@ -64,7 +73,7 @@ function Menu({
       className="tree-context-menu tag-menu"
       role="menu"
       aria-label={label}
-      style={{ left: at.x, top: at.y, width: MENU_W }}
+      style={{ left: at.x, top: at.y, width }}
       onKeyDown={menuKeys}
     >
       {children}
@@ -136,6 +145,8 @@ export function TagsRow({
   addToken?: number;
 }) {
   const tags = useMemo(() => noteTags(head, list), [head, list]);
+  const today = todayHere();
+  const defOf = (name: string) => list.find((d) => d.name === name);
   const other = useMemo(() => hasOtherFrontmatter(head, list), [head, list]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -154,7 +165,8 @@ export function TagsRow({
     close();
     onSet?.(name, value);
   };
-  const missing = list.filter((d) => !tags.some((t) => t.name === d.name));
+  // The automatic tags are every note's already: nobody adds one.
+  const missing = list.filter((d) => !isAutoTag(d) && !tags.some((t) => t.name === d.name));
   const editable = !readOnly && onSet !== undefined;
 
   // Read-only with nothing to show, the row still takes its room: the other
@@ -172,14 +184,14 @@ export function TagsRow({
             disabled={!editable}
             aria-haspopup={editable ? "menu" : undefined}
             aria-expanded={editable ? menu?.kind === "chip" && menu.tag.name === t.name : undefined}
-            title={t.known ? undefined : `${t.value} isn't one of ${t.name}'s values.`}
+            title={t.known ? undefined : defOf(t.name)?.kind === "date" ? `${t.value} isn't a day.` : `${t.value} isn't one of ${t.name}'s values.`}
             onClick={(e) => {
               if (menu?.kind === "chip" && menu.tag.name === t.name) return close();
               setMenu({ kind: "chip", tag: t, ...placeUnder(e.currentTarget) });
             }}
           >
             <span className="tag-chip-name">{t.name}</span>
-            <span className="tag-chip-value">{t.value}</span>
+            <span className="tag-chip-value">{tagShown(defOf(t.name), t, today)}</span>
           </button>
         ))}
         {editable && (
@@ -209,18 +221,23 @@ export function TagsRow({
       )}
       {menu?.kind === "chip" && (() => {
         const def = list.find((d) => d.name === menu.tag.name)!;
+        const date = def.kind === "date";
         return (
-          <Menu key={`chip:${def.name}`} at={menu} holder={rowRef} label={menu.tag.name} onClose={close}>
+          <Menu key={`chip:${def.name}`} at={menu} holder={rowRef} label={menu.tag.name} width={date ? DAY_MENU_W : MENU_W} onClose={close}>
             {!menu.tag.known && (
               <Item checked disabled>
-                {menu.tag.value} <span className="tag-menu-hint">not one of the values</span>
+                {menu.tag.value} <span className="tag-menu-hint">{date ? "not a day" : "not one of the values"}</span>
               </Item>
             )}
-            {def.values.map((v) => (
-              <Item key={v} checked={menu.tag.known && v === menu.tag.value} onClick={() => set(def.name, v)}>
-                {v}
-              </Item>
-            ))}
+            {date ? (
+              <DayPicker value={menu.tag.known ? menu.tag.value : null} today={today} onPick={(day) => set(def.name, day)} />
+            ) : (
+              def.values.map((v) => (
+                <Item key={v} checked={menu.tag.known && v === menu.tag.value} onClick={() => set(def.name, v)}>
+                  {v}
+                </Item>
+              ))
+            )}
             <div className="tag-menu-rule" role="separator" />
             <Item onClick={() => set(def.name, null)}>Remove</Item>
             <Item
@@ -235,7 +252,14 @@ export function TagsRow({
         );
       })()}
       {menu?.kind === "add" && (
-        <Menu key={`add:${menu.open ?? ""}`} at={menu} holder={rowRef} label="Add tag" onClose={close}>
+        <Menu
+          key={`add:${menu.open ?? ""}`}
+          at={menu}
+          holder={rowRef}
+          label="Add tag"
+          width={menu.open !== null && defOf(menu.open)?.kind === "date" ? DAY_MENU_W : MENU_W}
+          onClose={close}
+        >
           {menu.open === null ? (
             <>
               {missing.map((d) => (
@@ -261,11 +285,15 @@ export function TagsRow({
                 {menu.open}
               </Item>
               <div className="tag-menu-rule" role="separator" />
-              {(list.find((d) => d.name === menu.open)?.values ?? []).map((v) => (
-                <Item key={v} checked={false} onClick={() => set(menu.open!, v)}>
-                  {v}
-                </Item>
-              ))}
+              {defOf(menu.open)?.kind === "date" ? (
+                <DayPicker value={null} today={today} onPick={(day) => set(menu.open!, day)} />
+              ) : (
+                (defOf(menu.open)?.values ?? []).map((v) => (
+                  <Item key={v} checked={false} onClick={() => set(menu.open!, v)}>
+                    {v}
+                  </Item>
+                ))
+              )}
             </>
           )}
         </Menu>

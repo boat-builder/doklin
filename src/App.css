@@ -5593,6 +5593,104 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-2);
 }
 
+/* A date tag's picker: words, then a month's calendar. */
+.day-picker {
+  padding: 2px 2px 4px;
+}
+
+.day-picker-words.modal-field-input {
+  font-size: var(--fs-sm);
+}
+
+.day-picker-said {
+  min-height: 16px;
+  margin: 4px 2px 6px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-picker-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.day-picker-month {
+  flex: 1;
+  text-align: center;
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.day-picker-turn {
+  width: 26px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.day-picker-turn:hover {
+  background: var(--hover);
+}
+
+.day-picker-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.day-picker-weekday {
+  padding: 2px 0;
+  text-align: center;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.day-picker-day {
+  width: 100%;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.day-picker-day:hover,
+.day-picker-day:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.day-picker-day:focus-visible {
+  border-color: var(--accent-ring);
+}
+
+.day-picker-day.is-today {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.day-picker-day.is-named {
+  background: var(--accent-wash);
+}
+
+.day-picker-day.is-held,
+.day-picker-day.is-held:hover {
+  background: var(--accent);
+  color: var(--on-fill);
+}
+
 .sidebar-menu-item.tag-menu-item:disabled:hover {
   background: transparent;
 }
@@ -5691,6 +5789,34 @@ body.tree-dragging.tree-drag-invalid * {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.tags-page-takes {
+  color: var(--text-2);
+}
+
+/* *New tag*'s *It takes*: values, or a day. */
+.tag-kinds {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+
+.tag-kind {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tag-kind.is-on {
+  background: var(--sheet);
+  color: var(--text-1);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .tag-chip.is-value {

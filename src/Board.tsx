@@ -36,7 +36,8 @@ import {
 } from "./boards";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { BoardFillDialog } from "./TagDialogs";
-import type { TagDef } from "./tags";
+import { todayHere } from "./docDates";
+import { isChoiceTag, noteTagOf, tagShown, type TagDef } from "./tags";
 
 const DOC_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -141,7 +142,10 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   }, [load, refreshToken]);
 
   const board = shown?.board ?? (read && read.read !== null && read.read !== "newer" ? read.read : null);
-  const def = board ? (list.find((d) => same(d.name, board.tag)) ?? null) : null;
+  // Only a tag of values makes columns: a board grouped by a tag that has
+  // since become one of another kind says so, as for a tag that is gone.
+  const named = board ? (list.find((d) => same(d.name, board.tag)) ?? null) : null;
+  const def = named && isChoiceTag(named) ? named : null;
 
   const columns = useMemo(() => {
     if (!board || !def || !read) return [];
@@ -256,7 +260,10 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
     setMenu({
       x: r.left,
       y: r.bottom + 4,
-      items: list.map((d) => ({ label: board && same(d.name, board.tag) ? `✓ ${d.name}` : d.name, onClick: () => groupBy(d) })),
+      // A board's columns are a tag's values: a date tag has none.
+      items: list
+        .filter(isChoiceTag)
+        .map((d) => ({ label: board && same(d.name, board.tag) ? `✓ ${d.name}` : d.name, onClick: () => groupBy(d) })),
     });
   };
 
@@ -370,11 +377,14 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   if (read.read === "newer") return said("This board was made by a newer version of Doklin. Update Doklin to see it.");
   if (read.read === null) return said("This folder’s boards.json isn’t one Doklin can read, so it shows as a folder.");
   if (!def) {
+    const choices = list.filter(isChoiceTag);
     return said(
-      list.length === 0
-        ? `The tag list has no tag called “${read.read.tag}”, so there are no columns. Make a tag to group the notes by.`
-        : `The tag list has no tag called “${read.read.tag}” any more. Pick another to group the notes by.`,
-      list.length > 0 && (
+      named
+        ? `${named.name} has no values to make columns of. Pick another tag to group the notes by.`
+        : choices.length === 0
+          ? `The tag list has no tag called “${read.read.tag}”, so there are no columns. Make a tag to group the notes by.`
+          : `The tag list has no tag called “${read.read.tag}” any more. Pick another to group the notes by.`,
+      choices.length > 0 && (
         <button className="board-bar-btn" data-testid="board-group" onClick={groupMenu}>
           Group by ▾
         </button>
@@ -383,14 +393,14 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   }
 
   const others = list.filter((d) => !same(d.name, def.name));
+  const today = todayHere();
   const chipsOf = (card: string) => {
     if (!holdsTags(card)) return [];
     const pairs = read.pairs.get(card.toLowerCase()) ?? [];
     return others.flatMap((d) => {
       const pair = pairs.find((p) => same(p.name, d.name));
-      if (!pair) return [];
-      const listed = d.values.find((v) => same(v, pair.value));
-      return [{ name: d.name, value: listed ?? pair.value, known: listed !== undefined }];
+      const tag = pair ? noteTagOf(d, pair.value) : null;
+      return tag ? [{ ...tag, value: tagShown(d, tag, today) }] : [];
     });
   };
 
