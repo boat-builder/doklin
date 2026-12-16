@@ -745,6 +745,27 @@ pub(crate) async fn cloud_drive_share_member(
 }
 
 #[tauri::command]
+pub(crate) async fn cloud_drive_share_rename(
+    app: AppHandle,
+    root: String,
+    id: String,
+    name: String,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_rename(&core(&app)?, root, id, name).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share_place(
+    app: AppHandle,
+    root: String,
+    id: String,
+    folder: String,
+    parent: Option<String>,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_place(&core(&app)?, root, id, folder, parent).await
+}
+
+#[tauri::command]
 pub(crate) async fn cloud_drive_share_delete(
     app: AppHandle,
     root: String,

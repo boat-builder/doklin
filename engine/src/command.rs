@@ -176,6 +176,8 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_drive_set_limits" => json(cloud::cloud_drive_set_limits(core, a.get("root")?, a.get("maxFileBytes")?, a.get("capBytes")?).await?),
         "cloud_drive_share" => json(cloud::cloud_drive_share(core, a.get("root")?, a.get("parent")?, a.get("folder")?, a.get("file")?, a.get("members")?).await?),
         "cloud_drive_share_member" => json(cloud::cloud_drive_share_member(core, a.get("root")?, a.get("id")?, a.get("memberId")?, a.get("add")?).await?),
+        "cloud_drive_share_rename" => json(cloud::cloud_drive_share_rename(core, a.get("root")?, a.get("id")?, a.get("name")?).await?),
+        "cloud_drive_share_place" => json(cloud::cloud_drive_share_place(core, a.get("root")?, a.get("id")?, a.get("folder")?, a.get("parent")?).await?),
         "cloud_drive_share_delete" => json(cloud::cloud_drive_share_delete(core, a.get("root")?, a.get("id")?).await?),
         "cloud_drive_share_restore" => json(cloud::cloud_drive_share_restore(core, a.get("root")?, a.get("id")?).await?),
         "cloud_drive_upload" => json(cloud::cloud_drive_upload(core, a.get("root")?, a.get("space")?, a.get("path")?, a.get("file")?, a.get("folder")?, a.get("name")?, a.get("ifRev")?, a.get("keepBoth")?, a.get("restore")?)?),

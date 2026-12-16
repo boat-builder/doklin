@@ -1463,6 +1463,29 @@ pub async fn cloud_drive_share_member(
     drive_of(core, &root)?.change(if add { "PUT" } else { "DELETE" }, &path, None).await
 }
 
+/// Rename a Drive share, for everyone it is shared with: anyone who can
+/// open it may.
+pub async fn cloud_drive_share_rename(core: &Arc<Core>, root: String, id: String, name: String) -> Asked<Value> {
+    drive_of(core, &root)?.change("PATCH", &format!("spaces/{}", seg(&id)), Some(json!({ "name": name }))).await
+}
+
+/// Put a Drive share in another folder of the section it sits in (`folder`
+/// "" the top), or with `parent` in a folder of another place it may sit
+/// in: its section's people's to do.
+pub async fn cloud_drive_share_place(
+    core: &Arc<Core>,
+    root: String,
+    id: String,
+    folder: String,
+    parent: Option<String>,
+) -> Asked<Value> {
+    let mut body = json!({ "folder": folder });
+    if let Some(parent) = parent {
+        body["parent"] = json!(parent);
+    }
+    drive_of(core, &root)?.change("PATCH", &format!("spaces/{}", seg(&id)), Some(body)).await
+}
+
 /// Delete a Drive share for everyone: kept thirty days, to restore.
 pub async fn cloud_drive_share_delete(core: &Arc<Core>, root: String, id: String) -> Asked<Value> {
     drive_of(core, &root)?.change("DELETE", &format!("spaces/{}", seg(&id)), None).await

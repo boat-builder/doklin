@@ -2035,6 +2035,8 @@ pub fn run() {
             cloud::cloud_drive_set_limits,
             cloud::cloud_drive_share,
             cloud::cloud_drive_share_member,
+            cloud::cloud_drive_share_rename,
+            cloud::cloud_drive_share_place,
             cloud::cloud_drive_share_delete,
             cloud::cloud_drive_share_restore,
             cloud::cloud_drive_upload,
