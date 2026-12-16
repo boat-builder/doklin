@@ -1,21 +1,34 @@
 // The Drive's routes for a person's device and a browser's sign-in: the
 // store for files that are not documents, beside the file lists and never in
-// them. `D` is `/api/drive`, Library's Drive, which everyone here can open.
-// An agent's bearer never reaches these (api.ts); its own routes are
-// agentDrive.ts. A browser is answered on every one of them (`ALSO`,
-// web.ts), so no GET here changes anything: *seen* is a POST of its own.
+// them. `D` is `/api/drive` for Library's Drive, which everyone here can
+// open, and `/api/spaces/<id>/drive` for a private library's or a My files',
+// behind the documents' gate (api.ts). An agent's bearer never reaches these;
+// its own routes are agentDrive.ts. A browser is answered on every one of
+// them (`ALSO`, web.ts), so no GET here changes anything: *seen* is a POST
+// of its own.
 //
 //   GET    D/folders                 {folders}: every live folder of the section
 //   POST   D/folders                 {parent, name} → 201 {folder}; 409 {code: "exists"}
 //   PATCH  D/folders/<id>            {name?, parent?} → {folder}: rename, or move inside the section
+//   DELETE D/folders/<id>            {deleted: {folders, files}}: it and everything in it
+//   POST   D/folders/<id>/restore    {folder, restored: {folders, files}, rest?}
+//   POST   D/folders/<id>/move       {to: {space, folder}} → {folder}: to another section
 //   GET    D/list?folder=<id>[&after=]   {folder: {id, name, trail}, folders, files, next?}: what is
 //                                    directly in it ("" the top), files by name, a page at a time;
-//                                    the folders on the first page
+//                                    the folders on the first page. A deleted folder's: what its
+//                                    delete took
+//   GET    D/deleted[?after=]        {folders, files, next?}: Recently deleted, newest first
 //   GET    D/files/<id>              {file, trail, usedIn, links}
 //   PATCH  D/files/<id>              {name?, folder?} → {file}: rename, or move inside the section
+//   DELETE D/files/<id>              {file}, in Recently deleted
+//   POST   D/files/<id>/restore      {file, rest?}
+//   POST   D/files/<id>/move         {to: {space, folder}} → {file}: to another section
 //   GET    D/files/<id>/versions[?after=]   {versions, next?}: newest first
 //   GET    D/files/<id>/bytes[?v=<n>]       the bytes, with ranges (driveBytes.ts)
 //   POST   D/files/<id>/current      {version, ifRev} → {file}: an older version made the newest
+//   POST   D/files/<id>/links        {kind: "download" | "view", version?, hours?} → 201 {link},
+//                                    with its address, told this once (driveLinks.ts)
+//   DELETE D/links/<id>              204: revoked
 //   POST   D/seen                    {file, version} → 204: the caller opened that version
 //   POST   D/uploads                 {file} | {folder, name}, size, sha256?, ifRev?, keepBoth?,
 //                                    restore? → 201 {upload} | 200 {unchanged: true, file}
@@ -34,6 +47,7 @@ import type { Auth } from "./auth";
 import { sentAgain } from "./changes";
 import { Refusal } from "./commit";
 import { serveBytes } from "./driveBytes";
+import { deleteFile, deleteFolder, listDeleted, restoreFile, restoreFolder } from "./driveDeleted";
 import {
   fileById,
   listFolder,
@@ -53,6 +67,8 @@ import {
   type DriveCaller,
   type DriveSection,
 } from "./driveFiles";
+import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
+import { moveFile, moveFolder } from "./driveMoves";
 import { commitUpload, dropUpload, putPart, readUpload, startUpload, type Asked, type Claim } from "./driveUploads";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
@@ -116,6 +132,23 @@ function claimOf(body: Record<string, unknown>): Claim | Refusal | null {
   return name instanceof Refusal ? name : { folder, name };
 }
 
+/** Another section's Drive, when the caller can open it: where a move to
+ *  another section goes. Null for one they cannot, as for one that is not. */
+export type OpenSection = (space: string) => Promise<DriveSection | null>;
+
+/** Where a move to another section goes, as its body says: `{to: {space,
+ *  folder}}`, `space` "" for Library and `folder` "" for the top. */
+async function destinationOf(body: Record<string, unknown>, open: OpenSection): Promise<{ section: DriveSection; folder: string } | Refusal> {
+  const to = body.to;
+  if (to === null || typeof to !== "object" || typeof (to as { space?: unknown }).space !== "string") {
+    return new Refusal(400, 'Say where it goes: {to: {space, folder}}, space "" for Library and folder "" for the top.');
+  }
+  const folder = folderOf((to as { folder?: unknown }).folder);
+  if (folder instanceof Refusal) return folder;
+  const section = await open((to as { space: string }).space);
+  return section ? { section, folder } : notFound();
+}
+
 export async function handleDrive(
   request: Request,
   env: Env,
@@ -123,8 +156,9 @@ export async function handleDrive(
   rest: readonly string[],
   auth: Auth,
   section: DriveSection,
+  open: OpenSection,
 ): Promise<Response> {
-  const answer = await route(request, env, url, rest, { id: auth.memberId, person: auth.memberId }, section);
+  const answer = await route(request, env, url, rest, { id: auth.memberId, person: auth.memberId }, section, open);
   return answer instanceof Refusal ? refuse(answer) : answer;
 }
 
@@ -135,10 +169,12 @@ async function route(
   rest: readonly string[],
   caller: DriveCaller,
   section: DriveSection,
+  open: OpenSection,
 ): Promise<Response | Refusal> {
   const method = request.method;
   const [what, id, sub, n] = rest;
   const db = await dbOf(env);
+  const again = sentAgain(request);
 
   if (what === "folders" && rest.length === 1) {
     if (method === "GET") return json({ folders: await listFolders(db, section) });
@@ -147,13 +183,34 @@ async function route(
     if (!body) return badBody();
     const parent = folderOf(body.parent);
     if (parent instanceof Refusal) return parent;
-    const made = await makeFolder(db, section, caller, parent, body.name, sentAgain(request));
+    const made = await makeFolder(db, section, caller, parent, body.name, again);
     return made instanceof Refusal ? made : json({ folder: toFolder(made) }, 201);
   }
 
-  if (what === "folders" && rest.length === 2) {
-    if (method !== "PATCH") return methodNotAllowed();
+  if (what === "folders" && rest.length === 3) {
+    if (method !== "POST") return methodNotAllowed();
     if (!DRIVE_FOLDER_ID_RE.test(id)) return notFound();
+    if (sub === "restore") {
+      const back = await restoreFolder(db, section, caller, id);
+      if (back instanceof Refusal) return back;
+      return json({ folder: toFolder(back.folder), restored: back.restored, ...(back.rest ? { rest: back.rest } : {}) });
+    }
+    if (sub !== "move") return notFound();
+    const body = await readJsonObject(request);
+    if (!body) return badBody();
+    const to = await destinationOf(body, open);
+    if (to instanceof Refusal) return to;
+    const moved = await moveFolder(db, section, to.section, caller, id, { parent: to.folder });
+    return moved instanceof Refusal ? moved : json({ folder: toFolder(moved) });
+  }
+
+  if (what === "folders" && rest.length === 2) {
+    if (!DRIVE_FOLDER_ID_RE.test(id)) return notFound();
+    if (method === "DELETE") {
+      const gone = await deleteFolder(db, section, caller, id, again);
+      return gone instanceof Refusal ? gone : json({ deleted: { folders: gone.folders, files: gone.files } });
+    }
+    if (method !== "PATCH") return methodNotAllowed();
     const body = await readJsonObject(request);
     if (!body) return badBody();
     const parent = body.parent === undefined ? undefined : folderOf(body.parent);
@@ -176,10 +233,31 @@ async function route(
     });
   }
 
+  if (what === "deleted" && rest.length === 1) {
+    if (method !== "GET") return methodNotAllowed();
+    const listing = await listDeleted(db, section, caller, url.searchParams.get("after"));
+    if (listing instanceof Refusal) return listing;
+    return json({
+      folders: listing.folders.map(toFolder),
+      files: listing.files.map((f) => toFile(f, caller)),
+      ...(listing.next === undefined ? {} : { next: listing.next }),
+    });
+  }
+
+  if (what === "links" && rest.length === 2) {
+    if (method !== "DELETE") return methodNotAllowed();
+    if (!DRIVE_LINK_ID_RE.test(id)) return notFound();
+    return (await revokeLink(db, section, id)) ? new Response(null, { status: 204 }) : notFound();
+  }
+
   if (what === "files" && rest.length >= 2 && rest.length <= 3) {
     if (!DRIVE_FILE_ID_RE.test(id)) return notFound();
 
     if (sub === undefined) {
+      if (method === "DELETE") {
+        const gone = await deleteFile(db, section, caller, id, again);
+        return gone instanceof Refusal ? gone : json({ file: toFile(gone, caller) });
+      }
       if (method === "PATCH") {
         const body = await readJsonObject(request);
         if (!body) return badBody();
@@ -192,7 +270,31 @@ async function route(
       const file = await fileById(db, section, caller, id);
       if (!file) return notFound();
       const at = await whereIs(db, section, file.folder);
-      return json({ file: toFile(file, caller), trail: at?.trail ?? [], usedIn: [], links: [] });
+      return json({ file: toFile(file, caller), trail: at?.trail ?? [], usedIn: [], links: await listLinks(db, section, id) });
+    }
+
+    if (sub === "restore") {
+      if (method !== "POST") return methodNotAllowed();
+      const back = await restoreFile(db, section, caller, id);
+      return back instanceof Refusal ? back : json({ file: toFile(back.file, caller), ...(back.rest ? { rest: back.rest } : {}) });
+    }
+
+    if (sub === "move") {
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const to = await destinationOf(body, open);
+      if (to instanceof Refusal) return to;
+      const moved = await moveFile(db, section, to.section, caller, id, { folder: to.folder });
+      return moved instanceof Refusal ? moved : json({ file: toFile(moved, caller) });
+    }
+
+    if (sub === "links") {
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const link = await makeLink(db, section, caller, url.origin, id, { kind: body.kind, version: body.version, hours: body.hours }, again);
+      return link instanceof Refusal ? link : json({ link }, 201);
     }
 
     if (sub === "versions") {
@@ -222,7 +324,7 @@ async function route(
       if (version === null || ifRev === null) {
         return new Refusal(400, "Say which version to make current, and ifRev, the number of the version that is current now.");
       }
-      const made = await makeCurrent(db, section, caller, id, version, ifRev, sentAgain(request));
+      const made = await makeCurrent(db, section, caller, id, version, ifRev, again);
       return made instanceof Refusal ? made : json({ file: toFile(made, caller) });
     }
     return notFound();

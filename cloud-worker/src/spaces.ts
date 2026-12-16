@@ -51,6 +51,7 @@
 // lists the two apart (`members`, `agents`).
 
 import type { Auth } from "./auth";
+import { driveRowsGo, eraseDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { makeSection, readHead } from "./files";
 import { AGENT_ID_RE, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
@@ -279,6 +280,30 @@ export async function openSpace(env: Env, auth: Auth, id: string): Promise<Space
     const space = await readSpace(db, auth, id);
     return space && space.deletedAt === undefined ? space : ("none" as const);
   });
+}
+
+/**
+ * Whether somebody can open a section now, asked of the rows and of nobody's
+ * credential: `who` is a person's id, or an agent's, which opens what its
+ * person does (a workspace agent, Library and the private libraries it is
+ * on). "" is Library, which everyone here opens. For what was made by
+ * somebody and is honoured only while they could still reach it (a Drive
+ * link, driveLinks.ts).
+ */
+export async function canOpen(db: D1Database, who: string, space: string): Promise<boolean> {
+  let as = who;
+  if (AGENT_ID_RE.test(who)) {
+    const agent = await db.prepare("SELECT member_id FROM agents WHERE id = ?1").bind(who).first<{ member_id: string | null }>();
+    if (!agent) return false;
+    as = agent.member_id ?? who;
+  }
+  if (MEMBER_ID_RE.test(as)) {
+    const here = await db.prepare("SELECT 1 AS here FROM members WHERE id = ?1 AND disabled = 0").bind(as).first();
+    if (!here) return false;
+  }
+  if (space === "") return true;
+  const row = await db.prepare(ONE_SQL).bind(as, space).first<SpaceRow>();
+  return row !== null && row.deleted_at == null;
 }
 
 /** A deleted space, for whoever can restore it: for a share somebody who can
@@ -714,11 +739,13 @@ const SUB_CTE = `WITH RECURSIVE sub(id) AS (
     UNION
     SELECT c.id FROM sub s JOIN spaces c ON c.parent = s.id)`;
 
-/** Whether a space holds anything: a file of its own, or a share. */
+/** Whether a space holds anything: a file of its own, a share, or a Drive
+ *  file, live or deleted. */
 async function holdsAnything(db: D1Database, id: string): Promise<boolean> {
   const child = await db.prepare("SELECT 1 AS there FROM spaces WHERE parent = ? LIMIT 1").bind(id).first();
   if (child) return true;
-  return ((await readHead(db, id))?.files ?? 0) > 0;
+  if (((await readHead(db, id))?.files ?? 0) > 0) return true;
+  return ((await db.prepare("SELECT files FROM drive_sections WHERE space_id = ?").bind(id).first<number>("files")) ?? 0) > 0;
 }
 
 /**
@@ -885,7 +912,8 @@ export async function adoptTeam(env: Env, auth: Auth, id: string): Promise<Space
  * is — `calls` is how many it may make to the bucket, `spent` how many it
  * made — and the caller repeats while `remaining`. A space's rows go in the
  * round that empties it, never before: the rows are how the next round
- * finds it.
+ * finds it. Its Drive goes with it, by its rows (driveSweep.ts): the
+ * uploads under way, the objects its versions name, then its rows.
  */
 export async function eraseSpace(
   env: Env,
@@ -916,8 +944,14 @@ export async function eraseSpace(
       empty = keys.length === 0 || (!batch.truncated && keys.length < 1000);
     }
     if (!empty) return { purged, remaining: true, spent };
+    const drive = await withDb(env, (db) => eraseDrive(env, db, one, calls - spent));
+    if (drive === null) return null;
+    spent += drive.spent;
+    purged += drive.purged;
+    if (!drive.done) return { purged, remaining: true, spent };
     const done = await withDb(env, (db) =>
       db.batch([
+        ...driveRowsGo(db, one),
         db.prepare("DELETE FROM leases WHERE space_id = ?").bind(one),
         db.prepare("UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?").bind(one),
         ...["files", "pages", "mounts", "search_text", "links", "tags", "search_at", "sections"].map((table) =>

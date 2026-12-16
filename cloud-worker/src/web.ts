@@ -224,13 +224,16 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
 
   ["GET", /^usage$/],
 
-  // The Drive (drive.ts), whole: a browser shows it as a Mac does. Its GETs
-  // change nothing: what a person has seen of a file is a POST of its own.
-  ["GET", /^drive\/.+$/],
-  ["POST", /^drive\/.+$/],
-  ["PUT", /^drive\/.+$/],
-  ["PATCH", /^drive\/.+$/],
-  ["DELETE", /^drive\/.+$/],
+  // The Drive (drive.ts), whole, in Library and in every space that has
+  // one: a browser shows it as a Mac does. Its GETs change nothing: what a
+  // person has seen of a file is a POST of its own. And its limits, the
+  // superadmin's to set in the Cloud panel.
+  ["GET", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
+  ["POST", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
+  ["PUT", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
+  ["PATCH", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
+  ["DELETE", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
+  ["PUT", /^settings\/drive$/],
 ];
 
 /** Whether a browser's sign-in is answered on a route outside /api/web. */

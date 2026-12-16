@@ -13,6 +13,7 @@
 // skips R2 and writes its batch; once `done` it answers what it answered.
 
 import { Refusal } from "./commit";
+import { remakeAbove, type Remade } from "./driveDeleted";
 import {
   SOMEBODY,
   currentOf,
@@ -22,6 +23,8 @@ import {
   fitProblem,
   folderByName,
   folderGuard,
+  foldersGuard,
+  heldByAnother,
   keepBothName,
   keyOf,
   nameGuard,
@@ -30,6 +33,7 @@ import {
   newVersionId,
   notFound,
   seenWrite,
+  TOO_MANY_FOLDERS,
   takenRefusal,
   toFile,
   toVersion,
@@ -40,15 +44,13 @@ import {
   type FileRow,
 } from "./driveFiles";
 import { bucketOf } from "./driveBytes";
+import { removeLetGo } from "./driveSweep";
 import { extOf } from "./driveTypes";
 import type { Env } from "./env";
-import { DRIVE_CAP_BYTES, DRIVE_MAX_FILE_BYTES, DRIVE_PART_BYTES, driveKey } from "./layout";
+import { driveKey } from "./layout";
+import { DRIVE_PART_BYTES, readDriveLimits, sayBytes } from "./limits";
 import { findSuperadmin } from "./members";
-import type { DriveCommitted, DriveUpload } from "./wire";
-
-/** What the Drive takes: the largest file, what every section's Drive may
- *  hold together, and an upload's part. */
-const DRIVE_LIMITS = { maxFileBytes: DRIVE_MAX_FILE_BYTES, capBytes: DRIVE_CAP_BYTES, partBytes: DRIVE_PART_BYTES } as const;
+import type { DriveCommitted, DriveLimits, DriveUpload } from "./wire";
 
 /** How often a commit goes round when its batch finds things changed under
  *  it: each round answers the question it lost to, or writes. */
@@ -64,18 +66,10 @@ export type Asked = { sha256?: string; ifRev?: number; force: boolean; keepBoth:
 
 type Decided =
   | { kind: "new"; folder: string; trail: Crumb[]; name: string; keptBoth: boolean }
-  | { kind: "version"; file: FileRow; restoredAs: string | null }
+  | { kind: "version"; file: FileRow; restore: (Remade & { name: string }) | null }
   | { kind: "unchanged"; file: FileRow };
 
 const gone = (): Refusal => new Refusal(404, "That upload is gone. Start it again.", { code: "upload_gone" });
-
-/** A size as a sentence says one: decimal units, one decimal at most. */
-function sayBytes(bytes: number): string {
-  for (const [unit, size] of [["GB", 1e9], ["MB", 1e6], ["KB", 1e3]] as const) {
-    if (bytes >= size) return `${Math.round((bytes / size) * 10) / 10} ${unit}`;
-  }
-  return `${bytes} bytes`;
-}
 
 /** A time as a sentence to an agent says one, in UTC: the clock, and
  *  whether it is today's or which day's. */
@@ -103,23 +97,23 @@ const superadminWords = async (env: Env): Promise<string> => {
 const usedBytes = async (db: D1Database): Promise<number> =>
   (await db.prepare("SELECT COALESCE(SUM(bytes), 0) AS used FROM drive_sections").first<number>("used")) ?? 0;
 
-async function fullRefusal(env: Env, db: D1Database): Promise<Refusal> {
+async function fullRefusal(env: Env, db: D1Database, limits: DriveLimits): Promise<Refusal> {
   const used = await usedBytes(db);
   return new Refusal(
     413,
-    `This workspace's Drive is full: it holds ${sayBytes(used)} of ${sayBytes(DRIVE_LIMITS.capBytes)}. Its ${await superadminWords(env)} can raise the limit, and files in Recently deleted still count.`,
-    { code: "full", used, capBytes: DRIVE_LIMITS.capBytes },
+    `This workspace's Drive is full: it holds ${sayBytes(used)} of ${sayBytes(limits.capBytes)}. Its ${await superadminWords(env)} can raise the limit, and files in Recently deleted still count.`,
+    { code: "full", used, capBytes: limits.capBytes },
   );
 }
 
 /** Why a file of this size is not taken, or null. */
-async function sizeProblem(env: Env, name: string, size: number): Promise<Refusal | null> {
+async function sizeProblem(env: Env, limits: DriveLimits, name: string, size: number): Promise<Refusal | null> {
   if (size === 0) return new Refusal(400, `${name} is empty, so there is nothing to upload.`);
-  if (size <= DRIVE_LIMITS.maxFileBytes) return null;
+  if (size <= limits.maxFileBytes) return null;
   return new Refusal(
     413,
-    `${name} is ${sayBytes(size)}. The largest file this workspace's Drive takes is ${sayBytes(DRIVE_LIMITS.maxFileBytes)}; its ${await superadminWords(env)} can change that.`,
-    { code: "too_large", size, maxFileBytes: DRIVE_LIMITS.maxFileBytes },
+    `${name} is ${sayBytes(size)}. The largest file this workspace's Drive takes is ${sayBytes(limits.maxFileBytes)}; its ${await superadminWords(env)} can change that.`,
+    { code: "too_large", size, maxFileBytes: limits.maxFileBytes },
   );
 }
 
@@ -186,15 +180,16 @@ async function decide(
       const who = row.deleted_by === null ? SOMEBODY : ((await namesFor(db, [row.deleted_by])).get(row.deleted_by) ?? SOMEBODY);
       return new Refusal(409, `${who} deleted ${row.name}.`, { code: "deleted", ...(await current(row)) });
     }
-    const at = await whereIs(db, section, row.folder);
-    if (!at) return notFound();
-    if (!at.live) return new Refusal(409, `Restore the folder ${at.trail[at.trail.length - 1].name} first.`, { code: "parent_deleted" });
-    const taken = (await fileByName(db, section, caller, row.folder, row.name)) ?? (await folderByName(db, section, row.folder, row.name));
-    return { kind: "version", file: row, restoredAs: taken ? await keepBothName(db, section, row.folder, row.name) : row.name };
+    // Its restore never needs its folder restored first: the folders above
+    // it that are deleted are taken or made again, as any restore's are.
+    const to = await remakeAbove(db, section, caller, row.folder, now);
+    const taken = to.made === 0 && (await heldByAnother(db, section, to.folder, row.name, row.id));
+    const name = taken ? await keepBothName(db, section, to.folder, row.name) : row.name;
+    return fitProblem(to.trail, name, "file") ?? { kind: "version", file: row, restore: { ...to, name } };
   }
 
   // Rows 4 to 9.
-  const version: Decided = { kind: "version", file: row, restoredAs: null };
+  const version: Decided = { kind: "version", file: row, restore: null };
   if (asked.sha256 !== undefined && asked.sha256 === row.sha256) return { kind: "unchanged", file: row };
   if (agent && asked.force) return version;
   if (asked.ifRev === row.n) return version;
@@ -238,7 +233,7 @@ type UploadRow = {
   answer: string | null;
 };
 
-const partsOf = (size: number): number => Math.ceil(size / DRIVE_LIMITS.partBytes);
+const partsOf = (size: number): number => Math.ceil(size / DRIVE_PART_BYTES);
 
 /** An upload its maker reaches: anybody else's, another section's and a
  *  dropped one are one answer. */
@@ -250,6 +245,12 @@ async function uploadOf(db: D1Database, section: DriveSection, caller: DriveCall
   return row && row.space_id === section.space && row.by_id === caller.id ? row : null;
 }
 
+/** The section an upload was made in, for its maker alone: an agent names
+ *  an upload by its id, and the id says nothing of where. */
+export async function uploadSpace(db: D1Database, caller: DriveCaller, id: string): Promise<string | null> {
+  return db.prepare("SELECT space_id FROM drive_uploads WHERE id = ?1 AND by_id = ?2").bind(id, caller.id).first<string>("space_id");
+}
+
 const receivedRead = (db: D1Database, id: string): D1PreparedStatement =>
   db.prepare("SELECT n FROM drive_parts WHERE upload = ?1 ORDER BY n").bind(id);
 
@@ -257,7 +258,7 @@ const toUpload = (row: Pick<UploadRow, "id" | "file" | "size" | "state">, receiv
   id: row.id,
   file: row.file,
   size: row.size,
-  partBytes: DRIVE_LIMITS.partBytes,
+  partBytes: DRIVE_PART_BYTES,
   parts: partsOf(row.size),
   received,
   state: row.state,
@@ -280,9 +281,10 @@ async function ready(
 ): Promise<Decided | Refusal> {
   const decided = await decide(db, section, caller, claim, asked, now);
   if (decided instanceof Refusal) return decided;
-  const unfit = await sizeProblem(env, decided.kind === "new" ? decided.name : decided.file.name, size);
+  const limits = await readDriveLimits(db);
+  const unfit = await sizeProblem(env, limits, decided.kind === "new" ? decided.name : decided.file.name, size);
   if (unfit) return unfit;
-  if (decided.kind !== "unchanged" && (await usedBytes(db)) + size > DRIVE_LIMITS.capBytes) return fullRefusal(env, db);
+  if (decided.kind !== "unchanged" && (await usedBytes(db)) + size > limits.capBytes) return fullRefusal(env, db, limits);
   return decided;
 }
 
@@ -371,7 +373,7 @@ export async function putPart(
     const { results } = await receivedRead(db, id).all<{ n: number }>();
     return { n, received: results.map((r) => r.n) };
   }
-  const length = n < parts ? DRIVE_LIMITS.partBytes : row.size - DRIVE_LIMITS.partBytes * (parts - 1);
+  const length = n < parts ? DRIVE_PART_BYTES : row.size - DRIVE_PART_BYTES * (parts - 1);
   if (!request.body || request.headers.get("content-length") !== String(length)) {
     return new Refusal(400, `Part ${n} of this upload is exactly ${length} bytes long, sent with its Content-Length.`);
   }
@@ -397,18 +399,17 @@ export async function putPart(
  * removal the bucket refuses is no error: its key stays noted
  * (`drive_leftovers`, written by the batch that let go of the upload).
  */
-async function dropBytes(env: Env, db: D1Database, row: Pick<UploadRow, "id" | "file" | "r2_upload" | "state">): Promise<void> {
+async function dropBytes(env: Env, db: D1Database, row: Pick<UploadRow, "id" | "file" | "r2_upload" | "state">, now: number): Promise<void> {
   const key = driveKey(`${row.file}/${row.id}`);
-  try {
-    if (row.state === "open") {
-      await bucketOf(env).resumeMultipartUpload(key, row.r2_upload).abort();
-      return;
-    }
-    await bucketOf(env).delete(key);
-  } catch {
+  if (row.state !== "open") {
+    await removeLetGo(env, db, [key], now, true);
     return;
   }
-  await db.prepare("DELETE FROM drive_leftovers WHERE key = ?1").bind(key).run();
+  // An upload R2 holds no more is as good as aborted.
+  await bucketOf(env)
+    .resumeMultipartUpload(key, row.r2_upload)
+    .abort()
+    .catch(() => undefined);
 }
 
 /** Notes a stored upload's key as left over, in the batch that lets go of
@@ -433,7 +434,7 @@ export async function dropUpload(env: Env, db: D1Database, section: DriveSection
   const row = dropped.results[0];
   if (!row) return;
   await db.prepare("DELETE FROM drive_parts WHERE upload = ?1").bind(id).run();
-  await dropBytes(env, db, row);
+  await dropBytes(env, db, row, now);
 }
 
 /* ---------- The commit ---------- */
@@ -513,7 +514,8 @@ export async function commitUpload(
     const aimed = claim ?? (row.name === "" ? { file: row.file } : { folder: row.folder, name: row.name });
     const decided = await decide(db, section, caller, aimed, asked, now);
     if (decided instanceof Refusal) return decided;
-    const unfit = await sizeProblem(env, decided.kind === "new" ? decided.name : decided.file.name, row.size);
+    const limits = await readDriveLimits(db);
+    const unfit = await sizeProblem(env, limits, decided.kind === "new" ? decided.name : decided.file.name, row.size);
     if (unfit) return unfit;
 
     if (decided.kind === "unchanged") {
@@ -526,7 +528,7 @@ export async function commitUpload(
         if (driveFailed(e) !== "stale") throw e;
         continue;
       }
-      await dropBytes(env, db, row);
+      await dropBytes(env, db, row, now);
       return answer;
     }
 
@@ -544,13 +546,13 @@ export async function commitUpload(
         ? row.file
         : newDriveFileId();
     const n = base ? base.n + 1 : 1;
-    const name = decided.kind === "new" ? decided.name : (decided.restoredAs ?? decided.file.name);
-    const restoring = decided.kind === "version" && decided.restoredAs !== null;
-    const placed = base && !restoring ? { by: base.placed_by, at: base.placed_at } : { by: caller.id, at: now };
+    const restore = decided.kind === "version" ? decided.restore : null;
+    const name = decided.kind === "new" ? decided.name : (restore?.name ?? decided.file.name);
+    const placed = base && !restore ? { by: base.placed_by, at: base.placed_at } : { by: caller.id, at: now };
     const file: FileRow = {
       space_id: section.space,
       id: fileId,
-      folder: decided.kind === "new" ? decided.folder : decided.file.folder,
+      folder: decided.kind === "new" ? decided.folder : (restore?.folder ?? decided.file.folder),
       name,
       name_key: keyOf(name),
       ext: extOf(name),
@@ -567,6 +569,7 @@ export async function commitUpload(
       placed_at: placed.at,
       deleted_at: null,
       deleted_by: null,
+      deleted_with: null,
       seen: caller.person === null ? null : n,
     };
     const answer: Committed = {
@@ -576,7 +579,7 @@ export async function commitUpload(
         version: toVersion({ id, n, size: row.size, sha256, by_id: caller.id, at: now, made_from: null }),
         created: !base,
         ...(decided.kind === "new" && decided.keptBoth ? { keptBoth: true as const } : {}),
-        ...(restoring ? { restored: true as const } : {}),
+        ...(restore ? { restored: true as const } : {}),
         usedIn: [],
       },
     };
@@ -591,22 +594,24 @@ export async function commitUpload(
                SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM drive_files
                                            WHERE space_id = ?1 AND id = ?2 AND n = ?3 AND folder = ?4 AND name = ?5 AND (deleted_at IS NOT NULL) = ?6)`,
             )
-            .bind(section.space, fileId, base.n, base.folder, base.name, restoring ? 1 : 0),
+            .bind(section.space, fileId, base.n, base.folder, base.name, restore ? 1 : 0),
           db
             .prepare("UPDATE drive_files SET n = ?3, version_id = ?4, size = ?5, sha256 = ?6, by_id = ?7, at = ?8 WHERE space_id = ?1 AND id = ?2")
             .bind(section.space, fileId, n, id, row.size, sha256, caller.id, now),
-          // Restored with this version: back under its name, or a "Keep both" one.
-          ...(restoring
+          // Restored with this version: back where it was, the folders above
+          // it taken or made again, under its name or a "Keep both" one.
+          ...(restore
             ? [
-                ...folderGuard(db, section, file.folder),
+                ...(restore.made > 0 ? [foldersGuard(db, section, restore.made)] : []),
+                ...restore.writes,
                 nameGuard(db, section, file.folder, name, fileId),
                 db
                   .prepare(
-                    `UPDATE drive_files SET name = ?3, name_key = ?4, ext = ?5, placed_by = ?6, placed_at = ?7,
+                    `UPDATE drive_files SET folder = ?3, name = ?4, name_key = ?5, ext = ?6, placed_by = ?7, placed_at = ?8,
                             deleted_at = NULL, deleted_by = NULL, deleted_with = NULL
                       WHERE space_id = ?1 AND id = ?2`,
                   )
-                  .bind(section.space, fileId, name, file.name_key, file.ext, caller.id, now),
+                  .bind(section.space, fileId, file.folder, name, file.name_key, file.ext, caller.id, now),
               ]
             : []),
         ]
@@ -627,7 +632,7 @@ export async function commitUpload(
         // The cap, against the bytes versions hold: uploads under way do not count.
         db
           .prepare("INSERT INTO guard_fail (full) SELECT 1 WHERE (SELECT COALESCE(SUM(bytes), 0) FROM drive_sections) + ?1 > ?2")
-          .bind(row.size, DRIVE_LIMITS.capBytes),
+          .bind(row.size, limits.capBytes),
         ...writes,
         db
           .prepare(
@@ -646,7 +651,10 @@ export async function commitUpload(
       ]);
     } catch (e) {
       const failed = driveFailed(e);
-      if (failed === "full") return fullRefusal(env, db);
+      if (failed === "full") {
+        // The cap, or the folders a restore would make past what a section holds.
+        return (await usedBytes(db)) + row.size > limits.capBytes ? fullRefusal(env, db, limits) : new Refusal(400, TOO_MANY_FOLDERS);
+      }
       if (failed === null) throw e;
       // Something changed under it: the next round answers the question it
       // lost to, with the bytes still held.

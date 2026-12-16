@@ -184,6 +184,13 @@
 //   in them (drive.ts lists its routes):
 //
 //   *      /api/drive/…              Library's Drive, for anyone
+//   *      /api/spaces/<id>/drive/…  a private library's Drive, or a My files': the same routes,
+//                                    behind the gate. A document's share has none: 404
+//   GET    /api/drive/open/<secret>/<name>   no bearer: a link's bytes, also HEAD (driveLinks.ts)
+//   GET    /api/drive/storage        superadmin; what the Drive holds, by state, by section and
+//                                    by who uploaded (driveStorage.ts)
+//   PUT    /api/settings/drive       superadmin; {maxFileBytes?, capBytes?} → {limits}: the
+//                                    largest file the Drive takes and what it holds
 //
 //   The browser version. A browser's sign-in is answered under /api/web and on the
 //   routes above that web.ts lists — the reads it is built from, people, devices and
@@ -198,16 +205,20 @@ import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, 
 import { randomHex } from "./crypto";
 import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
-import { handleDrive } from "./drive";
-import { LIBRARY_DRIVE } from "./driveFiles";
+import { handleDrive, type OpenSection } from "./drive";
+import { LIBRARY_DRIVE, type DriveSection } from "./driveFiles";
+import { openLink } from "./driveLinks";
+import { readStorage } from "./driveStorage";
+import { wipeDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
-import { UNKNOWN_LIMITS, cutOffsOf, isPlan, readLimits, recordCutOffs, recordUsage, setPlan, usedOf } from "./limits";
+import { UNKNOWN_LIMITS, cutOffsOf, isPlan, readDriveLimits, readLimits, recordCutOffs, recordUsage, setDriveLimits, setPlan, usedOf } from "./limits";
 import {
   AGENT_ID_RE,
   BLOB_HASH_RE,
   ID_RE,
+  DRIVE_PREFIX,
   MAX_FILE_BYTES,
   MEMBER_ID_RE,
   RESERVED_TOPS,
@@ -248,7 +259,7 @@ import {
 import { sha256Hex } from "./crypto";
 import { beatTtl, readHere, recordBeat, type Beat, type Here } from "./presence";
 import { allowed, can, refusal, type Action } from "./roles";
-import { ensureSchema, wipeSchema } from "./schema";
+import { ensureSchema, wipeSchema, withDb } from "./schema";
 import {
   addToSpace,
   adoptTeam,
@@ -324,6 +335,13 @@ export async function handleApi(
   // And the third: signing in is how a browser gets its cookie.
   if (request.method === "POST" && parts.length === 3 && parts[1] === "web" && parts[2] === "session") {
     return signIn(request, env);
+  }
+
+  // And a Drive link for another tool: its secret is what it is answered on,
+  // to whoever has it (driveLinks.ts).
+  if (parts.length === 5 && parts[1] === "drive" && parts[2] === "open") {
+    if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed();
+    return openLink(request, env, url, parts[3]);
   }
 
   // The domain's key is nobody's sign-in: it is answered on the probe and on
@@ -454,6 +472,18 @@ export async function handleApi(
     return limits === null ? noDatabase() : json({ limits });
   }
 
+  // What the Drive takes: the largest file and what it holds, the
+  // superadmin's to say as the plan is.
+  if (section === "settings" && parts.length === 3 && parts[2] === "drive") {
+    if (method !== "PUT") return methodNotAllowed();
+    if (!can(auth.role, "workspace.manage")) return notAllowed("workspace.manage");
+    const body = await readJsonObject(request);
+    if (!body) return json({ error: "invalid json body" }, 400);
+    const limits = await setDriveLimits(env, { maxFileBytes: body.maxFileBytes, capBytes: body.capBytes });
+    if (limits === null) return noDatabase();
+    return typeof limits === "string" ? json({ error: limits }, 400) : json({ limits });
+  }
+
   // Whether this domain tells phones whose app is closed (push.ts): the
   // superadmin's to say, as the plan is.
   if (section === "settings" && parts.length === 3 && parts[2] === "push") {
@@ -509,8 +539,17 @@ export async function handleApi(
 
   if (section === "spaces") return handleSpaces(request, env, url, ctx, parts, auth);
 
-  // Library's Drive: everyone here can open it.
-  if (section === "drive") return handleDrive(request, env, url, parts.slice(2), auth, LIBRARY_DRIVE);
+  if (section === "drive") {
+    // What the Drive holds: the superadmin's to see (driveStorage.ts).
+    if (parts.length === 3 && parts[2] === "storage") {
+      if (method !== "GET") return methodNotAllowed();
+      if (!can(auth.role, "workspace.manage")) return notAllowed("workspace.manage");
+      const db = await dbOf(env);
+      return json(await readStorage(db, auth.memberId, (await readDriveLimits(db)).capBytes));
+    }
+    // Library's Drive: everyone here can open it.
+    return handleDrive(request, env, url, parts.slice(2), auth, LIBRARY_DRIVE, driveSections(env, auth));
+  }
 
   if (section === "notifications") return handleNotifications(request, env, url, ctx, parts, auth);
 
@@ -543,6 +582,24 @@ export async function handleApi(
 
   return json({ error: "not found" }, 404);
 }
+
+/* ---------- The Drive's sections ---------- */
+
+/** A space's Drive, when it has one: a private library's, or a My files'.
+ *  Something shared from the documents has none. */
+const driveOf = (space: Space): DriveSection | null =>
+  space.kind === "team" || space.kind === "private" ? { space: space.id, name: space.name } : null;
+
+/** The Drives the caller can open, by their section: "" Library's, a
+ *  space's behind the gate. */
+const driveSections =
+  (env: Env, auth: Auth): OpenSection =>
+  async (space) => {
+    if (space === "") return LIBRARY_DRIVE;
+    if (!SPACE_ID_RE.test(space)) return null;
+    const opened = await openSpace(env, auth, space);
+    return opened === null || opened === "none" ? null : driveOf(opened);
+  };
 
 /* ---------- People ---------- */
 
@@ -982,10 +1039,18 @@ async function handleSpaces(
   }
 
   // The gate: one read, before anything under the space. Not being able to
-  // open it and its not existing are one answer.
-  const space = await openSpace(env, auth, id);
+  // open it and its not existing are one answer. The first upload to one's
+  // own My files makes it, as `PUT /api/spaces/private` does.
+  const firstUpload = parts[3] === "drive" && parts[4] === "uploads" && parts.length === 5 && method === "POST" && id === `p-${auth.memberId.slice(2)}`;
+  const space = firstUpload ? await ensurePrivate(env, auth) : await openSpace(env, auth, id);
   if (space === null) return noDatabase();
   if (space === "none") return json({ error: "not found" }, 404);
+
+  // Its Drive: the routes of Library's (drive.ts).
+  if (parts[3] === "drive") {
+    const drive = driveOf(space);
+    return drive ? handleDrive(request, env, url, parts.slice(4), auth, drive, driveSections(env, auth)) : json({ error: "not found" }, 404);
+  }
 
   if (parts.length === 3) {
     if (method !== "PATCH" && method !== "DELETE") return methodNotAllowed();
@@ -1324,23 +1389,56 @@ async function poll(request: Request, env: Env, auth: Auth): Promise<Response> {
  * row in it, and would otherwise cut the call off half-done. Everyone's tokens go with it, which is the intent, and so does
  * `removed_tokens`: a wiped domain has taken nobody's access away, so no Mac
  * is told to delete its copy.
+ *
+ * The Drive goes with the rest: every upload under way aborted, every object
+ * under `drive/` and `drive-thumbs/`, and its tables in the last round. It
+ * is the one caller that removes versions younger than thirty days. An
+ * object a bucket lock refuses is passed over, not asked for again in that
+ * wipe, and counted: the last answer carries `driveKept`.
  */
 async function wipeBucket(env: Env): Promise<Response> {
   let deleted = 0;
-  const finish = async (): Promise<Response> => {
-    // A database that is bound and did not empty is not done: its people and
-    // their tokens would outlive the workspace they were for. The caller
-    // repeats while `remaining`, so say so and let the next round try again.
-    const emptied = (await wipeSchema(env)) !== null;
-    return json({ wiped: true, purged: deleted, remaining: !emptied });
+  let left = WIPE_CALLS;
+  const calls = {
+    take: (): boolean => left > 0 && (left -= 1) >= 0,
+    get remaining(): number {
+      return left;
+    },
   };
-  for (let round = 0; round < 20; round += 1) {
-    const batch = await env.DATA.list({ limit: 1000 });
+  const more = (): Response => json({ wiped: true, purged: deleted, remaining: true });
+
+  // Everything but the Drive's files: a listing and a delete at a time,
+  // passing over `drive/`, whose objects a bucket lock may hold.
+  let after: string | undefined;
+  for (;;) {
+    if (!calls.take()) return more();
+    const batch = await env.DATA.list({ limit: 1000, ...(after === undefined ? {} : { startAfter: after }) });
     const keys = batch.objects.map((o) => o.key);
-    if (keys.length === 0) return finish();
-    await env.DATA.delete(keys);
-    deleted += keys.length;
-    if (!batch.truncated && batch.objects.length < 1000) return finish();
+    const rest = keys.filter((key) => !key.startsWith(DRIVE_PREFIX));
+    if (rest.length > 0) {
+      if (!calls.take()) return more();
+      await env.DATA.delete(rest);
+      deleted += rest.length;
+    }
+    if (rest.length < keys.length) after = DRIVE_PAST;
+    else if (keys.length === 0 || (!batch.truncated && keys.length < 1000)) break;
   }
-  return json({ wiped: true, purged: deleted, remaining: true });
+
+  // Then the Drive's (driveSweep.ts). Where it is between rounds is a row
+  // of D1, which goes last: a database that cannot answer is not done.
+  const drive = await withDb(env, (db) => wipeDrive(env, db, calls));
+  if (drive === null) return more();
+  deleted += drive.purged;
+  if (!drive.done) return more();
+
+  // A database that is bound and did not empty is not done: its people and
+  // their tokens would outlive the workspace they were for. The caller
+  // repeats while `remaining`, so say so and let the next round try again.
+  const emptied = (await wipeSchema(env)) !== null;
+  return json({ wiped: true, purged: deleted, remaining: !emptied, ...(emptied && drive.kept > 0 ? { driveKept: drive.kept } : {}) });
 }
+
+/** Calls to the bucket one round of the wipe makes, under Workers Free's 50. */
+const WIPE_CALLS = 40;
+/** Where a listing goes on past every key under `drive/`. */
+const DRIVE_PAST = `${DRIVE_PREFIX}\u{10ffff}`;

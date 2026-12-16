@@ -607,9 +607,9 @@ const STEPS: readonly Step[] = [
     // one, so the worker this one replaces is not disturbed.
     //
     // `drive_sections` is a row per section with a Drive (`space_id` '' is
-    // Library's), made by the first upload there: the bytes its versions
-    // hold, each stored object once, and its files, live and deleted. The
-    // cap is checked against the sum of `bytes`.
+    // Library's), made by the first upload or folder there: the bytes its
+    // versions hold, each stored object once, and its files, live and
+    // deleted. The cap is checked against the sum of `bytes`.
     //
     // A folder or a file is a row, and a name in one folder is one of
     // them, whatever its case (`name_key`, lower-cased as JavaScript does
@@ -617,6 +617,10 @@ const STEPS: readonly Step[] = [
     // take a name the other table holds fails `guard_fail`'s `clash`.
     // A deleted row holds no name. A file's id is the workspace's,
     // whichever section holds it. `placed_*` is who last named or moved it.
+    // `deleted_with` says how a row was deleted: '' itself, a folder's id
+    // when that folder's delete took it, NULL while it is live. Recently
+    // deleted is the rows deleted themselves, newest first; everything else
+    // that is deleted is found under what took it, by its folder and name.
     //
     // A file's row carries its current version's number, id, size, hash,
     // maker and time; `drive_versions` every version, each saying which
@@ -666,11 +670,12 @@ const STEPS: readonly Step[] = [
          placed_at    INTEGER NOT NULL,
          deleted_at   INTEGER,
          deleted_by   TEXT,
-         deleted_with TEXT,                     -- the folder whose delete took this one with it
+         deleted_with TEXT,                     -- '' deleted itself; else the folder whose delete took it; NULL while live
          PRIMARY KEY (space_id, id)
        ) WITHOUT ROWID`,
       `CREATE UNIQUE INDEX IF NOT EXISTS drive_folders_name ON drive_folders(space_id, parent, name_key) WHERE deleted_at IS NULL`,
-      `CREATE INDEX IF NOT EXISTS drive_folders_deleted ON drive_folders(space_id, deleted_at) WHERE deleted_at IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS drive_folders_deleted ON drive_folders(space_id, deleted_at) WHERE deleted_with = ''`,
+      `CREATE INDEX IF NOT EXISTS drive_folders_gone ON drive_folders(space_id, deleted_with, parent, name_key) WHERE deleted_with IS NOT NULL`,
       `CREATE TABLE IF NOT EXISTS drive_files (
          space_id     TEXT NOT NULL,
          id           TEXT NOT NULL,            -- d-xxxxxxxxxxxx
@@ -691,12 +696,13 @@ const STEPS: readonly Step[] = [
          placed_at    INTEGER NOT NULL,
          deleted_at   INTEGER,
          deleted_by   TEXT,
-         deleted_with TEXT,
+         deleted_with TEXT,                     -- as a folder's
          PRIMARY KEY (space_id, id)
        ) WITHOUT ROWID`,
       `CREATE UNIQUE INDEX IF NOT EXISTS drive_files_name ON drive_files(space_id, folder, name_key) WHERE deleted_at IS NULL`,
       `CREATE UNIQUE INDEX IF NOT EXISTS drive_files_id ON drive_files(id)`,
-      `CREATE INDEX IF NOT EXISTS drive_files_deleted ON drive_files(space_id, deleted_at) WHERE deleted_at IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS drive_files_deleted ON drive_files(space_id, deleted_at) WHERE deleted_with = ''`,
+      `CREATE INDEX IF NOT EXISTS drive_files_gone ON drive_files(space_id, deleted_with, folder, name_key) WHERE deleted_with IS NOT NULL`,
       `CREATE TABLE IF NOT EXISTS drive_versions (
          space_id  TEXT NOT NULL,
          file      TEXT NOT NULL,
@@ -719,6 +725,8 @@ const STEPS: readonly Step[] = [
          n         INTEGER NOT NULL,            -- the newest version this person opened or uploaded
          PRIMARY KEY (member_id, space_id, file)
        ) WITHOUT ROWID`,
+      // A file's rows, for when it moves to another section or is purged.
+      `CREATE INDEX IF NOT EXISTS drive_seen_file ON drive_seen(space_id, file)`,
       `CREATE TABLE IF NOT EXISTS drive_uploads (
          id         TEXT PRIMARY KEY,           -- the version it becomes
          space_id   TEXT NOT NULL,
@@ -735,6 +743,8 @@ const STEPS: readonly Step[] = [
          answer     TEXT                        -- the commit's, JSON
        ) WITHOUT ROWID`,
       `CREATE INDEX IF NOT EXISTS drive_uploads_touched ON drive_uploads(touched_at)`,
+      // A section's uploads, for when it is erased.
+      `CREATE INDEX IF NOT EXISTS drive_uploads_space ON drive_uploads(space_id)`,
       `CREATE TABLE IF NOT EXISTS drive_parts (
          upload TEXT NOT NULL,
          n      INTEGER NOT NULL,
@@ -760,7 +770,7 @@ const STEPS: readonly Step[] = [
          space_id   TEXT NOT NULL,
          file       TEXT NOT NULL,
          n          INTEGER NOT NULL,
-         kind       TEXT NOT NULL,              -- 'share' | 'view'
+         kind       TEXT NOT NULL,              -- 'download' | 'view'
          by_id      TEXT NOT NULL,
          at         INTEGER NOT NULL,
          until      INTEGER NOT NULL,
@@ -768,6 +778,8 @@ const STEPS: readonly Step[] = [
        ) WITHOUT ROWID`,
       `CREATE INDEX IF NOT EXISTS drive_links_file ON drive_links(space_id, file)`,
       `CREATE INDEX IF NOT EXISTS drive_links_until ON drive_links(until)`,
+      // The links one person or agent made, for when they are removed.
+      `CREATE INDEX IF NOT EXISTS drive_links_by ON drive_links(by_id)`,
       `CREATE TABLE IF NOT EXISTS drive_comments (
          space_id    TEXT NOT NULL,
          id          TEXT NOT NULL,             -- c-xxxxxxxxxxxx
@@ -790,8 +802,9 @@ const STEPS: readonly Step[] = [
        ) WITHOUT ROWID`,
       `CREATE TABLE IF NOT EXISTS drive_leftovers (
          key TEXT PRIMARY KEY,
-         at  INTEGER NOT NULL
+         at  INTEGER NOT NULL                   -- when it was last tried
        ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_leftovers_at ON drive_leftovers(at)`,
     ],
   },
 ];

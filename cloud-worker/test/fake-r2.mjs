@@ -1,6 +1,6 @@
 // In-memory stand-ins for the two runtime bindings the worker touches: the
 // R2 bucket (etags, conditional puts, listings, ranged gets, multipart
-// uploads) and the Workers
+// uploads, a bucket lock) and the Workers
 // cache (`caches.default`). Shared by cloud-worker/test/run.mjs and
 // verify-harness/serve-worker.mjs, so the routes are exercised against one
 // contract in both.
@@ -30,6 +30,13 @@ export class FakeR2 {
     this.multipartCalls = [];
     this.minPartBytes = MIN_PART_BYTES;
     this.minted = 0;
+    /** A bucket lock: a key it answers true for is not deleted. Null: none. */
+    this.locked = null;
+    /** Whether a delete that names a locked key deletes none of its keys;
+     *  otherwise it deletes the others. Either way it throws. */
+    this.lockRefusesAll = false;
+    /** Every call that counts against an invocation's budget, by name. */
+    this.calls = [];
   }
 
   #record(key, value, opts = {}) {
@@ -124,10 +131,12 @@ export class FakeR2 {
         const upload = open();
         const etag = createHash("md5").update(bytes).digest("hex");
         upload.parts.set(partNumber, { bytes, etag });
+        this.calls.push("uploadPart");
         this.multipartCalls.push(["part", key, partNumber]);
         return { partNumber, etag };
       },
       abort: async () => {
+        this.calls.push("abort");
         open();
         this.uploads.delete(uploadId);
         this.multipartCalls.push(["abort", key]);
@@ -158,11 +167,17 @@ export class FakeR2 {
   }
 
   async delete(keys) {
-    for (const k of Array.isArray(keys) ? keys : [keys]) this.store.delete(k);
+    this.calls.push("delete");
+    const all = Array.isArray(keys) ? keys : [keys];
+    if (all.length > 1000) throw new Error("delete: at most 1000 keys a call");
+    const held = this.locked ? all.filter((k) => this.store.has(k) && this.locked(k)) : [];
+    if (held.length === 0 || !this.lockRefusesAll) for (const k of all) if (!held.includes(k)) this.store.delete(k);
+    if (held.length > 0) throw new Error("delete: The object is locked by the bucket's lock rules. (10069)");
   }
 
-  async list({ prefix = "", cursor, delimiter, limit = 1000 } = {}) {
-    const keys = [...this.store.keys()].filter((k) => k.startsWith(prefix)).sort();
+  async list({ prefix = "", cursor, delimiter, limit = 1000, startAfter } = {}) {
+    this.calls.push("list");
+    const keys = [...this.store.keys()].filter((k) => k.startsWith(prefix) && (startAfter === undefined || k > startAfter)).sort();
     if (delimiter) {
       const delimitedPrefixes = [];
       const objects = [];

@@ -4,15 +4,17 @@
 // over (`guard_fail`, schema.ts): a name another took meanwhile, a folder
 // that moved or a version that came in is a refusal, never a second row.
 //
-// Nothing here touches the bucket: an upload does (driveUploads.ts), and a
-// download (driveBytes.ts).
+// Nothing here touches the bucket: an upload does (driveUploads.ts), a
+// download (driveBytes.ts) and the sweep (driveSweep.ts). Deleting and
+// restoring are driveDeleted.ts, a move to another section driveMoves.ts.
 
 import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
 import { randomHex } from "./crypto";
 import { extOf, typeOf } from "./driveTypes";
 import { failedOn } from "./files";
-import { DRIVE_MAX_FOLDERS, DRIVE_PAGE_ROWS, LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MAX_PATH_DEPTH, MAX_PATH_LEN, validItemName } from "./layout";
+import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MAX_PATH_DEPTH, MAX_PATH_LEN, validItemName } from "./layout";
+import { DRIVE_MAX_FOLDERS, DRIVE_PAGE_ROWS } from "./limits";
 import type { DriveCurrent, DriveFile, DriveFolder, DriveVersion } from "./wire";
 
 /** A section's Drive: `space` is "" for Library, `name` what its top goes by. */
@@ -34,7 +36,7 @@ export const notFound = (): Refusal => new Refusal(404, "not found");
 const NAME_RULE = `A name in the Drive is one a file can carry: no slashes or colons, not starting with a dot, and at most ${MAX_ITEM_NAME_LEN} characters.`;
 const TOO_DEEP = `That is too deep: a path in the Drive has at most ${MAX_PATH_DEPTH} names, the file's among them.`;
 const TOO_LONG = `That path is too long: a path in the Drive has at most ${MAX_PATH_LEN.toLocaleString("en-US")} characters.`;
-const TOO_MANY_FOLDERS = `A section's Drive holds ${DRIVE_MAX_FOLDERS.toLocaleString("en-US")} folders at most.`;
+export const TOO_MANY_FOLDERS = `A section's Drive holds ${DRIVE_MAX_FOLDERS.toLocaleString("en-US")} folders at most.`;
 const INTO_ITSELF = "A folder cannot be moved into itself.";
 
 /** What a name is the same by: lower-cased as JavaScript does it, as a
@@ -47,7 +49,7 @@ export function nameOf(raw: unknown): string | Refusal {
 }
 
 export const newDriveFileId = (): string => `d-${randomHex(6)}`;
-const newFolderId = (): string => `g-${randomHex(6)}`;
+export const newFolderId = (): string => `g-${randomHex(6)}`;
 export const newVersionId = (): string => `v-${randomHex(8)}`;
 
 /* ---------- Rows ---------- */
@@ -63,6 +65,8 @@ export type FolderRow = {
   placed_at: number;
   deleted_at: number | null;
   deleted_by: string | null;
+  /** How it was deleted: "" itself, else the folder whose delete took it. */
+  deleted_with: string | null;
 };
 
 export type FileRow = {
@@ -85,6 +89,7 @@ export type FileRow = {
   placed_at: number;
   deleted_at: number | null;
   deleted_by: string | null;
+  deleted_with: string | null;
   /** The newest version the person asking saw; null when none, and for an agent. */
   seen: number | null;
 };
@@ -100,14 +105,19 @@ export type VersionRow = {
   made_from: number | null;
 };
 
-const FOLDER_COLS = "id, parent, name, name_key, by_id, at, placed_by, placed_at, deleted_at, deleted_by";
+export const FOLDER_COLS = "id, parent, name, name_key, by_id, at, placed_by, placed_at, deleted_at, deleted_by, deleted_with";
 
 /** A file's row with what its asker saw of it: ?1 the section, ?2 the person
  *  ('' for an agent, whom no row names). */
-const FILE_READ = `SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
-          f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, s.n AS seen
+export const FILE_READ = `SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
+          f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, s.n AS seen
      FROM drive_files f
      LEFT JOIN drive_seen s ON s.member_id = ?2 AND s.space_id = f.space_id AND s.file = f.id`;
+
+/** `FILE_READ`, by the index named: for what is read of deleted files,
+ *  whose indexes the planner does not pick over the section's own. */
+export const fileReadBy = (index: "drive_files_deleted" | "drive_files_gone"): string =>
+  FILE_READ.replace("FROM drive_files f", `FROM drive_files f INDEXED BY ${index}`);
 
 const VERSION_COLS = "id, n, size, sha256, stored, by_id, at, made_from";
 
@@ -191,26 +201,27 @@ export function folderByName(db: D1Database, section: DriveSection, parent: stri
  *  in every walk of the tree the join is a CROSS JOIN, which SQLite never
  *  reorders, and a walk down names its index: each step reads the rows of
  *  one folder, never the section's rows against the step's own. */
-const trailRead = (db: D1Database, section: DriveSection, folder: string): D1PreparedStatement =>
+export const trailRead = (db: D1Database, section: DriveSection, folder: string): D1PreparedStatement =>
   db
     .prepare(
-      `WITH RECURSIVE up(id, name, parent, deleted_at, depth) AS (
-         SELECT id, name, parent, deleted_at, 0 FROM drive_folders WHERE space_id = ?1 AND id = ?2
+      `WITH RECURSIVE up(id, name, parent, deleted_at, deleted_with, depth) AS (
+         SELECT id, name, parent, deleted_at, deleted_with, 0 FROM drive_folders WHERE space_id = ?1 AND id = ?2
          UNION ALL
-         SELECT f.id, f.name, f.parent, f.deleted_at, up.depth + 1
+         SELECT f.id, f.name, f.parent, f.deleted_at, f.deleted_with, up.depth + 1
            FROM up CROSS JOIN drive_folders f ON f.space_id = ?1 AND f.id = up.parent
           WHERE up.depth < ?3
        )
-       SELECT id, name, deleted_at FROM up ORDER BY depth DESC`,
+       SELECT id, name, parent, deleted_at, deleted_with FROM up ORDER BY depth DESC`,
     )
     .bind(section.space, folder, MAX_PATH_DEPTH);
 
-type TrailRow = Crumb & { deleted_at: number | null };
+export type TrailRow = Crumb & { parent: string; deleted_at: number | null; deleted_with: string | null };
 
 /** Where a folder is: the folders from the section's top down to it, itself
  *  last, and whether all of them are live. "" is the top: nothing, and
- *  live. Null for a folder that is not there. */
-function whereOf(folder: string, rows: readonly TrailRow[]): { trail: Crumb[]; live: boolean } | null {
+ *  live. Null for a folder that is not there. A deleted folder's trail may
+ *  start below the top: what it was in moved to another section since. */
+export function whereOf(folder: string, rows: readonly TrailRow[]): { trail: Crumb[]; live: boolean } | null {
   if (folder === "") return { trail: [], live: true };
   if (rows.length === 0) return null;
   return { trail: rows.map(({ id, name }) => ({ id, name })), live: rows.every((r) => r.deleted_at === null) };
@@ -282,12 +293,52 @@ export async function listFolder(
     ...(after === null ? [foldersIn(db, section, folder)] : []),
   ]);
   const at = whereOf(folder, trail.results as TrailRow[]);
-  if (!at?.live) return notFound();
+  if (!at) return notFound();
+  if (!at.live) return listTaken(db, section, caller, trail.results as TrailRow[], after);
   const rows = page.results as FileRow[];
   const more = rows.length > DRIVE_PAGE_ROWS;
   const shown = more ? rows.slice(0, DRIVE_PAGE_ROWS) : rows;
   return {
     folder: { id: folder, name: at.trail.at(-1)?.name ?? section.name, trail: at.trail.slice(0, -1) },
+    ...(inside ? { folders: inside.results as FolderRow[] } : {}),
+    files: shown,
+    ...(more ? { next: shown[shown.length - 1].name_key } : {}),
+  };
+}
+
+/**
+ * What a deleted folder's delete took that is directly in it: the folder is
+ * the last of `trail`, and what took it either itself or the folder it was
+ * deleted with. What was deleted from it before that is not here: it is in
+ * Recently deleted on its own.
+ */
+async function listTaken(
+  db: D1Database,
+  section: DriveSection,
+  caller: DriveCaller,
+  trail: readonly TrailRow[],
+  after: string | null,
+): Promise<Listing | Refusal> {
+  const folder = trail[trail.length - 1];
+  if (folder.deleted_with === null) return notFound();
+  const took = folder.deleted_with === "" ? folder.id : folder.deleted_with;
+  const [page, inside] = await db.batch<FolderRow | FileRow>([
+    db
+      .prepare(`${fileReadBy("drive_files_gone")} WHERE f.space_id = ?1 AND f.deleted_with = ?3 AND f.folder = ?4 AND f.name_key > ?5 ORDER BY f.name_key LIMIT ?6`)
+      .bind(section.space, caller.person ?? "", took, folder.id, after ?? "", DRIVE_PAGE_ROWS + 1),
+    ...(after === null
+      ? [
+          db
+            .prepare(`SELECT ${FOLDER_COLS} FROM drive_folders WHERE space_id = ?1 AND deleted_with = ?2 AND parent = ?3 ORDER BY name_key`)
+            .bind(section.space, took, folder.id),
+        ]
+      : []),
+  ]);
+  const rows = page.results as FileRow[];
+  const more = rows.length > DRIVE_PAGE_ROWS;
+  const shown = more ? rows.slice(0, DRIVE_PAGE_ROWS) : rows;
+  return {
+    folder: { id: folder.id, name: folder.name, trail: trail.slice(0, -1).map(({ id, name }) => ({ id, name })) },
     ...(inside ? { folders: inside.results as FolderRow[] } : {}),
     files: shown,
     ...(more ? { next: shown[shown.length - 1].name_key } : {}),
@@ -337,7 +388,7 @@ export async function filesBeneath(
           WHERE tree.depth < ?3
        )
        SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
-              f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, NULL AS seen, tree.path AS under
+              f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, NULL AS seen, tree.path AS under
          FROM tree CROSS JOIN drive_files f INDEXED BY drive_files_name ON f.space_id = ?1 AND f.folder = tree.id AND f.deleted_at IS NULL
         ORDER BY tree.key || f.name_key
         LIMIT ?4 OFFSET ?5`,
@@ -455,7 +506,7 @@ export async function takenRefusal(
 
 /** Whether a live folder or file other than `but` holds a name in a
  *  folder: what a dry run reads, where a change is guarded in its batch. */
-async function heldByAnother(db: D1Database, section: DriveSection, folder: string, name: string, but: string): Promise<boolean> {
+export async function heldByAnother(db: D1Database, section: DriveSection, folder: string, name: string, but: string): Promise<boolean> {
   const held =
     (await folderByName(db, section, folder, name))?.id ?? (await fileByName(db, section, { id: "", person: null }, folder, name))?.id;
   return held !== undefined && held !== but;
@@ -463,7 +514,7 @@ async function heldByAnother(db: D1Database, section: DriveSection, folder: stri
 
 /** What a folder is called where a sentence says "in …": its name, or its
  *  section's for the top. */
-const placeName = (section: DriveSection, trail: readonly Crumb[]): string => trail.at(-1)?.name ?? section.name;
+export const placeName = (section: DriveSection, trail: readonly Crumb[]): string => trail.at(-1)?.name ?? section.name;
 
 /**
  * The first "Keep both" name that is free in a folder: `<stem> 2<.ext>`,
@@ -492,6 +543,20 @@ export async function keepBothName(db: D1Database, section: DriveSection, folder
 }
 
 /* ---------- Folders ---------- */
+
+/** Fails its batch (`full`) when `more` folders would be past what a section holds. */
+export const foldersGuard = (db: D1Database, section: DriveSection, more: number): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO guard_fail (full)
+       SELECT 1 WHERE (SELECT COUNT(*) FROM drive_folders INDEXED BY drive_folders_name WHERE space_id = ?1 AND deleted_at IS NULL) + ?2 > ?3`,
+    )
+    .bind(section.space, more, DRIVE_MAX_FOLDERS);
+
+/** A section's own row, there from its first folder or upload on: what the
+ *  sweep and the storage view find a Drive by. */
+export const sectionRow = (db: D1Database, section: DriveSection): D1PreparedStatement =>
+  db.prepare("INSERT OR IGNORE INTO drive_sections (space_id, bytes, files) VALUES (?1, 0, 0)").bind(section.space);
 
 /**
  * A new folder in `parent` ("" the top). `again`: the request is one sent
@@ -524,15 +589,12 @@ export async function makeFolder(
     placed_at: now,
     deleted_at: null,
     deleted_by: null,
+    deleted_with: null,
   };
   try {
     await db.batch([
-      db
-        .prepare(
-          `INSERT INTO guard_fail (full)
-           SELECT 1 WHERE (SELECT COUNT(*) FROM drive_folders INDEXED BY drive_folders_name WHERE space_id = ?1 AND deleted_at IS NULL) >= ?2`,
-        )
-        .bind(section.space, DRIVE_MAX_FOLDERS),
+      foldersGuard(db, section, 1),
+      sectionRow(db, section),
       ...folderGuard(db, section, parent),
       nameGuard(db, section, parent, name),
       db
@@ -555,7 +617,7 @@ export async function makeFolder(
 }
 
 /** How many folders deep a folder's own tree goes beneath it. */
-async function depthBelow(db: D1Database, section: DriveSection, folder: string): Promise<number> {
+export async function depthBelow(db: D1Database, section: DriveSection, folder: string): Promise<number> {
   const deepest = await db
     .prepare(
       `WITH RECURSIVE down(id, depth) AS (

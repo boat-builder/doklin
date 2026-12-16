@@ -102,6 +102,12 @@ export type Unowned = { id: string; name: string; by: string; createdAt: number;
 
 export type Plan = "free" | "paid";
 
+/** What the Drive takes: the largest file and what every section's Drive
+ *  may hold together, both the superadmin's to set, and an upload's part.
+ *  The engine reads the same (`DriveLimits`, engine/src/cloud/pace.rs):
+ *  change both. */
+export type DriveLimits = { maxFileBytes: number; capBytes: number; partBytes: number };
+
 export type Limits = {
   plan: Plan;
   /** The account's requests a day; null on a plan with no such limit. */
@@ -120,6 +126,8 @@ export type Limits = {
   cliDaily: number;
   /** New documents in one pass from which a device asks before syncing them. */
   manyNew: number;
+  /** The Drive's limits (docs/drive-plan.md, *Limits and settings*). */
+  drive: DriveLimits;
   /** Everyone's requests today, as they reported them; null when the database could not say. */
   fleetToday: number | null;
   /** Everyone's requests Cloudflare cut off today (on Workers Free, past 10 ms
@@ -501,6 +509,37 @@ export type DriveUpload = {
   parts: number;
   received: number[];
   state: "open" | "stored" | "done";
+};
+
+/** A link for another tool: an address that hands one version of a file to
+ *  whoever has it until `until`. `url` is told once, by the answer that
+ *  makes the link. A `view` link is an app's own player's. */
+export type DriveLink = {
+  id: string;
+  kind: "download" | "view";
+  file: string;
+  version: number;
+  by: string;
+  at: number;
+  until: number;
+  url?: string;
+};
+
+/** What a restore left in Recently deleted: the deleted folder the restored
+ *  thing was taken with, and how many files stay in it. */
+export type DriveRest = { folder: string; files: number };
+
+/** The storage view (`GET /api/drive/storage`, the superadmin's): what the
+ *  Drive holds, by state, by section and by who uploaded. `hidden` is every
+ *  private library the superadmin is not in: one number, and no name. */
+export type DriveStorage = {
+  used: number;
+  capBytes: number;
+  states: { current: number; older: number; deleted: number };
+  sections: { space: string; kind: "library" | "team"; name: string; bytes: number; files: number }[];
+  myFiles: { bytes: number; files: number };
+  hidden: { bytes: number };
+  people: { id: string; bytes: number }[];
 };
 
 /** The version a refusal to replace a file names: the one that is current. */

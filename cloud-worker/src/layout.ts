@@ -45,6 +45,10 @@ export const DRIVE_PREFIX = "drive/";
 /** Where a Drive version's bytes are, from what its row says holds them
  *  (`stored`, `<file id>/<version id>`). */
 export const driveKey = (stored: string): string => `${DRIVE_PREFIX}${stored}`;
+/** A version's larger thumbnail, outside `drive/` so that a bucket lock on
+ *  the files never holds one. */
+export const DRIVE_THUMBS_PREFIX = "drive-thumbs/";
+export const driveThumbKey = (file: string, version: string): string => `${DRIVE_THUMBS_PREFIX}${file}/${version}`;
 
 /** File, device and workspace ids — what the engine mints. */
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/;
@@ -144,17 +148,6 @@ export const MAX_NAME_LEN = 80;
 export const MAX_ITEM_NAME_LEN = 200;
 /** An address is allowed to be long; RFC 5321 caps a path at 254 characters. */
 export const MAX_EMAIL_LEN = 254;
-/** The folders one section's Drive holds, so its folder tree is one answer. */
-export const DRIVE_MAX_FOLDERS = 2000;
-/** The files a page of a Drive folder's listing carries. */
-export const DRIVE_PAGE_ROWS = 100;
-/** An upload's part: every one but the last is exactly this long. R2 wants
- *  them equal and at least 5 MiB, and Workers Free takes a body of 100 MB. */
-export const DRIVE_PART_BYTES = 50_000_000;
-/** The largest Drive file, and what every section's Drive may hold together,
- *  until the superadmin says otherwise. */
-export const DRIVE_MAX_FILE_BYTES = 10_000_000_000;
-export const DRIVE_CAP_BYTES = 100_000_000_000;
 export const MAX_TITLE_LEN = 300;
 export const MAX_DESC_LEN = 600;
 /** The most documents one search answers with (search.ts). */

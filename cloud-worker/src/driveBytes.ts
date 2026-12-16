@@ -42,7 +42,8 @@ function disposition(how: "inline" | "attachment", name: string): string {
  * One version of a file, or the range of it the request asks for. `pinned`:
  * the request named the version, which never changes, so its answer may be
  * kept; the current version's is asked for again. `more` are a caller's own
- * headers.
+ * headers; `attachment` has a browser save it whatever its type. A `HEAD`
+ * is answered the headers of the whole version, and no byte.
  */
 export async function serveBytes(
   env: Env,
@@ -51,11 +52,12 @@ export async function serveBytes(
   version: VersionRow,
   pinned: boolean,
   more: Record<string, string> = {},
+  attachment = false,
 ): Promise<Response> {
   const type = typeOf(file.ext);
   const headers: Record<string, string> = {
     "content-type": type.mime,
-    "content-disposition": disposition(type.view === "none" ? "attachment" : "inline", file.name),
+    "content-disposition": disposition(attachment || type.view === "none" ? "attachment" : "inline", file.name),
     // Nothing in a stored file runs here. A PDF's own viewer does not draw in a sandbox.
     "content-security-policy": type.view === "pdf" ? "default-src 'none'" : "sandbox; default-src 'none'",
     "accept-ranges": "bytes",
@@ -66,6 +68,10 @@ export async function serveBytes(
     "x-doklin-sha256": version.sha256,
     ...more,
   };
+  if (request.method === "HEAD") {
+    const there = await bucketOf(env).head(driveKey(version.stored));
+    return there ? new Response(null, { headers: { ...headers, "content-length": String(version.size) } }) : json({ error: "not found" }, 404);
+  }
   const range = rangeOf(request.headers.get("range"), version.size);
   if (range === null) {
     return json({ error: "That range is not in the file." }, 416, { "content-range": `bytes */${version.size}`, "accept-ranges": "bytes" });

@@ -30,20 +30,29 @@
 // device that was sharing it never finished, and nobody can see it. And
 // before any of it, what people were told ninety days ago goes
 // (notifications.ts): one statement, and no call to the bucket.
+//
+// The Drive's duties ride the same run (driveSweep.ts), after the shares and
+// before the copies, with calls of their own (`DRIVE_SWEEP_CALLS`): what was
+// deleted thirty days ago is purged, abandoned uploads are dropped, and keys
+// the bucket would not let go of are tried again.
 
+import { sweepDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { BLOBS_PREFIX, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
+import { DRIVE_SWEEP_CALLS } from "./limits";
 import { withDb } from "./schema";
 import { dropMount } from "./mounts";
 import { eraseSpace, parentIdOf, spaceStore } from "./spaces";
 
 /** How long a copy no file list names is left alone. */
 export const SWEEP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
-/** Calls to the bucket one run may make — under Workers Free's 50. */
-export const SWEEP_CALLS = 40;
+/** Calls to the bucket one run may make for the documents — with the
+ *  Drive's `DRIVE_SWEEP_CALLS`, under Workers Free's 50. */
+export const SWEEP_CALLS = 28;
 /** How far round the sections each day's run starts from the last one's. */
 export const SWEEP_STRIDE = 10;
-/** How long a deleted share can be restored (`deleted_at`, schema.ts). */
+/** How long a deleted share can be restored (`deleted_at`, schema.ts), and
+ *  a deleted Drive file. */
 export const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 /** How long a notification is kept, read or not. */
 export const NOTIFICATIONS_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
@@ -65,6 +74,8 @@ export type SweepReport = {
   unreadable: number;
   /** Shares erased: deleted thirty days ago, or never given a document. */
   erased: number;
+  /** The Drive: files purged, uploads dropped, leftover keys removed. */
+  drive: { purged: number; uploads: number; leftovers: number };
 };
 
 /** The calls one run has left: every bucket call takes one. */
@@ -84,10 +95,14 @@ type Outcome = "swept" | "cut" | "unreadable";
 
 export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const budget = new Budget(SWEEP_CALLS);
-  const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0 };
+  const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, leftovers: 0 } };
   await withDb(env, (db) => db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS).run());
   await sweepShares(env, now, budget, report);
   await eraseUnfilled(env, now, budget, report);
+  // The Drive's duties, with calls of their own. A database that cannot
+  // answer leaves them for tomorrow.
+  const drive = await withDb(env, (db) => sweepDrive(env, db, now, DELETED_KEPT_MS, new Budget(DRIVE_SWEEP_CALLS)));
+  if (drive) report.drive = drive;
 
   // The shared workspace, then every space the bucket holds a prefix for.
   const sections: string[] = [""];

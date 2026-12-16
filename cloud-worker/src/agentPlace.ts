@@ -426,6 +426,39 @@ export class Places {
     );
   }
 
+  /** The person's own My files, from the rows alone. Null for a workspace
+   *  agent, which has none, and when the database cannot say. */
+  private async mine(): Promise<Section | null> {
+    const mine = this.nobodys ? undefined : (await this.spaces())?.find((r) => r.kind === "private");
+    return mine ? { space: mine.id, kind: "private", mount: MY_FILES_FOLDER, env: spaceEnv(this.shared.env, mine) } : null;
+  }
+
+  /** The sections with a Drive: Library, the person's My files and the
+   *  private libraries the agent is in. Read from the rows alone: no file
+   *  list says where a Drive is. Null when the database cannot say. */
+  async drives(): Promise<Section[] | null> {
+    const teams = await this.teams();
+    if (teams === null) return null;
+    const mine = await this.mine();
+    if (!mine && !this.nobodys) return null;
+    return [this.shared, ...(mine ? [mine] : []), ...teams];
+  }
+
+  /**
+   * The section whose Drive a path's first folder names. Any other first
+   * folder is answered as a document's is (`at`): one in no section is told
+   * its choices, and "none" is `Shared with me`, which holds no Drive of its
+   * own.
+   */
+  async driveAt(top: string): Promise<Section | "none" | Refusal> {
+    const drives = await this.drives();
+    if (drives === null) return noDatabase();
+    const named = drives.find((s) => same(s.mount, top));
+    if (named) return named;
+    const at = await this.at(top, true);
+    return at instanceof Refusal ? at : "none";
+  }
+
   /** The section a document or a file is in — never the workspace itself or
    *  `Shared with me`, which hold sections and nothing else. */
   async of(path: string, folder = false): Promise<Section | Refusal> {
