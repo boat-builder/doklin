@@ -4,9 +4,9 @@ Not built. This file is the contract every phase of the Drive builds against: a
 change to a route, a shape, a table, a limit or a sentence is made here first,
 in the phase that needs it. Delete it once the Drive is built; its lasting
 rules move to `cloud-worker/README.md`, `cloud.md`, `cloud-people-agents.md`,
-`architecture.md` and `ios.md` (phase 23).
+`architecture.md` and `ios.md` (phase 21).
 
-The Drive is built in 23 phases, stacked and never merged until the last, and
+The Drive is built in 21 phases, stacked and never merged until the last, and
 ships as one release (*Phases*, at the end).
 
 ## What people get
@@ -30,7 +30,7 @@ ships as one release (*Phases*, at the end).
 - **Where it shows**: a switch at the top of the sidebar on the Mac and in a
   browser; a fifth tab, Drive, on the iPhone and iPad; `doklin drive …` in the
   CLI. The Drive is never a row of the document tree.
-- **Links, thumbnails and a viewer, comments, then search and tags** come in
+- **Thumbnails and a viewer, links, comments, then search and tags** come in
   that order (*Phases*).
 
 ## Rules
@@ -68,6 +68,11 @@ ships as one release (*Phases*, at the end).
    the person asks for, and after a change this client made. No timer and
    nothing in the poll. Drive transfers count as bulk requests (`pace.rs`) and
    wait when bulk waits.
+10. **No stand-in for a later phase.** The Drive ships as one release, so a
+    screen is built once, in the form its design shows. A phase never builds
+    a temporary version of what a later phase delivers (an icon where a
+    thumbnail will be, a download where the viewer will be); it leaves that
+    part out, or the phases are ordered so it is there.
 
 ## Ids and names
 
@@ -154,7 +159,7 @@ drive_files ((space_id, id) PK, folder, name, name_key, ext, n, version_id, size
              by_id, at, created_by, created_at, description,
              placed_by, placed_at, deleted_at, deleted_by, deleted_with)
     -- n, version_id, size, sha256, by_id, at = the current version's (edited, edited by);
-    -- created_* = version 1's; description '' until phase 19.
+    -- created_* = version 1's; description '' until phase 17.
     -- by (space_id, folder, name_key) WHERE deleted_at IS NULL, unique; by (id), unique:
     -- an id is the workspace's, whichever section holds it;
     -- by (space_id, deleted_at) WHERE deleted_at IS NOT NULL
@@ -191,11 +196,11 @@ drive_leftovers ((key) PK, at)
   batch that would take it, and refused through `guard_fail` (`clash`), as a
   path is.
 - `by_id` is a member's id, or an agent's.
-- **For tags** (phase 19): a Drive file's tags are rows of the documents'
+- **For tags** (phase 17): a Drive file's tags are rows of the documents'
   `tags` table and its name and description a row of `search_text`, under its
   `d-` id, so one query answers notes and files. Its four automatic
   properties are `created_at`, `created_by`, `at` and `by_id` of its
-  `drive_files` row. Nothing before phase 19 writes those two tables for a
+  `drive_files` row. Nothing before phase 17 writes those two tables for a
   Drive file.
 - Removing a person deletes their `drive_seen` rows and revokes the links
   they made; what they uploaded keeps their id, shown as somebody gone.
@@ -209,16 +214,16 @@ file    = {id, space, folder, name, size, type, kind, view, version, sha256, by,
            threads?, deletedAt?, deletedBy?}
 version = {id, version, size, sha256, by, at, madeFrom?, thumb}
 upload  = {id, file, size, partBytes, parts, received: [n], state}
-link    = {id, kind, file, version, by, at, until, url?}
+link    = {id, kind, file, version, by, at, until, url?}   kind "download" | "view"
 ```
 
 - `space` is `""` for Library. `type` is the extension; `kind` the icon to
   show and `view` how the viewer shows it (*File types*); `thumb.state` is
-  `none | pending | made | failed | later`, with `small` (a `data:`-ready
+  `none | self | pending | made | failed | later`, with `small` (a `data:`-ready
   base64 WebP) when one was made.
 - `version` is the current version's number; `seen` the caller's (a person
   only; absent for an agent, `null` when they saw none); `threads` the
-  comment threads not resolved (from phase 17).
+  comment threads not resolved (from phase 15).
 - An agent's answers also carry `path`, the literal path that starts with the
   section, and `byName`, `createdByName` (*Agents*).
 - These are `wire.ts` types (`DriveFile`…) mirrored by the engine
@@ -242,8 +247,8 @@ POST   D/folders  {parent, name} → 201 {folder}; 409 {code: "exists"}; 400 a n
 PATCH  D/folders/<id>  {name?, parent?} → {folder}; 400 into itself; 409 {code: "exists"};
        409 {code: "moved_on"} when it was renamed or moved while this was asked (a file's too)
 DELETE D/folders/<id>  → {deleted: {folders, files}}: it and everything in it, in one statement
-POST   D/folders/<id>/restore  → {folder, restored: {folders, files}}: it and what its delete
-       took; 409 {code: "parent_deleted"}
+POST   D/folders/<id>/restore  → {folder, restored: {folders, files}, rest?}: it and what its
+       delete took, under its name or, when that is taken, a "Keep both" name
 GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, folders: [folder],
        files: [file], next?}: what is directly in it (`folder=` empty: the top), files by name,
        DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail; `after` is the page
@@ -251,17 +256,16 @@ GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, fo
 GET    D/deleted[?after=]  {folders: [folder], files: [file], next?}: Recently deleted, newest
        first: what was deleted itself, never what a folder's delete took with it
 GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, links: [link]}:
-       usedIn = the documents the caller can open that link to it (phase 12; ≤ 50, then
-       usedInMore: true); links = its unexpired share links
+       usedIn = the documents the caller can open that link to it (phase 14; ≤ 50, then
+       usedInMore: true); links = its unexpired download links
 GET    D/files/<id>/versions[?after=]  {versions: [version], next?}: newest first, 100 a page
 GET    D/files/<id>/bytes[?v=<n>]  the bytes (Downloads)
-GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none (phase 13)
+GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none (phase 9)
 PATCH  D/files/<id>  {name?, folder?} → {file, links?}: rename, or move inside the section;
-       409 {code: "exists"}; links = the first round of a rename's links (phase 12)
+       409 {code: "exists"}; links = the first round of a rename's links (phase 14)
 DELETE D/files/<id>  → {file}, in Recently deleted
-POST   D/files/<id>/restore  → {file}: where it was, under its name or, when that is taken, a
-       "Keep both" name; 409 {code: "parent_deleted"}; a file that is not deleted is answered
-       as it is
+POST   D/files/<id>/restore  → {file, rest?}: where it was, under its name or, when that is
+       taken, a "Keep both" name; a file that is not deleted is answered as it is
 POST   D/files/<id>/current  {version, ifRev} → {file}: version's bytes as a new newest version
        (madeFrom); 409 {code: "moved_on"} when the current version is not ifRev
 POST   D/files/<id>/move  {to: {space, folder}} → {file}: to another section
@@ -270,12 +274,12 @@ POST   D/folders/<id>/move  {to: {space, folder}} → {folder}: the same, a fold
 POST   D/seen  {file, version} → 204: the caller opened that version; never moves back
 POST   D/uploads · GET|DELETE D/uploads/<id> · PUT D/uploads/<id>/parts/<n> ·
        POST D/uploads/<id>/commit   (Uploading)
-POST   D/files/<id>/links  {kind: "share"|"view", version?, hours?} → 201 {link} with url
+POST   D/files/<id>/links  {kind: "download"|"view", version?, hours?} → 201 {link} with url
 DELETE D/links/<id>  204: revoked, by anyone who can open the section
 GET    D/files/<id>/comments · POST D/files/<id>/comments · POST|DELETE D/comments/<thread>
-       (Comments, phase 17)
+       (Comments, phase 15)
 POST   D/links/words  {file, was, after?} → {rewritten, left, next?}: the next round of a
-       rename's links (phase 12)
+       rename's links (phase 14)
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes (Links for other tools)
 GET    /api/drive/storage  superadmin (`workspace.manage`): the storage view (Limits)
 PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, capBytes?} →
@@ -283,7 +287,7 @@ PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, cap
 ```
 
 - A folder or a file under a deleted folder is `404` on every route but
-  `deleted` and `restore`. A deleted file answers `GET D/files/<id>` (with
+  `deleted`, `restore` and the deleted folder's own `list`. A deleted file answers `GET D/files/<id>` (with
   `deletedAt`), its versions, its bytes and `restore` to anyone who can open
   its section, and nothing else.
 - `restore` and *Recently deleted* are for anyone who can open the section,
@@ -310,12 +314,12 @@ GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [fil
      `folders` rides the first page alone; deleted = that section's Recently deleted, each
      with its id
 GET  info?path=[&v=<n>]  {file, versions: [version] (newest 20), usedIn: [{path}], links: [link],
-     link, thumbnail?}: link = its Copy link (pinned with v; `link` and `v` from phase 12);
-     thumbnail = its small one's data: address (phase 13)
+     link, thumbnail?}: link = its Copy link (pinned with v; `link` and `v` from phase 14);
+     thumbnail = its small one's data: address (phase 9)
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
-POST link  {path, version?, hours?} → 201 {link} with url: a share link (it hands bytes
+POST link  {path, version?, hours?} → 201 {link} with url: a download link (it hands bytes
      outside, and an agent that reads could do the same)
-GET  comments?path=  (phase 17)
+GET  comments?path=  (phase 15)
 edit:
 POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads; a dry run →
        200 {dryRun: true, path, created, version}: what it would make. The path's folders
@@ -325,14 +329,19 @@ GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commi
        force?}
 POST   folder  {path, dryRun?} → 201 {folder}: every folder of the path that is missing;
        409 {code: "exists"} when none is
-POST   move  {from, to, dryRun?} → {kind: "file"|"folder", from, to, links?}; `to`
-       ending in `/`, or a section's own folder, = into; a folder never onto another (409)
+POST   move  {from, to, dryRun?} → {kind: "file"|"folder", from, to, links?, nowSeenBy?};
+       `to` ending in `/`, or a section's own folder, = into; a folder never onto another
+       (409); nowSeenBy = "everyone" | [names] when the section or the share changed
 DELETE item?path=[&dry=1]  → {kind, path, files?, usedIn?}: a file, or a folder and all in it
-POST   restore  {path} | {id} → {kind, path}: path = the newest deleted thing that had it
+POST   restore  {path} | {id} → {kind, path, renamedFrom?, rest?}: path = the newest deleted
+       thing that had it, and also names a file or folder that a folder's delete took
 POST   current  {path, version, ifRev} → {file}
+DELETE link?path=&id=<k-…>[&dry=1]  → {removed: id, path}: revoked, as D/links/<id>; 404 when
+       the file has no such unexpired link. It needs `edit`, as making one needs `read`:
+       anyone who can open the section revokes a link, and an agent is no different
 comment:
 POST comments {path, body, thread?} · POST comments/resolve {path, thread, resolved}
-     (phase 17)
+     (phase 15)
 ```
 
 - `read`, `edit` and `comment` are the documents' scopes; there is no `write`
@@ -344,11 +353,204 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
   move its person's *seen*.
 - A dry run of `folder` answers `{dryRun: true, path}` and of `move` the
   move's answer with `dryRun: true`; both refuse what the change would.
-- The CLI is thin here too: `doklin drive ls | put | get | info | mv | rm |
-  restore | link | mkdir | versions | comment | comments`, each one of these
-  routes. Its words, its help and its output are phase 5's; this fixes what
-  each does, `--if-rev <n>`, `--force`, `--dry-run`, `--json`, the answers'
-  JSON (the shapes above, as the worker sends them) and the exit codes.
+- The CLI: *The CLI*, below.
+
+## The CLI (`cli/src/drive.rs`)
+
+`doklin help drive` is fixed: `cli/src/help.rs` gains it as the topic
+`drive`, word for word as below (the approved design). `doklin help` gains a
+Drive block listing the commands, and `doklin help agent` three lines: the
+Drive is where files that are not documents go, replace with `--if-rev`, make
+a download address only when asked.
+
+| Command | Route | Notes |
+| --- | --- | --- |
+| `drive ls [folder] [--deep] [--deleted]` | `ls` | No folder: the sections. It reads every page. `--deleted` needs a section |
+| `drive info <file>` | `info` | |
+| `drive versions <file>` | `info`'s `versions`, then the pages | |
+| `drive get <file\|folder> [-o <file\|folder/\|->] [--version n] [--force]` | `get`; a folder: `ls?deep=1`, then each | Into the current folder under its name. A folder comes as itself: `-o kit/` makes `kit/Brand/…`. `-o -` writes one file to stdout, its facts to stderr |
+| `drive put <local>… <to> [--if-rev n \| --force]` | `uploads` | Several files and folders; a folder goes as itself, hidden files left out |
+| `drive mkdir <folder>` | `folder` | One that is there is exit `0` |
+| `drive mv <from> <to>` | `move` | |
+| `drive rm <path>… [-r]` | `item` | |
+| `drive restore <path\|id>` | `restore` | |
+| `drive revert <file> --to <n> --if-rev <current>` | `current` | |
+| `drive link <file> [--version n]` | `info`'s `link` | The link alone on stdout |
+| `drive link <file> --download [--hours n] [--version n]` | `link` | The address alone on stdout |
+| `drive link rm <file> <id>` | `DELETE link` | |
+| `drive comments <file>` · `drive comment <file> -m` · `drive reply <file> <thread> -m` · `drive resolve <file> <thread> [--reopen]` | `comments`, `comments/resolve` | Phase 15 |
+
+- **A destination's last slash decides.** `to` ending in `/`, or a
+  section's own name, is a folder to put into under the local name;
+  anything else is the whole path. `put` and `mv` make the destination's
+  missing folders (`folder`). `to` without a slash that names a live folder
+  is exit `5`: "Library/Brand is a folder. To put logo.svg into it, end the
+  path with a slash: Library/Brand/". Several locals, or a local folder,
+  with a `to` that is no folder is exit `2`: "To put 3 files, name the
+  folder they go into, ending in a slash: Library/Brand/".
+- **`--if-rev` goes with one file.** With several it is exit `2`:
+  "--if-rev names the version one file replaces. Put that file on its
+  own." `--if-rev` and `--force` together are exit `2`.
+- **A put of several goes through all of them.** Each file is answered by
+  the replace rules on its own; what was refused is said, the rest lands,
+  and the exit is the first refusal's. JSON on stdout: `{put: [{from, path,
+  version, size, sha256, created, unchanged?, replaced?: {version, byName,
+  at}, usedIn?}], refused: <count>, madeFolders?}`; each refusal is one
+  line on stderr, `{error, code, exit, path, current?}`.
+- **`get` never writes over a local file that differs.** Same SHA-256:
+  "logo.svg is already version 5 of Library/Brand/logo.svg. Nothing was
+  downloaded." (exit `0`, no bytes asked for: `info` first). Different:
+  exit `5`, "logo.svg is already on this machine and is not version 5 of
+  Library/Brand/logo.svg. Say -o <another name> to keep both, or --force to
+  replace it." Its answer: `{path, version, size, sha256, byName, at,
+  saved, unchanged?, current?}` (`current` when `--version` named an older
+  one); a folder: `{got: [these]}`.
+- **`rm` of a folder that holds anything needs `-r`.** The CLI asks
+  `item?dry=1` first; without `-r` it is exit `2`: "Library/Brand/Old
+  drafts is a folder that holds 3 files. To remove it with everything in
+  it, say doklin drive rm -r "Library/Brand/Old drafts". It can be restored
+  for 30 days." A removal's note says how to restore it, and names the
+  documents whose links now say the file was deleted.
+- **`revert` without `--if-rev`** is exit `2` and tells the number: "Say
+  which version is current as you see it: --if-rev 7 (Maya, today 10:02).
+  Then nothing newer is put aside without you knowing." Its answer gains
+  `noLongerShown: [{version, byName}]`, the versions after `--to`.
+- **`drive link`** prints the link alone on stdout and a sentence on
+  stderr: "Opens Library/Brand/logo.svg in Doklin, for whoever may see it.
+  Not for anyone outside the workspace: that is --download." With
+  `--download`: "Anyone with this address can download version 5 of
+  Library/Brand/logo.svg until tomorrow 10:02. It is shown this once.
+  Switch it off with doklin drive link rm Library/Brand/logo.svg k-1a2b3c4d."
+  `--hours` without `--download` is exit `2`.
+- **A move to another section** says who sees it now, from `move`'s
+  `nowSeenBy`: "It is now seen by Sherin and Maya."
+- **A verb that is not one** is exit `2` with the one that is: `upload`,
+  `cp` → `put`; `download`, `cat` → `get`; `list` → `ls`; `delete`, `del`
+  → `rm`; `move`, `rename` → `mv`; `undelete` → `restore`; `rollback`,
+  `current` → `revert`; `history` → `versions`; `stat`, `show` → `info`;
+  `share` → `link`. "There is no doklin drive upload. Did you mean doklin
+  drive put? (doklin help drive)"
+- **A shared folder or file itself** is not removed or moved to another
+  section by an agent (`409 {code: "shared"}`, exit `5`): "Brand kit is
+  shared with your person. Only its people remove it or leave it, in the
+  Doklin app." The sentence never suggests removing what is inside it.
+- **Progress** goes to stderr: one line that updates in a terminal;
+  otherwise a line at each tenth of a file of more than one part. A put
+  that was cut off resumes when the same command runs again: the upload's
+  id is kept in the login's folder beside the file's path, size and
+  modified time (*Uploading*, 3), "Going on from 350 MB of 1.2 GB."
+- **Words for a terminal** (`cli/src/text.rs`): a file's row is `version n
+  · size · who, ago`; a time in a sentence is the machine's clock, "today
+  10:02", "yesterday 10:02", else the date. `size` gains GB.
+- No prompt anywhere, and no confirmation: everything `rm` does is undone
+  by `restore` for `DELETED_KEPT_MS`.
+
+`doklin help drive`, word for word:
+
+```
+DRIVE
+
+The Drive holds the workspace's files that are not documents: images, video,
+PDFs, design exports, anything. Every upload of a file is kept as a version.
+People see them in the Drive of the Doklin app, with a preview. Nothing is
+synced to anybody's machine: a file is uploaded, and downloaded when wanted.
+
+The Drive sits beside the documents, never among them. `doklin ls` lists no
+Drive file and `doklin drive ls` no document, and a folder of one is not a
+folder of the other: the Drive's Library/Brand is not the documents'.
+
+A file is named by its path, extension included, from its section down, as a
+document is (doklin help sections). A name with a space goes in quotes:
+  Library/Brand/logo.svg            "My files/Exports/q3 report.pdf"
+  Founders/Deck/cover.png           "Shared with me/Brand kit/logo.svg"
+A folder may end in a slash. As a destination, the slash decides:
+  …/Brand/        into the folder Brand, under the name it has
+  …/Brand/a.svg   exactly this path
+A command that takes a file also takes its link (doklin drive link).
+
+Looking
+  drive ls [folder]             what a folder holds; with no folder, your sections
+                                [--deep] everything beneath   [--deleted] Recently deleted
+  drive info <file>             size, type, who, versions, the documents that use it, links
+  drive versions <file>         every version: number, who, when, size
+  drive get <file|folder>       download into the folder you are in   [-o <file|folder/|->]
+                                [--version n] an older one   [--force] replace a local file
+  drive comments <file>         its comment threads
+
+Changing
+  drive put <local>… <to>       upload files or folders        [--if-rev n | --force]
+  drive mkdir <folder>          make a folder, and any above it that are missing
+  drive mv <from> <to>          rename or move a file or a folder
+  drive rm <path>…              move to Recently deleted       [-r] a folder that holds things
+  drive restore <path|id>       bring back what rm removed, within 30 days
+  drive revert <file> --to <n>  make an older version the newest again   --if-rev <current>
+  drive link <file>             its link, for people in the workspace
+           --download           instead, an address anyone can fetch it from   [--hours n] [--version n]
+  drive link rm <file> <id>     switch a download address off
+  drive comment <file> -m "…"   start a thread on a file
+  drive reply <file> <thread> -m "…"
+  drive resolve <file> <thread> mark a thread done            [--reopen]
+
+Uploading
+  doklin drive put logo.svg Library/Brand/              a new file, version 1
+  doklin drive put out/*.png "My files/Exports/"        several files
+  doklin drive put out Library/Campaigns/               a folder, as itself: Library/Campaigns/out/…
+  doklin drive put new.svg Library/Brand/logo.svg       under another name
+  Folders of the destination that are missing are made, by put and by mv. `get`
+  of a folder works the same way round: get Library/Brand -o kit/ makes kit/Brand/….
+
+  When the file is already there, put makes a new version only if you say which
+  version yours replaces: the number you got it at.
+    doklin drive get Library/Brand/logo.svg             says: version 4
+    doklin drive put logo.svg Library/Brand/ --if-rev 4
+  If somebody uploaded version 5 meanwhile, the put is refused (exit 5) and
+  nothing is lost: get theirs beside yours (get … -o theirs.svg), make your
+  change on it, and put that with --if-rev 5.
+  Whoever sees the file's section has the new version at once, and so does
+  every document that links it.
+  --force makes yours the newest whatever is there. Use it only when told to:
+  their version stays in the history, but people stop seeing it.
+  Bytes that are already the current version upload nothing (exit 0).
+  A large upload that was cut off goes on where it stopped: run the same put.
+
+Removing
+  rm moves a file, or with -r a folder and all in it, to Recently deleted. For
+  30 days `doklin drive restore <path>` puts it back as it was, every version;
+  after that it is gone for good. `doklin drive ls --deleted <section>` lists
+  what can be restored, each with an id, for when two deleted things had one
+  path. Restoring one file of a removed folder brings back that file alone, in
+  its folder as it was; the rest of the folder stays in Recently deleted.
+
+Links
+  drive link <file> prints the link people in the workspace open in Doklin: the
+  one to hand a person, in a chat or a mail. It shows the newest version to
+  whoever may see the file, and survives a rename or a move. In a document,
+  link a Drive file with it: [the logo](<link>). `doklin drive info` lists the
+  documents that do, under "used in" (read one with doklin read <doc>): they
+  show a new version the moment you put one, and a deleted file when you rm.
+
+  drive link <file> --download prints an address that hands the file's bytes to
+  anyone who has it, signed in or not, for 24 hours (--hours, up to 72): for a
+  tool outside Doklin that has to fetch the file. It is of one version, and is
+  shown once: info lists it by its id, never its address again. Make one only
+  when asked; `link rm` switches it off.
+
+Who sees it
+  A file is seen by whoever sees its section or the shared folder it is in.
+  Moving it elsewhere changes that, so move between sections only when asked.
+  You cannot share a file or a folder, stop sharing one, or remove one that is
+  itself shared (exit 5): people do that in the Doklin app. What is inside a
+  shared folder is its people's work: remove from it only what you are told to.
+
+Every change takes --dry-run. Output is JSON when it is not going to a terminal
+(or with --json). A file's `version` is its current one, `byName` and `at` who
+uploaded that and when, `createdByName` and `createdAt` its first; a time is
+milliseconds since 1970; an `id` never changes. A refusal is one sentence on
+stderr that says what to do next. Exit codes are doklin's: 2 bad usage, 3 not
+there, 4 not permitted, 5 a conflict (the file moved on, the name is taken,
+the thing is shared), 1 a file too large, a full Drive, or a download that
+arrived damaged and was not saved.
+```
 
 ## Uploading
 
@@ -388,7 +590,7 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
    `file` for *Replace*) settles it with no byte sent twice. When it passes,
    the Worker completes the multipart upload (`state` `stored`), then writes
    one batch: the version row, the file's row, the section's bytes, the
-   uploader's *seen*, the thumbnail's `pending` row (from phase 13; until
+   uploader's *seen*, the thumbnail's `pending` row (from phase 9; until
    then every `thumb` is `{state: "none"}`), the upload's `done` and its
    answer. A batch that loses a race answers the question it lost to.
    Parts missing → `409 {code: "parts", missing: [n]}`. An object R2 made
@@ -448,8 +650,8 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
 
 ## Links for other tools (`driveLinks.ts`)
 
-- `POST D/files/<id>/links {kind: "share", version?, hours?}` makes a link
-  to one version (the current one unless said): `https://<domain>/api/drive/open/<secret>/<name>`.
+- `POST D/files/<id>/links {kind: "download", version?, hours?}` makes a
+  download link to one version (the current one unless said): `https://<domain>/api/drive/open/<secret>/<name>`.
   `hours` is 1 to `DRIVE_LINK_MOST_HOURS` (72), `DRIVE_LINK_HOURS` (24) when
   absent. The answer is the only time the address is told: D1 holds the
   secret's hash, who made it, when, and until when.
@@ -466,7 +668,8 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
 - `kind: "view"` is the same link for an app's own player: a browser's
   viewer and downloads, the iPhone's video and its WebM web view. It lasts
   `DRIVE_VIEW_LINK_MS` (6 hours), is listed nowhere and is never handed to
-  anyone. An agent makes `share` links only.
+  anyone. An agent makes `download` links only. "Share" means sharing with
+  people; this is a download link, and the CLI calls it a download address.
 - Trap: a player asks for a video in many ranges, each a request of the
   account's day. Clients ask for ranges of ≥ 4 MB where the player lets them.
 
@@ -513,12 +716,21 @@ time as the app says times:
 | --- | --- |
 | Row 4 | Note: "logo.svg is already this version." |
 | A new version | Note: "logo.svg updated to version 5", with **Show versions**. Moved meanwhile: "logo.svg updated to version 5, in Brand/2026." |
-| Row 2, one file | "A file named logo.svg is already here." **Replace** (the same upload with `{file}`; the rows above then apply), **Keep both** (`keepBoth`), **Cancel** |
-| Row 2, several | One question listing them, with "Do this for all". |
-| Row 3 | "Maya deleted logo.svg 5 minutes ago." **Restore it with your version** (`restore`), **Cancel** |
-| Rows 7 and 9 | Title "Maya uploaded a newer logo.svg". Below: "Version 4, 12 minutes ago. You haven't opened it." Her version and yours side by side (thumbnails from phase 13; until then name, size and time); hers has **Open**. **Make yours the newest** (the default; `ifRev` = the version shown), **Keep both**, **Cancel**. Footer: "Maya's version stays in the file's history either way." |
-| Before a delete or a replace of a file documents use (phase 12) | "logo.svg is used in 4 documents." |
+| Row 2, one file | "A file named logo.svg is already here." Below: "Replacing adds yours as its newest version. Every version is kept." Left to right: **Cancel**, **Keep both** (`keepBoth`), **Replace** (the default; the same upload with `{file}`; the rows above then apply) |
+| Row 2, several | Title "3 of these 8 files are already here." Below: their names, and "The other 5 are uploading." A box "Do this for all 3", ticked. **Skip these**, **Keep both**, **Replace**. Unticked, each is asked as one file is. |
+| Row 3 | "Maya deleted logo.svg 5 minutes ago." Below: "Your upload can bring it back, with yours as its newest version." **Restore it with your version** (`restore`), **Cancel** |
+| Rows 7 and 9 | Title "Maya uploaded a newer logo.svg". Below: "Version 4, 12 minutes ago. You haven't opened it." Her version and yours side by side, each with its thumbnail (its icon when the type has none), size and time; yours is drawn from the file being uploaded and is the one outlined; hers has **Open**. **Make yours the newest** (the default; `ifRev` = the version shown), **Keep both**, **Cancel**. Footer: "Maya's version stays in the file's history either way." |
+| Before a replace of a file documents use (phase 14) | Title "logo.svg is used in 4 documents." Below: "They will show your version from now on. Links pinned to a version keep theirs." **Cancel**, **Show the documents**, **Replace** |
+| Before a delete of a file documents use (phase 14) | Title "Delete logo.svg?" Below, as a warning: "logo.svg is used in 4 documents. Their links will say it was deleted." then "It stays in Recently deleted for 30 days." **Cancel**, **Delete**. A delete of a file nothing uses asks nothing. |
 | Kept both | Note: "Saved as logo 2.svg." |
+| A delete | Note: "logo.svg moved to Recently deleted.", with **Undo** (`restore`) |
+| A restore | Note: "logo.svg restored to Library/Brand." When a folder's other things stay deleted: "Restored palette.pdf. The rest of Old drafts stays in Recently deleted." |
+| Make current | The new-version note: "logo.svg updated to version 6", with **Show versions** |
+| Copy link | Note: "Link copied. Paste it into a note." |
+| A new share | Note: "Shared pricing.pdf with Arjun." |
+| Too large (`too_large`) | Title "intro.mov is too large", the answer's sentence, **OK** |
+| Full (`full`) | Title "The Drive is full", the answer's sentence, **Show Recently deleted**, **OK** |
+| A folder that holds a share (`shared`) | Title "Brand holds something shared", "Stop sharing it or move it out first.", **OK** |
 
 *Cancel* is `DELETE D/uploads/<id>`. *Replace* is asked by the app from the
 listing it holds before it starts an upload, and by the Worker at the commit
@@ -534,7 +746,8 @@ sentence rides the `200` as `message`.
 | --- | --- | --- |
 | A1 | "Library/Brand/logo.svg is not there: it was moved, renamed or deleted since you got it. Find it with doklin drive ls, or put without --if-rev to make a new file." | 3 |
 | A2 | "Library/Brand/logo.svg already exists (version 4, Maya, today 10:02). Put it again with --if-rev 4 to replace that version, or --force." | 5 |
-| A3 | "Library/Brand/logo.svg moved on: Maya uploaded version 5 at 10:02. Get it again with doklin drive get, then put with --if-rev 5." | 5 |
+| A3 | "Library/Brand/logo.svg moved on: Maya uploaded version 5 at 10:02. Get theirs beside yours (doklin drive get Library/Brand/logo.svg -o <another name>), make your change on it, then put it with --if-rev 5." The path in the command is quoted when it holds a space: `get` refuses to write over a local file that differs, and the agent's edited copy is one | 5 |
+| A4 | `current`'s `409 {code: "moved_on"}`: "Library/Brand/logo.svg moved on: Maya uploaded version 6 at 10:02. Look at it (doklin drive versions), then revert with --if-rev 6." | 5 |
 | Row 4 | "Library/Brand/logo.svg is already this version (version 4). Nothing was uploaded." | 0 |
 
 Other `doklin drive` exits follow the documents': `3` a path that is not
@@ -553,21 +766,40 @@ number the history showed.
   "A file named logo.svg is already in Brand." Nothing is renamed to make
   room.
 - **A move to another section asks first** in the apps, as a document's
-  does, and says who will see the file there. It is one batch of rows and
-  no byte (*Bucket*): the file's row and its versions, thumbnails, comments,
-  *seen* rows and links take the other section, and both sections' `bytes`
-  and `files` change. The id stays. A folder goes with everything beneath
-  it, by the same statements over its subtree. A name taken there is `409`
-  before anything changes.
+  does, and says who will see the file there (below). It is one batch of
+  rows and no byte (*Bucket*): the file's row and its versions, thumbnails,
+  comments, *seen* rows and links take the other section, and both sections'
+  `bytes` and `files` change. The id stays. A folder goes with everything
+  beneath it, by the same statements over its subtree. A name taken there is
+  `409` before anything changes.
+- **The move's question**: title "Move Partner kit to Library?" Below, who
+  will see it and who does today: "Everyone in Boat Builder will see its 14
+  files. Today only you, Maya and Arjun can." (a file: "will see it"; to a
+  private library: its people's names, or "The 4 people in Growth team"; to
+  My files: "Only you will see it."). **Cancel**, **Move to Library**. An
+  agent's `move` says the same in `nowSeenBy`.
 - **Delete** puts a file in Recently deleted: `deleted_at`, `deleted_by`. A
   folder's delete marks it and everything beneath it in one statement, each
   with `deleted_with` = that folder, so Recently deleted shows the folder
   once and its restore brings back exactly what it took.
 - A deleted file holds no name: another may be uploaded under it. `restore`
   puts a file back under its name, or a "Keep both" name when that is taken
-  now, and answers which. Something whose folder is deleted too is `409
-  {code: "parent_deleted"}` "Restore the folder Brand first."
-- An upload aimed at a deleted file is row 3 above.
+  now, and answers which.
+- **A restore never needs its folder restored first.** For each folder above
+  the restored thing that is deleted, top down, it takes the live folder of
+  that name in that place, or makes one (a new id, `by` the restorer). The
+  restored file or folder leaves its `deleted_with`, so the deleted folder it
+  came from stays in Recently deleted with the rest, and that folder's own
+  restore brings back what is left. A deleted folder whose name is taken by
+  then comes back under a "Keep both" name, as a file does, and the answer
+  says it. The answer of a restore that left siblings behind carries `rest:
+  {folder, files}`: the deleted folder's id and how many files stay in it.
+- `GET D/deleted` and an agent's `ls?deleted=1` list only what was deleted
+  itself. A file inside a deleted folder is reached by its path (an agent) or
+  from the deleted folder's own listing (the apps: `GET D/list?folder=<deleted
+  folder id>` lists what its delete took).
+- An upload aimed at a deleted file is row 3 above; its restore remakes the
+  folders above it the same way.
 
 ## Sharing a folder or a file (phase 4)
 
@@ -630,6 +862,21 @@ shared on its own: everyone has it.
   you" or "Sherin shared Brand with you", and it opens in the Drive.
 - A person removed from the workspace is off every Drive share; what they
   shared stays for the people it is shared with, as a document's does.
+- **The dialog** is the documents' Share dialog (`ShareDialog.tsx` /
+  `ShareSheet.swift`) with these words. Title "Share Partner kit". Hint: "It
+  stays where it is. The people you pick find it under Shared with me in
+  their Drive, and can open it, add versions and share it with others."
+  Label "Share with", the people it is shared with below, the owner tagged
+  "you · owner", each other person with **Stop sharing**. **Cancel**,
+  **Share**. Stopping asks: "Stop sharing Partner kit with Maya?" "It leaves
+  her Shared with me. Versions she uploaded stay in each file's history."
+  **Cancel**, **Stop sharing**.
+- **Share…** is offered in a My files, a private library and a shared
+  folder, never in Library, where a file's Access line says "Everyone in
+  Boat Builder". A shared folder or file shows the people mark beside its
+  name where its owner keeps it. *Shared with me* lists each with "Maya
+  shared it", and says above them: "Folders and files other people shared
+  with you. They stay where their owner keeps them."
 
 ## Sent again
 
@@ -666,7 +913,7 @@ client holds one icon per `kind` and one viewer per `view`.
 | `gif` `webp` | `image` | Images; an animated one gets a still of its first frame | `image`, moving when animated |
 | `heic` `heif` `tif` `tiff` | `image` | Images | `preview`: its larger thumbnail, with Download |
 | `avif` `bmp` `ico` | `image` | none | `image` |
-| `svg` | `vector` | none | `svg`: drawn as an `<img>`, never framed |
+| `svg` | `vector` | `self`: the app draws the file | `svg`: drawn as an `<img>`, never framed |
 | `pdf` | `pdf` | none | `pdf` |
 | `mp4` `mov` `webm` | `video` | Media Transformations, one frame | `video` |
 | `m4v` `avi` `mkv` | `video` | none | `none` |
@@ -685,7 +932,7 @@ client holds one icon per `kind` and one viewer per `view`.
 - **Video** plays MP4, MOV and WebM. The iPhone plays WebM in a web view,
   since Quick Look and Apple's player cannot read it; everything else it
   shows through Quick Look.
-- **Thumbnails** (phase 13; `driveThumbs.ts`). Made after the commit has
+- **Thumbnails** (phase 9; `driveThumbs.ts`). Made after the commit has
   answered (`ctx.waitUntil`), from the stored object, once per version:
   - An image ≤ `DRIVE_IMAGE_THUMB_BYTES` (20 MB) through the Images binding
     (`IMAGES`). A video ≤ `DRIVE_VIDEO_THUMB_BYTES` (100 MB) through Media
@@ -697,7 +944,10 @@ client holds one icon per `kind` and one viewer per `view`.
     the bucket (`drive-thumbs/…`), served by `preview`. Each output counts
     against Cloudflare's monthly allowance.
   - `thumb.state`: `none` the type has none, or the file is past the size;
-    `pending` not made yet; `made`; `failed` Cloudflare could not read it
+    `self` an SVG ≤ `DRIVE_SVG_SELF_BYTES` (1,000,000): the app gets its
+    bytes into the cache when its tile is first shown and draws it as an
+    `<img>`, never framed, in the grid, the side panel and the replace
+    question (a larger SVG is `none`); `pending` not made yet; `made`; `failed` Cloudflare could not read it
     (a MOV or a WebM it has no decoder for, a damaged picture), **never
     tried again**, the icon stays; `later` Cloudflare refused because the
     month's allowance is used up: the sweep tries again once the UTC month
@@ -709,6 +959,62 @@ client holds one icon per `kind` and one viewer per `view`.
     teach it these two), so a domain's next Update adds them.
     `verify-harness/cloudprompts.test.mjs` holds the setup prompt to the
     same lines.
+
+## What the apps show
+
+- **The switch**: "Documents | Drive" at the top of the sidebar on the Mac
+  and in a browser. In Drive the sidebar lists Library, each private
+  library (a lock) and My files with their folders, then Shared with me
+  (only while it holds something), and Recently deleted at the foot with
+  its count. On the iPhone and iPad, a Drive tab whose first screen lists
+  the same places; Library says "Everyone in Boat Builder", a private
+  library "4 people", My files "Only you".
+- **A folder**: a grid or a list (Name, Version, Size, Updated, By), the
+  choice kept per device; folders first. A tile shows the thumbnail or the
+  icon with the extension, the name, and "v5 · 24 KB"; a video its length.
+- **The dot**: a file whose `version` is past the caller's `seen`, and whose
+  current version they did not upload, has a dot before its name. Its panel
+  says "Maya uploaded version 5 12 minutes ago. You haven't opened it."
+  `POST D/seen` clears it. An agent's upload shows the dot to its person too.
+- **Selecting a file** opens its panel beside the grid: thumbnail, name,
+  kind and size; **Open**, **Copy link**, **Share…** (*Sharing a folder or a
+  file*), delete; **Versions**, newest first, the first tagged "Current",
+  every other with **Make current** and a download; **Used in**, or "No
+  document links to this file."; Where, Access and the SHA-256. On the
+  iPhone the same is the file's screen, with **New version** beside Open.
+  **Copy link** and **Used in** come with *Links* (phase 14).
+- **Dropping files** on the window uploads into the folder shown: the pane
+  is outlined with "Drop to upload to Brand". Dropping one file on a file's
+  tile, its row or its Versions list is a new version of that file: the
+  tile says "Drop to add version 6". The iPhone's **+** offers Photo
+  Library, Files and New folder.
+- **Uploads** show in a tray at the foot of the Drive: "Uploading 1 of 3",
+  each file with "870 MB of 1.4 GB · 2 min left", **Pause** and cancel, and
+  "2 waiting. Uploads carry on if you close this window, and pick up where
+  they stopped." The tile shows the same progress. The iPhone shows one
+  line above the tabs.
+- **An empty folder**: "Nothing here yet" and "Drop files anywhere in this
+  window, or choose Upload."
+- **Recently deleted**: name, where it was, who deleted it and when, "18
+  days left" (a warning colour at 3 or fewer), **Restore**. Above: "Deleted
+  files stay here for 30 days and still count toward the Drive's limit. A
+  folder comes back with everything it took."
+- **A Drive link in a note** (phase 14) is a chip with the file's icon and
+  name; a pinned one adds "v1". Hovering shows a card: thumbnail, name,
+  "Version 5 · Library / Brand", **Show in Drive**; a pinned link whose file
+  has moved on adds "A newer version exists."
+- **The Cloud panel's Drive part** (the superadmin): "42.6 GB of 100 GB
+  used" over one bar in three parts, Current versions, Older versions and
+  Recently deleted (`states`), told apart by lightness; "Every version is
+  kept. Deleted files leave on their own after 30 days."; **By section**
+  (`sections`, then "Everyone's My files", then "Other private libraries"
+  with no file count and the line "Private libraries you are not in are one
+  line, with no names."); **By who uploaded** (`people`); **Limits**: "The
+  Drive holds up to" and "The largest file it takes", in GB, with their
+  bounds said beneath and **Save limits**; "Lock the bucket", tagged
+  Recommended, with **Show me how**.
+- These words are the apps' own (`src/driveWords.ts` ⇄ `DriveWords.swift`:
+  **change both**).
 
 ## Limits and settings (`limits.ts`)
 
@@ -726,6 +1032,8 @@ drive: {maxFileBytes, capBytes, partBytes}
   partBytes`, `capBytes ≥ 1,000,000,000`; outside them `400` with a
   sentence. A cap below what is stored is taken: uploads are refused until
   the Drive is under it.
+- `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes are in `limits.ts` too,
+  the Worker's to apply; no client reads them (rule 8).
 - They ride the read `limits` already makes of `settings`; D1 down → the
   defaults. `Limits` is a contract (`wire.ts` ⇄ `pace.rs` ⇄ `cli/src/usage.rs`
   ⇄ `src/cloud.ts` ⇄ the iPhone's `Payloads.swift`): **change all**.
@@ -755,7 +1063,7 @@ drive: {maxFileBytes, capBytes, partBytes}
   D1's own sums (`GROUP BY`), never rows brought into the Worker; it is read
   when the panel is opened, never by a timer.
 
-## Links (phase 12)
+## Links (phase 14)
 
 - **Copy link** on a Drive file is a document's link with the file's id:
   `https://doklin.cc/open#d=<domain>&w=<wsId>&s=<space id>&f=d-<12 hex>`, `s`
@@ -802,11 +1110,11 @@ drive: {maxFileBytes, capBytes, partBytes}
   `doklin` takes a Drive link wherever a `doklin drive` command names a
   file; one given to a document's command, and a document's link given to a
   Drive command, are exit `2` with a sentence naming the other command.
-- Pictures in notes (`![logo](link)`, phase 20) and what a published page may
-  fetch (phase 21) get their own design passes; nothing here serves Drive
+- Pictures in notes (`![logo](link)`, phase 18) and what a published page may
+  fetch (phase 19) get their own design passes; nothing here serves Drive
   bytes without a sign-in or a link somebody made.
 
-## Comments (phase 17)
+## Comments (phase 15)
 
 ```
 GET    D/files/<id>/comments  {threads: [{id, version, resolved?: {by, at},
@@ -838,7 +1146,7 @@ DELETE D/comments/<thread>  → {removed}
   person told like anybody, never an agent, nothing in a My files; the row
   shows only while its reader can open the section **and the file is not
   deleted**; the same person, actor and file again while unread moves `at`.
-- A Drive mention opens the file in the Drive with its comments (phase 18).
+- A Drive mention opens the file in the Drive with its comments (phase 16).
   The answer of `GET /api/notifications` needs no new field: the id's prefix
   says it.
 - **Apps from before the Drive are not sent one**, since they could not open
@@ -889,7 +1197,7 @@ counted: the last answer carries `driveKept: <n>`. The Worker cannot see a
 lock, so the app's words never depend on one: *Delete everything…* always
 says "If the bucket has a lock on Drive files, files younger than 30 days
 stay in it until the lock lets go.", and with `driveKept` the teardown
-prompt says the bucket is not empty yet and why (phase 10).
+prompt says the bucket is not empty yet and why (phase 12).
 
 **A copy outside Cloudflare**: none ships with the Drive. The scheduled
 export of [backup-hardening-plan.md](backup-hardening-plan.md) (item 3)
@@ -914,27 +1222,30 @@ it changes a route, a shape, a table, a limit or a sentence.
 | --- | --- | --- | --- |
 | 1 | Contract | this file | `docs/drive-plan.md`, `CLAUDE.md` |
 | 2 | Worker: files and versions | the D1 step; Library's Drive: folders, list, info, uploads with resume, bytes with ranges, rename, move; versions, `ifRev`, *seen*, the commit and *Replacing a file*; *Sent again*; plan tests | `cloud-worker/src/drive.ts` (the routes), `driveFiles.ts`, `driveUploads.ts`, `driveBytes.ts`, `driveTypes.ts`, `agentDrive.ts`; `schema.ts`, `wire.ts`, `layout.ts`, `api.ts`, `web.ts`, `agentApi.ts`; `cloud-worker/test/run.mjs` |
-| 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore, Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveSweep.ts`, `driveStorage.ts`, `driveLinks.ts`; `sweep.ts`, `spaces.ts`, `limits.ts`, `roles.ts` |
+| 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore (folders above remade, an upload's row 3 too), Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveSweep.ts`, `driveStorage.ts`, `driveLinks.ts`; `sweep.ts`, `spaces.ts`, `limits.ts`, `roles.ts` |
 | 4 | Worker: Drive shares | *Sharing a folder or a file* | `driveShares.ts`; `spaces.ts`, `mounts.ts`, `notifications.ts`, `notificationWords.ts`, `agentPlace.ts` |
-| 5 | CLI design | every `doklin drive` command's words, output and help, tried on a fresh agent | a prototype, then this file |
-| 6 | CLI | the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`; `verify-harness/drive-cli.mjs` |
+| 5 | CLI design | done: *The CLI*, above | this file |
+| 6 | CLI | *The CLI*: the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`, `text.rs`; `verify-harness/drive-cli.mjs` |
 | 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`); `pace.rs` |
-| 8 | App design | one prototype for the Mac, the web and the iPhone | a prototype, then this file |
-| 9 | Mac and web: the Drive | Drive calls on `src/backend.ts`; the view, uploads, the questions, history, opening, Recently deleted | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`; `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx` |
-| 10 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
-| 11 | iPhone and iPad | the Drive tab and all of phase 9 there; the limits in Settings | `ios/Doklin/Drive*.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
-| 12 | Links | *Links*, above | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts` |
-| 13 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails | `driveThumbs.ts`; `env.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
-| 14 | Viewer design | the viewer, with room for comments | a prototype, then this file |
-| 15 | Viewer on the Mac and the web | thumbnails in the grid, the viewers, video by ranges | `src/DriveViewer*.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
-| 16 | Viewer on the iPhone | thumbnails, Quick Look, video and WebM through a `view` link | `ios/Doklin/DriveViewer*.swift` |
-| 17 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
-| 18 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/` |
-| 19 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
-| 20 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
-| 21 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
-| 22 | Automatic descriptions (optional) | its own design first | — |
-| 23 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the stack landed | `docs/` |
+| 8 | App design | done: *What the apps show*, and the words in *Replacing a file*, *Moving* and *Sharing* | this file |
+| 9 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails, and `self` for an SVG | `driveThumbs.ts`; `env.ts`, `limits.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
+| 10 | Viewer design | the viewer, with room for comments | a prototype, then this file |
+| 11 | Mac and web: the Drive, with its viewer | Drive calls on `src/backend.ts`; *What the apps show* but the Cloud panel and *Links*' parts: the switch, folders with thumbnails, the panel, uploads, the questions, history, Recently deleted, sharing; the viewers, video by ranges | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`, `src/DriveViewer*.tsx`; `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx`, `ShareDialog.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
+| 12 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
+| 13 | iPhone and iPad: the Drive, with its viewer | the Drive tab and all of phase 11 there: thumbnails, Quick Look, video and WebM through a `view` link; the limits in Settings | `ios/Doklin/Drive*.swift`, `DriveViewer*.swift`, `ShareSheet.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
+| 14 | Links | *Links*, above; in the apps' Drive, Copy link, Used in and the questions before replacing or deleting a file documents use | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts`; the apps' Drive panel |
+| 15 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
+| 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/` |
+| 17 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
+| 18 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
+| 19 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
+| 20 | Automatic descriptions (optional) | its own design first | — |
+| 21 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the stack landed | `docs/` |
+
+The order keeps rule 10: thumbnails and the viewer's design come before
+either app's Drive, so a grid, a replace question and **Open** are built
+once, in their final form. What a later phase adds to a screen (*Links*'
+Copy link and Used in, comments) is left out until then, never faked.
 
 Traps for whoever builds:
 
