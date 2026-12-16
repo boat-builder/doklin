@@ -1147,7 +1147,8 @@ drive: {maxFileBytes, capBytes, partBytes}
   the Drive is under it. A stored value outside the bounds reads as the
   default.
 - Every other number of the Drive is in `limits.ts` too (`DRIVE_MAX_FOLDERS`,
-  `DRIVE_PAGE_ROWS`, the uploads' and the links' times, `DRIVE_SWEEP_CALLS`;
+  `DRIVE_PAGE_ROWS`, the uploads' and the links' times, `DRIVE_SWEEP_CALLS`,
+  `DRIVE_SWEEP_QUERIES`;
   from phase 9 `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes), the
   Worker's to apply; no client reads them (rule 8).
 - They ride the read `limits` already makes of `settings`; D1 down → the
@@ -1286,9 +1287,9 @@ DELETE D/comments/<thread>  → {removed}
 ## The sweep, erasing and the wipe
 
 **The daily sweep** (`sweep.ts` calls `driveSweep.ts`) keeps its one cron
-trigger. `SWEEP_CALLS` goes from 40 to 28 and the Drive's duties make
-≤ `DRIVE_SWEEP_CALLS` (16) bucket calls a run, in this order, each going on
-the next day from where it stopped:
+trigger. The documents' part makes ≤ `SWEEP_CALLS` (28) bucket calls a run
+and the Drive's duties ≤ `DRIVE_SWEEP_CALLS` (16), in this order, each going
+on the next day from where it stopped:
 
 1. **Purge**: every file and folder deleted `DELETED_KEPT_MS` ago: the
    files deleted themselves, oldest first, then the files a folder deleted
@@ -1301,20 +1302,53 @@ the next day from where it stopped:
    notifications from phase 15). One call to the bucket removes up to 500
    versions of one section, through `removeStored`, the one function that
    removes the Drive's stored bytes; R2 takes 1,000 keys a delete.
-2. **Uploads**: abandoned ones dropped, `done` ones' rows removed
-   (*Uploading*, 5).
+2. **Uploads and links**: abandoned uploads dropped, `done` ones' rows
+   removed (*Uploading*, 5); and, in the same batch, links' rows past their
+   time deleted, revoked or not.
 3. **Leftovers**: `drive_leftovers` keys removed, the ones tried longest ago
    first. A call the bucket refuses is halved and each half tried while the
    run has calls, so one key under a lock does not hold the others; a key
    refused on its own goes to the back of the line.
-4. **Links**: rows past their time deleted, revoked or not.
-5. **Thumbnails** (phase 9): `later` once the month has turned and `pending`
-   an hour old, ≤ `DRIVE_SWEEP_THUMBS` (4) a run.
+4. **Thumbnails** (phase 9): `later` once the month has turned and `pending`
+   an hour old, ≤ `DRIVE_SWEEP_THUMBS` (4) a run, inside the Drive's calls
+   and queries.
 
 The purge stops with six of the run's calls left and the uploads with two,
 so a long purge starves no duty after it. Trap: a removal the bucket refuses
 may have removed the keys it could or none of them; nothing is assumed, the
 keys are all noted, and removing one that is gone is no error.
+
+**One budget of D1 queries a run.** Workers Free answers
+`D1_QUERIES_PER_INVOCATION` (50, `limits.ts`) D1 queries an invocation — a
+statement run on its own is one, a batch is one — and refuses every query
+past them. The whole run, documents' and Drive's, makes at most that many:
+it runs on its database `metered` (`schema.ts`), so every round trip takes
+one, the schema's check in a new isolate too, and one past the budget is
+refused before it reaches D1. A refusal is a wall, never a way to stop: each
+duty reads what it may still make and stops before a step it cannot finish,
+going on the next day. Erasing what is over (`eraseSpace`, `dropMount`) is
+given `ERASE_QUERIES` (20, `sweep.ts`), the Drive's duties
+`DRIVE_SWEEP_QUERIES` (15), and the sections' file lists, last, what is
+left, one a list. Batch what can go together, so a step is one round trip:
+
+- a purge round is a call and one batch, which notes the keys the bucket
+  refused, deletes the rows of what the call removed and the folders whose
+  delete holds nothing more, and reads the next round's files; the purge's
+  first query is the folders and the first files;
+- the uploads are a read and one batch (their rows, the refused keys
+  noted, the links), the leftovers a read and a batch: the purge leaves
+  them those four queries;
+- `eraseDrive`'s round is one batch the same way: what the round took out
+  deleted, what is left read;
+- the run's first query is one batch: the notifications past their time
+  deleted, the shares over and the unfilled documents read, with the
+  section each sits in.
+
+Every function a run calls that can loop on D1 takes what it may still make
+(`Queries`) and plans by it; a request's callers pass none (`UNCOUNTED`).
+Trap: `dropMount` is a commit, planned as one attempt (3 queries); one that
+loses a race reads and writes again past erasing's share, and the duties
+after it make fewer that day.
 
 **A private library's Drive goes with it.** Deleting the library hides its
 Drive (the gate); restoring it, and the superadmin taking it over, bring the

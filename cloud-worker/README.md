@@ -192,16 +192,22 @@ A cron trigger (`[triggers] crons`, once a day) deletes every `blobs/<fid>/<hash
 shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
 and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
 `engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
-bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive-plan.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation); each day
-starts `SWEEP_STRIDE` (10) sections further round, since every shared document is a section and a
-bucket soon holds more than a run goes through. `versions/` is not its: the engine collects the
-version store.
+bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive-plan.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation).
+At most `D1_QUERIES_PER_INVOCATION` (50, `src/limits.ts`; Free refuses every D1 query an
+invocation makes past it) D1 queries the whole run, a statement alone or a batch one each: the
+run's database is `metered` (`src/schema.ts`), so every round trip is counted, a new isolate's
+schema check too, and none past the budget is sent. Erasing what is over is given
+`ERASE_QUERIES` (20), the Drive `DRIVE_SWEEP_QUERIES` (15), the sections' file lists (one a
+list) what is left; each duty stops before a step it cannot pay for and goes on the next day.
+Each day starts `SWEEP_STRIDE` (10) sections further round, since every shared document is a
+section and a bucket soon holds more than a run goes through. `versions/` is not its: the
+engine collects the version store.
 
 The same run first ends what is over (`sweepShares`): a share deleted `DELETED_KEPT_MS` (30 days)
 ago is erased — what it stored, its rows, its place (`mounts`) in the section it sat in —
 and so is a shared document that still holds no file a day after it was made (`eraseUnfilled`).
-Before either, every notification written more than `NOTIFICATIONS_KEPT_MS` (90 days) ago is
-deleted, read or not.
+Before either, in the one batch that reads both, every notification written more than
+`NOTIFICATIONS_KEPT_MS` (90 days) ago is deleted, read or not.
 
 ## Spaces (`src/spaces.ts`, `src/mounts.ts`, `src/api.ts`)
 

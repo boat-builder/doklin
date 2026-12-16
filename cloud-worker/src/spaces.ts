@@ -55,7 +55,7 @@ import { driveRowsGo, eraseDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { makeSection, readHead } from "./files";
 import { AGENT_ID_RE, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layout";
-import { idsOf, withDb } from "./schema";
+import { UNCOUNTED, idsOf, leaving, withDb, type Queries } from "./schema";
 import type { Space, SpaceKind, Unowned } from "./wire";
 import { META_SUFFIX } from "../../src/metaFile";
 
@@ -106,14 +106,6 @@ export function spaceEnv(env: Env, space: Opened): Env {
 /** A space's `Env` for work that asks nothing of who is asking: the sweep,
  *  a public page, an owner taking a page down. */
 export const spaceStore = (env: Env, id: string): Env => spaceEnv(env, { id, kind: "folder", parent: "" });
-
-/** The section a space sits in, whoever is asking and whether or not it is
- *  deleted. Null for a My files and a private library, and for a space that
- *  is not there. */
-export async function parentIdOf(env: Env, id: string): Promise<string | null> {
-  const parent = await withDb(env, (db) => db.prepare("SELECT parent FROM spaces WHERE id = ?").bind(id).first<string>("parent"));
-  return parent ?? null;
-}
 
 /** The `Env` of the shared workspace, from whichever one is in hand. */
 export function sharedEnv(env: Env): Env {
@@ -906,21 +898,32 @@ export async function adoptTeam(env: Env, auth: Auth, id: string): Promise<Space
   });
 }
 
+/** The queries erasing each space beneath a space makes at the least: its
+ *  Drive's read and its rows' batch. */
+const SPACE_QUERIES = 2;
+/** The queries erasing a space makes at the least: what is beneath it read,
+ *  then its own. */
+export const ERASE_LEAST_QUERIES = 1 + SPACE_QUERIES;
+
 /**
  * Erase a space and every space beneath it: everything they stored, then
  * their rows. Batched to one request's subrequest budget, the way the wipe
  * is — `calls` is how many it may make to the bucket, `spent` how many it
- * made — and the caller repeats while `remaining`. A space's rows go in the
- * round that empties it, never before: the rows are how the next round
- * finds it. Its Drive goes with it, by its rows (driveSweep.ts): the
- * uploads under way, the objects its versions name, then its rows.
+ * made — and the caller repeats while `remaining`. `queries` is what a run
+ * on a budget of them may make to D1 (the sweep's): a space it could not
+ * finish is not begun. A space's rows go in the round that empties it,
+ * never before: the rows are how the next round finds it. Its Drive goes
+ * with it, by its rows (driveSweep.ts): the uploads under way, the objects
+ * its versions name, then its rows.
  */
 export async function eraseSpace(
   env: Env,
   id: string,
   calls = 40,
+  queries: Queries = UNCOUNTED,
 ): Promise<{ purged: number; remaining: boolean; spent: number } | null> {
   const whole = env.SPACE?.whole ?? env.DATA;
+  if (queries.remaining < ERASE_LEAST_QUERIES) return { purged: 0, remaining: true, spent: 0 };
   const all = await withDb(env, async (db) => {
     const { results } = await db.prepare(`${SUB_CTE} SELECT id FROM sub`).bind(id).all<{ id: string }>();
     return results.map((r) => r.id);
@@ -930,6 +933,7 @@ export async function eraseSpace(
   let spent = 0;
   // Beneath first, so a round that stops early leaves nothing without a parent.
   for (const one of all.reverse()) {
+    if (queries.remaining < SPACE_QUERIES) return { purged, remaining: true, spent };
     const prefix = spacePrefix(one);
     let empty = false;
     while (!empty && spent + 2 <= calls) {
@@ -944,7 +948,7 @@ export async function eraseSpace(
       empty = keys.length === 0 || (!batch.truncated && keys.length < 1000);
     }
     if (!empty) return { purged, remaining: true, spent };
-    const drive = await withDb(env, (db) => eraseDrive(env, db, one, calls - spent));
+    const drive = await withDb(env, (db) => eraseDrive(env, db, one, calls - spent, leaving(queries, 1)));
     if (drive === null) return null;
     spent += drive.spent;
     purged += drive.purged;

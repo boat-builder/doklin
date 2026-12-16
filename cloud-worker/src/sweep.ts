@@ -15,9 +15,17 @@
 // (`UPLOADED_TTL_MS`, engine/src/cloud/unit.rs) and uploads again after, so a
 // copy it still counts on is never one this takes. Change both.
 //
-// A run is bounded: Workers Free allows 50 calls to the bucket in one
-// invocation, and this makes at most SWEEP_CALLS. Reading a file list is a
-// call to the database, not the bucket. Each day starts further
+// A run is bounded twice over, by what Workers Free allows one invocation.
+// The bucket answers 50 calls, and this makes at most SWEEP_CALLS (the
+// Drive's duties `DRIVE_SWEEP_CALLS` more). D1 answers 50 queries
+// (`D1_QUERIES_PER_INVOCATION`, limits.ts) — a statement run on its own is
+// one, a batch is one — and the whole run makes at most that many: it runs
+// on the database `metered` (schema.ts), so every round trip is counted, the
+// schema's check in a new isolate too, and none past them reaches D1. Of
+// them, erasing what is over is given ERASE_QUERIES, the Drive's duties
+// `DRIVE_SWEEP_QUERIES`, and the sections, last, what is left, one a file
+// list. Each duty stops before a step it cannot pay for, and the next day's
+// run goes on from there. Each day starts further
 // round the sections (SWEEP_STRIDE of them), so one that a run did not reach
 // is reached on a later one: every shared document is a section, and a
 // bucket soon holds more than a run goes through. The version store
@@ -27,22 +35,22 @@
 // The same run ends what is over (`sweepShares`), first: a share deleted
 // thirty days ago is erased — what it stored, then its rows — and so is a
 // shared document that never got its document, a day after it was made: the
-// device that was sharing it never finished, and nobody can see it. And
-// before any of it, what people were told ninety days ago goes
-// (notifications.ts): one statement, and no call to the bucket.
+// device that was sharing it never finished, and nobody can see it. Both
+// are read in the run's first batch, and in it what people were told
+// ninety days ago goes (notifications.ts): no call to the bucket.
 //
 // The Drive's duties ride the same run (driveSweep.ts), after the shares and
-// before the copies, with calls of their own (`DRIVE_SWEEP_CALLS`): what was
+// before the copies, with calls and queries of their own: what was
 // deleted thirty days ago is purged, abandoned uploads are dropped, and keys
 // the bucket would not let go of are tried again.
 
 import { sweepDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { BLOBS_PREFIX, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
-import { DRIVE_SWEEP_CALLS } from "./limits";
-import { withDb } from "./schema";
+import { D1_QUERIES_PER_INVOCATION, DRIVE_SWEEP_CALLS, DRIVE_SWEEP_QUERIES } from "./limits";
+import { leaving, metered, withDb, type Queries } from "./schema";
 import { dropMount } from "./mounts";
-import { eraseSpace, parentIdOf, spaceStore } from "./spaces";
+import { ERASE_LEAST_QUERIES, eraseSpace, spaceStore } from "./spaces";
 
 /** How long a copy no file list names is left alone. */
 export const SWEEP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
@@ -58,6 +66,17 @@ export const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 export const NOTIFICATIONS_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 /** Calls to the bucket a run spends on erasing what is over, at most. */
 const ERASE_CALLS = 12;
+/** Queries to D1 a run spends on erasing what is over, at most: the shares
+ *  leave one document's erasing of it for the documents never filled. */
+const ERASE_QUERIES = 20;
+/** The queries dropping where an erased share sat makes (`dropMount`): a
+ *  commit's read of its section's list and its mounts, and its batch. A
+ *  commit that loses a race makes them again, past ERASE_QUERIES: what the
+ *  run has left for the duties after erasing covers that, and they make
+ *  fewer that day. */
+const MOUNT_QUERIES = 3;
+/** The queries erasing one share or document makes, at the least. */
+const ERASE_ONE = ERASE_LEAST_QUERIES + MOUNT_QUERIES;
 /** R2 deletes at most this many keys in one call. */
 const DELETE_BATCH = 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -78,7 +97,8 @@ export type SweepReport = {
   drive: { purged: number; uploads: number; leftovers: number };
 };
 
-/** The calls one run has left: every bucket call takes one. */
+/** What one run has left of the calls to the bucket, or of the queries to
+ *  D1: every one takes one. */
 class Budget {
   constructor(private left: number) {}
   take(): boolean {
@@ -89,22 +109,63 @@ class Budget {
   get remaining(): number {
     return this.left;
   }
+  /** What one duty may make of it: at most `most`, counted from now. */
+  part(most: number): Queries {
+    const from = this.left;
+    const left = (): number => this.left;
+    return {
+      get remaining() {
+        return Math.max(0, Math.min(most - (from - left()), left()));
+      },
+    };
+  }
 }
+
+/** A share or a document that is over, and the section it sits in. */
+type Over = { id: string; parent: string | null };
+
+/** The shares deleted thirty days ago (?1) — the top one of each tree that
+ *  was deleted together; what was beneath it goes with it. */
+const SHARES_OVER_SQL = `SELECT s.id, s.parent FROM spaces s
+  WHERE s.deleted_at IS NOT NULL AND s.deleted_at < ?1
+    AND NOT EXISTS (SELECT 1 FROM spaces p WHERE p.id = s.parent AND p.deleted_at IS NOT NULL)
+  ORDER BY s.deleted_at LIMIT 20`;
+
+/** The shared documents made before ?1 whose file list holds no file. Read
+ *  off the database, not the bucket, which may hold nothing of one at all;
+ *  one whose list is not in the database yet is not one of them. */
+const UNFILLED_SQL = `SELECT s.id, s.parent FROM spaces s JOIN sections c ON c.space_id = s.id
+  WHERE s.kind = 'document' AND s.deleted_at IS NULL AND s.created_at < ?1 AND c.files = 0
+  LIMIT 10`;
 
 type Outcome = "swept" | "cut" | "unreadable";
 
 export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const budget = new Budget(SWEEP_CALLS);
+  const queries = new Budget(D1_QUERIES_PER_INVOCATION);
+  const run: Env = env.DB ? { ...env, DB: metered(env.DB, queries) } : env;
   const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, leftovers: 0 } };
-  await withDb(env, (db) => db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS).run());
-  await sweepShares(env, now, budget, report);
-  await eraseUnfilled(env, now, budget, report);
-  // The Drive's duties, with calls of their own. A database that cannot
-  // answer leaves them for tomorrow.
-  const drive = await withDb(env, (db) => sweepDrive(env, db, now, DELETED_KEPT_MS, new Budget(DRIVE_SWEEP_CALLS)));
+  const over = await withDb(run, async (db) => {
+    const [, shares, unfilled] = await db.batch<Over>([
+      db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS),
+      db.prepare(SHARES_OVER_SQL).bind(now - DELETED_KEPT_MS),
+      db.prepare(UNFILLED_SQL).bind(now - SWEEP_MIN_AGE_MS),
+    ]);
+    return { shares: shares.results, unfilled: unfilled.results };
+  });
+  const erasing = queries.part(ERASE_QUERIES);
+  await sweepShares(run, over?.shares ?? [], budget, leaving(erasing, ERASE_ONE), report);
+  await eraseUnfilled(run, over?.unfilled ?? [], budget, erasing, report);
+  // The Drive's duties, with calls and queries of their own. A database
+  // that cannot answer leaves them for tomorrow.
+  const drive = await withDb(run, (db) =>
+    sweepDrive(run, db, now, DELETED_KEPT_MS, new Budget(DRIVE_SWEEP_CALLS), queries.part(DRIVE_SWEEP_QUERIES)),
+  );
   if (drive) report.drive = drive;
 
-  // The shared workspace, then every space the bucket holds a prefix for.
+  // The shared workspace, then every space the bucket holds a prefix for:
+  // a file list to read for each, so none with no query left to read it.
+  if (queries.remaining === 0) return report;
   const sections: string[] = [""];
   let cursor: string | undefined;
   do {
@@ -122,71 +183,43 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const start = (Math.floor(now / DAY_MS) * SWEEP_STRIDE) % sections.length;
   for (let i = 0; i < sections.length; i++) {
     const id = sections[(start + i) % sections.length];
-    const outcome = await sweepSection(id === "" ? env : spaceStore(env, id), id, now, budget, report);
+    const outcome = await sweepSection(id === "" ? run : spaceStore(run, id), id, now, budget, report);
     if (outcome === "unreadable") report.unreadable += 1;
     if (outcome === "swept") report.swept += 1;
-    if (outcome === "cut" || budget.remaining === 0) break;
+    if (outcome === "cut" || budget.remaining === 0 || queries.remaining === 0) break;
   }
   return report;
 }
 
 /**
- * Erase the shares deleted thirty days ago — the top one of each tree that
- * was deleted together; what was beneath it goes with it. One that takes
- * more calls than a run has for this is finished by the next day's: its rows
- * go last, so it is found again.
+ * Erase the shares deleted thirty days ago (`over`). One that takes more
+ * calls or queries than a run has for this is finished by the next day's:
+ * its rows go last, so it is found again.
  */
-async function sweepShares(env: Env, now: number, budget: Budget, report: SweepReport): Promise<void> {
-  const over = await withDb(env, async (db) => {
-    const { results } = await db
-      .prepare(
-        `SELECT s.id FROM spaces s
-          WHERE s.deleted_at IS NOT NULL AND s.deleted_at < ?1
-            AND NOT EXISTS (SELECT 1 FROM spaces p WHERE p.id = s.parent AND p.deleted_at IS NOT NULL)
-          ORDER BY s.deleted_at LIMIT 20`,
-      )
-      .bind(now - DELETED_KEPT_MS)
-      .all<{ id: string }>();
-    return results;
-  });
+async function sweepShares(env: Env, over: readonly Over[], budget: Budget, queries: Queries, report: SweepReport): Promise<void> {
   let left = ERASE_CALLS;
-  for (const share of over ?? []) {
-    if (left < 4) return;
-    const parent = await parentIdOf(env, share.id);
-    const erased = await eraseSpace(env, share.id, left - 2);
+  for (const share of over) {
+    if (left < 4 || queries.remaining < ERASE_ONE) return;
+    const erased = await eraseSpace(env, share.id, left - 2, leaving(queries, MOUNT_QUERIES));
     if (!erased) return;
     for (let i = 0; i < erased.spent; i += 1) budget.take();
     left -= erased.spent;
     if (erased.remaining) continue;
     report.erased += 1;
     // The section it sat in stops saying where.
-    if (parent) await dropMount(env, parent, share.id);
+    if (share.parent) await dropMount(env, share.parent, share.id);
   }
 }
 
 /**
- * Erase the shared documents that never got their document: made more than
- * a day ago, and their file list holds no file — the device that was sharing
- * one did not finish, and nobody can see it. Read off the database, not the
- * bucket, which may hold nothing of one at all. One whose list is not in the
- * database yet is not one of them.
+ * Erase the shared documents that never got their document (`unfilled`):
+ * made more than a day ago, and their file list holds no file — the device
+ * that was sharing one did not finish, and nobody can see it.
  */
-async function eraseUnfilled(env: Env, now: number, budget: Budget, report: SweepReport): Promise<void> {
-  const unfilled = await withDb(env, async (db) => {
-    const { results } = await db
-      .prepare(
-        `SELECT s.id FROM spaces s JOIN sections c ON c.space_id = s.id
-          WHERE s.kind = 'document' AND s.deleted_at IS NULL AND s.created_at < ?1 AND c.files = 0
-          LIMIT 10`,
-      )
-      .bind(now - SWEEP_MIN_AGE_MS)
-      .all<{ id: string }>();
-    return results;
-  });
-  for (const { id } of unfilled ?? []) {
-    if (budget.remaining < 2) return;
-    const parent = await parentIdOf(env, id);
-    const erased = await eraseSpace(env, id, 2);
+async function eraseUnfilled(env: Env, unfilled: readonly Over[], budget: Budget, queries: Queries, report: SweepReport): Promise<void> {
+  for (const { id, parent } of unfilled) {
+    if (budget.remaining < 2 || queries.remaining < ERASE_ONE) return;
+    const erased = await eraseSpace(env, id, 2, leaving(queries, MOUNT_QUERIES));
     for (let i = 0; i < (erased?.spent ?? 0); i += 1) budget.take();
     if (!erased || erased.remaining) return;
     report.erased += 1;

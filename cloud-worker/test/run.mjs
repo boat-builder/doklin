@@ -13371,6 +13371,135 @@ await test("drive: a run of the sweep asks the bucket at most 16 times for the D
   db.run("DELETE FROM drive_sections WHERE space_id LIKE 's-7700%'");
 });
 
+await test("sweep: a run at its worst makes at most 50 queries to D1, documents' and Drive's together, in an isolate that has not checked the schema yet — each duty stops with what it may use spent, and the next runs finish it", async () => {
+  const ago = (ms) => Date.now() - ms;
+  const marks = (ids) => ids.map(() => "?").join(", ");
+  // Nothing else is over when it starts.
+  const pending = () =>
+    db.value("SELECT COUNT(*) FROM spaces WHERE deleted_at < ?", ago(30 * DAY)) +
+    db.value("SELECT COUNT(*) FROM spaces s JOIN sections c ON c.space_id = s.id WHERE s.kind = 'document' AND s.deleted_at IS NULL AND s.created_at < ? AND c.files = 0", ago(DAY)) +
+    db.value("SELECT COUNT(*) FROM drive_leftovers");
+  for (let i = 0; i < 20 && pending() > 0; i += 1) await dailyRun();
+  assert.equal(pending(), 0);
+
+  // The documents' sweep, past what its caps let one run do: shares deleted
+  // thirty-one days ago, each where its section says it sits…
+  const over = [];
+  for (let i = 0; i < 12; i += 1) {
+    const made = await share(MEMBER, { name: `Over ${i}` });
+    assert.equal(made.status, 201, made.text);
+    over.push(made.json.space.id);
+  }
+  db.run(`UPDATE spaces SET deleted_at = ? WHERE id IN (${marks(over)})`, ago(31 * DAY), ...over);
+  // …shared documents that never got their document…
+  const unfilled = [];
+  for (let i = 0; i < 12; i += 1) {
+    const made = await share(MEMBER, { name: `Never ${i}`, kind: "document" });
+    assert.equal(made.status, 201, made.text);
+    unfilled.push(made.json.space.id);
+  }
+  db.run(`UPDATE spaces SET created_at = created_at - ? WHERE id IN (${marks(unfilled)})`, 2 * DAY, ...unfilled);
+  const erased = [...over, ...unfilled];
+  const mounted = () => db.value(`SELECT COUNT(*) FROM mounts WHERE id IN (${marks(erased)})`, ...erased);
+  assert.equal(mounted(), 24, "each where its section says it sits: erasing one is a change to that section too");
+  // …and sections whose every copy is old and named: each a list to read.
+  const listed = Array.from({ length: 40 }, (_, i) => `s-7800${String(i).padStart(4, "0")}`);
+  const copyOf = (id) => `spaces/${id}/blobs/f-kept/${blobHash(id)}`;
+  for (const id of listed) {
+    layList(id, [["f-kept", "Kept.md", id]]);
+    await fake.put(copyOf(id), id);
+    fake.store.get(copyOf(id)).uploaded = new Date(ago(2 * DAY));
+  }
+
+  // The Drive's, past its sixteen calls: a purge over fourteen sections,
+  // uploads nobody came back to, and leftovers, one under a lock.
+  const at = ago(40 * DAY);
+  const purged = Array.from({ length: 14 }, (_, i) => `s-7900${String(i).padStart(4, "0")}`);
+  const objects = [];
+  for (const [i, space] of purged.entries()) {
+    const [file, version] = [`d-7900${String(i).padStart(8, "0")}`, `v-7900${String(i).padStart(12, "0")}`];
+    db.run("INSERT INTO drive_sections (space_id, bytes, files) VALUES (?, 3, 1)", space);
+    db.run(
+      `INSERT INTO drive_files (space_id, id, folder, name, name_key, ext, n, version_id, size, sha256, by_id, at, created_by, created_at, placed_by, placed_at, deleted_at, deleted_by, deleted_with)
+       VALUES (?, ?, '', 'x.txt', 'x.txt', 'txt', 1, ?, 3, ?, 'm-x', ?, 'm-x', ?, 'm-x', ?, ?, 'm-x', '')`,
+      space, file, version, hashOf("xyz"), at, at, at, at,
+    );
+    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at);
+    objects.push(`drive/${file}/${version}`);
+    await fake.put(objects.at(-1), "xyz");
+  }
+  const opened = fake.uploads.size;
+  for (let i = 0; i < 9; i += 1) assert.equal((await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: `worst ${i}.txt`, size: 3 } })).status, 201);
+  db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE name LIKE 'worst %'", 5 * DAY);
+  const leftovers = ["drive/d-7900leftover/a", "drive/d-7900leftover/b"];
+  for (const key of leftovers) {
+    await fake.put(key, "x");
+    db.run("INSERT INTO drive_leftovers (key, at) VALUES (?, ?)", key, at);
+  }
+  fake.locked = (key) => key === leftovers[0];
+  fake.lockRefusesAll = true;
+
+  /** One run: the queries it made, as D1 counts them — the Drive's from its
+   *  purge to the sections' first list, the documents' the rest — and what
+   *  it logged. */
+  const counted = async (w) => {
+    const logged = [];
+    const log = console.log;
+    console.log = (line) => logged.push(line);
+    const billed = db.billed;
+    db.trips = [];
+    try {
+      await w.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+    } finally {
+      console.log = log;
+    }
+    const trips = db.trips;
+    db.trips = null;
+    assert.equal(db.billed - billed, trips.length);
+    const from = trips.findIndex((t) => t.some((sql) => sql.includes("WITH own(space_id, id)")));
+    const lists = trips.findIndex((t, i) => i > from && t.some((sql) => sql.startsWith("SELECT 1 FROM sections")));
+    const drive = from < 0 ? 0 : (lists < 0 ? trips.length : lists) - from;
+    return { all: trips.length, documents: trips.length - drive, drive, logged };
+  };
+  const left = () => ({
+    shares: db.value(`SELECT COUNT(*) FROM spaces WHERE id IN (${marks(over)})`, ...over),
+    unfilled: db.value(`SELECT COUNT(*) FROM spaces WHERE id IN (${marks(unfilled)})`, ...unfilled),
+    files: db.value("SELECT COUNT(*) FROM drive_files WHERE id LIKE 'd-7900%'"),
+    uploads: fake.uploads.size - opened,
+    leftovers: db.value("SELECT COUNT(*) FROM drive_leftovers WHERE key LIKE 'drive/d-7900leftover/%'"),
+  });
+  const runs = [];
+  try {
+    runs.push({ ...(await counted(await anotherIsolate("sweep-at-its-worst"))), left: left() });
+    fake.locked = null;
+    fake.lockRefusesAll = false;
+    for (let run = 0; run < 12 && Object.values(left()).some((n) => n > 0); run += 1) runs.push({ ...(await counted(worker)), left: left() });
+  } finally {
+    fake.locked = null;
+    fake.lockRefusesAll = false;
+  }
+  const said = JSON.stringify(runs.map(({ logged: _l, ...r }) => r));
+  assert.ok(runs.every((r) => r.all <= 50), said);
+  // The first, in an isolate new to the schema: each duty took what it may, and stopped.
+  const [first] = runs;
+  assert.equal(first.drive, 15, `the Drive's at most fifteen: ${said}`);
+  assert.deepEqual(first.left, { shares: 10, unfilled: 11, files: 4, uploads: 5, leftovers: 2 }, "erasing makes at most twenty: two shares and a document; the Drive's purge ten rounds, then its uploads and its leftovers");
+  assert.equal(first.logged.length, 1);
+  assert.ok(first.logged[0].includes("; 3 deleted shares erased; Drive: 10 deleted files purged, 4 uploads dropped"), first.logged[0]);
+  assert.ok(!first.logged[0].includes("left alone"), "every section it reached, it read the list of");
+  // The runs after it finish what it left.
+  assert.deepEqual(runs.at(-1).left, { shares: 0, unfilled: 0, files: 0, uploads: 0, leftovers: 0 }, said);
+  assert.equal(mounted(), 0, "where each sat is dropped");
+  assert.equal(objects.some((key) => fake.store.has(key)), false);
+
+  for (const id of listed) {
+    db.run("DELETE FROM files WHERE space_id = ?", id);
+    db.run("DELETE FROM sections WHERE space_id = ?", id);
+    fake.store.delete(copyOf(id));
+  }
+  db.run("DELETE FROM drive_sections WHERE space_id LIKE 's-7900%'");
+});
+
 await test("drive: erasing a section erases its Drive by its rows — the uploads under way, the objects its versions name, then every row of it; and one whose Drive holds no file holds nothing", async () => {
   const dev = { token: DANA.token, device: "d-dana" };
   const scratch = (await library(DANA.token, { name: "Scratch" }, "d-dana")).json.space;

@@ -874,6 +874,80 @@ export async function withDb<T>(env: Env, fn: (db: D1Database) => Promise<T>): P
   }
 }
 
+/* ---------- A run on a budget of queries ---------- */
+
+/** What a run on a budget of queries has left of it, to plan by: a duty
+ *  stops before a step it could not finish, and goes on the next run. */
+export type Queries = { readonly remaining: number };
+
+/** The queries of a request, which no budget counts. */
+export const UNCOUNTED: Queries = { remaining: Infinity };
+
+/** What is left of `queries` once `n` are kept for what comes after. */
+export const leaving = (queries: Queries, n: number): Queries => ({
+  get remaining() {
+    return Math.max(0, queries.remaining - n);
+  },
+});
+
+/**
+ * `db` as one run on a budget uses it: every round trip takes one of
+ * `budget` — a statement run on its own, a batch, an `exec`, the way D1
+ * counts them against an invocation's limit — and one with none left is
+ * refused before it reaches D1. The run plans by what is left (`Queries`),
+ * so a refusal is a wall it never meets, not a way it stops.
+ */
+export function metered(db: D1Database, budget: { take(): boolean }): D1Database {
+  const spend = (): void => {
+    if (!budget.take()) throw new Error("This run has made every query to the database it may make.");
+  };
+  const inner = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+  const statement = (one: D1PreparedStatement): D1PreparedStatement => {
+    const outer = new Proxy(one, {
+      get(target, key) {
+        if (key === "bind") return (...values: unknown[]) => statement(target.bind(...values));
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        // first, all, run, raw: each a query of its own.
+        return (...args: unknown[]) => {
+          spend();
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    inner.set(outer, one);
+    return outer;
+  };
+  // A batch is D1's own statements, one query.
+  const own = (statements: D1PreparedStatement[]): D1PreparedStatement[] => statements.map((s) => inner.get(s) ?? s);
+  return {
+    prepare: (query) => statement(db.prepare(query)),
+    batch: <T>(statements: D1PreparedStatement[]) => {
+      spend();
+      return db.batch<T>(own(statements));
+    },
+    exec: (query) => {
+      spend();
+      return db.exec(query);
+    },
+    withSession: (constraint) => {
+      const session = db.withSession(constraint);
+      return {
+        prepare: (query) => statement(session.prepare(query)),
+        batch: <T>(statements: D1PreparedStatement[]) => {
+          spend();
+          return session.batch<T>(own(statements));
+        },
+        getBookmark: () => session.getBookmark(),
+      };
+    },
+    dump: () => {
+      spend();
+      return db.dump();
+    },
+  };
+}
+
 /** The ids of the rows a statement wrote, for one that ends `RETURNING id`:
  *  its answer, alone or in a batch. None when it wrote nothing. */
 export const idsOf = (result: D1Result | undefined): string[] =>

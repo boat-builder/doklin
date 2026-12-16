@@ -70,6 +70,9 @@ export const DRIVE_VIEW_LINK_MS = 6 * 60 * 60 * 1000;
 /** Calls to the bucket the Drive's duties make in one run of the daily
  *  sweep. With `SWEEP_CALLS` (sweep.ts) under Workers Free's 50. */
 export const DRIVE_SWEEP_CALLS = 16;
+/** Queries to D1 the Drive's duties make in one run of the daily sweep, at
+ *  most: a share of the run's `D1_QUERIES_PER_INVOCATION`. */
+export const DRIVE_SWEEP_QUERIES = 15;
 
 /** What the Drive takes until the superadmin says otherwise. */
 export const DRIVE_LIMITS: DriveLimits = { maxFileBytes: DRIVE_MAX_FILE_BYTES, capBytes: DRIVE_CAP_BYTES, partBytes: DRIVE_PART_BYTES };
@@ -116,6 +119,12 @@ const SETTINGS_READ = `SELECT key, value FROM settings WHERE key IN ('plan', '${
 export async function readDriveLimits(db: D1Database): Promise<DriveLimits> {
   return driveLimitsFrom((await db.prepare(SETTINGS_READ).all<{ key: string; value: string }>()).results);
 }
+
+/** The queries one Worker invocation may make to D1 on Workers Free: a
+ *  statement run on its own is one, a batch is one, whatever it holds. Past
+ *  it D1 refuses every query the invocation makes. The daily sweep's run
+ *  makes at most this many, every round trip of it counted (sweep.ts). */
+export const D1_QUERIES_PER_INVOCATION = 50;
 
 /** Requests a day the whole account answers on Workers Free. */
 const FREE_REQUESTS = 100_000;
