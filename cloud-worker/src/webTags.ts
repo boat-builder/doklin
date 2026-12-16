@@ -10,7 +10,7 @@ import { Refusal } from "./commit";
 import { json, readJsonObject } from "./http";
 import { changeTagList } from "./tagList";
 import { refuse, type WebCall } from "./webCall";
-import { TAGS_MAX, tagProblem, withTag, withoutTag, type TagDef } from "../../src/tags";
+import { TAGS_MAX, tagProblem, withTag, withoutTag, type TagDef, type TagKind } from "../../src/tags";
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
@@ -18,11 +18,18 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
  *  there is nothing — or null when it isn't one. */
 function typedTag(raw: unknown): TagDef | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const { name, values, desc } = raw as Record<string, unknown>;
+  const { name, values, desc, kind } = raw as Record<string, unknown>;
   if (typeof name !== "string" || !Array.isArray(values) || !values.every((v) => typeof v === "string")) return null;
   if (desc !== undefined && desc !== null && typeof desc !== "string") return null;
+  if (kind !== undefined && kind !== null && typeof kind !== "string") return null;
   const meaning = typeof desc === "string" ? desc.trim() : "";
-  return { name: name.trim(), values: values.map((v: string) => v.trim()), ...(meaning ? { desc: meaning } : {}) };
+  // A kind the rules don't know is refused by them (`tagProblem`).
+  return {
+    name: name.trim(),
+    values: values.map((v: string) => v.trim()),
+    ...(meaning ? { desc: meaning } : {}),
+    ...(typeof kind === "string" ? { kind: kind as TagKind } : {}),
+  };
 }
 
 /** `{at, tag}`: the tag that was `at` — or a new one, when none is called

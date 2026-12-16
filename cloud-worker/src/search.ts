@@ -72,7 +72,7 @@ import { stripComments } from "../../src/criticMarkup";
 import { keyTarget, linkKey, linksInWords } from "../../src/docLinks";
 import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
-import { keyedLines, type TagFilter } from "../../src/tags";
+import { keyedLines, valueHolds, type TagFilter } from "../../src/tags";
 
 /** A document whose text and comments together pass this is not mirrored —
  *  D1 holds a row of two megabytes at most — and is listed as not searchable. */
@@ -710,8 +710,9 @@ export async function catchUpOpen(
 /* ---------- Tags ---------- */
 
 /** The notes of `spaces` whose pairs hold every filter, keyed
- *  `<space>/<fid>`: a name lower-cased, and a value whatever its case, or
- *  any value for a filter with none (src/tags.ts, `matchesTags`). */
+ *  `<space>/<fid>`: a name lower-cased, and a value as `valueHolds` asks —
+ *  whatever its case, a day before or after, another value, or any value
+ *  for a filter with none (src/tags.ts, `matchesTags`). */
 async function taggedIn(db: D1Database, spaces: readonly string[], filters: readonly TagFilter[]): Promise<Set<string>> {
   const names = [...new Set(filters.map((f) => f.name.toLowerCase()))];
   const { results } = await db
@@ -727,10 +728,7 @@ async function taggedIn(db: D1Database, spaces: readonly string[], filters: read
   }
   const out = new Set<string>();
   for (const [key, pairs] of held) {
-    const holds = filters.every((f) => {
-      const folded = pairs.get(f.name.toLowerCase());
-      return folded !== undefined && (f.value === null || folded === f.value.toLowerCase());
-    });
+    const holds = filters.every((f) => valueHolds(pairs.get(f.name.toLowerCase()) ?? null, f));
     if (holds) out.add(key);
   }
   return out;

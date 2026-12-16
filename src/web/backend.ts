@@ -80,10 +80,11 @@ async function mirrored<T>(at: string, still: string): Promise<T> {
  *  the first documents that match, each with its first matching lines. What
  *  this page has typed and not yet sent is not in it. */
 async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<SearchResults> {
-  // A tag token rides as `tag=name:value`, or `tag=name` for a note that has
+  // A tag token rides as `tag=name:value`, how it compares before the value
+  // (`due:<=2026-12-20`, `status:!=Done`), or `tag=name` for a note that has
   // the tag at all: a name never holds a colon (src/tags.ts).
   const tagged = tags
-    .map((t) => `&tag=${encodeURIComponent(t.value === null ? t.name : `${t.name}:${t.value}`)}`)
+    .map((t) => `&tag=${encodeURIComponent(t.value === null ? t.name : `${t.name}:${t.op ?? ""}${t.value}`)}`)
     .join("");
   const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}`;
   const needle = query.toLowerCase();

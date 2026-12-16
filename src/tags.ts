@@ -255,26 +255,26 @@ export function keyedLines(text: string): KeyedLine[] {
 
 /* ---------- A note's tags ---------- */
 
+/** A note's tag from the value its line holds, spelled as the list spells
+ *  it; null for an automatic tag, which no line holds. */
+export function noteTagOf(def: TagDef, value: string): NoteTag | null {
+  if (isAutoTag(def)) return null;
+  if (def.kind === "person") return { name: def.name, value, known: true };
+  if (def.kind === "date") return { name: def.name, value, known: dayOfIso(value) !== null };
+  const known = def.values.find((v) => same(v, value));
+  return { name: def.name, value: known ?? value, known: known !== undefined };
+}
+
 /** The note's tags, in the list's order. A tag's line is the first line
  *  keyed by its name; one that isn't a pair gives the note no value. */
 export function noteTags(text: string, list: TagDef[]): NoteTag[] {
   const lines = keyedLines(text);
   const out: NoteTag[] = [];
   for (const def of list) {
-    if (isAutoTag(def)) continue;
     const line = lines.find((l) => same(l.key, def.name));
     if (!line || line.value === null) continue;
-    const value = line.value;
-    if (def.kind === "person") {
-      out.push({ name: def.name, value, known: true });
-      continue;
-    }
-    if (isDateTag(def)) {
-      out.push({ name: def.name, value, known: dayOfIso(value) !== null });
-      continue;
-    }
-    const known = def.values.find((v) => same(v, value));
-    out.push({ name: def.name, value: known ?? value, known: known !== undefined });
+    const tag = noteTagOf(def, line.value);
+    if (tag) out.push(tag);
   }
   return out;
 }
@@ -517,15 +517,33 @@ export function searchQuery(q: string, list: TagDef[], today: Day): { text: stri
   return tags.length === 0 ? { text: q.trim(), tags } : { text: text.join(" "), tags };
 }
 
+/** Whether a note's value for a tag (null: it has none) holds a filter.
+ *  `!=` asks for another value, so a note with none holds no filter. */
+export function valueHolds(held: string | null, f: TagFilter): boolean {
+  if (held === null) return false;
+  if (f.value === null) return f.op === undefined;
+  if (f.op === "!=") return !same(held, f.value);
+  if (f.op) return dayHolds(held, f.op, f.value);
+  return same(held, f.value);
+}
+
+/** Why a filter of `def` asks for nothing a note can hold (a sentence), or
+ *  null. Only a tag that compares days takes `<`, `<=`, `>` and `>=`, and
+ *  its value must then be a day written "2026-12-20". */
+export function filterProblem(def: TagDef, f: TagFilter): string | null {
+  if (f.op !== undefined && f.value === null) return `${def.name}${f.op} needs a value after it.`;
+  if (f.op !== undefined && f.op !== "!=" && !comparesDays(def)) {
+    return `${def.name} is not a date: only = and != ask for its values.`;
+  }
+  if (comparesDays(def) && f.value !== null && !dayOfIso(f.value)) {
+    return `${def.name} takes a day, as 2026-12-20, today, tomorrow, friday or "dec 20": "${f.value}" is none.`;
+  }
+  return null;
+}
+
 /** Whether a note's text has the tags a search asks for. */
 export function matchesTags(text: string, filters: TagFilter[]): boolean {
   if (filters.length === 0) return true;
   const lines = keyedLines(text);
-  return filters.every((f) => {
-    const line = lines.find((l) => same(l.key, f.name));
-    if (!line || line.value === null) return false;
-    if (f.op === "!=") return f.value !== null && !same(line.value, f.value);
-    if (f.op) return f.value !== null && dayHolds(line.value, f.op, f.value);
-    return f.value === null || same(line.value, f.value);
-  });
+  return filters.every((f) => valueHolds(lines.find((l) => same(l.key, f.name))?.value ?? null, f));
 }

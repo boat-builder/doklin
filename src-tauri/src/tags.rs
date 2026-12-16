@@ -12,20 +12,21 @@
 use serde::Deserialize;
 
 /// A search's tag token: a note's tag holds `value`, or (None) the note has
-/// the tag at all. With `op`, a date tag's: the note's day is before or after
-/// `value`, a day written "2026-12-20".
+/// the tag at all. With `op`: `!=`, another value; else a date tag's, the
+/// note's day is before or after `value`, a day written "2026-12-20".
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct TagFilter {
     pub name: String,
     pub value: Option<String>,
     #[serde(default)]
-    pub op: Option<DayCompare>,
+    pub op: Option<TagCompare>,
 }
 
-/// How a date tag's filter compares a note's day with its own (`DayCompare`,
-/// src/tags.ts).
-#[derive(Debug, Clone, Copy, Deserialize)]
-pub(crate) enum DayCompare {
+/// How a filter compares (`TagCompare`, src/tags.ts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub(crate) enum TagCompare {
+    #[serde(rename = "!=")]
+    Other,
     #[serde(rename = "<")]
     Before,
     #[serde(rename = "<=")]
@@ -62,15 +63,29 @@ fn is_day(value: &str) -> bool {
 
 /// Whether the day `held` is `op` the day `asked` (`dayHolds`, src/tags.ts):
 /// both must be days written "2026-12-20", which compare as text.
-fn day_holds(held: &str, op: DayCompare, asked: &str) -> bool {
+fn day_holds(held: &str, op: TagCompare, asked: &str) -> bool {
     if !is_day(held) || !is_day(asked) {
         return false;
     }
     match op {
-        DayCompare::Before => held < asked,
-        DayCompare::NotAfter => held <= asked,
-        DayCompare::After => held > asked,
-        DayCompare::NotBefore => held >= asked,
+        TagCompare::Other => held != asked,
+        TagCompare::Before => held < asked,
+        TagCompare::NotAfter => held <= asked,
+        TagCompare::After => held > asked,
+        TagCompare::NotBefore => held >= asked,
+    }
+}
+
+/// Whether a note's value for a tag holds a filter (`valueHolds`,
+/// src/tags.ts): `!=` asks for another value, so a note with none holds no
+/// filter.
+fn value_holds(held: &str, f: &TagFilter) -> bool {
+    match (f.op, &f.value) {
+        (None, None) => true,
+        (Some(_), None) => false,
+        (Some(TagCompare::Other), Some(want)) => want.to_lowercase() != held.to_lowercase(),
+        (Some(op), Some(want)) => day_holds(held, op, want),
+        (None, Some(want)) => want.to_lowercase() == held.to_lowercase(),
     }
 }
 
@@ -239,11 +254,7 @@ pub(crate) fn matches_tags(text: &str, filters: &[TagFilter]) -> bool {
     filters.iter().all(|f| {
         let name = f.name.to_lowercase();
         match lines.iter().find(|l| l.key.to_lowercase() == name) {
-            Some(KeyedLine { value: Some(v), .. }) => match (f.op, &f.value) {
-                (Some(op), Some(want)) => day_holds(v, op, want),
-                (Some(_), None) => false,
-                (None, want) => want.as_ref().is_none_or(|want| want.to_lowercase() == v.to_lowercase()),
-            },
+            Some(KeyedLine { value: Some(v), .. }) => value_holds(v, f),
             _ => false,
         }
     })

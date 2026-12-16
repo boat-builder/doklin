@@ -6401,6 +6401,92 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
   assert.deepEqual(storedManifest().tags, TAGS, "and the list is the manifest's, whatever it says");
 });
 
+await test("tags: a date tag holds a day — where compares days on the caller's day, != asks for another value, tag writes a day from its words, a write is held to the day's form, and the four automatic names are Doklin's", async () => {
+  await freshWorkspace({
+    "Plans/a.md": "---\ndue: 2026-12-10\nstatus: Doing\n---\nA.\n",
+    "Plans/b.md": "---\ndue: 2026-12-20\nstatus: Done\n---\nB.\n",
+    "Plans/c.md": "---\ndue: next week\nstatus: Todo\n---\nC.\n",
+    "Plans/d.md": "No block.\n",
+  });
+  const DUE = { name: "due", values: [], kind: "date" };
+  await macTags([...TAGS, DUE]);
+  const bot = await addAgent("Planner", ["edit"]);
+  const api = as(bot);
+  const found = async (filters, more = "") => {
+    const res = await api(treeUrl("Library/Plans", where(...filters) + more));
+    assert.equal(res.status, 200, res.text);
+    return pathsIn(res.json);
+  };
+
+  assert.deepEqual((await api("/api/agent/tags")).json.tags[2], DUE, "the list says its kind");
+  assert.deepEqual(await found(["due:<2026-12-16"]), ["Library/Plans/a"], "a day before");
+  assert.deepEqual(await found(["due:>=2026-12-10", "due:<=2026-12-20"]), ["Library/Plans/a", "Library/Plans/b"], "two make a span; a line that is no day is in none");
+  assert.deepEqual(await found(["due:<=friday"], "&today=2026-12-16"), ["Library/Plans/a"], "words read on the caller's day: friday is the 18th");
+  assert.deepEqual(await found(["due:>=today"], "&today=2026-12-20"), ["Library/Plans/b"]);
+  assert.deepEqual(await found(["due:2026-12-20"]), ["Library/Plans/b"], "one day");
+  assert.deepEqual(await found(["due"]), ["Library/Plans/a", "Library/Plans/b", "Library/Plans/c"], "any value at all");
+  assert.deepEqual(await found(["status:!=done"]), ["Library/Plans/a", "Library/Plans/c"], "another value; a note with none holds none");
+  const said = (await api(treeUrl("Library/Plans", where("due:<=friday") + "&today=2026-12-16"))).json.where;
+  assert.deepEqual(said, [{ name: "due", value: "2026-12-18", op: "<=" }], "said back as the day it read");
+  const tagsOf = (await api(treeUrl("Library/Plans"))).json.documents.map((d) => d.tags?.find((t) => t.name === "due"));
+  assert.deepEqual(tagsOf, [
+    { name: "due", value: "2026-12-10", known: true },
+    { name: "due", value: "2026-12-20", known: true },
+    { name: "due", value: "next week", known: false },
+    undefined,
+  ]);
+  const searched = await api(`/api/agent/search?q=&dir=Library${where("due:>2026-12-15")}`);
+  assert.equal(searched.status, 200, searched.text);
+  assert.deepEqual(searched.json.results.map((r) => r.path), ["Library/Plans/b"], "a search narrows the same way");
+
+  const refusedWhere = async (filter, pattern) => {
+    const res = await api(treeUrl("Library/Plans", where(filter)));
+    assert.deepEqual([res.status, res.json.code], [400, "where"], res.text);
+    assert.match(res.json.error, pattern);
+  };
+  await refusedWhere("status:<Doing", /status is not a date: only = and != ask for its values/);
+  await refusedWhere("due:<soon", /due takes a day, as 2026-12-20, today, tomorrow, friday or "dec 20": "soon" is none/);
+  await refusedWhere("due:<2026-02-30", /"2026-02-30" is none/);
+
+  // tag: a day from its words, on the caller's day; the line holds the day.
+  const tag = (body) => api("/api/agent/tag", { method: "POST", body });
+  const set = await tag({ path: "Library/Plans/d", set: { due: "Friday" }, today: "2026-12-16" });
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(set.json.tags, [{ name: "due", value: "2026-12-18", known: true }]);
+  assert.equal(textAt("Plans/d.md"), "---\ndue: 2026-12-18\n---\nNo block.\n");
+  assert.equal((await tag({ path: "Library/Plans/d", set: { due: "December 24, 2026" } })).status, 200, "the words the @ list writes");
+  assert.match(textAt("Plans/d.md"), /due: 2026-12-24/);
+  const soon = await tag({ path: "Library/Plans/d", set: { due: "soon" } });
+  assert.deepEqual([soon.status, soon.json.code, soon.json.kind], [400, "tag_value", "date"]);
+  assert.match(soon.json.error, /due takes a day, written as 2026-12-20, not "soon"/);
+
+  // A write of the line itself holds the day's form; a line left as it was is never checked.
+  const write = (p, text, rev) => api(docUrl(p), { method: "PUT", body: text, headers: rev ? { "if-rev": String(rev) } : {} });
+  const words = await write("Library/Plans/e", "---\ndue: tomorrow\n---\nE.\n");
+  assert.deepEqual([words.status, words.json.code], [400, "tag_value"]);
+  assert.equal((await write("Library/Plans/e", "---\ndue: 2027-01-05\n---\nE.\n")).status, 201);
+  assert.equal((await write("Library/Plans/c", "---\ndue: next week\nstatus: Todo\n---\nC, edited.\n", 1)).status, 200);
+  const many = await write("Library/Plans/f", "---\ndue: [2027-01-05]\n---\n");
+  assert.equal(many.json.error, 'due takes one value — write its line as "due: 2026-12-20", with a day');
+
+  // tags add: a date tag, made once; a tag of another kind is not made one.
+  const add = (body) => api("/api/agent/tags", { method: "POST", body });
+  const made = await add({ name: "start", kind: "date" });
+  assert.deepEqual(made.json, { tag: { name: "start", values: [], kind: "date" }, added: [], created: true });
+  assert.deepEqual((await add({ name: "Start", kind: "date" })).json, { tag: { name: "start", values: [], kind: "date" }, added: [], unchanged: true, written: false });
+  const kindOf = await add({ name: "status", kind: "date" });
+  assert.deepEqual([kindOf.status, kindOf.json.error], [400, "status is a tag with values already — ask the person you work for which to use"]);
+  assert.equal((await add({ name: "due", values: ["Soon"] })).status, 400, "a date tag takes no values");
+  assert.equal((await add({ name: "when", kind: "time" })).status, 400);
+
+  // The four automatic names are Doklin's: never a tag's, never set.
+  const reserved = await add({ name: "Edited", values: ["Yes"] });
+  assert.deepEqual([reserved.status, reserved.json.error], [400, "Edited is the tag that shows when a document last changed: give this one another name."]);
+  const kept = await tag({ path: "Library/Plans/d", set: { "edited by": "Sam" } });
+  assert.deepEqual([kept.status, kept.json.error], [400, "Edited by is kept by Doklin itself, from the document's changes: nobody sets it"]);
+  assert.equal((await write("Library/Plans/g", "---\nedited: 2024-01-01\ncreated: whenever\n---\nG.\n")).status, 201, "a line of that name is the note's own");
+});
+
 await test("tags: the list is Library's — a change holds it to the app's rules, a space's has none, and every write keeps it", async () => {
   await freshWorkspace({ "Work/a.md": "---\nstatus: Doing\n---\nA.\n" });
   await macTags(TAGS);

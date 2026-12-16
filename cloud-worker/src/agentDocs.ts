@@ -94,14 +94,14 @@ import { shownPath, storedPath } from "./mount";
 import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
-import { filtersOf, listedFilters, readTagList, tagsKept } from "./tagList";
+import { filtersOf, listedFilters, readTagList, tagsKept, todayOf } from "./tagList";
 import { isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { linksForSidecar } from "../../src/docLinks";
 import { proseOf, samePeople } from "../../src/docPeople";
 import { CRITIC_BLOCK_RE, parseSpans, stripComments } from "../../src/criticMarkup";
 import { META_SUFFIX, emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
-import { keyedLines, noteTags, type NoteTag, type TagDef, type TagFilter } from "../../src/tags";
+import { keyedLines, noteTagOf, noteTags, valueHolds, type NoteTag, type TagDef, type TagFilter } from "../../src/tags";
 
 /** A header value that survives the wire: paths are not always ASCII. */
 const headerText = (s: string): string => encodeURIComponent(s);
@@ -252,16 +252,15 @@ function tagsHeld(pairs: Map<string, string>, list: readonly TagDef[]): NoteTag[
   const out: NoteTag[] = [];
   for (const def of list) {
     const value = pairs.get(def.name.toLowerCase());
-    if (value === undefined) continue;
-    const known = def.values.find((v) => sameName(v, value));
-    out.push({ name: def.name, value: known ?? value, known: known !== undefined });
+    const tag = value === undefined ? null : noteTagOf(def, value);
+    if (tag) out.push(tag);
   }
   return out;
 }
 
-/** Whether a note's tags hold every filter. */
-const holds = (tags: readonly NoteTag[], where: readonly TagFilter[]): boolean =>
-  where.every((f) => tags.some((t) => sameName(t.name, f.name) && (f.value === null || sameName(t.value, f.value))));
+/** Whether a note's pairs, as the index holds them, hold every filter. */
+const holds = (pairs: Map<string, string> | undefined, where: readonly TagFilter[]): boolean =>
+  where.every((f) => valueHolds(pairs?.get(f.name.toLowerCase()) ?? null, f));
 
 /**
  * A listing with each note's tags, as the index holds them — and with
@@ -278,7 +277,7 @@ async function withTags(
 ): Promise<Response> {
   if (listing.documents.length === 0 && asked.length === 0) return json({ ...listing, ...extra });
   const list = await readTagList(c.env);
-  const where = listedFilters(asked, list);
+  const where = listedFilters(asked, list, todayOf(c.url.searchParams));
   if (where instanceof Refusal) return refuse(where);
   if (list.length === 0) return json({ ...listing, ...extra });
   if (where.length > 0) {
@@ -314,7 +313,7 @@ async function withTags(
     const key = note === null ? undefined : keys.get(note.toLowerCase());
     const pairs = key === undefined ? undefined : held.pairs.get(key);
     const tags = pairs ? tagsHeld(pairs, list) : [];
-    if (!holds(tags, where)) continue;
+    if (!holds(pairs, where)) continue;
     documents.push(tags.length > 0 ? { ...row, tags } : row);
   }
   return json({
@@ -405,7 +404,7 @@ export async function getSearch(c: Call): Promise<Response> {
   if (asked instanceof Refusal) return refuse(asked);
   let where: TagFilter[] = [];
   if (asked.length > 0) {
-    const listed = listedFilters(asked, await readTagList(env));
+    const listed = listedFilters(asked, await readTagList(env), todayOf(url.searchParams));
     if (listed instanceof Refusal) return refuse(listed);
     where = listed;
   }

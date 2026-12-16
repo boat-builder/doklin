@@ -17,7 +17,18 @@ import { Refusal, commit, type Committed } from "./commit";
 import type { Env } from "./env";
 import { sharedEnv } from "./spaces";
 import { openWorkspace } from "./workspace";
-import { keyedLines, quoteValue, type TagDef, type TagFilter } from "../../src/tags";
+import { dayNamed, dayOfIso, isoDay, type Day } from "../../src/docDates";
+import {
+  comparesDays,
+  filterProblem,
+  isAutoTag,
+  keyedLines,
+  quoteValue,
+  tagNamed,
+  type TagCompare,
+  type TagDef,
+  type TagFilter,
+} from "../../src/tags";
 
 /** Tags one search or listing narrows by, at most: each is a condition the
  *  index is asked about. */
@@ -61,32 +72,61 @@ export function changeTagList<T>(
 
 /**
  * The tags a request narrows by: each `key` parameter is `name:value`, or a
- * bare `name` for a note that has the tag with any value. A name never holds
- * a colon (src/tags.ts), so the first one splits it.
+ * bare `name` for a note that has the tag with any value. The value may
+ * start with how it compares, `name:<=2026-12-20` or `name:!=Done`
+ * (src/tags.ts, `TagCompare`). A name never holds a colon, so the first one
+ * splits it.
  */
 export function filtersOf(params: URLSearchParams, key: "where" | "tag"): TagFilter[] | Refusal {
   const out: TagFilter[] = [];
   for (const raw of params.getAll(key)) {
     const colon = raw.indexOf(":");
     const name = (colon === -1 ? raw : raw.slice(0, colon)).trim();
-    const value = colon === -1 ? null : raw.slice(colon + 1).trim();
+    const typed = colon === -1 ? null : raw.slice(colon + 1).trim();
+    const m = typed === null ? null : /^(<=|>=|!=|<|>)?\s*(.*)$/s.exec(typed)!;
+    const value = m ? m[2].trim() : null;
     if (name === "" || value === "") {
       return new Refusal(400, `${key} is a tag and its value, as status:Doing — or a tag's name alone, for any value`);
     }
-    out.push({ name, value });
+    out.push(m?.[1] ? { name, value, op: m[1] as TagCompare } : { name, value });
   }
   if (out.length > MAX_FILTERS) return new Refusal(400, `narrow by ${MAX_FILTERS} tags at most`);
   return out;
 }
 
-/** Filters as the list spells them, or why one names no tag. A value the
- *  list doesn't have is still asked for: a note can hold one. */
-export function listedFilters(filters: readonly TagFilter[], list: readonly TagDef[]): TagFilter[] | Refusal {
+/** The day a caller says it is where it is (its own `2026-12-20`), else
+ *  the domain's, in UTC: what day words are read on. */
+export function todaySaid(said: unknown): Day {
+  const day = typeof said === "string" ? dayOfIso(said) : null;
+  if (day) return day;
+  const now = new Date();
+  return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1, day: now.getUTCDate() };
+}
+
+/** A request's `today=` (`todaySaid`). */
+export const todayOf = (params: URLSearchParams): Day => todaySaid(params.get("today"));
+
+/** Filters as the list spells them, or why one names no tag — the list's,
+ *  or one of the four every document has. A value the list doesn't have is
+ *  still asked for: a note can hold one. A day is read on `today` from any
+ *  words a person types (src/docDates.ts, `dayNamed`), and a filter that
+ *  asks for nothing a note can hold (`filterProblem`) is refused. */
+export function listedFilters(filters: readonly TagFilter[], list: readonly TagDef[], today: Day): TagFilter[] | Refusal {
   const out: TagFilter[] = [];
   for (const f of filters) {
-    const def = list.find((d) => same(d.name, f.name));
+    const def = tagNamed(f.name, list);
     if (!def) return noSuchTag(f.name, list);
-    out.push({ name: def.name, value: f.value === null ? null : (def.values.find((v) => same(v, f.value!)) ?? f.value) });
+    let value = f.value;
+    if (value !== null && comparesDays(def)) {
+      const day = dayNamed(value, today);
+      if (day) value = isoDay(day);
+    } else if (value !== null) {
+      value = def.values.find((v) => same(v, value!)) ?? value;
+    }
+    const filter: TagFilter = f.op ? { name: def.name, value, op: f.op } : { name: def.name, value };
+    const wrong = filterProblem(def, filter);
+    if (wrong) return new Refusal(400, wrong, { code: "where" });
+    out.push(filter);
   }
   return out;
 }
@@ -105,8 +145,22 @@ export function noSuchTag(name: string, list: readonly TagDef[]): Refusal {
 const orList = (items: readonly string[]): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
 
-/** Why a tag can't be set to a value, or null: the list doesn't have it. */
+/** Why a tag can't be set to a value, or null: the list doesn't have it, a
+ *  date tag's value is no day written 2026-12-20, or the tag is one only
+ *  Doklin sets. */
 export function valueRefusal(def: TagDef, value: string): Refusal | null {
+  if (isAutoTag(def)) {
+    return new Refusal(400, `${def.name} is kept by Doklin itself, from the document's changes: nobody sets it`, { code: "tag_value", tag: def.name });
+  }
+  if (def.kind === "date") {
+    if (dayOfIso(value)) return null;
+    return new Refusal(
+      400,
+      `${def.name} takes a day, written as 2026-12-20, not "${value}" — doklin tag also takes today, tomorrow, friday or "dec 20" and writes the day`,
+      { code: "tag_value", tag: def.name, kind: "date" },
+    );
+  }
+  if (def.kind === "person") return null;
   if (def.values.some((v) => same(v, value))) return null;
   return new Refusal(
     400,
@@ -128,16 +182,21 @@ export function tagsKept(before: string, after: string, list: readonly TagDef[])
   const was = keyedLines(before);
   const now = keyedLines(after);
   for (const def of list) {
+    // The four automatic tags are no lines: a line of that name is the
+    // note's own.
+    if (isAutoTag(def)) continue;
     const line = now.find((l) => same(l.key, def.name));
     if (!line) continue;
     const old = was.find((l) => same(l.key, def.name));
     if (old && old.key === line.key && old.value === line.value) continue;
     if (line.value === null) {
-      return new Refusal(
-        400,
-        `${def.name} takes one value — write its line as "${def.name}: ${quoteValue(def.values[0])}", with ${orList(def.values)}`,
-        { code: "tag_value", tag: def.name, values: def.values },
-      );
+      const example = def.kind === "date" ? "2026-12-20" : def.kind === "person" ? "Maya Chen" : quoteValue(def.values[0]);
+      const which = def.kind === "date" ? "a day" : def.kind === "person" ? "a person's name" : orList(def.values);
+      return new Refusal(400, `${def.name} takes one value — write its line as "${def.name}: ${example}", with ${which}`, {
+        code: "tag_value",
+        tag: def.name,
+        ...(def.kind ? { kind: def.kind } : { values: def.values }),
+      });
     }
     const wrong = valueRefusal(def, line.value);
     if (wrong) return wrong;
