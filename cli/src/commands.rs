@@ -15,7 +15,7 @@ use crate::args::Args;
 use crate::creds::{self, Workspace};
 use crate::http::{not_a_worker, too_old, Body, Client, Reply};
 use crate::link::PageLink;
-use crate::text::{ago, list, local_day, now_ms, plural, size, stamp, version_word};
+use crate::text::{ago, list, local_day, local_stamp, local_zone, now_ms, plural, size, stamp, version_word};
 use crate::{usage, Failure};
 
 /// What every command is told about the line it was run from.
@@ -324,6 +324,42 @@ fn today_query() -> String {
     local_day(now_ms()).unwrap_or_default()
 }
 
+/// What a request with `--where` adds: the day its words of a day are read
+/// on, and the zone a day against Created or Edited is that whole day in.
+fn day_query<'a>(query: &mut Vec<(&'a str, &'a str)>, today: &'a str, zone: &'a Option<String>) {
+    query.push(("today", today));
+    if let Some(zone) = zone {
+        query.push(("zone", zone.as_str()));
+    }
+}
+
+/// When a document last changed and by whom, or was made (`created`), as
+/// the domain keeps them: "edited 3 h ago by Maya Chen". None where it
+/// doesn't say.
+fn facts_words(row: &Value, created: bool) -> Option<String> {
+    let (at, by, name) = if created { ("created", "createdBy", "createdByName") } else { ("edited", "editedBy", "editedByName") };
+    let when = row.get(at).and_then(Value::as_u64)?;
+    Some(match row.get(name).and_then(Value::as_str).or_else(|| row.get(by).and_then(Value::as_str)) {
+        Some(who) => format!("{} {} by {}", at, ago(when), who),
+        None => format!("{} {}", at, ago(when)),
+    })
+}
+
+/// Info's line for when a document was made (`created`) or last changed:
+/// "2026-11-06 12:11 (40 d ago) by Maya Chen", or that nothing says.
+fn fact_line(v: &Value, created: bool) -> String {
+    let (at, by, name) = if created { ("created", "createdBy", "createdByName") } else { ("edited", "editedBy", "editedByName") };
+    let Some(when) = v.get(at).and_then(Value::as_u64) else {
+        return "not recorded".to_string();
+    };
+    let who = v.get(name).and_then(Value::as_str).or_else(|| v.get(by).and_then(Value::as_str));
+    let day = local_stamp(when).unwrap_or_else(|| stamp(when));
+    match who {
+        Some(who) => format!("{} ({}) by {}", day, ago(when), who),
+        None => format!("{} ({})", day, ago(when)),
+    }
+}
+
 /// What `--where` asked for, as the worker said it back: "status: Doing,
 /// due on or before 2026-12-18 and a priority".
 fn where_words(v: &Value) -> String {
@@ -503,12 +539,15 @@ fn section_words(section: &Value) -> String {
 /// A listing's line for a document: its versions and tags — or, for one
 /// shared right there, only that it is: a listing that is not deep does not
 /// open what is shared, so `--deep` and `info` are what show its versions.
-fn row_words(doc: &Value) -> String {
+/// Then its tags, and when it last changed and by whom — or was made, for
+/// a listing in that order (`created`).
+fn row_words(doc: &Value, created: bool) -> String {
     if doc.get("shared").is_some() {
         return format!("{}  (shared)", text(doc, "path"));
     }
     let tags = tags_of(doc).map(|t| format!("  {}", t)).unwrap_or_default();
-    format!("{}  {}{}", text(doc, "path"), versions_of(doc), tags)
+    let facts = facts_words(doc, created).map(|f| format!("  · {}", f)).unwrap_or_default();
+    format!("{}  {}{}{}", text(doc, "path"), versions_of(doc), tags, facts)
 }
 
 pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
@@ -521,9 +560,9 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("deep", "1"));
     }
     query.extend(wheres.iter().map(|w| ("where", w.as_str())));
-    let today = today_query();
+    let (today, zone) = (today_query(), local_zone());
     if !wheres.is_empty() {
-        query.push(("today", today.as_str()));
+        day_query(&mut query, &today, &zone);
     }
     let said = Cell::new(false);
     let mut v = LISTING.all(&query, |q| {
@@ -537,10 +576,12 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if !wheres.is_empty() && v.get("where").is_none() {
         return Err(too_old(s.ws.domain()));
     }
-    if let Some(by) = args.value("sort") {
+    let by = args.value("sort");
+    if let Some(by) = by {
         let list = s.client.send("GET", "tags", &[], &[], None)?.json()?;
         sort_rows(&mut v, by, &list)?;
     }
+    let created = by.and_then(|by| auto_time(by.trim_start_matches('-'))) == Some("created");
     ctx.answer(&v, || {
         let mut lines = Vec::new();
         // At the top of the workspace a folder is a section: each is said
@@ -551,7 +592,7 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         lines.extend(sections.iter().filter(|s| folders.iter().any(|f| Some(f.as_str()) == s.get("path").and_then(Value::as_str))).map(section_words));
         lines.extend(folders.iter().filter(|f| !is_section(f)).map(|f| format!("{}/", f)));
         for doc in v["documents"].as_array().into_iter().flatten() {
-            lines.push(row_words(doc));
+            lines.push(row_words(doc, created));
         }
         if lines.is_empty() {
             lines.push(if wheres.is_empty() { "Nothing here yet.".to_string() } else { format!("No document here has {}.", where_words(&v)) });
@@ -604,6 +645,8 @@ pub fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         if let Some(tags) = tags_of(&v) {
             lines.push(format!("  {:<9} {}", "tags", tags));
         }
+        lines.push(format!("  {:<9} {}", "created", fact_line(&v, true)));
+        lines.push(format!("  {:<9} {}", "edited", fact_line(&v, false)));
         if let Some(link) = v.get("link").and_then(Value::as_str) {
             lines.push(format!("  {:<9} {}", "link", link));
         }
@@ -1360,9 +1403,9 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("limit", limit));
     }
     query.extend(wheres.iter().map(|w| ("where", w.as_str())));
-    let today = today_query();
+    let (today, zone) = (today_query(), local_zone());
     if !wheres.is_empty() {
-        query.push(("today", today.as_str()));
+        day_query(&mut query, &today, &zone);
     }
     let said = Cell::new(false);
     let v = FOUND.all(&query, |q| indexed(&s, ctx, "search", q, "search index", &said))?;
@@ -1383,7 +1426,8 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
                 (true, false) if r["matches"].as_array().is_none_or(|m| m.is_empty()) => " — in its name",
                 _ => "",
             };
-            lines.push(format!("{}{}{}", text(r, "path"), html, found));
+            let facts = facts_words(r, false).map(|f| format!("  · {}", f)).unwrap_or_default();
+            lines.push(format!("{}{}{}{}", text(r, "path"), html, found, facts));
             for m in r["matches"].as_array().into_iter().flatten() {
                 match m.get("line").and_then(Value::as_u64) {
                     Some(line) => lines.push(format!("  {}: {}", line, text(m, "text"))),
@@ -1528,11 +1572,12 @@ fn takes_words(kind: &str) -> String {
 }
 
 /// The automatic tag a name means, in any case (`autoKindNamed`,
-/// src/tags.ts) — of the four, the two a listing's rows say.
+/// src/tags.ts), of the two that are times: the field a listing's rows say
+/// it in.
 fn auto_time(name: &str) -> Option<&'static str> {
     match name.trim().to_lowercase().as_str() {
-        "edited" => Some("changed"),
-        "created" => Some("made"),
+        "edited" => Some("edited"),
+        "created" => Some("created"),
         _ => None,
     }
 }
@@ -1560,9 +1605,7 @@ fn sort_rows(v: &mut Value, by: &str, tags: &Value) -> Result<(), Failure> {
     // The key a row sorts by: a rank among the tag's values, else its words.
     let key = |row: &Value| -> Option<(usize, String)> {
         if let Some(time) = time {
-            let at = ["md", "html"].iter().filter_map(|v| row[v][time].as_u64());
-            let at = if time == "made" { at.min() } else { at.max() };
-            return at.map(|ms| (0, format!("{:020}", ms)));
+            return row[time].as_u64().map(|ms| (0, format!("{:020}", ms)));
         }
         let value = row["tags"].as_array()?.iter().find(|t| text(t, "name").to_lowercase() == name.to_lowercase()).map(|t| text(t, "value"))?;
         let rank = values.iter().position(|v| v.to_lowercase() == value.to_lowercase()).unwrap_or(values.len());
@@ -1751,9 +1794,21 @@ mod tests {
 
     #[test]
     fn a_shared_document_is_listed_as_shared_and_any_other_with_its_versions_and_tags() {
-        assert_eq!(row_words(&json!({ "path": "Shared with me/Forecast", "shared": true })), "Shared with me/Forecast  (shared)");
+        assert_eq!(row_words(&json!({ "path": "Shared with me/Forecast", "shared": true }), false), "Shared with me/Forecast  (shared)");
         let row = json!({ "path": "My files/plan", "md": { "rev": 1 }, "html": { "rev": 1 }, "htmlBehind": true, "tags": [{ "name": "status", "value": "Doing", "known": true }] });
-        assert_eq!(row_words(&row), "My files/plan  [md · html, html is behind]  status: Doing");
+        assert_eq!(row_words(&row, false), "My files/plan  [md · html, html is behind]  status: Doing");
+        let hour = 3_600_000;
+        let row = json!({
+            "path": "My files/plan", "md": { "rev": 2 }, "created": now_ms() - 50 * 24 * hour, "createdBy": "m-1",
+            "createdByName": "Maya Chen", "edited": now_ms() - 3 * hour, "editedBy": "a-2", "editedByName": "Scout"
+        });
+        assert_eq!(row_words(&row, false), "My files/plan  [md]  · edited 3 h ago by Scout");
+        assert_eq!(row_words(&row, true), "My files/plan  [md]  · created 50 d ago by Maya Chen");
+        let unnamed = json!({ "path": "My files/old", "md": { "rev": 1 }, "created": null, "edited": now_ms() - 3 * hour, "editedBy": "m-9" });
+        assert_eq!(row_words(&unnamed, true), "My files/old  [md]");
+        assert_eq!(row_words(&unnamed, false), "My files/old  [md]  · edited 3 h ago by m-9");
+        assert_eq!(fact_line(&unnamed, true), "not recorded");
+        assert!(fact_line(&row, true).ends_with(" (50 d ago) by Maya Chen"), "{}", fact_line(&row, true));
     }
 
     #[test]

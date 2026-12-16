@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{doklin, home, login_answer_with, refusal, Fake};
+use common::{doklin, doklin_with, home, login_answer_with, refusal, Fake};
 use serde_json::{json, Value};
 
 fn logged_in(name: &str, script: Vec<(u16, &'static str, String)>) -> (std::path::PathBuf, Fake) {
@@ -44,6 +44,8 @@ fn where_narrows_ls_and_search_and_a_worker_from_before_tags_is_exit_7() {
             (200, "", json!({ "dir": "Library", "folders": [], "documents": [] }).to_string()),
             (200, "", json!({ "query": "", "dir": "", "where": [{ "name": "status", "value": null }], "results": [], "total": 0 }).to_string()),
             (200, "", json!({ "query": "", "dir": "", "results": [], "total": 0 }).to_string()),
+            (200, "", json!({ "query": "", "dir": "", "where": [{ "name": "edited", "value": "2026-12-16" }], "results": [], "total": 0 }).to_string()),
+            (200, "", json!({ "query": "", "dir": "", "where": [{ "name": "edited", "value": "2026-12-16" }], "results": [], "total": 0 }).to_string()),
         ],
     );
 
@@ -67,6 +69,15 @@ fn where_narrows_ls_and_search_and_a_worker_from_before_tags_is_exit_7() {
         assert_eq!(doklin(&home, bad).status.code(), Some(2), "{:?}", bad);
     }
     assert_eq!(worker.heads().len(), 5);
+
+    // A day against Created or Edited is the whole day where this machine
+    // is: its zone goes with the day, when the zone has a name.
+    let zoned = doklin_with(&home, &["search", "--where", "edited=today"], &[("TZ", "Asia/Kolkata")]);
+    assert_eq!(zoned.status.code(), Some(0), "{}", String::from_utf8_lossy(&zoned.stderr));
+    assert!(worker.heads()[5].contains("&zone=asia%2fkolkata "), "{}", worker.heads()[5]);
+    let ruled = doklin_with(&home, &["search", "--where", "edited=today"], &[("TZ", "IST-5:30")]);
+    assert_eq!(ruled.status.code(), Some(0), "{}", String::from_utf8_lossy(&ruled.stderr));
+    assert!(!worker.heads()[6].contains("zone="), "a zone with no name is not sent: {}", worker.heads()[6]);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -157,20 +168,26 @@ fn where_compares_days_and_values_and_sort_orders_by_a_tag() {
         { "name": "status", "values": ["Todo", "Doing", "Done"] },
         { "name": "due", "kind": "date" }
     ] });
-    let row = |path: &str, tags: Value| json!({ "path": path, "md": { "rev": 1, "changed": 1 }, "tags": tags });
+    let row = |path: &str, tags: Value, created: Value, edited: u64| {
+        json!({ "path": path, "md": { "rev": 1, "changed": edited }, "tags": tags, "created": created, "edited": edited })
+    };
     let listed = json!({
         "dir": "Library",
         "folders": [],
         "where": [{ "name": "due", "value": "2026-12-18", "op": "<=" }, { "name": "status", "value": "Done", "op": "!=" }],
         "documents": [
-            row("Library/a", json!([{ "name": "status", "value": "Doing", "known": true }, { "name": "due", "value": "2026-12-18", "known": true }])),
-            row("Library/b", json!([{ "name": "status", "value": "Todo", "known": true }, { "name": "due", "value": "2026-12-17", "known": true }])),
-            row("Library/c", json!([{ "name": "status", "value": "Todo", "known": true }]))
+            row("Library/a", json!([{ "name": "status", "value": "Doing", "known": true }, { "name": "due", "value": "2026-12-18", "known": true }]), json!(200), 1000),
+            row("Library/b", json!([{ "name": "status", "value": "Todo", "known": true }, { "name": "due", "value": "2026-12-17", "known": true }]), json!(100), 2000),
+            row("Library/c", json!([{ "name": "status", "value": "Todo", "known": true }]), Value::Null, 3000)
         ]
     });
     let (home, worker) = logged_in(
         "compare",
         vec![
+            (200, "", listed.to_string()),
+            (200, "", list.to_string()),
+            (200, "", listed.to_string()),
+            (200, "", list.to_string()),
             (200, "", listed.to_string()),
             (200, "", list.to_string()),
             (200, "", listed.to_string()),
@@ -193,8 +210,14 @@ fn where_compares_days_and_values_and_sort_orders_by_a_tag() {
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(paths(&out), ["Library/a", "Library/b", "Library/c"], "the list's order of values, the other way");
 
+    let out = doklin(&home, &["ls", "Library", "--where", "edited>=monday", "--sort", "-Edited"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(paths(&out), ["Library/c", "Library/b", "Library/a"], "by when each last changed, newest first");
+    let out = doklin(&home, &["ls", "Library", "--where", "edited>=monday", "--sort", "created"]);
+    assert_eq!(paths(&out), ["Library/b", "Library/a", "Library/c"], "by when each was made, one with no making last");
+
     assert_eq!(doklin(&home, &["tags", "add", "due", "--date"]).status.code(), Some(0));
-    let body: Value = serde_json::from_str(&worker.bodies()[5]).unwrap();
+    let body: Value = serde_json::from_str(&worker.bodies()[9]).unwrap();
     assert_eq!(body, json!({ "name": "due", "kind": "date", "dryRun": false }));
 
     // Refused before anything is sent.
@@ -206,6 +229,6 @@ fn where_compares_days_and_values_and_sort_orders_by_a_tag() {
     ] {
         assert_eq!(doklin(&home, bad).status.code(), Some(2), "{:?}", bad);
     }
-    assert_eq!(worker.heads().len(), 6);
+    assert_eq!(worker.heads().len(), 10);
     let _ = std::fs::remove_dir_all(&home);
 }
