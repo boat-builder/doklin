@@ -24,10 +24,9 @@
 // everywhere, and what shows is the list's spelling.
 //
 // The iPhone ports this (ios/DoklinKit/Sources/DoklinKit/Markdown/Tags.swift),
-// the Mac's search reads a note's lines in Rust (src-tauri/src/tags.rs), and
-// the sync engine checks and changes the list in Rust
-// (engine/src/cloud/tags.rs). All four are held to
-// verify-harness/tags-fixture.json: change all four.
+// and the sync engine checks and changes the list in Rust, which the Mac's
+// search reads a note's lines with (engine/src/cloud/tags.rs). All three are
+// held to verify-harness/tags-fixture.json: change all three.
 
 import { dayNamed, dayOfIso, dayShort, isoDay, type Day } from "./docDates";
 import { foldName, type Person } from "./docPeople";
@@ -77,11 +76,14 @@ export type TagCompare = DayCompare | "!=";
 /** A search's tag token: notes whose tag holds `value`, or (null) that have
  *  the tag at all. With `op`: `!=`, notes whose tag holds another value;
  *  else a date tag's, notes whose day is before or after `value`, a day
- *  written "2026-12-20". With `person`: a person tag's, the member id of the
- *  person `value` names, as whoever asks found them (`personFilters`); a
- *  line holds it when the record its name is filed under is that person's,
- *  so a line still saying a renamed person's old name is theirs. */
-export type TagFilter = { name: string; value: string | null; op?: TagCompare; person?: string };
+ *  written "2026-12-20". With `person`: a person tag's, or Created by's or
+ *  Edited by's, the member id of the person `value` names, as whoever asks
+ *  found them (`personFilters`); a line holds it when the record its name
+ *  is filed under is that person's, so a line still saying a renamed
+ *  person's old name is theirs. With `span`: Created's or Edited's, when
+ *  the day `value` begins and the next one does where the asker is, in ms
+ *  (`withSpans`): a time is compared with that whole day. */
+export type TagFilter = { name: string; value: string | null; op?: TagCompare; person?: string; span?: [number, number] };
 
 // The engine reads these from here (engine/build.rs): keep each on one line
 // in exactly this shape.
@@ -561,17 +563,105 @@ export function filterProblem(def: TagDef, f: TagFilter): string | null {
   return null;
 }
 
-/** Whether a note's text has the tags a search asks for. `records`: the
- *  person records of its sidecar, which a filter of a person reads. */
-export function matchesTags(text: string, filters: TagFilter[], records: readonly PersonRecord[] = []): boolean {
+/** Whether a document has the tags a search asks for: its text's lines
+ *  (none for a document with no markdown), and for the four automatic tags
+ *  its `facts`, which a document whose making nobody recorded has none of.
+ *  `records`: the person records of its sidecar, which a filter of a person
+ *  reads. */
+export function matchesTags(text: string, filters: TagFilter[], records: readonly PersonRecord[] = [], facts: DocFacts | null = null): boolean {
   if (filters.length === 0) return true;
   const lines = keyedLines(text);
   const filed = filedPeople(records);
   return filters.every((f) => {
+    if (autoKindNamed(f.name)) return factsHold(facts, f);
     const held = lines.find((l) => same(l.key, f.name))?.value ?? null;
     return valueHolds(held, f, held === null ? undefined : filed.get(foldName(held)));
   });
 }
+
+/* ---------- The automatic tags ----------
+   Every document's four, from the file list: never a line, never written.
+   A file's row says when it was made and by whom (`made`, `madeBy`, kept
+   by the domain from its first write) and when its text last changed and
+   by whom (`mtime`, `by`; a rename or a move is no change). A document is
+   its markdown and its html: made when the first of them was, changed when
+   the last was. Held to verify-harness/tags-fixture.json with the iPhone
+   and the engine: change all three. */
+
+/** When a document was made and last changed, and by whom (member ids or
+ *  agents'). Null where nothing says: a file made before the domain kept
+ *  its making. */
+export type DocFacts = { created: number | null; createdBy: string | null; edited: number | null; editedBy: string | null };
+
+/** One file of a document, as the file list's row says. */
+export type FileFacts = { made?: number | null; madeBy?: string | null; mtime?: number | null; by?: string | null };
+
+/** A document's facts from its files: made by whoever made the first of
+ *  them, changed by whoever changed the last; of two at once, the first. */
+export function factsOf(files: readonly FileFacts[]): DocFacts {
+  let made: FileFacts | null = null;
+  let changed: FileFacts | null = null;
+  for (const f of files) {
+    if (f.made != null && (made === null || f.made < made.made!)) made = f;
+    if (f.mtime != null && (changed === null || f.mtime > changed.mtime!)) changed = f;
+  }
+  return {
+    created: made?.made ?? null,
+    createdBy: made?.madeBy ?? null,
+    edited: changed?.mtime ?? null,
+    editedBy: changed?.by ?? null,
+  };
+}
+
+/** Whether a document's facts hold a filter of an automatic tag. Created
+ *  and Edited compare a time with the whole day the filter names, where
+ *  its asker is (`span`); Created by and Edited by are a person, held as a
+ *  filter of a person tag holds a line. */
+export function factsHold(facts: DocFacts | null, f: TagFilter): boolean {
+  const kind = autoKindNamed(f.name);
+  if (!kind || !facts) return false;
+  if (kind === "createdBy" || kind === "editedBy") {
+    const by = kind === "createdBy" ? facts.createdBy : facts.editedBy;
+    return valueHolds(by, f, by ?? undefined);
+  }
+  const at = kind === "created" ? facts.created : facts.edited;
+  if (at === null) return false;
+  if (f.value === null) return f.op === undefined;
+  if (!f.span) return false;
+  const [start, next] = f.span;
+  switch (f.op) {
+    case undefined:
+      return at >= start && at < next;
+    case "!=":
+      return at < start || at >= next;
+    case "<":
+      return at < start;
+    case "<=":
+      return at < next;
+    case ">":
+      return at >= next;
+    case ">=":
+      return at >= start;
+  }
+}
+
+/** The filters with the span of each day Created or Edited is compared
+ *  with: `spanOf` says when a day begins and the next does where the asker
+ *  is. A value that is no day gets none, and finds nothing. */
+export function withSpans(filters: TagFilter[], spanOf: (day: Day) => [number, number]): TagFilter[] {
+  return filters.map((f) => {
+    const kind = autoKindNamed(f.name);
+    if ((kind !== "created" && kind !== "edited") || f.value === null) return f;
+    const day = dayOfIso(f.value);
+    return day ? { ...f, span: spanOf(day) } : f;
+  });
+}
+
+/** When a day begins and the next does on this device's clock, in ms. */
+export const localSpan = (day: Day): [number, number] => [
+  new Date(day.year, day.month - 1, day.day).getTime(),
+  new Date(day.year, day.month - 1, day.day + 1).getTime(),
+];
 
 /* ---------- People in tags ----------
    A person tag's line holds a name and nothing else, `owner: Maya Chen`:
@@ -630,12 +720,22 @@ export function newlyTagged(before: ReadonlyMap<string, string>, after: Readonly
  *  case, is the asker (`me`, null when there is none); a name is the person
  *  who has it, when exactly one person here does, somebody removed
  *  counted, since their name still filters. The value is then spelled as
- *  that person's name is. Any other is left to be held to its words. */
-export function personFilters(filters: TagFilter[], list: readonly TagDef[], people: readonly Person[], me: Person | null): TagFilter[] {
+ *  that person's name is. Any other is left to be held to its words.
+ *  Created by and Edited by are asked the same, and can also name one of
+ *  `agents`, who make and change documents and are put in no tag. */
+export function personFilters(
+  filters: TagFilter[],
+  list: readonly TagDef[],
+  people: readonly Person[],
+  me: Person | null,
+  agents: readonly Person[] = [],
+): TagFilter[] {
   return filters.map((f) => {
-    if (f.value === null || tagNamed(f.name, list)?.kind !== "person") return f;
-    const key = foldName(f.value);
-    const named = key === "me" && me ? [me] : people.filter((p) => foldName(p.name) === key);
+    const kind = f.value === null ? undefined : tagNamed(f.name, list)?.kind;
+    if (kind !== "person" && kind !== "createdBy" && kind !== "editedBy") return f;
+    const key = foldName(f.value!);
+    const among = kind === "person" ? people : [...people, ...agents];
+    const named = key === "me" && me ? [me] : among.filter((p) => foldName(p.name) === key);
     return named.length === 1 ? { ...f, value: named[0].name, person: named[0].id } : f;
   });
 }

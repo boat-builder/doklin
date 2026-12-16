@@ -48,7 +48,7 @@ for (const c of fx.lines) {
   n += 1;
 }
 for (const c of fx.match) {
-  assert.equal(tags.matchesTags(c.text, c.filters, c.records), c.matches, `match ${show(c.filters)} in ${show(c.text)}`);
+  assert.equal(tags.matchesTags(c.text, c.filters, c.records, c.facts ?? null), c.matches, `match ${show(c.filters)} in ${show(c.text)}`);
   n += 1;
 }
 for (const c of fx.people) {
@@ -63,7 +63,15 @@ for (const c of fx.news) {
   n += 1;
 }
 for (const c of fx.who) {
-  assert.deepStrictEqual(tags.personFilters(c.filters, c.list, c.people, c.me), c.out, `whom ${show(c.filters)} asks for`);
+  assert.deepStrictEqual(tags.personFilters(c.filters, c.list, c.people, c.me, c.agents), c.out, `whom ${show(c.filters)} asks for`);
+  n += 1;
+}
+for (const c of fx.facts) {
+  assert.deepStrictEqual(tags.factsOf(c.files), c.facts, `facts of ${show(c.files)}`);
+  n += 1;
+}
+for (const c of fx.auto) {
+  assert.equal(tags.factsHold(c.facts, c.filter), c.holds, `${show(c.filter)} of ${show(c.facts)}`);
   n += 1;
 }
 for (const c of fx.tags) {

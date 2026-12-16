@@ -617,6 +617,25 @@ const STEPS: readonly Step[] = [
       { table: "notifications", name: "tag", type: "TEXT" },
     ],
   },
+  {
+    // Who made each file and when: a row's first write sets `made_at` and
+    // `made_by`, and no later write changes them (files.ts,
+    // `changeStatements`). A file a move between sections takes along keeps
+    // its id, and the making its row has where it was (`files_fid`); one put
+    // back where it was deleted from, with the bytes it had, the making its
+    // gone row kept (`files_gone_path`). A row written before this step has
+    // none: nothing guesses it.
+    to: 22,
+    tables: [],
+    columns: [
+      { table: "files", name: "made_at", type: "INTEGER" },
+      { table: "files", name: "made_by", type: "TEXT" },
+    ],
+    sql: [
+      `CREATE INDEX IF NOT EXISTS files_fid ON files(fid)`,
+      `CREATE INDEX IF NOT EXISTS files_gone_path ON files(space_id, path_key) WHERE gone = 1`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

@@ -30,6 +30,7 @@ import {
   personFilters,
   quoteValue,
   tagNamed,
+  withSpans,
   type TagCompare,
   type TagDef,
   type TagFilter,
@@ -140,18 +141,70 @@ export function listedFilters(filters: readonly TagFilter[], list: readonly TagD
 export const peopleOf = (directory: readonly DirectoryEntry[]): Person[] =>
   directory.filter((e) => e.person === undefined && !e.workspaceAgent).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
 
+/** The kinds of tag whose filters name somebody. */
+const NAMES_SOMEBODY = new Set(["person", "createdBy", "editedBy"]);
+
 /**
- * The filters with whom each of a person tag asks for (`personFilters`,
- * src/tags.ts): `me` is the caller's person — a personal agent's is the
- * person it belongs to, and a workspace agent, nobody's, has none — and a
- * name the person who alone has it. The directory is read only when a
- * filter is of a person tag.
+ * The filters with whom each of a person tag, Created by or Edited by asks
+ * for (`personFilters`, src/tags.ts): `me` is the caller's person — a
+ * personal agent's is the person it belongs to, and a workspace agent,
+ * nobody's, has none — and a name the person who alone has it, or for
+ * Created by and Edited by, the agent. The directory is read only when a
+ * filter names somebody.
  */
 export async function withPersons(env: Env, auth: Auth, filters: TagFilter[], list: readonly TagDef[]): Promise<TagFilter[]> {
-  if (!filters.some((f) => f.value !== null && tagNamed(f.name, list)?.kind === "person")) return filters;
-  const people = peopleOf((await listDirectory(env)) ?? []);
+  if (!filters.some((f) => f.value !== null && NAMES_SOMEBODY.has(tagNamed(f.name, list)?.kind ?? ""))) return filters;
+  const directory = (await listDirectory(env)) ?? [];
+  const people = peopleOf(directory);
+  const agents = directory.filter((e) => e.person !== undefined || e.workspaceAgent).map((e) => ({ id: e.id, name: e.name, gone: false }));
   const me = auth.agent?.workspace ? null : (people.find((p) => p.id === auth.memberId) ?? null);
-  return personFilters(filters, list, people, me);
+  return personFilters(filters, list, people, me, agents);
+}
+
+/**
+ * When a day begins and the next one does, in ms, where a caller says it is
+ * (`zone=`, a time zone's name, as Asia/Kolkata): what Created and Edited
+ * are compared with (`withSpans`, src/tags.ts). In UTC for a caller that
+ * says none, or one this runtime doesn't know.
+ */
+export function spanIn(zone: string | null): (day: Day) => [number, number] {
+  let parts: Intl.DateTimeFormat | null = null;
+  try {
+    if (zone) {
+      parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+      });
+    }
+  } catch {
+    parts = null;
+  }
+  // How far ahead of UTC the zone's clock is at `ms`.
+  const ahead = (fmt: Intl.DateTimeFormat, ms: number): number => {
+    const p: Record<string, number> = {};
+    for (const part of fmt.formatToParts(new Date(ms))) if (part.type !== "literal") p[part.type] = Number(part.value);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  };
+  const start = (year: number, month: number, day: number): number => {
+    const utc = Date.UTC(year, month - 1, day);
+    if (!parts) return utc;
+    // The zone's offset at its midnight: guessed at UTC's, then at the guess.
+    return utc - ahead(parts, utc - ahead(parts, utc));
+  };
+  return (d) => [start(d.year, d.month, d.day), start(d.year, d.month, d.day + 1)];
+}
+
+/** A request's filters as a search or a listing asks them: whom each names
+ *  found (`withPersons`), and each day of Created or Edited spanned where
+ *  the caller is (`spanIn`, from `zone=`). */
+export async function readyFilters(env: Env, auth: Auth, params: URLSearchParams, filters: TagFilter[], list: readonly TagDef[]): Promise<TagFilter[]> {
+  return withSpans(await withPersons(env, auth, filters, list), spanIn(params.get("zone")));
 }
 
 /** Names, a list's worth: the first 20, and how many more. */

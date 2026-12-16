@@ -43,7 +43,7 @@ import { setMount } from "./mounts";
 import { isTagged, tellAfter } from "./notifications";
 import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
-import { filtersOf, readTagList, withPersons } from "./tagList";
+import { filtersOf, readTagList, readyFilters } from "./tagList";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
 import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
 import { openWorkspace } from "./workspace";
@@ -407,15 +407,17 @@ async function sectionsFrom(c: WebCall): Promise<{ after: number; sections: Wher
 }
 
 /** Every section the person can open (`sectionsFrom`). A hit names its
- *  section and its file by their ids: the browser holds the file lists.
- *  `tag=name:value` (repeatable) narrows it to notes with that tag, and
- *  `tag=name` to notes with the tag at all; the browser sends only listed
- *  names, spelled as the list spells them. A person tag's value is a name,
- *  or `me`: whom it names is found here (`withPersons`). */
+ *  section and its file by their ids, with its facts: the browser holds the
+ *  file lists. `tag=name:value` (repeatable) narrows it to notes with that
+ *  tag, and `tag=name` to notes with the tag at all; the browser sends only
+ *  listed names, spelled as the list spells them, and the four automatic
+ *  tags'. A person tag's value, or Created by's or Edited by's, is a name,
+ *  or `me`: whom it names is found here (`withPersons`); a day of Created
+ *  or Edited is the whole day where the browser is (`zone=`). */
 export async function getSearch(c: WebCall): Promise<Response> {
   const asked = filtersOf(c.url.searchParams, "tag");
   if (asked instanceof Refusal) return refuse(asked);
-  const tags = asked.length > 0 ? await withPersons(c.env, c.auth, asked, await readTagList(c.env)) : asked;
+  const tags = asked.length > 0 ? await readyFilters(c.env, c.auth, c.url.searchParams, asked, await readTagList(c.env)) : asked;
   const ask = askOf(c.url.searchParams, "", tags);
   if (ask instanceof Refusal) return refuse(ask);
   const from = await sectionsFrom(c);
@@ -435,6 +437,7 @@ export async function getSearch(c: WebCall): Promise<Response> {
       ...(hit.moreLines > 0 ? { moreLines: hit.moreLines } : {}),
       ...(hit.inName ? { inName: true } : {}),
       ...(hit.inComments ? { inComments: true } : {}),
+      facts: hit.facts,
     })),
     total: found.total,
     ...(found.total > found.hits.length ? { truncated: true } : {}),

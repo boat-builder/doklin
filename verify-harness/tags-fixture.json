@@ -1,5 +1,5 @@
 {
-  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), and of the sync engine, which the Mac's search reads a note's lines with (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. The engine reads `lines`, `match`, `names`, `values`, `defs`, `changes`, `people` and `news` (the Mac's search is the engine's `matches_tags`, and the engine tells who is put in a person tag); the iPhone reads all but `changes` and `news`, since the engine changes its list and tells. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, and engine/src/cloud/tags.rs: change all three.",
+  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), and of the sync engine, which the Mac's search reads a note's lines with (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. `facts` are a document's automatic tags from its files, and `auto` whether they hold a filter; a filter of Created or Edited carries the span of its day, as the asker reckons it. The engine reads `lines`, `match`, `names`, `values`, `defs`, `changes`, `people`, `news`, `facts` and `auto` (the Mac's search is the engine's `matches_tags`, and the engine tells who is put in a person tag); the iPhone reads all but `changes` and `news`, since the engine changes its list and tells. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, and engine/src/cloud/tags.rs: change all three.",
   "today": {
     "year": 2026,
     "month": 12,
@@ -669,6 +669,129 @@
         }
       ],
       "matches": true
+    },
+    {
+      "text": "---\nstatus: Doing\n---\nBody\n",
+      "filters": [
+        {
+          "name": "Status",
+          "value": "Doing"
+        },
+        {
+          "name": "Edited",
+          "value": "2026-12-16",
+          "op": ">=",
+          "span": [
+            1000,
+            2000
+          ]
+        }
+      ],
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "matches": true
+    },
+    {
+      "text": "---\nstatus: Doing\n---\nBody\n",
+      "filters": [
+        {
+          "name": "Status",
+          "value": "Doing"
+        },
+        {
+          "name": "Edited",
+          "value": "2026-12-16",
+          "op": "<",
+          "span": [
+            1000,
+            2000
+          ]
+        }
+      ],
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "matches": false
+    },
+    {
+      "text": "---\nstatus: Doing\n---\nBody\n",
+      "filters": [
+        {
+          "name": "Edited",
+          "value": "2026-12-16",
+          "op": ">=",
+          "span": [
+            1000,
+            2000
+          ]
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "",
+      "filters": [
+        {
+          "name": "Created by",
+          "value": "Maya Chen",
+          "person": "m-1"
+        }
+      ],
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "matches": true
+    },
+    {
+      "text": "",
+      "filters": [
+        {
+          "name": "Status",
+          "value": "Doing"
+        },
+        {
+          "name": "Created by",
+          "value": "Maya Chen",
+          "person": "m-1"
+        }
+      ],
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "matches": false
+    },
+    {
+      "text": "---\nCreated: 2024-01-01\n---\n",
+      "filters": [
+        {
+          "name": "Created",
+          "value": "2024-01-01",
+          "span": [
+            0,
+            1000
+          ]
+        }
+      ],
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "matches": false
     }
   ],
   "tags": [
@@ -3827,6 +3950,851 @@
           "value": "me"
         }
       ]
+    },
+    {
+      "filters": [
+        {
+          "name": "Edited by",
+          "value": "me"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "agents": [
+        {
+          "id": "a-2",
+          "name": "Scout",
+          "gone": false
+        },
+        {
+          "id": "a-3",
+          "name": "Maya Chen",
+          "gone": false
+        }
+      ],
+      "out": [
+        {
+          "name": "Edited by",
+          "value": "Sam Lee",
+          "person": "m-2"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "created by",
+          "value": "scout"
+        }
+      ],
+      "list": [],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "agents": [
+        {
+          "id": "a-2",
+          "name": "Scout",
+          "gone": false
+        },
+        {
+          "id": "a-3",
+          "name": "Maya Chen",
+          "gone": false
+        }
+      ],
+      "out": [
+        {
+          "name": "created by",
+          "value": "Scout",
+          "person": "a-2"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Scout"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "agents": [
+        {
+          "id": "a-2",
+          "name": "Scout",
+          "gone": false
+        },
+        {
+          "id": "a-3",
+          "name": "Maya Chen",
+          "gone": false
+        }
+      ],
+      "out": [
+        {
+          "name": "owner",
+          "value": "Scout"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "Created by",
+          "value": "Maya Chen"
+        }
+      ],
+      "list": [],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "agents": [
+        {
+          "id": "a-2",
+          "name": "Scout",
+          "gone": false
+        },
+        {
+          "id": "a-3",
+          "name": "Maya Chen",
+          "gone": false
+        }
+      ],
+      "out": [
+        {
+          "name": "Created by",
+          "value": "Maya Chen"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "Edited",
+          "value": "me"
+        }
+      ],
+      "list": [],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "agents": [
+        {
+          "id": "a-2",
+          "name": "Scout",
+          "gone": false
+        },
+        {
+          "id": "a-3",
+          "name": "Maya Chen",
+          "gone": false
+        }
+      ],
+      "out": [
+        {
+          "name": "Edited",
+          "value": "me"
+        }
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "files": [
+        {
+          "made": 100,
+          "madeBy": "m-1",
+          "mtime": 300,
+          "by": "m-2"
+        }
+      ],
+      "facts": {
+        "created": 100,
+        "createdBy": "m-1",
+        "edited": 300,
+        "editedBy": "m-2"
+      }
+    },
+    {
+      "files": [
+        {
+          "made": 200,
+          "madeBy": "m-2",
+          "mtime": 500,
+          "by": "m-2"
+        },
+        {
+          "made": 100,
+          "madeBy": "m-1",
+          "mtime": 400,
+          "by": "a-3"
+        }
+      ],
+      "facts": {
+        "created": 100,
+        "createdBy": "m-1",
+        "edited": 500,
+        "editedBy": "m-2"
+      }
+    },
+    {
+      "files": [
+        {
+          "mtime": 300,
+          "by": "m-2"
+        }
+      ],
+      "facts": {
+        "created": null,
+        "createdBy": null,
+        "edited": 300,
+        "editedBy": "m-2"
+      }
+    },
+    {
+      "files": [
+        {
+          "mtime": 300,
+          "by": "m-2"
+        },
+        {
+          "made": 250,
+          "madeBy": "m-4",
+          "mtime": 250,
+          "by": "m-4"
+        }
+      ],
+      "facts": {
+        "created": 250,
+        "createdBy": "m-4",
+        "edited": 300,
+        "editedBy": "m-2"
+      }
+    },
+    {
+      "files": [
+        {
+          "made": 100,
+          "madeBy": "m-1",
+          "mtime": 100,
+          "by": "m-1"
+        },
+        {
+          "made": 100,
+          "madeBy": "m-2",
+          "mtime": 100,
+          "by": "m-2"
+        }
+      ],
+      "facts": {
+        "created": 100,
+        "createdBy": "m-1",
+        "edited": 100,
+        "editedBy": "m-1"
+      }
+    },
+    {
+      "files": [],
+      "facts": {
+        "created": null,
+        "createdBy": null,
+        "edited": null,
+        "editedBy": null
+      }
+    }
+  ],
+  "auto": [
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "created",
+        "value": "2026-12-16",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-17",
+        "span": [
+          2000,
+          3000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "op": "<",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-17",
+        "op": "<",
+        "span": [
+          2000,
+          3000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "op": "<=",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-15",
+        "op": "<=",
+        "span": [
+          0,
+          1000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "op": ">",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-15",
+        "op": ">",
+        "span": [
+          0,
+          1000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "op": ">=",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-17",
+        "op": ">=",
+        "span": [
+          2000,
+          3000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "op": "!=",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-17",
+        "op": "!=",
+        "span": [
+          2000,
+          3000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited",
+        "value": "2026-12-17",
+        "span": [
+          2000,
+          3000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited",
+        "value": "2026-12-17",
+        "op": ">",
+        "span": [
+          2000,
+          3000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited",
+        "value": "2026-12-16",
+        "op": ">",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited",
+        "value": "2026-12-16"
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited",
+        "value": "next week"
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited",
+        "value": null
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": null,
+        "createdBy": null,
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": null
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": null,
+        "createdBy": null,
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "op": "!=",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": null,
+      "filter": {
+        "name": "Created",
+        "value": "2026-12-16",
+        "span": [
+          1000,
+          2000
+        ]
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created by",
+        "value": "Maya Chen",
+        "person": "m-1"
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "created by",
+        "value": "Maya Chen",
+        "person": "m-1",
+        "op": "!="
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited by",
+        "value": "Maya Chen",
+        "person": "m-1"
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited by",
+        "value": "Scout",
+        "person": "a-2"
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Edited by",
+        "value": "Maya Chen",
+        "person": "m-1",
+        "op": "!="
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created by",
+        "value": "Nobody Here"
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created by",
+        "value": "Nobody Here",
+        "op": "!="
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created by",
+        "value": null
+      },
+      "holds": true
+    },
+    {
+      "facts": {
+        "created": null,
+        "createdBy": null,
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Created by",
+        "value": null
+      },
+      "holds": false
+    },
+    {
+      "facts": {
+        "created": 1500,
+        "createdBy": "m-1",
+        "edited": 2500,
+        "editedBy": "a-2"
+      },
+      "filter": {
+        "name": "Status",
+        "value": "Doing"
+      },
+      "holds": false
     }
   ]
 }

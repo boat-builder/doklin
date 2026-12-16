@@ -94,7 +94,7 @@ import { shownPath, storedPath } from "./mount";
 import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type HeldPair, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
-import { filtersOf, listedFilters, peopleKept, readTagList, tagsKept, todayOf, withPersons } from "./tagList";
+import { filtersOf, listedFilters, peopleKept, readTagList, readyFilters, tagsKept, todayOf } from "./tagList";
 import { isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { linksForSidecar } from "../../src/docLinks";
@@ -110,7 +110,19 @@ import {
   type EntityMeta,
   type LinkRecord,
 } from "../../src/metaFile";
-import { keyedLines, noteTagOf, noteTags, valueHolds, type NoteTag, type TagDef, type TagFilter } from "../../src/tags";
+import {
+  autoKindNamed,
+  factsHold,
+  isAutoTag,
+  keyedLines,
+  noteTagOf,
+  noteTags,
+  valueHolds,
+  type DocFacts,
+  type NoteTag,
+  type TagDef,
+  type TagFilter,
+} from "../../src/tags";
 
 /** A header value that survives the wire: paths are not always ASCII. */
 const headerText = (s: string): string => encodeURIComponent(s);
@@ -166,7 +178,7 @@ function impliedBy(share: Shared, kind: Section["kind"], dir: string, deep: bool
 
 /** A listing's row: a document with its versions, or one shared right there
  *  that a listing which is not deep does not open. */
-type Row = DocRow & { shared?: true; tags?: NoteTag[] };
+type Row = (DocRow | { path: string; shared: true }) & { tags?: NoteTag[] };
 
 export async function getTree(c: Call): Promise<Response> {
   const { url, places } = c;
@@ -267,18 +279,38 @@ function tagsHeld(pairs: Map<string, HeldPair>, list: readonly TagDef[]): NoteTa
   return out;
 }
 
-/** Whether a note's pairs, as the index holds them, hold every filter. */
-const holds = (pairs: Map<string, HeldPair> | undefined, where: readonly TagFilter[]): boolean =>
+/** Whether a listed document holds every filter: a note's pairs, as the
+ *  index holds them, its lines' filters, and its facts the four automatic
+ *  tags'. A row that only says something is shared there holds none. */
+const holds = (row: Row, pairs: Map<string, HeldPair> | undefined, where: readonly TagFilter[]): boolean =>
   where.every((f) => {
+    if (autoKindNamed(f.name)) return !("shared" in row) && factsHold(row, f);
     const pair = pairs?.get(f.name.toLowerCase());
     return valueHolds(pair?.value ?? null, f, pair?.member ?? undefined);
   });
 
+/** A document's facts with whoever made and last changed it named, beside
+ *  their ids, as the directory names them. */
+const namedFacts = (facts: DocFacts, names: ReadonlyMap<string, string>): DocFacts & { createdByName?: string; editedByName?: string } => ({
+  ...facts,
+  ...(facts.createdBy && names.has(facts.createdBy) ? { createdByName: names.get(facts.createdBy) } : {}),
+  ...(facts.editedBy && names.has(facts.editedBy) ? { editedByName: names.get(facts.editedBy) } : {}),
+});
+
+/** A listing's row with its facts named (`namedFacts`). */
+const namedRow = (row: Row, names: ReadonlyMap<string, string>): Row => ("shared" in row ? row : { ...row, ...namedFacts(row, names) });
+
+/** A filter as a caller is told it was read: the day of Created or Edited
+ *  without the span it was compared with. */
+const said = ({ span: _span, ...f }: TagFilter): TagFilter => f;
+
 /**
  * A listing with each note's tags, as the index holds them — and with
- * `where`, only the notes that have them, once the index has caught up (a
- * `202` while it reads, as a search's). Without `where` the index is not
- * waited for: `tagsBehind` says it has not read the latest changes yet.
+ * `where`, only the documents that have them, once the index has caught up
+ * (a `202` while it reads, as a search's) when one asks after a note's
+ * lines. Without `where` the index is not waited for: `tagsBehind` says it
+ * has not read the latest changes yet. Every document says who made it and
+ * who last changed it, by name.
  */
 async function withTags(
   c: Call,
@@ -288,26 +320,37 @@ async function withTags(
   extra: Record<string, unknown>,
 ): Promise<Response> {
   if (listing.documents.length === 0 && asked.length === 0) return json({ ...listing, ...extra });
-  const list = await readTagList(c.env);
+  const [list, names] = await Promise.all([readTagList(c.env), namesOf(c.env)]);
   const listed = listedFilters(asked, list, todayOf(c.url.searchParams));
   if (listed instanceof Refusal) return refuse(listed);
-  const where = await withPersons(c.env, c.auth, listed, list);
-  if (list.length === 0) return json({ ...listing, ...extra });
-  if (where.length > 0) {
+  const where = await readyFilters(c.env, c.auth, c.url.searchParams, listed, list);
+  const answer = (documents: Row[], more: Record<string, unknown> = {}): Response =>
+    json({
+      ...listing,
+      // Narrowed to documents, the folders they are in say nothing.
+      ...(where.length > 0 ? { folders: [], where: where.map(said) } : {}),
+      documents: documents.map((row) => namedRow(row, names)),
+      ...extra,
+      ...more,
+    });
+  const lined = where.filter((f) => !autoKindNamed(f.name));
+  // No tag a note's lines hold is listed or asked after: the index is not read.
+  if (!list.some((d) => !isAutoTag(d))) return answer(listing.documents.filter((row) => holds(row, undefined, where)));
+  if (lined.length > 0) {
     const up = await catchUpOpen(c.env, opened);
     if (up instanceof Refusal) return refuse(up);
     if ("indexing" in up) return json({ indexing: true, pending: up.indexing }, 202);
   }
   const held = await pairsIn(c.env, opened, list.map((d) => d.name.toLowerCase()));
   if (held === null) {
-    if (where.length > 0) return json({ error: "this needs the domain's database, which isn't answering — try again in a moment" }, 503);
-    return json({ ...listing, ...extra, tagsBehind: true });
+    if (lined.length > 0) return json({ error: "this needs the domain's database, which isn't answering — try again in a moment" }, 503);
+    return answer(listing.documents.filter((row) => holds(row, undefined, where)), { tagsBehind: true });
   }
   // A row's note: its markdown file, in the first section that holds it
   // where the listing names it. Asked of each section once, for the rows
   // listed, not built for every file the sections have.
   const notes = listing.documents.map((row) => {
-    if (!row.md) return null;
+    if ("shared" in row || !row.md) return null;
     const dir = dirOf(row.path);
     return dir ? `${dir}/${row.md.file}` : row.md.file;
   });
@@ -326,17 +369,10 @@ async function withTags(
     const key = note === null ? undefined : keys.get(note.toLowerCase());
     const pairs = key === undefined ? undefined : held.pairs.get(key);
     const tags = pairs ? tagsHeld(pairs, list) : [];
-    if (!holds(pairs, where)) continue;
+    if (!holds(row, pairs, where)) continue;
     documents.push(tags.length > 0 ? { ...row, tags } : row);
   }
-  return json({
-    ...listing,
-    // Narrowed to notes, the folders they are in say nothing.
-    ...(where.length > 0 ? { folders: [], where } : {}),
-    documents,
-    ...extra,
-    ...(held.behind && where.length === 0 ? { tagsBehind: true } : {}),
-  });
+  return answer(documents, held.behind && lined.length === 0 ? { tagsBehind: true } : {});
 }
 
 /**
@@ -420,7 +456,7 @@ export async function getSearch(c: Call): Promise<Response> {
     const list = await readTagList(env);
     const listed = listedFilters(asked, list, todayOf(url.searchParams));
     if (listed instanceof Refusal) return refuse(listed);
-    where = await withPersons(env, c.auth, listed, list);
+    where = await readyFilters(env, c.auth, url.searchParams, listed, list);
   }
   const ask = askOf(url.searchParams, dir, where);
   if (ask instanceof Refusal) return refuse(ask);
@@ -436,6 +472,7 @@ export async function getSearch(c: Call): Promise<Response> {
   const found = await searchIn(env, sections, ask);
   if (found instanceof Refusal) return refuse(found);
   if ("indexing" in found) return json({ indexing: true, pending: found.indexing }, 202);
+  const names = found.hits.length > 0 ? await namesOf(env) : new Map<string, string>();
   const results = found.hits.map((hit) => ({
     path: nameOf(hit.path).stem,
     version: isHtmlPath(hit.path) ? "html" : "md",
@@ -443,11 +480,12 @@ export async function getSearch(c: Call): Promise<Response> {
     ...(hit.moreLines > 0 ? { moreLines: hit.moreLines } : {}),
     ...(hit.inName ? { inName: true } : {}),
     ...(hit.inComments ? { inComments: true } : {}),
+    ...namedFacts(hit.facts, names),
   }));
   return json({
     query: ask.query,
     dir,
-    ...(where.length > 0 ? { where } : {}),
+    ...(where.length > 0 ? { where: where.map(said) } : {}),
     results,
     total: found.total,
     ...(found.total > results.length ? { truncated: true } : {}),
@@ -565,6 +603,7 @@ async function docInfo(env: Env, pages: Readonly<Record<string, PublicEntry>>, o
   return {
     kind: "document",
     ...row,
+    ...namedFacts(row, names),
     ...(row.md ? { md: named(row.md) } : {}),
     ...(row.html ? { html: named(row.html) } : {}),
     comments: meta.mthreads.length + meta.hthreads.length,

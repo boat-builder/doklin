@@ -39,9 +39,15 @@ export type ManifestFile = {
   rev: number;
   hash: string;
   size: number;
+  /** When its content last changed: a rename or a move is no change. */
   mtime?: number;
-  /** Who last changed it: a member id, or an agent's. */
+  /** Who last changed its content: a member id, or an agent's. */
   by: string;
+  /** When it was made and by whom: the domain's, from the file's first
+   *  write (files.ts, `changeStatements`), and what no writer says. None
+   *  for a file from before the domain kept it. */
+  made?: number;
+  madeBy?: string;
 };
 
 /** A removed file. `to` is set when it was not deleted but moved to another

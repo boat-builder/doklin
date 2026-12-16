@@ -73,7 +73,7 @@ import { keyTarget, linkKey, linksInWords } from "../../src/docLinks";
 import { foldName } from "../../src/docPeople";
 import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
-import { keyedLines, valueHolds, type TagFilter } from "../../src/tags";
+import { autoKindNamed, factsHold, factsOf, keyedLines, valueHolds, type DocFacts, type TagFilter } from "../../src/tags";
 
 /** A document whose text and comments together pass this is not mirrored —
  *  D1 holds a row of two megabytes at most — and is listed as not searchable. */
@@ -724,6 +724,72 @@ export async function catchUpOpen(
 
 /* ---------- Tags ---------- */
 
+/** The column of a file's row an automatic tag reads: when it was made or
+ *  last changed, or by whom. */
+const AUTO_COLUMNS = { created: "made_at", createdBy: "made_by", edited: "mtime", editedBy: "by_id" } as const;
+
+/**
+ * The documents of `spaces` a filter of an automatic tag may find, as the
+ * files whose own row holds it: a document's made and changed are its first
+ * and its last version's (`factsOf`), and that version holds the filter
+ * whenever the document does. Each is its markdown when it has one. What the
+ * document holds is `factsHold`'s to say. A walk of each section's names.
+ */
+async function madeIn(db: D1Database, index: Index, space: string, f: TagFilter): Promise<string[]> {
+  const kind = autoKindNamed(f.name)!;
+  const column = AUTO_COLUMNS[kind];
+  let holds: string;
+  let params: unknown[] = [];
+  if (f.value === null) holds = `${column} IS NOT NULL`;
+  else if (kind === "createdBy" || kind === "editedBy") {
+    // A name nobody here has is held to its words, which no row's id is.
+    const who = f.person ?? f.value;
+    holds = f.op === "!=" ? `${column} <> ?2` : `${column} = ?2`;
+    params = [who];
+  } else if (!f.span) return [];
+  else {
+    const [start, next] = f.span;
+    [holds, params] = {
+      "=": [`${column} >= ?2 AND ${column} < ?3`, [start, next]],
+      "!=": [`(${column} < ?2 OR ${column} >= ?3)`, [start, next]],
+      "<": [`${column} < ?2`, [start]],
+      "<=": [`${column} < ?2`, [next]],
+      ">": [`${column} >= ?2`, [next]],
+      ">=": [`${column} >= ?2`, [start]],
+    }[f.op ?? "="] as [string, unknown[]];
+  }
+  const { results } = await db
+    .prepare(`SELECT fid, path FROM files INDEXED BY files_path WHERE space_id = ?1 AND gone = 0 AND ${holds}`)
+    .bind(space, ...params)
+    .all<{ fid: string; path: string }>();
+  const docs = results.filter((r) => isDocumentPath(r.path));
+  // An html beside its markdown is that document's other version: the
+  // document is found by its markdown.
+  const pages = docs.filter((r) => isHtmlPath(r.path));
+  const asked = pages.flatMap((r) => MD_EXTENSIONS.map((ext) => `${nameOf(r.path).stem}.${ext}`));
+  const near = asked.length > 0 ? await index.atAll(asked) : [];
+  const fids = new Set(docs.filter((r) => !isHtmlPath(r.path)).map((r) => r.fid));
+  pages.forEach((r, i) => {
+    const md = near.slice(i * MD_EXTENSIONS.length, (i + 1) * MD_EXTENSIONS.length).find((e): e is Entry => e !== null);
+    fids.add(md ? md.fid : r.fid);
+  });
+  return [...fids];
+}
+
+/** The facts of the documents found, by their file ids: each from its file
+ *  and, for a note, the html beside it, read in one question. */
+async function factsAmong(index: Index, docs: ReadonlyMap<string, Searchable>): Promise<Map<string, DocFacts>> {
+  const notes = [...docs].filter(([, d]) => isMarkdownPath(d.text.file.path));
+  const html = notes.length > 0 ? await index.atAll(notes.map(([, d]) => `${nameOf(d.text.file.path).stem}.html`)) : [];
+  const out = new Map<string, DocFacts>();
+  for (const [fid, d] of docs) out.set(fid, factsOf([d.text.file]));
+  notes.forEach(([fid, d], i) => {
+    const page = html[i];
+    if (page) out.set(fid, factsOf([d.text.file, page.file]));
+  });
+  return out;
+}
+
 /** The notes of `spaces` whose pairs hold every filter, keyed
  *  `<space>/<fid>`: a name lower-cased, and a value as `valueHolds` asks —
  *  whatever its case, a day before or after, another value, or any value
@@ -819,8 +885,9 @@ const isCalled = (path: string, needle: string): boolean => basename(nameOf(path
 
 /** A document a search found: by its name, by its mirror row — `text` when
  *  the row holds the needle, `big` when it was too large to mirror — or both;
- *  `tagged` when its pairs hold every tag asked for. */
-type Found = { doc: Searchable; section: Where; path: string; named: boolean; row: "text" | "big" | null; tagged: boolean };
+ *  `tagged` when its pairs hold every tag asked for; `facts`, its automatic
+ *  tags. */
+type Found = { doc: Searchable; section: Where; path: string; named: boolean; row: "text" | "big" | null; tagged: boolean; facts: DocFacts };
 
 /** What to search for: one line of text, in the documents under `dir` ("" is
  *  everything the sections hold), at most `limit` of them — and only notes
@@ -854,6 +921,8 @@ export type Hit = {
   inName: boolean;
   /** Its text does not, on any line: the text was said in a comment. */
   inComments: boolean;
+  /** When it was made and last changed, and by whom (src/tags.ts). */
+  facts: DocFacts;
 };
 
 export type Searched = {
@@ -885,6 +954,10 @@ export async function searchIn(
   const spent = up.reads;
   let rows: { space_id: string; fid: string; big: number }[] = [];
   let tagged: Set<string> | null = null;
+  // Filters of a note's lines are the tags index's; the four automatic
+  // tags are every document's facts, from the file list.
+  const auto = tags.filter((f) => autoKindNamed(f.name) !== null);
+  const lined = tags.filter((f) => autoKindNamed(f.name) === null);
   try {
     if (open.length > 0) {
       const spaces = open.map((o) => o.section.space);
@@ -897,7 +970,14 @@ export async function searchIn(
         .bind(...spaces, ...(needle === "" ? [] : [needle]))
         .all<{ space_id: string; fid: string; big: number }>();
       rows = found.results;
-      if (tags.length > 0) tagged = await taggedIn(db, spaces, tags);
+      if (lined.length > 0) tagged = await taggedIn(db, spaces, lined);
+      else if (auto.length > 0 && needle === "") {
+        // Nothing else to find documents by: those whose files say so.
+        tagged = new Set();
+        for (const { section, ws } of open) {
+          for (const fid of await madeIn(db, ws.index, section.space, auto[0])) tagged.add(`${section.space}/${fid}`);
+        }
+      }
     }
   } catch {
     return unavailable();
@@ -908,7 +988,7 @@ export async function searchIn(
   const found = (section: Where, fid: string, doc: Searchable): Found => {
     const k = `${section.space}/${fid}`;
     let f = docs.get(k);
-    if (!f) docs.set(k, (f = { doc, section, path: shownPath(section, doc.text.file.path), named: false, row: null, tagged: false }));
+    if (!f) docs.set(k, (f = { doc, section, path: shownPath(section, doc.text.file.path), named: false, row: null, tagged: false, facts: factsOf([doc.text.file]) }));
     return f;
   };
   // The documents found, by section: by their names, read off the list —
@@ -934,11 +1014,14 @@ export async function searchIn(
     asked.get(key.slice(0, slash))?.add(key.slice(slash + 1));
   }
   for (const { section, ws } of open) {
-    for (const [fid, doc] of await documentsAmong(ws.index, asked.get(section.space)!)) {
+    const among = await documentsAmong(ws.index, asked.get(section.space)!);
+    const facts = await factsAmong(ws.index, among);
+    for (const [fid, doc] of among) {
       const key = `${section.space}/${fid}`;
       const f = found(section, fid, doc);
       f.named = named.has(key);
       f.tagged = tagged?.has(key) ?? false;
+      f.facts = facts.get(fid)!;
     }
   }
   for (const r of rows) {
@@ -948,7 +1031,7 @@ export async function searchIn(
   const inDir = [...docs.values()].filter((r) => r.path.toLowerCase().startsWith(prefix));
   // What a document is called first: whoever typed a name is after that one.
   const matched = inDir
-    .filter((r) => (tagged === null || r.tagged) && (needle === "" || r.named || r.row === "text"))
+    .filter((r) => (tagged === null || r.tagged) && auto.every((f) => factsHold(r.facts, f)) && (needle === "" || r.named || r.row === "text"))
     .sort((a, b) => Number(b.named) - Number(a.named) || byName(a.path, b.path));
   // Only a row's lines cost a read; a name alone is already in the list.
   const shown: Found[] = [];
@@ -962,7 +1045,7 @@ export async function searchIn(
     shown.push(hit);
   }
 
-  const hits = await mapLimited(shown, READ_CONCURRENCY, async ({ doc, section, path, named, row }): Promise<Hit> => {
+  const hits = await mapLimited(shown, READ_CONCURRENCY, async ({ doc, section, path, named, row, facts }): Promise<Hit> => {
     const text = row === "text" ? await blobText(section.env, doc.text) : null;
     const { matches, total } = text === null ? { matches: [], total: 0 } : matchingLines(path, text, needle);
     return {
@@ -973,13 +1056,14 @@ export async function searchIn(
       moreLines: total - matches.length,
       inName: named,
       inComments: row === "text" && total === 0,
+      facts,
     };
   });
   return {
     hits,
     total: matched.length,
     notSearched: inDir
-      .filter((r) => r.row === "big" && (tagged !== null || !r.named))
+      .filter((r) => r.row === "big" && (tags.length > 0 || !r.named))
       .map((r) => ({ space: r.section.space, path: r.path })),
     left,
   };

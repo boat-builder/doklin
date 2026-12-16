@@ -7,7 +7,7 @@
 
 import type { Mount, PublicEntry } from "./manifest";
 import type { Action, PersonRole } from "./roles";
-import type { TagDef } from "../../src/tags";
+import type { DocFacts, TagDef } from "../../src/tags";
 
 /** A row of a section's file list as a device reads it (`GET /api/files`,
  *  syncFiles.ts) and sends it in a change, without `seq`: a file, or — with
@@ -21,6 +21,10 @@ export type WireRow = {
   size?: number;
   mtime?: number;
   by: string;
+  /** When a live file was made and by whom, as the domain keeps it: never
+   *  sent back, which a change ignores. None from before it kept them. */
+  made?: number;
+  madeBy?: string;
   gone?: number;
   to?: string;
 };
@@ -213,6 +217,8 @@ export type SearchHit = {
   inName?: true;
   /** Its text does not, on any line: the text was said in a comment. */
   inComments?: true;
+  /** When it was made and last changed, and by whom (src/tags.ts). */
+  facts: DocFacts;
 };
 
 /** `GET /api/web/search`, answered `200`. */

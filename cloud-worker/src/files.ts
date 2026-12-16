@@ -69,6 +69,10 @@ export type Row = {
   gone: boolean;
   goneAt: number | null;
   to: string | null;
+  /** When the file was made and by whom; null on a row from before the
+   *  domain kept it. */
+  made: number | null;
+  madeBy: string | null;
 };
 
 type RawHead = {
@@ -96,9 +100,11 @@ type RawRow = {
   gone: number;
   gone_at: number | null;
   to_space: string | null;
+  made_at: number | null;
+  made_by: string | null;
 };
 
-export const ROW_COLUMNS = "fid, path, rev, hash, size, mtime, by_id, seq, gone, gone_at, to_space";
+export const ROW_COLUMNS = "fid, path, rev, hash, size, mtime, by_id, seq, gone, gone_at, to_space, made_at, made_by";
 
 const parseTags = (text: string | null): TagDef[] | undefined => {
   if (text === null) return undefined;
@@ -135,6 +141,8 @@ export const rowOf = (r: RawRow): Row => ({
   gone: Number(r.gone) === 1,
   goneAt: r.gone_at === null ? null : Number(r.gone_at),
   to: r.to_space,
+  made: r.made_at === null ? null : Number(r.made_at),
+  madeBy: r.made_by,
 });
 
 /** A live row as the list's entry it is. */
@@ -145,6 +153,7 @@ export const fileOf = (r: Row): ManifestFile => ({
   size: r.size,
   ...(r.mtime === null ? {} : { mtime: r.mtime }),
   by: r.by,
+  ...(r.made === null || r.madeBy === null ? {} : { made: r.made, madeBy: r.madeBy }),
 });
 
 /** A gone row as the tombstone it was. */
@@ -581,6 +590,18 @@ export function failedOn(e: unknown): Failed | null {
   return null;
 }
 
+/** A new row's making, one column of it (`made_at` or `made_by`), where
+ *  another row says it: the same file's row in another section, else the
+ *  gone row at its path here that had its bytes — the latest gone. Null
+ *  when neither does. `r` is the row being inserted, `?1` its section. */
+const made = (column: "made_at" | "made_by"): string =>
+  `COALESCE(
+     (SELECT o.${column} FROM files AS o INDEXED BY files_fid
+       WHERE o.fid = r.fid AND o.space_id <> ?1 AND o.made_at IS NOT NULL ORDER BY o.made_at LIMIT 1),
+     (SELECT o.${column} FROM files AS o INDEXED BY files_gone_path
+       WHERE o.space_id = ?1 AND o.gone = 1 AND o.path_key = r.path_key AND o.hash = r.hash AND o.hash <> ''
+         AND o.made_at IS NOT NULL ORDER BY o.gone_at DESC LIMIT 1))`;
+
 /** The folders a path is in, by key, nearest last. */
 const foldersOf = (key: string): string[] => {
   const out: string[] = [];
@@ -699,7 +720,11 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
     );
   }
 
-  // 6. The rows.
+  // 6. The rows. A row's first write says when the file was made and by
+  //    whom, and no later one changes it: by its id, the making it has in
+  //    another section, which a move between them takes it from; else, for
+  //    a file put back where it was deleted from with the bytes it had, the
+  //    making its gone row kept; else this write's.
   const rows = set.rows.map((r) =>
     "file" in r.now
       ? [r.fid, r.now.file.path, keyOf(r.now.file.path), r.now.file.rev, r.now.file.hash, r.now.file.size, r.now.file.mtime ?? null, r.now.file.by, 0, null, null]
@@ -709,11 +734,17 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
     statements.push(
       db
         .prepare(
-          `INSERT INTO files (space_id, fid, path, path_key, rev, hash, size, mtime, by_id, seq, gone, gone_at, to_space)
-           SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-                  COALESCE(json_extract(value, '$[4]'), ''), COALESCE(json_extract(value, '$[5]'), 0), json_extract(value, '$[6]'),
-                  json_extract(value, '$[7]'), ${stamp}, json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]')
-             FROM json_each(?2) WHERE true
+          `INSERT INTO files (space_id, fid, path, path_key, rev, hash, size, mtime, by_id, seq, gone, gone_at, to_space, made_at, made_by)
+           SELECT ?1, r.fid, r.path, r.path_key, r.rev, r.hash, r.size, r.mtime, r.by_id, ${stamp}, r.gone, r.gone_at, r.to_space,
+                  CASE WHEN r.gone = 1 THEN NULL ELSE COALESCE(${made("made_at")}, r.mtime, ?3) END,
+                  CASE WHEN r.gone = 1 THEN NULL ELSE COALESCE(${made("made_by")}, r.by_id) END
+             FROM (SELECT json_extract(value, '$[0]') AS fid, json_extract(value, '$[1]') AS path, json_extract(value, '$[2]') AS path_key,
+                          json_extract(value, '$[3]') AS rev, COALESCE(json_extract(value, '$[4]'), '') AS hash,
+                          COALESCE(json_extract(value, '$[5]'), 0) AS size, json_extract(value, '$[6]') AS mtime,
+                          json_extract(value, '$[7]') AS by_id, json_extract(value, '$[8]') AS gone,
+                          json_extract(value, '$[9]') AS gone_at, json_extract(value, '$[10]') AS to_space
+                     FROM json_each(?2)) AS r
+            WHERE true
            ON CONFLICT (space_id, fid) DO UPDATE SET
              path = excluded.path, path_key = excluded.path_key, rev = excluded.rev,
              hash = CASE WHEN excluded.gone = 1 THEN files.hash ELSE excluded.hash END,
@@ -721,7 +752,7 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
              mtime = CASE WHEN excluded.gone = 1 THEN files.mtime ELSE excluded.mtime END,
              by_id = excluded.by_id, seq = excluded.seq, gone = excluded.gone, gone_at = excluded.gone_at, to_space = excluded.to_space`,
         )
-        .bind(space, JSON.stringify(rows.slice(i, i + 500))),
+        .bind(space, JSON.stringify(rows.slice(i, i + 500)), now),
     );
   }
 
@@ -852,7 +883,17 @@ export const storedSeq = (results: readonly D1Result[]): number => {
 export const wireRow = (r: Row): WireRow =>
   r.gone
     ? { id: r.fid, path: r.path, rev: r.rev, seq: r.seq, by: r.by, gone: r.goneAt ?? 0, ...(r.to === null ? {} : { to: r.to }) }
-    : { id: r.fid, path: r.path, rev: r.rev, seq: r.seq, hash: r.hash, size: r.size, ...(r.mtime === null ? {} : { mtime: r.mtime }), by: r.by };
+    : {
+        id: r.fid,
+        path: r.path,
+        rev: r.rev,
+        seq: r.seq,
+        hash: r.hash,
+        size: r.size,
+        ...(r.mtime === null ? {} : { mtime: r.mtime }),
+        by: r.by,
+        ...(r.made === null || r.madeBy === null ? {} : { made: r.made, madeBy: r.madeBy }),
+      };
 
 /**
  * A page of the rows changed since `since` — every row there is, gone ones

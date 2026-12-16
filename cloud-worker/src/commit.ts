@@ -216,15 +216,16 @@ export class Tx {
     return (await this.file(fid))!;
   }
 
-  /** Move a file. The bytes, and so the hash, stay; so does `mtime`, which
-   *  says when the content last changed — a move is not an edit, here or in
-   *  the engine's own move (engine.rs, `staged.moves`). Change both. */
+  /** Move a file. The bytes, and so the hash, stay; so do `mtime` and
+   *  `by`, which say when the content last changed and who changed it — a
+   *  move is not an edit (a document's Edited and Edited by), here or in
+   *  the engine's own move (unit.rs, `staged.moves`). Change both. */
   async move(fid: string, to: string): Promise<void> {
     const file = (await this.made.file(fid))?.file;
     if (!file) return;
     const path = this.storedAt(to);
     if (file.path === path) return;
-    await this.made.set(fid, { ...file, path, rev: file.rev + 1, by: this.by });
+    await this.made.set(fid, { ...file, path, rev: file.rev + 1 });
     this.dirty = true;
   }
 

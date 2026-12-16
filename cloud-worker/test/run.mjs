@@ -89,7 +89,7 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 21;
+const D1_SCHEMA = 22;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -233,6 +233,10 @@ const manifest = (seq, files, extra = {}) => ({
   public: {},
   ...extra,
 });
+/** A search's results without who made and changed each document, which a
+ *  test of what was found leaves to its own. */
+const bare = (results) =>
+  results.map(({ created: _c, createdBy: _cb, createdByName: _cn, edited: _e, editedBy: _eb, editedByName: _en, facts: _f, ...r }) => r);
 const fileEntry = (p, rev, seed) => ({
   path: p,
   rev,
@@ -1319,7 +1323,8 @@ await test("files: the list from nothing, the rows changed since a number, a cha
   const put1 = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 1, files: [{ id: "f-doc1", base: null, ...fileEntry("Projects/plan.md", 1, "v1") }] } });
   assert.deepEqual([put1.status, put1.json], [200, { seq: 2 }], put1.text);
   const since1 = (await call("/api/files?since=1", { token: OWNER })).json;
-  assert.deepEqual(since1, { files: [{ id: "f-doc1", seq: 2, ...fileEntry("Projects/plan.md", 1, "v1") }], seq: 2, name: "Notes" });
+  // Made when its first write says, by whom: the domain's to keep.
+  assert.deepEqual(since1, { files: [{ id: "f-doc1", seq: 2, ...fileEntry("Projects/plan.md", 1, "v1"), made: 1700000000000, madeBy: "m-1a2b3c4d" }], seq: 2, name: "Notes" });
   assert.deepEqual((await call("/api/files?since=2", { token: OWNER })).json.files, []);
 
   // A row is made over the row the device read: one that moved on since is another device's race.
@@ -2323,6 +2328,59 @@ await test("spaces: a space syncs like the workspace does — its own list, blob
   const home = await putList({ ...next, public: { front: { file: "f-budget01", root: true, by: "m-1a2b3c4d", at: 1757000000000 } } }, { token: MEMBER, space: FINANCE.id });
   assert.equal(home.status, 400);
   assert.ok(/home page/.test(home.json.error));
+});
+
+await test("files: a file's making is its first write's — an edit, a move and a move to another section keep it, by the file's id; put back where it was deleted from with its bytes, it has it again; other bytes there are a new file", async () => {
+  const entry = (p, rev, seed, mtime, by) => ({ ...fileEntry(p, rev, seed), mtime, by });
+  const made = async (fid, space = "") => (await listNow(MEMBER, space)).made[fid];
+  const change = async (space, edit) => {
+    const have = await listNow(MEMBER, space);
+    const res = await putList(edit(have), { token: MEMBER, space });
+    assert.equal(res.status, 200, res.text);
+  };
+  const MAKER = "m-0000aaaa";
+  const EDITOR = "m-0000bbbb";
+  const first = { at: 1800000000000, by: MAKER };
+
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 1, "one", first.at, MAKER) } }));
+  assert.deepEqual(await made("f-made01"), first, "made when its first write says, by whom");
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 2, "one, edited", first.at + 1000, EDITOR) } }));
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": { ...l.files["f-made01"], path: "made/one again.md", rev: 3 } } }));
+  assert.deepEqual(await made("f-made01"), first, "an edit and a rename change who last changed it, never its making");
+
+  // To another section, by its id: written there first, then gone from here.
+  await change(FINANCE.id, (l) => ({ ...l, files: { ...l.files, "f-made01": entry("one.md", 1, "one, edited", first.at + 1000, EDITOR) } }));
+  assert.deepEqual(await made("f-made01", FINANCE.id), first, "a move between sections keeps it");
+  await change("", (l) => {
+    const { "f-made01": _moved, ...files } = l.files;
+    return { ...l, files, tombstones: { ...l.tombstones, "f-made01": { path: "made/one again.md", rev: 4, ts: Date.now(), by: EDITOR, to: FINANCE.id } } };
+  });
+
+  // Deleted, then put back with a new id: with the bytes it had, the making it had.
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made02": entry("made/two.md", 1, "two", first.at + 5000, MAKER) } }));
+  await change("", (l) => {
+    const { "f-made02": _gone, ...files } = l.files;
+    return { ...l, files, tombstones: { ...l.tombstones, "f-made02": { path: "made/two.md", rev: 2, ts: Date.now(), by: EDITOR } } };
+  });
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made03": entry("Made/Two.md", 1, "two", first.at + 9000, EDITOR) } }));
+  assert.deepEqual(await made("f-made03"), { at: first.at + 5000, by: MAKER }, "put back as it was: the same file");
+  await change("", (l) => {
+    const { "f-made03": _gone, ...files } = l.files;
+    return { ...l, files, tombstones: { ...l.tombstones, "f-made03": { path: "Made/Two.md", rev: 2, ts: Date.now(), by: EDITOR } } };
+  });
+  await change("", (l) => ({ ...l, files: { ...l.files, "f-made04": entry("made/two.md", 1, "another two", first.at + 9000, EDITOR) } }));
+  assert.deepEqual(await made("f-made04"), { at: first.at + 9000, by: EDITOR }, "other bytes at that place: a new file");
+
+  const gone = db.rows("SELECT made_at, made_by FROM files WHERE space_id = '' AND fid = 'f-made01'")[0];
+  assert.deepEqual([gone.made_at, gone.made_by], [first.at, MAKER], "…and its gone row keeps it");
+  await change("", (l) => {
+    const { "f-made04": _a, ...files } = l.files;
+    return { ...l, files };
+  });
+  await change(FINANCE.id, (l) => {
+    const { "f-made01": _a, ...files } = l.files;
+    return { ...l, files };
+  });
 });
 
 await test("spaces: everyone has a My files of their own — made the first time they ask, never anybody else's, and not a thing to rename, share, move or delete", async () => {
@@ -4900,8 +4958,11 @@ await test("documents: a document moves and is removed whole — both versions a
     const now = one.files[fid];
     assert.equal(now.path, `Archive/plan-2026${suffix}`, "the same file, by its id, at its new path");
     assert.equal(now.rev, was.rev + 1, "a move is a revision");
-    assert.deepEqual([now.hash, now.size, now.mtime], [was.hash, was.size, was.mtime], "…of the same bytes — a Mac renames in place, and the content's date stands");
-    assert.equal(now.by, bot.id);
+    assert.deepEqual(
+      [now.hash, now.size, now.mtime, now.by],
+      [was.hash, was.size, was.mtime, was.by],
+      "…of the same bytes — a Mac renames in place, and the content's date stands, and who last changed it",
+    );
   }
   assert.deepEqual(one.tombstones, start.tombstones, "nothing was deleted to do it");
   assert.equal((await api(docUrl("Library/Pairs/plan"))).status, 404);
@@ -5917,7 +5978,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   );
   const third = await countingBlobReads(() => api(searchUrl("needle-07")));
   assert.equal(third.res.status, 200);
-  assert.deepEqual(third.res.json, {
+  assert.deepEqual({ ...third.res.json, results: bare(third.res.json.results) }, {
     query: "needle-07",
     dir: "",
     results: [{ path: "Library/Lib/doc-07", version: "md", matches: [{ line: 4, text: "Only this one says needle-07." }] }],
@@ -5945,7 +6006,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   const nine = await found("needle-0");
   assert.deepEqual([nine.total, nine.results.length, nine.truncated], [9, 9, undefined]);
   const ripple = await found("ripple");
-  assert.deepEqual(ripple.results, [
+  assert.deepEqual(bare(ripple.results), [
     {
       path: "Library/Lib/many",
       version: "md",
@@ -5984,7 +6045,7 @@ await test("search: an agent's change is mirrored in the request that made it; a
   // A handful of stale documents are read and answered in one request.
   const small = await countingBlobReads(() => api(searchUrl("needle")));
   assert.equal(small.res.status, 200, "no 202 for a small workspace");
-  assert.deepEqual(small.res.json.results, [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
+  assert.deepEqual(bare(small.res.json.results), [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
   assert.equal(small.reads, 5 + 1, "five documents mirrored — the html beside a markdown is not one — and one line cut");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), 5, "rows of documents that are gone were dropped in the same round");
   assert.equal(mirrorAt(), seqNow());
@@ -5993,7 +6054,7 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA walrus on the ice.\n" })).status, 201);
   assert.equal(mirrorAt(), seqNow(), "whole at the manifest the write left");
   const walrus = await countingBlobReads(() => api(searchUrl("walrus")));
-  assert.deepEqual(walrus.res.json.results, [{ path: "Library/Lib/new", version: "md", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
+  assert.deepEqual(bare(walrus.res.json.results), [{ path: "Library/Lib/new", version: "md", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
   assert.equal(walrus.reads, 1, "nothing left to catch up");
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA narwhal instead.\n", headers: { "if-rev": "1" } })).status, 200);
   assert.equal((await found("walrus")).total, 0, "the old text is not found any more");
@@ -6024,8 +6085,8 @@ await test("search: an agent's change is mirrored in the request that made it; a
   const said = await api("/api/agent/comments", { method: "POST", body: { path: "Library/Lib/beta", on: "needle", body: "A platypus would say otherwise." } });
   assert.equal(said.status, 201);
   assert.ok(textAt("Lib/beta.md").includes("{==needle==}"));
-  assert.deepEqual((await found("platypus")).results, [{ path: "Library/Lib/beta", version: "md", matches: [], inComments: true }]);
-  assert.deepEqual((await found("says needle.")).results, [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
+  assert.deepEqual(bare((await found("platypus")).results), [{ path: "Library/Lib/beta", version: "md", matches: [], inComments: true }]);
+  assert.deepEqual(bare((await found("says needle.")).results), [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
   assert.equal((await found("{==")).total, 0, "markers are not text");
 
   // A move changes no text: no document is read and no row rewritten.
@@ -6044,17 +6105,17 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal(db.value("SELECT COUNT(*) FROM search_text WHERE fid = ?", betaFid), 0);
 
   // An html-only document is searched by what it says — not its markup, its style or its title.
-  assert.deepEqual((await found("aardvark sighting")).results, [{ path: "Library/Lib/page", version: "html", matches: [{ text: "An aardvark sighting" }] }]);
+  assert.deepEqual(bare((await found("aardvark sighting")).results), [{ path: "Library/Lib/page", version: "html", matches: [{ text: "An aardvark sighting" }] }]);
   assert.equal((await found("color: teal")).total, 0);
   assert.equal((await found("hidden title")).total, 0);
   assert.equal((await found("<b>")).total, 0);
   assert.equal((await api("/api/agent/comments", { method: "POST", body: { path: "Library/Lib/page", on: "Sightings", body: "A capybara, surely." } })).status, 201);
-  assert.deepEqual((await found("capybara")).results, [{ path: "Library/Lib/page", version: "html", matches: [], inComments: true }]);
+  assert.deepEqual(bare((await found("capybara")).results), [{ path: "Library/Lib/page", version: "html", matches: [], inComments: true }]);
   // The html beside a markdown is that document's other version, not a text of its own…
   assert.equal((await found("quokka")).total, 0);
   // …until it is all the document has.
   assert.equal((await api(docUrl("Library/Lib/pair", "md"), { method: "DELETE" })).status, 200);
-  assert.deepEqual((await found("quokka")).results, [{ path: "Library/Lib/pair", version: "html", matches: [{ text: "The quokka is only on the page." }] }]);
+  assert.deepEqual(bare((await found("quokka")).results), [{ path: "Library/Lib/pair", version: "html", matches: [{ text: "The quokka is only on the page." }] }]);
   assert.equal((await found("markdown side")).total, 0);
 
   // Too large to hold: listed as not searched, rather than silently never found.
@@ -6118,7 +6179,7 @@ await test("search: a document is found by its name as well as its text — its 
   assert.equal((await api(searchUrl("warm the mirror"))).status, 200);
 
   const otter = await countingBlobReads(() => api(searchUrl("otter")));
-  assert.deepEqual(otter.res.json.results, [
+  assert.deepEqual(bare(otter.res.json.results), [
     { path: "Library/Lib/Otter Poster", version: "html", matches: [], inName: true },
     { path: "Library/Lib/otter", version: "md", matches: [], inName: true },
     { path: "Library/Lib/sea-otter-facts", version: "md", matches: [{ line: 3, text: "The otter holds hands." }], inName: true },
@@ -6130,14 +6191,14 @@ await test("search: a document is found by its name as well as its text — its 
   const first = await found("otter", "&limit=1");
   assert.deepEqual([first.results.map((r) => r.path), first.total, first.truncated], [["Library/Lib/Otter Poster"], 4, true], "a name before a line, whatever the path order");
   assert.equal((await found("otter", "&dir=Library/Otter")).total, 0);
-  assert.deepEqual((await found("zoo", "&dir=Library/Otter")).results, [{ path: "Library/Otter/zoo", version: "md", matches: [], inName: true }]);
+  assert.deepEqual(bare((await found("zoo", "&dir=Library/Otter")).results), [{ path: "Library/Otter/zoo", version: "md", matches: [], inName: true }]);
   assert.deepEqual([(await found(".md")).total, (await found(".html")).total], [0, 0], "the extension is not part of the name");
-  assert.deepEqual((await found("twin")).results, [{ path: "Library/Lib/twin", version: "md", matches: [], inName: true }], "the html beside a markdown is the same document");
+  assert.deepEqual(bare((await found("twin")).results), [{ path: "Library/Lib/twin", version: "md", matches: [], inName: true }], "the html beside a markdown is the same document");
 
   // A rename is found at once, under the new name: the name is the manifest's, never the mirror's.
   assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Lib/otter", to: "Library/Lib/beaver" } })).status, 200);
   const beaver = await countingBlobReads(() => api(searchUrl("beaver")));
-  assert.deepEqual([beaver.res.json.results, beaver.reads], [[{ path: "Library/Lib/beaver", version: "md", matches: [], inName: true }], 0]);
+  assert.deepEqual([bare(beaver.res.json.results), beaver.reads], [[{ path: "Library/Lib/beaver", version: "md", matches: [], inName: true }], 0]);
   assert.ok(!(await found("otter")).results.some((r) => r.path === "Library/Lib/beaver"));
 
   // Too large to mirror, but its name is still its name.
@@ -6145,7 +6206,7 @@ await test("search: a document is found by its name as well as its text — its 
     put("Lib/leviathan-log.md", `# Log\n\n${"whale ".repeat(200_000)}\n`);
   });
   const big = await countingBlobReads(() => api(searchUrl("leviathan")));
-  assert.deepEqual([big.res.json.results, big.res.json.notSearched], [[{ path: "Library/Lib/leviathan-log", version: "md", matches: [], inName: true }], undefined]);
+  assert.deepEqual([bare(big.res.json.results), big.res.json.notSearched], [[{ path: "Library/Lib/leviathan-log", version: "md", matches: [], inName: true }], undefined]);
   assert.equal(big.reads, 0);
   assert.deepEqual((await found("whale")).notSearched, ["Library/Lib/leviathan-log"], "what it says still is not searched");
 });
@@ -6241,7 +6302,7 @@ await test("tags: the index holds each note's pairs, filled and cleared with the
   const alpha = (await api(searchUrl("alpha", where("status:Doing")))).json;
   assert.deepEqual([alpha.where, alpha.results.map((r) => r.path)], [[{ name: "status", value: "Doing" }], ["Library/Work/a"]], "the text and the tag");
   const only = await countingBlobReads(() => api(`/api/agent/search?q=${where("status:doing")}`));
-  assert.deepEqual(only.res.json.results, [
+  assert.deepEqual(bare(only.res.json.results), [
     { path: "Library/Work/a", version: "md", matches: [] },
     { path: "Library/Work/b", version: "md", matches: [] },
   ]);
@@ -10319,6 +10380,72 @@ await test("tags: a person tag holds a person by name — tag and a write give t
   }
 });
 
+await test("tags: the four automatic tags are every document's — a listing, info and a search say who made and last changed it and when, by name; where compares Created and Edited with the caller's whole day where it is, finds Created by and Edited by by people, me and agents, and a search finds by them with no text", async () => {
+  await macTags(TAGS);
+  const pat = as(PAT_BOT);
+  const [maya, patId] = [MAYA.member.id, PAT.member.id];
+  const EARLY = Date.parse("2026-11-02T10:00:00Z");
+  // Nov 16 in UTC, and already Nov 17 in Kolkata.
+  const LATE = Date.parse("2026-11-16T20:00:00Z");
+  await macWrite((m, put) => {
+    put("Facts/old.md", "Old.\n", { mtime: EARLY, by: maya });
+    put("Facts/late.md", "Late.\n", { mtime: LATE, by: patId });
+    put("Facts/pair.md", "Pair.\n", { mtime: EARLY, by: maya });
+    put("Facts/pair.html", "<p>Pair.</p>\n", { mtime: LATE, by: patId });
+  });
+  const edit = await put(pat, "Library/Facts/old", "Old, and changed by the bot.\n", "&force=1");
+  assert.equal(edit.status, 200, edit.text);
+
+  const listed = (await pat(treeUrl("Library/Facts"))).json.documents;
+  const row = (p) => listed.find((d) => d.path === `Library/Facts/${p}`);
+  const old = row("old");
+  assert.deepEqual([old.created, old.createdBy, old.createdByName, old.editedBy, old.editedByName], [EARLY, maya, "Maya Chen", PAT_BOT.id, "Pat's bot"]);
+  assert.ok(old.edited > LATE, "changed now, by the agent");
+  assert.deepEqual([old.md.made, old.md.madeBy], [EARLY, maya], "each version says its own making too");
+  const pair = row("pair");
+  assert.deepEqual([pair.created, pair.createdBy, pair.edited, pair.editedBy], [EARLY, maya, LATE, patId], "a document is made when its first version was, and changed when its last was");
+  const info = (await pat(docUrl("Library/Facts/pair", "", "&info=1"))).json;
+  assert.deepEqual([info.created, info.createdByName, info.edited, info.editedByName], [EARLY, "Maya Chen", LATE, "Pat"]);
+
+  const found = async (...filters) => {
+    const res = await pat(treeUrl("Library/Facts", where(...filters)));
+    assert.equal(res.status, 200, res.text);
+    return pathsIn(res.json).map((p) => p.slice("Library/Facts/".length));
+  };
+  const KOLKATA = "&zone=Asia%2FKolkata";
+  assert.deepEqual(await found("Created:2026-11-16"), ["late"], "the day in UTC, for a caller that says no zone");
+  assert.deepEqual(await found("Created:2026-11-17"), []);
+  const inKolkata = await pat(treeUrl("Library/Facts", where("Created:2026-11-17") + KOLKATA));
+  assert.deepEqual(pathsIn(inKolkata.json), ["Library/Facts/late"], "…and the caller's own day where it is");
+  assert.deepEqual(inKolkata.json.where, [{ name: "Created", value: "2026-11-17" }], "said back as asked");
+  assert.deepEqual(await found("created:<2026-11-10"), ["old", "pair"]);
+  assert.deepEqual(await found("Created:<=2026-11-02"), ["old", "pair"], "the whole day it names");
+  assert.deepEqual(await found("Created:>2026-11-02"), ["late"]);
+  assert.deepEqual(await found("Created:!=2026-11-02"), ["late"]);
+  assert.deepEqual(await found("Edited:>=2026-11-16"), ["late", "old", "pair"]);
+  assert.deepEqual(await found("Created by:me"), ["late"], "me is the agent's person");
+  assert.deepEqual(await found("created by:maya chen"), ["old", "pair"]);
+  assert.deepEqual(await found("Edited by:Pat's bot"), ["old"], "an agent is somebody who changes documents");
+  assert.deepEqual(await found("Edited by:!=me", "Created:<2026-11-10"), ["old"], "every filter at once");
+  assert.deepEqual(await found("Created by:Nobody"), [], "a name nobody has finds nothing");
+  const bad = await pat(treeUrl("Library/Facts", where("Created:<soon")));
+  assert.deepEqual([bad.status, bad.json.code], [400, "where"]);
+
+  // A search with no text finds by them; one with text narrows by them.
+  const searched = async (q, ...filters) => {
+    const res = await pat(searchUrl(q, where(...filters)));
+    assert.equal(res.status, 200, res.text);
+    return res.json.results.filter((r) => r.path.startsWith("Library/Facts/")).map((r) => r.path.slice("Library/Facts/".length));
+  };
+  assert.deepEqual((await searched("", "Created:<2026-11-10")).sort(), ["old", "pair"]);
+  assert.deepEqual(await searched("", "Edited:2026-11-16", "Created:2026-11-02"), ["pair"], "a document whose html alone is late is found by its markdown");
+  assert.deepEqual(await searched("", "Edited by:Pat's bot"), ["old"]);
+  assert.deepEqual(await searched("pair", "Edited:2026-11-16"), ["pair"]);
+  assert.deepEqual(await searched("pair", "Edited:2026-11-15"), []);
+  const hit = (await pat(searchUrl("late"))).json.results.find((r) => r.path === "Library/Facts/late");
+  assert.deepEqual([hit.created, hit.createdByName, hit.edited, hit.editedByName], [LATE, "Pat", LATE, "Pat"]);
+});
+
 /* ---------- Being told while the app is closed ---------- */
 
 /** The relay, for the length of `fn`: every request the worker made of it,
@@ -11271,7 +11398,9 @@ await test("web: a search narrows by tags — tag=name:value or a name alone, wi
   const paths = (res) => res.json.results.map((r) => r.path);
 
   assert.deepEqual(paths(await search("tag=status%3ADoing")), ["tagged/Doing one.md"], "no text: every note with the tag");
-  assert.deepEqual((await search("tag=status%3ADoing")).json.results[0], { space: "", fid: doing.json.md.fid, path: "tagged/Doing one.md", matches: [] });
+  const hit = (await search("tag=status%3ADoing")).json.results[0];
+  assert.deepEqual(hit, { space: "", fid: doing.json.md.fid, path: "tagged/Doing one.md", matches: [], facts: hit.facts });
+  assert.deepEqual(hit.facts, { created: hit.facts.edited, createdBy: hit.facts.editedBy, edited: hit.facts.edited, editedBy: hit.facts.editedBy }, "made and changed once");
   assert.deepEqual(paths(await search("tag=status")), ["tagged/Doing one.md", "tagged/Done one.md"], "a name alone: any value");
   assert.deepEqual(paths(await search("q=kakapo&tag=status%3ADONE")), ["tagged/Done one.md"], "with the text, whatever the case");
   assert.equal((await search("q=&tag=status%3A")).status, 400);
