@@ -66,8 +66,8 @@ ships as one release (*Phases*, at the end).
    a sentence in the answer's `error`.
 9. **A listing is read when it is shown**: on opening a folder, on a refresh
    the person asks for, and after a change this client made. No timer and
-   nothing in the poll. Drive transfers count as bulk requests (`pace.rs`) and
-   wait when bulk waits.
+   nothing in the poll. Drive transfers count as bulk requests (`pace.rs`):
+   while bulk waits, uploads wait, and a download is refused with a sentence.
 10. **No stand-in for a later phase.** The Drive ships as one release, so a
     screen is built once, in the form its design shows. A phase never builds
     a temporary version of what a later phase delivers (an icon where a
@@ -673,9 +673,13 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   checked.
 - **Version numbers, not hashes, say whether a cached copy is current.** The
   engine's cache holds a version at `<version id>/<name>`, read-only, and
-  never asks the Worker about one it holds. It is capped and evicts the
-  least recently opened (phase 7 sets the cap; it is the client's, not a
-  limit of the domain).
+  never asks the Worker about one it holds; the larger thumbnail sits at
+  `p-<file id>-<n>/preview.webp`. It is capped at 2 GB (`DRIVE_CACHE_BYTES`,
+  `engine/src/cloud/drive_cache.rs`: the client's, not a limit of the
+  domain) and evicts the least recently opened, never the file opened last.
+  A half download is kept 2 days and resumed by `Range`, which is why the
+  bytes keep `ETag` (the version id), `x-doklin-sha256` and, on a `206`,
+  `Content-Range`.
 - **A served type comes from the Worker's table by extension, never from the
   uploader** (*File types*): an extension outside it is
   `application/octet-stream`, and `html` is `text/plain`, never a page. Every Drive response with file bytes carries
@@ -1456,16 +1460,16 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 4 | Worker: Drive shares | *Sharing a folder or a file*; the erase budget of `DELETE /api/spaces/<id>`; `info`'s pages and dry runs of `current` and `link` (asked by phase 6) | `driveShares.ts`; `spaces.ts`, `api.ts`, `drive.ts`, `driveFiles.ts`, `driveMoves.ts`, `driveDeleted.ts`, `driveUploads.ts`, `driveStorage.ts`, `agentDrive.ts`, `agentPlace.ts`, `notifications.ts`, `push.ts`, `sweep.ts`, `schema.ts`, `wire.ts` |
 | 5 | CLI design | done: *The CLI*, above | this file |
 | 6 | CLI | *The CLI*: the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`, `text.rs`; `verify-harness/drive-cli.mjs` |
-| 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`); `pace.rs` |
+| 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`, `drive_uploads.rs`, `remote.rs`, `status.rs`, `mod.rs`, `engine.rs`, `pace.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`) |
 | 8 | App design | done: *What the apps show*, and the words in *Replacing a file*, *Moving* and *Sharing* | this file |
 | 9 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails, and `self` for an SVG | `driveThumbs.ts`; `env.ts`, `limits.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
 | 10 | Viewer design | done: *The viewer*, above | this file |
 | 11 | Mac and web: the Drive, with its viewer | Drive calls on `src/backend.ts`; *What the apps show* but the Cloud panel and *Links*' parts: the switch, folders with thumbnails, the panel, uploads, the questions, history, Recently deleted, sharing; *The viewer*, its Details panel without Comments, PDF drawn by the app, video by ranges | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`, `src/DriveViewer*.tsx`, the PDF renderer (pdf.js, a chunk loaded when a PDF is first opened); `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx`, `ShareDialog.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
 | 12 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
 | 13 | iPhone and iPad: the Drive, with its viewer | the Drive tab and all of phase 11 there: thumbnails, the viewer with its Details sheet, Quick Look, video and WebM through a `view` link, SVG and animated WebP in the web view (checked on a device first); the limits in Settings | `ios/Doklin/Drive*.swift`, `DriveViewer*.swift`, `ShareSheet.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
-| 14 | Links | *Links*, above; in the apps' Drive, Copy link, Used in and the questions before replacing or deleting a file documents use | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts`; the apps' Drive panel |
+| 14 | Links | *Links*, above; in the apps' Drive, Copy link, Used in and the questions before replacing or deleting a file documents use | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts`; its engine commands (`engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs`); the apps' Drive panel |
 | 15 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
-| 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/` |
+| 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list; the engine's comment commands | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/`; `engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs` |
 | 17 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
 | 18 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
 | 19 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
@@ -1481,9 +1485,15 @@ Traps for whoever builds:
 
 - `verify-harness/drive-*.mjs` are the harness's drivers ("drive" the verb).
   The Drive's own are `drive-thedrive.mjs` and `drive-thedrive-web.mjs`.
-- The engine's Drive client is commands only (`EngineCmd`), never part of a
-  pass: a pass must not wait on a 10 GB upload, and an upload must not wait
-  on a pass.
+- The engine's Drive client is commands only, asked beside the engine's
+  task, never part of a pass (`engine/src/cloud/drive.rs`): a pass must not
+  wait on a 10 GB upload, and an upload must not wait on a pass. Phase 7
+  builds the commands of phases 2–4; those of 14 and 16 come with them.
+- The apps ask it through `cloud_drive_*` commands, each answering `{done}`
+  or `{refused: {status, code, error, body}}`: a refusal an app asks a
+  question about is told by its `code`, never by its words. Transfers are
+  told by the events `cloud-drive-uploads`, `cloud-drive-uploaded` and
+  `cloud-drive-loading`.
 - The frontend never fetches: on the Mac every Drive call and every byte
   goes through the engine; in a browser through `src/web/http.ts`, the one
   module that does. A browser hashes while it sends with a streaming

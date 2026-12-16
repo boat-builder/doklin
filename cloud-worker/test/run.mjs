@@ -12540,6 +12540,7 @@ let ELI;
 let STUDIO; // a private library of Dana's and Eli's: the superadmin is not in it
 let BOARD; // one of Sherin's and Dana's
 let DANA_BOT; // Dana's agent
+let ELI_BOT; // Eli's agent, made where Drive shares are
 /** A space's Drive, as a person's device asks it. */
 const driveIn = (token, space) => (p, opts = {}) => call(`/api/spaces/${space}/drive${p}`, { token, ...opts });
 const mkdir = async (ask, parent, name) => (await ask("/folders", { method: "POST", body: { parent, name } })).json.folder;
@@ -13543,6 +13544,241 @@ await test("drive: erasing a section erases its Drive by its rows — the upload
   assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE space_id = ?", empty.id) + db.value("SELECT COUNT(*) FROM drive_sections WHERE space_id = ?", empty.id), 0);
 });
 
+let KIT; // Dana's Partner kit, shared from her My files with Eli
+let KIT_LOGO; // a file of hers shared on its own with Eli
+
+await test("drive: a folder or a file of a Drive is shared as a space of kind drive — its rows move in and no byte, it sits where it was and holds its name there, its people are told, and nothing that lists places for documents names it", async () => {
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const mine = driveIn(DANA.token, hers);
+  const kit = await mkdir(mine, "", "Partner kit");
+  const logos = await mkdir(mine, kit.id, "Logos");
+  const brief = await putFile(mine, kit.id, "brief.txt", "the partner brief");
+  const mark = await putFile(mine, logos.id, "mark.svg", "<svg/>");
+  const old = await putFile(mine, kit.id, "old.txt", "an old note");
+  await mine(`/files/${old.id}`, { method: "DELETE" });
+  const before = sectionCounts(hers);
+  const keys = driveKeys();
+
+  // Made: its rows move in, its bytes stay under their keys.
+  const id = shareId();
+  const ask = (token, body) => call("/api/spaces", { method: "POST", token, body: { id, kind: "drive", parent: hers, item: { folder: kit.id }, members: [ELI.member.id], ...body } });
+  const made = await ask(DANA.token);
+  assert.equal(made.status, 201, made.text);
+  KIT = made.json.space;
+  assert.deepEqual([KIT.kind, KIT.name, KIT.parent, KIT.members, KIT.owner], ["drive", "Partner kit", hers, [ELI.member.id], DANA.member.id]);
+  assert.deepEqual(driveKeys(), keys, "no byte moved");
+  assert.deepEqual(db.rows("SELECT space_id, folder FROM drive_files WHERE id IN (?, ?) ORDER BY name", brief.id, mark.id), [
+    { space_id: KIT.id, folder: "" },
+    { space_id: KIT.id, folder: logos.id },
+  ]);
+  assert.deepEqual(db.rows("SELECT space_id, parent FROM drive_folders WHERE id = ?", logos.id), [{ space_id: KIT.id, parent: "" }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE id = ?", kit.id), 0, "the shared folder is the share now");
+  assert.deepEqual(db.rows("SELECT space_id, folder FROM drive_files WHERE id = ?", old.id), [{ space_id: hers, folder: kit.id }], "what was deleted stays behind");
+  assert.deepEqual(db.rows("SELECT parent, folder, item, name_key FROM drive_mounts WHERE space_id = ?", KIT.id), [{ parent: hers, folder: "", item: kit.id, name_key: "partner kit" }]);
+  const moved = bytesOf("the partner brief").length + bytesOf("<svg/>").length;
+  assert.deepEqual(sectionCounts(KIT.id), { bytes: moved, files: 2 });
+  assert.deepEqual(sectionCounts(hers), { bytes: before.bytes - moved, files: before.files - 2 });
+
+  // Asked again — the same id, or the same item from another device — it is the same share.
+  assert.deepEqual([(await ask(DANA.token)).status, db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'drive'")], [201, 1]);
+  const twin = await ask(DANA.token, { id: shareId() });
+  assert.deepEqual([twin.status, twin.json.space.id], [201, KIT.id]);
+  assert.equal((await ask(ELI.token)).status, 404, "a place he cannot open is not there for him");
+  assert.deepEqual((await ask(DANA.token, { item: { folder: "g-000000000000" } })).json, { error: "that id is taken — mint another", code: "id_taken" });
+  // Never in Library, a document's share or a shared file; never of what is not there.
+  assert.equal((await ask(DANA.token, { id: shareId(), parent: "" })).status, 400);
+  assert.equal((await ask(DANA.token, { id: shareId(), item: { folder: "g-000000000000" } })).status, 404);
+  assert.equal((await ask(DANA.token, { id: shareId(), item: {} })).status, 400);
+
+  // Where it sits, its owner sees it; the person it is shared with sees it in Shared with me.
+  const top = (await mine("/list?folder=")).json;
+  assert.deepEqual(top.shares, [{ id: KIT.id, kind: "folder", name: "Partner kit", by: DANA.member.id, owner: DANA.member.id, people: [ELI.member.id] }]);
+  const places = (await call("/api/drive/places", { token: ELI.token })).json;
+  assert.deepEqual(places.sections.map((s) => [s.kind, s.name]), [["library", "Library"], ["private", "My files"], ["team", "Studio"]]);
+  assert.deepEqual(places.shared.map((s) => [s.id, s.kind, s.name, s.by]), [[KIT.id, "folder", "Partner kit", DANA.member.id]]);
+  assert.deepEqual((await call("/api/drive/places", { token: DANA.token })).json.shared, [], "its owner opens it through her My files");
+  const eli = driveIn(ELI.token, KIT.id);
+  const inKit = (await eli("/list?folder=")).json;
+  assert.deepEqual([inKit.folder.name, inKit.folders.map((f) => f.name), inKit.files.map((f) => f.name)], ["Partner kit", ["Logos"], ["brief.txt"]]);
+  assert.equal((await putFile(eli, logos.id, "alt.svg", "<svg alt/>")).space, KIT.id);
+  for (const outsider of [OWNER, MEMBER]) assert.equal((await driveIn(outsider, KIT.id)("/list?folder=")).status, 404);
+
+  // Told once, by name, opening in the Drive.
+  const told = (await call("/api/notifications", { token: ELI.token })).json.notifications.find((n) => n.space === KIT.id);
+  assert.deepEqual([told.kind, told.name, told.drive, told.actor], ["shared", "Partner kit", "folder", DANA.member.id]);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE space_id = ?", KIT.id), 1);
+
+  // Nothing that lists places for documents names it: the poll, the spaces, sync, an agent's tree.
+  for (const who of [DANA, ELI]) {
+    assert.ok(!(await call("/api/poll", { token: who.token })).json.spaces.some((s) => s.id === KIT.id));
+    assert.ok(!(await call("/api/spaces", { token: who.token })).json.spaces.some((s) => s.id === KIT.id));
+  }
+  assert.equal((await call(`/api/spaces/${KIT.id}/files`, { token: ELI.token })).status, 404, "it has no file list");
+  assert.equal((await share(DANA.token, { name: "Inside", parent: KIT.id })).status, 400, "nothing of the documents sits in it");
+
+  // Its name is held where it sits.
+  const clash = await mine("/folders", { method: "POST", body: { parent: "", name: "partner KIT" } });
+  assert.deepEqual([clash.status, clash.json], [409, { error: "A shared item named Partner kit is already in My files.", code: "exists" }]);
+  assert.equal((await mine("/uploads", { method: "POST", body: { folder: "", name: "Partner Kit", size: 3 } })).status, 409);
+
+  // Anyone who can open it renames it; only those of its section move and delete it.
+  const renamed = await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: ELI.token, body: { name: "Press kit" } });
+  assert.deepEqual([renamed.status, renamed.json.space?.name], [200, "Press kit"], renamed.text);
+  assert.equal(db.value("SELECT name_key FROM drive_mounts WHERE space_id = ?", KIT.id), "press kit");
+  await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { name: "Partner kit" } });
+  for (const body of [{ folder: "" }]) {
+    assert.equal((await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: ELI.token, body })).status, 403);
+  }
+  assert.equal((await call(`/api/spaces/${KIT.id}`, { method: "DELETE", token: ELI.token })).status, 403);
+
+  // A folder that holds a share is not deleted or moved to another section.
+  const out = await mkdir(mine, "", "Out");
+  const placed = await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: out.id } });
+  assert.equal(placed.status, 200, placed.text);
+  assert.deepEqual((await mine(`/list?folder=${out.id}`)).json.shares.map((s) => s.id), [KIT.id]);
+  const held = { error: "Out holds something shared. Stop sharing it or move it out first.", code: "shared" };
+  const del = await mine(`/folders/${out.id}`, { method: "DELETE" });
+  assert.deepEqual([del.status, del.json], [409, held]);
+  const away = await mine(`/folders/${out.id}/move`, { method: "POST", body: { to: { space: STUDIO.id, folder: "" } } });
+  assert.deepEqual([away.status, away.json], [409, held]);
+  // Moved inside its section, its folder carries it.
+  const outer = await mkdir(mine, "", "Outer");
+  assert.equal((await mine(`/folders/${out.id}`, { method: "PATCH", body: { parent: outer.id } })).status, 200);
+  assert.deepEqual((await mine(`/list?folder=${out.id}`)).json.shares.map((s) => s.id), [KIT.id]);
+  assert.equal((await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: "" } })).status, 200);
+  assert.equal((await mine(`/folders/${outer.id}`, { method: "DELETE" })).status, 200);
+
+  // A file shared on its own: its one file, renamed with the share, deleted only as the share.
+  const logo = await putFile(mine, "", "logo.svg", "<svg logo/>");
+  const one = await call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item: { file: logo.id }, members: [ELI.member.id] } });
+  assert.equal(one.status, 201, one.text);
+  KIT_LOGO = one.json.space;
+  const listed = (await mine("/list?folder=")).json.shares.find((s) => s.id === KIT_LOGO.id);
+  assert.deepEqual([listed.kind, listed.name, listed.file.id, listed.file.space], ["file", "logo.svg", logo.id, KIT_LOGO.id]);
+  const onIt = driveIn(ELI.token, KIT_LOGO.id);
+  const oneFile = { error: "A shared file holds that one file and nothing else." };
+  assert.deepEqual((await onIt("/uploads", { method: "POST", body: { folder: "", name: "other.txt", size: 3 } })).json, oneFile);
+  assert.deepEqual((await onIt("/folders", { method: "POST", body: { parent: "", name: "Sub" } })).json, oneFile);
+  const v2 = await drivePut(onIt, { file: logo.id, ifRev: 1 }, bytesOf("<svg logo v2/>"), { ifRev: 1 });
+  assert.deepEqual([v2.status, v2.json.file.version], [200, 2]);
+  const named = await onIt(`/files/${logo.id}`, { method: "PATCH", body: { name: "mark.svg" } });
+  assert.equal(named.status, 200, named.text);
+  assert.equal(db.value("SELECT name FROM spaces WHERE id = ?", KIT_LOGO.id), "mark.svg");
+  assert.deepEqual((await onIt(`/files/${logo.id}`, { method: "PATCH", body: { name: "Partner kit" } })).json, { error: "A shared item named Partner kit is already in My files.", code: "exists" });
+  assert.equal((await onIt(`/files/${logo.id}`, { method: "DELETE" })).json.code, "shared");
+  assert.equal((await onIt(`/files/${logo.id}/move`, { method: "POST", body: { to: { space: "", folder: "" } } })).json.code, "shared");
+  const elisPlaces = (await call("/api/drive/places", { token: ELI.token })).json.shared;
+  assert.deepEqual(elisPlaces.map((s) => [s.kind, s.name, s.file?.version]), [["folder", "Partner kit", undefined], ["file", "mark.svg", 2]]);
+
+  // Its bytes count in the section it sits in.
+  const view = (await call("/api/drive/storage", { token: OWNER })).json;
+  const myFilesBytes = db.value(
+    `SELECT SUM(bytes) FROM drive_sections WHERE space_id LIKE 'p-%' OR space_id IN (SELECT id FROM spaces WHERE kind = 'drive')`,
+  );
+  assert.equal(view.myFiles.bytes, myFilesBytes);
+});
+
+await test("drive: an agent reaches a Drive share where it sits or in Shared with me — a shared file by its own path — changes what is in it, and never the share itself", async () => {
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const dana = agentDriveAs(DANA_BOT);
+  const listed = (await dana("/ls?dir=My files")).json;
+  assert.deepEqual(listed.shares.map((s) => [s.path, s.kind]), [["My files/mark.svg", "file"], ["My files/Partner kit", "folder"]]);
+  assert.deepEqual((await dana(`/ls?dir=${encodeURIComponent("My files/Partner kit")}`)).json.files.map((f) => f.path), ["My files/Partner kit/brief.txt"]);
+  assert.deepEqual((await dana(`/ls?dir=${encodeURIComponent("My files")}&deep=1`)).json.shares.map((s) => s.path), ["My files/mark.svg", "My files/Partner kit"]);
+  const deep = await dana(`/ls?dir=${encodeURIComponent("My files/Partner kit")}&deep=1`);
+  assert.deepEqual(deep.json.files.map((f) => f.path).sort(), ["My files/Partner kit/Logos/alt.svg", "My files/Partner kit/Logos/mark.svg", "My files/Partner kit/brief.txt"]);
+
+  ELI_BOT = await addAgentFor(ELI.token, "Eli's helper", ["read", "edit"]);
+  const eli = agentDriveAs(ELI_BOT);
+  assert.ok((await eli("/ls?dir=")).json.sections.some((s) => s.path === "Shared with me" && s.kind === "shared"));
+  const shared = (await eli(`/ls?dir=${encodeURIComponent("Shared with me")}`)).json;
+  assert.deepEqual(shared.shares.map((s) => [s.path, s.kind]), [["Shared with me/Partner kit", "folder"], ["Shared with me/mark.svg", "file"]]);
+  const got = await eli(`/get?path=${encodeURIComponent("Shared with me/Partner kit/brief.txt")}`);
+  assert.ok(sameBytes(got.bytes, bytesOf("the partner brief")));
+  const info = await eli(`/info?path=${encodeURIComponent("Shared with me/mark.svg")}`);
+  assert.deepEqual([info.status, info.json.file.path, info.json.versions.length], [200, "Shared with me/mark.svg", 2]);
+  const put = await drivePut(eli, { path: "Shared with me/Partner kit/notes.txt" }, bytesOf("notes"));
+  assert.deepEqual([put.status, put.json.file.path, put.json.file.space], [201, "Shared with me/Partner kit/notes.txt", KIT.id]);
+  const v3 = await drivePut(eli, { path: "Shared with me/mark.svg", ifRev: 2 }, bytesOf("<svg v3/>"), { ifRev: 2 });
+  assert.deepEqual([v3.status, v3.json.file.version], [200, 3]);
+  const mkdir = await eli("/folder", { method: "POST", body: { path: "Shared with me/mark.svg/Sub" } });
+  assert.equal(mkdir.status, 400);
+
+  // A move into a share is a move to another section: who sees it there is said.
+  const into = await dana("/move", { method: "POST", body: { from: "My files/scan.pdf", to: "My files/Partner kit/", dryRun: true } });
+  assert.deepEqual([into.status, into.json.nowSeenBy], [200, ["Dana", "Eli"]]);
+
+  // Never the share itself.
+  for (const [what, res] of [
+    ["rm", await dana(`/item?path=${encodeURIComponent("My files/Partner kit")}`, { method: "DELETE" })],
+    ["rm, a shared file", await eli(`/item?path=${encodeURIComponent("Shared with me/mark.svg")}`, { method: "DELETE" })],
+    ["mv", await eli("/move", { method: "POST", body: { from: "Shared with me/Partner kit", to: "Shared with me/Kit" } })],
+    ["mv, a shared file", await dana("/move", { method: "POST", body: { from: "My files/mark.svg", to: "My files/logo.svg" } })],
+  ]) {
+    assert.deepEqual([res.status, res.json.code], [409, "shared"], what);
+  }
+  const folderHolds = await dana(`/item?path=${encodeURIComponent("My files")}&dry=1`, { method: "DELETE" });
+  assert.equal(folderHolds.status, 400, "a section is not removed");
+  // A restore by a folder's id finds it in a share.
+  const logos = db.value("SELECT id FROM drive_folders WHERE space_id = ? AND name = 'Logos'", KIT.id);
+  assert.equal((await eli(`/item?path=${encodeURIComponent("Shared with me/Partner kit/Logos")}`, { method: "DELETE" })).status, 200);
+  const back = await eli("/restore", { method: "POST", body: { id: logos } });
+  assert.deepEqual([back.status, back.json.path], [200, "Shared with me/Partner kit/Logos"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_mounts WHERE parent = ?", hers), 2);
+});
+
+await test("drive: a Drive share is deleted, kept and restored as a document's share is — under a “Keep both” name when its own is taken by then — and one that holds no file is erased at once", async () => {
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const mine = driveIn(DANA.token, hers);
+  const gone = await call(`/api/spaces/${KIT.id}`, { method: "DELETE", token: DANA.token });
+  assert.deepEqual([gone.status, gone.json.kept], [200, true]);
+  assert.equal((await driveIn(ELI.token, KIT.id)("/list?folder=")).status, 404);
+  assert.ok(!(await mine("/list?folder=")).json.shares.some((s) => s.id === KIT.id));
+  assert.ok(!(await call("/api/drive/places", { token: ELI.token })).json.shared.some((s) => s.id === KIT.id));
+  // Its name is free while it is deleted; back, it takes a “Keep both” name.
+  const taken = await mkdir(mine, "", "Partner kit");
+  const back = await call(`/api/spaces/${KIT.id}/restore`, { method: "POST", token: DANA.token });
+  assert.deepEqual([back.status, back.json.space.name], [200, "Partner kit 2"]);
+  assert.equal(db.value("SELECT name_key FROM drive_mounts WHERE space_id = ?", KIT.id), "partner kit 2");
+  assert.deepEqual((await driveIn(ELI.token, KIT.id)("/list?folder=")).json.files.map((f) => f.name), ["brief.txt", "notes.txt"]);
+  await mine(`/folders/${taken.id}`, { method: "DELETE" });
+
+  // One that holds no file has nothing to restore: erased now, its place with it.
+  const empty = await mkdir(mine, "", "Empty");
+  await mkdir(mine, empty.id, "Inside");
+  const made = await call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item: { folder: empty.id }, members: [] } });
+  assert.equal(made.status, 201, made.text);
+  const id = made.json.space.id;
+  const erased = await call(`/api/spaces/${id}`, { method: "DELETE", token: DANA.token });
+  assert.deepEqual([erased.status, erased.json.kept, erased.json.remaining], [200, false, false]);
+  for (const table of ["spaces WHERE id", "drive_mounts WHERE space_id", "drive_folders WHERE space_id", "drive_sections WHERE space_id"]) {
+    assert.equal(db.value(`SELECT COUNT(*) FROM ${table} = ?`, id), 0, table);
+  }
+});
+
+await test("drive: an agent pages through a file's versions with info, twenty at a time, and a dry run of current or of a link changes nothing", async () => {
+  const bot = agentDriveAs(DRIVE_BOT);
+  const path = "Library/Brand/pages.txt";
+  for (let v = 1; v <= 23; v += 1) {
+    const put = await drivePut(bot, { path, force: true }, bytesOf(`version ${v}`), { force: true });
+    assert.ok(put.status < 300, put.text);
+  }
+  const first = (await bot(`/info?path=${encodeURIComponent(path)}`)).json;
+  assert.deepEqual([first.versions.length, first.versions[0].version, first.next], [20, 23, 4]);
+  const second = (await bot(`/info?path=${encodeURIComponent(path)}&after=${first.next}`)).json;
+  assert.deepEqual([second.versions.map((v) => v.version), second.next, second.file.version], [[3, 2, 1], undefined, 23]);
+
+  const state = driveState();
+  const dryCurrent = await bot("/current", { method: "POST", body: { path, version: 1, ifRev: 23, dryRun: true } });
+  assert.deepEqual([dryCurrent.status, dryCurrent.json.dryRun, dryCurrent.json.file.version], [200, true, 24]);
+  const stale = await bot("/current", { method: "POST", body: { path, version: 1, ifRev: 22, dryRun: true } });
+  assert.equal(stale.status, 409);
+  assert.match(stale.json.error, /^Library\/Brand\/pages\.txt moved on: .+ uploaded version 23 at \d\d:\d\d\. Look at it \(doklin drive versions\), then revert with --if-rev 23\.$/);
+  const dryLink = await bot("/link", { method: "POST", body: { path, version: 2, hours: 5, dryRun: true } });
+  assert.deepEqual([dryLink.status, Object.keys(dryLink.json.link).sort(), dryLink.json.link.version, dryLink.json.link.path], [200, ["path", "until", "version"], 2, path]);
+  assert.equal(driveState(), state, "nothing changed");
+});
+
 await test("drive: a request costs what it touches — every query of every route reads by an index: no walk of a drive_ table, only the folder tree by its section alone, and only the storage view over a section's versions", async () => {
   const bot = agentDriveAs(DRIVE_BOT);
   const text = bytesOf("planned");
@@ -13553,6 +13789,15 @@ await test("drive: a request costs what it touches — every query of every rout
   const binInner = await mkdir(owner, bin.id, "Inner");
   const binned = await putFile(owner, bin.id, "binned.txt", "binned");
   const binned2 = await putFile(owner, binInner.id, "binned 2.txt", "binned, too");
+  // Dana's Partner kit, in a folder of her My files; Eli sees it in Shared with me.
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const dana = driveIn(DANA.token, hers);
+  const danaBot = agentDriveAs(DANA_BOT);
+  const eliBot = agentDriveAs(ELI_BOT);
+  const holder = await mkdir(dana, "", "Holder");
+  const kitName = (await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: holder.id } })).json.space.name;
+  const kitLogos = db.value("SELECT id FROM drive_folders WHERE space_id = ? AND name = 'Logos'", KIT.id);
+  const driveShare = (item) => call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item, members: [ELI.member.id] } });
   let n = 0;
   const routes = {
     "folders": () => owner("/folders"),
@@ -13673,6 +13918,44 @@ await test("drive: a request costs what it touches — every query of every rout
       bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Bin/Inner", to: "Board/" } : { from: "Board/Inner", to: "Library/Bin/" } }),
     "agent mv, a file to another section": () =>
       bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Bin/binned.txt", to: "Board/" } : { from: "Board/binned.txt", to: "Library/Bin/" } }),
+    // Drive shares: where they sit, in Shared with me, made, renamed, placed, deleted and restored.
+    "a folder holding a share, listed": () => dana(`/list?folder=${holder.id}`),
+    "places": () => call("/api/drive/places", { token: ELI.token }),
+    "notifications, of Drive shares": () => call("/api/notifications", { token: ELI.token }),
+    "a folder shared, and erased": async () => {
+      const folder = await mkdir(dana, holder.id, `Shared ${(n += 1)}`);
+      const made = await driveShare({ folder: folder.id });
+      assert.equal(made.status, 201, made.text);
+      return call(`/api/spaces/${made.json.space.id}`, { method: "DELETE", token: DANA.token });
+    },
+    "a file shared, deleted and restored": async () => {
+      const file = await putFile(dana, holder.id, `shared ${(n += 1)}.txt`, "shared");
+      const made = await driveShare({ file: file.id });
+      assert.equal(made.status, 201, made.text);
+      await call(`/api/spaces/${made.json.space.id}`, { method: "DELETE", token: DANA.token });
+      return call(`/api/spaces/${made.json.space.id}/restore`, { method: "POST", token: DANA.token });
+    },
+    "a share renamed and placed": async () => {
+      await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: ELI.token, body: { name: `Kit ${(n += 1)}` } });
+      await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { name: kitName } });
+      await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: "" } });
+      return call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: holder.id } });
+    },
+    "a share deleted and restored": async () => {
+      await call(`/api/spaces/${KIT.id}`, { method: "DELETE", token: DANA.token });
+      return call(`/api/spaces/${KIT.id}/restore`, { method: "POST", token: DANA.token });
+    },
+    "delete a folder holding a share, refused": () => dana(`/folders/${holder.id}`, { method: "DELETE" }),
+    "agent ls, Shared with me": () => eliBot(`/ls?dir=${encodeURIComponent("Shared with me")}`),
+    "agent ls, a section holding shares": () => danaBot(`/ls?dir=${encodeURIComponent("My files")}&deep=1`),
+    "agent ls, through a share": () => danaBot(`/ls?dir=${encodeURIComponent(`My files/Holder/${kitName}`)}&deep=1`),
+    "agent get, in Shared with me": () => eliBot(`/get?path=${encodeURIComponent(`Shared with me/${kitName}/brief.txt`)}`),
+    "agent put, in a share": () => drivePut(eliBot, { path: `Shared with me/${kitName}/brief.txt`, force: true }, bytesOf(`brief ${(n += 1)}`), { force: true }),
+    "agent rm of a share, refused": () => danaBot(`/item?path=${encodeURIComponent(`My files/Holder/${kitName}`)}`, { method: "DELETE" }),
+    "agent restore, by a folder's id in a share": async () => {
+      await eliBot(`/item?path=${encodeURIComponent(`Shared with me/${kitName}/Logos`)}`, { method: "DELETE" });
+      return eliBot("/restore", { method: "POST", body: { id: kitLogos } });
+    },
     "storage": () => call("/api/drive/storage", { token: OWNER }),
     "the sweep": async () => {
       const doomed = (await drivePut(owner, { folder: bin.id, name: `doomed ${(n += 1)}.txt` }, text)).json.file;
@@ -13722,7 +14005,10 @@ await test("drive: a request costs what it touches — every query of every rout
         assert.ok(res.status < 500, `${name}: ${res.status} ${res.text}`);
         assert.ok(name.endsWith("refused") || name.endsWith("unseen") ? res.status === 409 : res.status < 300, `${name}, round ${round}: ${res.status} ${res.text}`);
         // The storage view is the one route that reads over a section's versions, and D1 sums them.
-        const walks = walked(ran).filter((walk) => !(name === "storage" && walk.startsWith("SEARCH v USING PRIMARY KEY (space_id=?)")));
+        // An erase reads and deletes a section's rows by the section: that is what it is, a budget's worth a call.
+        const walks = walked(ran).filter(
+          (walk) => !(name === "storage" && walk.startsWith("SEARCH v USING PRIMARY KEY (space_id=?)")) && !(name.endsWith("erased") && walk.startsWith("SEARCH ")),
+        );
         assert.deepEqual(walks, [], `${name} walks a table:\n${walks.join("\n")}`);
         for (const { sql } of ran) if (/drive_/.test(sql)) statements.add(sql);
       }

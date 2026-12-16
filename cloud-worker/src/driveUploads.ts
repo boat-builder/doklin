@@ -34,6 +34,7 @@ import {
   newVersionId,
   notFound,
   seenWrite,
+  shareByName,
   TOO_MANY_FOLDERS,
   takenRefusal,
   toFile,
@@ -157,9 +158,10 @@ async function decide(
     if (!row) {
       const fresh = (name: string, keptBoth: boolean): Decided | Refusal =>
         fitProblem(at.trail, name, "file") ?? { kind: "new", folder: claim.folder, trail: at.trail, name, keptBoth };
-      const folder = await folderByName(db, section, claim.folder, claim.name);
-      if (folder && asked.keepBoth) return fresh(await keepBothName(db, section, claim.folder, claim.name), true);
-      if (folder) return takenRefusal(db, section, claim.folder, claim.name, "here");
+      // A folder or a share holds the name: never a new version of it.
+      const other = (await folderByName(db, section, claim.folder, claim.name)) ?? (await shareByName(db, section, claim.folder, claim.name));
+      if (other && asked.keepBoth) return fresh(await keepBothName(db, section, claim.folder, claim.name), true);
+      if (other) return takenRefusal(db, section, claim.folder, claim.name, "here");
       // Row 1.
       if (agent && asked.ifRev !== undefined) {
         return new Refusal(

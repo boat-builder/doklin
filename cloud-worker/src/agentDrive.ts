@@ -523,9 +523,9 @@ async function postMove(c: Call): Promise<Response | Refusal> {
   const dry = body.dryRun === true;
   const from = await typed(c, body.from);
   if (from instanceof Refusal) return from;
+  if (from.names.length === 0) return from.section.shared ? sharedRefusal(from.section.name) : isSection(from.section, "It is not moved or renamed.");
   const to = await typed(c, body.to);
   if (to instanceof Refusal) return to;
-  if (from.names.length === 0) return from.section.shared ? sharedRefusal(from.section.name) : isSection(from.section, "It is not moved or renamed.");
   if (to.section.file !== undefined) return new Refusal(400, ONE_FILE);
   const db = await dbOf(c.env);
   const caller = callerOf(c);
