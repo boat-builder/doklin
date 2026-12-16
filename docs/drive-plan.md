@@ -294,7 +294,9 @@ PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, cap
   as a deleted file in a section is.
 - `GET` changes nothing (a browser's rule, `ALSO`): that is why *seen* is a
   `POST` of its own. An app sends it when a person opens a file in the viewer
-  or downloads it to open it; a commit records it for the uploader.
+  or downloads it to open it; a commit records it for the uploader. The
+  viewer sends it only when it shows the current version; looking at an
+  older one, or at a preview in the grid's panel, sends nothing.
 
 ## Agents (`src/agentDrive.ts`; agent bearer only)
 
@@ -637,11 +639,11 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   `application/octet-stream`, and `html` is `text/plain`, never a page. Every Drive response with file bytes carries
   `Content-Security-Policy: sandbox; default-src 'none'` and
   `Content-Disposition` (`inline` for a type the table views, else
-  `attachment`), PDF excepted from the `sandbox` alone. Trap: the bytes are
+  `attachment`). Trap: the bytes are
   served from the origin the browser version signs in on; an SVG or an HTML
   file that ran there could act as its reader. For the same reason a browser
-  never frames or navigates to a `blob:` of Drive bytes: `<img>`, `<video>`
-  and a PDF only.
+  never frames or navigates to a `blob:` of Drive bytes: `<img>` and
+  `<video>` only; a PDF is drawn by the app from its bytes (*The viewer*).
 - Trap: a browser's cookie counts only on a request the app's own script made
   (`ownScript`), so `<img src>`, `<video src>` and a download by navigation
   cannot use these routes. A browser shows thumbnails from the listing and
@@ -914,7 +916,7 @@ client holds one icon per `kind` and one viewer per `view`.
 | `heic` `heif` `tif` `tiff` | `image` | Images | `preview`: its larger thumbnail, with Download |
 | `avif` `bmp` `ico` | `image` | none | `image` |
 | `svg` | `vector` | `self`: the app draws the file | `svg`: drawn as an `<img>`, never framed |
-| `pdf` | `pdf` | none | `pdf` |
+| `pdf` | `pdf` | none | `pdf`: drawn by the app, never framed |
 | `mp4` `mov` `webm` | `video` | Media Transformations, one frame | `video` |
 | `m4v` `avi` `mkv` | `video` | none | `none` |
 | `mp3` `wav` `m4a` `aac` `flac` `ogg` | `audio` | none | `none` |
@@ -930,8 +932,11 @@ client holds one icon per `kind` and one viewer per `view`.
   the Mac **Open**, which hands the cached copy to the app made for it. So
   does a video the player cannot play.
 - **Video** plays MP4, MOV and WebM. The iPhone plays WebM in a web view,
-  since Quick Look and Apple's player cannot read it; everything else it
-  shows through Quick Look.
+  since Quick Look and Apple's player cannot read it; it draws SVG and an
+  animated WebP in the same web view, as an `<img>`; everything else it
+  shows through Quick Look, PDF included. Phase 13 checks on a device first
+  that Quick Look is not dependable for SVG and animated WebP, and keeps
+  the web view for them only if so.
 - **Thumbnails** (phase 9; `driveThumbs.ts`). Made after the commit has
   answered (`ctx.waitUntil`), from the stored object, once per version:
   - An image ≤ `DRIVE_IMAGE_THUMB_BYTES` (20 MB) through the Images binding
@@ -971,7 +976,8 @@ client holds one icon per `kind` and one viewer per `view`.
   library "4 people", My files "Only you".
 - **A folder**: a grid or a list (Name, Version, Size, Updated, By), the
   choice kept per device; folders first. A tile shows the thumbnail or the
-  icon with the extension, the name, and "v5 · 24 KB"; a video its length.
+  icon with the extension, the name, and "v5 · 24 KB"; a video a play mark
+  (its length shows in the viewer, from the player).
 - **The dot**: a file whose `version` is past the caller's `seen`, and whose
   current version they did not upload, has a dot before its name. Its panel
   says "Maya uploaded version 5 12 minutes ago. You haven't opened it."
@@ -981,7 +987,7 @@ client holds one icon per `kind` and one viewer per `view`.
   file*), delete; **Versions**, newest first, the first tagged "Current",
   every other with **Make current** and a download; **Used in**, or "No
   document links to this file."; Where, Access and the SHA-256. On the
-  iPhone the same is the file's screen, with **New version** beside Open.
+  iPhone a tap opens the viewer, and the same is the viewer's Details sheet.
   **Copy link** and **Used in** come with *Links* (phase 14).
 - **Dropping files** on the window uploads into the folder shown: the pane
   is outlined with "Drop to upload to Brand". Dropping one file on a file's
@@ -1015,6 +1021,69 @@ client holds one icon per `kind` and one viewer per `view`.
   Recommended, with **Show me how**.
 - These words are the apps' own (`src/driveWords.ts` ⇄ `DriveWords.swift`:
   **change both**).
+
+## The viewer
+
+- **Opening.** On the Mac and the web a double-click, or Space on the
+  selected file, opens it in the viewer; Esc or Back returns to its folder
+  with the file selected. A Drive link in a note, a link card's button and
+  a Drive mention open the viewer too, and its Back goes to the file's
+  folder. On the iPhone and iPad a tap on a file opens the viewer.
+- **The window.** The viewer takes the whole window: a bar (Back with the
+  folder's name, the file's name, a Versions menu, "1 of 8", **Copy
+  link**, download, on the Mac **Open**, and the side panel's switch), the
+  stage, and a side panel 320 px wide that is **Comments** or **Details**:
+  what the grid's panel holds, without its thumbnail. **Copy link** comes
+  with *Links* (phase 14) and **Comments** with phase 16: until then the bar
+  and the panel leave them out (rule 10).
+- **Beside it.** ← and → and the two round buttons go to the previous and
+  next file of the folder, in the order the folder shows. They never seek.
+  The neighbours' previews are fetched ahead.
+- **What shows first.** The small thumbnail at once, then the larger
+  preview, then the file. A file still arriving says "Loading 12 of 48 MB".
+- **`image` and `svg`**: fit to the stage. Zoom by + and −, pinch and
+  ⌘-scroll, drag to pan, **Fit**, **Actual size** (0 and 1). The bar shows
+  the percentage and the picture's size in pixels, read from the picture.
+  A type that can be see-through (`svg`, `png`, `webp`, `gif`, `avif`) has
+  **Backdrop**: Checks, Light, Dark, kept per device. An animated GIF or
+  WebP moves and has no controls.
+- **`preview`**: the larger thumbnail with "This is a preview. Download
+  team-shoot.heic for the full picture."
+- **`pdf`**: pages down the stage, a rail of page thumbnails that can be
+  hidden, "Page 3 of 24", ↑ and ↓ a page, zoom and Fit, find (⌘F). The Mac
+  and the web draw it themselves onto canvases (pdf.js, loaded only when a
+  PDF is first opened, reading the file by ranges), never with the web
+  view's own PDF viewer in a frame: that one differs between WKWebView and
+  each browser, has no page rail or find of ours, and cannot sit under the
+  viewer's bar and beside the comments. So no Drive bytes are ever framed.
+  The iPhone keeps Quick Look for PDF.
+- **`video`**: its preview as the poster, playing as it opens, with the
+  sound as it was last left. Play and pause (Space, K), the position, back
+  and on 10 seconds (J, L), mute (M), speed (1, 1.5, 2, 0.5), loop, full
+  screen (F). On the iPhone Apple's own controls.
+- **`none`**, and a video the player cannot play: the thumbnail or icon,
+  the name, kind and size, one sentence, **Download**, and on the Mac
+  **Open** as the main button. The sentences: "Doklin can't show Figma
+  files. Open it in its app, or download it." (the web: "… Download it to
+  open it."; the iPhone: "… Open it in another app, or save it to Files.",
+  with **Open in…**); "This Mac can't play intro.mov. Open it in its app,
+  or download it." (the web: "This browser can't play intro.mov. Download
+  it to watch it.").
+- **An older version.** The Versions menu, or a version's row in Details,
+  shows that version in place, under "You're looking at version 4, from
+  You." with **Back to version 5** and **Make current**. A link pinned to
+  an older version opens the same way.
+- **The iPhone and iPad.** Back, the name with "Version 5 · 1 of 6", and
+  the share sheet above; Comments, Details, Copy link and New version
+  below. A swipe left or right goes to the next file, a swipe down closes,
+  a tap hides the bars. Comments and Details are one sheet with a switch,
+  half height first; on the iPad it is the side panel. The Details half is
+  what the grid's panel holds (Versions with **View** and **Make current**,
+  Used in, Delete).
+- **Keys.** While the viewer is open it handles its keys, so they never
+  reach the editor's or the grid's.
+- The viewer needs no new route and no new field. These words are the apps'
+  own (`src/driveWords.ts` ⇄ `DriveWords.swift`: **change both**).
 
 ## Limits and settings (`limits.ts`)
 
@@ -1146,7 +1215,12 @@ DELETE D/comments/<thread>  → {removed}
   person told like anybody, never an agent, nothing in a My files; the row
   shows only while its reader can open the section **and the file is not
   deleted**; the same person, actor and file again while unread moves `at`.
-- A Drive mention opens the file in the Drive with its comments (phase 16).
+- A Drive mention opens the file in the viewer with its comments (phase 16).
+- **The panel** (phase 16) lists threads oldest first, each a card with its
+  replies, "on version 4" when the file has moved on, **Reply** and
+  **Resolve**; resolved ones leave the list and are counted above it ("1
+  resolved"). The composer is fixed at the bottom: "Comment, or @ to
+  mention". The viewer's Comments switch carries `threads` as its count.
   The answer of `GET /api/notifications` needs no new field: the id's prefix
   says it.
 - **Apps from before the Drive are not sent one**, since they could not open
@@ -1229,10 +1303,10 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`); `pace.rs` |
 | 8 | App design | done: *What the apps show*, and the words in *Replacing a file*, *Moving* and *Sharing* | this file |
 | 9 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails, and `self` for an SVG | `driveThumbs.ts`; `env.ts`, `limits.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
-| 10 | Viewer design | the viewer, with room for comments | a prototype, then this file |
-| 11 | Mac and web: the Drive, with its viewer | Drive calls on `src/backend.ts`; *What the apps show* but the Cloud panel and *Links*' parts: the switch, folders with thumbnails, the panel, uploads, the questions, history, Recently deleted, sharing; the viewers, video by ranges | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`, `src/DriveViewer*.tsx`; `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx`, `ShareDialog.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
+| 10 | Viewer design | done: *The viewer*, above | this file |
+| 11 | Mac and web: the Drive, with its viewer | Drive calls on `src/backend.ts`; *What the apps show* but the Cloud panel and *Links*' parts: the switch, folders with thumbnails, the panel, uploads, the questions, history, Recently deleted, sharing; *The viewer*, its Details panel without Comments, PDF drawn by the app, video by ranges | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`, `src/DriveViewer*.tsx`, the PDF renderer (pdf.js, a chunk loaded when a PDF is first opened); `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx`, `ShareDialog.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
 | 12 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
-| 13 | iPhone and iPad: the Drive, with its viewer | the Drive tab and all of phase 11 there: thumbnails, Quick Look, video and WebM through a `view` link; the limits in Settings | `ios/Doklin/Drive*.swift`, `DriveViewer*.swift`, `ShareSheet.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
+| 13 | iPhone and iPad: the Drive, with its viewer | the Drive tab and all of phase 11 there: thumbnails, the viewer with its Details sheet, Quick Look, video and WebM through a `view` link, SVG and animated WebP in the web view (checked on a device first); the limits in Settings | `ios/Doklin/Drive*.swift`, `DriveViewer*.swift`, `ShareSheet.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
 | 14 | Links | *Links*, above; in the apps' Drive, Copy link, Used in and the questions before replacing or deleting a file documents use | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts`; the apps' Drive panel |
 | 15 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
 | 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/` |
