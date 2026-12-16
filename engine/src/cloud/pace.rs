@@ -71,6 +71,17 @@ pub enum Plan {
     Paid,
 }
 
+/// What the Drive takes, in bytes: the largest file, what every section's
+/// Drive may hold together, and an upload's part (`DriveLimits`,
+/// `cloud-worker/src/wire.ts` — change both).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveLimits {
+    pub max_file_bytes: u64,
+    pub cap_bytes: u64,
+    pub part_bytes: u64,
+}
+
 /// The limits of the domain's plan, as `/api/meta` and every poll answer
 /// carry them (`Limits`, `cloud-worker/src/wire.ts` — change both; the
 /// numbers are `limits.ts`'s). `None` is "no such limit" (Workers Paid).
@@ -97,6 +108,9 @@ pub struct Limits {
     pub cli_daily: u64,
     /// The many-new-documents valve: this many in one pass is asked about.
     pub many_new: u64,
+    /// The Drive's limits; `None` from a worker that has no Drive.
+    #[serde(default)]
+    pub drive: Option<DriveLimits>,
     /// Everyone's reported requests today; `None` when the database could
     /// not say.
     #[serde(default)]

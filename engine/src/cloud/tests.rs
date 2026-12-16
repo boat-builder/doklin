@@ -632,6 +632,7 @@ fn free_limits() -> Limits {
         fleet_slow: Some(85_000),
         cli_daily: 5_000,
         many_new: 200,
+        drive: None,
         fleet_today: Some(0),
         cut_offs_today: Some(0),
         cut_offs_week: Some(0),
