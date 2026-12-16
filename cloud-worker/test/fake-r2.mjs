@@ -1,13 +1,35 @@
 // In-memory stand-ins for the two runtime bindings the worker touches: the
-// R2 bucket (etags, conditional puts, listings, ranged gets) and the Workers
+// R2 bucket (etags, conditional puts, listings, ranged gets, multipart
+// uploads) and the Workers
 // cache (`caches.default`). Shared by cloud-worker/test/run.mjs and
 // verify-harness/serve-worker.mjs, so the routes are exercised against one
 // contract in both.
 import { createHash } from "node:crypto";
 
+/** R2's smallest part of a multipart upload, the last one excepted. */
+const MIN_PART_BYTES = 5 * 1024 * 1024;
+
+/** A part's bytes, from whatever `uploadPart` is handed: a stream is read to
+ *  its end, as R2 reads a request's body. */
+async function bytesOf(value) {
+  if (typeof value === "string") return Buffer.from(value, "utf8");
+  if (value instanceof ArrayBuffer) return Buffer.from(new Uint8Array(value));
+  if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (value instanceof Blob) return Buffer.from(await value.arrayBuffer());
+  const chunks = [];
+  for await (const chunk of value) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
 export class FakeR2 {
   constructor() {
     this.store = new Map(); // key -> {bytes, etag, httpMetadata, customMetadata, uploaded}
+    /** Multipart uploads under way: uploadId -> {key, parts: Map(n -> {bytes, etag})}. */
+    this.uploads = new Map();
+    /** Every call a multipart upload took, in order: `[what, key, n?]`. */
+    this.multipartCalls = [];
+    this.minPartBytes = MIN_PART_BYTES;
+    this.minted = 0;
   }
 
   #record(key, value, opts = {}) {
@@ -28,7 +50,9 @@ export class FakeR2 {
 
   #object(key, rec, range) {
     // A ranged get answers the slice, as R2 does; the metadata stays whole.
-    const bytes = range ? rec.bytes.subarray(range.offset ?? 0, (range.offset ?? 0) + (range.length ?? rec.bytes.length)) : rec.bytes;
+    // `suffix` is the last so many bytes.
+    const from = range?.suffix !== undefined ? Math.max(0, rec.bytes.length - range.suffix) : (range?.offset ?? 0);
+    const bytes = range ? rec.bytes.subarray(from, from + (range.length ?? rec.bytes.length)) : rec.bytes;
     return {
       key,
       etag: rec.etag,
@@ -67,6 +91,70 @@ export class FakeR2 {
     if (!rec) return null;
     const { body, json, text, arrayBuffer, ...meta } = this.#object(key, rec);
     return meta;
+  }
+
+  /* ---------- Multipart uploads ---------- */
+
+  // As R2's binding has them: an upload is opened at a key, its parts sent
+  // in any order (the same number again replaces the part), and completed
+  // with the parts' etags, which makes the object and ends the upload. There
+  // is no listing of parts. An upload that was completed or aborted is not
+  // there any more: every call on it throws, as R2's does (error 10024).
+
+  async createMultipartUpload(key, opts = {}) {
+    const uploadId = `mpu-${(this.minted += 1)}-${createHash("md5").update(key).digest("hex").slice(0, 12)}`;
+    this.uploads.set(uploadId, { key, parts: new Map(), httpMetadata: opts.httpMetadata ?? {}, customMetadata: opts.customMetadata ?? {} });
+    this.multipartCalls.push(["create", key]);
+    return this.resumeMultipartUpload(key, uploadId);
+  }
+
+  /** Never checks that the upload exists: R2 says so when it is used. */
+  resumeMultipartUpload(key, uploadId) {
+    const open = () => {
+      const upload = this.uploads.get(uploadId);
+      if (!upload || upload.key !== key) throw new Error("uploadPart: The specified multipart upload does not exist. (10024)");
+      return upload;
+    };
+    return {
+      key,
+      uploadId,
+      uploadPart: async (partNumber, value) => {
+        if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) throw new Error("uploadPart: Part number must be between 1 and 10000 (inclusive). (10062)");
+        const bytes = await bytesOf(value);
+        const upload = open();
+        const etag = createHash("md5").update(bytes).digest("hex");
+        upload.parts.set(partNumber, { bytes, etag });
+        this.multipartCalls.push(["part", key, partNumber]);
+        return { partNumber, etag };
+      },
+      abort: async () => {
+        open();
+        this.uploads.delete(uploadId);
+        this.multipartCalls.push(["abort", key]);
+      },
+      complete: async (uploadedParts) => {
+        const upload = open();
+        const parts = [...uploadedParts].sort((a, b) => a.partNumber - b.partNumber).map((p) => {
+          const part = upload.parts.get(p.partNumber);
+          if (!part || part.etag !== p.etag) throw new Error("completeMultipartUpload: One or more of the specified parts could not be found. (10025)");
+          return part;
+        });
+        if (parts.length === 0) throw new Error("completeMultipartUpload: There was a problem with the multipart upload. (10048)");
+        const body = parts.slice(0, -1);
+        if (body.some((p) => p.bytes.length !== body[0].bytes.length) || parts[parts.length - 1].bytes.length > (body[0]?.bytes.length ?? Infinity)) {
+          throw new Error("completeMultipartUpload: All non-trailing parts must have the same length. (10048)");
+        }
+        if (body.some((p) => p.bytes.length < this.minPartBytes)) {
+          throw new Error("completeMultipartUpload: Your proposed upload is smaller than the minimum allowed object size. (10011)");
+        }
+        const rec = this.#record(key, Buffer.concat(parts.map((p) => p.bytes)), upload);
+        rec.etag = `${createHash("md5").update(parts.map((p) => p.etag).join("")).digest("hex")}-${parts.length}`;
+        this.store.set(key, rec);
+        this.uploads.delete(uploadId);
+        this.multipartCalls.push(["complete", key]);
+        return this.#object(key, rec);
+      },
+    };
   }
 
   async delete(keys) {
