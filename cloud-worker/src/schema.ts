@@ -601,6 +601,199 @@ const STEPS: readonly Step[] = [
     sql: ["DROP TABLE IF EXISTS addresses", "DROP TABLE IF EXISTS search_state"],
     drops: [{ table: "spaces", name: "etag" }],
   },
+  {
+    // The Drive: the store for files that are not documents, beside the file
+    // lists and never in them. Every table is new and nothing else reads
+    // one, so the worker this one replaces is not disturbed.
+    //
+    // `drive_sections` is a row per section with a Drive (`space_id` '' is
+    // Library's), made by the first upload there: the bytes its versions
+    // hold, each stored object once, and its files, live and deleted. The
+    // cap is checked against the sum of `bytes`.
+    //
+    // A folder or a file is a row, and a name in one folder is one of
+    // them, whatever its case (`name_key`, lower-cased as JavaScript does
+    // it): each table's live rows are unique by it, and a change that would
+    // take a name the other table holds fails `guard_fail`'s `clash`.
+    // A deleted row holds no name. A file's id is the workspace's,
+    // whichever section holds it. `placed_*` is who last named or moved it.
+    //
+    // A file's row carries its current version's number, id, size, hash,
+    // maker and time; `drive_versions` every version, each saying which
+    // object holds it (`stored`, '<file id>/<version id>') and, in `bytes`,
+    // its size when it is the first row to name that object, else 0.
+    //
+    // `drive_seen` is the newest version of a file a person opened or
+    // uploaded, on any device. `drive_uploads` is an upload under way, by
+    // the id of the version it becomes, with its parts' etags in
+    // `drive_parts` (the binding cannot list them): `open`, then `stored`
+    // once the bucket holds it whole, then `done` with the commit's answer.
+    //
+    // `drive_thumbs`, `drive_links`, `drive_comments`, `drive_mounts` and
+    // `drive_leftovers` are thumbnails by version, links for other tools by
+    // the hash of their secret, comment threads, where a Drive share sits,
+    // and bucket keys nothing names any more that could not be removed yet.
+    to: 21,
+    tables: [
+      "drive_sections",
+      "drive_folders",
+      "drive_files",
+      "drive_versions",
+      "drive_seen",
+      "drive_uploads",
+      "drive_parts",
+      "drive_thumbs",
+      "drive_links",
+      "drive_comments",
+      "drive_mounts",
+      "drive_leftovers",
+    ],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS drive_sections (
+         space_id TEXT PRIMARY KEY,             -- '' Library
+         bytes    INTEGER NOT NULL DEFAULT 0,   -- what its versions hold, each stored object once
+         files    INTEGER NOT NULL DEFAULT 0    -- its files, live and deleted
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS drive_folders (
+         space_id     TEXT NOT NULL,
+         id           TEXT NOT NULL,            -- g-xxxxxxxxxxxx
+         parent       TEXT NOT NULL,            -- '' the section's top
+         name         TEXT NOT NULL,
+         name_key     TEXT NOT NULL,            -- the name lower-cased: what a name is the same by
+         by_id        TEXT NOT NULL,            -- who made it: a member's id, or an agent's
+         at           INTEGER NOT NULL,
+         placed_by    TEXT NOT NULL,            -- who last named or moved it
+         placed_at    INTEGER NOT NULL,
+         deleted_at   INTEGER,
+         deleted_by   TEXT,
+         deleted_with TEXT,                     -- the folder whose delete took this one with it
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS drive_folders_name ON drive_folders(space_id, parent, name_key) WHERE deleted_at IS NULL`,
+      `CREATE INDEX IF NOT EXISTS drive_folders_deleted ON drive_folders(space_id, deleted_at) WHERE deleted_at IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS drive_files (
+         space_id     TEXT NOT NULL,
+         id           TEXT NOT NULL,            -- d-xxxxxxxxxxxx
+         folder       TEXT NOT NULL,            -- '' the section's top
+         name         TEXT NOT NULL,
+         name_key     TEXT NOT NULL,
+         ext          TEXT NOT NULL,            -- its type: what follows the name's last dot, lower-cased
+         n            INTEGER NOT NULL,         -- the current version's number
+         version_id   TEXT NOT NULL,            -- and its id, size, hash, maker and time
+         size         INTEGER NOT NULL,
+         sha256       TEXT NOT NULL,
+         by_id        TEXT NOT NULL,
+         at           INTEGER NOT NULL,
+         created_by   TEXT NOT NULL,            -- version 1's
+         created_at   INTEGER NOT NULL,
+         description  TEXT NOT NULL DEFAULT '',
+         placed_by    TEXT NOT NULL,
+         placed_at    INTEGER NOT NULL,
+         deleted_at   INTEGER,
+         deleted_by   TEXT,
+         deleted_with TEXT,
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS drive_files_name ON drive_files(space_id, folder, name_key) WHERE deleted_at IS NULL`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS drive_files_id ON drive_files(id)`,
+      `CREATE INDEX IF NOT EXISTS drive_files_deleted ON drive_files(space_id, deleted_at) WHERE deleted_at IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS drive_versions (
+         space_id  TEXT NOT NULL,
+         file      TEXT NOT NULL,
+         n         INTEGER NOT NULL,            -- 1, 2, 3… per file, never reused
+         id        TEXT NOT NULL UNIQUE,        -- v-xxxxxxxxxxxxxxxx
+         size      INTEGER NOT NULL,
+         sha256    TEXT NOT NULL,
+         stored    TEXT NOT NULL,               -- '<file id>/<version id>' of the object that holds it
+         bytes     INTEGER NOT NULL,            -- size when this row is the first to name that object, else 0
+         by_id     TEXT NOT NULL,
+         at        INTEGER NOT NULL,
+         made_from INTEGER,                     -- the number Make current took it from
+         PRIMARY KEY (space_id, file, n)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_versions_stored ON drive_versions(stored)`,
+      `CREATE TABLE IF NOT EXISTS drive_seen (
+         member_id TEXT NOT NULL,
+         space_id  TEXT NOT NULL,
+         file      TEXT NOT NULL,
+         n         INTEGER NOT NULL,            -- the newest version this person opened or uploaded
+         PRIMARY KEY (member_id, space_id, file)
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS drive_uploads (
+         id         TEXT PRIMARY KEY,           -- the version it becomes
+         space_id   TEXT NOT NULL,
+         file       TEXT NOT NULL,              -- the file its key is under
+         folder     TEXT NOT NULL,              -- where it was aimed by name; '' and no name when aimed at a file
+         name       TEXT NOT NULL,
+         size       INTEGER NOT NULL,
+         sha256     TEXT,                       -- what the uploader said at the start, if it did
+         r2_upload  TEXT NOT NULL,              -- R2's id of the multipart upload
+         by_id      TEXT NOT NULL,
+         started_at INTEGER NOT NULL,
+         touched_at INTEGER NOT NULL,
+         state      TEXT NOT NULL,              -- 'open' | 'stored' | 'done'
+         answer     TEXT                        -- the commit's, JSON
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_uploads_touched ON drive_uploads(touched_at)`,
+      `CREATE TABLE IF NOT EXISTS drive_parts (
+         upload TEXT NOT NULL,
+         n      INTEGER NOT NULL,
+         etag   TEXT NOT NULL,
+         size   INTEGER NOT NULL,
+         PRIMARY KEY (upload, n)
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS drive_thumbs (
+         space_id TEXT NOT NULL,
+         version  TEXT NOT NULL,
+         file     TEXT NOT NULL,
+         state    TEXT NOT NULL,                -- 'pending' | 'made' | 'failed' | 'later'
+         small    TEXT,                         -- the small thumbnail, base64 WebP
+         w        INTEGER,
+         h        INTEGER,
+         tried_at INTEGER,
+         PRIMARY KEY (space_id, version)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_thumbs_state ON drive_thumbs(state, tried_at)`,
+      `CREATE TABLE IF NOT EXISTS drive_links (
+         hash       TEXT PRIMARY KEY,           -- sha256 of the link's secret
+         id         TEXT NOT NULL UNIQUE,       -- k-xxxxxxxx
+         space_id   TEXT NOT NULL,
+         file       TEXT NOT NULL,
+         n          INTEGER NOT NULL,
+         kind       TEXT NOT NULL,              -- 'share' | 'view'
+         by_id      TEXT NOT NULL,
+         at         INTEGER NOT NULL,
+         until      INTEGER NOT NULL,
+         revoked_at INTEGER
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_links_file ON drive_links(space_id, file)`,
+      `CREATE INDEX IF NOT EXISTS drive_links_until ON drive_links(until)`,
+      `CREATE TABLE IF NOT EXISTS drive_comments (
+         space_id    TEXT NOT NULL,
+         id          TEXT NOT NULL,             -- c-xxxxxxxxxxxx
+         file        TEXT NOT NULL,
+         thread      TEXT NOT NULL,             -- the id of the comment that began it
+         n           INTEGER NOT NULL,          -- the file's current version when it was written
+         by_id       TEXT NOT NULL,
+         at          INTEGER NOT NULL,
+         body        TEXT NOT NULL,
+         people      TEXT NOT NULL,             -- JSON [{name, id}]: whom its @names mean
+         resolved_at INTEGER,
+         resolved_by TEXT,
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_comments_thread ON drive_comments(space_id, file, thread, at)`,
+      `CREATE TABLE IF NOT EXISTS drive_mounts (
+         space_id TEXT PRIMARY KEY,             -- a Drive share
+         parent   TEXT NOT NULL,                -- the space it sits in
+         folder   TEXT NOT NULL                 -- that Drive's folder; '' the top
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS drive_leftovers (
+         key TEXT PRIMARY KEY,
+         at  INTEGER NOT NULL
+       ) WITHOUT ROWID`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

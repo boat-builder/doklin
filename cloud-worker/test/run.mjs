@@ -89,12 +89,24 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 20;
+const D1_SCHEMA = 21;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
   "agents",
   "cut_offs",
+  "drive_comments",
+  "drive_files",
+  "drive_folders",
+  "drive_leftovers",
+  "drive_links",
+  "drive_mounts",
+  "drive_parts",
+  "drive_sections",
+  "drive_seen",
+  "drive_thumbs",
+  "drive_uploads",
+  "drive_versions",
   "files",
   "guard_fail",
   "invites",

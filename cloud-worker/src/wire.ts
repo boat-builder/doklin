@@ -409,3 +409,111 @@ export type PollAnswer = {
   notifications: Unread | null;
   limits: Limits;
 };
+
+/* ---------- The Drive ---------- */
+
+// The store for files that are not documents (drive*.ts). The engine
+// (engine/src/cloud/drive.rs), the app (src/drive.ts), the iPhone
+// (Models/Drive.swift) and the CLI (cli/src/drive.rs) read these answers
+// with their own types: change all.
+
+/** The icon a Drive file is shown by. */
+export type DriveKind =
+  | "image"
+  | "vector"
+  | "pdf"
+  | "video"
+  | "audio"
+  | "design"
+  | "text"
+  | "sheet"
+  | "slides"
+  | "archive"
+  | "font"
+  | "file";
+
+/** How the viewer shows a Drive file: `preview` by its larger thumbnail,
+ *  `none` by its thumbnail or icon, with Download. */
+export type DriveView = "image" | "preview" | "svg" | "pdf" | "video" | "none";
+
+/** A version's thumbnail: `small` is a `data:`-ready base64 WebP, there once
+ *  one was `made`; `w` and `h` the picture's own size when it is known. */
+export type DriveThumb = { state: "none" | "pending" | "made" | "failed" | "later"; small?: string; w?: number; h?: number };
+
+/** A Drive folder. `parent` is "" at its section's top. */
+export type DriveFolder = {
+  id: string;
+  parent: string;
+  name: string;
+  by: string;
+  at: number;
+  deletedAt?: number;
+  deletedBy?: string;
+};
+
+/** A Drive file, as its current version is. `space` is "" for Library;
+ *  `type` its name's extension; `version` the current version's number;
+ *  `seen` the newest version the person asking opened or uploaded (null:
+ *  none), absent for an agent. */
+export type DriveFile = {
+  id: string;
+  space: string;
+  folder: string;
+  name: string;
+  size: number;
+  type: string;
+  kind: DriveKind;
+  view: DriveView;
+  version: number;
+  sha256: string;
+  by: string;
+  at: number;
+  createdBy: string;
+  createdAt: number;
+  description: string;
+  thumb: DriveThumb;
+  seen?: number | null;
+  deletedAt?: number;
+  deletedBy?: string;
+};
+
+/** One version of a Drive file: `version` is the number people see, `id`
+ *  what the bucket and the caches are keyed by, `madeFrom` the number Make
+ *  current took it from. */
+export type DriveVersion = {
+  id: string;
+  version: number;
+  size: number;
+  sha256: string;
+  by: string;
+  at: number;
+  madeFrom?: number;
+  thumb: DriveThumb;
+};
+
+/** An upload under way: `file` is the file its bytes are stored under,
+ *  `received` the parts that landed, which a resume skips. */
+export type DriveUpload = {
+  id: string;
+  file: string;
+  size: number;
+  partBytes: number;
+  parts: number;
+  received: number[];
+  state: "open" | "stored" | "done";
+};
+
+/** The version a refusal to replace a file names: the one that is current. */
+export type DriveCurrent = { version: number; by: string; byName: string; at: number; size: number };
+
+/** A commit's answer (`POST D/uploads/<id>/commit`): the file as it is now
+ *  and, unless nothing changed, the version the upload became. */
+export type DriveCommitted = {
+  file: DriveFile;
+  version?: DriveVersion;
+  created: boolean;
+  unchanged?: true;
+  keptBoth?: true;
+  restored?: true;
+  usedIn: { space: string; file: string; path: string }[];
+};

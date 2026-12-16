@@ -39,6 +39,12 @@ export const versionSnapshotKey = (id: string): string => `${VERSION_SNAPSHOTS_P
 export const versionBlobKey = (hash: string): string => `${VERSION_BLOBS_PREFIX}${hash}`;
 /** Everything one space stores. The trailing slash is what keeps `s-1` from covering `s-10`. */
 export const spacePrefix = (spaceId: string): string => `${SPACES_PREFIX}${spaceId}/`;
+/** The Drive's files, every section's under the one prefix: a key never
+ *  names a section, so a move to another copies no byte. */
+export const DRIVE_PREFIX = "drive/";
+/** Where a Drive version's bytes are, from what its row says holds them
+ *  (`stored`, `<file id>/<version id>`). */
+export const driveKey = (stored: string): string => `${DRIVE_PREFIX}${stored}`;
 
 /** File, device and workspace ids — what the engine mints. */
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/;
@@ -52,6 +58,12 @@ export const SHARE_ID_RE = /^s-[a-f0-9]{8}$/;
 export const MEMBER_ID_RE = /^m-[a-f0-9]{8}$/;
 /** An agent: what it signs its changes with. */
 export const AGENT_ID_RE = /^a-[a-f0-9]{8}$/;
+/** A Drive file's id, a Drive folder's, and a version's, which is also the
+ *  upload's that becomes it: minted by the worker. The `d-` alone says a
+ *  file id is the Drive's, never a document's (`f-`, `newFileId`). */
+export const DRIVE_FILE_ID_RE = /^d-[a-f0-9]{12}$/;
+export const DRIVE_FOLDER_ID_RE = /^g-[a-f0-9]{12}$/;
+export const DRIVE_VERSION_ID_RE = /^v-[a-f0-9]{16}$/;
 /** A notification, as its table mints one (schema.ts). */
 export const NOTIFICATION_ID_RE = /^n-[a-f0-9]{16}$/;
 /** A content address: a hex prefix (16 characters and up) of the blob's sha256. */
@@ -132,6 +144,17 @@ export const MAX_NAME_LEN = 80;
 export const MAX_ITEM_NAME_LEN = 200;
 /** An address is allowed to be long; RFC 5321 caps a path at 254 characters. */
 export const MAX_EMAIL_LEN = 254;
+/** The folders one section's Drive holds, so its folder tree is one answer. */
+export const DRIVE_MAX_FOLDERS = 2000;
+/** The files a page of a Drive folder's listing carries. */
+export const DRIVE_PAGE_ROWS = 100;
+/** An upload's part: every one but the last is exactly this long. R2 wants
+ *  them equal and at least 5 MiB, and Workers Free takes a body of 100 MB. */
+export const DRIVE_PART_BYTES = 50_000_000;
+/** The largest Drive file, and what every section's Drive may hold together,
+ *  until the superadmin says otherwise. */
+export const DRIVE_MAX_FILE_BYTES = 10_000_000_000;
+export const DRIVE_CAP_BYTES = 100_000_000_000;
 export const MAX_TITLE_LEN = 300;
 export const MAX_DESC_LEN = 600;
 /** The most documents one search answers with (search.ts). */
