@@ -58,6 +58,7 @@
         ],
       ]);
       window.__opened = [];
+      window.__shows = [];
       window.__writes = [];
       window.__linkersAsked = [];
       // Each `cloud_links_moved` asked, and what a drive has the engine
@@ -78,8 +79,10 @@
         transformCallback: (cb) => cb,
         invoke: (cmd, args) => {
           switch (cmd) {
+            // What a drive asks this window to show (`__shows`), as an
+            // open from outside queues it.
             case "take_window_shows":
-              return Promise.resolve([]);
+              return Promise.resolve(window.__shows.splice(0));
             case "take_window_init":
               return Promise.resolve({ isMain: true, folder: null, file: null, tabs: [], activeId: null, restored: false });
             case "take_pending_folder":
@@ -149,6 +152,13 @@
               if (!args.url.startsWith("https://doklin.cc/open#")) return Promise.resolve(null);
               if (args.url.endsWith("f=f-e")) return Promise.resolve("/docs/e.md");
               return Promise.reject("That page isn't one you can open in Notes: it may have been deleted, or moved where you can't see it.");
+            // The engine waiting for a page on its way here: it answers
+            // when a drive says it came (`__arrive(path)`), or never did
+            // (`__arrive(null, why)`).
+            case "cloud_await_link":
+              return new Promise((resolve, reject) => {
+                window.__arrive = (path, why) => (path ? resolve(path) : reject(why));
+              });
             // The engine's answer for who links to a document: the notes
             // whose links lead to it or to its html rendition, read off the
             // texts as they stand, by their paths under the folder.

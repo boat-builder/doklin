@@ -2,18 +2,19 @@
 // conflict copy ("Open the copy"), a mass deletion the engine is holding
 // ("Review…"), many new documents it is holding ("Sync them" / "Not now"), a
 // restored version, a publish stopped from the sidebar ("Undo"), and errors
-// from any of them, and what this person was just told (a notification, with
-// "Open"). A notice with an action stays until one is used or it is
-// dismissed; a plain one fades on its own, and so does one that only repeats
-// what the Notifications list keeps.
+// from any of them, what this person was just told (a notification, with
+// "Open"), and a linked page on its way here. A notice with an action stays
+// until one is used or it is dismissed, and so does one that says something
+// is on its way, until it is here; a plain one fades on its own, and so does
+// one that only repeats what the Notifications list keeps.
 //
 // Each carries a tone from the one status vocabulary (src/cloud.ts): green
 // when something is done, amber when it waits on you, red when it failed,
-// and no mark for plain news.
+// a turning ring while something is on its way, and no mark for plain news.
 
 import { useEffect } from "react";
 
-export type ToastTone = "info" | "done" | "warn" | "error";
+export type ToastTone = "info" | "done" | "warn" | "error" | "busy";
 
 export type ToastAction = { label: string; run: () => void };
 
@@ -31,6 +32,7 @@ const FADE_MS = 9000;
 
 function ToneMark({ tone }: { tone: ToastTone }) {
   if (tone === "info") return null;
+  if (tone === "busy") return <span className="toast-mark is-busy" aria-hidden />;
   return (
     <span className={`toast-mark is-${tone}`} aria-hidden>
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

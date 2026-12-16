@@ -574,7 +574,7 @@ export class Workspace {
    *  looked for in every section, `space` first. While a move is half done
    *  one id is in two sections: then `space` wins, else the lowest section
    *  id, which is Library's. The engine looks the same way
-   *  (`follow`, engine/src/cloud/engine.rs): change both. */
+   *  (`Located::find`, engine/src/cloud/located.rs): change both. */
   pathOfFile(space: string, fid: string): string | null {
     const ids = [...this.sections.keys()].sort();
     for (const id of [space, ...ids.filter((id) => id !== space)]) {

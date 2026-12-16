@@ -3,19 +3,26 @@
 //! doklin.cc hands it on as `doklin://open#…`, the scheme Info.plist
 //! registers — or from `open_external`, for a link in a note whose page is
 //! in another window's workspace (one of this window's is followed in the
-//! note's own tab: `cloud_follow_link`, cloud.rs). The engine finds the
-//! file; the workspace's window shows it, as a file opened from Finder is
-//! shown (external_open.rs). A link that opens nothing says why, in a
-//! dialog: it can arrive with no window up to say it in.
+//! note's own tab: `cloud_follow_link`, cloud.rs).
+//!
+//! A page this Mac holds opens at once, in its workspace's window, as a file
+//! opened from Finder is shown (external_open.rs): the engine finds it in
+//! what it last wrote down, whatever sync is busy with. One that isn't here
+//! yet goes to that window too, which says it is on its way and opens it
+//! once sync brings it. A link that opens nothing says why, in a dialog: it
+//! can arrive with no window up to say it in.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use doklin_engine::cloud::link::PageLink;
+use doklin_engine::cloud::status::LinkTarget;
 use doklin_engine::Core;
 use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+use crate::external_open::Show;
 
 /// How long a link that launched the app waits for the engine to be up.
 const READY_WAIT: Duration = Duration::from_secs(10);
@@ -27,8 +34,7 @@ pub(crate) fn is_page_link(url: &str) -> bool {
 }
 
 /// Open the file `url` names in its workspace's window, or say why it can't
-/// be. Returns at once: the engine may first poll for a page written a
-/// moment ago.
+/// be. Returns at once.
 pub(crate) fn follow(app: &AppHandle, url: String) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -36,14 +42,25 @@ pub(crate) fn follow(app: &AppHandle, url: String) {
             say(&app, "Doklin wasn't ready to open that link. Try it again in a moment.");
             return;
         };
-        match doklin_engine::cloud::cloud_follow_link(&core, url).await {
-            Ok(path) => {
-                let handle = app.clone();
+        let handle = app.clone();
+        match doklin_engine::cloud::cloud_link_target(&core, url.clone()) {
+            Ok(LinkTarget { path: Some(path), .. }) => {
                 let _ = app.run_on_main_thread(move || {
                     crate::external_open::handle_external_open(&handle, vec![PathBuf::from(path)]);
                 });
             }
-            Err(words) => say(&app, &sentence(&words)),
+            Ok(LinkTarget { root: Some(root), .. }) => {
+                let _ = app.run_on_main_thread(move || {
+                    crate::external_open::show_chosen(&handle, Show::link(root, url));
+                });
+            }
+            // No link, or a workspace this Mac isn't in: the engine's words,
+            // which it says without asking its domain.
+            _ => {
+                if let Err(words) = doklin_engine::cloud::cloud_follow_link(&core, url).await {
+                    say(&app, &sentence(&words));
+                }
+            }
         }
     });
 }

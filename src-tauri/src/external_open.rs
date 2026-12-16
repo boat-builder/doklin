@@ -1,5 +1,5 @@
-//! Opens from outside the app — `doklin open`, Finder, a second launch — and
-//! the window each one lands in.
+//! Opens from outside the app — `doklin open`, Finder, a second launch, a
+//! link to a page — and the window each one lands in.
 //!
 //! A path inside a connected workspace goes to that workspace's window: a
 //! file as a tab, a folder shown in the sidebar.
@@ -36,6 +36,10 @@ pub(crate) enum ShowKind {
     /// One notification, opened as its row in the list opens it
     /// (`openNotification`, src/App.tsx); `path` is the workspace's folder.
     Notification,
+    /// A followed link whose page isn't on this Mac yet (links.rs): the
+    /// window says it is on its way, and opens it once sync brings it
+    /// (`awaitPage`, src/App.tsx); `path` is the workspace's folder.
+    Link,
 }
 
 /// One thing a window is asked to show. Mirrored by `Show` in
@@ -48,11 +52,20 @@ pub(crate) struct Show {
     /// (`CloudNotification`, src/cloud.ts).
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<serde_json::Value>,
+    /// A `link`'s link, as it was followed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 impl Show {
     fn of(path: String, kind: ShowKind) -> Self {
-        Show { path, kind, item: None }
+        Show { path, kind, item: None, url: None }
+    }
+
+    /// `url`, a link to a page of the workspace at `root` that isn't on this
+    /// Mac yet.
+    pub(crate) fn link(root: String, url: String) -> Self {
+        Show { path: root, kind: ShowKind::Link, item: None, url: Some(url) }
     }
 
     /// The Notifications list of the workspace at `root`.
@@ -64,7 +77,7 @@ impl Show {
     /// `item`, a notification of the workspace at `root`.
     #[cfg(target_os = "macos")] // macOS-only: banners.rs is
     pub(crate) fn notification(root: String, item: serde_json::Value) -> Self {
-        Show { path: root, kind: ShowKind::Notification, item: Some(item) }
+        Show { path: root, kind: ShowKind::Notification, item: Some(item), url: None }
     }
 }
 
@@ -133,10 +146,10 @@ enum Placement {
     InWorkspace { root: String, show: Show },
 }
 
-/// A banner was chosen (banners.rs): its workspace's window comes forward,
-/// or opens, asked to show what the banner said (`path` is the workspace's
-/// folder). Must run on the main thread.
-#[cfg(target_os = "macos")] // macOS-only: banners.rs is
+/// A banner was chosen (banners.rs), or a link followed to a page that
+/// isn't here yet (links.rs): its workspace's window comes forward, or
+/// opens, asked to show it (`path` is the workspace's folder). Must run on
+/// the main thread.
 pub(crate) fn show_chosen(app: &AppHandle, show: Show) {
     deliver(app, show.path.clone(), Some(show));
 }

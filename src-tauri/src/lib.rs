@@ -2003,6 +2003,7 @@ pub fn run() {
             cloud::cloud_take_over,
             cloud::cloud_link,
             cloud::cloud_follow_link,
+            cloud::cloud_await_link,
             cloud::cloud_recent,
             cloud::cloud_directory,
             cloud::cloud_documents,

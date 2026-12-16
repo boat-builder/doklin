@@ -469,3 +469,11 @@ pub(crate) async fn cloud_follow_link(app: AppHandle, url: String) -> Result<Opt
     }
     cloud::cloud_follow_link(&core(&app)?, url).await.map(Some).map_err(|words| crate::links::sentence(&words))
 }
+
+/// A followed link whose page isn't on this Mac yet (links.rs), waited for
+/// as sync brings it: the file's absolute path once it is here, or why it
+/// never came.
+#[tauri::command]
+pub(crate) async fn cloud_await_link(app: AppHandle, url: String) -> Result<String, String> {
+    cloud::cloud_await_link(&core(&app)?, url).await.map_err(|words| crate::links::sentence(&words))
+}

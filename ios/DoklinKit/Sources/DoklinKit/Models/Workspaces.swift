@@ -18,12 +18,11 @@ public struct Opening: Identifiable, Equatable, Sendable {
 
 /// A followed link whose page is not on this device yet: its workspace's
 /// screens show it on its way, and it opens by itself when sync brings it —
-/// or, after a while, says why it can't.
+/// or, after a while, says why it can't (`cloud_await_link`).
 public struct Arriving: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public let root: String
     public let url: URL
-    public let started: Date
     /// Why it never came, as a sentence, once the wait is over.
     public var problem: String?
 }
@@ -165,7 +164,8 @@ public final class Workspaces {
         shownBanners = banners
     }
 
-    /// How long a followed link waits for its page to arrive.
+    /// How long a chosen banner waits for what it is about to arrive. (A
+    /// followed link's page is the engine's to wait for: `cloud_await_link`.)
     public nonisolated static let arrivalWait: TimeInterval = 30
 
     /// How long a banner counts as having said its notification: the engine
@@ -306,11 +306,14 @@ public final class Workspaces {
     /// is told why it can't be (`linkProblem`). A link that launched the app
     /// waits for the engine first.
     ///
-    /// A page another device made a moment ago may not be here yet: then its
-    /// workspace shows it on its way (`arriving`) and it is asked for again
-    /// as sync goes on, for `arrivalWait`, before the engine's sentence says
-    /// why not — which never tells a deleted page from one in a folder this
-    /// person is not in: a link is an address, never access.
+    /// A page this device holds opens at once, whatever sync is busy with:
+    /// the engine finds it in what it last wrote down. One another device
+    /// made a moment ago may not be here yet: then its workspace shows it on
+    /// its way (`arriving`) while the engine waits for it
+    /// (`cloud_await_link`), and it opens the moment sync brings it — or the
+    /// engine's sentence says why not, which never tells a deleted page from
+    /// one in a folder this person is not in: a link is an address, never
+    /// access.
     public func follow(_ url: URL) async {
         await answered()
         let target: PageLinkTarget
@@ -324,51 +327,40 @@ public final class Workspaces {
             linkProblem = LinkWords.notJoined(domain: target.domain, kind: kind)
             return
         }
+        if let held = target.path, await openPage(held) { return }
         select(root)
-        let waiting = Arriving(root: root, url: url, started: Date())
+        let waiting = Arriving(root: root, url: url)
         arrivingPage = waiting
-        if await arrive() { return }
         Task { [weak self] in
-            while let self, self.arrivingPage?.id == waiting.id, self.arrivingPage?.problem == nil {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            do {
+                let absolute: String = try await Engine.shared.call("cloud_await_link", ["url": .string(url.absoluteString)])
+                guard let self, self.arrivingPage?.id == waiting.id else { return }
+                if await self.openPage(absolute, waited: waiting.id) { return }
                 guard self.arrivingPage?.id == waiting.id else { return }
-                if await self.arrive() { return }
-                if Date().timeIntervalSince(waiting.started) >= Self.arrivalWait {
-                    self.arrivingPage?.problem = self.arrivalProblem ?? LinkWords.neverCame
-                    return
-                }
+                self.arrivingPage?.problem = LinkWords.neverCame
+            } catch {
+                guard let self, self.arrivingPage?.id == waiting.id else { return }
+                self.arrivingPage?.problem = (error as? DoklinError)?.message ?? error.localizedDescription
             }
         }
     }
 
-    /// The engine's last word on the page being waited for.
-    @ObservationIgnored private var arrivalProblem: String?
-
-    /// Ask for the page being waited for once more: true once it is here and
-    /// its workspace has been told to open it.
-    @discardableResult
-    private func arrive() async -> Bool {
-        guard let waiting = arrivingPage, waiting.problem == nil else { return false }
-        do {
-            let absolute: String = try await Engine.shared.call("cloud_follow_link", ["url": .string(waiting.url.absoluteString)])
-            let holder = { self.statuses.first { absolute.hasPrefix($0.root + "/") } }
-            if holder() == nil { await refresh() }
-            guard arrivingPage?.id == waiting.id, let status = holder() else { return false }
-            arrivingPage = nil
-            arrivalProblem = nil
-            select(status.root)
-            opening = Opening(root: status.root, path: String(absolute.dropFirst(status.root.count + 1)))
-            return true
-        } catch {
-            arrivalProblem = (error as? DoklinError)?.message ?? error.localizedDescription
-            return false
-        }
+    /// Show the page at `absolute` (a path the engine answered) in the
+    /// workspace that holds it: false when none here holds it, or — for a
+    /// page that was on its way (`waited`) — when it is no longer waited for.
+    private func openPage(_ absolute: String, waited: UUID? = nil) async -> Bool {
+        let holder = { self.statuses.first { absolute.hasPrefix($0.root + "/") } }
+        if holder() == nil { await refresh() }
+        guard waited == nil || arrivingPage?.id == waited, let status = holder() else { return false }
+        arrivingPage = nil
+        select(status.root)
+        opening = Opening(root: status.root, path: String(absolute.dropFirst(status.root.count + 1)))
+        return true
     }
 
     /// The page being waited for is not wanted any more.
     public func dismissArriving() {
         arrivingPage = nil
-        arrivalProblem = nil
     }
 
     /// Whether `url` is a link to a page, which the app follows rather than
@@ -536,8 +528,6 @@ public final class Workspaces {
         case "cloud-applied":
             if let applied = event.decode(CloudApplied.self) {
                 open[applied.root]?.changed(applied.paths)
-                // What sync just brought may be the page a link is waiting for.
-                if arrivingPage?.root == applied.root { Task { await arrive() } }
             }
         case "versions-applied":
             if let applied = event.decode(VersionsApplied.self) {
@@ -1082,6 +1072,6 @@ public enum LinkWords {
         "That page is in \(domain), which this \(kind) hasn't joined. To join it, choose Join another workspace and paste the line from a device that has it: on a Mac, open the workspace’s menu and choose Devices… → Add a device."
     }
 
-    /// The page never came, and the engine had nothing to say about why.
+    /// The engine said the page came, to a folder no workspace here holds.
     public static let neverCame = "That page didn't arrive. It may have been deleted, or moved where you can't see it."
 }
