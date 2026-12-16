@@ -924,7 +924,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
 
-## D1 (`src/schema.ts`, schema 20)
+## D1 (`src/schema.ts`, schema 21)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -990,6 +990,8 @@ worker_update (id = 1 PK, tag, worker, phase, upload, done, release, staged, pre
                         its completion's; previous = the version it was staged beside
 worker_update_files (hash PK, type, at, length, sent)   a file of it: where it is in the
                         release's web file, and whether Cloudflare holds it
+drive_*       the Drive's twelve tables (step 21): `docs/drive-plan.md`, *D1*, until the
+              Drive's wrap-up moves them here
 ```
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in
