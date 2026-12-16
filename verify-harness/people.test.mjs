@@ -180,6 +180,11 @@ for (const c of fx.sidecar) same(dp.peopleForSidecar(c.note, c.bodies, c.records
   const dates = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/dates-fixture.json"), "utf8"));
   for (const c of dates.offers) same(dd.datesFor(c.q, c.today), c.offers, `dates for ${JSON.stringify(c.q)}`);
   for (const c of dates.begun) same(dd.dateBegun(c.q), c.begun, `a date begun: ${JSON.stringify(c.q)}`);
+  for (const c of dates.named) {
+    const day = dd.dayNamed(c.words, c.today);
+    same(day && dd.isoDay(day), c.day, `the day ${JSON.stringify(c.words)} names`);
+    if (c.day) same(dd.dayOfIso(c.day), day, `${c.day} reads back`);
+  }
 }
 
 /* ---------- The `@` list (at-fixture.json; the iPhone's port answers it too) ---------- */

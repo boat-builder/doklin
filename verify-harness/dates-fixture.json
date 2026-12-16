@@ -1,5 +1,5 @@
 {
-  "about": "Dates the @ list offers: what src/docDates.ts (datesFor, dateBegun) and its port, ios/DoklinKit/Sources/DoklinKit/Markdown/Dates.swift, both answer. verify-harness/people.test.mjs and DatesTests.swift hold them to it.",
+  "about": "Dates the @ list offers: what src/docDates.ts (datesFor, dateBegun, and dayNamed: the whole words a date tag's picker and a filter take, written as isoDay writes a day) and its port, ios/DoklinKit/Sources/DoklinKit/Markdown/Dates.swift, both answer. verify-harness/people.test.mjs and DatesTests.swift hold them to it.",
   "offers": [
     {
       "q": "",
@@ -1007,6 +1007,197 @@
     {
       "q": "/5",
       "begun": false
+    }
+  ],
+  "named": [
+    {
+      "words": "2026-12-20",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-20"
+    },
+    {
+      "words": " 2026-12-20 ",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-20"
+    },
+    {
+      "words": "2026-02-30",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
+    },
+    {
+      "words": "2026-2-3",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
+    },
+    {
+      "words": "0999-01-01",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "0999-01-01"
+    },
+    {
+      "words": "today",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-16"
+    },
+    {
+      "words": "TOMORROW",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-17"
+    },
+    {
+      "words": "yesterday",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-15"
+    },
+    {
+      "words": "friday",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-18"
+    },
+    {
+      "words": "Wednesday",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-23"
+    },
+    {
+      "words": "fri",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
+    },
+    {
+      "words": "tod",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
+    },
+    {
+      "words": "dec 20",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-20"
+    },
+    {
+      "words": "20  December",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-20"
+    },
+    {
+      "words": "20/12",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-20"
+    },
+    {
+      "words": "1-2-27",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2027-02-01"
+    },
+    {
+      "words": "December 20, 2026",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2026-12-20"
+    },
+    {
+      "words": "dec 20, 2027",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": "2027-12-20"
+    },
+    {
+      "words": "February 30, 2026",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
+    },
+    {
+      "words": "next week",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
+    },
+    {
+      "words": "",
+      "today": {
+        "year": 2026,
+        "month": 12,
+        "day": 16
+      },
+      "day": null
     }
   ]
 }

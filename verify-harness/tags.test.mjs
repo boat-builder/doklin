@@ -88,7 +88,7 @@ for (const c of fx.changes) {
   n += 1;
 }
 for (const c of fx.query) {
-  assert.deepStrictEqual(tags.searchQuery(c.q, c.list), { text: c.text, tags: c.tags }, `query ${show(c.q)}`);
+  assert.deepStrictEqual(tags.searchQuery(c.q, c.list, fx.today), { text: c.text, tags: c.tags }, `query ${show(c.q)}`);
   n += 1;
 }
 

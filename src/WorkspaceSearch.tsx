@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backend, type FileMatches } from "./backend";
+import { todayHere } from "./docDates";
 import { searchQuery, type TagDef, type TagFilter } from "./tags";
 
 type Props = {
@@ -51,7 +52,7 @@ export default function WorkspaceSearch({
 
   // The words the search looks for, and its tag tokens, kept apart: the
   // backends never read the tag list.
-  const split = useMemo(() => searchQuery(query, tagList), [query, tagList]);
+  const split = useMemo(() => searchQuery(query, tagList, todayHere()), [query, tagList]);
   const words = split.text;
   const tagKey = JSON.stringify(split.tags);
 

@@ -1,9 +1,11 @@
-// Tags: a note's choice tags, as lines of its frontmatter, and the rules of
-// the workspace's one list of them.
+// Tags: a note's tags, as lines of its frontmatter, and the rules of the
+// workspace's one list of them.
 //
 // A note's tag is an unindented `key: value` line in its frontmatter block
 // (src/frontmatter.ts), `status: Doing`. The list says which keys are tags,
-// which values each takes and what they mean. It is a connected workspace's,
+// what each takes and what it means. A choice tag takes one of its values;
+// a date tag takes a day, written as YAML writes one, `due: 2026-12-20`, so
+// that it reads as a date everywhere and sorts as text. It is a connected workspace's,
 // kept in Library's file list with nothing in anyone's folder: the app reads it from
 // the status (`CloudStatus.tags`) and changes it through the backend, and a
 // folder that isn't connected has none.
@@ -20,11 +22,13 @@
 // (engine/src/cloud/tags.rs). All four are held to
 // verify-harness/tags-fixture.json: change all four.
 
+import { dayNamed, dayOfIso, isoDay, type Day } from "./docDates";
 import { splitFrontmatter } from "./frontmatter";
 
-/** A tag of the list: its name, the values a note can have, in order, and
- *  what they mean, for the people and agents who set them. */
-export type TagDef = { name: string; values: string[]; desc?: string };
+/** A tag of the list: its name, what a note can hold for it, and what that
+ *  means, for the people and agents who set it. A choice tag's `values`, in
+ *  order; a date tag (`kind: "date"`) has none, and a note holds a day. */
+export type TagDef = { name: string; values: string[]; desc?: string; kind?: "date" };
 
 /** An unindented `key: …` line of a block. `value` is null when the line
  *  isn't a pair: an empty value, a list or map, a block scalar, or a line
@@ -32,12 +36,17 @@ export type TagDef = { name: string; values: string[]; desc?: string };
 export type KeyedLine = { key: string; value: string | null };
 
 /** A note's tag, spelled as the list spells it. `known`: the value is one of
- *  the tag's; a value that isn't shows marked. */
+ *  the tag's, or a date tag's a day that exists; a value that isn't shows
+ *  marked. */
 export type NoteTag = { name: string; value: string; known: boolean };
 
+/** How a filter of a date tag compares a note's day with its own. */
+export type DayCompare = "<" | "<=" | ">" | ">=";
+
 /** A search's tag token: notes whose tag holds `value`, or (null) that have
- *  the tag at all. */
-export type TagFilter = { name: string; value: string | null };
+ *  the tag at all. With `op`, a date tag's: notes whose day is before or
+ *  after `value`, a day written "2026-12-20". */
+export type TagFilter = { name: string; value: string | null; op?: DayCompare };
 
 // The engine reads these from here (engine/build.rs): keep each on one line
 // in exactly this shape.
@@ -50,6 +59,9 @@ export const VALUES_MAX = 50;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const length = (s: string) => [...s].length;
+
+/** Whether a note holds a day for the tag rather than one of its values. */
+export const isDateTag = (def: TagDef): boolean => def.kind === "date";
 
 /* ---------- The block, line by line ---------- */
 
@@ -200,6 +212,10 @@ export function noteTags(text: string, list: TagDef[]): NoteTag[] {
     const line = lines.find((l) => same(l.key, def.name));
     if (!line || line.value === null) continue;
     const value = line.value;
+    if (isDateTag(def)) {
+      out.push({ name: def.name, value, known: dayOfIso(value) !== null });
+      continue;
+    }
     const known = def.values.find((v) => same(v, value));
     out.push({ name: def.name, value: known ?? value, known: known !== undefined });
   }
@@ -294,7 +310,9 @@ export function valueProblem(value: string, others: string[]): string | null {
 export function tagProblem(def: TagDef, list: TagDef[], except?: string): string | null {
   const named = nameProblem(def.name, list, except);
   if (named) return named;
-  if (def.values.length === 0) return "A tag needs at least one value.";
+  if (def.kind !== undefined && def.kind !== "date") return "A tag takes one of its values, or a date.";
+  if (isDateTag(def) && def.values.length > 0) return "A date tag has no values: a note holds a day.";
+  if (!isDateTag(def) && def.values.length === 0) return "A tag needs at least one value.";
   if (def.values.length > VALUES_MAX) return `A tag can have ${VALUES_MAX} values at most.`;
   for (let i = 0; i < def.values.length; i += 1) {
     const wrong = valueProblem(def.values[i], def.values.slice(0, i));
@@ -336,12 +354,41 @@ export const withoutTag = (list: TagDef[], name: string): TagDef[] => list.filte
 
 /* ---------- Search ---------- */
 
+/** A date tag's filter from what follows its name: a day, or `<`, `<=`, `>`
+ *  or `>=` and a day, in any words `dayNamed` reads ("today", "friday",
+ *  "dec 20", "2026-12-20"), on the day `today`. The day is written
+ *  "2026-12-20"; words that name none are kept as typed, and find nothing. */
+export function dayFilter(name: string, typed: string, today: Day): TagFilter {
+  const m = /^(<=|>=|<|>)?\s*(.*)$/s.exec(typed.trim())!;
+  const day = dayNamed(m[2], today);
+  const value = day ? isoDay(day) : m[2];
+  return m[1] ? { name, value, op: m[1] as DayCompare } : { name, value };
+}
+
+/** Whether the day `held` (a line's value) is `op` the day `asked`: both
+ *  must be days written "2026-12-20", which compare as text. */
+export function dayHolds(held: string, op: DayCompare, asked: string): boolean {
+  if (!dayOfIso(held) || !dayOfIso(asked)) return false;
+  switch (op) {
+    case "<":
+      return held < asked;
+    case "<=":
+      return held <= asked;
+    case ">":
+      return held > asked;
+    case ">=":
+      return held >= asked;
+  }
+}
+
 /** A search box's text, split into the words a search looks for and its
  *  tag tokens: `name:value`, either side in double quotes when it holds a
  *  space (`status:"In progress"`). Only a listed tag's name makes a token;
- *  any other `x:y` is text. Values are spelled as the list spells them. With
- *  no token, the text is the query as typed. */
-export function searchQuery(q: string, list: TagDef[]): { text: string; tags: TagFilter[] } {
+ *  any other `x:y` is text. Values are spelled as the list spells them; a
+ *  date tag's is a day, with `<`, `<=`, `>` or `>=` before it to ask for the
+ *  days before or after (`due:<today`, `due:>="dec 20"`), read on the day
+ *  `today` (`dayFilter`). With no token, the text is the query as typed. */
+export function searchQuery(q: string, list: TagDef[], today: Day): { text: string; tags: TagFilter[] } {
   const words: string[] = [];
   for (let i = 0; i < q.length; ) {
     if (/\s/.test(q[i])) {
@@ -363,14 +410,19 @@ export function searchQuery(q: string, list: TagDef[]): { text: string; tags: Ta
   const tags: TagFilter[] = [];
   const text: string[] = [];
   for (const word of words) {
-    const m = /^(?:"([^"]+)"|([^\s:"]+)):(?:"([^"]+)"|([^\s"]+))$/.exec(word);
+    const m = /^(?:"([^"]+)"|([^\s:"]+)):(<=|>=|<|>)?(?:"([^"]+)"|([^\s"]+))$/.exec(word);
     const def = m ? list.find((d) => same(d.name, m[1] ?? m[2])) : undefined;
     if (!m || !def) {
       text.push(word);
       continue;
     }
-    const typed = (m[3] ?? m[4]).trim();
-    tags.push({ name: def.name, value: def.values.find((v) => same(v, typed)) ?? typed });
+    const typed = (m[4] ?? m[5]).trim();
+    if (isDateTag(def)) {
+      tags.push(dayFilter(def.name, `${m[3] ?? ""}${typed}`, today));
+    } else {
+      const value = `${m[3] ?? ""}${typed}`;
+      tags.push({ name: def.name, value: def.values.find((v) => same(v, value)) ?? value });
+    }
   }
   return tags.length === 0 ? { text: q.trim(), tags } : { text: text.join(" "), tags };
 }
@@ -382,6 +434,7 @@ export function matchesTags(text: string, filters: TagFilter[]): boolean {
   return filters.every((f) => {
     const line = lines.find((l) => same(l.key, f.name));
     if (!line || line.value === null) return false;
+    if (f.op) return f.value !== null && dayHolds(line.value, f.op, f.value);
     return f.value === null || same(line.value, f.value);
   });
 }

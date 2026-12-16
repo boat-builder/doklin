@@ -1,5 +1,10 @@
 {
-  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), of the Mac's search (src-tauri/src/tags.rs) and of the sync engine (engine/src/cloud/tags.rs) must answer alike. The Mac's search reads `lines` and `match` only; the engine reads `names`, `values`, `defs` and `changes`; the iPhone reads all but `changes`, since its list is changed by the engine. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, src-tauri/src/tags.rs and engine/src/cloud/tags.rs: change all four.",
+  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), of the Mac's search (src-tauri/src/tags.rs) and of the sync engine (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. The Mac's search reads `lines` and `match` only; the engine reads `names`, `values`, `defs` and `changes`; the iPhone reads all but `changes`, since its list is changed by the engine. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, src-tauri/src/tags.rs and engine/src/cloud/tags.rs: change all four.",
+  "today": {
+    "year": 2026,
+    "month": 12,
+    "day": 16
+  },
   "lines": [
     {
       "text": "No block.\n",
@@ -296,6 +301,129 @@
       "text": "Anything\n",
       "filters": [],
       "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-31",
+          "op": "<"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "op": "<"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "op": "<="
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "op": ">="
+        },
+        {
+          "name": "status",
+          "value": "doing"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-19",
+          "op": ">"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-21",
+          "op": ">"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-20"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: Doing\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "friday",
+          "op": "<"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\ndue: soon\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-31",
+          "op": "<"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\ndue: 2026-12-1\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": "2026-12-31",
+          "op": "<"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\ndue: soon\n---\n",
+      "filters": [
+        {
+          "name": "Due",
+          "value": null
+        }
+      ],
+      "matches": true
     }
   ],
   "tags": [
@@ -447,6 +575,74 @@
       ],
       "tags": [],
       "other": false
+    },
+    {
+      "text": "---\ndue: 2026-12-20\nstatus: doing\n---\nBody\n",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "tags": [
+        {
+          "name": "Status",
+          "value": "Doing",
+          "known": true
+        },
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "known": true
+        }
+      ],
+      "other": false
+    },
+    {
+      "text": "---\nDUE: next week\n---\n",
+      "list": [
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "tags": [
+        {
+          "name": "Due",
+          "value": "next week",
+          "known": false
+        }
+      ],
+      "other": false
+    },
+    {
+      "text": "---\ndue: 2026-02-30\nowner: ada\n---\n",
+      "list": [
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-02-30",
+          "known": false
+        }
+      ],
+      "other": true
     }
   ],
   "write": [
@@ -1119,6 +1315,325 @@
       "list": [],
       "text": "status:Doing",
       "tags": []
+    },
+    {
+      "q": "due:<today",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-12-16",
+          "op": "<"
+        }
+      ]
+    },
+    {
+      "q": "launch Due:>=\"dec 20\" status:doing",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "launch",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-12-20",
+          "op": ">="
+        },
+        {
+          "name": "Status",
+          "value": "Doing"
+        }
+      ]
+    },
+    {
+      "q": "due:friday",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-12-18"
+        }
+      ]
+    },
+    {
+      "q": "due:<=2026-12-31 due:>tomorrow",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-12-31",
+          "op": "<="
+        },
+        {
+          "name": "Due",
+          "value": "2026-12-17",
+          "op": ">"
+        }
+      ]
+    },
+    {
+      "q": "due:\"December 20, 2026\"",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-12-20"
+        }
+      ]
+    },
+    {
+      "q": "due:20/12",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-12-20"
+        }
+      ]
+    },
+    {
+      "q": "due:<2026-02-30",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "2026-02-30",
+          "op": "<"
+        }
+      ]
+    },
+    {
+      "q": "due:soon",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Due",
+          "value": "soon"
+        }
+      ]
+    },
+    {
+      "q": "status:<Doing",
+      "list": [
+        {
+          "name": "Status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done",
+            "In progress"
+          ]
+        },
+        {
+          "name": "priority",
+          "values": [
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        {
+          "name": "Due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "text": "",
+      "tags": [
+        {
+          "name": "Status",
+          "value": "<Doing"
+        }
+      ]
     }
   ],
   "defs": [
@@ -1231,6 +1746,68 @@
       },
       "list": [],
       "problem": "A tag's name holds letters, digits, spaces, _ and -, and starts and ends with a letter or a digit."
+    },
+    {
+      "def": {
+        "name": "due",
+        "values": [],
+        "kind": "date"
+      },
+      "list": [],
+      "problem": null
+    },
+    {
+      "def": {
+        "name": "due",
+        "values": [],
+        "desc": "When it must be done.",
+        "kind": "date"
+      },
+      "list": [
+        {
+          "name": "status",
+          "values": [
+            "Todo"
+          ]
+        }
+      ],
+      "problem": null
+    },
+    {
+      "def": {
+        "name": "due",
+        "values": [
+          "Monday"
+        ],
+        "kind": "date"
+      },
+      "list": [],
+      "problem": "A date tag has no values: a note holds a day."
+    },
+    {
+      "def": {
+        "name": "due",
+        "values": [],
+        "kind": "time"
+      },
+      "list": [],
+      "problem": "A tag takes one of its values, or a date."
+    },
+    {
+      "def": {
+        "name": "due",
+        "values": [],
+        "kind": "date"
+      },
+      "list": [
+        {
+          "name": "Due",
+          "values": [
+            "x"
+          ]
+        }
+      ],
+      "problem": "There's already a tag called Due."
     }
   ],
   "changes": [
@@ -1515,6 +2092,75 @@
             "Doing",
             "Done"
           ]
+        }
+      ]
+    },
+    {
+      "list": [
+        {
+          "name": "status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done"
+          ]
+        }
+      ],
+      "at": "due",
+      "def": {
+        "name": "due",
+        "values": [],
+        "kind": "date"
+      },
+      "out": [
+        {
+          "name": "status",
+          "values": [
+            "Todo",
+            "Doing",
+            "Done"
+          ]
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ]
+    },
+    {
+      "list": [
+        {
+          "name": "status",
+          "values": [
+            "Todo"
+          ]
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "at": "Due",
+      "def": {
+        "name": "deadline",
+        "values": [],
+        "desc": "The day it ships.",
+        "kind": "date"
+      },
+      "out": [
+        {
+          "name": "status",
+          "values": [
+            "Todo"
+          ]
+        },
+        {
+          "name": "deadline",
+          "values": [],
+          "desc": "The day it ships.",
+          "kind": "date"
         }
       ]
     }

@@ -120,3 +120,49 @@ export function todayHere(): Day {
   const now = new Date();
   return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
 }
+
+/* ---------- A day in a date tag's line, and the words that name one ---------- */
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A day as a date tag's line holds it: "2026-12-20", the date YAML and
+ *  every Markdown tool read, which sorts as text. */
+export const isoDay = (d: Day): string => `${String(d.year).padStart(4, "0")}-${two(d.month)}-${two(d.day)}`;
+
+/** The day a line's value holds, when it is a day written "2026-12-20" that
+ *  exists: nothing else is one. */
+export function dayOfIso(value: string): Day | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return null;
+  const d = { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+  return exists(d) ? d : null;
+}
+
+/**
+ * The day `words` name, whole: a day written "2026-12-20", `today`,
+ * `tomorrow`, `yesterday`, a weekday (the next one, as the `@` list's), the
+ * words the `@` list writes ("December 20, 2026"), or a date typed as it
+ * reads one ("dec 20", "20/12/2026"). Any case.
+ * Where a filter or a date tag's picker takes words; never a part of a word,
+ * which only the `@` list offers from.
+ */
+export function dayNamed(words: string, today: Day): Day | null {
+  const q = words.trim().replace(/\s+/g, " ");
+  const iso = dayOfIso(q);
+  if (iso) return iso;
+  const low = q.toLowerCase();
+  if (low === "today") return today;
+  if (low === "tomorrow") return plus(today, 1);
+  if (low === "yesterday") return plus(today, -1);
+  for (let ahead = 1; ahead <= 7; ahead += 1) {
+    const d = plus(today, ahead);
+    if (WEEKDAYS[weekdayOf(d)].toLowerCase() === low) return d;
+  }
+  // The words the `@` list writes: "December 20, 2026".
+  const written = /^([a-z]+) (\d{1,2}), (\d{4})$/i.exec(q);
+  if (written) {
+    const d = { year: Number(written[3]), month: monthNamed(written[1]), day: Number(written[2]) };
+    return d.month > 0 && exists(d) ? d : null;
+  }
+  return typed(q, today);
+}
