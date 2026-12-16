@@ -41,13 +41,13 @@ impl Ctx {
 
 /* ---------- The session a command runs in ---------- */
 
-struct Session {
-    client: Client,
-    ws: Workspace,
+pub(crate) struct Session {
+    pub(crate) client: Client,
+    pub(crate) ws: Workspace,
 }
 
 /// The workspace this command means, and a client for it.
-fn session(ctx: &Ctx) -> Result<Session, Failure> {
+pub(crate) fn session(ctx: &Ctx) -> Result<Session, Failure> {
     let all = creds::load()?;
     let ws = creds::pick(&all, ctx.workspace.as_deref())?.clone();
     let client = Client::new(&ws.endpoint, Some(&ws.token));
@@ -77,11 +77,11 @@ pub fn follow_links(args: &mut Args, ctx: &mut Ctx) -> Result<(), Failure> {
     Ok(())
 }
 
-fn strings(v: &Value) -> Vec<String> {
+pub(crate) fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -454,7 +454,7 @@ impl Pages {
 /// A listing's line for a section, at the top of the workspace: its folder,
 /// and who can open it (`SectionRow`, cloud-worker/src/agentPlace.ts). A
 /// private library says who is in it, when the domain could name them.
-fn section_words(section: &Value) -> String {
+pub(crate) fn section_words(section: &Value) -> String {
     let who = match section.get("kind").and_then(Value::as_str) {
         Some("library") => "everyone".to_string(),
         Some("private") => "only your person".to_string(),

@@ -12,6 +12,7 @@
 mod args;
 mod commands;
 mod creds;
+mod drive;
 mod help;
 mod http;
 mod link;
@@ -61,6 +62,11 @@ impl Failure {
     }
     pub fn not_logged_in(message: impl Into<String>) -> Self {
         Self::with(6, message)
+    }
+    /// A refusal said already, as it came (each of several things a
+    /// command went through): its exit, and nothing more to print.
+    pub fn said(exit: i32) -> Self {
+        Self::with(exit, "")
     }
     /// Past this machine's allowance, a `429` twice, or Cloudflare's daily limit.
     pub fn limited(message: impl Into<String>) -> Self {
@@ -255,6 +261,7 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     };
     match first.as_str() {
         "help" | "--help" | "-h" => return help::print(raw.get(1).map(String::as_str)),
+        "drive" => return drive::run(&raw[1..], json),
         "version" | "--version" | "-V" => {
             println!("doklin {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -285,6 +292,9 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
 /// app reads the JSON's `error` (engine/src/cloud/terminal.rs) — change
 /// both.
 fn report(failure: &Failure, json: bool) {
+    if failure.message.is_empty() {
+        return;
+    }
     if json {
         let mut body = match &failure.detail {
             Some(Value::Object(map)) => Value::Object(map.clone()),

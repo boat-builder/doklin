@@ -54,6 +54,19 @@ Changing
   publish <doc>                make it public                 [--slug s] [--title t] [--desc d]
   unpublish <doc or address>
 
+The Drive: files that are not documents (images, video, PDFs, exports)
+  drive ls [folder]            what a folder of the Drive holds   [--deep] [--deleted]
+  drive info <file>            size, type, who, versions, links
+  drive versions <file>        every version of a file
+  drive get <file|folder>      download                       [-o …] [--version n] [--force]
+  drive put <local>… <to>      upload files or folders        [--if-rev n | --force]
+  drive mkdir <folder>         make a folder
+  drive mv <from> <to>         rename or move a file or a folder
+  drive rm <path>…             move to Recently deleted       [-r]
+  drive restore <path|id>      bring back what rm removed
+  drive revert <file> --to <n> make an older version the newest   --if-rev <current>
+  drive link <file>            its link; --download, an address anyone can fetch
+
 This Mac
   open [path or link…]         open files, folders or links here in the Doklin app; no login
 
@@ -71,6 +84,7 @@ More
   doklin help writing          how a document reads well: its name, sections, callouts
   doklin help tables           a table's colours, stripes and frozen header
   doklin help drawings         diagrams: how to draw one that reads well
+  doklin help drive            the Drive: files that are not documents, and their versions
   doklin help agent            a short brief for an AI agent using this
   doklin help <command>
 
@@ -570,6 +584,110 @@ everywhere, and a colour goes wherever its row goes.
 The answer to a write says when one of these comments draws nothing, and why,
 and when the write left out comments the table had."#;
 
+/// The Drive, word for word as its design has it (docs/drive-plan.md, *The CLI*).
+const DRIVE: &str = r#"DRIVE
+
+The Drive holds the workspace's files that are not documents: images, video,
+PDFs, design exports, anything. Every upload of a file is kept as a version.
+People see them in the Drive of the Doklin app, with a preview. Nothing is
+synced to anybody's machine: a file is uploaded, and downloaded when wanted.
+
+The Drive sits beside the documents, never among them. `doklin ls` lists no
+Drive file and `doklin drive ls` no document, and a folder of one is not a
+folder of the other: the Drive's Library/Brand is not the documents'.
+
+A file is named by its path, extension included, from its section down, as a
+document is (doklin help sections). A name with a space goes in quotes:
+  Library/Brand/logo.svg            "My files/Exports/q3 report.pdf"
+  Founders/Deck/cover.png           "Shared with me/Brand kit/logo.svg"
+A folder may end in a slash. As a destination, the slash decides:
+  …/Brand/        into the folder Brand, under the name it has
+  …/Brand/a.svg   exactly this path
+A command that takes a file also takes its link (doklin drive link).
+
+Looking
+  drive ls [folder]             what a folder holds; with no folder, your sections
+                                [--deep] everything beneath   [--deleted] Recently deleted
+  drive info <file>             size, type, who, versions, the documents that use it, links
+  drive versions <file>         every version: number, who, when, size
+  drive get <file|folder>       download into the folder you are in   [-o <file|folder/|->]
+                                [--version n] an older one   [--force] replace a local file
+  drive comments <file>         its comment threads
+
+Changing
+  drive put <local>… <to>       upload files or folders        [--if-rev n | --force]
+  drive mkdir <folder>          make a folder, and any above it that are missing
+  drive mv <from> <to>          rename or move a file or a folder
+  drive rm <path>…              move to Recently deleted       [-r] a folder that holds things
+  drive restore <path|id>       bring back what rm removed, within 30 days
+  drive revert <file> --to <n>  make an older version the newest again   --if-rev <current>
+  drive link <file>             its link, for people in the workspace
+           --download           instead, an address anyone can fetch it from   [--hours n] [--version n]
+  drive link rm <file> <id>     switch a download address off
+  drive comment <file> -m "…"   start a thread on a file
+  drive reply <file> <thread> -m "…"
+  drive resolve <file> <thread> mark a thread done            [--reopen]
+
+Uploading
+  doklin drive put logo.svg Library/Brand/              a new file, version 1
+  doklin drive put out/*.png "My files/Exports/"        several files
+  doklin drive put out Library/Campaigns/               a folder, as itself: Library/Campaigns/out/…
+  doklin drive put new.svg Library/Brand/logo.svg       under another name
+  Folders of the destination that are missing are made, by put and by mv. `get`
+  of a folder works the same way round: get Library/Brand -o kit/ makes kit/Brand/….
+
+  When the file is already there, put makes a new version only if you say which
+  version yours replaces: the number you got it at.
+    doklin drive get Library/Brand/logo.svg             says: version 4
+    doklin drive put logo.svg Library/Brand/ --if-rev 4
+  If somebody uploaded version 5 meanwhile, the put is refused (exit 5) and
+  nothing is lost: get theirs beside yours (get … -o theirs.svg), make your
+  change on it, and put that with --if-rev 5.
+  Whoever sees the file's section has the new version at once, and so does
+  every document that links it.
+  --force makes yours the newest whatever is there. Use it only when told to:
+  their version stays in the history, but people stop seeing it.
+  Bytes that are already the current version upload nothing (exit 0).
+  A large upload that was cut off goes on where it stopped: run the same put.
+
+Removing
+  rm moves a file, or with -r a folder and all in it, to Recently deleted. For
+  30 days `doklin drive restore <path>` puts it back as it was, every version;
+  after that it is gone for good. `doklin drive ls --deleted <section>` lists
+  what can be restored, each with an id, for when two deleted things had one
+  path. Restoring one file of a removed folder brings back that file alone, in
+  its folder as it was; the rest of the folder stays in Recently deleted.
+
+Links
+  drive link <file> prints the link people in the workspace open in Doklin: the
+  one to hand a person, in a chat or a mail. It shows the newest version to
+  whoever may see the file, and survives a rename or a move. In a document,
+  link a Drive file with it: [the logo](<link>). `doklin drive info` lists the
+  documents that do, under "used in" (read one with doklin read <doc>): they
+  show a new version the moment you put one, and a deleted file when you rm.
+
+  drive link <file> --download prints an address that hands the file's bytes to
+  anyone who has it, signed in or not, for 24 hours (--hours, up to 72): for a
+  tool outside Doklin that has to fetch the file. It is of one version, and is
+  shown once: info lists it by its id, never its address again. Make one only
+  when asked; `link rm` switches it off.
+
+Who sees it
+  A file is seen by whoever sees its section or the shared folder it is in.
+  Moving it elsewhere changes that, so move between sections only when asked.
+  You cannot share a file or a folder, stop sharing one, or remove one that is
+  itself shared (exit 5): people do that in the Doklin app. What is inside a
+  shared folder is its people's work: remove from it only what you are told to.
+
+Every change takes --dry-run. Output is JSON when it is not going to a terminal
+(or with --json). A file's `version` is its current one, `byName` and `at` who
+uploaded that and when, `createdByName` and `createdAt` its first; a time is
+milliseconds since 1970; an `id` never changes. A refusal is one sentence on
+stderr that says what to do next. Exit codes are doklin's: 2 bad usage, 3 not
+there, 4 not permitted, 5 a conflict (the file moved on, the name is taken,
+the thing is shared), 1 a file too large, a full Drive, or a download that
+arrived damaged and was not saved."#;
+
 const AGENT: &str = r#"FOR AN AGENT
 
 You are working in a Doklin workspace: documents that people write and review in
@@ -643,6 +761,9 @@ What matters here
   · Set a document's tags with doklin tag <doc> status=Done, to a value that
     doklin tags lists. Never invent one: ask the person you work for, and add
     it with doklin tags add only when they agree (doklin help tags).
+  · Files that are not documents (images, video, PDFs, exports) go in the Drive,
+    with doklin drive put (doklin help drive). Replace one with --if-rev, the
+    version you got, and make a download address only when asked.
   · Publishing makes a document readable by anyone. Do it only when asked
     (doklin help publishing).
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —
@@ -695,13 +816,14 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         "publishing" => PUBLISHING,
         "sections" | "sharing" | "shared" => SECTIONS,
         "agent" | "agents" => AGENT,
+        "drive" => DRIVE,
         "drawings" | "drawing" | "diagrams" | "diagram" => DRAWINGS,
         "writing" | "callouts" | "callout" => WRITING,
         "tables" | "table" | "colours" | "colors" | "colour" | "color" => TABLES,
         name => {
             let Some(found) = COMMANDS.iter().find(|c| c.name == name) else {
                 return Err(Failure::usage(format!(
-                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, agent, or a command's name",
+                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, drive, agent, or a command's name",
                     name
                 )));
             };

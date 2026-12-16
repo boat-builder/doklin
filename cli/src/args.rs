@@ -19,7 +19,7 @@ const GLOBAL_VALUES: &[&str] = &["workspace"];
 const GLOBAL_SWITCHES: &[&str] = &["json", "dry-run", "help"];
 
 /// The short spellings, and what each one means.
-const SHORT: &[(&str, &str)] = &[("w", "workspace"), ("m", "message"), ("o", "output"), ("h", "help")];
+const SHORT: &[(&str, &str)] = &[("w", "workspace"), ("m", "message"), ("o", "output"), ("h", "help"), ("r", "recursive")];
 
 #[derive(Debug, Default)]
 pub struct Args {

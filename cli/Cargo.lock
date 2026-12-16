@@ -175,6 +175,7 @@ dependencies = [
  "gethostname",
  "libc",
  "rcgen",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

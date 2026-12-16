@@ -45,7 +45,7 @@
 // `doklin()` below refuses to run the binary that way.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { hostname, tmpdir } from "node:os";
@@ -181,11 +181,21 @@ const calls = [];
 const HOP = new Set(["host", "connection", "content-length", "transfer-encoding", "accept-encoding"]);
 /** Run once, just before the relay forwards the next request `match` accepts — a change that lands between two requests of one command. */
 let meanwhile = null;
+/** Answered in the worker's place, once: the next request `match` accepts gets `answer` and never reaches the worker — a line that fails mid-transfer. */
+let intercept = null;
+/** Run once on the worker's bytes for the next request `match` accepts — bytes damaged on the way. */
+let alter = null;
 const RELAY_PORT = await serve(async (req, body) => {
   if (meanwhile?.match(req)) {
     const { run } = meanwhile;
     meanwhile = null;
     await run();
+  }
+  if (intercept?.match(req)) {
+    const { answer } = intercept;
+    intercept = null;
+    calls.push({ method: req.method, url: req.url, status: answer[0], headers: req.headers, body: "", answer: JSON.stringify(answer[1]) });
+    return answer;
   }
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
@@ -195,8 +205,13 @@ const RELAY_PORT = await serve(async (req, body) => {
     redirect: "manual",
     ...(body.length > 0 ? { body } : {}),
   });
-  const bytes = Buffer.from(await upstream.arrayBuffer());
-  calls.push({ method: req.method, url: req.url, status: upstream.status, headers: req.headers, body: body.toString("utf8"), answer: bytes.toString("utf8") });
+  let bytes = Buffer.from(await upstream.arrayBuffer());
+  if (alter?.match(req)) {
+    const { run } = alter;
+    alter = null;
+    bytes = run(bytes);
+  }
+  calls.push({ method: req.method, url: req.url, status: upstream.status, headers: req.headers, body: body.length > 65_536 ? `(${body.length} bytes)` : body.toString("utf8"), answer: bytes.length > 65_536 ? `(${bytes.length} bytes)` : bytes.toString("utf8") });
   const out = {};
   upstream.headers.forEach((v, k) => {
     if (!HOP.has(k) && k !== "content-encoding") out[k] = v;
@@ -2147,6 +2162,298 @@ await check("a private library: a section under its own name for the agents of t
 });
 
 /* ====================================================================== */
+/* 14c — the Drive: files that are not documents                          */
+/* ====================================================================== */
+
+// `doklin drive …` against the worker's Drive (cloud-worker/src/agentDrive.ts):
+// files put and got whole, checked by their SHA-256 both ways, versions and
+// the replace rules, a put of more than one part that is cut off and goes on,
+// folders, moves to another section, Recently deleted, download addresses.
+// The part size is the worker's own number (limits.ts), never retyped.
+const PART_BYTES = Number(/^export const DRIVE_PART_BYTES = ([\d_]+);$/m.exec(readFileSync(join(ROOT, "cloud-worker/src/limits.ts"), "utf8"))?.[1].replaceAll("_", ""));
+if (!(PART_BYTES > 0)) throw new Error("cloud-worker/src/limits.ts does not say DRIVE_PART_BYTES");
+/** The help topic, word for word as the contract has it (docs/drive-plan.md, *The CLI*). */
+const DRIVE_HELP = (() => {
+  const doc = readFileSync(join(ROOT, "docs/drive-plan.md"), "utf8");
+  const from = doc.indexOf("`doklin help drive`, word for word:");
+  const block = doc.slice(from).split("```\n")[1];
+  return block.slice(0, block.lastIndexOf("\n"));
+})();
+const LOGO_1 = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>\n';
+const LOGO_2 = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>\n';
+const LOGO_3 = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h4"/></svg>\n';
+/** A local folder of its own for each step, under the scratch one the binary runs in. */
+const here = (name) => {
+  const dir = join(SCRATCH, "drive", name);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const driveAsked = (from) => asked(from).map((a) => a.replace(/^(\S+) drive\//, "$1 "));
+
+await check("drive help: `doklin help drive` is the contract's page word for word, as is `doklin drive` alone; the overview lists the commands; a verb that is not one names the one that is", async () => {
+  const topic = await doklin(nobody, ["help", "drive"]);
+  const alone = await doklin(nobody, ["drive"]);
+  const overview = (await doklin(nobody, ["help"])).out;
+  const agent = (await doklin(nobody, ["help", "agent"])).out;
+  const upload = await doklin(nobody, ["drive", "upload", "x", "Library/"]);
+  const nonsense = await doklin(nobody, ["drive", "frobnicate"]);
+  const ownHelp = await doklin(nobody, ["drive", "put", "--help"]);
+  return {
+    "help drive is the page": topic.code === 0 && topic.out === `${DRIVE_HELP}\n`,
+    "drive alone is the same page": alone.code === 0 && alone.out === topic.out,
+    "the overview lists every drive command": ["ls", "info", "versions", "get", "put", "mkdir", "mv", "rm", "restore", "revert", "link"].every((c) => new RegExp(`^  drive ${c}\\b`, "m").test(overview)),
+    "…and the topic": overview.includes("doklin help drive"),
+    "the agent's brief says where files go, --if-rev, and a download address only when asked": /doklin drive put/.test(agent) && /--if-rev/.test(agent) && /download address only when asked/.test(agent.replace(/\s+/g, " ")),
+    "upload is put, said as bad usage": refused(upload, 2, /^There is no doklin drive upload\. Did you mean doklin drive put\? \(doklin help drive\)$/),
+    "a verb that is nothing is bad usage": refused(nonsense, 2, /not a doklin drive command/),
+    "a command's own help": ownHelp.code === 0 && ownHelp.out.startsWith("doklin drive put <local>… <to>"),
+  };
+});
+
+await check("drive put: a new file into folders that are made on the way, hashed here; the same bytes again upload nothing; replacing needs --if-rev or --force, said in the contract's sentences; get brings it back, checked", async () => {
+  const dir = here("put");
+  const logo = join(dir, "logo.svg");
+  writeFileSync(logo, LOGO_1);
+  const from = calls.length;
+  const first = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/"]);
+  const firstAsked = driveAsked(from);
+  const started = JSON.parse(calls.slice(from).find((c) => c.method === "POST" && c.url === "/api/agent/drive/uploads" && c.status === 201)?.body ?? "{}");
+  const again = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/"]);
+  writeFileSync(logo, LOGO_2);
+  const noRev = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/"]);
+  const both = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/", "--if-rev", "1", "--force"]);
+  const dry = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/", "--if-rev", "1", "--dry-run"]);
+  const second = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/", "--if-rev", "1"]);
+  writeFileSync(logo, LOGO_3);
+  const stale = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/logo.svg", "--if-rev", "1"]);
+  const forced = await doklin(editorBox, ["drive", "put", logo, "Library/Brand/logo.svg", "--force"]);
+  const ls = (await doklin(editorBox, ["drive", "ls", "Library/Brand"])).json;
+  const info = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json;
+  return {
+    "a new file, version 1, its folder made": first.code === 0 && first.json.refused === 0 && same(first.json.madeFolders, ["Library/Brand"]) &&
+      first.json.put.length === 1 && first.json.put[0].path === "Library/Brand/logo.svg" && first.json.put[0].version === 1 && first.json.put[0].created === true,
+    "…the SHA-256 computed here went with the start": started.sha256 === sha256(LOGO_1) && first.json.put[0].sha256 === sha256(LOGO_1),
+    "…asked: the start, no folder; the folder; the start, the part, the commit": same(firstAsked, ["POST uploads → 404", "POST folder → 201", "POST uploads → 201", `PUT uploads/${JSON.parse(calls.slice(from).find((c) => c.status === 201 && c.url === "/api/agent/drive/uploads").answer).upload.id}/parts/1 → 200`, `POST uploads/${JSON.parse(calls.slice(from).find((c) => c.status === 201 && c.url === "/api/agent/drive/uploads").answer).upload.id}/commit → 201`]),
+    "the same bytes again: exit 0, nothing uploaded": again.code === 0 && again.json.put[0].unchanged === true && /is already this version \(version 1\)\. Nothing was uploaded\./.test(again.json.put[0].message),
+    "other bytes without --if-rev: exit 5, sentence A2 with the version, who and when": noRev.code === 5 && noRev.json.refused === 1 &&
+      /^Library\/Brand\/logo\.svg already exists \(version 1, Editor bot, today \d\d:\d\d\)\. Put it again with --if-rev 1 to replace that version, or --force\.$/.test(JSON.parse(noRev.err).error) && JSON.parse(noRev.err).code === "needs_rev",
+    "--if-rev and --force together is bad usage": refused(both, 2),
+    "a dry run says what it would make": dry.code === 0 && dry.json.put[0].dryRun === true && dry.json.put[0].version === 2,
+    "--if-rev 1: version 2, which says what it replaced": second.code === 0 && second.json.put[0].version === 2 && second.json.put[0].replaced?.version === 1 && second.json.put[0].replaced?.byName === "Editor bot",
+    "--if-rev of a version that moved on: exit 5, sentence A3": stale.code === 5 &&
+      /^Library\/Brand\/logo\.svg moved on: Editor bot uploaded version 2 at \d\d:\d\d\. Get theirs beside yours \(doklin drive get Library\/Brand\/logo\.svg -o <another name>\), make your change on it, then put it with --if-rev 2\.$/.test(JSON.parse(stale.err).error),
+    "--force: version 3": forced.code === 0 && forced.json.put[0].version === 3,
+    "ls lists it with its version": ls.files.length === 1 && ls.files[0].path === "Library/Brand/logo.svg" && ls.files[0].version === 3 && ls.files[0].sha256 === sha256(LOGO_3),
+    "info says who": info.file.byName === "Editor bot" && info.versions.length === 3,
+  };
+});
+
+await check("drive put: several files need a folder ending in a slash; a folder goes as itself, hidden things left out, its empty folders made; --if-rev goes with one file; a folder's name without a slash is exit 5", async () => {
+  const dir = here("several");
+  writeFileSync(join(dir, "a.png"), PIXEL_PNG);
+  writeFileSync(join(dir, "b.txt"), "b\n");
+  const out = join(dir, "out");
+  mkdirSync(join(out, "shots", "empty"), { recursive: true });
+  mkdirSync(join(out, ".git"), { recursive: true });
+  writeFileSync(join(out, "cover.png"), PIXEL_PNG);
+  writeFileSync(join(out, ".DS_Store"), "x");
+  writeFileSync(join(out, ".git", "HEAD"), "x");
+  writeFileSync(join(out, "shots", "one.png"), PIXEL_PNG);
+  const noSlash = await doklin(editorBox, ["drive", "put", join(dir, "a.png"), join(dir, "b.txt"), "Library/Brand"]);
+  const rev = await doklin(editorBox, ["drive", "put", join(dir, "a.png"), join(dir, "b.txt"), "Library/Brand/", "--if-rev", "2"]);
+  const ontoFolder = await doklin(editorBox, ["drive", "put", join(dir, "a.png"), "Library/Brand"]);
+  const two = await doklin(editorBox, ["drive", "put", join(dir, "a.png"), join(dir, "b.txt"), "Library/Brand/"]);
+  const folder = await doklin(editorBox, ["drive", "put", out, "Library/Campaigns/"]);
+  const deep = (await doklin(editorBox, ["drive", "ls", "Library/Campaigns", "--deep"])).json;
+  const missing = await doklin(editorBox, ["drive", "put", join(dir, "nope.png"), "Library/Brand/"]);
+  return {
+    "several files to a path with no slash: exit 2, the contract's sentence": refused(noSlash, 2, /^To put 2 files, name the folder they go into, ending in a slash: Library\/Brand\/$/),
+    "--if-rev with several: exit 2": refused(rev, 2, /^--if-rev names the version one file replaces\. Put that file on its own\.$/),
+    "one file onto a folder's name: exit 5, the contract's sentence": ontoFolder.code === 5 && JSON.parse(ontoFolder.err).error === "Library/Brand is a folder. To put a.png into it, end the path with a slash: Library/Brand/",
+    "two files into the folder": two.code === 0 && same(two.json.put.map((p) => p.path), ["Library/Brand/a.png", "Library/Brand/b.txt"]),
+    "a folder as itself, hidden things left out": folder.code === 0 && same(folder.json.put.map((p) => p.path), ["Library/Campaigns/out/cover.png", "Library/Campaigns/out/shots/one.png"]),
+    "…its empty folder made": same(deep.folders.map((f) => f.path).sort(), ["Library/Campaigns/out", "Library/Campaigns/out/shots", "Library/Campaigns/out/shots/empty"]),
+    "a local file that is not there: exit 3, nothing asked": refused(missing, 3, /^There is no .*nope\.png on this machine\.$/),
+  };
+});
+
+await check("drive get: into the folder it runs in; the same file again downloads nothing; one that differs is never written over without --force; -o - is stdout with the facts on stderr; --version an older one; a folder comes as itself", async () => {
+  const dir = here("get");
+  const at = (name) => join(dir, name);
+  const box = { ...editorBox };
+  const run = (args) => doklin(box, args);
+  // The binary runs in SCRATCH: -o names where, inside the step's own folder.
+  const got = await run(["drive", "get", "Library/Brand/logo.svg", "-o", `${dir}/`]);
+  const from = calls.length;
+  const again = await run(["drive", "get", "Library/Brand/logo.svg", "-o", `${dir}/`]);
+  const againAsked = driveAsked(from);
+  writeFileSync(at("logo.svg"), "mine\n");
+  const differs = await run(["drive", "get", "Library/Brand/logo.svg", "-o", at("logo.svg")]);
+  const kept = readFileSync(at("logo.svg"), "utf8");
+  const forced = await run(["drive", "get", "Library/Brand/logo.svg", "-o", at("logo.svg"), "--force"]);
+  const stdout = await run(["drive", "get", "Library/Brand/logo.svg", "-o", "-"]);
+  const older = await run(["drive", "get", "Library/Brand/logo.svg", "--version", "1", "-o", at("v1.svg")]);
+  const noVersion = await run(["drive", "get", "Library/Brand/logo.svg", "--version", "9", "-o", at("v9.svg")]);
+  const folder = await run(["drive", "get", "Library/Campaigns/out", "-o", at("kit/")]);
+  const folderStdout = await run(["drive", "get", "Library/Campaigns/out", "-o", "-"]);
+  return {
+    "the current version, saved under its name": got.code === 0 && readFileSync(at("logo.svg"), "utf8") === LOGO_3 && got.json.version === 3 && got.json.byName === "Editor bot",
+    "again: nothing downloaded, said so": again.code === 0 && again.json.unchanged === true && !againAsked.some((a) => a.startsWith("GET get")),
+    "a local file that differs: exit 5, the contract's sentence, the file kept": refused(differs, 5, /is already on this machine and is not version 3 of Library\/Brand\/logo\.svg\. Say -o <another name> to keep both, or --force to replace it\.$/) && kept === "mine\n",
+    "--force replaces it": forced.code === 0 && readFileSync(at("logo.svg"), "utf8") === LOGO_3,
+    "-o -: the bytes on stdout, the facts on stderr": stdout.code === 0 && stdout.out === LOGO_3 && JSON.parse(stdout.err).sha256 === sha256(LOGO_3),
+    "--version 1: that version, and which is current": older.code === 0 && readFileSync(at("v1.svg"), "utf8") === LOGO_1 && older.json.version === 1 && older.json.current === 3,
+    "a version that is not there: exit 3": refused(noVersion, 3, /has no version 9\. Its newest is version 3\./) && !existsSync(at("v9.svg")),
+    "a folder comes as itself, its empty folder too": folder.code === 0 && folder.json.got.length === 2 && readFileSync(at("kit/out/shots/one.png")).equals(PIXEL_PNG) && statSync(at("kit/out/shots/empty")).isDirectory(),
+    "a folder to stdout is bad usage": refused(folderStdout, 2),
+  };
+});
+
+await check("drive get: bytes that arrive damaged are not kept — exit 1, the contract's sentence, nothing left behind", async () => {
+  const dir = here("damaged");
+  alter = { match: (req) => req.url.startsWith("/api/agent/drive/get?"), run: (bytes) => Buffer.concat([bytes.subarray(0, bytes.length - 2), Buffer.from("!\n")]) };
+  const r = await doklin(editorBox, ["drive", "get", "Library/Brand/logo.svg", "-o", `${dir}/`]);
+  return {
+    "exit 1, said as the contract says": refused(r, 1, /^logo\.svg arrived damaged, so it was not saved\. Try again\.$/),
+    "nothing written, no part file left": readdirSync(dir).length === 0,
+  };
+});
+
+await check("drive put: a file of more than one part goes up in parts of the worker's size; cut off, the same command goes on from what landed, sending only what did not", async () => {
+  const dir = here("big");
+  const big = join(dir, "intro.mov");
+  const bytes = randomBytes(PART_BYTES + 4096);
+  writeFileSync(big, bytes);
+  intercept = { match: (req) => req.method === "PUT" && /\/parts\/2$/.test(req.url), answer: [503, { error: "The line went down." }] };
+  const from = calls.length;
+  const cut = await doklin(editorBox, ["drive", "put", big, "Library/Video/"]);
+  const held = JSON.parse(readFileSync(join(editorBox.dir, "drive-uploads.json"), "utf8"));
+  const mid = calls.length;
+  const resumed = await doklin(editorBox, ["drive", "put", big, "Library/Video/"]);
+  const resumedAsked = driveAsked(mid).map((a) => a.replace(/uploads\/v-[0-9a-f]+/, "uploads/<id>"));
+  const back = await doklin(editorBox, ["drive", "get", "Library/Video/intro.mov", "-o", join(dir, "back.mov")]);
+  const firstAsked = driveAsked(from).slice(0, mid - from);
+  return {
+    "cut off: refused, the upload kept beside the file's path, size and time": cut.code === 1 && Object.values(held).flat().some((h) => h.local.endsWith("intro.mov") && h.size === bytes.length && h.path === "Library/Video/intro.mov"),
+    "…it sent both parts": firstAsked.filter((a) => /^PUT uploads\/v-[0-9a-f]+\/parts\/[12] /.test(a)).length === 2,
+    "the same command goes on: no new upload, only part 2, then the commit": resumed.code === 0 && same(resumedAsked, ["GET uploads/<id> → 200", "PUT uploads/<id>/parts/2 → 200", "POST uploads/<id>/commit → 201"]),
+    "…says where it went on from": /intro\.mov: going on from 47\.7 MB of 47\.7 MB\.|intro\.mov: going on from [\d.]+ MB of [\d.]+ MB\./.test(resumed.err),
+    "…and forgets it": !existsSync(join(editorBox.dir, "drive-uploads.json")) || Object.values(JSON.parse(readFileSync(join(editorBox.dir, "drive-uploads.json"), "utf8"))).flat().length === 0,
+    "what comes back is what went up": back.code === 0 && readFileSync(join(dir, "back.mov")).equals(bytes),
+  };
+});
+
+await check("drive mkdir, mv: a folder made, and one that is there is no error; a rename; into a folder made on the way; to another section, which says who sees it now", async () => {
+  const made = await doklin(editorBox, ["drive", "mkdir", "Library/Brand/2026/Q1"]);
+  const there = await doklin(editorBox, ["drive", "mkdir", "Library/Brand/2026"]);
+  const renamed = await doklin(editorBox, ["drive", "mv", "Library/Brand/b.txt", "Library/Brand/notes.txt"]);
+  const into = await doklin(editorBox, ["drive", "mv", "Library/Brand/a.png", "Library/Archive/2025/"]);
+  const dry = await doklin(editorBox, ["drive", "mv", "Library/Brand/notes.txt", "Founders/", "--dry-run"]);
+  const across = await doklin(editorBox, ["drive", "mv", "Library/Brand/notes.txt", "Founders/"]);
+  const daveSees = await doklin(daveBox, ["drive", "ls", "Founders"]);
+  return {
+    "mkdir makes the folders": made.code === 0 && made.json.folder.path === "Library/Brand/2026/Q1",
+    "…and one that is there is exit 0": there.code === 0 && there.json.exists === true,
+    "a rename": renamed.code === 0 && renamed.json.to === "Library/Brand/notes.txt",
+    "into a folder made on the way": into.code === 0 && into.json.to === "Library/Archive/2025/a.png" && same(into.json.madeFolders, ["Library/Archive/2025"]),
+    "a dry run moves nothing": dry.code === 0 && dry.json.dryRun === true && same(dry.json.nowSeenBy, ["Dave", "Sherin"]),
+    "to another section: who sees it now": across.code === 0 && across.json.to === "Founders/notes.txt" && same(across.json.nowSeenBy, ["Dave", "Sherin"]),
+    "…and Dave's agent finds it there": daveSees.code === 0 && daveSees.json.files.some((f) => f.path === "Founders/notes.txt"),
+  };
+});
+
+await check("drive rm, restore: a file to Recently deleted and back; a folder that holds files needs -r; ls --deleted lists what was deleted with its id; a restore by id", async () => {
+  const file = await doklin(editorBox, ["drive", "rm", "Library/Brand/logo.svg"]);
+  const gone = await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"]);
+  const noSection = await doklin(editorBox, ["drive", "ls", "--deleted"]);
+  const back = await doklin(editorBox, ["drive", "restore", "Library/Brand/logo.svg"]);
+  const noR = await doklin(editorBox, ["drive", "rm", "Library/Campaigns/out"]);
+  const dry = await doklin(editorBox, ["drive", "rm", "-r", "Library/Campaigns/out", "--dry-run"]);
+  const stillThere = (await doklin(editorBox, ["drive", "ls", "Library/Campaigns/out"])).code === 0;
+  const folder = await doklin(editorBox, ["drive", "rm", "-r", "Library/Campaigns/out"]);
+  const deleted = await doklin(editorBox, ["drive", "ls", "--deleted", "Library"]);
+  const id = deleted.json.folders.find((f) => f.path === "Library/Campaigns/out")?.id;
+  const byId = await doklin(editorBox, ["drive", "restore", id ?? "g-000000000000"]);
+  const after = (await doklin(editorBox, ["drive", "ls", "Library/Campaigns/out", "--deep"])).json;
+  return {
+    "a file goes": file.code === 0 && file.json.removed[0].kind === "file" && refused(gone, 3),
+    "--deleted needs a section": refused(noSection, 2),
+    "it comes back by its path": back.code === 0 && back.json.path === "Library/Brand/logo.svg" && (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).code === 0,
+    "a folder that holds files without -r: exit 2, the contract's sentence": refused(noR, 2, /^Library\/Campaigns\/out is a folder that holds 2 files\. To remove it with everything in it, say doklin drive rm -r Library\/Campaigns\/out\. It can be restored for 30 days\.$/),
+    "a dry run removes nothing": dry.code === 0 && dry.json.removed[0].files === 2 && stillThere,
+    "-r removes it": folder.code === 0 && folder.json.removed[0].kind === "folder",
+    "ls --deleted lists it once, with its id and who": deleted.code === 0 && /^g-[0-9a-f]{12}$/.test(id ?? "") && deleted.json.folders.find((f) => f.id === id)?.deletedByName === "Editor bot" &&
+      !deleted.json.files.some((f) => f.path.startsWith("Library/Campaigns/out/")),
+    "restored by its id, with all it held": byId.code === 0 && byId.json.path === "Library/Campaigns/out" && after.files.length === 2,
+  };
+});
+
+await check("drive versions, revert: every version newest first; revert without --if-rev tells the number; with it, an older version is the newest again and the ones it puts aside are named; a stale --if-rev is sentence A4", async () => {
+  const versions = await doklin(editorBox, ["drive", "versions", "Library/Brand/logo.svg"]);
+  const noRev = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "1"]);
+  const noTo = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--if-rev", "3"]);
+  const reverted = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "1", "--if-rev", "3"]);
+  const stale = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "2", "--if-rev", "3"]);
+  const now = await doklin(editorBox, ["drive", "get", "Library/Brand/logo.svg", "-o", "-"]);
+  return {
+    "every version, newest first": versions.code === 0 && same(versions.json.versions.map((v) => v.version), [3, 2, 1]) && versions.json.file.path === "Library/Brand/logo.svg",
+    "without --if-rev: exit 2, with the current number, who and when": refused(noRev, 2, /^Say which version is current as you see it: --if-rev 3 \(Editor bot, today \d\d:\d\d\)\. Then nothing newer is put aside without you knowing\.$/),
+    "without --to: exit 2": refused(noTo, 2),
+    "reverted: version 4, made from 1; 2 and 3 no longer shown": reverted.code === 0 && reverted.json.file.version === 4 && same(reverted.json.noLongerShown, [{ version: 2, byName: "Editor bot" }, { version: 3, byName: "Editor bot" }]),
+    "its bytes are version 1's": now.out === LOGO_1,
+    "a stale --if-rev: exit 5, sentence A4": refused(stale, 5, /^Library\/Brand\/logo\.svg moved on: Editor bot uploaded version 4 at \d\d:\d\d\. Look at it \(doklin drive versions\), then revert with --if-rev 4\.$/),
+  };
+});
+
+await check("drive link --download: the address alone on stdout, the sentence on stderr with how to switch it off; it fetches the file with no sign-in; info lists it by its id; link rm switches it off", async () => {
+  const hours = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--hours", "2"]);
+  const made = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--download", "--hours", "2"]);
+  const url = made.out.trim();
+  const id = /k-[0-9a-f]{8}/.exec(made.err)?.[0];
+  const fetched = await fetch(url);
+  const fetchedBytes = Buffer.from(await fetched.arrayBuffer()).toString("utf8");
+  const info = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json;
+  const off = await doklin(editorBox, ["drive", "link", "rm", "Library/Brand/logo.svg", id ?? "k-00000000"]);
+  const after = await fetch(url);
+  return {
+    "--hours without --download: exit 2": refused(hours, 2),
+    "the address alone on stdout": made.code === 0 && /^http:\/\/localhost:\d+\/api\/drive\/open\/\S+\/logo\.svg\n$/.test(made.out),
+    "the sentence on stderr": /^Anyone with this address can download version 4 of Library\/Brand\/logo\.svg until today \d\d:\d\d\. It is shown this once\. Switch it off with doklin drive link rm Library\/Brand\/logo\.svg k-[0-9a-f]{8}\.\n$/.test(made.err) ||
+      /^Anyone with this address can download version 4 of Library\/Brand\/logo\.svg until tomorrow \d\d:\d\d\./.test(made.err),
+    "it fetches the bytes with no sign-in": fetched.status === 200 && fetchedBytes === LOGO_1,
+    "info lists it by its id, never its address": info.links.some((l) => l.id === id && l.url === undefined),
+    "link rm switches it off": off.code === 0 && off.json.removed === id && after.status >= 400,
+  };
+});
+
+await check("drive: an agent that may only read is refused every change (exit 4) and reads all the same; a path that is not there is exit 3", async () => {
+  const dir = here("reader");
+  writeFileSync(join(dir, "x.svg"), LOGO_1);
+  const put = await doklin(readerBox, ["drive", "put", join(dir, "x.svg"), "Library/Brand/"]);
+  const rm = await doklin(readerBox, ["drive", "rm", "Library/Brand/logo.svg"]);
+  const ls = await doklin(readerBox, ["drive", "ls", "Library/Brand"]);
+  const none = await doklin(editorBox, ["drive", "info", "Library/Brand/nope.svg"]);
+  return {
+    "put: exit 4": refused(put, 4),
+    "rm: exit 4": refused(rm, 4),
+    "ls works": ls.code === 0 && ls.json.files.some((f) => f.path === "Library/Brand/logo.svg"),
+    "not there: exit 3": refused(none, 3),
+  };
+});
+
+if (canTty) {
+  await check("drive on a terminal: a file's row is its version, size, who and how long ago; the sections say who sees each", async () => {
+    const ls = (await doklin(editorBox, ["drive", "ls", "Library/Brand"], { tty: true })).out;
+    const top = (await doklin(editorBox, ["drive", "ls"], { tty: true })).out;
+    return {
+      "a file's row": /^Library\/Brand\/logo\.svg  version 4 · [\d.]+ B · Editor bot, (just now|\d+ min ago)$/m.test(ls),
+      "a folder's row": /^Library\/Brand\/2026\/$/m.test(ls),
+      "the sections, with who sees each": top.includes("Library/  (everyone)") && top.includes("My files/  (only your person)"),
+    };
+  });
+}
+
+/* ====================================================================== */
 /* 15 — logout                                                            */
 /* ====================================================================== */
 
@@ -2239,6 +2546,7 @@ await check("a worker that is behind: a route it does not know, or a method, is 
   const ls = await doklin(behindBox, ["ls"]);
   const read = await doklin(behindBox, ["read", "Library/Home"]);
   const tags = await doklin(behindBox, ["tags"]);
+  const drive = await doklin(behindBox, ["drive", "ls", "Library"]);
   return {
     "login and whoami work": login.code === 0 && whoami.code === 0 && whoami.json.agent.name === "Old bot",
     "a route the worker does not know is exit 7, and says whose worker": refused(search, 7, new RegExp(`the worker on localhost:${behindPort} is too old for this command`)),
@@ -2246,6 +2554,7 @@ await check("a worker that is behind: a route it does not know, or a method, is 
     "ls too": refused(ls, 7, /too old/),
     "a method it does not know": refused(read, 7, /too old/),
     "tags too": refused(tags, 7, /too old/),
+    "a worker without the Drive: drive is exit 7 too": refused(drive, 7, /too old/),
   };
 });
 
