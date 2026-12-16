@@ -50,7 +50,7 @@ import { BY_FILE } from "./driveMoves";
 import { extOf } from "./driveTypes";
 import { LIBRARY_FOLDER, MAX_PATH_DEPTH, MEMBER_ID_RE, MY_FILES_FOLDER } from "./layout";
 import { OPEN_CTE, peopleHere, readSpace, tellShared, toldIn, type Shared } from "./spaces";
-import type { DrivePlace, DrivePlaces, DriveShare, Space } from "./wire";
+import type { AnySpace, DrivePlace, DrivePlaces, DriveShare, Space } from "./wire";
 
 /** How deep a chain of shares is followed (spaces.ts). */
 const MAX_DEPTH = 32;
@@ -64,7 +64,7 @@ const NOT_THERE = "A Drive share sits in a My files, a private library or a shar
  * shared file, which file. Null for a share from the documents, which has
  * none.
  */
-export async function driveSection(db: D1Database, space: Space): Promise<DriveSection | null> {
+export async function driveSection(db: D1Database, space: AnySpace): Promise<DriveSection | null> {
   if (space.kind === "private" || space.kind === "team") return { space: space.id, name: space.name };
   if (space.kind !== "drive") return null;
   const item = await db.prepare("SELECT item FROM drive_mounts WHERE space_id = ?1").bind(space.id).first<string>("item");
@@ -78,7 +78,7 @@ export async function driveSection(db: D1Database, space: Space): Promise<DriveS
  *  `parent` is the section its item is in, which the caller has opened. */
 export type DriveShareAsk = {
   id: string;
-  parent: Space;
+  parent: AnySpace;
   item: { folder: string } | { file: string };
   people: readonly string[];
 };
@@ -282,7 +282,7 @@ function fileMoves(db: D1Database, from: string, file: string, share: string): D
 
 /** Rename a Drive share, and a shared file's file with it: its name is held
  *  where it sits. Null when it is so. */
-export async function renameDriveShare(db: D1Database, share: Space, name: string, by: string, now = Date.now()): Promise<Refusal | null> {
+export async function renameDriveShare(db: D1Database, share: Space<"drive">, name: string, by: string, now = Date.now()): Promise<Refusal | null> {
   if (name === share.name) return null;
   const spot = await shareSpot(db, share.id);
   if (!spot) return notFound();
@@ -311,7 +311,7 @@ export async function renameDriveShare(db: D1Database, share: Space, name: strin
  * route has checked is not the share itself or beneath it. Its name is
  * held there. Null when it is so.
  */
-export async function placeDriveShare(db: D1Database, share: Space, to: DriveSection, folder: string): Promise<Refusal | null> {
+export async function placeDriveShare(db: D1Database, share: Space<"drive">, to: DriveSection, folder: string): Promise<Refusal | null> {
   const trail = await trailOf(db, to, folder);
   if (trail === null) return notFound();
   try {
@@ -336,7 +336,7 @@ export async function placeDriveShare(db: D1Database, share: Space, to: DriveSec
  * or, when something there holds it now, a "Keep both" name — a shared
  * file's file renamed with it.
  */
-export async function placedAgain(db: D1Database, share: Space, now = Date.now()): Promise<D1PreparedStatement[]> {
+export async function placedAgain(db: D1Database, share: Space<"drive">, now = Date.now()): Promise<D1PreparedStatement[]> {
   const spot = await shareSpot(db, share.id);
   if (!spot) return [];
   const live = spot.folder === "" || (await folderById(db, spot.section, spot.folder))?.deleted_at === null;

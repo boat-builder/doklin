@@ -52,9 +52,13 @@ export type WorkspaceRecord = {
 
 /** `private` a person's My files; `team` a private library, a few people's
  *  as Library is everyone's; `folder` and `document` something shared from
- *  the documents; `drive` a Drive share, which no list of the documents'
- *  sections names (docs/drive-plan.md). */
-export type SpaceKind = "private" | "team" | "folder" | "document" | "drive";
+ *  the documents. What every list of the documents' sections names. */
+export type SpaceKind = "private" | "team" | "folder" | "document";
+
+/** What a row of `spaces` holds: one of the documents' sections, or `drive`,
+ *  a Drive share, which no list of the documents' sections names
+ *  (docs/drive-plan.md). Only the worker and the Drive's own answers see it. */
+export type AnySpaceKind = SpaceKind | "drive";
 
 /**
  * A section of the workspace beside Library, as the person asking sees it.
@@ -62,9 +66,9 @@ export type SpaceKind = "private" | "team" | "folder" | "document" | "drive";
  * libraries; a share sits in one of those, or in another share, and whoever
  * can open the section it sits in can open it.
  */
-export type Space = {
+export type Space<Kind extends AnySpaceKind = SpaceKind> = {
   id: string;
-  kind: SpaceKind;
+  kind: Kind;
   /** A private library's name or a shared folder's, or a shared document's
    *  as its list last spelled it. */
   name: string;
@@ -94,6 +98,10 @@ export type Space = {
    *  only to somebody who can restore it, and holds no file list to sync. */
   deletedAt?: number;
 };
+
+/** A section of either kind, as the worker reads one: a Drive share's
+ *  routes answer with it. */
+export type AnySpace = Space | Space<"drive">;
 
 /** A private library with nobody on it, as the superadmin is told of it
  *  (`GET /api/spaces/unowned`): they can take it over until the sweep erases
