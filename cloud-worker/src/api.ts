@@ -180,6 +180,11 @@
 //   *      /api/auth/agents…         anyone; their own agents — an owner sees everyone's and
 //                                    may remove any
 //
+//   The Drive — the store for files that are not documents, beside the file lists and never
+//   in them (drive.ts lists its routes):
+//
+//   *      /api/drive/…              Library's Drive, for anyone
+//
 //   The browser version. A browser's sign-in is answered under /api/web and on the
 //   routes above that web.ts lists — the reads it is built from, people, devices and
 //   agents, and sharing — and on nothing else (403); nobody else's credential
@@ -193,6 +198,8 @@ import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, 
 import { randomHex } from "./crypto";
 import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
+import { handleDrive } from "./drive";
+import { LIBRARY_DRIVE } from "./driveFiles";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
@@ -490,7 +497,7 @@ export async function handleApi(
   // the spaces, which are those three again, what the caller is told of it,
   // and being told while the app is closed. Both roles hold it today; a role
   // that did not would stop here.
-  const working = ["poll", "files", "blobs", "versions", "spaces", "notifications", "push", "web"].includes(section);
+  const working = ["poll", "files", "blobs", "versions", "spaces", "notifications", "push", "web", "drive"].includes(section);
   if (working && !can(auth.role, "work")) return notAllowed("work");
 
   if (section === "web") return handleWeb(request, env, url, ctx, parts, auth);
@@ -501,6 +508,9 @@ export async function handleApi(
   }
 
   if (section === "spaces") return handleSpaces(request, env, url, ctx, parts, auth);
+
+  // Library's Drive: everyone here can open it.
+  if (section === "drive") return handleDrive(request, env, url, parts.slice(2), auth, LIBRARY_DRIVE);
 
   if (section === "notifications") return handleNotifications(request, env, url, ctx, parts, auth);
 

@@ -223,6 +223,14 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["POST", /^worker\/update(?:\/file|\/stage|\/switch)?$/],
 
   ["GET", /^usage$/],
+
+  // The Drive (drive.ts), whole: a browser shows it as a Mac does. Its GETs
+  // change nothing: what a person has seen of a file is a POST of its own.
+  ["GET", /^drive\/.+$/],
+  ["POST", /^drive\/.+$/],
+  ["PUT", /^drive\/.+$/],
+  ["PATCH", /^drive\/.+$/],
+  ["DELETE", /^drive\/.+$/],
 ];
 
 /** Whether a browser's sign-in is answered on a route outside /api/web. */

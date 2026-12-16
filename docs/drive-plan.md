@@ -91,8 +91,10 @@ ships as one release (*Phases*, at the end).
 - **A name** is one path segment by the documents' rule for a shared item
   (`validItemName`, `layout.ts`): trimmed, no `/` or `:`, no leading `.`,
   ≤ `MAX_ITEM_NAME_LEN` (200) characters. A path is ≤ `MAX_PATH_LEN` and
-  ≤ `MAX_PATH_DEPTH` segments, the file's name among them. Any extension is
-  taken, a document's (`.md`) too: the Drive stores it as a file.
+  ≤ `MAX_PATH_DEPTH` segments, the file's name among them and its section's
+  not, so a folder is at most `MAX_PATH_DEPTH` − 1 deep and a folder's move
+  counts what is beneath it; past either is `400`. Any extension is taken, a
+  document's (`.md`) too: the Drive stores it as a file.
 - **Files and folders of one folder share its names**, compared as the
   documents' `path_key` is (lower-cased): a second `Logo.svg` or a folder
   called that is `409`.
@@ -164,8 +166,9 @@ drive_seen ((member_id, space_id, file) PK, n)
     -- the newest version of the file this person opened or uploaded, on any device
 drive_uploads ((id) PK, space_id, file, folder, name, size, sha256, r2_upload, by_id,
                started_at, touched_at, state, answer)
-    -- id = the version it becomes; file = the file its key is under; state open | stored
-    -- (the bucket holds it whole, no version yet) | done; answer = the commit's, JSON.
+    -- id = the version it becomes; file = the file its key is under; folder, name = where it
+    -- was aimed by name, both '' when it was aimed at a file; state open | stored (the bucket
+    -- holds it whole, no version yet) | done; answer = the commit's, {status, body} as JSON.
     -- by (touched_at)
 drive_parts ((upload, n) PK, etag, size)
 drive_thumbs ((space_id, version) PK, file, state, small, w, h, tried_at)
@@ -236,13 +239,15 @@ answers are JSON except bytes. D1 down → `503`.
 GET    D/folders  {folders: [folder]}: every live folder of the section
 POST   D/folders  {parent, name} → 201 {folder}; 409 {code: "exists"}; 400 a name, the depth,
        or DRIVE_MAX_FOLDERS
-PATCH  D/folders/<id>  {name?, parent?} → {folder}; 400 into itself; 409 {code: "exists"}
+PATCH  D/folders/<id>  {name?, parent?} → {folder}; 400 into itself; 409 {code: "exists"};
+       409 {code: "moved_on"} when it was renamed or moved while this was asked (a file's too)
 DELETE D/folders/<id>  → {deleted: {folders, files}}: it and everything in it, in one statement
 POST   D/folders/<id>/restore  → {folder, restored: {folders, files}}: it and what its delete
        took; 409 {code: "parent_deleted"}
 GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, folders: [folder],
        files: [file], next?}: what is directly in it (`folder=` empty: the top), files by name,
-       DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail
+       DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail; `after` is the page
+       before's `next`, and `folders` rides the first page alone
 GET    D/deleted[?after=]  {folders: [folder], files: [file], next?}: Recently deleted, newest
        first: what was deleted itself, never what a folder's delete took with it
 GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, links: [link]}:
@@ -300,19 +305,26 @@ document's share is not there. A path in no section is told its choices as a doc
 ```
 read:
 GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [file], next?};
-     dir "" = the sections, as the document API's tree; deep = everything beneath, by path;
-     deleted = that section's Recently deleted, each with its id
+     dir "" = {dir, sections: [{path, kind}]}, the sections with a Drive as the document API's
+     tree names them; deep = everything beneath, by path, `after` then a count of files;
+     `folders` rides the first page alone; deleted = that section's Recently deleted, each
+     with its id
 GET  info?path=[&v=<n>]  {file, versions: [version] (newest 20), usedIn: [{path}], links: [link],
-     link, thumbnail?}: link = its Copy link (pinned with v); thumbnail = its small one's
-     data: address (phase 13)
+     link, thumbnail?}: link = its Copy link (pinned with v; `link` and `v` from phase 12);
+     thumbnail = its small one's data: address (phase 13)
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
 POST link  {path, version?, hours?} → 201 {link} with url: a share link (it hands bytes
      outside, and an agent that reads could do the same)
 GET  comments?path=  (phase 17)
 edit:
-POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads
-GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commit
-POST   folder  {path} → 201 {folder}: every folder of the path that is missing
+POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads; a dry run →
+       200 {dryRun: true, path, created, version}: what it would make. The path's folders
+       are not made on the way: 404 "There is no folder Library/Brand/2026. Make it with
+       doklin drive mkdir."
+GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commit {sha256, ifRev?,
+       force?}
+POST   folder  {path, dryRun?} → 201 {folder}: every folder of the path that is missing;
+       409 {code: "exists"} when none is
 POST   move  {from, to, dryRun?} → {kind: "file"|"folder", from, to, links?}; `to`
        ending in `/`, or a section's own folder, = into; a folder never onto another (409)
 DELETE item?path=[&dry=1]  → {kind, path, files?, usedIn?}: a file, or a folder and all in it
@@ -327,8 +339,11 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
   scope.
 - `GET find` (`agentDocs.ts`) takes a Drive file's id too and answers
   `{path, drive: true}` (*Links*).
-- An agent has no *seen*: it replaces with `ifRev` or `force`. Its uploads
-  are `by` the agent, and never move its person's *seen*.
+- An agent has no *seen*: it replaces with `ifRev` or `force`, and is never
+  asked `keepBoth` or `restore`. Its uploads are `by` the agent, and never
+  move its person's *seen*.
+- A dry run of `folder` answers `{dryRun: true, path}` and of `move` the
+  move's answer with `dryRun: true`; both refuse what the change would.
 - The CLI is thin here too: `doklin drive ls | put | get | info | mv | rm |
   restore | link | mkdir | versions | comment | comments`, each one of these
   routes. Its words, its help and its output are phase 5's; this fixes what
@@ -360,7 +375,8 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
    `DRIVE_PARALLEL` (3) at once, each a request of its own under Workers
    Free's 100 MB body cap. The Worker pipes the body to `uploadPart` and
    records the part's etag (`drive_parts`): the binding cannot list parts.
-   The same part again replaces it.
+   The same part again replaces it; a part sent to an upload that is whole
+   already (`stored`, `done`) is answered and changes nothing.
 3. **Resume.** The uploader keeps the upload's id beside the file's path,
    size and modified time. `GET D/uploads/<id>` says which parts landed; it
    sends the rest. Only the upload's maker reaches it; anybody else, and a
@@ -372,9 +388,12 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
    `file` for *Replace*) settles it with no byte sent twice. When it passes,
    the Worker completes the multipart upload (`state` `stored`), then writes
    one batch: the version row, the file's row, the section's bytes, the
-   uploader's *seen*, the thumbnail's `pending` row, the upload's `done` and
-   its answer. A batch that loses a race answers the question it lost to.
-   Parts missing → `409 {code: "parts", missing: [n]}`.
+   uploader's *seen*, the thumbnail's `pending` row (from phase 13; until
+   then every `thumb` is `{state: "none"}`), the upload's `done` and its
+   answer. A batch that loses a race answers the question it lost to.
+   Parts missing → `409 {code: "parts", missing: [n]}`. An object R2 made
+   of another size than the upload was started with is dropped with its
+   upload: `400`. The answer's `version` is the new version, in its shape.
 5. **Dropped.** `DELETE` drops an upload at once (*Cancel*). The sweep drops
    one not touched for `DRIVE_UPLOAD_KEPT_MS` (2 days): the multipart upload
    aborted, or the stored object removed, and its rows. A `done` upload's
@@ -386,8 +405,10 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   last the same size and ≥ 5 MiB; a file is ≤ 10,000 parts.
 - The cap is checked at the start and again in the commit's batch, against
   the bytes versions hold; uploads under way do not count.
-- A commit whose SHA-256 is the current version's writes nothing: `{file,
-  unchanged: true}`, and the upload is dropped.
+- A commit whose SHA-256 is the current version's writes nothing of the
+  file: `{file, unchanged: true}` with no `version`. The upload's bytes are
+  dropped and its row is `done` with that answer, so the commit asked again
+  says the same.
 - The first upload to a My files makes its space as `PUT /api/spaces/private`
   does.
 
@@ -411,7 +432,7 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   limit of the domain).
 - **A served type comes from the Worker's table by extension, never from the
   uploader** (*File types*): an extension outside it is
-  `application/octet-stream`. Every Drive response with file bytes carries
+  `application/octet-stream`, and `html` is `text/plain`, never a page. Every Drive response with file bytes carries
   `Content-Security-Policy: sandbox; default-src 'none'` and
   `Content-Disposition` (`inline` for a type the table views, else
   `attachment`), PDF excepted from the `sandbox` alone. Trap: the bytes are
@@ -477,8 +498,11 @@ order, and the first that applies answers.
   version it did not see and is answered row 7 or 9, its bytes still held.
 - The first check a commit cannot do at the start is the SHA-256, when the
   start did not send one.
-- Every `409` here carries `error`, a sentence, and `current: {version, by,
-  byName, at, size}` when a file is there.
+- Every `409` here carries `error`, a sentence, and `file` and `current:
+  {version, by, byName, at, size}` when a file is there. For a person the
+  sentence is the question without its time ("A file named logo.svg is
+  already here.", "Maya deleted logo.svg.", "Maya uploaded a newer
+  logo.svg."); the apps say their own, below.
 
 **What a person is shown**, the same words on the Mac, in a browser and on
 the iPhone (the app's own, `src/driveWords.ts` ⇄ `DriveWords.swift`: **change
@@ -501,8 +525,10 @@ listing it holds before it starts an upload, and by the Worker at the commit
 for what changed since.
 
 **What an agent is told.** The Worker's `error` is the sentence, with times
-in UTC; `doklin` says the same sentence with the time as its machine tells
-it, from the answer's fields.
+in UTC, and one on another UTC day with its date ("2026-12-14 10:02", "on
+2026-12-14 at 10:02"); `doklin` says the same sentence with the time as its
+machine tells it, from the answer's fields. Row 4 is no refusal: its
+sentence rides the `200` as `message`.
 
 | | Sentence | Exit |
 | --- | --- | --- |

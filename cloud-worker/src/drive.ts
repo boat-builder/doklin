@@ -1,0 +1,293 @@
+// The Drive's routes for a person's device and a browser's sign-in: the
+// store for files that are not documents, beside the file lists and never in
+// them. `D` is `/api/drive`, Library's Drive, which everyone here can open.
+// An agent's bearer never reaches these (api.ts); its own routes are
+// agentDrive.ts. A browser is answered on every one of them (`ALSO`,
+// web.ts), so no GET here changes anything: *seen* is a POST of its own.
+//
+//   GET    D/folders                 {folders}: every live folder of the section
+//   POST   D/folders                 {parent, name} → 201 {folder}; 409 {code: "exists"}
+//   PATCH  D/folders/<id>            {name?, parent?} → {folder}: rename, or move inside the section
+//   GET    D/list?folder=<id>[&after=]   {folder: {id, name, trail}, folders, files, next?}: what is
+//                                    directly in it ("" the top), files by name, a page at a time;
+//                                    the folders on the first page
+//   GET    D/files/<id>              {file, trail, usedIn, links}
+//   PATCH  D/files/<id>              {name?, folder?} → {file}: rename, or move inside the section
+//   GET    D/files/<id>/versions[?after=]   {versions, next?}: newest first
+//   GET    D/files/<id>/bytes[?v=<n>]       the bytes, with ranges (driveBytes.ts)
+//   POST   D/files/<id>/current      {version, ifRev} → {file}: an older version made the newest
+//   POST   D/seen                    {file, version} → 204: the caller opened that version
+//   POST   D/uploads                 {file} | {folder, name}, size, sha256?, ifRev?, keepBoth?,
+//                                    restore? → 201 {upload} | 200 {unchanged: true, file}
+//   GET    D/uploads/<id>            {upload}: `received` is what a resume skips
+//   PUT    D/uploads/<id>/parts/<n>  bytes, Content-Length → {n, received}
+//   POST   D/uploads/<id>/commit     {sha256, file? | folder?, name?, ifRev?, keepBoth?, restore?} →
+//                                    201 | 200 {file, version, created, …}
+//   DELETE D/uploads/<id>            204: dropped, its parts with it
+//
+// A section the caller cannot open, a file that is not there and an id that
+// never was are one `404 {"error":"not found"}`. Every refusal to replace a
+// file is a 409 with a `code`, a sentence and the version that is current
+// (driveUploads.ts).
+
+import type { Auth } from "./auth";
+import { sentAgain } from "./changes";
+import { Refusal } from "./commit";
+import { serveBytes } from "./driveBytes";
+import {
+  fileById,
+  listFolder,
+  listFolders,
+  listVersions,
+  makeCurrent,
+  makeFolder,
+  markSeen,
+  nameOf,
+  notFound,
+  placeFile,
+  placeFolder,
+  toFile,
+  toFolder,
+  versionOf,
+  whereIs,
+  type DriveCaller,
+  type DriveSection,
+} from "./driveFiles";
+import { commitUpload, dropUpload, putPart, readUpload, startUpload, type Asked, type Claim } from "./driveUploads";
+import type { Env } from "./env";
+import { json, readJsonObject } from "./http";
+import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE } from "./layout";
+import { HASH_RE } from "./members";
+import { dbOf } from "./workspace";
+
+export const refuse = (r: Refusal): Response => json({ error: r.error, ...r.extra }, r.status);
+const methodNotAllowed = (): Response => json({ error: "method not allowed" }, 405);
+const badBody = (): Refusal => new Refusal(400, "invalid json body");
+
+/** A whole number from 1 up, as a body or a query says one; null when it is not. */
+export function countOf(raw: unknown): number | null {
+  const n = typeof raw === "string" && /^\d{1,15}$/.test(raw) ? Number(raw) : raw;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 1 ? n : null;
+}
+
+/** A folder as a request names one: its id, or "" for the section's top. */
+function folderOf(raw: unknown): string | Refusal {
+  if (raw === "" || raw === undefined || raw === null) return "";
+  if (typeof raw !== "string") return new Refusal(400, 'A folder is named by its id, or "" for the top.');
+  return DRIVE_FOLDER_ID_RE.test(raw) ? raw : notFound();
+}
+
+/** What an uploader says beside its upload. `agent`: only an agent forces,
+ *  and it is never asked the questions `keepBoth` and `restore` answer. */
+export function askedOf(body: Record<string, unknown>, agent: boolean): Asked | Refusal {
+  let sha256: string | undefined;
+  if (body.sha256 !== undefined) {
+    if (typeof body.sha256 !== "string" || !HASH_RE.test(body.sha256)) return new Refusal(400, "sha256 is the file's SHA-256, in lower-case hex.");
+    sha256 = body.sha256;
+  }
+  let ifRev: number | undefined;
+  if (body.ifRev !== undefined) {
+    const n = countOf(body.ifRev);
+    if (n === null) return new Refusal(400, "ifRev is the number of the version to replace.");
+    ifRev = n;
+  }
+  return {
+    ...(sha256 === undefined ? {} : { sha256 }),
+    ...(ifRev === undefined ? {} : { ifRev }),
+    force: agent && body.force === true,
+    keepBoth: !agent && body.keepBoth === true,
+    restore: !agent && body.restore === true,
+  };
+}
+
+/** An upload's size, as its start says it. */
+export function sizeOf(raw: unknown): number | Refusal {
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : new Refusal(400, "size is the file's length in bytes.");
+}
+
+/** What a body aims an upload at: `{file}`, or `{folder, name}`. Null when
+ *  it names neither. */
+function claimOf(body: Record<string, unknown>): Claim | Refusal | null {
+  if (body.file !== undefined) return typeof body.file === "string" && DRIVE_FILE_ID_RE.test(body.file) ? { file: body.file } : notFound();
+  if (body.name === undefined && body.folder === undefined) return null;
+  const folder = folderOf(body.folder);
+  if (folder instanceof Refusal) return folder;
+  const name = nameOf(body.name);
+  return name instanceof Refusal ? name : { folder, name };
+}
+
+export async function handleDrive(
+  request: Request,
+  env: Env,
+  url: URL,
+  rest: readonly string[],
+  auth: Auth,
+  section: DriveSection,
+): Promise<Response> {
+  const answer = await route(request, env, url, rest, { id: auth.memberId, person: auth.memberId }, section);
+  return answer instanceof Refusal ? refuse(answer) : answer;
+}
+
+async function route(
+  request: Request,
+  env: Env,
+  url: URL,
+  rest: readonly string[],
+  caller: DriveCaller,
+  section: DriveSection,
+): Promise<Response | Refusal> {
+  const method = request.method;
+  const [what, id, sub, n] = rest;
+  const db = await dbOf(env);
+
+  if (what === "folders" && rest.length === 1) {
+    if (method === "GET") return json({ folders: await listFolders(db, section) });
+    if (method !== "POST") return methodNotAllowed();
+    const body = await readJsonObject(request);
+    if (!body) return badBody();
+    const parent = folderOf(body.parent);
+    if (parent instanceof Refusal) return parent;
+    const made = await makeFolder(db, section, caller, parent, body.name, sentAgain(request));
+    return made instanceof Refusal ? made : json({ folder: toFolder(made) }, 201);
+  }
+
+  if (what === "folders" && rest.length === 2) {
+    if (method !== "PATCH") return methodNotAllowed();
+    if (!DRIVE_FOLDER_ID_RE.test(id)) return notFound();
+    const body = await readJsonObject(request);
+    if (!body) return badBody();
+    const parent = body.parent === undefined ? undefined : folderOf(body.parent);
+    if (parent instanceof Refusal) return parent;
+    const placed = await placeFolder(db, section, caller, id, { name: body.name, parent });
+    return placed instanceof Refusal ? placed : json({ folder: toFolder(placed) });
+  }
+
+  if (what === "list" && rest.length === 1) {
+    if (method !== "GET") return methodNotAllowed();
+    const folder = folderOf(url.searchParams.get("folder"));
+    if (folder instanceof Refusal) return folder;
+    const listing = await listFolder(db, section, caller, folder, url.searchParams.get("after"));
+    if (listing instanceof Refusal) return listing;
+    return json({
+      folder: listing.folder,
+      ...(listing.folders ? { folders: listing.folders.map(toFolder) } : {}),
+      files: listing.files.map((f) => toFile(f, caller)),
+      ...(listing.next === undefined ? {} : { next: listing.next }),
+    });
+  }
+
+  if (what === "files" && rest.length >= 2 && rest.length <= 3) {
+    if (!DRIVE_FILE_ID_RE.test(id)) return notFound();
+
+    if (sub === undefined) {
+      if (method === "PATCH") {
+        const body = await readJsonObject(request);
+        if (!body) return badBody();
+        const folder = body.folder === undefined ? undefined : folderOf(body.folder);
+        if (folder instanceof Refusal) return folder;
+        const placed = await placeFile(db, section, caller, id, { name: body.name, folder });
+        return placed instanceof Refusal ? placed : json({ file: toFile(placed, caller) });
+      }
+      if (method !== "GET") return methodNotAllowed();
+      const file = await fileById(db, section, caller, id);
+      if (!file) return notFound();
+      const at = await whereIs(db, section, file.folder);
+      return json({ file: toFile(file, caller), trail: at?.trail ?? [], usedIn: [], links: [] });
+    }
+
+    if (sub === "versions") {
+      if (method !== "GET") return methodNotAllowed();
+      const after = url.searchParams.get("after");
+      if (after !== null && countOf(after) === null) return new Refusal(400, "after is the last version number of the page before.");
+      if (!(await fileById(db, section, caller, id))) return notFound();
+      return json(await listVersions(db, section, id, after === null ? null : countOf(after)));
+    }
+
+    if (sub === "bytes") {
+      if (method !== "GET") return methodNotAllowed();
+      const asked = url.searchParams.get("v");
+      if (asked !== null && countOf(asked) === null) return notFound();
+      const file = await fileById(db, section, caller, id);
+      if (!file) return notFound();
+      const version = await versionOf(db, section, id, countOf(asked) ?? file.n);
+      return version ? serveBytes(env, request, file, version, asked !== null) : notFound();
+    }
+
+    if (sub === "current") {
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const version = countOf(body.version);
+      const ifRev = countOf(body.ifRev);
+      if (version === null || ifRev === null) {
+        return new Refusal(400, "Say which version to make current, and ifRev, the number of the version that is current now.");
+      }
+      const made = await makeCurrent(db, section, caller, id, version, ifRev, sentAgain(request));
+      return made instanceof Refusal ? made : json({ file: toFile(made, caller) });
+    }
+    return notFound();
+  }
+
+  if (what === "seen" && rest.length === 1) {
+    if (method !== "POST") return methodNotAllowed();
+    const body = await readJsonObject(request);
+    if (!body) return badBody();
+    const version = countOf(body.version);
+    if (typeof body.file !== "string" || !DRIVE_FILE_ID_RE.test(body.file) || version === null) return notFound();
+    return (await markSeen(db, section, caller.id, body.file, version)) ?? new Response(null, { status: 204 });
+  }
+
+  if (what === "uploads") {
+    if (rest.length === 1) {
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const claim = claimOf(body);
+      if (claim instanceof Refusal) return claim;
+      if (claim === null) return new Refusal(400, "Say what the upload is: {file}, a new version of that file, or {folder, name}.");
+      const size = sizeOf(body.size);
+      if (size instanceof Refusal) return size;
+      const asked = askedOf(body, false);
+      if (asked instanceof Refusal) return asked;
+      const started = await startUpload(env, db, section, caller, claim, size, asked);
+      if (started instanceof Refusal) return started;
+      return "upload" in started ? json(started, 201) : json({ unchanged: true, file: toFile(started.unchanged, caller) });
+    }
+    // An upload nobody made and an id that never was are one answer.
+    if (!DRIVE_VERSION_ID_RE.test(id)) {
+      return method === "DELETE" && rest.length === 2
+        ? new Response(null, { status: 204 })
+        : new Refusal(404, "That upload is gone. Start it again.", { code: "upload_gone" });
+    }
+
+    if (rest.length === 2) {
+      if (method === "DELETE") {
+        await dropUpload(env, db, section, caller, id);
+        return new Response(null, { status: 204 });
+      }
+      if (method !== "GET") return methodNotAllowed();
+      const upload = await readUpload(db, section, caller, id);
+      return upload instanceof Refusal ? upload : json({ upload });
+    }
+
+    if (rest.length === 4 && sub === "parts") {
+      if (method !== "PUT") return methodNotAllowed();
+      const part = await putPart(env, db, section, caller, id, countOf(n) ?? 0, request);
+      return part instanceof Refusal ? part : json(part);
+    }
+
+    if (rest.length === 3 && sub === "commit") {
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const claim = claimOf(body);
+      if (claim instanceof Refusal) return claim;
+      const asked = askedOf(body, false);
+      if (asked instanceof Refusal) return asked;
+      const done = await commitUpload(env, db, section, caller, id, claim, asked);
+      return done instanceof Refusal ? done : json(done.body, done.status);
+    }
+  }
+
+  return notFound();
+}
