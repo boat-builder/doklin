@@ -70,7 +70,8 @@ final class TagsUITests: UITestCase {
         reveal(marked("entry-Ideas"), "the Ideas note").tap()
         expect(marked("tag-add"), "Tag beside the chips").tap()
         expect(app.buttons["New tag…"], "New tag… under Tag").tap()
-        type("Due", into: expect(marked("tag-name"), "the new tag's name field"))
+        // Return puts the keyboard away: Create, further down, lies under it.
+        type("Due\n", into: expect(marked("tag-name"), "the new tag's name field"))
         expect(app.buttons["A day"], "A day, for what it takes").tap()
         XCTAssertFalse(marked("tag-values").exists, "a tag that takes a day has no values")
         record("a date tag, being made")
@@ -93,7 +94,7 @@ final class TagsUITests: UITestCase {
         // then set from Tag to the person at this iPhone.
         expect(marked("tag-add"), "Tag beside the chips").tap()
         expect(app.buttons["New tag…"], "New tag… under Tag").tap()
-        type("Lead", into: expect(marked("tag-name"), "the new tag's name field"))
+        type("Lead\n", into: expect(marked("tag-name"), "the new tag's name field"))
         expect(app.buttons["A person"], "A person, for what it takes").tap()
         XCTAssertFalse(marked("tag-values").exists, "a tag that takes a person has no values")
         record("a person tag, being made")
@@ -107,10 +108,8 @@ final class TagsUITests: UITestCase {
         // Info: when the note was made and last edited, and by whom.
         marked("more").tap()
         expect(app.buttons["Info"], "Info in More").tap()
-        let edited = expect(marked("info-edited"), "Info's Edited")
-        XCTAssertTrue(edited.label.contains("by you"), "who last edited it, in \(edited.label)")
-        let created = expect(marked("info-created"), "Info's Created")
-        XCTAssertFalse(created.label.contains("Not recorded"), "when it was made, in \(created.label)")
+        expect(marked("info-edited", where: "label CONTAINS %@", "by you"), "Info's Edited, by you")
+        expect(marked("info-created", where: "NOT (label CONTAINS %@)", "Not recorded"), "Info's Created, with when")
         record("a note's info")
         expect(marked("info-done"), "Info's Done").tap()
 
@@ -121,7 +120,7 @@ final class TagsUITests: UITestCase {
         record("an automatic tag, switched on")
         browse()
         reveal(marked("entry-Ideas"), "the Ideas note").tap()
-        XCTAssertEqual(expect(marked("tag-Edited by"), "the note's Edited by chip").label, "Edited by, you")
+        expect(marked("tag-Edited by", where: "label == %@", "Edited by, you"), "the note's Edited by chip, saying you")
         record("an automatic tag, on a note")
 
         // Search finds it by when it was edited, and lists by when it was made.
@@ -140,5 +139,11 @@ final class TagsUITests: UITestCase {
         let found = expect(marked("result-Ideas"), "the note, in the order it was made")
         XCTAssertTrue(found.label.contains("Created"), "when it was made, in \(found.label)")
         record("search, by an automatic tag")
+    }
+
+    /// What has `identifier` once its label is as `format` says: facts
+    /// arrive a moment after what shows them.
+    private func marked(_ identifier: String, where format: String, _ words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND (\(format))", identifier, words)).firstMatch
     }
 }
