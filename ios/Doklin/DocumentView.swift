@@ -30,6 +30,8 @@ struct DocumentView: View {
     private let opened: String
     /// *New tag* or *Edit*, while one is up.
     @State private var tagSheet: TagSheet?
+    /// *Pick a day…* for a date tag: the calendar, over the note.
+    @State private var dayPick: DayPick?
     /// The words a search found, while the find bar is up.
     @State private var find: String?
     @State private var found: FindResult?
@@ -83,6 +85,9 @@ struct DocumentView: View {
                 ShareSheet(workspace: workspace, target: target)
             }
             .sheet(item: $tagSheet) { TagSheetView(sheet: $0, workspace: workspace, toaster: toaster) }
+            .sheet(item: $dayPick) { pick in
+                DaySheet(name: pick.name, held: pick.held) { day in Task { await model.setTag(pick.name, to: day) } }
+            }
             .alert("Doklin", isPresented: problemShown) {
                 Button("OK", role: .cancel) { model.problem = nil }
             } message: {
@@ -355,6 +360,7 @@ struct DocumentView: View {
     private var tagActions: TagActions {
         TagActions(
             set: { name, value in Task { await model.setTag(name, to: value) } },
+            pickDay: { name in dayPick = DayPick(name: name, held: model.tags.first { $0.name == name && $0.known }?.value) },
             newTag: { tagSheet = .new(note: model.path) },
             edit: { tagSheet = workspace.tag(named: $0).map(TagSheet.edit) }
         )

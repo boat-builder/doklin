@@ -138,7 +138,8 @@ public final class BoardModel {
     /// `board` as it is to be shown, with the cards just moved where they went.
     private func show(_ board: Board) {
         self.board = board
-        def = workspace.tag(named: board.tag)
+        // Only a tag of values makes columns.
+        def = workspace.tag(named: board.tag).flatMap { $0.isChoice ? $0 : nil }
         guard let def, let read else {
             state = .noTag(board.tag)
             columns = []
@@ -156,10 +157,12 @@ public final class BoardModel {
     /// A note's other tags, in the list's order, as its chips show them.
     public func chips(_ card: String) -> [NoteTag] {
         guard let def, let pairs = read?.pairs[card.lowercased()] else { return [] }
+        let today = Dates.today()
         return workspace.tagList.filter { !Tags.same($0.name, def.name) }.compactMap { tag in
-            guard let pair = pairs.first(where: { Tags.same($0.key, tag.name) }), let value = pair.value, !value.isEmpty else { return nil }
-            let listed = tag.values.first { Tags.same($0, value) }
-            return NoteTag(name: tag.name, value: listed ?? value, known: listed != nil)
+            guard let pair = pairs.first(where: { Tags.same($0.key, tag.name) }), let value = pair.value, !value.isEmpty,
+                  let held = Tags.noteTag(tag, value: value)
+            else { return nil }
+            return NoteTag(name: held.name, value: Tags.shown(tag, held, today: today), known: held.known)
         }
     }
 

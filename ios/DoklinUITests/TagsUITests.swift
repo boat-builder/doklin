@@ -2,7 +2,9 @@
 // verify-harness/drive-ios.mjs --app`): a note's first tag made from its
 // More menu, with what its values mean; its chip set to another value;
 // Settings' Tags, which lists the tag, and that value renamed there, which
-// changes the note to match; and the note found by its tag in Search.
+// changes the note to match; the note found by its tag in Search; and a
+// tag that takes a day, made from the note, shown as "Dec 16" and set to
+// tomorrow from its chip.
 
 import XCTest
 
@@ -57,5 +59,29 @@ final class TagsUITests: UITestCase {
         type("status:underway", into: expect(app.searchFields.firstMatch, "the search field"))
         expect(marked("result-Ideas"), "the note, found by its tag")
         record("search, by a tag")
+
+        // A tag that takes a day: made from the note, which gets today.
+        browse()
+        reveal(marked("entry-Ideas"), "the Ideas note").tap()
+        expect(marked("tag-add"), "Tag beside the chips").tap()
+        expect(app.buttons["New tag…"], "New tag… under Tag").tap()
+        type("Due", into: expect(marked("tag-name"), "the new tag's name field"))
+        expect(app.buttons["A day"], "A day, for what it takes").tap()
+        XCTAssertFalse(marked("tag-values").exists, "a tag that takes a day has no values")
+        record("a date tag, being made")
+        marked("tag-create").tap()
+        let short = DateFormatter()
+        short.locale = Locale(identifier: "en_US_POSIX")
+        short.dateFormat = "MMM d"
+        let today = Date()
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today)!
+        expect(app.buttons["Due, \(short.string(from: today))"], "the note's chip, with today")
+        app.buttons["Due, \(short.string(from: today))"].tap()
+        expect(app.buttons["Tomorrow"], "Tomorrow in the chip's menu").tap()
+        // Tomorrow is shown with its year when it is next year's.
+        let sameYear = Calendar.current.component(.year, from: tomorrow) == Calendar.current.component(.year, from: today)
+        let year = sameYear ? "" : ", \(Calendar.current.component(.year, from: tomorrow))"
+        expect(app.buttons["Due, \(short.string(from: tomorrow))\(year)"], "the chip, with tomorrow")
+        record("a date tag, set")
     }
 }

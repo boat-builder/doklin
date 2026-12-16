@@ -78,6 +78,8 @@ public struct TagDef: Codable, Equatable, Hashable, Sendable {
         self.kind = kind
     }
 
+    /// Whether it takes one of its values: a tag with no kind.
+    public var isChoice: Bool { kind == nil }
     /// Whether a note holds a day for it rather than one of its values.
     public var isDate: Bool { kind == .date }
     /// Whether it is one of the four every document has, never a line.
@@ -378,6 +380,14 @@ public enum Tags {
         if def.kind == .date { return NoteTag(name: def.name, value: value, known: Dates.day(iso: value) != nil) }
         let known = def.values.first { same($0, value) }
         return NoteTag(name: def.name, value: known ?? value, known: known != nil)
+    }
+
+    /// What a chip says for a note's tag of `def`: a date tag's day as
+    /// "Dec 20" (`Dates.short`, on the day `today`), anything else as its
+    /// line holds it.
+    public static func shown(_ def: TagDef?, _ tag: NoteTag, today: Day) -> String {
+        guard def?.kind == .date, let day = Dates.day(iso: tag.value) else { return tag.value }
+        return Dates.short(day, today: today)
     }
 
     /// The note's tags, in the list's order. A tag's line is the first line

@@ -64,6 +64,11 @@ private struct TagListRow: View {
             Text(def.name)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.text1)
+            if def.isDate {
+                Text("A day")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text2)
+            }
             ChipFlow {
                 ForEach(def.values, id: \.self) { value in
                     Text(value)

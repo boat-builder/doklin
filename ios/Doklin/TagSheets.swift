@@ -59,15 +59,20 @@ struct TagSheetView: View {
 private struct DescField: View {
     @Binding var desc: String
     let busy: Bool
+    var kind: TagKind?
 
     var body: some View {
         Section {
-            TextField("Todo: nobody has started. Doing: somebody is on it. Done: finished.", text: $desc, axis: .vertical)
-                .lineLimit(2...)
-                .disabled(busy)
-                .accessibilityIdentifier("tag-desc")
+            TextField(
+                kind == .date ? "The day it must be done by." : "Todo: nobody has started. Doing: somebody is on it. Done: finished.",
+                text: $desc,
+                axis: .vertical
+            )
+            .lineLimit(2...)
+            .disabled(busy)
+            .accessibilityIdentifier("tag-desc")
         } header: {
-            Text("What the values mean")
+            Text(kind == .date ? "What its day means" : "What the values mean")
         } footer: {
             Text("People see it in Settings, and agents read it with the tags.")
         }
@@ -76,21 +81,30 @@ private struct DescField: View {
 
 /// A tag as typed: its name and values trimmed, and what they mean, unless
 /// that is blank.
-private func typed(_ name: String, _ values: [String], _ desc: String) -> TagDef {
+private func typed(_ name: String, _ values: [String], _ desc: String, _ kind: TagKind? = nil) -> TagDef {
     let meaning = desc.trimmingCharacters(in: .whitespacesAndNewlines)
-    return TagDef(name: name.trimmingCharacters(in: .whitespaces), values: values, desc: meaning.isEmpty ? nil : meaning)
+    return TagDef(name: name.trimmingCharacters(in: .whitespaces), values: values, desc: meaning.isEmpty ? nil : meaning, kind: kind)
 }
 
-/// *New tag*: a name, the values one per line, what they mean, and (from a
-/// note) which value the note gets — as the Mac asks (src/TagDialogs.tsx).
-/// The sheet only asks and says what's wrong with what was typed; `create`
-/// writes, and answers why it couldn't in a sentence.
+/// What a date tag holds, said in both sheets.
+private let takesADay = "A note holds one day for it, written in the note as 2026-12-20. Search finds the days before or after one: due:<today."
+
+/// *New tag*: a name, what it takes — values, one per line, or a day — what
+/// they mean, and (from a note) which value or day the note gets — as the
+/// Mac asks (src/TagDialogs.tsx). The sheet only asks and says what's wrong
+/// with what was typed; `create` writes, and answers why it couldn't in a
+/// sentence. `choiceOnly`: a tag for a board's columns, which a day makes
+/// none of.
 struct NewTagSheet: View {
     let list: [TagDef]
     let forNote: Bool
+    var choiceOnly = false
     let create: (TagDef, String?) async -> String?
 
     @State private var name = ""
+    @State private var kind: TagKind?
+    /// A date tag made from a note: the day the note gets.
+    @State private var day = Date()
     @State private var valuesText = ""
     @State private var desc = ""
     @State private var chosen: String?
@@ -103,17 +117,21 @@ struct NewTagSheet: View {
         valuesText.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    private var def: TagDef { typed(name, values, desc) }
+    private var def: TagDef { typed(name, kind == nil ? values : [], desc, kind) }
     private var problem: String? { Tags.tagProblem(def, list: list) }
-    /// The note gets the first value until another is picked.
-    private var gets: String? { chosen.flatMap { values.contains($0) ? $0 : nil } ?? values.first }
+    /// The note gets the first value until another is picked; a date tag's,
+    /// the day picked.
+    private var gets: String? {
+        if kind == .date { return Dates.iso(Dates.day(of: day)) }
+        return chosen.flatMap { values.contains($0) ? $0 : nil } ?? values.first
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                 } header: {
-                    Intro("A tag is a name and the values a note can have, one at a time. Everyone in the workspace sees the same tags.")
+                    Intro("A tag is a name and what a note can have for it: one of its values, or a day. Everyone in the workspace sees the same tags.")
                 }
                 Section("Name") {
                     TextField("Status", text: $name)
@@ -121,15 +139,40 @@ struct NewTagSheet: View {
                         .disabled(busy)
                         .accessibilityIdentifier("tag-name")
                 }
-                Section("Values, one per line") {
-                    TextField("Todo\nDoing\nDone", text: $valuesText, axis: .vertical)
-                        .lineLimit(3...)
-                        .autocorrectionDisabled()
+                if !choiceOnly {
+                    Section("It takes") {
+                        Picker("It takes", selection: $kind) {
+                            Text("Values").tag(TagKind?.none)
+                            Text("A day").tag(TagKind?.some(.date))
+                        }
+                        .pickerStyle(.segmented)
                         .disabled(busy)
-                        .accessibilityIdentifier("tag-values")
+                        .accessibilityIdentifier("tag-kind")
+                    }
                 }
-                DescField(desc: $desc, busy: busy)
-                if forNote, !values.isEmpty {
+                if kind == nil {
+                    Section("Values, one per line") {
+                        TextField("Todo\nDoing\nDone", text: $valuesText, axis: .vertical)
+                            .lineLimit(3...)
+                            .autocorrectionDisabled()
+                            .disabled(busy)
+                            .accessibilityIdentifier("tag-values")
+                    }
+                } else {
+                    Section {
+                    } footer: {
+                        Text(takesADay)
+                    }
+                }
+                DescField(desc: $desc, busy: busy, kind: kind)
+                if forNote, kind == .date {
+                    Section {
+                        DatePicker("This note gets", selection: $day, displayedComponents: .date)
+                            .disabled(busy)
+                            .accessibilityIdentifier("tag-gets-day")
+                    }
+                }
+                if forNote, kind == nil, !values.isEmpty {
                     Section {
                         Picker("This note gets", selection: Binding(get: { gets ?? "" }, set: { chosen = $0 })) {
                             ForEach(values, id: \.self) { Text($0).tag($0) }
@@ -225,7 +268,7 @@ struct EditTagSheet: View {
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
     private var values: [String] { rows.map { $0.value.trimmingCharacters(in: .whitespaces) } }
-    private var next: TagDef { typed(name, values, desc) }
+    private var next: TagDef { typed(name, values, desc, def.kind) }
     private var problem: String? { Tags.tagProblem(next, list: list, except: def.name) }
     private var renames: [TagEdit.Rename] {
         rows.compactMap { row in
@@ -246,38 +289,54 @@ struct EditTagSheet: View {
                         .disabled(busy)
                         .accessibilityIdentifier("tag-edit-name")
                 }
-                Section {
-                    ForEach($rows) { $row in
-                        TextField("Value", text: $row.value)
+                if def.isChoice {
+                    Section {
+                        ForEach($rows) { $row in
+                            TextField("Value", text: $row.value)
+                                .autocorrectionDisabled()
+                                .disabled(busy)
+                                .accessibilityIdentifier("tag-value-\(rows.firstIndex { $0.id == row.id } ?? 0)")
+                        }
+                        .onMove { rows.move(fromOffsets: $0, toOffset: $1) }
+                        .onDelete { rows.remove(atOffsets: $0) }
+                        TextField("Add a value", text: $adding)
                             .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit(add)
                             .disabled(busy)
-                            .accessibilityIdentifier("tag-value-\(rows.firstIndex { $0.id == row.id } ?? 0)")
+                            .accessibilityIdentifier("tag-add-value")
+                    } header: {
+                        Text("Values")
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if renamesTag || !renames.isEmpty {
+                                Text("Every note you can open with \(renamesTag ? "a \(def.name) tag" : renames.map(\.from).joined(separator: " or ")) is changed to match.")
+                                    .accessibilityIdentifier("tag-edit-effect")
+                            }
+                            if !removed.isEmpty {
+                                Text("Notes that have \(removed.joined(separator: " or ")) keep it, shown as a value that isn't one of \(trimmedName.isEmpty ? def.name : trimmedName)’s.")
+                            }
+                            if let shown = failure ?? (tried ? problem : nil) {
+                                Text(shown).foregroundStyle(Theme.errorInk)
+                            }
+                        }
                     }
-                    .onMove { rows.move(fromOffsets: $0, toOffset: $1) }
-                    .onDelete { rows.remove(atOffsets: $0) }
-                    TextField("Add a value", text: $adding)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit(add)
-                        .disabled(busy)
-                        .accessibilityIdentifier("tag-add-value")
-                } header: {
-                    Text("Values")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if renamesTag || !renames.isEmpty {
-                            Text("Every note you can open with \(renamesTag ? "a \(def.name) tag" : renames.map(\.from).joined(separator: " or ")) is changed to match.")
-                                .accessibilityIdentifier("tag-edit-effect")
-                        }
-                        if !removed.isEmpty {
-                            Text("Notes that have \(removed.joined(separator: " or ")) keep it, shown as a value that isn't one of \(trimmedName.isEmpty ? def.name : trimmedName)’s.")
-                        }
-                        if let shown = failure ?? (tried ? problem : nil) {
-                            Text(shown).foregroundStyle(Theme.errorInk)
+                } else {
+                    Section {
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(takesADay)
+                            if renamesTag {
+                                Text("Every note you can open with a \(def.name) tag is changed to match.")
+                                    .accessibilityIdentifier("tag-edit-effect")
+                            }
+                            if let shown = failure ?? (tried ? problem : nil) {
+                                Text(shown).foregroundStyle(Theme.errorInk)
+                            }
                         }
                     }
                 }
-                DescField(desc: $desc, busy: busy)
+                DescField(desc: $desc, busy: busy, kind: def.kind)
                 Section {
                     Button(role: .destructive) {
                         deleting = true
@@ -367,7 +426,8 @@ struct ShowAsBoardSheet: View {
     private var folder: String { DocLinks.name(of: dir) }
 
     var body: some View {
-        let tags = workspace.tagList
+        // A board's columns are a tag's values: a date tag has none.
+        let tags = workspace.tagList.filter(\.isChoice)
         NavigationStack {
             List {
                 Section {
@@ -416,7 +476,7 @@ struct ShowAsBoardSheet: View {
                 filling = fillingNext
                 fillingNext = nil
             } content: {
-                NewTagSheet(list: tags, forNote: false) { def, _ in
+                NewTagSheet(list: workspace.tagList, forNote: false, choiceOnly: true) { def, _ in
                     if let failed = await workspace.createTag(def, value: nil, on: nil) { return failed }
                     fillingNext = await workspace.fill(dir, by: def)
                     return fillingNext == nil ? await made(def.name, filling: nil) : nil

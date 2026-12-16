@@ -264,11 +264,24 @@ public enum Dates {
         return typed(q, today)
     }
 
-    /// Today, as this device has it.
-    public static func today() -> Day {
+    /// The calendar a day is counted on here: this device's zone.
+    private static var here: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        let now = calendar.dateComponents([.year, .month, .day], from: Date())
-        return Day(year: now.year ?? 1970, month: now.month ?? 1, day: now.day ?? 1)
+        return calendar
     }
+
+    /// The day `date` falls on, as this device has it.
+    public static func day(of date: Date) -> Day {
+        let at = here.dateComponents([.year, .month, .day], from: date)
+        return Day(year: at.year ?? 1970, month: at.month ?? 1, day: at.day ?? 1)
+    }
+
+    /// The start of `d` here: what a date picker holds for it.
+    public static func date(of d: Day) -> Date {
+        here.date(from: DateComponents(year: d.year, month: d.month, day: d.day)) ?? Date()
+    }
+
+    /// Today, as this device has it.
+    public static func today() -> Day { day(of: Date()) }
 }

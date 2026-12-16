@@ -137,6 +137,12 @@ final class TagsTests: XCTestCase {
         XCTAssertEqual(Tags.tagNamed("edited BY", list: []), TagDef(name: "Edited by", values: [], kind: .editedBy))
         XCTAssertNil(Tags.tagNamed("updated", list: []))
         XCTAssertNil(Tags.noteTag(TagDef(name: "Edited", values: [], kind: .edited), value: "yesterday"))
+        // A chip says a day as the Mac's does (dates-fixture's `short`).
+        let today = Day(year: 2026, month: 12, day: 16)
+        XCTAssertEqual(Tags.shown(due, NoteTag(name: "due", value: "2026-12-20", known: true), today: today), "Dec 20")
+        XCTAssertEqual(Tags.shown(due, NoteTag(name: "due", value: "next week", known: false), today: today), "next week")
+        XCTAssertEqual(Tags.shown(status, NoteTag(name: "status", value: "2026-12-20", known: false), today: today), "2026-12-20")
+        XCTAssertEqual(Dates.day(of: Dates.date(of: today)), today)
     }
 
     /// A list's kind is kept as the engine keeps it: one this app doesn't
