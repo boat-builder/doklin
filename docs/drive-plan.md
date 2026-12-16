@@ -265,9 +265,11 @@ GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, fo
        files: [file], next?}: what is directly in it (`folder=` empty: the top), files by name,
        DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail; `after` is the page
        before's `next`, and `folders` rides the first page alone
-GET    D/deleted[?after=]  {folders: [folder], files: [file], next?}: Recently deleted, newest
+GET    D/deleted[?after=]  {folders: [folder], files: [file], trails, next?}: Recently deleted, newest
        first: what was deleted itself, never what a folder's delete took with it;
-       DRIVE_PAGE_ROWS a page, folders and files together, `after` the page before's `next`
+       DRIVE_PAGE_ROWS a page, folders and files together, `after` the page before's `next`;
+       trails = where each was: its folder's id (`""` the top) → [{id, name}] down to it,
+       deleted or not
 GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, links: [link]}:
        usedIn = the documents the caller can open that link to it (phase 14; ≤ 50, then
        usedInMore: true); links = its unexpired download links

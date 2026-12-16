@@ -12698,6 +12698,8 @@ await test("drive: a delete marks and removes nothing — a file, or a folder wi
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.json.folders.map((f) => [f.id, f.name, f.parent, f.deletedBy]), [[sub.id, "Sub", WORK.id, DANA.member.id]]);
   assert.deepEqual(listed.json.files.map((f) => [f.id, f.name, f.deletedBy]), [[top.id, "top.txt", ELI.member.id]]);
+  // …each with where it was, by the folder it sat in.
+  assert.deepEqual(listed.json.trails, { [WORK.id]: [{ id: WORK.id, name: WORK.name }], "": [] });
   assert.equal(listed.json.next, undefined);
   // …a page at a time, newest first, from where the last one ended.
   const second = await eli(`/deleted?after=${listed.json.folders[0].deletedAt}.${sub.id}`);
@@ -12754,7 +12756,7 @@ await test("drive: a restore never needs its folder restored first — each dele
   assert.deepEqual([backSub.json.folder.id, backSub.json.folder.name, backSub.json.folder.parent, backSub.json.restored, backSub.json.rest], [sub, "Sub 2", WORK.id, { folders: 2, files: 0 }, undefined]);
   assert.deepEqual(db.rows("SELECT parent, deleted_at, deleted_with FROM drive_folders WHERE id = ?", deep), [{ parent: sub, deleted_at: null, deleted_with: null }]);
   assert.deepEqual((await dana(`/folders/${sub}/restore`, { method: "POST" })).json.restored, { folders: 0, files: 0 }, "restored already");
-  assert.deepEqual((await dana("/deleted")).json, { folders: [], files: [] });
+  assert.deepEqual((await dana("/deleted")).json, { folders: [], files: [], trails: {} });
 
   // A folder another folder's delete took comes back with its own part of it; the rest stays.
   const all = await dana(`/folders/${WORK.id}`, { method: "DELETE" });

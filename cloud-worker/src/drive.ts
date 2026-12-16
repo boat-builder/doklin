@@ -47,7 +47,7 @@ import type { Auth } from "./auth";
 import { sentAgain } from "./changes";
 import { Refusal } from "./commit";
 import { serveBytes } from "./driveBytes";
-import { deleteFile, deleteFolder, listDeleted, restoreFile, restoreFolder } from "./driveDeleted";
+import { deleteFile, deleteFolder, listDeleted, restoreFile, restoreFolder, trailsOf } from "./driveDeleted";
 import {
   fileById,
   listFolder,
@@ -237,9 +237,13 @@ async function route(
     if (method !== "GET") return methodNotAllowed();
     const listing = await listDeleted(db, section, caller, url.searchParams.get("after"));
     if (listing instanceof Refusal) return listing;
+    // Where each was: the folders above it, deleted or not, by the folder it sat in.
+    const where = [...listing.folders.map((f) => f.parent), ...listing.files.map((f) => f.folder)];
+    const trails = await trailsOf(db, section, where);
     return json({
       folders: listing.folders.map(toFolder),
       files: listing.files.map((f) => toFile(f, caller)),
+      trails: Object.fromEntries(where.map((id) => [id, trails.get(id) ?? []])),
       ...(listing.next === undefined ? {} : { next: listing.next }),
     });
   }
