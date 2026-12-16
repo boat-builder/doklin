@@ -134,6 +134,8 @@ pub async fn seed_upload<R: Remote>(
                 size: bytes.len() as u64,
                 mtime: now_ms(),
                 by: by.to_string(),
+                made: None,
+                made_by: None,
             },
         );
         states.insert(
@@ -149,7 +151,7 @@ pub async fn seed_upload<R: Remote>(
         );
     }
 
-    let seq = list::write(remote.as_ref(), &empty, seq0, &manifest)
+    let seq = list::write(remote.as_ref(), &empty, seq0, &mut manifest)
         .await
         .map_err(|e| FlowError::Other(format!("write the file list: {}", e)))?;
 

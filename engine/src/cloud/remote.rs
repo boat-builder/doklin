@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind};
+use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind, Stored};
 use super::pace::{Limits, Report, Usage};
 use super::push::SignUp;
 use super::versions::VersionsIndex;
@@ -679,10 +679,10 @@ pub trait Remote: Send + Sync + 'static {
     /// changed since `since`, after the page `after` names (`super::list`).
     fn list_page(&self, since: u64, after: Option<&str>) -> impl std::future::Future<Output = RemoteResult<ListPage>> + Send;
     /// `POST /api/files`: store a change of this section's file list,
-    /// answering its number. `Conflict` when a row it was made over, or a
-    /// part it replaces, changed since; `Taken` when an address it names is
-    /// another section's.
-    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send;
+    /// answering its number and the making of the files it left live.
+    /// `Conflict` when a row it was made over, or a part it replaces,
+    /// changed since; `Taken` when an address it names is another section's.
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<Stored>> + Send;
     fn get_blob(
         &self,
         file_id: &str,
@@ -1668,7 +1668,7 @@ impl Remote for HttpRemote {
         }
     }
 
-    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send {
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<Stored>> + Send {
         let body = serde_json::to_vec(change).unwrap_or_default();
         async move {
             let res = self
@@ -1679,10 +1679,9 @@ impl Remote for HttpRemote {
                 .await
                 .map_err(transport_err)?;
             let res = self.expect_status(res).await?;
-            let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
-            v.get("seq")
-                .and_then(|n| n.as_u64())
-                .ok_or_else(|| RemoteError::Other("the domain stored the change without its number".into()))
+            res.json::<Stored>()
+                .await
+                .map_err(|e| RemoteError::Other(format!("the domain's answer to a stored change is unreadable: {}", e)))
         }
     }
 

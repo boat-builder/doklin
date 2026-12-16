@@ -52,12 +52,12 @@ use super::layout;
 use super::located::Located;
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
-    documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
+    documents_of, emit_statuses, facts_by_file, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
     PresenceDevice, PublicPage, PushStatus, RecentFiles, SectionAt, SectionTable, SpaceStatus, StatusTable,
     UsageStatus, VersionsMirror, WorkspaceDocument, EV_APPLIED, EV_CONFLICT, EV_NOTIFIED, EV_PENDING_ADDS, EV_SPACE_LEFT,
     EV_SPACE_MOVED,
 };
-use super::tags::TagOp;
+use super::tags::{DocFacts, TagOp};
 use super::unit::{lock, Ctx, FileState, MovedOut, PendingPublic, PublicOp, Survey, Unit, UnitConfig};
 use super::versions::{VersionsIndex, MIRROR_EVERY};
 use crate::versions::store::Snapshot as VersionSnapshot;
@@ -301,6 +301,11 @@ pub enum EngineCmd {
     },
     Documents {
         reply: oneshot::Sender<Result<Vec<WorkspaceDocument>, String>>,
+    },
+    /// `cloud_facts`: each document's automatic tags, under each of its
+    /// files' workspace-relative paths.
+    Facts {
+        reply: oneshot::Sender<Result<BTreeMap<String, DocFacts>, String>>,
     },
     /// `cloud_linkers`: what says which notes link to the document at `rel`
     /// (workspace-relative) reads. None for a path in no section.
@@ -1081,6 +1086,14 @@ impl<R: Remote> Engine<R> {
             file_id: file.file_id,
             section: file.section,
         }))
+    }
+
+    /// `cloud_facts`: when each document on this device was made and last
+    /// changed, and by whom — as the lists say, and for what is not synced
+    /// yet, as `recent` does.
+    pub(crate) fn facts(&self) -> BTreeMap<String, DocFacts> {
+        let me = self.me.as_deref().unwrap_or("");
+        facts_by_file(self.units.values().flat_map(|unit| unit.recent(me)))
     }
 
     /// `cloud_linkers`: where every section is on this device, and the
@@ -4289,6 +4302,9 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::Documents { reply }) => {
                         let _ = reply.send(Ok(self.documents()));
+                    }
+                    Some(EngineCmd::Facts { reply }) => {
+                        let _ = reply.send(Ok(self.facts()));
                     }
                     Some(EngineCmd::Linkers { rel, reply }) => {
                         let _ = reply.send(Ok(self.linkers_ask(&rel)));

@@ -266,9 +266,11 @@ pub fn folded(list: &[TagDef], ops: &[TagOp]) -> Vec<TagDef> {
 /// A search's tag token: a note's tag holds `value`, or (None) the note has
 /// the tag at all. With `op`: `!=`, another value; else a date tag's, the
 /// note's day is before or after `value`, a day written "2026-12-20". With
-/// `person`: a person tag's, the member id of the person `value` names, as
-/// whoever asks found them; a line holds it when the record its name is
-/// filed under is that person's.
+/// `person`: a person tag's, or Created by's or Edited by's, the member id
+/// of the person `value` names, as whoever asks found them; a line holds it
+/// when the record its name is filed under is that person's. With `span`:
+/// Created's or Edited's, when the day `value` begins and the next one does
+/// where the asker is, in ms: a time is compared with that whole day.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TagFilter {
     pub name: String,
@@ -277,6 +279,8 @@ pub struct TagFilter {
     pub op: Option<TagCompare>,
     #[serde(default)]
     pub person: Option<String>,
+    #[serde(default)]
+    pub span: Option<[i64; 2]>,
 }
 
 /// How a filter compares (`TagCompare`, src/tags.ts).
@@ -508,19 +512,131 @@ pub fn keyed_lines(text: &str) -> Vec<KeyedLine> {
 /// Whether a note's text has every tag a search asks for. A tag's line is
 /// the first line keyed by its name; names and values match whatever their
 /// case. `records`: the person records of its sidecar, (the name folded,
-/// the member), which a filter of a person reads.
-pub fn matches_tags(text: &str, filters: &[TagFilter], records: &[(String, String)]) -> bool {
+/// the member), which a filter of a person reads. An automatic tag's
+/// filter is held by the document's `facts` (`facts_hold`).
+pub fn matches_tags(text: &str, filters: &[TagFilter], records: &[(String, String)], facts: Option<&DocFacts>) -> bool {
     if filters.is_empty() {
         return true;
     }
     let lines = keyed_lines(text);
     filters.iter().all(|f| {
+        if auto_kind_named(&f.name).is_some() {
+            return facts_hold(facts, f);
+        }
         let name = f.name.to_lowercase();
         match lines.iter().find(|l| l.key.to_lowercase() == name) {
             Some(KeyedLine { value: Some(v), .. }) => value_holds(v, f, filed(records, &fold_name(v))),
             _ => false,
         }
     })
+}
+
+/* ---------- The automatic tags ----------
+   Every document's four, from the file list: never a line, never written.
+   A file's row says when it was made and by whom (`made`, `made_by`, kept
+   by the domain from its first write) and when its text last changed and
+   by whom (`mtime`, `by`; a rename or a move is no change). A document is
+   its markdown and its html: made when the first of them was, changed when
+   the last was. `factsOf`, `factsHold` in src/tags.ts, held to
+   verify-harness/tags-fixture.json with the iPhone: change all three. */
+
+/// The four tags every document has without anybody writing them, by the
+/// one name each has (`AUTO_NAMES`, src/tags.ts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoKind {
+    Created,
+    CreatedBy,
+    Edited,
+    EditedBy,
+}
+
+const AUTO_NAMES: [(AutoKind, &str); 4] = [
+    (AutoKind::Created, "Created"),
+    (AutoKind::CreatedBy, "Created by"),
+    (AutoKind::Edited, "Edited"),
+    (AutoKind::EditedBy, "Edited by"),
+];
+
+/// The automatic tag a name means, in any case.
+pub fn auto_kind_named(name: &str) -> Option<AutoKind> {
+    let name = name.trim().to_lowercase();
+    AUTO_NAMES.iter().find(|(_, n)| n.to_lowercase() == name).map(|(k, _)| *k)
+}
+
+/// When a document was made and last changed, and by whom (member ids or
+/// agents'). None where nothing says: a file made before the domain kept
+/// its making.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocFacts {
+    pub created: Option<u64>,
+    pub created_by: Option<String>,
+    pub edited: Option<u64>,
+    pub edited_by: Option<String>,
+}
+
+/// One file of a document, as the file list's row says.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileFacts {
+    #[serde(default)]
+    pub made: Option<u64>,
+    #[serde(default)]
+    pub made_by: Option<String>,
+    #[serde(default)]
+    pub mtime: Option<u64>,
+    #[serde(default)]
+    pub by: Option<String>,
+}
+
+/// A document's facts from its files: made by whoever made the first of
+/// them, changed by whoever changed the last; of two at once, the first.
+pub fn facts_of(files: &[FileFacts]) -> DocFacts {
+    let mut made: Option<&FileFacts> = None;
+    let mut changed: Option<&FileFacts> = None;
+    for f in files {
+        if f.made.is_some_and(|at| made.is_none_or(|m| at < m.made.unwrap_or(u64::MAX))) {
+            made = Some(f);
+        }
+        if f.mtime.is_some_and(|at| changed.is_none_or(|c| at > c.mtime.unwrap_or(0))) {
+            changed = Some(f);
+        }
+    }
+    DocFacts {
+        created: made.and_then(|f| f.made),
+        created_by: made.and_then(|f| f.made_by.clone()),
+        edited: changed.and_then(|f| f.mtime),
+        edited_by: changed.and_then(|f| f.by.clone()),
+    }
+}
+
+/// Whether a document's facts hold a filter of an automatic tag. Created
+/// and Edited compare a time with the whole day the filter names, where
+/// its asker is (`span`); Created by and Edited by are a person, held as a
+/// filter of a person tag holds a line.
+pub fn facts_hold(facts: Option<&DocFacts>, f: &TagFilter) -> bool {
+    let (Some(kind), Some(facts)) = (auto_kind_named(&f.name), facts) else { return false };
+    let at = match kind {
+        AutoKind::CreatedBy | AutoKind::EditedBy => {
+            let by = if kind == AutoKind::CreatedBy { &facts.created_by } else { &facts.edited_by };
+            return by.as_deref().is_some_and(|by| value_holds(by, f, Some(by)));
+        }
+        AutoKind::Created => facts.created,
+        AutoKind::Edited => facts.edited,
+    };
+    let Some(at) = at.map(|at| at as i64) else { return false };
+    if f.value.is_none() {
+        return f.op.is_none();
+    }
+    let Some([start, next]) = f.span else { return false };
+    match f.op {
+        None => at >= start && at < next,
+        Some(TagCompare::Other) => at < start || at >= next,
+        Some(TagCompare::Before) => at < start,
+        Some(TagCompare::NotAfter) => at < next,
+        Some(TagCompare::After) => at >= next,
+        Some(TagCompare::NotBefore) => at >= start,
+    }
 }
 
 /* ---------- People in tags ----------
@@ -701,11 +817,27 @@ mod tests {
         for case in fx["match"].as_array().unwrap() {
             let text = case["text"].as_str().unwrap();
             let filters: Vec<TagFilter> = serde_json::from_value(case["filters"].clone()).unwrap();
+            let facts: Option<DocFacts> = serde_json::from_value(case["facts"].clone()).unwrap();
             assert_eq!(
-                matches_tags(text, &filters, &records(&case["records"])),
+                matches_tags(text, &filters, &records(&case["records"]), facts.as_ref()),
                 case["matches"].as_bool().unwrap(),
                 "{filters:?} in {text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_documents_facts_and_their_filters_are_the_apps() {
+        let fx = fixture();
+        for case in fx["facts"].as_array().unwrap() {
+            let files: Vec<FileFacts> = serde_json::from_value(case["files"].clone()).unwrap();
+            let want: DocFacts = serde_json::from_value(case["facts"].clone()).unwrap();
+            assert_eq!(facts_of(&files), want, "{case}");
+        }
+        for case in fx["auto"].as_array().unwrap() {
+            let facts: Option<DocFacts> = serde_json::from_value(case["facts"].clone()).unwrap();
+            let filter: TagFilter = serde_json::from_value(case["filter"].clone()).unwrap();
+            assert_eq!(facts_hold(facts.as_ref(), &filter), case["holds"].as_bool().unwrap(), "{case}");
         }
     }
 

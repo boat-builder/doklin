@@ -773,7 +773,7 @@ impl<R: Remote> Unit<R> {
             }
             self.persist_state();
 
-            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &next).await {
+            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &mut next).await {
                 Ok(held_at) => {
                     // The ops the list now carries are done; unresolved
                     // ones (a page for a file that hasn't landed yet) stay
@@ -888,6 +888,8 @@ impl<R: Remote> Unit<R> {
                     by: file.by.clone(),
                     rev: file.rev,
                     section: section.clone(),
+                    made: file.made,
+                    made_by: file.made_by.clone(),
                 }
             } else {
                 RecentFile {
@@ -898,6 +900,8 @@ impl<R: Remote> Unit<R> {
                     by: me.to_string(),
                     rev: file.rev,
                     section: section.clone(),
+                    made: file.made,
+                    made_by: file.made_by.clone(),
                 }
             });
         }
@@ -913,6 +917,8 @@ impl<R: Remote> Unit<R> {
                 by: me.to_string(),
                 rev: 0,
                 section: section.clone(),
+                made: Some(here.mtime_ms),
+                made_by: Some(me.to_string()),
             });
         }
         out
@@ -1656,14 +1662,17 @@ impl<R: Remote> Unit<R> {
     /// Fold the staged changes into `next` (a clone of the freshest remote
     /// list).
     ///
-    /// Everything this writes is signed with `ctx.signature` — the member
-    /// id the domain says this device signs in as. Entries it does not touch
-    /// keep the `by` they carry.
+    /// Every edit and removal is signed with `ctx.signature` — the member
+    /// id the domain says this device signs in as. Entries it does not
+    /// touch, and the ones it moves, keep the `by` they carry.
     fn build_manifest(&self, next: &mut Manifest, staged: &Staged, ctx: &Ctx<'_>) {
         for push in &staged.pushes {
             let prev = next.files.get(&push.file_id);
             let tomb_rev = next.tombstones.get(&push.file_id).map(|t| t.rev).unwrap_or(0);
             let rev = prev.map(|p| p.rev).unwrap_or(0).max(tomb_rev) + 1;
+            // An edit keeps the making; a file new to the list learns its
+            // own from the change's answer (`list::write`).
+            let (made, made_by) = prev.map(|p| (p.made, p.made_by.clone())).unwrap_or_default();
             next.tombstones.remove(&push.file_id); // resurrection beats deletion
             next.files.insert(
                 push.file_id.clone(),
@@ -1674,21 +1683,23 @@ impl<R: Remote> Unit<R> {
                     size: push.bytes.len() as u64,
                     mtime: now_ms(),
                     by: ctx.signature.to_string(),
+                    made,
+                    made_by,
                 },
             );
         }
 
         for StagedMove { file_id: fid, to, .. } in &staged.moves {
             if let Some(f) = next.files.get_mut(fid) {
-                // `mtime` stays: it says when the content last changed, and a
-                // move is not an edit. The document API reads it to tell an
-                // html version that has fallen behind its markdown
-                // (cloud-worker/src/documents.ts, `htmlBehind`), and a rename
-                // that restamped both would hide exactly that. The worker's
-                // own move keeps it too (commit.ts). Change both.
+                // `mtime` and `by` stay: they say when the content last
+                // changed and who changed it, and a move is not an edit — a
+                // document's Edited and Edited by. The document API reads
+                // `mtime` to tell an html version that has fallen behind its
+                // markdown (cloud-worker/src/documents.ts, `htmlBehind`), and
+                // a rename that restamped both would hide exactly that. The
+                // worker's own move keeps them too (commit.ts). Change both.
                 f.path = to.clone();
                 f.rev += 1;
-                f.by = ctx.signature.to_string();
             }
         }
 
