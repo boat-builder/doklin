@@ -1,6 +1,6 @@
 // The forms a tag is made and changed in. *New tag* asks for a name, what
-// it takes — values, one per line, or a day — what they mean, and (from a
-// note) which value or day the note gets. *Edit* renames the tag, renames,
+// it takes — values, one per line, a day, or a person — what they mean, and
+// (from a note) which value, day or person the note gets. *Edit* renames the tag, renames,
 // adds, removes and reorders its values (drag a value's handle, or ⌥↑ ⌥↓
 // in its field), says what they mean, and deletes the tag. A tag's kind is
 // never changed: the notes' lines would all turn marked. From a note's tags each is a dialog of its own
@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fillQuestion } from "./boards";
 import { useDismiss } from "./dismiss";
 import { WEEKDAYS, dateWords, dayNamed, isoDay, todayHere, weekdayOf } from "./docDates";
+import { peopleFor, type Person } from "./docPeople";
 import { TAGS_MAX, isChoiceTag, tagProblem, type TagDef, type TagKind } from "./tags";
 
 /** What *Edit* saves: the tag that was `from`, now `def`, with the values
@@ -41,7 +42,18 @@ function typed(name: string, values: string[], desc: string, kind?: TagKind): Ta
 const TAKES: { kind: TagKind | undefined; label: string }[] = [
   { kind: undefined, label: "Values" },
   { kind: "date", label: "A day" },
+  { kind: "person", label: "A person" },
 ];
+
+/** What a tag of a kind holds, said under the forms' fields. */
+const HOLDS: Partial<Record<TagKind, string>> = {
+  date: "A note holds one day for it, written in the note as 2026-12-20. Search finds the days before or after one: due:<today.",
+  person: "A note holds one person of the workspace for it, written in the note as their name. Search finds a person's notes: owner:me.",
+};
+
+/** Whom a person tag made from a note can name: the workspace's people,
+ *  and who can open the note (null: everyone). */
+export type TagPeople = { list: Person[]; readers: ReadonlySet<string> | null };
 
 /** A day typed in words, said back: "Friday, December 18, 2026". */
 const daySaid = (words: string): string | null => {
@@ -77,12 +89,20 @@ function DescField({
 }) {
   return (
     <div className="modal-field">
-      <div className="modal-field-label">{kind === "date" ? "What its day means" : "What the values mean"}</div>
+      <div className="modal-field-label">
+        {kind === "date" ? "What its day means" : kind === "person" ? "What the person is for" : "What the values mean"}
+      </div>
       <textarea
         className="modal-field-input tag-values-text"
         data-testid={testId}
         value={value}
-        placeholder={kind === "date" ? "The day it must be done by." : "Todo: nobody has started. Doing: somebody is on it. Done: finished."}
+        placeholder={
+          kind === "date"
+            ? "The day it must be done by."
+            : kind === "person"
+              ? "Who answers for it."
+              : "Todo: nobody has started. Doing: somebody is on it. Done: finished."
+        }
         rows={3}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
@@ -308,6 +328,7 @@ export function ShowAsBoardDialog({
 export function NewTagForm({
   list,
   forNote,
+  people,
   onSubmit,
   onCancel,
   onBusy,
@@ -315,7 +336,11 @@ export function NewTagForm({
   list: TagDef[];
   /** Made from a note's *+ Tag*: the note gets one of the values. */
   forNote: boolean;
-  onSubmit: (def: TagDef, value: string | null) => Promise<string | null>;
+  /** Whom a person tag made from a note can give it; absent where it can
+   *  name nobody (a note in no section). */
+  people?: TagPeople;
+  /** `person`: whom a person tag's value names. */
+  onSubmit: (def: TagDef, value: string | null, person?: Person) => Promise<string | null>;
   onCancel: () => void;
   onBusy?: (busy: boolean) => void;
 }) {
@@ -324,6 +349,9 @@ export function NewTagForm({
   const [valuesText, setValuesText] = useState("");
   const [desc, setDesc] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
+  // A person tag made from a note: whom the note gets, by id ("" nobody).
+  const [whom, setWhom] = useState("");
+  const offered = useMemo(() => (people ? peopleFor("", people.list, people.readers) : []), [people]);
   // A date tag made from a note: the day the note gets, in words.
   const [dayWords, setDayWords] = useState("today");
   const [tried, setTried] = useState(false);
@@ -340,14 +368,22 @@ export function NewTagForm({
     tagProblem(def, list) ?? (list.length >= TAGS_MAX ? `A workspace can have ${TAGS_MAX} tags at most.` : null) ?? noDay;
   // The note gets the first value until another is picked; a date tag's,
   // the day typed, if any.
-  const gets = kind === "date" ? day && isoDay(day) : chosen !== null && values.includes(chosen) ? chosen : (values[0] ?? null);
+  const person = kind === "person" ? offered.find((o) => o.person.id === whom)?.person : undefined;
+  const gets =
+    kind === "date"
+      ? day && isoDay(day)
+      : kind === "person"
+        ? (person?.name ?? null)
+        : chosen !== null && values.includes(chosen)
+          ? chosen
+          : (values[0] ?? null);
 
   const submit = async () => {
     setTried(true);
     if (problem || busy) return;
     setBusy(true);
     setError(null);
-    const failed = await onSubmit(def, forNote ? gets : null);
+    const failed = await onSubmit(def, forNote ? gets : null, forNote ? person : undefined);
     setBusy(false);
     if (failed) setError(failed);
   };
@@ -355,7 +391,8 @@ export function NewTagForm({
   return (
     <>
       <p className="cloud-hint">
-        A tag is a name and what a note can have for it: one of its values, or a day. Everyone in the workspace sees the same tags.
+        A tag is a name and what a note can have for it: one of its values, a day, or a person. Everyone in the workspace sees the
+        same tags.
       </p>
       <div className="modal-field">
         <div className="modal-field-label">Name</div>
@@ -403,7 +440,7 @@ export function NewTagForm({
           />
         </div>
       ) : (
-        <p className="cloud-hint">A note holds one day for it, written in the note as 2026-12-20. Search finds the days before or after one: due:&lt;today.</p>
+        <p className="cloud-hint">{HOLDS[kind]}</p>
       )}
       <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-new-desc" kind={kind} />
       {forNote && kind === "date" && (
@@ -419,6 +456,25 @@ export function NewTagForm({
             onChange={(e) => setDayWords(e.target.value)}
           />
           <p className="cloud-hint">{dayWords.trim() === "" ? "No day: the note gets the tag later." : (daySaid(dayWords) ?? noDay)}</p>
+        </div>
+      )}
+      {forNote && kind === "person" && (
+        <div className="modal-field">
+          <div className="modal-field-label">This note gets</div>
+          <select
+            className="modal-field-input"
+            data-testid="tag-new-person"
+            value={whom}
+            disabled={busy}
+            onChange={(e) => setWhom(e.target.value)}
+          >
+            <option value="">Nobody yet</option>
+            {offered.map(({ person: p, opens }) => (
+              <option key={p.id} value={p.id}>
+                {opens ? p.name : `${p.name} (can't open this note)`}
+              </option>
+            ))}
+          </select>
         </div>
       )}
       {forNote && kind === undefined && values.length > 0 && (
@@ -455,18 +511,20 @@ export function NewTagForm({
 export function NewTagDialog({
   list,
   forNote,
+  people,
   onSubmit,
   onClose,
 }: {
   list: TagDef[];
   forNote: boolean;
-  onSubmit: (def: TagDef, value: string | null) => Promise<string | null>;
+  people?: TagPeople;
+  onSubmit: (def: TagDef, value: string | null, person?: Person) => Promise<string | null>;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <TagShell title="New tag" busy={busy} onClose={onClose} testId="tag-new-dialog">
-      <NewTagForm list={list} forNote={forNote} onSubmit={onSubmit} onCancel={onClose} onBusy={setBusy} />
+      <NewTagForm list={list} forNote={forNote} people={people} onSubmit={onSubmit} onCancel={onClose} onBusy={setBusy} />
     </TagShell>
   );
 }
@@ -663,7 +721,9 @@ export function EditTagForm({
         </div>
       ) : (
         <p className="cloud-hint" data-testid="tag-edit-takes">
-          A note holds one day for it, written in the note as 2026-12-20.
+          {def.kind === "person"
+            ? "A note holds one person of the workspace for it, written in the note as their name."
+            : "A note holds one day for it, written in the note as 2026-12-20."}
         </p>
       )}
       <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-edit-desc" kind={def.kind} />

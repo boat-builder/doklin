@@ -72,7 +72,7 @@ struct BoardView: View {
                 filling = fillingNext
                 fillingNext = nil
             } content: {
-                NewTagSheet(list: workspace.tagList, forNote: false) { def, _ in
+                NewTagSheet(list: workspace.tagList, forNote: false, choiceOnly: true) { def, _, _ in
                     if let failed = await workspace.createTag(def, value: nil, on: nil) { return failed }
                     fillingNext = model.fill(by: def)
                     if fillingNext == nil { await model.group(by: def.name) }

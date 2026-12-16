@@ -82,9 +82,15 @@ async function mirrored<T>(at: string, still: string): Promise<T> {
 async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<SearchResults> {
   // A tag token rides as `tag=name:value`, how it compares before the value
   // (`due:<=2026-12-20`, `status:!=Done`), or `tag=name` for a note that has
-  // the tag at all: a name never holds a colon (src/tags.ts).
+  // the tag at all: a name never holds a colon (src/tags.ts). A person tag's
+  // asking for this person is `me`, which the worker reads as whoever asks,
+  // since their name may be another's too.
+  const me = ws.me;
   const tagged = tags
-    .map((t) => `&tag=${encodeURIComponent(t.value === null ? t.name : `${t.name}:${t.op ?? ""}${t.value}`)}`)
+    .map((t) => {
+      const value = t.person !== undefined && t.person === me ? "me" : t.value;
+      return `&tag=${encodeURIComponent(value === null ? t.name : `${t.name}:${t.op ?? ""}${value}`)}`;
+    })
     .join("");
   const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}`;
   const needle = query.toLowerCase();

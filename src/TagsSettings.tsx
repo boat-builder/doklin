@@ -102,8 +102,8 @@ export default function TagsSettings({
                     )}
                   </div>
                   <div className="tags-page-values">
-                    {def.kind === "date" ? (
-                      <span className="tags-page-takes">A day</span>
+                    {def.kind === "date" || def.kind === "person" ? (
+                      <span className="tags-page-takes">{def.kind === "date" ? "A day" : "A person"}</span>
                     ) : (
                       def.values.map((v) => (
                         <span className="tag-chip is-value" key={v}>

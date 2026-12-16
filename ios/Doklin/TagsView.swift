@@ -64,8 +64,8 @@ private struct TagListRow: View {
             Text(def.name)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.text1)
-            if def.isDate {
-                Text("A day")
+            if def.isDate || def.kind == .person {
+                Text(def.isDate ? "A day" : "A person")
                     .font(.subheadline)
                     .foregroundStyle(Theme.text2)
             }

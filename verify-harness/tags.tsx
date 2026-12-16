@@ -3,8 +3,10 @@
 // list, one with other frontmatter beside its tags, and one with none. The
 // list is the status's, as a Mac's engine says it, and changed the way the
 // engine changes it (src/tags.ts's rules and `withTag`). The search reads
-// tags the way the Mac's does (src-tauri/src/tags.rs), through the same
-// rules in TypeScript. Nothing is kept: a reload starts again.
+// tags the way the Mac's does (the engine's `matches_tags`), through the
+// same rules in TypeScript, a person tag's by the note's person records. Its
+// people: you, Maya Chen, two Sam Lees and Bo, who was removed. Nothing is
+// kept: a reload starts again.
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "../src/App";
@@ -21,6 +23,8 @@ import {
   type Rev,
   type TreeNode,
 } from "../src/backend";
+import type { DirectoryPerson } from "../src/cloud";
+import { parseEntityMeta } from "../src/metaFile";
 import { TAGS_MAX, matchesTags, tagProblem, withTag, withoutTag, type TagDef } from "../src/tags";
 
 const ROOT = "/Team notes";
@@ -190,7 +194,7 @@ const documents: Documents = {
     const out = [];
     for (const [path, f] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (!path.startsWith(`${root}/`) || !isMd(path)) continue;
-      if (!matchesTags(f.text, tags)) continue;
+      if (!matchesTags(f.text, tags, f.meta ? parseEntityMeta(f.meta).people : [])) continue;
       const name = baseName(path);
       if (!q) {
         out.push({ path, name, named: false, matches: [] });
@@ -222,6 +226,13 @@ let connected = true;
 let tags: TagDef[] = [
   { name: "Status", values: ["Todo", "Doing", "Done"], desc: "Where a piece of work is." },
   { name: "Priority", values: ["p1", "p2", "p3"], desc: "How soon it matters: p1 first." },
+];
+const DIRECTORY: DirectoryPerson[] = [
+  { id: "m-you", name: "You", person: null, workspaceAgent: false, gone: false },
+  { id: "m-maya", name: "Maya Chen", person: null, workspaceAgent: false, gone: false },
+  { id: "m-sam1", name: "Sam Lee", person: null, workspaceAgent: false, gone: false },
+  { id: "m-sam2", name: "Sam Lee", person: null, workspaceAgent: false, gone: false },
+  { id: "m-bo", name: "Bo", person: null, workspaceAgent: false, gone: true },
 ];
 const statusListeners = new Set<(statuses: CloudStatus[]) => void>();
 const statusNow = (): CloudStatus[] =>
@@ -271,6 +282,7 @@ const cloud = new Proxy({} as Cloud, {
     }
     if (name.startsWith("on")) return () => () => {};
     if (name === "setActivity") return async () => {};
+    if (name === "directory") return async () => DIRECTORY;
     if (name === "setTag") {
       return async (_root: string, at: string, def: TagDef) => {
         const was = tags.find((d) => same(d.name, at));

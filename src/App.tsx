@@ -181,8 +181,8 @@ import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
 import { splitFrontmatter } from "./frontmatter";
-import { TAGS_MAX, keyedLines, writeTag, type TagDef, type TagFilter } from "./tags";
-import { TagsRow } from "./TagsRow";
+import { TAGS_MAX, keyedLines, personTagMentions, writeTag, type TagDef, type TagFilter } from "./tags";
+import { TagsRow, type RowPeople } from "./TagsRow";
 import { EditTagDialog, NewTagDialog, ShowAsBoardDialog, type TagEdit } from "./TagDialogs";
 import TagsSettings from "./TagsSettings";
 import Board from "./Board";
@@ -255,6 +255,7 @@ const PART_LABEL: Record<DocumentPart, string> = { rendition: "HTML version", me
 // A sidecar's text as the records it holds; null (the document has none yet)
 // is no records.
 const NO_RECENT: string[] = [];
+const NO_PEOPLE: Person[] = [];
 const NO_STEPS: Steps = { back: [], forward: [] };
 
 // Two lists of records as one, a record's id once: `next`'s where both
@@ -1542,8 +1543,8 @@ export default function App() {
   // orphaned bodies whose marker is still missing from the given hybrid
   // markdown. Its text's link records are this save's (`links`, from the
   // editor), and so are its text's person records (`people`), each beside
-  // the ones its comments use. Undefined for a document that has no meta
-  // and needs none.
+  // the ones its comments and its person tags use. Undefined for a document
+  // that has no meta and needs none.
   const metaWithMdThreads = useCallback(
     async (
       target: string,
@@ -1562,7 +1563,7 @@ export default function App() {
         mthreads: kept,
         tcols: base.tcols,
         links: sidecarLinks(links, bodies, base.links, target),
-        people: peopleForSidecar(people, bodies, base.people, peopleRef.current),
+        people: peopleForSidecar(people, [...bodies, ...personTagMentions(hybridMd, tagListRef.current)], base.people, peopleRef.current),
         foreign: base.foreign,
       };
       return metaIsEmpty(out) && !exists ? undefined : serializeEntityMeta(out);
@@ -1703,16 +1704,18 @@ export default function App() {
   // would clobber each other's records.
   // Its link and person records: every one there is while the document has
   // text (which only a save of the text reads), with the ones its comments
-  // use, and for a page with no markdown, the ones its comments use.
+  // and its person tags use, and for a page with no markdown, the ones its
+  // comments use.
   const composeActiveMeta = useCallback((): EntityMeta => {
     const mthreads = [...mdThreadsRef.current, ...mdOrphansRef.current];
     const bodies = bodiesOf(htmlThreadsRef.current, mthreads);
+    const named = pathRef.current ? personTagMentions(frontmatterRef.current, tagListRef.current) : [];
     return {
       hthreads: htmlThreadsRef.current,
       mthreads,
       tcols: tableWidthsRef.current,
       links: sidecarLinks(pathRef.current ? null : [], bodies, metaLinksRef.current, pathRef.current ?? htmlPathRef.current),
-      people: peopleForSidecar(pathRef.current ? null : [], bodies, metaPeopleRef.current, peopleRef.current),
+      people: peopleForSidecar(pathRef.current ? null : [], [...bodies, ...named], metaPeopleRef.current, peopleRef.current),
       foreign: metaForeignRef.current,
     };
   }, [sidecarLinks]);
@@ -1763,7 +1766,7 @@ export default function App() {
         const kept = [...mthreads, ...mdOrphansRef.current.filter(stillOrphan)];
         const bodies = bodiesOf(htmlThreadsRef.current, kept);
         links = sidecarLinks(textLinks, bodies, metaLinksRef.current, target);
-        people = peopleForSidecar(said, bodies, metaPeopleRef.current, peopleRef.current);
+        people = peopleForSidecar(said, [...bodies, ...personTagMentions(head, tagListRef.current)], metaPeopleRef.current, peopleRef.current);
         const next: EntityMeta = { ...composeActiveMeta(), mthreads: kept, links, people };
         if (!metaIsEmpty(next) || htmlSidecarExistsRef.current) meta = serializeEntityMeta(next);
         // Until this save is down, a meta-only write keeps the records of
@@ -7196,13 +7199,21 @@ export default function App() {
           savingRef.current = writeToDisk(path, currentMarkdownRef.current);
         } else {
           // Nothing typed: the block goes in front of the body as the disk
-          // has it, never the editor's rendering of it.
+          // has it, never the editor's rendering of it. A person tag set or
+          // cleared takes the sidecar with it, its records with the ones the
+          // tags now use, somebody just picked among them.
+          const tagged = personTagMentions(head, tagListRef.current);
+          const touched = tagged.join("\n") !== personTagMentions(diskHeadRef.current, tagListRef.current).join("\n");
+          const next = touched ? composeActiveMeta() : null;
+          const meta = next && (!metaIsEmpty(next) || htmlSidecarExistsRef.current) ? serializeEntityMeta(next) : undefined;
           savingRef.current = (async () => {
             try {
-              const saved = await backend.documents.save(path, { text: head + lastDiskMdRef.current }, snapshotRef.current);
+              const saved = await backend.documents.save(path, { text: head + lastDiskMdRef.current, meta }, snapshotRef.current);
               if (pathRef.current === path && saved.rev) {
                 snapshotRef.current = saved.rev;
                 diskHeadRef.current = head;
+                if (next) adoptPersonRecords(next.people);
+                if (meta !== undefined) htmlSidecarExistsRef.current = true;
               }
             } catch (e) {
               if (pathRef.current !== path) return;
@@ -7242,7 +7253,7 @@ export default function App() {
       }
       return `${name} kept changing while its tags were saved. Try again in a moment.`;
     },
-    [catchUpWithEditor, writeToDisk, setSplitState],
+    [catchUpWithEditor, writeToDisk, setSplitState, composeActiveMeta, adoptPersonRecords],
   );
 
   const setActiveTag = useCallback(
@@ -7258,6 +7269,28 @@ export default function App() {
     [rewriteNote, pushToast],
   );
 
+  // A person picked for one of the active note's person tags: their record
+  // filed as a comment's pick files it, with what that tells the author,
+  // then the tag set to their name, which the write takes the record with.
+  const pickedForTag = useCallback(
+    (tag: string, person: Person) => {
+      pickedInComment(person);
+      setActiveTag(tag, person.name);
+    },
+    [pickedInComment, setActiveTag],
+  );
+  const activeTagPeople = useMemo(
+    (): RowPeople | undefined =>
+      activeLinks.people ? { list: activeLinks.people, readers: activeLinks.readers, records: personRecords, onPick: pickedForTag } : undefined,
+    [activeLinks, personRecords, pickedForTag],
+  );
+  const companionTagPeople = useMemo(
+    (): RowPeople | undefined =>
+      companionLinks.people && companionPeopleSaid
+        ? { list: companionLinks.people, readers: companionLinks.readers, records: companionPeopleSaid }
+        : undefined,
+    [companionLinks, companionPeopleSaid],
+  );
   // A board's card moved to another column (or made by its "+ New", or
   // given the tag's first value as the board was made): the note's tag,
   // written as a tag chip writes it.
@@ -7347,10 +7380,13 @@ export default function App() {
   );
 
   // A new tag, at the end of the list; from a note, the note gets `value`.
+  // `person`: whom a person tag made from the open note names, filed as a
+  // pick is.
   const createTag = useCallback(
-    async (def: TagDef, value: string | null, note: string | null): Promise<string | null> => {
+    async (def: TagDef, value: string | null, note: string | null, person?: Person): Promise<string | null> => {
       const failed = await changeTagList((root) => backend.cloud.setTag(root, def.name, def));
       if (failed) return failed;
+      if (person && note === pathRef.current) pickedInComment(person);
       if (note && value !== null) {
         const unset = await rewriteNote(note, (text) => writeTag(text, def.name, { name: def.name, value }));
         if (unset) return unset;
@@ -7373,7 +7409,7 @@ export default function App() {
       }
       return null;
     },
-    [changeTagList, rewriteNote, makeBoard, pushToast],
+    [changeTagList, rewriteNote, makeBoard, pushToast, pickedInComment],
   );
 
   // A notice that counts as it goes: its text changes in place.
@@ -7707,6 +7743,7 @@ export default function App() {
               onNewTag={() => setTagDialog({ kind: "new", note: paneTab.path })}
               onEditTag={editTagNamed}
               addToken={addTagToken}
+              people={focused || isMirror ? activeTagPeople : companionTagPeople}
             />
           )}
           {editorHere && (
@@ -8077,6 +8114,8 @@ export default function App() {
           onBackToFiles={() => setSidebarMode("files")}
           focusToken={wsFocusToken}
           tagList={tagList}
+          people={workspacePeople ?? NO_PEOPLE}
+          me={workspacePeople?.find((p) => p.id === meId) ?? null}
         />
       )}
       {showSidebar && libraryDir && sidebarMode === "deleted" && (versionStore || sharing) && (
@@ -8266,8 +8305,9 @@ export default function App() {
         <NewTagDialog
           list={tagList}
           forNote={tagDialog.note !== null}
-          onSubmit={async (def, value) => {
-            const failed = await createTag(def, value, tagDialog.note);
+          people={tagDialog.note !== null && tagDialog.note === activeFilePath ? activeTagPeople : undefined}
+          onSubmit={async (def, value, person) => {
+            const failed = await createTag(def, value, tagDialog.note, person);
             if (!failed) setTagDialog(null);
             return failed;
           }}

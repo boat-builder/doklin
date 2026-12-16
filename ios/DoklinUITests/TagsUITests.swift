@@ -4,7 +4,8 @@
 // Settings' Tags, which lists the tag, and that value renamed there, which
 // changes the note to match; the note found by its tag in Search; and a
 // tag that takes a day, made from the note, shown as "Dec 16" and set to
-// tomorrow from its chip.
+// tomorrow from its chip; and a tag that takes a person, made from the note
+// for nobody yet, then set to the person at this iPhone from Tag.
 
 import XCTest
 
@@ -83,5 +84,20 @@ final class TagsUITests: UITestCase {
         let year = sameYear ? "" : ", \(Calendar.current.component(.year, from: tomorrow))"
         expect(app.buttons["Due, \(short.string(from: tomorrow))\(year)"], "the chip, with tomorrow")
         record("a date tag, set")
+
+        // A tag that takes a person: made from the note for nobody yet,
+        // then set from Tag to the person at this iPhone.
+        expect(marked("tag-add"), "Tag beside the chips").tap()
+        expect(app.buttons["New tag…"], "New tag… under Tag").tap()
+        type("Lead", into: expect(marked("tag-name"), "the new tag's name field"))
+        expect(app.buttons["A person"], "A person, for what it takes").tap()
+        XCTAssertFalse(marked("tag-values").exists, "a tag that takes a person has no values")
+        record("a person tag, being made")
+        marked("tag-create").tap()
+        expect(marked("tag-add"), "Tag beside the chips").tap()
+        expect(app.buttons["Lead"], "Lead under Tag, which the note lacks").tap()
+        expect(app.buttons["Me"], "Me under Lead").tap()
+        expect(app.buttons["Lead, Sherin"], "the chip, with the person at this iPhone")
+        record("a person tag, set")
     }
 }

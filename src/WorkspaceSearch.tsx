@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backend, type FileMatches } from "./backend";
 import { todayHere } from "./docDates";
-import { searchQuery, type TagDef, type TagFilter } from "./tags";
+import type { Person } from "./docPeople";
+import { personFilters, searchQuery, type TagDef, type TagFilter } from "./tags";
 
 type Props = {
   root: string;
@@ -19,6 +20,10 @@ type Props = {
   // The workspace's tags: a `status:Doing` in the query is a tag token
   // when Status is one of them (src/tags.ts).
   tagList: TagDef[];
+  // Whom a person tag's token can name, `me` the person searching: the
+  // token then asks for that person, whatever name a note's line says.
+  people: Person[];
+  me: Person | null;
 };
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -34,6 +39,8 @@ export default function WorkspaceSearch({
   onBackToFiles,
   focusToken,
   tagList,
+  people,
+  me,
 }: Props) {
   const [results, setResults] = useState<FileMatches[]>([]);
   // Documents that matched beyond the ones listed.
@@ -54,7 +61,7 @@ export default function WorkspaceSearch({
   // backends never read the tag list.
   const split = useMemo(() => searchQuery(query, tagList, todayHere()), [query, tagList]);
   const words = split.text;
-  const tagKey = JSON.stringify(split.tags);
+  const tagKey = JSON.stringify(personFilters(split.tags, tagList, people, me));
 
   // Debounced search whenever the query, case-sensitivity, or workspace changes.
   useEffect(() => {

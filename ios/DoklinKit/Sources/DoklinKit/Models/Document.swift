@@ -98,6 +98,21 @@ public final class DocumentModel {
         return (member, now.name, now.gone)
     }
 
+    /// What picking `person` for one of the note's person tags tells the
+    /// author, as a comment's pick does (`CommentsModel.notice`): another
+    /// person of their name is filed here already, so the tag means them;
+    /// or they can't open the note, with whether it can be shared with them.
+    public func notice(onTagging person: MentionPerson) -> (text: String, share: Bool)? {
+        let name = JSString(Mentions.fold(person.name))
+        if let held = people.first(where: { $0.id == name }), held.member.string != person.id {
+            return (Mentions.sameNameNotice(person), false)
+        }
+        if !Mentions.canOpen(person, readers: workspace.readers(of: path)) {
+            return (Mentions.cannotOpenNotice(person), workspace.shareable(ShareTarget(path: path, isFolder: false)))
+        }
+        return nil
+    }
+
     /// What its *Frontmatter* disclosure shows: the block, unless it holds
     /// the note's tags alone.
     public var otherFrontmatter: String? {

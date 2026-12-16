@@ -26,8 +26,11 @@ struct TagSheetView: View {
     var body: some View {
         switch sheet {
         case .new(let note):
-            NewTagSheet(list: workspace.tagList, forNote: note != nil) { def, value in
-                await workspace.createTag(def, value: value, on: note)
+            NewTagSheet(
+                list: workspace.tagList, forNote: note != nil,
+                people: note.map { Mentions.offered(for: "", people: workspace.mentionable, readers: workspace.readers(of: $0)) } ?? []
+            ) { def, value, person in
+                await workspace.createTag(def, value: value, on: note, person: person)
             }
         case .edit(let def):
             EditTagSheet(def: def, list: workspace.tagList) { edit in
@@ -64,7 +67,9 @@ private struct DescField: View {
     var body: some View {
         Section {
             TextField(
-                kind == .date ? "The day it must be done by." : "Todo: nobody has started. Doing: somebody is on it. Done: finished.",
+                kind == .date
+                    ? "The day it must be done by."
+                    : kind == .person ? "Who answers for it." : "Todo: nobody has started. Doing: somebody is on it. Done: finished.",
                 text: $desc,
                 axis: .vertical
             )
@@ -72,7 +77,7 @@ private struct DescField: View {
             .disabled(busy)
             .accessibilityIdentifier("tag-desc")
         } header: {
-            Text(kind == .date ? "What its day means" : "What the values mean")
+            Text(kind == .date ? "What its day means" : kind == .person ? "What the person is for" : "What the values mean")
         } footer: {
             Text("People see it in Settings, and agents read it with the tags.")
         }
@@ -89,17 +94,25 @@ private func typed(_ name: String, _ values: [String], _ desc: String, _ kind: T
 /// What a date tag holds, said in both sheets.
 private let takesADay = "A note holds one day for it, written in the note as 2026-12-20. Search finds the days before or after one: due:<today."
 
-/// *New tag*: a name, what it takes — values, one per line, or a day — what
-/// they mean, and (from a note) which value or day the note gets — as the
-/// Mac asks (src/TagDialogs.tsx). The sheet only asks and says what's wrong
-/// with what was typed; `create` writes, and answers why it couldn't in a
-/// sentence. `choiceOnly`: a tag for a board's columns, which a day makes
-/// none of.
+/// What a person tag holds, said in both sheets.
+private let takesAPerson =
+    "A note holds one person of the workspace for it, written in the note as their name. Search finds a person's notes: owner:me."
+
+/// *New tag*: a name, what it takes — values, one per line, a day, or a
+/// person — what they mean, and (from a note) which value, day or person
+/// the note gets — as the Mac asks (src/TagDialogs.tsx). The sheet only
+/// asks and says what's wrong with what was typed; `create` writes, with
+/// the person picked for a person tag, and answers why it couldn't in a
+/// sentence. `choiceOnly`: a tag for a board's columns, which a day or a
+/// person makes none of.
 struct NewTagSheet: View {
     let list: [TagDef]
     let forNote: Bool
     var choiceOnly = false
-    let create: (TagDef, String?) async -> String?
+    /// Whom a person tag made from a note can give it, those who can open
+    /// it first.
+    var people: [(person: MentionPerson, opens: Bool)] = []
+    let create: (TagDef, String?, MentionPerson?) async -> String?
 
     @State private var name = ""
     @State private var kind: TagKind?
@@ -108,6 +121,8 @@ struct NewTagSheet: View {
     @State private var valuesText = ""
     @State private var desc = ""
     @State private var chosen: String?
+    /// A person tag made from a note: whom the note gets, by id ("" nobody).
+    @State private var whom = ""
     @State private var tried = false
     @State private var failure: String?
     @State private var busy = false
@@ -119,10 +134,12 @@ struct NewTagSheet: View {
 
     private var def: TagDef { typed(name, kind == nil ? values : [], desc, kind) }
     private var problem: String? { Tags.tagProblem(def, list: list) }
+    private var person: MentionPerson? { kind == .person ? people.first { $0.person.id == whom }?.person : nil }
     /// The note gets the first value until another is picked; a date tag's,
-    /// the day picked.
+    /// the day picked; a person tag's, the person picked, if any.
     private var gets: String? {
         if kind == .date { return Dates.iso(Dates.day(of: day)) }
+        if kind == .person { return person?.name }
         return chosen.flatMap { values.contains($0) ? $0 : nil } ?? values.first
     }
 
@@ -131,7 +148,7 @@ struct NewTagSheet: View {
             Form {
                 Section {
                 } header: {
-                    Intro("A tag is a name and what a note can have for it: one of its values, or a day. Everyone in the workspace sees the same tags.")
+                    Intro("A tag is a name and what a note can have for it: one of its values, a day, or a person. Everyone in the workspace sees the same tags.")
                 }
                 Section("Name") {
                     TextField("Status", text: $name)
@@ -144,6 +161,7 @@ struct NewTagSheet: View {
                         Picker("It takes", selection: $kind) {
                             Text("Values").tag(TagKind?.none)
                             Text("A day").tag(TagKind?.some(.date))
+                            Text("A person").tag(TagKind?.some(.person))
                         }
                         .pickerStyle(.segmented)
                         .disabled(busy)
@@ -161,7 +179,7 @@ struct NewTagSheet: View {
                 } else {
                     Section {
                     } footer: {
-                        Text(takesADay)
+                        Text(kind == .person ? takesAPerson : takesADay)
                     }
                 }
                 DescField(desc: $desc, busy: busy, kind: kind)
@@ -170,6 +188,18 @@ struct NewTagSheet: View {
                         DatePicker("This note gets", selection: $day, displayedComponents: .date)
                             .disabled(busy)
                             .accessibilityIdentifier("tag-gets-day")
+                    }
+                }
+                if forNote, kind == .person {
+                    Section {
+                        Picker("This note gets", selection: $whom) {
+                            Text("Nobody yet").tag("")
+                            ForEach(people, id: \.person.id) { offer in
+                                Text(offer.opens ? offer.person.name : "\(offer.person.name) (can't open this note)").tag(offer.person.id)
+                            }
+                        }
+                        .disabled(busy)
+                        .accessibilityIdentifier("tag-gets-person")
                     }
                 }
                 if forNote, kind == nil, !values.isEmpty {
@@ -220,8 +250,9 @@ struct NewTagSheet: View {
         failure = nil
         let def = self.def
         let value = forNote ? gets : nil
+        let person = forNote ? person : nil
         Task {
-            let failed = await create(def, value)
+            let failed = await create(def, value, person)
             busy = false
             if let failed { failure = failed } else { dismiss() }
         }
@@ -325,7 +356,7 @@ struct EditTagSheet: View {
                     Section {
                     } footer: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(takesADay)
+                            Text(def.kind == .person ? takesAPerson : takesADay)
                             if renamesTag {
                                 Text("Every note you can open with a \(def.name) tag is changed to match.")
                                     .accessibilityIdentifier("tag-edit-effect")
@@ -476,7 +507,7 @@ struct ShowAsBoardSheet: View {
                 filling = fillingNext
                 fillingNext = nil
             } content: {
-                NewTagSheet(list: workspace.tagList, forNote: false, choiceOnly: true) { def, _ in
+                NewTagSheet(list: workspace.tagList, forNote: false, choiceOnly: true) { def, _, _ in
                     if let failed = await workspace.createTag(def, value: nil, on: nil) { return failed }
                     fillingNext = await workspace.fill(dir, by: def)
                     return fillingNext == nil ? await made(def.name, filling: nil) : nil

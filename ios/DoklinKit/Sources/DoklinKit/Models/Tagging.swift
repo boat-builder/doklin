@@ -138,11 +138,30 @@ extension Workspace {
     }
 
     /// *New tag*: the tag goes at the end of the list, then, when it was
-    /// made from a note, that note gets `value`.
-    public func createTag(_ def: TagDef, value: String?, on note: String?) async -> String? {
+    /// made from a note, that note gets `value` — a person tag's, the name
+    /// of `person`, whose record the note files.
+    public func createTag(_ def: TagDef, value: String?, on note: String?, person: MentionPerson? = nil) async -> String? {
         if let failed = await changeList({ try await setTag(at: def.name, def) }) { return failed }
         guard let note, let value else { return nil }
+        if let person, let failed = await file(person, on: note) { return failed }
         return await rewrite(note) { Tags.writeTag($0, at: def.name, tag: (name: def.name, value: value)) }
+    }
+
+    /// File `person`'s record in the sidecar of `note`, before a person tag
+    /// of it names them (`MetaFile.withTagged`). Nil when it was, else why
+    /// not.
+    private func file(_ person: MentionPerson, on note: String) async -> String? {
+        let sidecar = DocLinks.metaFile(of: note)
+        let picked = PersonRecord(id: JSString(Mentions.fold(person.name)), member: JSString(person.id))
+        do {
+            // A sidecar that is there but can't be read is never written over.
+            let onDisk = files.exists(sidecar) ? try files.text(sidecar) : nil
+            guard let next = MetaFile.withTagged(onDisk, named: [], picked: [picked], directory: mentionable) else { return nil }
+            await wrote(try files.write(sidecar, Data(next.utf8)))
+            return nil
+        } catch {
+            return (error as? DoklinError)?.message ?? error.localizedDescription
+        }
     }
 
     /// *Delete tag*: it leaves the list, and notes keep their line, which

@@ -10,6 +10,14 @@ struct TagActions {
     var set: (String, String?) -> Void
     /// *Pick a day…*, for a date tag: the calendar, on the note's day.
     var pickDay: (String) -> Void
+    /// A person tag set to somebody: the person picked, whose record the
+    /// note files.
+    var setPerson: (String, MentionPerson) -> Void
+    /// *Pick a person…*, for a person tag: the people, to find one.
+    var pickPerson: (String) -> Void
+    /// The person at this iPhone, whom *Me* sets a person tag to; nil
+    /// where they are no person of the workspace.
+    var me: MentionPerson?
     /// *New tag…*, from a note: the note gets one of its values.
     var newTag: () -> Void
     /// *Edit Status…*: the tag's sheet.
@@ -19,14 +27,18 @@ struct TagActions {
 /// A note's tags, right below its title, as the Mac shows them
 /// (src/TagsRow.tsx): a chip per tag in the list's order, then *Tag*. A
 /// chip's menu sets the value (a date tag's: today, tomorrow, or a day from
-/// the calendar), removes the tag or edits it; *Tag* offers the tags the
-/// note lacks, and *New tag…*. A value the list lacks, or a date tag's line
-/// that isn't a day, shows dashed; a day shows as "Dec 20". A note with no
-/// tags has no row: *Add tag* is in its More menu.
+/// the calendar; a person tag's: me, or a person found in a list), removes
+/// the tag or edits it; *Tag* offers the tags the note lacks, and *New
+/// tag…*. A value the list lacks, or a date tag's line that isn't a day,
+/// shows dashed; a day shows as "Dec 20"; a person as their name now, grey
+/// once removed. A note with no tags has no row: *Add tag* is in its More
+/// menu.
 struct TagsRow: View {
     let tags: [NoteTag]
     let list: [TagDef]
     var actions: TagActions?
+    /// Whom a person tag names, by their name now (`DocumentModel.person`).
+    var person: (NoteTag) -> (name: String, gone: Bool)? = { _ in nil }
 
     var body: some View {
         if !tags.isEmpty {
@@ -37,11 +49,11 @@ struct TagsRow: View {
                         Menu {
                             TagMenus.values(of: def, current: tag, actions: actions)
                         } label: {
-                            TagChip(tag: tag, def: def)
+                            TagChip(tag: tag, def: def, person: person(tag))
                         }
                         .accessibilityIdentifier("tag-\(tag.name)")
                     } else {
-                        TagChip(tag: tag, def: def)
+                        TagChip(tag: tag, def: def, person: person(tag))
                             .accessibilityIdentifier("tag-\(tag.name)")
                     }
                 }
@@ -65,18 +77,20 @@ struct TagsRow: View {
 }
 
 /// One tag, as a chip: its name muted, then its value — a date tag's day
-/// as "Dec 20".
+/// as "Dec 20", a person tag's person by their name now, grey once they
+/// were removed.
 struct TagChip: View {
     let tag: NoteTag
     let def: TagDef?
+    var person: (name: String, gone: Bool)?
 
-    private var value: String { Tags.shown(def, tag, today: Dates.today()) }
+    private var value: String { person?.name ?? Tags.shown(def, tag, today: Dates.today()) }
     private var why: String { def?.isDate == true ? "not a day" : "not one of its values" }
 
     var body: some View {
         HStack(spacing: 5) {
             Text(tag.name).foregroundStyle(Theme.text3)
-            Text(value).foregroundStyle(Theme.text1)
+            Text(value).foregroundStyle(person?.gone == true ? Theme.text3 : Theme.text1)
         }
         .font(.subheadline)
         .lineLimit(1)
@@ -107,6 +121,8 @@ enum TagMenus {
         }
         if def.isDate {
             days(of: def, actions: actions)
+        } else if def.kind == .person {
+            people(of: def, actions: actions)
         } else {
             Picker(def.name, selection: Binding<String?>(
                 get: { current.known ? current.value : nil },
@@ -138,6 +154,8 @@ enum TagMenus {
             Menu(def.name) {
                 if def.isDate {
                     days(of: def, actions: actions)
+                } else if def.kind == .person {
+                    people(of: def, actions: actions)
                 } else {
                     ForEach(def.values, id: \.self) { value in
                         Button(value) { actions.set(def.name, value) }
@@ -167,6 +185,89 @@ extension TagMenus {
         } label: {
             Label("Pick a day…", systemImage: "calendar")
         }
+    }
+}
+
+extension TagMenus {
+    /// A person tag's people: me, or one found in the list.
+    @ViewBuilder static func people(of def: TagDef, actions: TagActions) -> some View {
+        if let me = actions.me {
+            Button("Me") { actions.setPerson(def.name, me) }
+        }
+        Button {
+            actions.pickPerson(def.name)
+        } label: {
+            Label("Pick a person…", systemImage: "person")
+        }
+    }
+}
+
+/// *Pick a person…* asked for a person tag: its name, and whom the note's
+/// line names now.
+struct PersonPick: Identifiable {
+    let name: String
+    let current: String?
+    var id: String { name }
+}
+
+/// A person tag's people, over a note, to find one in: those who can open
+/// the note first. A name two people have says so, and so does somebody who
+/// can't open the note.
+struct PersonSheet: View {
+    let name: String
+    let current: String?
+    let people: [MentionPerson]
+    let readers: Set<String>?
+    let pick: (MentionPerson) -> Void
+
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var twice: [String: Int] {
+        var seen: [String: Int] = [:]
+        for p in people where !p.gone { seen[Mentions.fold(p.name), default: 0] += 1 }
+        return seen
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(Mentions.offered(for: query, people: people, readers: readers), id: \.person.id) { offer in
+                Button {
+                    pick(offer.person)
+                    dismiss()
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(offer.person.name).foregroundStyle(Theme.text1)
+                            if (twice[Mentions.fold(offer.person.name)] ?? 0) > 1 {
+                                Text("Two people have this name").font(.footnote).foregroundStyle(Theme.text3)
+                            } else if !offer.opens {
+                                Text("Can't open this note").font(.footnote).foregroundStyle(Theme.text3)
+                            }
+                        }
+                        Spacer()
+                        if offer.person.id == current {
+                            Image(systemName: "checkmark").foregroundStyle(Theme.text2)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("tag-person-\(offer.person.name)")
+            }
+            .overlay {
+                if Mentions.offered(for: query, people: people, readers: readers).isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a person")
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

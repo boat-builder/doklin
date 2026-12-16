@@ -14,7 +14,9 @@
 // the tags and what their values mean, makes and changes one; a deleted
 // tag's lines stay as plain frontmatter; a change from elsewhere to the
 // open note's block shows without a reload; an html document has no tags;
-// and a folder that isn't connected has none.
+// a tag that takes a day, and one that takes a person, picked from the
+// workspace's people and found by whom it means; and a folder that isn't
+// connected has none.
 //
 // `PORT` picks the vite server (default 1420).
 import { chromium } from "playwright";
@@ -481,6 +483,60 @@ await poll(async () => (await chips().count()) === 2);
   await poll(async () => (await names()).length > 0 && !(await names()).includes("Roadmap"));
   step("search finds the days before or after one, and the notes with another value", true);
   await input.press("Escape");
+}
+
+/* 14b — a person tag: made from a note as one that takes a person, which
+         the note gets; its chip's menu finds the people, says a name two
+         have, and a pick writes the name and files whom it means; search
+         for me goes by that, whatever the line says. */
+{
+  await open(`${ROOT}/Roadmap.md`, "Roadmap");
+  await poll(async () => (await chips().count()) === 2);
+  await pane().locator('[data-testid="tag-add"]').click();
+  await menuItem("New tag…").click();
+  const dialog = page.locator('[data-testid="tag-new-dialog"]');
+  await dialog.locator('[data-testid="tag-new-name"]').fill("Owner");
+  await dialog.locator('[data-testid="tag-new-kind-person"]').click();
+  const offered = await dialog.locator('[data-testid="tag-new-person"] option').allTextContents();
+  await dialog.locator('[data-testid="tag-new-person"]').selectOption("m-maya");
+  await dialog.locator('[data-testid="tag-new-create"]').click();
+  await poll(async () => (await chipTexts()).includes("Owner Maya Chen"));
+  const made = await text(`${ROOT}/Roadmap.md`);
+  const filed = await page.evaluate((p) => window.__tags.doc(p)?.meta ?? "", `${ROOT}/Roadmap.md`);
+  await chip("Owner").click();
+  await poll(async () => (await menu().locator('[data-testid="tag-person-find"]').count()) === 1);
+  await menu().locator('[data-testid="tag-person-find"]').fill("sam");
+  const sams = await menu()
+    .locator(".tag-menu-item")
+    .evaluateAll((els) => els.map((el) => [...el.querySelectorAll(".tag-menu-label, .tag-menu-hint")].map((s) => s.firstChild?.textContent?.trim()).join(" · ")));
+  await menu().locator('[data-testid="tag-person-find"]').fill("you");
+  await page.keyboard.press("Enter");
+  await poll(async () => (await chipTexts()).includes("Owner You"));
+  const mine = await page.evaluate((p) => window.__tags.doc(p)?.meta ?? "", `${ROOT}/Roadmap.md`);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+F" : "Control+Shift+F");
+  const input = page.locator(".ws-search-input");
+  await poll(async () => (await input.count()) === 1);
+  const names = () => page.locator(".ws-result-file-name").evaluateAll((els) => els.map((el) => el.innerText));
+  await input.fill("owner:me");
+  await poll(async () => JSON.stringify(await names()) === JSON.stringify(["Roadmap"]));
+  await input.fill('owner:"maya chen"');
+  await poll(async () => (await page.locator(".sidebar-message", { hasText: "No results" }).count()) === 1);
+  await input.press("Escape");
+  step(
+    "a person tag is made as one that takes a person, the note gets one picked, a chip's menu finds people and says a name two have, and search for me goes by whom the line means",
+    JSON.stringify(offered) === JSON.stringify(["Nobody yet", "Maya Chen", "Sam Lee", "Sam Lee", "You"]) &&
+      made.includes("Owner: Maya Chen\n") &&
+      filed.includes('{"t":"person","id":"maya chen","member":"m-maya"}') &&
+      JSON.stringify(sams.slice(0, 2)) === JSON.stringify(["Sam Lee · two have this name", "Sam Lee · two have this name"]) &&
+      mine.includes('{"t":"person","id":"you","member":"m-you"}') &&
+      JSON.stringify((await tagsNow()).at(-1)) === JSON.stringify({ name: "Owner", values: [], kind: "person" }),
+    JSON.stringify({ offered, made, filed, sams, mine }),
+  );
+  // Gone again, for the next walk.
+  await open(`${ROOT}/Roadmap.md`, "Roadmap");
+  await chip("Owner").click();
+  await menuItem("Remove").click();
+  await poll(async () => (await chips().count()) === 2);
 }
 
 /* 15 — a folder that isn't connected has no tags: no chips, no Add tag,

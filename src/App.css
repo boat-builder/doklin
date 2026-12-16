@@ -5473,6 +5473,12 @@ body.tree-dragging.tree-drag-invalid * {
   background: transparent;
 }
 
+/* A person tag's person, removed from the workspace: grey, as their
+   mention is. */
+.tag-chip.is-gone .tag-chip-value {
+  color: var(--text-3);
+}
+
 .tag-add {
   display: inline-flex;
   align-items: center;
@@ -5591,6 +5597,22 @@ body.tree-dragging.tree-drag-invalid * {
 .sidebar-menu-item.tag-menu-item:disabled {
   cursor: default;
   color: var(--text-2);
+}
+
+/* A person tag's picker: a field to find somebody, then the people. */
+.tag-menu-find.modal-field-input {
+  width: calc(100% - 8px);
+  margin: 2px 4px 4px;
+  font-size: var(--fs-sm);
+}
+
+.tag-menu-none {
+  padding: 4px 10px 6px;
+  color: var(--text-3);
+}
+
+.tag-menu-item .tag-menu-hint {
+  margin-left: 6px;
 }
 
 /* A date tag's picker: words, then a month's calendar. */

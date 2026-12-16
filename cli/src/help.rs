@@ -196,21 +196,25 @@ const TAGS: &str = r#"TAGS
 A tag is a name the whole workspace shares, and what it takes:
   · a value from a short list: status takes Todo, Doing or Done
   · a day, for a date tag: due: 2026-12-20
+  · a person of the workspace, for a person tag: owner: Maya Chen
 A document holds at most one of each tag. People set them in the Doklin app,
 under a document's title; you set them here.
 
   doklin tags                                        every tag and what it takes
   doklin tag Library/Projects/plan status=Doing      set one, or several at once
   doklin tag Library/Projects/plan due=friday        a day: written as 2026-12-18
+  doklin tag Library/Projects/plan owner="Maya Chen" a person, by name
   doklin tag Library/Projects/plan status=           remove one
   doklin ls Library/Projects --where status=Doing    the documents that have it
   doklin ls --deep --where status                    the ones with any status
   doklin ls --deep --where status!=Done              a status, and not Done
   doklin ls --deep --where "due<=friday" --sort due  due by Friday, soonest first
+  doklin ls --deep --where owner=me                  the ones your person owns
   doklin search "launch" --where priority=p1         text and tags together
   doklin tags add status Blocked                     a value at the end of a tag's
   doklin tags add area Web iPhone                    a new tag, with its values
   doklin tags add due --date                         a new tag that takes a day
+  doklin tags add owner --person                     a new tag that takes a person
 
 Only a value the tag lists can be set, in any case. A write that gives a tag any
 other value is refused, and so is one that gives it two. Never invent a value or
@@ -225,6 +229,16 @@ shell); != is any other value, and = that one. A document without the tag is
 in none of these. A day says nothing more: it may be a deadline, a launch or a
 meeting, and Doklin does not mark one as late.
 
+A person tag takes a person of the workspace, by their name as people here see
+it, in any case; a name nobody here has is refused, and the refusal lists the
+people. Two people of one name are told apart only in the app, where a person
+picks one. me is your person, to set (owner=me writes your person's name) and
+to find (--where owner=me); a workspace agent is nobody's, so it has no me. A
+person put in a person tag is told once, if they can open the document. A tag
+goes by whom its name meant when it was set: a person renamed later is found
+by --where with their new name, though the line keeps the one it was written
+with. An agent is never a person tag's.
+
 --sort <tag> lists the documents in the order of the tag's value: days in
 order, a list's values in its order; --sort -<tag> the other way. Those without
 the tag come last.
@@ -238,6 +252,7 @@ In a document, a tag is a line at the top of its markdown, between two --- lines
   ---
   status: Doing
   due: 2026-12-20
+  owner: Maya Chen
   ---
 
 `read` shows these lines as they are, and `doklin tag` writes them for you. Any
@@ -766,7 +781,7 @@ fn options_of(command: &str) -> &'static str {
         "ls" => {
             "  --deep         everything beneath the folder, not only what is directly in it\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's <, <=, > and >= a day before or after one.\n                 Repeat it for several\n  --sort <tag>   in the order of the tag's value; -<tag> the other way"
         }
-        "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags); for a date tag a\n                 day: 2026-12-20, today, friday or \"dec 20\" (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
+        "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags); for a date tag a\n                 day: 2026-12-20, today, friday or \"dec 20\"; for a person tag a\n                 person's name, or me (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
         "tags" => "  --date         add <tag> --date: a tag that takes a day\n  --person       add <tag> --person: a tag that takes a person",
         "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --dry-run      say what would happen",
         _ => "",

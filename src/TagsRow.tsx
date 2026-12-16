@@ -1,9 +1,12 @@
 // A note's tags, right below its title: a chip per tag, in the list's order,
 // and *+ Tag*. A chip's menu sets the value (a date tag's, a day: the
-// calendar of DayPicker.tsx), removes the tag or opens the tag's editor;
-// *+ Tag* offers the tags the note doesn't have and *New tag…*. A date
-// tag's chip says its day as "Dec 20". The rest of the block, when there is any, is a closed
-// *Frontmatter* disclosure under the chips, as the file has it.
+// calendar of DayPicker.tsx; a person tag's, a person of the workspace,
+// those who can open the note first), removes the tag or opens the tag's
+// editor; *+ Tag* offers the tags the note doesn't have and *New tag…*. A
+// date tag's chip says its day as "Dec 20"; a person tag's, whom its record
+// names by their name now, grey once they were removed. The rest of the
+// block, when there is any, is a closed *Frontmatter* disclosure under the
+// chips, as the file has it.
 //
 // Nothing here writes. The host does (App.tsx: through the save path), and
 // the rules are src/tags.ts's.
@@ -12,8 +15,66 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type Re
 import { DayPicker } from "./DayPicker";
 import { useDismiss } from "./dismiss";
 import { todayHere } from "./docDates";
+import { foldName, peopleFor, shownPerson, type Person } from "./docPeople";
 import { splitFrontmatter } from "./frontmatter";
-import { hasOtherFrontmatter, isAutoTag, noteTags, tagShown, type NoteTag, type TagDef } from "./tags";
+import type { PersonRecord } from "./metaFile";
+import { hasOtherFrontmatter, isAutoTag, noteTags, taggedPeople, tagShown, type NoteTag, type TagDef } from "./tags";
+
+/** Whom the note's person tags can name, and by which records they do. */
+export type RowPeople = {
+  /** The workspace's people, the removed among them. */
+  list: Person[];
+  /** Who can open the note (null: everyone). */
+  readers: ReadonlySet<string> | null;
+  /** The note's person records, which say whom a tag's name means. */
+  records: PersonRecord[];
+  /** A person picked for a tag: the host files their record and sets the
+   *  tag to their name. */
+  onPick?: (tag: string, person: Person) => void;
+};
+
+/** A person tag's menu: a field to find somebody, then the people it
+ *  finds, those who can open the note first, whom the note names checked.
+ *  A name two people have says so, and so does somebody who can't open the
+ *  note: picking them offers to share it. */
+function PersonPicker({ people, current, onPick }: { people: RowPeople; current: string | null; onPick: (person: Person) => void }) {
+  const [query, setQuery] = useState("");
+  const offered = useMemo(() => peopleFor(query, people.list, people.readers).slice(0, 30), [query, people]);
+  const twice = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const p of people.list) if (!p.gone) seen.set(foldName(p.name), (seen.get(foldName(p.name)) ?? 0) + 1);
+    return seen;
+  }, [people]);
+  return (
+    <>
+      <input
+        className="modal-field-input tag-menu-find"
+        data-testid="tag-person-find"
+        value={query}
+        placeholder="Find a person"
+        spellCheck={false}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && offered[0]) {
+            e.preventDefault();
+            onPick(offered[0].person);
+          }
+        }}
+      />
+      {offered.length === 0 && <div className="tag-menu-none">Nobody here is called that.</div>}
+      {offered.map(({ person, opens }) => (
+        <Item key={person.id} checked={person.id === current} onClick={() => onPick(person)}>
+          {person.name}
+          {(twice.get(foldName(person.name)) ?? 0) > 1 ? (
+            <span className="tag-menu-hint">two have this name</span>
+          ) : (
+            !opens && <span className="tag-menu-hint">can't open this note</span>
+          )}
+        </Item>
+      ))}
+    </>
+  );
+}
 
 type MenuState =
   | { kind: "chip"; tag: NoteTag; x: number; y: number }
@@ -128,6 +189,7 @@ export function TagsRow({
   onNewTag,
   onEditTag,
   addToken,
+  people,
 }: {
   /** The note's frontmatter block, both fences included ("" for none). */
   head: string;
@@ -143,8 +205,16 @@ export function TagsRow({
    *  nothing, so a pane promoted later doesn't read the token it then sees
    *  as a new one. */
   addToken?: number;
+  /** Whom person tags name; absent where the note is in no section. */
+  people?: RowPeople;
 }) {
   const tags = useMemo(() => noteTags(head, list), [head, list]);
+  const tagged = useMemo(() => taggedPeople(head, list, people?.records ?? []), [head, list, people]);
+  // A person tag's chip: whom its record names, by their name now.
+  const personOf = (t: NoteTag) => {
+    const member = tagged.get(t.name);
+    return member === undefined ? null : shownPerson(member, t.value, people?.list ?? null);
+  };
   const today = todayHere();
   const defOf = (name: string) => list.find((d) => d.name === name);
   const other = useMemo(() => hasOtherFrontmatter(head, list), [head, list]);
@@ -165,6 +235,28 @@ export function TagsRow({
     close();
     onSet?.(name, value);
   };
+  const pick = (name: string, person: Person) => {
+    close();
+    people?.onPick?.(name, person);
+  };
+  const menuWidth = (def: TagDef | undefined) => (def?.kind === "date" || def?.kind === "person" ? DAY_MENU_W : MENU_W);
+  // What a menu offers for a tag: its values, a day, or a person.
+  const choices = (def: TagDef, current: NoteTag | null) =>
+    def.kind === "date" ? (
+      <DayPicker value={current?.known ? current.value : null} today={today} onPick={(day) => set(def.name, day)} />
+    ) : def.kind === "person" ? (
+      people?.onPick ? (
+        <PersonPicker people={people} current={current ? (tagged.get(def.name) ?? null) : null} onPick={(p) => pick(def.name, p)} />
+      ) : (
+        <div className="tag-menu-none">Nobody to pick here: the note is in no section.</div>
+      )
+    ) : (
+      def.values.map((v) => (
+        <Item key={v} checked={current !== null && current.known && v === current.value} onClick={() => set(def.name, v)}>
+          {v}
+        </Item>
+      ))
+    );
   // The automatic tags are every note's already: nobody adds one.
   const missing = list.filter((d) => !isAutoTag(d) && !tags.some((t) => t.name === d.name));
   const editable = !readOnly && onSet !== undefined;
@@ -176,10 +268,12 @@ export function TagsRow({
   return (
     <div className="doc-tags" ref={rowRef} data-testid="doc-tags">
       <div className={`doc-tags-row ${tags.length === 0 ? "is-empty" : ""}`}>
-        {tags.map((t) => (
+        {tags.map((t) => {
+          const person = personOf(t);
+          return (
           <button
             key={t.name}
-            className={`tag-chip ${t.known ? "" : "is-unknown"}`}
+            className={`tag-chip ${t.known ? "" : "is-unknown"} ${person?.gone ? "is-gone" : ""}`}
             data-testid={`tag-chip-${t.name}`}
             disabled={!editable}
             aria-haspopup={editable ? "menu" : undefined}
@@ -191,9 +285,10 @@ export function TagsRow({
             }}
           >
             <span className="tag-chip-name">{t.name}</span>
-            <span className="tag-chip-value">{tagShown(defOf(t.name), t, today)}</span>
+            <span className="tag-chip-value">{person ? person.name : tagShown(defOf(t.name), t, today)}</span>
           </button>
-        ))}
+          );
+        })}
         {editable && (
           <button
             ref={addRef}
@@ -221,23 +316,14 @@ export function TagsRow({
       )}
       {menu?.kind === "chip" && (() => {
         const def = list.find((d) => d.name === menu.tag.name)!;
-        const date = def.kind === "date";
         return (
-          <Menu key={`chip:${def.name}`} at={menu} holder={rowRef} label={menu.tag.name} width={date ? DAY_MENU_W : MENU_W} onClose={close}>
+          <Menu key={`chip:${def.name}`} at={menu} holder={rowRef} label={menu.tag.name} width={menuWidth(def)} onClose={close}>
             {!menu.tag.known && (
               <Item checked disabled>
-                {menu.tag.value} <span className="tag-menu-hint">{date ? "not a day" : "not one of the values"}</span>
+                {menu.tag.value} <span className="tag-menu-hint">{def.kind === "date" ? "not a day" : "not one of the values"}</span>
               </Item>
             )}
-            {date ? (
-              <DayPicker value={menu.tag.known ? menu.tag.value : null} today={today} onPick={(day) => set(def.name, day)} />
-            ) : (
-              def.values.map((v) => (
-                <Item key={v} checked={menu.tag.known && v === menu.tag.value} onClick={() => set(def.name, v)}>
-                  {v}
-                </Item>
-              ))
-            )}
+            {choices(def, menu.tag)}
             <div className="tag-menu-rule" role="separator" />
             <Item onClick={() => set(def.name, null)}>Remove</Item>
             <Item
@@ -257,7 +343,7 @@ export function TagsRow({
           at={menu}
           holder={rowRef}
           label="Add tag"
-          width={menu.open !== null && defOf(menu.open)?.kind === "date" ? DAY_MENU_W : MENU_W}
+          width={menu.open !== null ? menuWidth(defOf(menu.open)) : MENU_W}
           onClose={close}
         >
           {menu.open === null ? (
@@ -285,15 +371,7 @@ export function TagsRow({
                 {menu.open}
               </Item>
               <div className="tag-menu-rule" role="separator" />
-              {defOf(menu.open)?.kind === "date" ? (
-                <DayPicker value={null} today={today} onPick={(day) => set(menu.open!, day)} />
-              ) : (
-                (defOf(menu.open)?.values ?? []).map((v) => (
-                  <Item key={v} checked={false} onClick={() => set(menu.open!, v)}>
-                    {v}
-                  </Item>
-                ))
-              )}
+              {defOf(menu.open) && choices(defOf(menu.open)!, null)}
             </>
           )}
         </Menu>
