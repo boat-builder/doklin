@@ -30,7 +30,9 @@
 // verify-harness/tags-fixture.json: change all four.
 
 import { dayNamed, dayOfIso, dayShort, isoDay, type Day } from "./docDates";
+import { foldName, type Person } from "./docPeople";
 import { splitFrontmatter } from "./frontmatter";
+import type { PersonRecord } from "./metaFile";
 
 /** The four tags every document has without anybody writing them. */
 export type AutoKind = "created" | "createdBy" | "edited" | "editedBy";
@@ -75,8 +77,11 @@ export type TagCompare = DayCompare | "!=";
 /** A search's tag token: notes whose tag holds `value`, or (null) that have
  *  the tag at all. With `op`: `!=`, notes whose tag holds another value;
  *  else a date tag's, notes whose day is before or after `value`, a day
- *  written "2026-12-20". */
-export type TagFilter = { name: string; value: string | null; op?: TagCompare };
+ *  written "2026-12-20". With `person`: a person tag's, the member id of the
+ *  person `value` names, as whoever asks found them (`personFilters`); a
+ *  line holds it when the record its name is filed under is that person's,
+ *  so a line still saying a renamed person's old name is theirs. */
+export type TagFilter = { name: string; value: string | null; op?: TagCompare; person?: string };
 
 // The engine reads these from here (engine/build.rs): keep each on one line
 // in exactly this shape.
@@ -529,10 +534,14 @@ export function searchQuery(q: string, list: TagDef[], today: Day): { text: stri
 }
 
 /** Whether a note's value for a tag (null: it has none) holds a filter.
- *  `!=` asks for another value, so a note with none holds no filter. */
-export function valueHolds(held: string | null, f: TagFilter): boolean {
+ *  `!=` asks for another value, so a note with none holds no filter.
+ *  `member`: whom the value names, by the record its name is filed under,
+ *  which a filter of a person (`person`) is held to; a value no record
+ *  holds is held to the filter's name. */
+export function valueHolds(held: string | null, f: TagFilter, member?: string): boolean {
   if (held === null) return false;
   if (f.value === null) return f.op === undefined;
+  if (f.person !== undefined && member !== undefined) return (member === f.person) !== (f.op === "!=");
   if (f.op === "!=") return !same(held, f.value);
   if (f.op) return dayHolds(held, f.op, f.value);
   return same(held, f.value);
@@ -552,9 +561,81 @@ export function filterProblem(def: TagDef, f: TagFilter): string | null {
   return null;
 }
 
-/** Whether a note's text has the tags a search asks for. */
-export function matchesTags(text: string, filters: TagFilter[]): boolean {
+/** Whether a note's text has the tags a search asks for. `records`: the
+ *  person records of its sidecar, which a filter of a person reads. */
+export function matchesTags(text: string, filters: TagFilter[], records: readonly PersonRecord[] = []): boolean {
   if (filters.length === 0) return true;
   const lines = keyedLines(text);
-  return filters.every((f) => valueHolds(lines.find((l) => same(l.key, f.name))?.value ?? null, f));
+  const filed = filedPeople(records);
+  return filters.every((f) => {
+    const held = lines.find((l) => same(l.key, f.name))?.value ?? null;
+    return valueHolds(held, f, held === null ? undefined : filed.get(foldName(held)));
+  });
+}
+
+/* ---------- People in tags ----------
+   A person tag's line holds a name and nothing else, `owner: Maya Chen`:
+   who it means is the note's person record for that name, the one a
+   mention of them has (src/docPeople.ts). A save keeps the record as it
+   keeps a mention's (`personTagMentions`), and somebody put in a person tag
+   is told (`newlyTagged`), as somebody mentioned is. Held to
+   verify-harness/tags-fixture.json with the engine, which counts what a
+   Mac or an iPhone syncs (engine/src/cloud/tags.rs): change both. */
+
+/** A note's person tag that holds a name: the tag, as the list spells its
+ *  name, and the name. */
+export type PersonLine = { tag: string; name: string };
+
+/** The note's person tags that hold a name, in the list's order. */
+export function personLines(text: string, list: readonly TagDef[]): PersonLine[] {
+  return noteTags(text, list.filter((d) => d.kind === "person")).map((t) => ({ tag: t.name, name: t.value }));
+}
+
+/** What a save hands `peopleForSidecar` beside a document's comments: each
+ *  person tag's name, as a mention of it, so the sidecar keeps the record
+ *  that name is filed under, or makes one for a name exactly one person
+ *  here has. */
+export const personTagMentions = (text: string, list: readonly TagDef[]): string[] =>
+  personLines(text, list).map((l) => `@${l.name}`);
+
+/** Records by the name they are filed under; of two for one name, the first. */
+function filedPeople(records: readonly PersonRecord[]): Map<string, string> {
+  const filed = new Map<string, string>();
+  for (const r of records) if (!filed.has(r.id)) filed.set(r.id, r.member);
+  return filed;
+}
+
+/** Whom a note's person tags name: each tag, as the list spells it, to the
+ *  member id of the record its name is filed under. A name no record holds
+ *  names nobody; a document with no markdown (null) has no tags. */
+export function taggedPeople(md: string | null, list: readonly TagDef[], records: readonly PersonRecord[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (md === null) return out;
+  const filed = filedPeople(records);
+  for (const line of personLines(md, list)) {
+    const member = filed.get(foldName(line.name));
+    if (member !== undefined) out.set(line.tag, member);
+  }
+  return out;
+}
+
+/** Whom a change newly puts in a person tag: each tag whose person `after`
+ *  names and `before` did not, with that person, in the order of `after`.
+ *  Taken out of one, nobody is told. */
+export function newlyTagged(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): { tag: string; person: string }[] {
+  return [...after].filter(([tag, person]) => before.get(tag) !== person).map(([tag, person]) => ({ tag, person }));
+}
+
+/** The filters with whom each of a person tag asks for: `me`, whatever its
+ *  case, is the asker (`me`, null when there is none); a name is the person
+ *  who has it, when exactly one person here does, somebody removed
+ *  counted, since their name still filters. The value is then spelled as
+ *  that person's name is. Any other is left to be held to its words. */
+export function personFilters(filters: TagFilter[], list: readonly TagDef[], people: readonly Person[], me: Person | null): TagFilter[] {
+  return filters.map((f) => {
+    if (f.value === null || tagNamed(f.name, list)?.kind !== "person") return f;
+    const key = foldName(f.value);
+    const named = key === "me" && me ? [me] : people.filter((p) => foldName(p.name) === key);
+    return named.length === 1 ? { ...f, value: named[0].name, person: named[0].id } : f;
+  });
 }

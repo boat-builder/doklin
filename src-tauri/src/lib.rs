@@ -28,8 +28,8 @@ mod untitled;
 mod external_open;
 // A link to a page (engine/src/cloud/link.rs), followed on this Mac.
 mod links;
-// A note's tags, read for the search (src/tags.ts has the rules).
-mod tags;
+// A note's tags, read for the search: the engine's (engine/src/cloud/tags.rs).
+use doklin_engine::cloud::tags;
 // Files copied in Finder, or dragged in from it, brought into a workspace.
 mod bring_in;
 // A folder's boards.json, and what its board shows of each note.
@@ -1331,7 +1331,8 @@ fn lines_matching(
 /// unless `case_sensitive`. Results are bounded by the MAX_* caps so a broad
 /// query stays responsive.
 ///
-/// `tags` narrows it to the notes that have every one (tags.rs). With tags
+/// `tags` narrows it to the notes that have every one (`matches_tags`,
+/// engine/src/cloud/tags.rs). With tags
 /// and no query, those notes are the results, with no lines.
 #[tauri::command]
 fn search_workspace(
@@ -1368,11 +1369,22 @@ fn search_workspace(
     let mut budget = MAX_TREE_ENTRIES;
     collect_documents(&root_path, 0, &mut budget, &mut files);
     files.sort();
-    // Only a markdown note has a frontmatter block, and so tags.
+    // Only a markdown note has a frontmatter block, and so tags. A filter of
+    // a person reads whom a line names from the note's sidecar.
     if !tags.is_empty() {
+        let people = tags.iter().any(|f| f.person.is_some());
         files.retain(|f| {
             is_markdown(f)
-                && std::fs::read_to_string(f).is_ok_and(|text| tags::matches_tags(&text, &tags))
+                && std::fs::read_to_string(f).is_ok_and(|text| {
+                    let records = if people {
+                        std::fs::read_to_string(meta_file_of(&f.to_string_lossy()))
+                            .map(|raw| doklin_engine::sidecar::people_of(&raw))
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    tags::matches_tags(&text, &tags, &records)
+                })
         });
     }
     let mut docs: Vec<(PathBuf, bool)> = files
@@ -2338,7 +2350,7 @@ mod search_tests {
     ) -> Vec<(String, bool, Vec<usize>)> {
         let tags = tags
             .iter()
-            .map(|(name, value)| tags::TagFilter { name: name.to_string(), value: value.map(str::to_string) })
+            .map(|(name, value)| tags::TagFilter { name: name.to_string(), value: value.map(str::to_string), ..Default::default() })
             .collect();
         search_workspace(root.to_string_lossy().to_string(), query.to_string(), case_sensitive, tags)
             .unwrap()

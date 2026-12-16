@@ -70,6 +70,7 @@ import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
 import { keyTarget, linkKey, linksInWords } from "../../src/docLinks";
+import { foldName } from "../../src/docPeople";
 import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
 import { keyedLines, valueHolds, type TagFilter } from "../../src/tags";
@@ -324,19 +325,26 @@ function linkRows(db: D1Database, space: string, rows: readonly { fid: string; t
 
 /* ---------- A note's pairs ---------- */
 
-type Pair = { name: string; value: string };
+/** `member`: whom the value names, by the person record the note's
+ *  sidecar files it under; null where none does. */
+type Pair = { name: string; value: string; member: string | null };
 
 /** A note's frontmatter pairs, for the `tags` index: for each name, lower-
  *  cased, the first line keyed by it, when that line is a pair — the line a
- *  tag is read from (src/tags.ts, `matchesTags`). */
-function pairsOf(text: string): Pair[] {
+ *  tag is read from (src/tags.ts, `matchesTags`) — with whom its value
+ *  names, by its sidecar's records (`metaText`), which a filter of a person
+ *  tag is held to. */
+function pairsOf(text: string, metaText: string | null): Pair[] {
+  const records = metaText === null ? [] : (parseEntityMeta(metaText)?.people ?? []);
+  const filed = new Map<string, string>();
+  for (const r of records) if (!filed.has(r.id)) filed.set(r.id, r.member);
   const seen = new Set<string>();
   const out: Pair[] = [];
   for (const line of keyedLines(text)) {
     const name = line.key.toLowerCase();
     if (seen.has(name)) continue;
     seen.add(name);
-    if (line.value !== null) out.push({ name, value: line.value });
+    if (line.value !== null) out.push({ name, value: line.value, member: filed.get(foldName(line.value)) ?? null });
   }
   return out;
 }
@@ -354,18 +362,25 @@ function pairRows(db: D1Database, space: string, rows: readonly { fid: string; p
           `DELETE FROM tags WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2))
              AND NOT EXISTS (SELECT 1 FROM json_each(?3) AS k
                              WHERE json_extract(k.value, '$[0]') = tags.fid AND json_extract(k.value, '$[1]') = tags.name
-                               AND json_extract(k.value, '$[2]') = tags.value)`,
+                               AND json_extract(k.value, '$[2]') = tags.value
+                               AND json_extract(k.value, '$[3]') IS tags.member)`,
         )
-        .bind(space, JSON.stringify(chunk.map((r) => r.fid)), JSON.stringify(chunk.flatMap((r) => r.pairs.map((p) => [r.fid, p.name, p.value])))),
+        .bind(
+          space,
+          JSON.stringify(chunk.map((r) => r.fid)),
+          JSON.stringify(chunk.flatMap((r) => r.pairs.map((p) => [r.fid, p.name, p.value, p.member]))),
+        ),
     );
   }
-  // A statement for each 20; a pair already there is ignored, not written again.
-  const all = rows.flatMap((r) => r.pairs.map((p) => [space, r.fid, p.name, p.value, p.value.toLowerCase()]));
-  for (let i = 0; i < all.length; i += 20) {
-    const chunk = all.slice(i, i + 20);
+  // A statement for each 16; a pair already there is ignored, not written again.
+  const all = rows.flatMap((r) => r.pairs.map((p) => [space, r.fid, p.name, p.value, p.value.toLowerCase(), p.member]));
+  for (let i = 0; i < all.length; i += 16) {
+    const chunk = all.slice(i, i + 16);
     out.push(
       db
-        .prepare(`INSERT OR IGNORE INTO tags (space_id, fid, name, value, folded) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?)").join(", ")}`)
+        .prepare(
+          `INSERT OR IGNORE INTO tags (space_id, fid, name, value, folded, member) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`,
+        )
         .bind(...chunk.flat()),
     );
   }
@@ -468,7 +483,7 @@ async function mirrorRound(
       w,
       text: folded(path, text, metaText),
       named: md ? namedBy(space, top, path, text, metaText, context.workspace) : null,
-      pairs: md ? pairsOf(text) : [],
+      pairs: md ? pairsOf(text, metaText) : [],
     };
   });
   const got = texts.filter((t): t is NonNullable<typeof t> => t !== null);
@@ -716,53 +731,64 @@ export async function catchUpOpen(
 async function taggedIn(db: D1Database, spaces: readonly string[], filters: readonly TagFilter[]): Promise<Set<string>> {
   const names = [...new Set(filters.map((f) => f.name.toLowerCase()))];
   const { results } = await db
-    .prepare(`SELECT space_id, fid, name, folded FROM tags WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(names.length)})`)
+    .prepare(
+      `SELECT space_id, fid, name, folded, member FROM tags WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(names.length)})`,
+    )
     .bind(...spaces, ...names)
-    .all<{ space_id: string; fid: string; name: string; folded: string }>();
-  const held = new Map<string, Map<string, string>>();
+    .all<{ space_id: string; fid: string; name: string; folded: string; member: string | null }>();
+  const held = new Map<string, Map<string, { folded: string; member: string | null }>>();
   for (const r of results) {
     const key = `${r.space_id}/${r.fid}`;
     let pairs = held.get(key);
     if (!pairs) held.set(key, (pairs = new Map()));
-    pairs.set(r.name, r.folded);
+    pairs.set(r.name, { folded: r.folded, member: r.member });
   }
   const out = new Set<string>();
   for (const [key, pairs] of held) {
-    const holds = filters.every((f) => valueHolds(pairs.get(f.name.toLowerCase()) ?? null, f));
+    const holds = filters.every((f) => {
+      const pair = pairs.get(f.name.toLowerCase());
+      return valueHolds(pair?.folded ?? null, f, pair?.member ?? undefined);
+    });
     if (holds) out.add(key);
   }
   return out;
 }
 
+/** A note's pair as the `tags` index holds it: the value as the note
+ *  spells it, and whom it names (`pairsOf`). */
+export type HeldPair = { value: string; member: string | null };
+
 /**
  * What the `tags` index holds for the notes of `open`, for the names asked
- * (lower-cased): `<space>/<fid>` → name → the value as the note spells it.
- * `behind` when a section's index is not whole at its list now — what a
- * listing says rather than waits for. Null when the database can't say.
+ * (lower-cased): `<space>/<fid>` → name → the pair. `behind` when a
+ * section's index is not whole at its list now — what a listing says rather
+ * than waits for. Null when the database can't say.
  */
 export async function pairsIn(
   env: Env,
   open: readonly OpenSection[],
   names: readonly string[],
-): Promise<{ pairs: Map<string, Map<string, string>>; behind: boolean } | null> {
+): Promise<{ pairs: Map<string, Map<string, HeldPair>>; behind: boolean } | null> {
   if (open.length === 0 || names.length === 0) return { pairs: new Map(), behind: false };
   return withDb(env, async (db) => {
     const spaces = open.map((o) => o.section.space);
     const states = await readStates(db, spaces);
     const behind = open.some((o) => !wholeAt(states.get(o.section.space), o.ws.seq));
-    const pairs = new Map<string, Map<string, string>>();
+    const pairs = new Map<string, Map<string, HeldPair>>();
     // D1 binds at most a hundred values: the sections, and the names in rounds.
     for (let i = 0; i < names.length; i += 80) {
       const chunk = names.slice(i, i + 80);
       const { results } = await db
-        .prepare(`SELECT space_id, fid, name, value FROM tags WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(chunk.length)})`)
+        .prepare(
+          `SELECT space_id, fid, name, value, member FROM tags WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(chunk.length)})`,
+        )
         .bind(...spaces, ...chunk)
-        .all<{ space_id: string; fid: string; name: string; value: string }>();
+        .all<{ space_id: string; fid: string; name: string; value: string; member: string | null }>();
       for (const r of results) {
         const key = `${r.space_id}/${r.fid}`;
         let held = pairs.get(key);
         if (!held) pairs.set(key, (held = new Map()));
-        held.set(r.name, r.value);
+        held.set(r.name, { value: r.value, member: r.member });
       }
     }
     return { pairs, behind };

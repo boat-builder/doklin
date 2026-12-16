@@ -89,7 +89,7 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 20;
+const D1_SCHEMA = 21;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -10220,6 +10220,103 @@ await test("mentions: an agent's write gives a name exactly one person has its r
   assert.equal(onPage.status, 201, onPage.text);
   const [html] = entryAt(storedManifest(), "Ping/page.html");
   assert.deepEqual(mentionRows(), [[maya, PAT_BOT.id, "", html]]);
+});
+
+/** Every person tag told, as (whom, who by, where, which file, which tag), in the order of whom. */
+const taggedRows = () =>
+  db
+    .rows("SELECT member_id, actor, space_id, file_id, tag FROM notifications WHERE kind = 'tagged' ORDER BY member_id, file_id, tag")
+    .map((r) => [r.member_id, r.actor, r.space_id, r.file_id, r.tag]);
+
+await test("tags: a person tag holds a person by name — tag and a write give the name its record and tell whom they put in it, me is the agent's own person, a name nobody or two people have is refused, and where finds a person's notes by who they are, renamed or not", async () => {
+  db.run("DELETE FROM notifications");
+  const OWNER_TAG = { name: "Owner", values: [], kind: "person" };
+  await macTags([...TAGS, OWNER_TAG]);
+  const pat = as(PAT_BOT);
+  const [maya, bo, patId] = [MAYA.member.id, BO.member.id, PAT.member.id];
+  const tag = (body) => pat("/api/agent/tag", { method: "POST", body });
+  for (const name of ["a", "b"]) assert.equal((await put(pat, `Library/Owners/${name}`, `${name.toUpperCase()}.\n`)).status, 201);
+  const fileOf = (p) => entryAt(storedManifest(), p)[0];
+
+  // tag: the name as the directory spells it, its record, and she is told.
+  const set = await tag({ path: "Library/Owners/a", set: { owner: "maya  chen" } });
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(set.json.tags, [{ name: "Owner", value: "Maya Chen", known: true }]);
+  assert.equal(textAt("Owners/a.md"), "---\nOwner: Maya Chen\n---\nA.\n");
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/a.meta.jsonl")), [{ id: "maya chen", member: maya }]);
+  const a = fileOf("Owners/a.md");
+  assert.deepEqual(taggedRows(), [[maya, PAT_BOT.id, "", a, "Owner"]], "by the agent, of the note, with the tag");
+  const told = (await notified(MAYA.token, "d-maya")).notifications.filter((n) => n.kind === "tagged");
+  assert.deepEqual(told.map(plain), [{ kind: "tagged", actor: PAT_BOT.id, space: "", file: a, tag: "Owner", read: false }]);
+
+  // The same again tells nobody anew; taken out tells nobody.
+  db.run("UPDATE notifications SET at = 1");
+  assert.equal((await tag({ path: "Library/Owners/a", set: { Owner: "Maya Chen" } })).json.unchanged, true);
+  assert.equal((await tag({ path: "Library/Owners/a", set: { owner: null } })).status, 200);
+  assert.equal(db.value("SELECT MAX(at) FROM notifications"), 1);
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/a.meta.jsonl")), [], "a record nothing uses goes");
+  assert.equal((await tag({ path: "Library/Owners/a", set: { owner: "Maya Chen" } })).status, 200);
+
+  // me: the person the agent belongs to, who is told like anybody.
+  const me = await tag({ path: "Library/Owners/b", set: { owner: "ME" } });
+  assert.equal(me.status, 200, me.text);
+  assert.equal(textAt("Owners/b.md"), "---\nOwner: Pat\n---\nB.\n");
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/b.meta.jsonl")), [{ id: "pat", member: patId }]);
+  assert.ok(taggedRows().some(([whom, , , file]) => whom === patId && file === fileOf("Owners/b.md")));
+
+  // Nobody of that name, two of it, somebody removed, an agent: refused, saying who the people are.
+  const gone = db.value("SELECT name FROM members WHERE disabled = 1 ORDER BY id LIMIT 1");
+  for (const [name, why] of [
+    ["Nobody Here", /nobody here is called "Nobody Here"/],
+    ["Sam Lee", /2 people here are called Sam Lee, so the name alone can't say which/],
+    [gone, new RegExp(`${gone} is no longer in this workspace`)],
+    ["Pat's bot", /Pat's bot is an agent, and a person tag holds a person/],
+  ]) {
+    const refused = await tag({ path: "Library/Owners/b", set: { owner: name } });
+    assert.deepEqual([refused.status, refused.json.code, refused.json.kind], [400, "tag_value", "person"], refused.text);
+    assert.match(refused.json.error, /^Owner takes a person of this workspace, by name: /);
+    assert.match(refused.json.error, why);
+    assert.ok(refused.json.people.includes("Maya Chen"));
+  }
+  assert.equal(textAt("Owners/b.md"), "---\nOwner: Pat\n---\nB.\n", "and nothing was written");
+
+  // A write of the line itself: held to the same rule; a name it holds gets its record, and is told.
+  const wrote = await put(pat, "Library/Owners/c", "---\nowner: bo li\n---\nC.\n");
+  assert.equal(wrote.status, 201, wrote.text);
+  assert.deepEqual(peopleRecordsOf(textAt("Owners/c.meta.jsonl")), [{ id: "bo li", member: bo }]);
+  assert.ok(taggedRows().some(([whom, , , file, t]) => whom === bo && file === fileOf("Owners/c.md") && t === "Owner"));
+  const asMe = await put(pat, "Library/Owners/d", "---\nowner: me\n---\nD.\n");
+  assert.deepEqual([asMe.status, asMe.json.code], [400, "tag_value"]);
+  assert.match(asMe.json.error, /"me" is no name — doklin tag writes your person's name for Owner=me/);
+
+  // A device says whom a note it synced puts in a person tag, as it says whom it mentions.
+  const said = await mention(MAYA.token, [{ space: "", file: a, people: [], tagged: [{ tag: "Owner", person: bo }] }], "d-maya");
+  assert.equal(said.status, 202, said.text);
+  assert.ok(taggedRows().some((r) => JSON.stringify(r) === JSON.stringify([bo, maya, "", a, "Owner"])), "by the person whose device it is");
+  for (const tagged of ["Owner", [{ tag: "", person: bo }], [{ tag: "Owner" }], [{ tag: "x".repeat(41), person: bo }]]) {
+    const bad = await mention(MAYA.token, [{ space: "", file: a, people: [], tagged }], "d-maya");
+    assert.equal(bad.status, 400, JSON.stringify(tagged));
+  }
+
+  // where: by who they are. me is the agent's own person; != asks for anyone else.
+  const found = async (...filters) => {
+    const res = await pat(treeUrl("Library/Owners", where(...filters)));
+    assert.equal(res.status, 200, res.text);
+    return pathsIn(res.json);
+  };
+  assert.deepEqual(await found("owner:me"), ["Library/Owners/b"]);
+  assert.deepEqual(await found("owner:Maya Chen"), ["Library/Owners/a"]);
+  assert.deepEqual(await found("owner:!=me"), ["Library/Owners/a", "Library/Owners/c"]);
+  // Renamed: the line still says her old name until somebody saves the note in Doklin, and is still hers.
+  db.run("UPDATE members SET name = 'Maya Thomas' WHERE id = ?", maya);
+  try {
+    assert.deepEqual(await found("owner:maya thomas"), ["Library/Owners/a"]);
+    assert.deepEqual(await found("owner:Maya Chen"), ["Library/Owners/a"], "her old name is still the line's words");
+    const searched = await pat(`/api/agent/search?q=&dir=Library${where("owner:Maya Thomas")}`);
+    assert.deepEqual(searched.json.results.map((r) => r.path), ["Library/Owners/a"], "a search narrows the same way");
+  } finally {
+    db.run("UPDATE members SET name = 'Maya Chen' WHERE id = ?", maya);
+  }
 });
 
 /* ---------- Being told while the app is closed ---------- */

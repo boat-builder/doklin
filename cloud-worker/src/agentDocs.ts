@@ -89,18 +89,27 @@ import {
 } from "./layout";
 import type { PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
-import { tellAfter } from "./notifications";
+import { tellAfter, type Tagged } from "./notifications";
 import { shownPath, storedPath } from "./mount";
-import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type OpenSection } from "./search";
+import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type HeldPair, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
-import { filtersOf, listedFilters, readTagList, tagsKept, todayOf } from "./tagList";
+import { filtersOf, listedFilters, peopleKept, readTagList, tagsKept, todayOf, withPersons } from "./tagList";
 import { isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { linksForSidecar } from "../../src/docLinks";
 import { proseOf, samePeople } from "../../src/docPeople";
 import { CRITIC_BLOCK_RE, parseSpans, stripComments } from "../../src/criticMarkup";
-import { META_SUFFIX, emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
+import {
+  META_SUFFIX,
+  emptyMeta,
+  metaFileOf,
+  metaIsEmpty,
+  parseEntityMeta,
+  serializeEntityMeta,
+  type EntityMeta,
+  type LinkRecord,
+} from "../../src/metaFile";
 import { keyedLines, noteTagOf, noteTags, valueHolds, type NoteTag, type TagDef, type TagFilter } from "../../src/tags";
 
 /** A header value that survives the wire: paths are not always ASCII. */
@@ -248,19 +257,22 @@ export async function getTree(c: Call): Promise<Response> {
 
 /** A note's tags from what the index holds for it, as `noteTags` reads them
  *  from its text: in the list's order, spelled as the list spells them. */
-function tagsHeld(pairs: Map<string, string>, list: readonly TagDef[]): NoteTag[] {
+function tagsHeld(pairs: Map<string, HeldPair>, list: readonly TagDef[]): NoteTag[] {
   const out: NoteTag[] = [];
   for (const def of list) {
-    const value = pairs.get(def.name.toLowerCase());
-    const tag = value === undefined ? null : noteTagOf(def, value);
+    const pair = pairs.get(def.name.toLowerCase());
+    const tag = pair === undefined ? null : noteTagOf(def, pair.value);
     if (tag) out.push(tag);
   }
   return out;
 }
 
 /** Whether a note's pairs, as the index holds them, hold every filter. */
-const holds = (pairs: Map<string, string> | undefined, where: readonly TagFilter[]): boolean =>
-  where.every((f) => valueHolds(pairs?.get(f.name.toLowerCase()) ?? null, f));
+const holds = (pairs: Map<string, HeldPair> | undefined, where: readonly TagFilter[]): boolean =>
+  where.every((f) => {
+    const pair = pairs?.get(f.name.toLowerCase());
+    return valueHolds(pair?.value ?? null, f, pair?.member ?? undefined);
+  });
 
 /**
  * A listing with each note's tags, as the index holds them — and with
@@ -277,8 +289,9 @@ async function withTags(
 ): Promise<Response> {
   if (listing.documents.length === 0 && asked.length === 0) return json({ ...listing, ...extra });
   const list = await readTagList(c.env);
-  const where = listedFilters(asked, list, todayOf(c.url.searchParams));
-  if (where instanceof Refusal) return refuse(where);
+  const listed = listedFilters(asked, list, todayOf(c.url.searchParams));
+  if (listed instanceof Refusal) return refuse(listed);
+  const where = await withPersons(c.env, c.auth, listed, list);
   if (list.length === 0) return json({ ...listing, ...extra });
   if (where.length > 0) {
     const up = await catchUpOpen(c.env, opened);
@@ -404,9 +417,10 @@ export async function getSearch(c: Call): Promise<Response> {
   if (asked instanceof Refusal) return refuse(asked);
   let where: TagFilter[] = [];
   if (asked.length > 0) {
-    const listed = listedFilters(asked, await readTagList(env), todayOf(url.searchParams));
+    const list = await readTagList(env);
+    const listed = listedFilters(asked, list, todayOf(url.searchParams));
     if (listed instanceof Refusal) return refuse(listed);
-    where = listed;
+    where = await withPersons(env, c.auth, listed, list);
   }
   const ask = askOf(url.searchParams, dir, where);
   if (ask instanceof Refusal) return refuse(ask);
@@ -641,9 +655,12 @@ export async function putDoc(c: Call): Promise<Response> {
   return json({ ...answer, created, ...(done.wrote ? {} : { written: false }) }, created && done.wrote ? 201 : 200);
 }
 
-/** What a write answers, and beside it what is not said: whom it newly
- *  mentions, by the document's file and their member ids, for who is told. */
-type Written = Record<string, unknown> & { created: boolean; told?: { file: string; people: string[] } };
+/** Whom a write newly mentions or puts in a person tag, by the document's
+ *  file: for who is told. */
+export type Told = { file: string; people: string[]; tagged: Tagged[] };
+
+/** What a write answers, and beside it what is not said: whom it tells. */
+type Written = Record<string, unknown> & { created: boolean; told?: Told };
 
 async function writeVersion(
   tx: Tx,
@@ -702,44 +719,69 @@ async function writeVersion(
   // Compared with what the agent read; the text as stored passes too.
   const lost = markersKept(shown, text, doc.stem);
   if (lost && (shown === now || markersKept(now, text, doc.stem))) return lost;
-  const untagged = await tagsChecked(tagList, now, text);
+  const untagged = await tagsChecked(tagList, directory, meta, now, text);
   if (untagged) return untagged;
   const written = await linksWritten(person, { path: target, section }, text, { text: now, records: meta.links });
-  // The people it mentions (agentPeople.ts): an html page's own text holds none.
-  const people = await peopleWritten(directory, mentionsBefore({ md: current ? now : null, meta }), { md: written.text, meta }, proseOf(written.text));
+  // The people it mentions, and its person tags name (agentPeople.ts): an
+  // html page's own text holds none.
+  const list = keyedLines(written.text).length > 0 || keyedLines(now).length > 0 ? await tagList() : [];
+  const people = await peopleWritten(
+    directory,
+    mentionsBefore({ md: current ? now : null, meta }, list),
+    { md: written.text, meta },
+    proseOf(written.text),
+    list,
+  );
   const done = await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text));
   // What the text does in Doklin that its Markdown doesn't say (agentNotes.ts).
   const notes = notesOn(current ? now : null, written.text, String(done.path));
   const value: Written = { ...done, ...people.answer, ...(notes.length > 0 ? { notes } : {}) };
   const file = (await tx.index.at(target))?.fid;
-  if (file !== undefined && people.told.length > 0) value.told = { file, people: people.told };
+  if (file !== undefined && (people.told.length > 0 || people.tagged.length > 0)) {
+    value.told = { file, people: people.told, tagged: people.tagged };
+  }
   // The sidecar in the same write: what a note is linked by, and whom it
   // mentions, never land apart from its text. A record a comment's link
   // goes by stays, though the text has no such link (`linksForSidecar`).
   const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
   const links = linksForSidecar(written.records, said, meta.links, { path: target, section }, null);
   if (!sameRecords(meta.links, links) || !samePeople(meta.people, people.records)) {
-    const next = { ...meta, links, people: people.records };
-    if (metaIsEmpty(next)) {
-      if (doc.meta) await tx.remove(doc.meta.fid);
-    } else {
-      const metaPath = doc.meta?.file.path ?? metaFileOf(target);
-      await tx.write(doc.meta?.fid ?? newFileId(), metaPath, new TextEncoder().encode(serializeEntityMeta(next)), contentTypeOf(metaPath));
-    }
+    await saveSidecar(tx, doc, target, { ...meta, links, people: people.records });
   }
   return value;
 }
 
+/** A note's sidecar as `next` says, in the write of its text: removed when
+ *  it would hold nothing. */
+export async function saveSidecar(tx: Tx, doc: Doc, target: string, next: EntityMeta): Promise<void> {
+  if (metaIsEmpty(next)) {
+    if (doc.meta) await tx.remove(doc.meta.fid);
+  } else {
+    const metaPath = doc.meta?.file.path ?? metaFileOf(target);
+    await tx.write(doc.meta?.fid ?? newFileId(), metaPath, new TextEncoder().encode(serializeEntityMeta(next)), contentTypeOf(metaPath));
+  }
+}
+
 /**
  * What the tag list says of a note's new text (tagList.ts): it keeps to the
- * list where the write changes a tag's line. The list is read only for a
- * write that changes a keyed line.
+ * list where the write changes a tag's line, and a person tag's names
+ * somebody it can (`peopleKept`): by a name the note's records already file,
+ * or one exactly one person here has. The list is read only for a write that
+ * changes a keyed line, and the directory only for one that changes a
+ * person tag's.
  */
-async function tagsChecked(tagList: () => Promise<TagDef[]>, now: string, text: string): Promise<Refusal | null> {
+async function tagsChecked(
+  tagList: () => Promise<TagDef[]>,
+  directory: () => Promise<DirectoryEntry[] | null>,
+  meta: EntityMeta,
+  now: string,
+  text: string,
+): Promise<Refusal | null> {
   const before = keyedLines(now);
   const after = keyedLines(text);
   if (after.every((l, i) => before[i] && before[i].key === l.key && before[i].value === l.value)) return null;
-  return tagsKept(now, text, await tagList());
+  const list = await tagList();
+  return tagsKept(now, text, list) ?? (await peopleKept(now, text, list, directory, new Set(meta.people.map((r) => r.id))));
 }
 
 /** Whether two sets of link records say the same. */

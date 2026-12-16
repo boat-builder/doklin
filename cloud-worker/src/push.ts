@@ -77,7 +77,7 @@ export type Sealed = {
   title: string;
   kind: Kind;
   /** What it is about, as the row says it: the section ("" the shared
-   *  workspace) and, for a mention, the document's file. */
+   *  workspace) and, for a mention or a person tag, the document's file. */
   space: string;
   file?: string;
   /** The sentence. */
@@ -206,17 +206,17 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
 /** A row just written, once for each device of its person's that signed up
  *  and is still signed in. Binds the rows' ids as ?1. Only what somebody did
  *  for its person — shared something
- *  with them, added them to a private library, mentioned them: a private
- *  library left with nobody (`unowned`) waits in the superadmin's list, and
- *  is no banner. */
+ *  with them, added them to a private library, mentioned them, put them in
+ *  a person tag: a private library left with nobody (`unowned`) waits in
+ *  the superadmin's list, and is no banner. */
 const TOLD_SQL = `
-SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.at,
+SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.tag, n.at,
        d.token_id, d.address, d.env, d.key, d.key_id
   FROM notifications n
   JOIN push_devices d ON d.member_id = n.member_id
   JOIN tokens t ON t.member_id = d.member_id AND t.id = d.token_id
  WHERE n.id IN (SELECT value FROM json_each(?1)) AND n.read_at IS NULL
-   AND n.kind IN ('shared', 'mention')
+   AND n.kind IN ('shared', 'mention', 'tagged')
  ORDER BY n.id, d.token_id LIMIT ${MOST_TOLD}`;
 
 type ToldRow = {
@@ -225,6 +225,7 @@ type ToldRow = {
   kind: string;
   space_id: string;
   file_id: string;
+  tag: string | null;
   at: number;
   token_id: string;
   address: string;
@@ -280,8 +281,8 @@ const clipped = (text: string): string => {
  * Tell the phones of whoever the rows `told` names were written for. Each
  * row is worded as the apps word it (`named`,
  * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share or a
- * private library by its name, a mention by its document's as its section's
- * file list has it now —
+ * private library by its name, a mention or a person tag by its document's
+ * as its section's file list has it now —
  * of `MAX_SECTIONS_READ` sections at most, and by its section's past that.
  * An address the relay says is no longer the app's is forgotten.
  *
@@ -318,7 +319,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
     const pushes: Push[] = [];
     const devices = new Map<string, string>();
     for (const row of said.rows) {
-      const kind: Kind = row.kind === "mention" ? "mention" : "shared";
+      const kind: Kind = row.kind === "mention" || row.kind === "tagged" ? row.kind : "shared";
       const section = sectionName(row.space_id);
       const library = said.spaces.get(row.space_id)?.kind === "team";
       const name = kind === "shared" ? section : row.file_id ? await documentName(row.space_id, row.file_id) : null;
@@ -330,7 +331,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
         kind,
         space: row.space_id,
         ...(row.file_id ? { file: row.file_id } : {}),
-        text: clipped(notificationText(kind, said.by, name, section, library)),
+        text: clipped(notificationText(kind, said.by, name, section, library, row.tag)),
         at: Number(row.at),
         unread: said.unread.get(row.member_id) ?? 0,
       });

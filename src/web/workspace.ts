@@ -993,7 +993,7 @@ export class Workspace {
       presence: this.presence(),
       leases: this.leases(),
       spaces: this.spaces(),
-      tags: this.sections.get("")?.list.tags ?? [],
+      tags: this.tagList(),
       notifications: this.unread,
       // A browser is never told while it is closed, and signs up for nothing.
       push: { on: this.meta.push, signedUp: false },
@@ -1193,7 +1193,8 @@ export class Workspace {
   /** A notification as the UI is told it: the domain's row, which holds ids
    *  alone, with what it is about named from the lists held. Something
    *  shared is its share, where it sits in the tree — a private library its
-   *  folder; a mention is its document, in whichever section it is now.
+   *  folder; a mention, or a person tag, is its document, in whichever
+   *  section it is now.
    *  What is not held has no path, and a document no name: the row says its
    *  section. A private library left with nobody is not held at all, and is
    *  named by the row itself. The engine names one the same way (`named`,
@@ -1225,7 +1226,7 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text = notificationText(row.kind, by, name, section, library);
+    const text = notificationText(row.kind, by, name, section, library, row.tag ?? null);
     return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, at: row.at, read: row.read };
   }
 
@@ -1513,6 +1514,11 @@ export class Workspace {
 
   /** The private libraries left with nobody, oldest first: the
    *  superadmin's to ask, and refused to anyone else. */
+  /** The workspace's tags: Library's list's. */
+  tagList(): TagDef[] {
+    return this.sections.get("")?.list.tags ?? [];
+  }
+
   async unownedLibraries(): Promise<Unowned[]> {
     return (await askJson<{ libraries: Unowned[] }>("GET", "/api/spaces/unowned")).libraries;
   }

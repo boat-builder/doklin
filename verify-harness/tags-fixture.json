@@ -1,5 +1,5 @@
 {
-  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), of the Mac's search (src-tauri/src/tags.rs) and of the sync engine (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. The Mac's search reads `lines` and `match` only; the engine reads `names`, `values`, `defs` and `changes`; the iPhone reads all but `changes`, since its list is changed by the engine. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, src-tauri/src/tags.rs and engine/src/cloud/tags.rs: change all four.",
+  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), and of the sync engine, which the Mac's search reads a note's lines with (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. The engine reads `lines`, `match`, `names`, `values`, `defs`, `changes`, `people` and `news` (the Mac's search is the engine's `matches_tags`, and the engine tells who is put in a person tag); the iPhone reads all but `changes` and `news`, since the engine changes its list and tells. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, and engine/src/cloud/tags.rs: change all three.",
   "today": {
     "year": 2026,
     "month": 12,
@@ -479,6 +479,196 @@
         }
       ],
       "matches": false
+    },
+    {
+      "text": "---\nowner: Maya Chen\nstatus: Doing\n---\nBody\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Maya Chen",
+          "person": "m-1"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\nowner: Maya Chen\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Maya Thomas",
+          "person": "m-1"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\nowner: Maya Chen\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Maya Chen",
+          "person": "m-3"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\nowner: Maya Chen\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Maya Chen",
+          "person": "m-1",
+          "op": "!="
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\nowner: Sam Lee\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Maya Chen",
+          "person": "m-1",
+          "op": "!="
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\nowner: Ada\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "ada",
+          "person": "m-9"
+        }
+      ],
+      "matches": true
+    },
+    {
+      "text": "---\nowner: Ada\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Bo",
+          "person": "m-9"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\nowner: Maya  chen\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Maya Chen"
+        }
+      ],
+      "matches": false
+    },
+    {
+      "text": "---\nowner: Maya  chen\n---\n",
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Someone",
+          "person": "m-1"
+        }
+      ],
+      "matches": true
     }
   ],
   "tags": [
@@ -2648,6 +2838,993 @@
           "values": [],
           "desc": "The day it ships.",
           "kind": "date"
+        }
+      ]
+    }
+  ],
+  "people": [
+    {
+      "text": "---\nowner: Maya Chen\nreviewer: sam lee\nstatus: Doing\ndue: 2026-12-20\n---\nBody\n",
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "lines": [
+        {
+          "tag": "Owner",
+          "name": "Maya Chen"
+        },
+        {
+          "tag": "Reviewer",
+          "name": "sam lee"
+        }
+      ],
+      "mentions": [
+        "@Maya Chen",
+        "@sam lee"
+      ],
+      "tagged": {
+        "Owner": "m-1",
+        "Reviewer": "m-2"
+      }
+    },
+    {
+      "text": "---\nowner: Maya  Chen\nreviewer: Ada\n---\n",
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "lines": [
+        {
+          "tag": "Owner",
+          "name": "Maya  Chen"
+        },
+        {
+          "tag": "Reviewer",
+          "name": "Ada"
+        }
+      ],
+      "mentions": [
+        "@Maya  Chen",
+        "@Ada"
+      ],
+      "tagged": {
+        "Owner": "m-1"
+      }
+    },
+    {
+      "text": "---\nOWNER: Maya Chen\nowner: Sam Lee\n---\n",
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "lines": [
+        {
+          "tag": "Owner",
+          "name": "Maya Chen"
+        }
+      ],
+      "mentions": [
+        "@Maya Chen"
+      ],
+      "tagged": {
+        "Owner": "m-1"
+      }
+    },
+    {
+      "text": "---\nowner:\n  - Maya Chen\nstatus: Maya Chen\n---\n",
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "lines": [],
+      "mentions": [],
+      "tagged": {}
+    },
+    {
+      "text": "No block. owner: Maya Chen\n",
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "lines": [],
+      "mentions": [],
+      "tagged": {}
+    },
+    {
+      "text": "---\nowner: Maya Chen\n---\n",
+      "list": [
+        {
+          "name": "owner",
+          "values": [
+            "Maya Chen"
+          ]
+        }
+      ],
+      "records": [
+        {
+          "id": "maya chen",
+          "member": "m-1"
+        },
+        {
+          "id": "sam lee",
+          "member": "m-2"
+        }
+      ],
+      "lines": [],
+      "mentions": [],
+      "tagged": {}
+    }
+  ],
+  "news": [
+    {
+      "before": {},
+      "after": {
+        "Owner": "m-1"
+      },
+      "news": [
+        {
+          "tag": "Owner",
+          "person": "m-1"
+        }
+      ]
+    },
+    {
+      "before": {
+        "Owner": "m-1"
+      },
+      "after": {
+        "Owner": "m-1"
+      },
+      "news": []
+    },
+    {
+      "before": {
+        "Owner": "m-1"
+      },
+      "after": {
+        "Owner": "m-2",
+        "Reviewer": "m-1"
+      },
+      "news": [
+        {
+          "tag": "Owner",
+          "person": "m-2"
+        },
+        {
+          "tag": "Reviewer",
+          "person": "m-1"
+        }
+      ]
+    },
+    {
+      "before": {
+        "Owner": "m-1",
+        "Reviewer": "m-2"
+      },
+      "after": {},
+      "news": []
+    }
+  ],
+  "who": [
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "me"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "owner",
+          "value": "Sam Lee",
+          "person": "m-2"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "Owner",
+          "value": "ME",
+          "op": "!="
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "Owner",
+          "value": "Sam Lee",
+          "op": "!=",
+          "person": "m-2"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "maya  chen"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "owner",
+          "value": "Maya Chen",
+          "person": "m-1"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "bo"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "owner",
+          "value": "Bo",
+          "person": "m-4"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "sam lee"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "owner",
+          "value": "sam lee"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Ada"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "owner",
+          "value": "Ada"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "Nobody"
+        },
+        {
+          "name": "owner",
+          "value": null
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "owner",
+          "value": "Nobody"
+        },
+        {
+          "name": "owner",
+          "value": null
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "status",
+          "value": "Maya Chen"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": {
+        "id": "m-2",
+        "name": "Sam Lee",
+        "gone": false
+      },
+      "out": [
+        {
+          "name": "status",
+          "value": "Maya Chen"
+        }
+      ]
+    },
+    {
+      "filters": [
+        {
+          "name": "owner",
+          "value": "me"
+        }
+      ],
+      "list": [
+        {
+          "name": "Owner",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "status",
+          "values": [
+            "Doing"
+          ]
+        },
+        {
+          "name": "Reviewer",
+          "values": [],
+          "kind": "person"
+        },
+        {
+          "name": "due",
+          "values": [],
+          "kind": "date"
+        }
+      ],
+      "people": [
+        {
+          "id": "m-1",
+          "name": "Maya Chen",
+          "gone": false
+        },
+        {
+          "id": "m-2",
+          "name": "Sam Lee",
+          "gone": false
+        },
+        {
+          "id": "m-3",
+          "name": "Sam  lee",
+          "gone": true
+        },
+        {
+          "id": "m-4",
+          "name": "Bo",
+          "gone": true
+        },
+        {
+          "id": "m-5",
+          "name": "Ada",
+          "gone": false
+        },
+        {
+          "id": "m-6",
+          "name": "ada",
+          "gone": false
+        }
+      ],
+      "me": null,
+      "out": [
+        {
+          "name": "owner",
+          "value": "me"
         }
       ]
     }

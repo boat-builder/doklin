@@ -10,10 +10,10 @@
 //
 // What is written is what the person's editor made of the document, markers
 // and sidecar included: nothing here second-guesses it, as nothing
-// second-guesses the files a Mac syncs. Whom the save newly mentions the
-// browser says too (`mentions`): it holds the version it saved over, as a
-// Mac's engine does, and they are told once the save has landed
-// (notifications.ts).
+// second-guesses the files a Mac syncs. Whom the save newly mentions, or
+// puts in a person tag, the browser says too (`mentions`, `tagged`): it
+// holds the version it saved over, as a Mac's engine does, and they are
+// told once the save has landed (notifications.ts).
 //
 // Every change answers `seq`, the number the section's list has once it was
 // made. A browser that held the number before it holds the list still, with
@@ -40,10 +40,10 @@ import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout"
 import { indexBeforeMove, linksAfterMove, movedAgain, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import { moveNotes } from "./moves";
 import { setMount } from "./mounts";
-import { tellAfter } from "./notifications";
+import { isTagged, tellAfter } from "./notifications";
 import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
-import { filtersOf } from "./tagList";
+import { filtersOf, readTagList, withPersons } from "./tagList";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
 import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
 import { openWorkspace } from "./workspace";
@@ -114,6 +114,10 @@ export async function putDoc(c: WebCall): Promise<Response> {
   if (!Array.isArray(mentions) || !mentions.every((m): m is string => typeof m === "string")) {
     return json({ error: "mentions is the member ids of the people this save newly mentions" }, 400);
   }
+  const tagged: unknown = body.tagged ?? [];
+  if (!Array.isArray(tagged) || !tagged.every(isTagged)) {
+    return json({ error: "tagged is [{tag, person}]: each person tag this save newly puts somebody in, and their member id" }, 400);
+  }
   // The file people open, which a mention is told of.
   const opened: { fid?: string } = {};
 
@@ -154,7 +158,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
-  if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions }]);
+  if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions, tagged }]);
   return answered(made);
 }
 
@@ -406,10 +410,12 @@ async function sectionsFrom(c: WebCall): Promise<{ after: number; sections: Wher
  *  section and its file by their ids: the browser holds the file lists.
  *  `tag=name:value` (repeatable) narrows it to notes with that tag, and
  *  `tag=name` to notes with the tag at all; the browser sends only listed
- *  names, spelled as the list spells them. */
+ *  names, spelled as the list spells them. A person tag's value is a name,
+ *  or `me`: whom it names is found here (`withPersons`). */
 export async function getSearch(c: WebCall): Promise<Response> {
-  const tags = filtersOf(c.url.searchParams, "tag");
-  if (tags instanceof Refusal) return refuse(tags);
+  const asked = filtersOf(c.url.searchParams, "tag");
+  if (asked instanceof Refusal) return refuse(asked);
+  const tags = asked.length > 0 ? await withPersons(c.env, c.auth, asked, await readTagList(c.env)) : asked;
   const ask = askOf(c.url.searchParams, "", tags);
   if (ask instanceof Refusal) return refuse(ask);
   const from = await sectionsFrom(c);

@@ -119,16 +119,19 @@ public enum TagCompare: String, Equatable, Hashable, Sendable, CaseIterable {
 /// A search's tag token: notes whose tag holds `value`, or (nil) that have
 /// the tag at all. With `op`: `!=`, notes whose tag holds another value;
 /// else a date tag's, notes whose day is before or after `value`, a day
-/// written "2026-12-20".
+/// written "2026-12-20". `person`: a person tag's, the member id of whom
+/// `value` names (`Tags.personFilters`), held to whom a note's line names.
 public struct TagFilter: Equatable, Hashable, Sendable {
     public let name: String
     public let value: String?
     public let op: TagCompare?
+    public let person: String?
 
-    public init(name: String, value: String?, op: TagCompare? = nil) {
+    public init(name: String, value: String?, op: TagCompare? = nil, person: String? = nil) {
         self.name = name
         self.value = value
         self.op = op
+        self.person = person
     }
 }
 
@@ -578,9 +581,12 @@ public enum Tags {
 
     /// Whether a note's value for a tag (nil: it has none) holds a filter.
     /// `!=` asks for another value, so a note with none holds no filter.
-    public static func valueHolds(_ held: String?, _ f: TagFilter) -> Bool {
+    /// `member`: whom the value names, when it is a person tag's that a
+    /// person record holds; a filter for a person then compares people.
+    public static func valueHolds(_ held: String?, _ f: TagFilter, member: String? = nil) -> Bool {
         guard let held else { return false }
         guard let value = f.value else { return f.op == nil }
+        if let person = f.person, let member { return (member == person) != (f.op == .other) }
         switch f.op {
         case nil: return same(held, value)
         case .other: return !same(held, value)
@@ -683,12 +689,73 @@ public enum Tags {
         return s.string(at)
     }
 
-    /// Whether a note's text has the tags a search asks for.
-    public static func matches(_ text: String, _ filters: [TagFilter]) -> Bool {
+    /// Whether a note's text has the tags a search asks for. `records`: the
+    /// person records of its sidecar, which a filter of a person reads.
+    public static func matches(_ text: String, _ filters: [TagFilter], records: [PersonRecord] = []) -> Bool {
         if filters.isEmpty { return true }
         let lines = keyedLines(text)
+        let filed = filedPeople(records)
         return filters.allSatisfy { filter in
-            valueHolds(lines.first(where: { same($0.key, filter.name) })?.value, filter)
+            let held = lines.first(where: { same($0.key, filter.name) })?.value
+            return valueHolds(held, filter, member: held.flatMap { filed[Mentions.fold($0)] })
+        }
+    }
+
+    /* ---------- People in tags ----------
+       A person tag's line holds a name and nothing else, `owner: Maya Chen`:
+       who it means is the note's person record for that name, the one a
+       mention of them has (Mentions.swift). A save keeps the record as it
+       keeps a mention's (`personTagMentions`). Held to
+       verify-harness/tags-fixture.json with src/tags.ts: change both. */
+
+    /// The note's person tags that hold a name, in the list's order: the
+    /// tag, as the list spells its name, and the name.
+    public static func personLines(_ text: String, list: [TagDef]) -> [(tag: String, name: String)] {
+        noteTags(text, list: list.filter { $0.kind == .person }).map { ($0.name, $0.value) }
+    }
+
+    /// What a save hands `Mentions.forSidecar` beside a document's
+    /// comments: each person tag's name, as a mention of it, so the sidecar
+    /// keeps the record that name is filed under, or makes one for a name
+    /// exactly one person here has.
+    public static func personTagMentions(_ text: String, list: [TagDef]) -> [String] {
+        personLines(text, list: list).map { "@\($0.name)" }
+    }
+
+    /// Records by the name they are filed under; of two for one name, the
+    /// first.
+    static func filedPeople(_ records: [PersonRecord]) -> [String: String] {
+        var filed: [String: String] = [:]
+        for r in records where filed[r.id.string] == nil { filed[r.id.string] = r.member.string }
+        return filed
+    }
+
+    /// Whom a note's person tags name: each tag, as the list spells it, to
+    /// the member id of the record its name is filed under. A name no
+    /// record holds names nobody.
+    public static func taggedPeople(_ text: String, list: [TagDef], records: [PersonRecord]) -> [String: String] {
+        let filed = filedPeople(records)
+        var out: [String: String] = [:]
+        for line in personLines(text, list: list) {
+            if let member = filed[Mentions.fold(line.name)] { out[line.tag] = member }
+        }
+        return out
+    }
+
+    /// The filters with whom each of a person tag asks for: `me`, whatever
+    /// its case, is the asker (`me`, nil when there is none); a name is the
+    /// person who has it, when exactly one person here does, somebody
+    /// removed counted, since their name still filters. The value is then
+    /// spelled as that person's name is. Any other is left to be held to
+    /// its words.
+    public static func personFilters(_ filters: [TagFilter], list: [TagDef], people: [MentionPerson], me: MentionPerson?) -> [TagFilter] {
+        filters.map { f in
+            guard let value = f.value, tagNamed(f.name, list: list)?.kind == .person else { return f }
+            let key = Mentions.fold(value)
+            let named: [MentionPerson]
+            if key == "me", let me { named = [me] } else { named = people.filter { Mentions.fold($0.name) == key } }
+            guard named.count == 1 else { return f }
+            return TagFilter(name: f.name, value: named[0].name, op: f.op, person: named[0].id)
         }
     }
 }

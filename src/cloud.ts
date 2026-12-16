@@ -235,14 +235,15 @@ export type CloudUnread = { unread: number; latest: number };
 export const unreadLabel = (unread: number): string => (unread > 99 ? "99+" : String(unread));
 
 /** One notification: something was shared with this person — or they were
- *  added to a private library — they were mentioned in a document, or, for
- *  the superadmin, a private library was left with nobody (`unowned`). The
+ *  added to a private library — they were mentioned in a document, they
+ *  were put in a document's person tag (`tagged`), or, for the superadmin,
+ *  a private library was left with nobody (`unowned`). The
  *  domain's row holds ids alone; what it is about is named here as this
  *  device has it now. Mirrors `Notification` (engine/src/cloud/status.rs ⇄
  *  Payloads.swift): change all three. */
 export type CloudNotification = {
   id: string;
-  kind: "shared" | "mention" | "unowned";
+  kind: "shared" | "mention" | "tagged" | "unowned";
   /** Who did it: a member id, or an agent's. */
   actor: string;
   /** The same, as a name. */

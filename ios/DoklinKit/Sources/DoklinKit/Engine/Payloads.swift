@@ -486,6 +486,8 @@ public enum NotificationKind: String, Decodable, Sendable {
     case shared
     /// They were mentioned in a document.
     case mention
+    /// They were put in a document's person tag.
+    case tagged
     /// A private library was left with nobody in it: said to the
     /// superadmin, who can take it over.
     case unowned

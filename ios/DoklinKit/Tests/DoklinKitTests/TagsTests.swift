@@ -47,8 +47,20 @@ final class TagsTests: XCTestCase {
 
     private func filters(_ value: Any?) -> [TagFilter] {
         (value as? [[String: Any]] ?? []).map {
-            TagFilter(name: $0["name"] as! String, value: $0["value"] as? String, op: ($0["op"] as? String).map { TagCompare(rawValue: $0)! })
+            TagFilter(
+                name: $0["name"] as! String, value: $0["value"] as? String, op: ($0["op"] as? String).map { TagCompare(rawValue: $0)! },
+                person: $0["person"] as? String
+            )
         }
+    }
+
+    private func records(_ value: Any?) -> [PersonRecord] {
+        (value as? [[String: Any]] ?? []).map { PersonRecord(id: JSString($0["id"] as! String), member: JSString($0["member"] as! String)) }
+    }
+
+    private func person(_ value: Any?) -> MentionPerson? {
+        guard let p = value as? [String: Any] else { return nil }
+        return MentionPerson(id: p["id"] as! String, name: p["name"] as! String, gone: p["gone"] as! Bool)
     }
 
     func testKeyedLines() {
@@ -62,7 +74,37 @@ final class TagsTests: XCTestCase {
     func testMatches() {
         for c in cases("match") {
             let text = string(c["text"])!
-            XCTAssertEqual(Tags.matches(text, filters(c["filters"])), c["matches"] as? Bool, "match \(c["filters"] ?? "") in \(text.debugDescription)")
+            XCTAssertEqual(
+                Tags.matches(text, filters(c["filters"]), records: records(c["records"])), c["matches"] as? Bool,
+                "match \(c["filters"] ?? "") in \(text.debugDescription)"
+            )
+        }
+    }
+
+    // Whom a note's person tags name, and the mentions a save keeps their
+    // records by. (Who is newly put in one is the engine's to count.)
+    func testPeopleInTags() {
+        for c in cases("people") {
+            let text = string(c["text"])!
+            let list = defs(c["list"])
+            let lines = Tags.personLines(text, list: list)
+            XCTAssertEqual(lines.map(\.tag), (c["lines"] as! [[String: String]]).map { $0["tag"]! }, "lines of \(text.debugDescription)")
+            XCTAssertEqual(lines.map(\.name), (c["lines"] as! [[String: String]]).map { $0["name"]! }, "names in \(text.debugDescription)")
+            XCTAssertEqual(Tags.personTagMentions(text, list: list), c["mentions"] as! [String], "mentions of \(text.debugDescription)")
+            XCTAssertEqual(
+                Tags.taggedPeople(text, list: list, records: records(c["records"])), c["tagged"] as! [String: String],
+                "tagged in \(text.debugDescription)"
+            )
+        }
+    }
+
+    func testWhomAFilterOfAPersonAsksFor() {
+        for c in cases("who") {
+            let people = (c["people"] as! [Any]).compactMap(person)
+            XCTAssertEqual(
+                Tags.personFilters(filters(c["filters"]), list: defs(c["list"]), people: people, me: person(c["me"])), filters(c["out"]),
+                "who \(c["filters"] ?? "") asks for"
+            )
         }
     }
 

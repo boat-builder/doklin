@@ -429,13 +429,19 @@ public struct WorkspaceFiles: Sendable {
 
     /* ---------- Search ---------- */
 
+    /// The person records a note's sidecar files, none when it has none.
+    private func people(of path: String) -> [PersonRecord] {
+        (try? text(DocLinks.metaFile(of: path))).map { MetaFile.parse($0).people } ?? []
+    }
+
     /// Every document under `folders` called something holding `query`, or
     /// whose text holds it, ignoring case — the ones named for it first:
     /// each line it is on, trimmed. A note is read for its text; a page is
     /// found by its name alone (the Mac's `search_workspace` and the worker's
     /// search match the same name). Not other files. `tags` narrows it to
-    /// the notes that have every one (Tags.swift); with tags and no text, it
-    /// is every such note, by name, with no lines.
+    /// the notes that have every one (Tags.swift), a person tag's by whom
+    /// the note's sidecar files its name as; with tags and no text, it is
+    /// every such note, by name, with no lines.
     public func search(_ query: String, in folders: [String], tags: [TagFilter] = [], limit: Int = 2000) -> [SearchResult] {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty || !tags.isEmpty else { return [] }
@@ -453,11 +459,12 @@ public struct WorkspaceFiles: Sendable {
             }
         }
         for folder in folders { walk(folder, depth: 0) }
+        let byPerson = tags.contains { $0.person != nil }
         for row in documents.prefix(limit) {
             var hits: [SearchHit] = []
             let text = row.isHTML ? nil : try? text(row.path)
             // Only a note has a frontmatter block, and so tags.
-            if !tags.isEmpty, !(text.map { Tags.matches($0, tags) } ?? false) { continue }
+            if !tags.isEmpty, !(text.map { Tags.matches($0, tags, records: byPerson ? people(of: row.path) : []) } ?? false) { continue }
             if !wanted.isEmpty, let text {
                 for (number, line) in MarkdownLines.split(text).enumerated() where line.lowercased().contains(wanted) {
                     hits.append(SearchHit(line: number, preview: String(line.trimmingCharacters(in: .whitespaces).prefix(200))))

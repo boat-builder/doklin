@@ -120,6 +120,8 @@ pub enum NotificationKind {
     Shared,
     /// They were mentioned in a document.
     Mention,
+    /// They were put in a document's person tag (`tag`).
+    Tagged,
     /// A private library was left with nobody: said to the superadmin, who
     /// can take it over.
     Unowned,
@@ -147,6 +149,9 @@ pub struct NotificationRecord {
     /// nothing this device holds names it.
     #[serde(default)]
     pub name: Option<String>,
+    /// A `tagged` one's tag, by the name it had then.
+    #[serde(default)]
+    pub tag: Option<String>,
     pub at: u64,
     #[serde(default)]
     pub read: bool,
@@ -171,15 +176,26 @@ pub struct NotificationsPage {
     pub next: Option<String>,
 }
 
-/// A document a push of this device newly mentions people in, as
-/// `POST /api/notifications/mentions` is told of it (`Mentioned`,
-/// cloud-worker/src/notifications.ts): its section (`""` the shared
-/// workspace), the file people open, and the member ids.
+/// A document a push of this device newly mentions people in, or puts
+/// people in a person tag of, as `POST /api/notifications/mentions` is told
+/// of it (`Mentioned`, cloud-worker/src/notifications.ts): its section
+/// (`""` the shared workspace), the file people open, the member ids it
+/// mentions, and each person tag with whom it now names.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Mentioned {
     pub space: String,
     pub file: String,
     pub people: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tagged: Vec<Tagged>,
+}
+
+/// A person tag that now names somebody (`Tagged`,
+/// cloud-worker/src/notifications.ts).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Tagged {
+    pub tag: String,
+    pub person: String,
 }
 
 /// What a won bind answers with.

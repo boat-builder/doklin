@@ -45,6 +45,26 @@ fn js_space(c: char) -> bool {
     )
 }
 
+/// A name as a record is filed under it, and as two names are compared
+/// (`foldName`, src/docPeople.ts): its ends trimmed, each run of spaces one
+/// space, and each character in lower case on its own.
+pub(crate) fn fold_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut space = false;
+    for c in name.trim_matches(js_space).chars() {
+        if js_space(c) {
+            space = true;
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
 /// What an `@` may follow: a space, punctuation or a symbol.
 fn opens(c: char) -> bool {
     js_space(c)
@@ -303,6 +323,13 @@ mod tests {
             .map(|r| (text(&r["id"]).to_string(), text(&r["member"]).to_string()))
             .collect();
         mention_counts(doc["md"].as_str(), &bodies, &records)
+    }
+
+    #[test]
+    fn names_fold_as_the_apps_fold_them() {
+        for case in fixture("people-fixture.json")["fold"].as_array().unwrap() {
+            assert_eq!(fold_name(text(&case["name"])), text(&case["folded"]), "{case}");
+        }
     }
 
     #[test]

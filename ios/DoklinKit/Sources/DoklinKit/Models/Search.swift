@@ -117,9 +117,12 @@ public final class SearchModel {
     public func run(_ text: String) async {
         asked += 1
         let ticket = asked
-        let split = Tags.searchQuery(text, list: workspace.tagList, today: Dates.today())
+        let list = workspace.tagList
+        let split = Tags.searchQuery(text, list: list, today: Dates.today())
         let query = split.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tags = split.tags
+        let people = workspace.mentionable
+        let me = people.first { $0.id == workspace.status?.meId }
+        let tags = Tags.personFilters(split.tags, list: list, people: people, me: me)
         guard !query.isEmpty || !tags.isEmpty else {
             results = []
             self.query = ""

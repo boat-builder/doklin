@@ -13,16 +13,21 @@
 // compared with the text as it is stored: a body edit never fails over a
 // value somebody removed later.
 
+import type { Auth } from "./auth";
 import { Refusal, commit, type Committed } from "./commit";
 import type { Env } from "./env";
+import { listDirectory } from "./members";
 import { sharedEnv } from "./spaces";
+import type { DirectoryEntry } from "./wire";
 import { openWorkspace } from "./workspace";
 import { dayNamed, dayOfIso, isoDay, type Day } from "../../src/docDates";
+import { foldName, type Person } from "../../src/docPeople";
 import {
   comparesDays,
   filterProblem,
   isAutoTag,
   keyedLines,
+  personFilters,
   quoteValue,
   tagNamed,
   type TagCompare,
@@ -131,6 +136,89 @@ export function listedFilters(filters: readonly TagFilter[], list: readonly TagD
   return out;
 }
 
+/** The people of the directory, removed ones too: no agent of either kind. */
+export const peopleOf = (directory: readonly DirectoryEntry[]): Person[] =>
+  directory.filter((e) => e.person === undefined && !e.workspaceAgent).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
+
+/**
+ * The filters with whom each of a person tag asks for (`personFilters`,
+ * src/tags.ts): `me` is the caller's person — a personal agent's is the
+ * person it belongs to, and a workspace agent, nobody's, has none — and a
+ * name the person who alone has it. The directory is read only when a
+ * filter is of a person tag.
+ */
+export async function withPersons(env: Env, auth: Auth, filters: TagFilter[], list: readonly TagDef[]): Promise<TagFilter[]> {
+  if (!filters.some((f) => f.value !== null && tagNamed(f.name, list)?.kind === "person")) return filters;
+  const people = peopleOf((await listDirectory(env)) ?? []);
+  const me = auth.agent?.workspace ? null : (people.find((p) => p.id === auth.memberId) ?? null);
+  return personFilters(filters, list, people, me);
+}
+
+/** Names, a list's worth: the first 20, and how many more. */
+const someOf = (names: readonly string[]): string =>
+  names.length > 20 ? `${names.slice(0, 20).join(", ")} and ${names.length - 20} more` : orList(names);
+
+/**
+ * Why a person tag can't hold `name`, or null. It holds a person of this
+ * workspace by the name they have, which nobody else here has — or a name
+ * the note's records already file (`filed`, folded), which a renamed
+ * person's old name is until the note is saved in Doklin. `directory`: the
+ * workspace's people and agents.
+ */
+export function personRefusal(def: TagDef, name: string, directory: readonly DirectoryEntry[], filed: ReadonlySet<string>): Refusal | null {
+  const key = foldName(name);
+  if (filed.has(key)) return null;
+  const people = peopleOf(directory);
+  const here = people.filter((p) => !p.gone && foldName(p.name) === key);
+  if (here.length === 1) return null;
+  const named = directory.find((e) => foldName(e.name) === key);
+  const why =
+    here.length > 1
+      ? `${here.length} people here are called ${here[0].name}, so the name alone can't say which — a person picks them in Doklin`
+      : key === "me"
+        ? `"me" is no name — doklin tag writes your person's name for ${def.name}=me`
+        : named && (named.person !== undefined || named.workspaceAgent)
+          ? `${named.name} is an agent, and a person tag holds a person`
+          : named?.gone
+            ? `${named.name} is no longer in this workspace`
+            : `nobody here is called "${name}"`;
+  const names = people.filter((p) => !p.gone).map((p) => p.name);
+  return new Refusal(400, `${def.name} takes a person of this workspace, by name: ${why} (the people are ${someOf(names)})`, {
+    code: "tag_value",
+    tag: def.name,
+    kind: "person",
+    people: names,
+  });
+}
+
+/**
+ * Whether an agent's new text of a note names people its person tags can
+ * hold (`personRefusal`): only a line the write adds or changes is checked.
+ * The directory is read only when one is.
+ */
+export async function peopleKept(
+  before: string,
+  after: string,
+  list: readonly TagDef[],
+  directory: () => Promise<DirectoryEntry[] | null>,
+  filed: ReadonlySet<string>,
+): Promise<Refusal | null> {
+  const was = keyedLines(before);
+  const now = keyedLines(after);
+  for (const def of list) {
+    if (def.kind !== "person") continue;
+    const line = now.find((l) => same(l.key, def.name));
+    if (!line || line.value === null) continue;
+    const old = was.find((l) => same(l.key, def.name));
+    if (old && old.key === line.key && old.value === line.value) continue;
+    const listed = await directory();
+    if (listed === null) return new Refusal(503, "the domain's database isn't answering — try again in a moment");
+    const wrong = personRefusal(def, line.value, listed, filed);
+    if (wrong) return wrong;
+  }
+  return null;
+}
+
 export function noSuchTag(name: string, list: readonly TagDef[]): Refusal {
   const known = list.map((d) => d.name);
   return new Refusal(
@@ -147,7 +235,7 @@ const orList = (items: readonly string[]): string =>
 
 /** Why a tag can't be set to a value, or null: the list doesn't have it, a
  *  date tag's value is no day written 2026-12-20, or the tag is one only
- *  Doklin sets. */
+ *  Doklin sets. A person tag's is held to the directory (`personRefusal`). */
 export function valueRefusal(def: TagDef, value: string): Refusal | null {
   if (isAutoTag(def)) {
     return new Refusal(400, `${def.name} is kept by Doklin itself, from the document's changes: nobody sets it`, { code: "tag_value", tag: def.name });

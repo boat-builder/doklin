@@ -163,11 +163,19 @@ await test("a notification goes to Apple as it came, beside a line that names no
   const env = newEnv();
   const before = Math.floor(Date.now() / 1000);
   await withApple(() => 200, async (sent) => {
-    const res = await ask(env, { pushes: [push(), push({ kind: "shared", id: "n-fedcba9876543210", env: "sandbox", to: "cd".repeat(40) })] });
-    assert.deepEqual([res.status, res.json], [200, { results: ["sent", "sent"] }]);
+    const res = await ask(env, {
+      pushes: [
+        push(),
+        push({ kind: "shared", id: "n-fedcba9876543210", env: "sandbox", to: "cd".repeat(40) }),
+        push({ kind: "tagged", id: "n-00112233445566aa" }),
+      ],
+    });
+    assert.deepEqual([res.status, res.json], [200, { results: ["sent", "sent", "sent"] }]);
     assert.equal(res.headers.get("cache-control"), "no-store");
-    assert.equal(sent.length, 2);
-    const [mention, shared] = sent;
+    assert.equal(sent.length, 3);
+    const sentAs = (id) => sent.find((s) => s.headers["apns-collapse-id"] === id);
+    const [mention, shared, tagged] = [sentAs("n-0123456789abcdef"), sentAs("n-fedcba9876543210"), sentAs("n-00112233445566aa")];
+    assert.equal(tagged.body.aps.alert.body, "You were named on a document in Doklin", "a person tag's line names nobody either");
 
     assert.equal(mention.url, `https://api.push.apple.com/3/device/${ADDRESS}`);
     assert.equal(mention.method, "POST");

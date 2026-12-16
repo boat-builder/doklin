@@ -175,6 +175,8 @@ struct Told {
     actor: String,
     space: String,
     file: Option<String>,
+    /// A `tagged` one's tag.
+    tag: Option<String>,
     at: u64,
     read: bool,
 }
@@ -438,6 +440,7 @@ impl FakeWorker {
             actor: actor.to_string(),
             space: space.to_string(),
             file: file.map(String::from),
+            tag: None,
             at,
             read: false,
         });
@@ -1024,6 +1027,7 @@ impl Remote for FakeRemote {
                         name: (t.kind == NotificationKind::Unowned)
                             .then(|| b.spaces.get(&t.space).map(|sp| sp.name.clone()))
                             .flatten(),
+                        tag: t.tag.clone(),
                         at: t.at,
                         read: t.read,
                     })
@@ -1094,6 +1098,31 @@ impl Remote for FakeRemote {
                     match same {
                         Some(row) => row.at = now,
                         None => b.tell(person, NotificationKind::Mention, &me, &item.space, Some(&item.file)),
+                    }
+                }
+                // A person put in a tag: a row of its own per tag, the same
+                // rules for who is told.
+                for Tagged { tag, person } in &item.tagged {
+                    let here = b.members.values().any(|m| m.id == *person) && !b.gone.contains_key(person);
+                    if *person == me || !here || !(item.space.is_empty() || b.opens(&item.space, person)) {
+                        continue;
+                    }
+                    let now = now_ms().max(b.told.iter().map(|t| t.at + 1).max().unwrap_or(0));
+                    let same = b.told.iter_mut().find(|t| {
+                        !t.read
+                            && t.kind == NotificationKind::Tagged
+                            && t.actor == me
+                            && t.member == *person
+                            && t.space == item.space
+                            && t.file.as_deref() == Some(item.file.as_str())
+                            && t.tag.as_deref() == Some(tag.as_str())
+                    });
+                    match same {
+                        Some(row) => row.at = now,
+                        None => {
+                            b.tell(person, NotificationKind::Tagged, &me, &item.space, Some(&item.file));
+                            b.told.last_mut().expect("the row told").tag = Some(tag.clone());
+                        }
                     }
                 }
             }
@@ -10033,6 +10062,71 @@ fn mentions_told(be: &SharedWorker, person: &str) -> usize {
     be.lock().unwrap().told.iter().filter(|t| t.kind == NotificationKind::Mention && t.member == person).count()
 }
 
+/// A push that puts somebody in a person tag tells them, once a tag: by
+/// the record the note's sidecar files the line's name under. Taken out,
+/// nobody is told, and the same person in the same tag again is nothing
+/// new; neither is a line of a tag that is not a person tag.
+#[tokio::test]
+async fn a_person_put_in_a_person_tag_is_told() {
+    let be = fake_worker();
+    let mut ada = device("Ada", &be);
+    let mut alice = person(&be, "Alice").await;
+    let alice_id = member_of(&alice);
+    let owner = TagDef { kind: Some("person".into()), ..tag("Owner", &[]) };
+    ada.engine.queue_tag(set_tag("Owner", &owner)).unwrap();
+    ada.engine.queue_tag(set_tag("status", &tag("status", &["Alice"]))).unwrap();
+    ada.write("Plan.md", "The plan\n");
+    ada.sync().await;
+    alice.sync().await;
+
+    // Put in the tag: the line says her name, the sidecar whom it means.
+    ada.write("Plan.md", "---\nowner: Alice\nstatus: Alice\n---\nThe plan\n");
+    ada.write("Plan.meta.jsonl", &sidecar(&[("alice", &alice_id)], &[]));
+    ada.cycle().await;
+    let plan = fid_at(&be, "Plan.md");
+    assert_eq!(
+        mention_requests(&be),
+        vec![vec![Mentioned {
+            space: String::new(),
+            file: plan.clone(),
+            people: vec![],
+            tagged: vec![Tagged { tag: "Owner".into(), person: alice_id.clone() }],
+        }]],
+        "the person tag, as the list spells it, and not the choice tag"
+    );
+    alice.engine.poll_for_test().await;
+    let told = notified(&alice);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["kind"].as_str(), Some("tagged"));
+    assert_eq!(told[0]["text"].as_str(), Some("Ada made you Owner of “Plan”"));
+    assert_eq!(told[0]["path"].as_str(), Some("Library/Plan.md"));
+
+    // The text changes around it, the line stays: nothing new.
+    ada.write("Plan.md", "---\nowner: Alice\nstatus: Alice\n---\nThe plan, grown\n");
+    ada.cycle().await;
+    assert_eq!(mention_requests(&be).len(), 1);
+
+    // Taken out, then put back: only the putting back tells.
+    ada.write("Plan.md", "---\nstatus: Alice\n---\nThe plan, grown\n");
+    ada.cycle().await;
+    assert_eq!(mention_requests(&be).len(), 1, "taken out tells nobody");
+    ada.write("Plan.md", "---\nowner: Alice\n---\nThe plan, grown\n");
+    ada.cycle().await;
+    assert_eq!(mention_requests(&be).len(), 2);
+    assert_eq!(
+        be.lock().unwrap().told.iter().filter(|t| t.kind == NotificationKind::Tagged && t.member == alice_id).count(),
+        1,
+        "told again while unread is one row, moved to now"
+    );
+
+    // Her own name in a tag of hers tells nobody.
+    alice.sync().await;
+    alice.write("Mine.md", "---\nowner: Alice\n---\n");
+    alice.write("Mine.meta.jsonl", &sidecar(&[("alice", &alice_id)], &[]));
+    alice.sync().await;
+    assert_eq!(mention_requests(&be).len(), 2);
+}
+
 /// A push that leaves a document mentioning somebody more often than this
 /// device last synced it tells them: one request after the pass. A mention
 /// moved, or typed around, tells nobody; nor is the writer told of their own
@@ -10057,7 +10151,7 @@ async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     let plan = fid_at(&be, "Plan.md");
     assert_eq!(
         mention_requests(&be),
-        vec![vec![Mentioned { space: String::new(), file: plan.clone(), people: vec![alice_id.clone()] }]],
+        vec![vec![Mentioned { space: String::new(), file: plan.clone(), people: vec![alice_id.clone()], tagged: vec![] }]],
         "one request, of the document's file, and never the writer"
     );
     alice.engine.poll_for_test().await;
@@ -10090,7 +10184,7 @@ async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     // A page has no text to mention in: its comments do, under its own file.
     ada.write("Page.meta.jsonl", &sidecar(&[("alice", &alice_id)], &["cc @Alice"]));
     ada.cycle().await;
-    assert_eq!(mention_requests(&be)[3], vec![Mentioned { space: String::new(), file: fid_at(&be, "Page.html"), people: vec![alice_id.clone()] }]);
+    assert_eq!(mention_requests(&be)[3], vec![Mentioned { space: String::new(), file: fid_at(&be, "Page.html"), people: vec![alice_id.clone()], tagged: vec![] }]);
     assert_eq!(mentions_told(&be, &alice_id), 2);
 
     // A pass that pushes nothing new says nothing, and neither does a poll.
@@ -10159,7 +10253,7 @@ async fn a_bulk_change_tells_of_twenty_documents_a_pass_and_no_more() {
     assert!(sent[0].iter().all(|item| item.file != left));
     ada.write("n24.md", "a note for @Alice, and @Alice again\n");
     ada.cycle().await;
-    assert_eq!(mention_requests(&be)[1], vec![Mentioned { space: String::new(), file: left, people: vec![alice_id.clone()] }]);
+    assert_eq!(mention_requests(&be)[1], vec![Mentioned { space: String::new(), file: left, people: vec![alice_id.clone()], tagged: vec![] }]);
 }
 
 /// Nothing is told of what was already there: a device that joins downloads,
@@ -10233,7 +10327,7 @@ async fn a_private_note_and_a_note_moved_in_tell_nobody() {
     alice.write("My files/Team/Draft.md", "a draft for @Ada. @Ada?\n");
     alice.sync().await;
     let draft = manifest_in(&be, &team).files.iter().find(|(_, f)| f.path == "Draft.md").map(|(fid, _)| fid.clone()).unwrap();
-    assert_eq!(mention_requests(&be), vec![vec![Mentioned { space: team.clone(), file: draft, people: vec![ADA.to_string()] }]]);
+    assert_eq!(mention_requests(&be), vec![vec![Mentioned { space: team.clone(), file: draft, people: vec![ADA.to_string()], tagged: vec![] }]]);
     ada.sync().await;
     ada.engine.poll_for_test().await;
     let page = ada.engine.notifications(None).await.unwrap();

@@ -14,7 +14,10 @@
 //
 // A date tag's value may be any words `dayNamed` reads (today, friday,
 // "dec 20"), read on `today`, the caller's own day (src/docDates.ts): the
-// line holds the day, 2026-12-20.
+// line holds the day, 2026-12-20. A person tag's is a person's name, as the
+// directory spells it, or `me`: the caller's own person, the one a personal
+// agent belongs to. The note's sidecar gets the person's record, as a
+// mention's, and whoever is put in the tag is told (agentPeople.ts).
 //
 // A tag set here is written the way the app writes one (src/tags.ts,
 // `writeTag`): the note's line for the tag, spelled as the list spells the
@@ -23,13 +26,20 @@
 // revision it read in the same write of the file list.
 
 import { change, refuse, type Call } from "./agentCall";
-import { finish } from "./agentDocs";
+import { finish, saveSidecar, type Told } from "./agentDocs";
+import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { Refusal } from "./commit";
 import { docExists, locate } from "./documents";
 import { json, readJsonObject } from "./http";
+import { listDirectory } from "./members";
+import { tellAfter } from "./notifications";
 import { mirrorAfter } from "./search";
-import { changeTagList, noSuchTag, readTagList, todaySaid, valueRefusal } from "./tagList";
+import { spaceOf } from "./spaces";
+import { changeTagList, noSuchTag, peopleOf, personRefusal, readTagList, todaySaid, valueRefusal } from "./tagList";
+import type { DirectoryEntry } from "./wire";
 import { dayNamed, isoDay } from "../../src/docDates";
+import { foldName, samePeople } from "../../src/docPeople";
+import { emptyMeta, parseEntityMeta, type PersonRecord } from "../../src/metaFile";
 import { TAGS_MAX, isAutoTag, noteTags, tagNamed, tagProblem, withTag, writeTag, type TagDef } from "../../src/tags";
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -101,9 +111,17 @@ export async function postTag(c: Call): Promise<Response> {
   }
   const today = todaySaid(body.today);
   const list = await readTagList(c.env);
+  const people = asked.some(([name, raw]) => raw !== null && tagNamed(name.trim(), list)?.kind === "person")
+    ? await listDirectory(c.env)
+    : [];
+  if (people === null) return json({ error: "the domain's database isn't answering — try again in a moment" }, 503);
 
   // Each tag and value as the list spells them, or why one isn't the list's.
+  // A person is checked against the note's records once it is read.
   const changes: { def: TagDef; value: string | null }[] = [];
+  // Whom `me` picked: a record of its own, so that of two people of one
+  // name it is the caller.
+  const picked: PersonRecord[] = [];
   for (const [name, raw] of asked) {
     const def = tagNamed(name.trim(), list);
     if (!def) return refuse(noSuchTag(name.trim(), list));
@@ -113,6 +131,14 @@ export async function postTag(c: Call): Promise<Response> {
       continue;
     }
     const words = (raw as string).trim();
+    if (def.kind === "person") {
+      const me = foldName(words) === "me" ? meOf(c, people) : null;
+      if (me instanceof Refusal) return refuse(me);
+      if (me) picked.push({ id: foldName(me.name), member: me.id });
+      const unique = peopleOf(people).filter((p) => !p.gone && foldName(p.name) === foldName(words));
+      changes.push({ def, value: me?.name ?? (unique.length === 1 ? unique[0].name : words) });
+      continue;
+    }
     const day = def.kind === "date" ? dayNamed(words, today) : null;
     const typed = day ? isoDay(day) : words;
     const wrong = valueRefusal(def, typed);
@@ -135,15 +161,45 @@ export async function postTag(c: Call): Promise<Response> {
       }
       const now = await tx.readText(doc.md.fid);
       if (now === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
+      const meta = doc.meta ? parseEntityMeta((await tx.readText(doc.meta.fid)) ?? "") : emptyMeta();
+      const filed = new Set([...meta.people, ...picked].map((r) => r.id));
       let text = now;
-      for (const { def, value } of changes) text = writeTag(text, def.name, value === null ? null : { name: def.name, value });
-      const written = await finish(tx, doc, "md", doc.md, doc.md.file.path, new TextEncoder().encode(text));
-      return { path: written.path, version: "md", rev: written.rev, tags: noteTags(text, list), ...(written.unchanged ? { unchanged: true } : {}) };
+      for (const { def, value } of changes) {
+        const wrong = def.kind === "person" && value !== null ? personRefusal(def, value, people, filed) : null;
+        if (wrong) return wrong;
+        text = writeTag(text, def.name, value === null ? null : { name: def.name, value });
+      }
+      const target = doc.md.file.path;
+      const written = await finish(tx, doc, "md", doc.md, target, new TextEncoder().encode(text));
+      const answer = { path: written.path, version: "md", rev: written.rev, tags: noteTags(text, list), ...(written.unchanged ? { unchanged: true } : {}) };
+      // Whom its person tags name: their records in the same write, and
+      // who is newly put in one, to be told (agentPeople.ts).
+      if (!list.some((d) => d.kind === "person")) return { answer, told: null };
+      const before = mentionsBefore({ md: now, meta }, list);
+      const said = await peopleWritten(async () => people, { ...before, records: [...before.records, ...picked] }, { md: text, meta }, "", list);
+      if (!samePeople(meta.people, said.records)) await saveSidecar(tx, doc, target, { ...meta, people: said.records });
+      const told: Told | null = said.tagged.length > 0 ? { file: doc.md.fid, people: [], tagged: said.tagged } : null;
+      return { answer, told };
     },
     body.dryRun === true,
   );
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
-  return json({ ...done.value, ...(done.wrote ? {} : { written: false }) });
+  const { answer, told } = done.value;
+  if (done.wrote && told) await tellAfter(c, c.auth, [{ space: spaceOf(c.env), ...told }]);
+  return json({ ...answer, ...(done.wrote ? {} : { written: false }) });
+}
+
+/** The caller's own person, as `me` names them: a personal agent's is the
+ *  person it belongs to. A workspace agent belongs to nobody. */
+function meOf(c: Call, directory: readonly DirectoryEntry[]): { id: string; name: string } | Refusal {
+  const me = c.auth.agent?.workspace ? undefined : peopleOf(directory).find((p) => p.id === c.auth.memberId && !p.gone);
+  if (!me) {
+    return new Refusal(400, "a workspace agent is nobody's, so me names nobody — write the person's name instead", {
+      code: "tag_value",
+      kind: "person",
+    });
+  }
+  return me;
 }
 

@@ -173,8 +173,8 @@ export async function getTags(c: WebCall): Promise<Response> {
   for (const fid of notes) {
     const pairs = held.pairs.get(`${where.space}/${fid}`);
     answer[fid] = list.flatMap((d) => {
-      const value = pairs?.get(d.name.toLowerCase());
-      return value === undefined ? [] : [{ name: d.name, value }];
+      const pair = pairs?.get(d.name.toLowerCase());
+      return pair === undefined ? [] : [{ name: d.name, value: pair.value }];
     });
   }
   return json({ notes: answer });

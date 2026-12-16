@@ -154,9 +154,10 @@ export type LeaseEntry = {
 /* ---------- What somebody is told ---------- */
 
 /** `shared`: something was shared with them, or they were added to a private
- *  library. `mention`: they were mentioned in a document. `unowned`: a
- *  private library was left with nobody, said to the superadmin. */
-export type NotificationKind = "shared" | "mention" | "unowned";
+ *  library. `mention`: they were mentioned in a document. `tagged`: they
+ *  were put in a document's person tag. `unowned`: a private library was
+ *  left with nobody, said to the superadmin. */
+export type NotificationKind = "shared" | "mention" | "tagged" | "unowned";
 
 /**
  * One notification, as its reader is told it: ids, and no name of anything.
@@ -168,14 +169,16 @@ export type Notification = {
   /** Who did it: a person's id, or an agent's. */
   actor: string;
   /** What it is about: for `shared` the share or the private library, for
-   *  `mention` the section the document is in ("" the shared workspace), for
-   *  `unowned` the private library. */
+   *  `mention` and `tagged` the section the document is in ("" the shared
+   *  workspace), for `unowned` the private library. */
   space: string;
   /** An `unowned` one's library, by name: its reader cannot open it, so no
    *  list of theirs names it. */
   name?: string;
-  /** A `mention`'s document, by its file's id. */
+  /** A `mention`'s or a `tagged` one's document, by its file's id. */
   file?: string;
+  /** A `tagged` one's tag, by the name it had then. */
+  tag?: string;
   at: number;
   read: boolean;
 };
