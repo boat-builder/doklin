@@ -1279,7 +1279,7 @@ DELETE D/comments/<thread>  → {removed}
 - **Apps from before the Drive are not sent one**, since they could not open
   it: the release that ships the Drive is a mandatory one (`MINIMUM_APP`,
   `MINIMUM_IOS`, [release.md](release.md)), so the worker answers no such app
-  (*Open for Sherin*, 1).
+  (Sherin's call, 16 Dec). The same holds for Drive shares' `shared` rows.
 - Nothing is sent for an upload, a new version or a delete.
 - Agents: `read` reads comments, `comment` writes and resolves them.
 - A file's comments move with it and are removed when it is purged.
@@ -1418,7 +1418,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 18 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
 | 19 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
 | 20 | Automatic descriptions (optional) | its own design first | — |
-| 21 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the stack landed | `docs/` |
+| 21 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |
 
 The order keeps rule 10: thumbnails and the viewer's design come before
 either app's Drive, so a grid, a replace question and **Open** are built
@@ -1442,14 +1442,3 @@ Traps for whoever builds:
 - Completing a multipart upload and writing its batch are two steps. The
   `stored` state is what makes a commit cut off between them safe to send
   again.
-
-## Open for Sherin
-
-1. **The Drive's release as a mandatory one** (needed by phase 4). The
-   design says apps from before the Drive are not sent Drive notifications.
-   The simplest way to
-   keep that is to make the release that ships the Drive mandatory, as this
-   plan assumes. The other way is for the worker to leave Drive mentions and
-   Drive shares' `shared` rows out of the list, the count and the push for
-   older apps, which needs each sign-in's app version recorded. It matters
-   from phase 4, which writes the first such row.
