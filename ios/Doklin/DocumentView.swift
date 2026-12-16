@@ -850,7 +850,6 @@ struct DocumentView: View {
             } label: {
                 Label("Info", systemImage: "info.circle")
             }
-            .accessibilityIdentifier("info")
         }
         if let status = workspace.status, model.isNote || model.kind == .html, let words = publishWords(status) {
             Section {

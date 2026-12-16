@@ -106,13 +106,13 @@ final class TagsUITests: UITestCase {
 
         // Info: when the note was made and last edited, and by whom.
         marked("more").tap()
-        expect(marked("info"), "Info in More").tap()
+        expect(app.buttons["Info"], "Info in More").tap()
         let edited = expect(marked("info-edited"), "Info's Edited")
         XCTAssertTrue(edited.label.contains("by you"), "who last edited it, in \(edited.label)")
         let created = expect(marked("info-created"), "Info's Created")
         XCTAssertFalse(created.label.contains("Not recorded"), "when it was made, in \(created.label)")
         record("a note's info")
-        expect(app.buttons["Done"], "Info's Done").tap()
+        expect(marked("info-done"), "Info's Done").tap()
 
         // Edited by, switched on in Settings' Tags: a chip on the note that
         // nobody sets.
@@ -129,7 +129,13 @@ final class TagsUITests: UITestCase {
         let field = expect(app.searchFields.firstMatch, "the search field")
         type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "edited:today", into: field)
         expect(marked("result-Ideas"), "the note, found by when it was edited")
-        expect(marked("search-order"), "the order menu").tap()
+        // The order is the last chip over the results: past an iPhone's
+        // edge until the chips are scrolled.
+        let order = expect(marked("search-order"), "the order menu")
+        if !order.isHittable {
+            app.scrollViews.containing(.button, identifier: "search-order").firstMatch.swipeLeft()
+        }
+        order.tap()
         expect(app.buttons["Oldest created"], "Oldest created in the order menu").tap()
         let found = expect(marked("result-Ideas"), "the note, in the order it was made")
         XCTAssertTrue(found.label.contains("Created"), "when it was made, in \(found.label)")

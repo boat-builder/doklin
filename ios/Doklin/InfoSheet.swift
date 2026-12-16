@@ -22,6 +22,7 @@ struct InfoSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .accessibilityIdentifier("info-done")
                 }
             }
         }
