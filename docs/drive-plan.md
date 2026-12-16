@@ -138,7 +138,17 @@ drive-thumbs/<file id>/<version id>   the larger thumbnail (WebP) of drive/<file
   it). Setup and the Cloud panel recommend a 30-day R2 lock on the prefix
   `drive/`, which covers every section's files.
 - A delete a lock refuses is never an error to the caller: the key is noted
-  (`drive_leftovers`) and the sweep tries again.
+  (`drive_leftovers`, with when its object was stored) and the sweep tries
+  again.
+- Trap: R2 refuses a held key deleted on its own (`10069`), but among
+  several keys it passes over a held one and answers as if it went. So
+  `removeStored` never sends a `drive/` key it does not know to be free
+  with others. A lock holds by age (or holds everything): the youngest key
+  not known goes alone first; gone, every older one is free; refused, the
+  line is found by halving, a key a call. The free ones then go in one call
+  with the thumbnails; what is not known stays, noted. A run of the sweep
+  carries what it learnt from duty to duty. Two objects of the same age are
+  never taken to be on the same side of the line.
 
 ## D1
 
@@ -203,9 +213,10 @@ drive_mounts ((space_id) PK, parent, folder, item, name_key)
     -- by (parent, folder, name_key); by (item)
 drive_guard (shared)
     -- fails a batch (CHECK shared = 0) whose folder holds a share, as guard_fail fails others
-drive_leftovers ((key) PK, at)
-    -- bucket keys nothing names any more that could not be removed yet; at = when one was
-    -- last tried. by (at)
+drive_leftovers ((key) PK, made)
+    -- bucket keys nothing names any more that could not be removed yet; made = when the
+    -- object was stored (a version's at, an upload's touched_at), the order a lock lets
+    -- go in. by (made)
 ```
 
 - A name taken by a file, a folder or a share sitting there is found by three
@@ -1370,7 +1381,9 @@ on the next day from where it stopped:
    links and its own row, and the section's bytes go down (its
    notifications from phase 15). One call to the bucket removes up to 500
    versions of one section, through `removeStored`, the one function that
-   removes the Drive's stored bytes; R2 takes 1,000 keys a delete.
+   removes the Drive's stored bytes; R2 takes 1,000 keys a delete. A round
+   with an object younger than the run has seen go asks for that one on its
+   own first (the lock's trap, above), a call more.
 2. **Uploads and links**: abandoned uploads dropped, `done` ones' rows
    removed (*Uploading*, 5); and, in the same batch, links' rows past their
    time deleted, revoked or not.
@@ -1378,15 +1391,12 @@ on the next day from where it stopped:
    month has turned, ≤ `DRIVE_SWEEP_THUMBS` (4) a run and `THUMB_CALLS`
    each, inside the Drive's calls and queries: read in the uploads' batch,
    written in the leftovers' read, so they cost no query of their own.
-4. **Leftovers**: `drive_leftovers` keys removed, the ones tried longest ago
-   first. A call the bucket refuses is halved and each half tried while the
-   run has calls, so one key under a lock does not hold the others; a key
-   refused on its own goes to the back of the line.
+4. **Leftovers**: `drive_leftovers` keys removed through `removeStored`,
+   the oldest first, since a lock lets the oldest go first.
 
 The purge stops with six of the run's calls left and the uploads with two,
-so a long purge starves no duty after it. Trap: a removal the bucket refuses
-may have removed the keys it could or none of them; nothing is assumed, the
-keys are all noted, and removing one that is gone is no error.
+so a long purge starves no duty after it. Removing a key that is gone is no
+error.
 
 **One budget of D1 queries a run.** Workers Free answers
 `D1_QUERIES_PER_INVOCATION` (50, `limits.ts`) D1 queries an invocation — a
@@ -1401,7 +1411,7 @@ given `ERASE_QUERIES` (20, `limits.ts`), the Drive's duties
 `DRIVE_SWEEP_QUERIES` (15), and the sections' file lists, last, what is
 left, one a list. Batch what can go together, so a step is one round trip:
 
-- a purge round is a call and one batch, which notes the keys the bucket
+- a purge round is its calls and one batch, which notes the keys the bucket
   refused, deletes the rows of what the call removed and the folders whose
   delete holds nothing more, and reads the next round's files; the purge's
   first query is the folders and the first files;
@@ -1443,10 +1453,11 @@ rest: every open upload aborted, every object under `drive/` and
 table; settings `drive.maxFile` and `drive.cap` stay, as `plan` does. It is
 the one caller that removes versions younger than 30 days. A round makes at
 most 40 calls to the bucket: everything not under `drive/` first, then the
-uploads and `drive/`. A removal the bucket refuses is halved until the
-objects it holds on to stand alone; each is passed over, not asked for
-again in that wipe, and counted: the last answer carries `driveKept: <n>`
-when any stayed. Where the wipe is in `drive/` and its count are kept
+uploads and `drive/`. `drive/` goes a window of the listing at a time: a
+list, one delete of the window, and the window listed again, since R2
+passes over a held key among several without a word. What is still there
+was held: passed over, not asked for again in that wipe, and counted: the
+last answer carries `driveKept: <n>` when any stayed. Where the wipe is in `drive/` and its count are kept
 between rounds in `settings` (`drive.wipe`), removed with the last round. The Worker cannot see a
 lock, so the app's words never depend on one: *Delete everything…* always
 says "If the bucket has a lock on Drive files, files younger than 30 days

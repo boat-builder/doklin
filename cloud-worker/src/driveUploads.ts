@@ -413,7 +413,7 @@ export async function putPart(
 async function dropBytes(env: Env, db: D1Database, row: Pick<UploadRow, "id" | "file" | "r2_upload" | "state">, now: number): Promise<void> {
   const key = driveKey(`${row.file}/${row.id}`);
   if (row.state !== "open") {
-    await removeLetGo(env, db, [key], now, true);
+    await removeLetGo(env, db, [{ key, made: now }], true);
     return;
   }
   // An upload R2 holds no more is as good as aborted.
@@ -425,19 +425,19 @@ async function dropBytes(env: Env, db: D1Database, row: Pick<UploadRow, "id" | "
 
 /** Notes a stored upload's key as left over, in the batch that lets go of
  *  its row: a request cut off before the bucket is asked leaves it found. */
-const leftoverNote = (db: D1Database, id: string, now: number): D1PreparedStatement =>
+const leftoverNote = (db: D1Database, id: string): D1PreparedStatement =>
   db
     .prepare(
-      `INSERT OR REPLACE INTO drive_leftovers (key, at)
-       SELECT ?2 || file || '/' || id, ?3 FROM drive_uploads WHERE id = ?1 AND state = 'stored'`,
+      `INSERT OR REPLACE INTO drive_leftovers (key, made)
+       SELECT ?2 || file || '/' || id, touched_at FROM drive_uploads WHERE id = ?1 AND state = 'stored'`,
     )
-    .bind(id, driveKey(""), now);
+    .bind(id, driveKey(""));
 
 /** Drop an upload (*Cancel*), its parts with it. One that is not there, is
  *  somebody else's, or became a version already, is left as it is. */
 export async function dropUpload(env: Env, db: D1Database, section: DriveSection, caller: DriveCaller, id: string, now = Date.now()): Promise<void> {
   const [, dropped] = await db.batch<Pick<UploadRow, "id" | "file" | "r2_upload" | "state">>([
-    leftoverNote(db, id, now),
+    leftoverNote(db, id),
     db
       .prepare("DELETE FROM drive_uploads WHERE id = ?1 AND space_id = ?2 AND by_id = ?3 AND state <> 'done' RETURNING id, file, r2_upload, state")
       .bind(id, section.space, caller.id),
@@ -535,7 +535,7 @@ export async function commitUpload(
       // its answer for whoever asks again.
       const answer: Committed = { status: 200, body: { file: toFile(decided.file, caller), created: false, unchanged: true, usedIn: [] } };
       try {
-        await db.batch([uploadGuard(db, id, row.state), leftoverNote(db, id, now), ...doneWrite(db, id, answer, now)]);
+        await db.batch([uploadGuard(db, id, row.state), leftoverNote(db, id), ...doneWrite(db, id, answer, now)]);
       } catch (e) {
         if (driveFailed(e) !== "stale") throw e;
         continue;

@@ -137,18 +137,43 @@ function base64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
-/** A stream that is a frame's bytes, or the error Cloudflare answered. */
-async function frameOf(env: Env, body: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
-  const frame = await env
+/** Let go of what a binding answered: its results are stubs the runtime
+ *  wants disposed once read. */
+const dispose = (result: object): void => {
+  const key = (Symbol as unknown as { dispose?: symbol }).dispose;
+  const done = key === undefined ? undefined : (result as Record<symbol, unknown>)[key];
+  if (typeof done === "function") (done as () => void).call(result);
+};
+
+/** A frame's bytes, or the error Cloudflare answered. */
+async function frameOf(env: Env, body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const result = env
     .MEDIA!.input(body)
     .transform({ width: DRIVE_THUMB_LARGE_PX, height: DRIVE_THUMB_LARGE_PX, fit: "scale-down" })
-    .output({ mode: "frame", time: "0s", format: "jpg" })
-    .response();
-  if (!frame.ok || !frame.body) {
-    const said = await frame.text().catch(() => "");
-    throw Object.assign(new Error(`Media Transformations answered ${frame.status}: ${said}`), { code: codeOf(said) ?? undefined });
+    .output({ mode: "frame", time: "0s", format: "jpg" });
+  try {
+    const frame = await result.response();
+    if (!frame.ok || !frame.body) {
+      const said = await frame.text().catch(() => "");
+      throw Object.assign(new Error(`Media Transformations answered ${frame.status}: ${said}`), { code: codeOf(said) ?? undefined });
+    }
+    return new Uint8Array(await frame.arrayBuffer());
+  } finally {
+    dispose(result);
   }
-  return frame.body;
+}
+
+/** One WebP fitting `box`, from a picture's bytes. */
+async function webpOf(env: Env, source: ReadableStream<Uint8Array>, box: number, quality: number): Promise<Uint8Array> {
+  const result = await env
+    .IMAGES!.input(source)
+    .transform({ width: box, height: box, fit: "scale-down" })
+    .output({ format: "image/webp", quality, anim: false });
+  try {
+    return await bytesOf(result.image());
+  } finally {
+    dispose(result);
+  }
 }
 
 /** Make one object's two thumbnails, and put the larger one in the bucket.
@@ -166,7 +191,7 @@ async function makeOne(env: Env, job: ThumbJob, last: boolean): Promise<Made | n
     let w: number | null = null;
     let h: number | null = null;
     if (how === "media") {
-      source = await frameOf(env, object.body);
+      source = new Response(await frameOf(env, object.body)).body!;
     } else {
       // Its own size first: free, and what the apps lay a picture out by.
       const [sized, made] = object.body.tee();
@@ -175,22 +200,8 @@ async function makeOne(env: Env, job: ThumbJob, last: boolean): Promise<Made | n
       if ("width" in info) [w, h] = [info.width, info.height];
       source = made;
     }
-    const larger = await bytesOf(
-      (
-        await images
-          .input(source)
-          .transform({ width: DRIVE_THUMB_LARGE_PX, height: DRIVE_THUMB_LARGE_PX, fit: "scale-down" })
-          .output({ format: "image/webp", quality: 82, anim: false })
-      ).image(),
-    );
-    const small = await bytesOf(
-      (
-        await images
-          .input(new Response(larger).body!)
-          .transform({ width: DRIVE_THUMB_SMALL_PX, height: DRIVE_THUMB_SMALL_PX, fit: "scale-down" })
-          .output({ format: "image/webp", quality: 60 })
-      ).image(),
-    );
+    const larger = await webpOf(env, source, DRIVE_THUMB_LARGE_PX, 82);
+    const small = await webpOf(env, new Response(larger).body!, DRIVE_THUMB_SMALL_PX, 60);
     await bucketOf(env).put(driveThumbKey(job.stored), larger, { httpMetadata: { contentType: "image/webp" } });
     return { state: "made", small: small.length <= DRIVE_THUMB_SMALL_BYTES ? base64(small) : null, w, h };
   } catch (e) {

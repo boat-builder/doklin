@@ -13285,8 +13285,7 @@ await test("drive: the daily sweep removes what was deleted thirty days ago — 
   db.run("UPDATE drive_files SET deleted_at = deleted_at + ? WHERE id = ?", 31 * DAY, fresh.id);
   fake.locked = (key) => key === lockedKey;
   try {
-    for (const refusesAll of [true, false]) {
-      fake.lockRefusesAll = refusesAll;
+    for (let run = 0; run < 2; run += 1) {
       await dailyRun();
       assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", locked.id), 0);
       assert.deepEqual(db.rows("SELECT key FROM drive_leftovers").map((r) => r.key).filter((k) => k.startsWith("drive/")), [lockedKey]);
@@ -13294,10 +13293,41 @@ await test("drive: the daily sweep removes what was deleted thirty days ago — 
     }
   } finally {
     fake.locked = null;
-    fake.lockRefusesAll = false;
   }
   await dailyRun();
   assert.deepEqual([db.value("SELECT COUNT(*) FROM drive_leftovers"), fake.store.has(lockedKey)], [0, false], "once the lock lets go");
+
+  // A lock by age, over one file's six versions: R2 passes over a held key
+  // among several without a word, so the youngest goes alone first, the
+  // line is found by halving, the older ones go and the held ones are noted
+  // with their age.
+  const ages = await putFile(dana, "", "ages.txt", "age 1");
+  for (let n = 2; n <= 6; n += 1) assert.equal((await drivePut(dana, { file: ages.id }, bytesOf(`age ${n}`))).status, 200);
+  const ageKeys = [1, 2, 3, 4, 5, 6].map((n) => keyOf(ages.id, n));
+  assert.equal((await dana(`/files/${ages.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(STUDIO.id, 31 * DAY);
+  db.run("UPDATE drive_files SET deleted_at = deleted_at + ? WHERE id = ?", 31 * DAY, fresh.id);
+  const madeAt = Date.now();
+  const madeOf = (n) => madeAt - (40 - n) * DAY;
+  for (let n = 1; n <= 6; n += 1) db.run("UPDATE drive_versions SET at = ? WHERE file = ? AND n = ?", madeOf(n), ages.id, n);
+  const line = madeOf(4) + DAY / 2;
+  fake.locked = (key) => {
+    const n = ageKeys.indexOf(key) + 1;
+    return n > 0 && madeOf(n) > line;
+  };
+  try {
+    await dailyRun();
+  } finally {
+    fake.locked = null;
+  }
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", ages.id), 0);
+  assert.deepEqual(ageKeys.map((k) => fake.store.has(k)), [false, false, false, false, true, true]);
+  assert.deepEqual(
+    db.rows("SELECT key, made FROM drive_leftovers WHERE key LIKE 'drive/%' ORDER BY made"),
+    [5, 6].map((n) => ({ key: ageKeys[n - 1], made: madeOf(n) })),
+  );
+  await dailyRun();
+  assert.deepEqual([db.value("SELECT COUNT(*) FROM drive_leftovers"), ageKeys.some((k) => fake.store.has(k))], [0, false]);
 
   // Uploads: one nobody touched for two days is dropped with R2's own; a finished one's row goes a day on.
   const start = async (name) => (await dana("/uploads", { method: "POST", body: { folder: "", name, size: 3 } })).json.upload;
@@ -13339,7 +13369,8 @@ await test("drive: a run of the sweep asks the bucket at most 16 times for the D
        VALUES (?, ?, '', 'x.txt', 'x.txt', 'txt', 1, ?, 3, ?, 'm-x', ?, 'm-x', ?, 'm-x', ?, ?, 'm-x', '')`,
       space, file, version, hashOf("xyz"), at, at, at, at,
     );
-    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at);
+    // Each stored a second after the last, as uploads are.
+    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at + i * 1000);
     objects.push(`drive/${file}/${version}`);
   });
   for (const key of objects) await fake.put(key, "xyz");
@@ -13366,9 +13397,11 @@ await test("drive: a run of the sweep asks the bucket at most 16 times for the D
     fake.delete = real;
   }
   assert.ok(runs.every((r) => r.calls <= 16), JSON.stringify(runs));
-  assert.deepEqual(runs[0], { calls: 14, files: 4, uploads: 5 }, "the purge stops with six calls left, the uploads with two");
+  // Each round's object is younger than the last, so it goes on its own
+  // first (a lock would hold the youngest), and its thumbnail in a call after.
+  assert.deepEqual(runs[0], { calls: 14, files: 9, uploads: 5 }, "the purge stops with six calls left, the uploads with two");
   assert.deepEqual(runs.at(-1), { calls: runs.at(-1).calls, files: 0, uploads: 0 });
-  assert.equal(runs.length, 2, JSON.stringify(runs));
+  assert.equal(runs.length, 3, JSON.stringify(runs));
   assert.equal(objects.some((key) => fake.store.has(key)), false);
   assert.equal(db.value("SELECT COUNT(*) FROM drive_uploads WHERE name LIKE 'left %'"), 0);
   assert.deepEqual(db.rows("SELECT DISTINCT bytes, files FROM drive_sections WHERE space_id LIKE 's-7700%'"), [{ bytes: 0, files: 0 }]);
@@ -13416,7 +13449,9 @@ await test("sweep: a run at its worst makes at most 50 queries to D1, documents'
   }
 
   // The Drive's, past its sixteen calls: a purge over fourteen sections,
-  // uploads nobody came back to, and leftovers, one under a lock.
+  // each stored before the last, so that after the first round's object
+  // went on its own a round is one call; uploads nobody came back to; and
+  // leftovers, one under a lock.
   const at = ago(40 * DAY);
   const purged = Array.from({ length: 14 }, (_, i) => `s-7900${String(i).padStart(4, "0")}`);
   const objects = [];
@@ -13428,7 +13463,7 @@ await test("sweep: a run at its worst makes at most 50 queries to D1, documents'
        VALUES (?, ?, '', 'x.txt', 'x.txt', 'txt', 1, ?, 3, ?, 'm-x', ?, 'm-x', ?, 'm-x', ?, ?, 'm-x', '')`,
       space, file, version, hashOf("xyz"), at, at, at, at,
     );
-    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at);
+    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at - i * 1000);
     objects.push(`drive/${file}/${version}`);
     await fake.put(objects.at(-1), "xyz");
   }
@@ -13436,12 +13471,12 @@ await test("sweep: a run at its worst makes at most 50 queries to D1, documents'
   for (let i = 0; i < 9; i += 1) assert.equal((await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: `worst ${i}.txt`, size: 3 } })).status, 201);
   db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE name LIKE 'worst %'", 5 * DAY);
   const leftovers = ["drive/d-7900leftover/a", "drive/d-7900leftover/b"];
-  for (const key of leftovers) {
+  for (const [i, key] of leftovers.entries()) {
     await fake.put(key, "x");
-    db.run("INSERT INTO drive_leftovers (key, at) VALUES (?, ?)", key, at);
+    db.run("INSERT INTO drive_leftovers (key, made) VALUES (?, ?)", key, ago(2 * DAY) + i * 1000);
   }
-  fake.locked = (key) => key === leftovers[0];
-  fake.lockRefusesAll = true;
+  // A lock holds the youngest.
+  fake.locked = (key) => key === leftovers[1];
 
   /** One run: the queries it made, as D1 counts them — the Drive's from its
    *  purge to the sections' first list, the documents' the rest — and what
@@ -13476,20 +13511,18 @@ await test("sweep: a run at its worst makes at most 50 queries to D1, documents'
   try {
     runs.push({ ...(await counted(await anotherIsolate("sweep-at-its-worst"))), left: left() });
     fake.locked = null;
-    fake.lockRefusesAll = false;
     for (let run = 0; run < 12 && Object.values(left()).some((n) => n > 0); run += 1) runs.push({ ...(await counted(worker)), left: left() });
   } finally {
     fake.locked = null;
-    fake.lockRefusesAll = false;
   }
   const said = JSON.stringify(runs.map(({ logged: _l, ...r }) => r));
   assert.ok(runs.every((r) => r.all <= 50), said);
   // The first, in an isolate new to the schema: each duty took what it may, and stopped.
   const [first] = runs;
-  assert.equal(first.drive, 15, `the Drive's at most fifteen: ${said}`);
-  assert.deepEqual(first.left, { shares: 10, unfilled: 11, files: 4, uploads: 5, leftovers: 2 }, "erasing makes at most twenty: two shares and a document; the Drive's purge ten rounds, then its uploads and its leftovers");
+  assert.ok(first.drive <= 15, `the Drive's at most fifteen: ${said}`);
+  assert.deepEqual(first.left, { shares: 10, unfilled: 11, files: 5, uploads: 5, leftovers: 2 }, "erasing makes at most twenty: two shares and a document; the Drive's purge nine rounds and its first object alone, then its uploads and its leftovers");
   assert.equal(first.logged.length, 1);
-  assert.ok(first.logged[0].includes("; 3 deleted shares erased; Drive: 10 deleted files purged, 4 uploads dropped"), first.logged[0]);
+  assert.ok(first.logged[0].includes("; 3 deleted shares erased; Drive: 9 deleted files purged, 4 uploads dropped"), first.logged[0]);
   assert.ok(!first.logged[0].includes("left alone"), "every section it reached, it read the list of");
   // The runs after it finish what it left.
   assert.deepEqual(runs.at(-1).left, { shares: 0, unfilled: 0, files: 0, uploads: 0, leftovers: 0 }, said);
@@ -13806,7 +13839,7 @@ await test("drive: thumbnails are the worker's, made after the commit has answer
       images.outputs.map(([t, o]) => [t.width, t.height, t.fit, o.format, o.anim ?? true]),
       [
         [1280, 1280, "scale-down", "image/webp", false],
-        [192, 192, "scale-down", "image/webp", true],
+        [192, 192, "scale-down", "image/webp", false],
       ],
       "the larger one first, still; the small one from it",
     );
@@ -14147,7 +14180,7 @@ await test("drive: a request costs what it touches — every query of every rout
           // A Drive share's place is one row, by its space alone.
           if (table === "drive_mounts" && / USING PRIMARY KEY \(space_id=\?\)$/.test(line)) return false;
           // The keys to try again are read oldest first, a run's worth, off their index.
-          if (table === "drive_leftovers" && / USING COVERING INDEX drive_leftovers_at$/.test(line)) return false;
+          if (table === "drive_leftovers" && / USING (COVERING )?INDEX drive_leftovers_made$/.test(line)) return false;
           return how === "SCAN" || (table !== "drive_folders" && /\(space_id=\?\)$/.test(line));
         })
         .map((line) => `${line}: ${sql.replace(/\s+/g, " ").slice(0, 200)}`),
@@ -14887,7 +14920,7 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   assert.ok(spent >= 4321);
 
   // The Drive is the domain's too: its objects, its uploads under way, its rows. One object is
-  // under a bucket lock the worker cannot see, in a bucket that refuses a whole call for it.
+  // under a bucket lock the worker cannot see, which R2 passes over in a removal of several.
   const driveObjects = driveKeys().filter((k) => k.startsWith("drive/"));
   assert.ok(driveObjects.length > 5, "the Drive holds something to wipe");
   assert.equal((await owner("/uploads", { method: "POST", body: { folder: "", name: "never finished.txt", size: 3 } })).status, 201);
@@ -14897,7 +14930,6 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   }
   const held = driveObjects[Math.floor(driveObjects.length / 2)];
   fake.locked = (key) => key === held;
-  fake.lockRefusesAll = true;
 
   let res;
   const rounds = [];
@@ -14918,7 +14950,6 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   assert.equal(db.value("SELECT COUNT(*) FROM settings WHERE key = 'drive.wipe'"), 0, "where the wipe was is not kept");
   for (const table of DRIVE_TABLES) assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, table);
   fake.locked = null;
-  fake.lockRefusesAll = false;
   fake.store.delete(held);
   assert.equal(fake.store.size, 0, "the bucket is completely empty — the version store included");
 

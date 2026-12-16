@@ -812,10 +812,10 @@ const STEPS: readonly Step[] = [
          shared INTEGER CHECK (shared = 0)
        )`,
       `CREATE TABLE IF NOT EXISTS drive_leftovers (
-         key TEXT PRIMARY KEY,
-         at  INTEGER NOT NULL                   -- when it was last tried
+         key  TEXT PRIMARY KEY,
+         made INTEGER NOT NULL                  -- when it was stored, as near as the rows said
        ) WITHOUT ROWID`,
-      `CREATE INDEX IF NOT EXISTS drive_leftovers_at ON drive_leftovers(at)`,
+      `CREATE INDEX IF NOT EXISTS drive_leftovers_made ON drive_leftovers(made)`,
     ],
   },
 ];

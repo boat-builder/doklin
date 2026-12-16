@@ -32,9 +32,6 @@ export class FakeR2 {
     this.minted = 0;
     /** A bucket lock: a key it answers true for is not deleted. Null: none. */
     this.locked = null;
-    /** Whether a delete that names a locked key deletes none of its keys;
-     *  otherwise it deletes the others. Either way it throws. */
-    this.lockRefusesAll = false;
     /** Every call that counts against an invocation's budget, by name. */
     this.calls = [];
   }
@@ -171,9 +168,11 @@ export class FakeR2 {
     this.calls.push("delete");
     const all = Array.isArray(keys) ? keys : [keys];
     if (all.length > 1000) throw new Error("delete: at most 1000 keys a call");
+    // A bucket lock, as R2 holds one: a key deleted on its own is refused
+    // with an error; among several it is passed over without a word.
     const held = this.locked ? all.filter((k) => this.store.has(k) && this.locked(k)) : [];
-    if (held.length === 0 || !this.lockRefusesAll) for (const k of all) if (!held.includes(k)) this.store.delete(k);
-    if (held.length > 0) throw new Error("delete: The object is locked by the bucket's lock rules. (10069)");
+    if (!Array.isArray(keys) && held.length > 0) throw new Error("delete: The object is locked by the bucket policy. (10069)");
+    for (const k of all) if (!held.includes(k)) this.store.delete(k);
   }
 
   async list({ prefix = "", cursor, delimiter, limit = 1000, startAfter } = {}) {
