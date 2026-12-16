@@ -33,7 +33,7 @@ import {
   versionPath,
   type MoveAsk,
 } from "./changes";
-import { Refusal, commit, contentHash, newFileId, type Committed, type Tx } from "./commit";
+import { Refusal, commit, contentHash, newFileId, storedAs, type Committed, type Tx } from "./commit";
 import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
@@ -95,9 +95,6 @@ async function movedOn(part: Part, save: Save, current: Entry | null): Promise<R
   return new Refusal(409, `${it} ${part === "md" ? "was" : "were"} ${how}`, { part, rev });
 }
 
-/** What a saved file is now: its id, and its entry in the file list. */
-const savedAs = ({ fid, file }: Entry): Record<string, unknown> => ({ fid, ...file });
-
 export async function putDoc(c: WebCall): Promise<Response> {
   const q = c.url.searchParams;
   const where = await sectionOf(c, q.get("space"));
@@ -154,12 +151,18 @@ export async function putDoc(c: WebCall): Promise<Response> {
       comments = { fid, file: await tx.write(fid, target, meta.bytes, contentTypeOf(target)) };
     }
     opened.fid = (text ?? primaryOf(doc))?.fid;
-    return { ...(text ? { md: savedAs(text) } : {}), ...(comments ? { meta: savedAs(comments) } : {}) };
+    return { text, comments };
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
   if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions, tagged }]);
-  return answered(made);
+  // Each file saved as the list now holds it.
+  const { text, comments } = made.value;
+  return json({
+    ...(text ? { md: storedAs(made, text.fid, text.file) } : {}),
+    ...(comments ? { meta: storedAs(made, comments.fid, comments.file) } : {}),
+    seq: made.seq,
+  });
 }
 
 /* ---------- Removing ---------- */

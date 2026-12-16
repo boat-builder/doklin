@@ -630,7 +630,8 @@ const foldersOf = (key: string): string[] => {
  *  8. pages, mounts and tags as the change has them; pages of a file gone,
  *     gone with it.
  *
- * The statement that moves the number answers it (`RETURNING`, `storedSeq`).
+ * The statement that moves the number answers it, and those that write the
+ * rows each one's making (`RETURNING`, `storedAnswer`).
  */
 export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now: number): D1PreparedStatement[] {
   const space = head.space;
@@ -750,7 +751,8 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
              hash = CASE WHEN excluded.gone = 1 THEN files.hash ELSE excluded.hash END,
              size = CASE WHEN excluded.gone = 1 THEN files.size ELSE excluded.size END,
              mtime = CASE WHEN excluded.gone = 1 THEN files.mtime ELSE excluded.mtime END,
-             by_id = excluded.by_id, seq = excluded.seq, gone = excluded.gone, gone_at = excluded.gone_at, to_space = excluded.to_space`,
+             by_id = excluded.by_id, seq = excluded.seq, gone = excluded.gone, gone_at = excluded.gone_at, to_space = excluded.to_space
+           RETURNING fid, made_at, made_by`,
         )
         .bind(space, JSON.stringify(rows.slice(i, i + 500)), now),
     );
@@ -869,14 +871,28 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
   return statements;
 }
 
-/** The number a stored batch answered: the one statement that answers rows. */
-export const storedSeq = (results: readonly D1Result[]): number => {
+/** When a file was made and by whom, as its row keeps it. */
+export type Making = { made: number; madeBy: string };
+
+/** What a stored batch of `set` answered: the section's number, and the
+ *  making of each file it left live — which a writer that holds the list
+ *  with its own change cannot know of a file it added: the domain says
+ *  it, from a move or a put-back as well as this write (`made`). A row
+ *  kept from before the making was recorded has none. */
+export function storedAnswer(results: readonly D1Result[], set: ChangeSet): { seq: number; making: Map<string, Making> } {
+  const live = new Set(set.rows.flatMap((r) => ("file" in r.now ? [r.fid] : [])));
+  let seq = 0;
+  const making = new Map<string, Making>();
   for (const r of results) {
-    const seq = (r.results?.[0] as { seq?: number } | undefined)?.seq;
-    if (seq !== undefined) return Number(seq);
+    for (const row of (r.results ?? []) as { seq?: number; fid?: string; made_at?: number | null; made_by?: string | null }[]) {
+      if (row.seq !== undefined) seq = Number(row.seq);
+      else if (row.fid !== undefined && live.has(row.fid) && row.made_at != null && row.made_by != null) {
+        making.set(row.fid, { made: Number(row.made_at), madeBy: row.made_by });
+      }
+    }
   }
-  return 0;
-};
+  return { seq, making };
+}
 
 /* ---------- What a device reads ---------- */
 

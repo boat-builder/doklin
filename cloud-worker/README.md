@@ -58,7 +58,8 @@ GET  /api/files?since=N[&after=c]  {files: [row], whole?, next?, seq?, name?, pa
      changed; `next` on every page but the last, which has `seq` and `name`, and `pages`,
      `mounts`, `tags` (Library's) when whole or changed since N. 400 a bad since or after
 POST /api/files  {seen, files: [{id, base: {rev, gone}|null, …row}], pages?, mounts?, tags?} →
-     {seq}; 409 {error, code: "stale"} a row or part moved on; 409 {error, code: "taken",
+     {seq, making?: {fid: {made, madeBy}}} (each file it left live, but one from before the
+     making was kept; a change of nothing answers {seq}); 409 {error, code: "stale"} a row or part moved on; 409 {error, code: "taken",
      taken: [slug]} a page's address is another section's; 400 a row that breaks a rule;
      413 > 4 MB
 GET    /api/blobs/<fid>/<hash>  bytes, content-type as uploaded; private, immutable (Browser version)
@@ -502,17 +503,21 @@ GET    me     {agent: {id, name, kind}, person: {id, name}|null, scopes, section
        workspace listing's order), workspace, version, limits}; kind `personal` | `workspace`, and
        a workspace agent's `person` is null
 read:
-GET tree?dir=&deep=1[&where=][&today=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
-    tags?: [{name, value, known}]} | {path, shared: true}], tagsBehind?, next?}; a version is
-    {file, rev, size, changed, by}; a listing that is not deep names a shared document, and no more;
-    404 empty. where=name:value | name:<op>value | name (repeatable, ≤ 8, listed names; op != for
-    any tag, < <= > >= for a date tag's day; a person tag's value me, or a person's name, goes by
-    whom the note's line names) → only those notes, no folders, `where` said back
-    ([{name, value, op?}], a day's words as the day read on today=YYYY-MM-DD, else UTC's); 202
-    {indexing, pending} while the index catches up
+GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
+    tags?: [{name, value, known}], created, createdBy, createdByName?, edited, editedBy,
+    editedByName?} | {path, shared: true}], tagsBehind?, next?}; a version is {file, rev, size,
+    changed, by, made?, madeBy?}; created the earlier making of its versions, edited the later
+    change (null each when none says); a listing that is not deep names a shared document, and no
+    more; 404 empty. where=name:value | name:<op>value | name (repeatable, ≤ 8, listed names; op !=
+    for any tag, < <= > >= for a date tag's day or a Created or Edited time; a person tag's, Created
+    by's or Edited by's value me, or a person's or an agent's name, goes by whom it names) → only
+    those notes, no folders, `where` said back ([{name, value, op?}], a day's words as the day read
+    on today=YYYY-MM-DD, else UTC's; a day against Created or Edited is that whole day in zone=, an
+    IANA name, else UTC); 202 {indexing, pending} while the index catches up
 GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
     -version, -html-behind: 1; values percent-encoded. clean=1 strips markers; info=1 → JSON
-    row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName. Markdown with link
+    row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName, the facts
+    as tree's, named. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
 GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
     links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
@@ -520,8 +525,9 @@ GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, co
 GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
     document by its stem; a file that moved to another section is followed there. 404 for every
     page this agent cannot open, alike
-GET search?q=&dir=&limit=[&where=][&today=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
-    moreLines?, inName?, inComments?}], total, truncated?, notSearched?, next?} | 202
+GET search?q=&dir=&limit=[&where=][&today=][&zone=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
+    moreLines?, inName?, inComments?, created, createdBy, createdByName?, edited, editedBy,
+    editedByName?}], total, truncated?, notSearched?, next?} | 202
     {indexing, pending}; limit ≤ 30; named documents first. where as tree's; q may then be empty:
     every such note, no lines, no limit
 GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words, closed: true}], to?: [{path}],
@@ -652,7 +658,7 @@ Commit lost 5 times → `503`.
 POST   session  no credential; {code, deviceId?, deviceName?} → 201 {tokenId, member} + the cookie;
        400 not a code; 401 unknown/expired (identical); 403 not the app's own script; 503
 PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [memberId]} →
-       {md?, meta?, seq}; each saved file is {fid, …its row}. ONE change to the list.
+       {md?, meta?, seq}; each saved file is {fid, …its row, made?, madeBy?}. ONE change to the list.
        ifRev = the revision read, null = the file must not exist yet. Either part
        moved on → 409 {part: "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's
        whole text. No marker or anchor check: a thread is a person's to move or remove. An html
@@ -689,11 +695,12 @@ GET    tags?space=&dir=  {notes: {<fid>: [{name, value}]}}: every markdown note 
        top; never one beneath it), keyed by its file id, with its pairs for the listed tags — names as
        the list spells them, values as the note does, [] for none — from D1 `tags`, caught up first as
        a search with `tag` is: 202 {indexing, pending}. One request for a whole board
-GET    search?q=&limit=&tag=&after=  every section the person can open, as many as a request opens →
-       {query, results: [{space, fid, path, matches, moreLines?, inName?, inComments?}], total,
-       truncated?, notSearched?: [{space, path}], next?}; `next` is the `after` of the request that
-       goes on. 202 {indexing, pending}. tag=name:value | name (repeatable):
-       only those notes; q may then be empty, and every such note is listed
+GET    search?q=&limit=&tag=&today=&zone=&after=  every section the person can open, as many as a
+       request opens → {query, results: [{space, fid, path, matches, moreLines?, inName?,
+       inComments?, facts: {created, createdBy, edited, editedBy}}], total, truncated?,
+       notSearched?: [{space, path}], next?}; `next` is the `after` of the request that goes on.
+       202 {indexing, pending}. tag= as the document API's where=: only those notes; q may then
+       be empty, and every such note is listed
 PUT    pages  {space?, path, slug?, title?, desc?} → 201|200 {slug, url, path, created}: a document;
        a folder → 400, as the document API's
 DELETE pages?slug=  in whichever section of theirs holds it; elsewhere or nowhere → 404
@@ -859,7 +866,7 @@ and per gone one, `pages` and `mounts`. A row on the wire (`WireRow`,
 
 ```json
 { "id": "f-3kq8x1", "path": "Projects/plan.md", "rev": 7, "seq": 812, "hash": "9c1e…", "size": 4310,
-  "mtime": 1757000000000, "by": "m-1a2b3c4d" }
+  "mtime": 1757000000000, "by": "m-1a2b3c4d", "made": 1756000000000, "madeBy": "m-1a2b3c4d" }
 { "id": "f-old", "path": "Scratch.md", "rev": 3, "seq": 790, "by": "m-1a2b3c4d", "gone": 1756800000000 }
 ```
 
@@ -886,7 +893,17 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   nothing is stored: the batch is one D1 transaction (`changeStatements`,
   `guard_fail`).
 - Every row and page has `by`: a member's id or an agent's (`m-` or `a-` +
-  8 hex). A gone row may carry `to`: the file moved to another section, not
+  8 hex). `mtime` and `by` are the last edit's: a move or a rename keeps
+  both (`Tx.move` ⇄ `build_manifest`, `engine/src/cloud/unit.rs`, **change
+  both**).
+- **A file's making is the domain's** (`made`, `madeBy`; `made_at`,
+  `made_by`): set by its row's first write, never sent by a writer and never
+  changed — from the same id's row in another section (a move between
+  sections), else from the latest gone row at its path with its bytes (put
+  back as it was), else that write's `mtime` (or now) and `by`. A gone row
+  keeps it; a row from before schema 22 has none. A writer holds its own
+  change without reading it back, so a change's answer says the making of
+  every file it left live (`storedAnswer`). A gone row may carry `to`: the file moved to another section, not
   deleted — a space id, or `""` for the shared workspace; sharing is that
   move, for every file of the item.
 - `mounts` says where each share that sits in this section is: the folder of
@@ -933,7 +950,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
 
-## D1 (`src/schema.ts`, schema 21)
+## D1 (`src/schema.ts`, schema 22)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -968,8 +985,9 @@ sections      (space_id PK, seq, horizon, files, gone, name, tags, pages_seq, mo
                a section's list: its number, how far gone rows aged out, its counts (the caps),
                its name, Library's tags (JSON), the numbers its parts last changed at
 files         ((space_id, fid) PK, path, path_key, rev, hash, size, mtime, by_id, seq, gone,
-               gone_at, to_space)   a row per file and gone one; unique (space_id, path_key)
-               where not gone; by (space_id, seq); gone ones by (space_id, gone_at)
+               gone_at, to_space, made_at, made_by)   a row per file and gone one; unique
+               (space_id, path_key) where not gone; by (space_id, seq); by fid; gone ones by
+               (space_id, gone_at) and (space_id, path_key)
 pages         (slug PK, space_id, fid, title, desc, root, by_id, at)   every public address; by
                (space_id, fid)
 mounts        ((space_id, id) PK, dir, rev, by_id, was)   where a share sits in its section

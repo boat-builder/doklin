@@ -38,7 +38,7 @@ import { randomHex, sha256Hex } from "./crypto";
 import type { Env } from "./env";
 import { MAX_FILE_BYTES, MAX_TOMBSTONES, blobKey } from "./layout";
 import { ChangedIndex, StoredIndex, mountedIndex, type Index } from "./documents";
-import { changeStatements, failedOn, keyOf, overPages, readHead, FileList, storedSeq, type ChangeSet, type RowChange } from "./files";
+import { changeStatements, failedOn, keyOf, overPages, readHead, FileList, storedAnswer, type ChangeSet, type Making, type RowChange } from "./files";
 import { changeProblem, type ManifestFile, type Mount, type PublicEntry, type Tombstone } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
 import { documentNameOf, kindOf, spaceOf } from "./spaces";
@@ -366,9 +366,26 @@ export type Changes = { before: Index; after: Index; touched: readonly string[] 
  *  run: nothing was stored and `seq` is the section's number as it was
  *  read. When it wrote, `seq` is its own number: one who held the list at
  *  `seq - 1` holds it now with this change's files, as nothing else landed
- *  between. `changes` is what it did, when it wrote; `tags` Library's tags
- *  as it leaves them. */
-export type Committed<T> = { value: T; seq: number; wrote: boolean; changes?: Changes; tags?: readonly TagDef[] };
+ *  between; `making` when each file it left live was made and by whom,
+ *  which the files `Tx` wrote do not say (files.ts, `storedAnswer`). `changes`
+ *  is what it did, when it wrote; `tags` Library's tags as it leaves them. */
+export type Committed<T> = {
+  value: T;
+  seq: number;
+  wrote: boolean;
+  making?: ReadonlyMap<string, Making>;
+  changes?: Changes;
+  tags?: readonly TagDef[];
+};
+
+/** A file a change wrote, as the list holds it once stored: its id, its
+ *  entry and its making — what a browser puts in the list it holds
+ *  (src/web/workspace.ts, `keep`). */
+export const storedAs = (made: Committed<unknown>, fid: string, file: ManifestFile): ManifestFile & { fid: string } => ({
+  fid,
+  ...file,
+  ...made.making?.get(fid),
+});
 
 /** The pages a change takes that another section holds. */
 export async function takenSlugs(db: D1Database, space: string, was: Readonly<Record<string, unknown>>, now: Readonly<Record<string, unknown>>): Promise<string[]> {
@@ -506,11 +523,10 @@ export async function commit<T>(
     }
     const statements = changeStatements(db, head, set, tx.now);
     try {
-      const results = await db.batch(statements);
-      const seq = storedSeq(results);
+      const { seq, making } = storedAnswer(await db.batch(statements), set);
       await sweep(namedBy(tx.after));
       const changes = { before: tx.base, after: tx.after, touched: tx.touched };
-      return { value, seq, wrote: true, changes, tags: set.tags === undefined ? tx.tags : (set.tags ?? undefined) };
+      return { value, seq, wrote: true, making, changes, tags: set.tags === undefined ? tx.tags : (set.tags ?? undefined) };
     } catch (e) {
       const failed = failedOn(e);
       if (failed === "full") {

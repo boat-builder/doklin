@@ -44,6 +44,16 @@ export type FilesAnswer = {
   tags?: TagDef[] | null;
 };
 
+/** `POST /api/files`, stored: the change's own number, and when each file
+ *  it left live was made and by whom — which a device that holds the list
+ *  with its own change cannot know of a file it added. One kept from before
+ *  the making was recorded is not named. A change of nothing answers the
+ *  number alone. */
+export type FilesStored = {
+  seq: number;
+  making?: Record<string, { made: number; madeBy: string }>;
+};
+
 /** The binding: one domain, one workspace (`workspace.json`). */
 export type WorkspaceRecord = {
   id: string;

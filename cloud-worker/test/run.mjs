@@ -1321,7 +1321,8 @@ await test("files: the list from nothing, the rows changed since a number, a cha
   assert.equal((await call("/api/files?since=9", { token: OWNER })).json.whole, true, "a number past the list's is another list's: read whole");
 
   const put1 = await call("/api/files", { method: "POST", token: OWNER, body: { seen: 1, files: [{ id: "f-doc1", base: null, ...fileEntry("Projects/plan.md", 1, "v1") }] } });
-  assert.deepEqual([put1.status, put1.json], [200, { seq: 2 }], put1.text);
+  const making = { "f-doc1": { made: fileEntry("Projects/plan.md", 1, "v1").mtime, madeBy: fileEntry("Projects/plan.md", 1, "v1").by } };
+  assert.deepEqual([put1.status, put1.json], [200, { seq: 2, making }], put1.text);
   const since1 = (await call("/api/files?since=1", { token: OWNER })).json;
   // Made when its first write says, by whom: the domain's to keep.
   assert.deepEqual(since1, { files: [{ id: "f-doc1", seq: 2, ...fileEntry("Projects/plan.md", 1, "v1"), made: 1700000000000, madeBy: "m-1a2b3c4d" }], seq: 2, name: "Notes" });
@@ -2337,20 +2338,24 @@ await test("files: a file's making is its first write's — an edit, a move and 
     const have = await listNow(MEMBER, space);
     const res = await putList(edit(have), { token: MEMBER, space });
     assert.equal(res.status, 200, res.text);
+    return res.json;
   };
   const MAKER = "m-0000aaaa";
   const EDITOR = "m-0000bbbb";
   const first = { at: 1800000000000, by: MAKER };
 
-  await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 1, "one", first.at, MAKER) } }));
+  const stored = await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 1, "one", first.at, MAKER) } }));
   assert.deepEqual(await made("f-made01"), first, "made when its first write says, by whom");
-  await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 2, "one, edited", first.at + 1000, EDITOR) } }));
+  assert.deepEqual(stored.making, { "f-made01": { made: first.at, madeBy: MAKER } }, "and the change's answer says so, as the device cannot know it");
+  const edited = await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": entry("made/one.md", 2, "one, edited", first.at + 1000, EDITOR) } }));
+  assert.deepEqual(edited.making, { "f-made01": { made: first.at, madeBy: MAKER } }, "every file a change leaves live, edited too");
   await change("", (l) => ({ ...l, files: { ...l.files, "f-made01": { ...l.files["f-made01"], path: "made/one again.md", rev: 3 } } }));
   assert.deepEqual(await made("f-made01"), first, "an edit and a rename change who last changed it, never its making");
 
   // To another section, by its id: written there first, then gone from here.
-  await change(FINANCE.id, (l) => ({ ...l, files: { ...l.files, "f-made01": entry("one.md", 1, "one, edited", first.at + 1000, EDITOR) } }));
+  const arrived = await change(FINANCE.id, (l) => ({ ...l, files: { ...l.files, "f-made01": entry("one.md", 1, "one, edited", first.at + 1000, EDITOR) } }));
   assert.deepEqual(await made("f-made01", FINANCE.id), first, "a move between sections keeps it");
+  assert.deepEqual(arrived.making, { "f-made01": { made: first.at, madeBy: MAKER } }, "…which the answer says, as the device that moved it cannot know it");
   await change("", (l) => {
     const { "f-made01": _moved, ...files } = l.files;
     return { ...l, files, tombstones: { ...l.tombstones, "f-made01": { path: "made/one again.md", rev: 4, ts: Date.now(), by: EDITOR, to: FINANCE.id } } };
@@ -2358,12 +2363,14 @@ await test("files: a file's making is its first write's — an edit, a move and 
 
   // Deleted, then put back with a new id: with the bytes it had, the making it had.
   await change("", (l) => ({ ...l, files: { ...l.files, "f-made02": entry("made/two.md", 1, "two", first.at + 5000, MAKER) } }));
-  await change("", (l) => {
+  const removed = await change("", (l) => {
     const { "f-made02": _gone, ...files } = l.files;
     return { ...l, files, tombstones: { ...l.tombstones, "f-made02": { path: "made/two.md", rev: 2, ts: Date.now(), by: EDITOR } } };
   });
-  await change("", (l) => ({ ...l, files: { ...l.files, "f-made03": entry("Made/Two.md", 1, "two", first.at + 9000, EDITOR) } }));
+  assert.deepEqual(removed.making, {}, "a file gone has none to say");
+  const back = await change("", (l) => ({ ...l, files: { ...l.files, "f-made03": entry("Made/Two.md", 1, "two", first.at + 9000, EDITOR) } }));
   assert.deepEqual(await made("f-made03"), { at: first.at + 5000, by: MAKER }, "put back as it was: the same file");
+  assert.deepEqual(back.making, { "f-made03": { made: first.at + 5000, madeBy: MAKER } });
   await change("", (l) => {
     const { "f-made03": _gone, ...files } = l.files;
     return { ...l, files, tombstones: { ...l.tombstones, "f-made03": { path: "Made/Two.md", rev: 2, ts: Date.now(), by: EDITOR } } };
@@ -10066,8 +10073,10 @@ await test("web: a note and its comments are saved in one manifest write, each o
   const [mdFid, md] = fileAt(m, "browser/First.md");
   const [metaFid, meta] = fileAt(m, "browser/First.meta.jsonl");
   assert.deepEqual([md.path, md.rev, meta.path, meta.rev], ["browser/First.md", 1, "browser/First.meta.jsonl", 1]);
-  assert.deepEqual(made.json.md, { fid: mdFid, ...md }, "each file as the manifest now has it");
-  assert.deepEqual(made.json.meta, { fid: metaFid, ...meta });
+  const making = (fid) => ({ made: m.made[fid].at, madeBy: m.made[fid].by });
+  assert.deepEqual(made.json.md, { fid: mdFid, ...md, ...making(mdFid) }, "each file as the list now has it, its making too");
+  assert.deepEqual(made.json.meta, { fid: metaFid, ...meta, ...making(metaFid) });
+  assert.deepEqual(making(mdFid), { made: md.mtime, madeBy: md.by }, "made by this save");
   assert.equal(md.by, (await browser("/api/meta", { cookie: WEB })).json.you.memberId, "signed with the person, as their Mac's write would be");
   assert.equal(await blobText(mdFid, md.hash), TEXT, "the text as the editor made it, markers and all");
   assert.equal(await blobText(metaFid, meta.hash), SIDECAR("m1web", "stronger"));
@@ -10076,6 +10085,7 @@ await test("web: a note and its comments are saved in one manifest write, each o
   const again = await save("browser/First.md", { md: { text: `${TEXT}\nMore.\n`, ifRev: 1 } });
   assert.equal(again.status, 200);
   assert.equal(again.json.md.rev, 2);
+  assert.deepEqual([again.json.md.made, again.json.md.madeBy], [md.mtime, md.by], "an edit says the making it keeps");
   assert.equal(again.json.meta, undefined, "the comments were not sent, so they were not touched");
   const reply = await save("browser/first", { meta: { text: SIDECAR("m1web", "stronger still"), ifRev: 1 } });
   assert.equal(reply.status, 200, "named by its stem, in any case");
@@ -11762,7 +11772,7 @@ await test("boards: a browser shows a folder as a board through one route — it
   const made = await board("team", { text: boardText("status"), ifRev: null });
   assert.equal(made.status, 200, made.text);
   const [fid, entry] = entryAt(storedManifest(), "Team/boards.json");
-  assert.deepEqual(made.json, { file: { fid, ...entry }, seq: held + 1 }, "the file as the list now has it, and the number one past the one it was made over");
+  assert.deepEqual(made.json, { file: { fid, ...entry, made: entry.mtime, madeBy: me }, seq: held + 1 }, "the file as the list now has it, its making too, and the number one past the one it was made over");
   assert.equal(seqNow(), held + 1);
   assert.deepEqual([entry.rev, entry.by], [1, me]);
   assert.equal(textAt("Team/boards.json"), boardText("status"));
