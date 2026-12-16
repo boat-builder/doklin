@@ -9199,6 +9199,80 @@ async fn a_link_finds_its_file_on_another_mac_after_a_rename() {
     assert_eq!(bob.engine.follow(None, "f-000000000000"), None);
 }
 
+/// What a link is found with outside the engine's task (`located.rs`) is
+/// written down by the task between its turns: a page that sync brought is
+/// there once the pass that brought it is over, and one renamed since is
+/// where the rename put it — with nobody asking the task.
+#[tokio::test(start_paused = true)]
+async fn the_engine_task_writes_down_where_a_page_is_after_each_pass() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let bob = person(&be, "Bob").await;
+    alice.write("Plans/q3.md", "the plan\n");
+    alice.sync().await;
+    let linked = alice.engine.linked("Library/Plans/q3.md").expect("a link once it has synced");
+
+    let located = bob.engine.located();
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<EngineCmd>();
+    let (_fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
+    let Device { engine, root: root_dir, _state, .. } = bob;
+    assert_eq!(located.lock().unwrap().find(None, &linked.file), None, "not on Bob's Mac yet");
+    let task = tokio::spawn(engine.run(cmd_rx, fs_rx));
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(located.lock().unwrap().find(None, &linked.file).as_deref(), Some("Library/Plans/q3.md"), "the first pass brought it");
+
+    // Whoever waits on it is told once the poll that brings a change is over.
+    let changed = located.lock().unwrap().changed();
+    let told = changed.notified();
+    tokio::pin!(told);
+    alice.rename("Plans/q3.md", "Archive/Q3 plan.md");
+    alice.sync().await;
+    tokio::time::sleep(POLL_INTERVAL + Duration::from_secs(1)).await;
+    assert_eq!(located.lock().unwrap().find(None, &linked.file).as_deref(), Some("Library/Archive/Q3 plan.md"), "a poll later");
+    assert!(tokio::time::timeout(Duration::ZERO, &mut told).await.is_ok(), "told of it");
+
+    cmd_tx.send(EngineCmd::Shutdown).unwrap();
+    task.await.unwrap();
+    drop(root_dir);
+}
+
+/// A page on its way here opens the moment its engine writes it down, also
+/// between two asks of the domain; a change that isn't it waits on. One
+/// that never comes is asked for every four seconds, and a last time once
+/// half a minute has gone by, whose words then say why.
+#[tokio::test(start_paused = true)]
+async fn a_page_on_its_way_opens_the_moment_it_is_written_down() {
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let asks = std::sync::atomic::AtomicUsize::new(0);
+    let ask = || {
+        asks.fetch_add(1, Ordering::SeqCst);
+        async { Err::<String, String>("that page isn't one you can open".into()) }
+    };
+    let here: Mutex<Option<String>> = Mutex::new(None);
+    let look = || here.lock().unwrap().clone();
+    let started = tokio::time::Instant::now();
+    let sync = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        changed.notify_waiters();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        *here.lock().unwrap() = Some("/w/Library/q3.md".into());
+        changed.notify_waiters();
+    };
+    let (found, ()) = tokio::join!(super::await_arrival(Some(changed.clone()), ask, look), sync);
+    assert_eq!(found.as_deref(), Ok("/w/Library/q3.md"));
+    assert_eq!(started.elapsed(), Duration::from_secs(6), "the moment it was written down");
+    assert_eq!(asks.load(Ordering::SeqCst), 2, "asked at once, and four seconds on");
+
+    asks.store(0, Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let never = super::await_arrival(Some(changed.clone()), ask, || None).await;
+    assert_eq!(never, Err("that page isn't one you can open".to_string()));
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
+    assert_eq!(asks.load(Ordering::SeqCst), 9, "at 0, 4, … 28 seconds, and at 30");
+}
+
 /// A link into a restricted folder opens only for the people in it, and a
 /// link into somebody's Private only on their own devices. For everyone
 /// else it finds nothing, exactly as a link to a deleted page does.
@@ -10919,6 +10993,46 @@ async fn a_held_workspace_is_listed_before_its_domain_answers() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(phase(), Some(Phase::Offline));
+}
+
+/// A link to a page this Mac holds opens at once, whatever its engine is
+/// busy with: here its first contact, with a domain that takes the request
+/// and never answers, as a slow one does for seconds. Only a page that isn't
+/// here waits on the engine, which asks the domain for it first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_to_a_held_page_is_found_while_the_engine_waits_on_its_domain() {
+    // Takes the connection, never answers.
+    let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", quiet.local_addr().unwrap());
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    // What this Mac synced when it last ran: Library/Plans/q3.md.
+    std::fs::create_dir_all(root.path().join("Library/Plans")).unwrap();
+    std::fs::write(root.path().join("Library/Plans/q3.md"), "the plan\n").unwrap();
+    let mut state = super::unit::WorkspaceState::default();
+    let synced = super::unit::FileState { path: "Plans/q3.md".into(), rev: 1, hash: hash16(b"the plan\n"), size: 9, mtime_ms: 0 };
+    state.files.insert("f-q3".into(), synced);
+    let state_dir = super::config::state_dir(data.path(), "w-1");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    super::scan::write_json(&state_dir.join("state.json"), &state).unwrap();
+    let core = mac_holding(data.path(), &root_str, &endpoint);
+
+    let domain = super::config::domain_of(&endpoint).unwrap();
+    let link = |file: &str| format!("https://doklin.cc/open#d={}&w=w-1&f={}", domain, file);
+    let held = root.path().join("Library/Plans/q3.md").to_string_lossy().to_string();
+    let target = super::cloud_link_target(&core, link("f-q3")).unwrap();
+    assert_eq!((target.root.as_deref(), target.path.as_deref()), (Some(root_str.as_str()), Some(held.as_str())));
+    let found = tokio::time::timeout(Duration::from_secs(2), super::cloud_follow_link(&core, link("f-q3")))
+        .await
+        .expect("found without waiting on the domain");
+    assert_eq!(found.as_deref(), Ok(held.as_str()));
+
+    // One this Mac doesn't hold is asked of the engine, still waiting on
+    // its domain: nothing yet.
+    let missing = super::cloud_link_target(&core, link("f-not-here")).unwrap();
+    assert_eq!((missing.root.as_deref(), missing.path), (Some(root_str.as_str()), None));
+    assert!(tokio::time::timeout(Duration::from_millis(300), super::cloud_follow_link(&core, link("f-not-here"))).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

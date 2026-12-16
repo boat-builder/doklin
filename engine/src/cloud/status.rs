@@ -354,8 +354,10 @@ pub fn documents_of(files: impl IntoIterator<Item = WorkspaceDocument>) -> Vec<W
 }
 
 /// `cloud_link_target`: which workspace a link to a page is in, and where
-/// this device holds it — what an app needs to say "it is on its way" rather
-/// than "you are not in that workspace" before the file is here.
+/// this device holds it — what an app needs to open the page at once, or
+/// to say "it is on its way" rather than "you are not in that workspace"
+/// before the file is here. Mirrored by `PageLinkTarget`
+/// (ios/DoklinKit/Sources/DoklinKit/Engine/Payloads.swift): change both.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkTarget {
@@ -363,6 +365,9 @@ pub struct LinkTarget {
     pub ws_id: String,
     /// The workspace's folder on this device; null when it isn't connected.
     pub root: Option<String>,
+    /// The file's absolute path, when it is on this device; null when it is
+    /// not here yet, or the workspace isn't connected.
+    pub path: Option<String>,
 }
 
 /// One row of the workspace's directory (`GET /api/meta` `people`).

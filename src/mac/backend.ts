@@ -420,6 +420,7 @@ const cloud: Cloud = {
   takeOver: (root, path) => invoke("cloud_take_over", { root, path }),
   link: (path) => invoke("cloud_link", { path }),
   follow: (url) => invoke<string | null>("cloud_follow_link", { url }),
+  awaitPage: (url) => invoke<string>("cloud_await_link", { url }),
 
   publish: (path, opts = {}) =>
     invoke("cloud_publish", {

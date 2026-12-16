@@ -322,6 +322,11 @@ export interface Cloud {
    *  open. Rejects, with the reason as a sentence, for one that opens
    *  nothing here. */
   follow(url: string): Promise<string | null>;
+  /** A link to a page of this workspace that isn't on this device yet (a
+   *  `link` show), waited for as sync brings it: the file's path once it is
+   *  here. Rejects, with the reason as a sentence, once it has been waited
+   *  for long enough. */
+  awaitPage(url: string): Promise<string>;
 
   /** Publish a document (only a document has a page); resolves to the slug.
    *  Rejects when the address asked for is another page's, where the backend
@@ -642,12 +647,14 @@ export type WindowInit = {
 
 /** Something an open from outside the app asked this window to show
  *  (`Show` in src-tauri/src/external_open.rs — change both): a file, a
- *  folder, or — `path` being the workspace's — its Notifications list, or
- *  one notification, opened as its row in the list opens it (a banner
- *  chosen). */
+ *  folder, or — `path` being the workspace's — its Notifications list, one
+ *  notification, opened as its row in the list opens it (a banner chosen),
+ *  or a link to a page that isn't on this device yet, opened once it is
+ *  here (`Cloud.awaitPage`). */
 export type Show =
   | { path: string; kind: "file" | "folder" | "notifications" }
-  | { path: string; kind: "notification"; item: CloudNotification };
+  | { path: string; kind: "notification"; item: CloudNotification }
+  | { path: string; kind: "link"; url: string };
 
 /** Opens from outside the app that land in this window: a link followed, a
  *  document handed over by whatever opens those here, a banner chosen. */

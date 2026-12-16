@@ -7163,6 +7163,17 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--error);
 }
 
+/* On its way: a turning ring in the mark's place (`live-spin`). */
+.toast-mark.is-busy {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+  animation: live-spin 0.9s linear infinite;
+}
+
 .toast-text {
   flex: 1;
   min-width: 0;

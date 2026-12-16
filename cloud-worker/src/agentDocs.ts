@@ -361,8 +361,8 @@ export async function getFind(c: Call): Promise<Response> {
   // names, then wherever that section says it went (`Tombstone.to`), then in
   // the rest, as many as a request opens. While a move is half done one id
   // is in two sections: then the named one wins, else the lowest section
-  // id, which is the shared workspace's — as on a Mac (`follow`,
-  // engine/src/cloud/engine.rs). Change both.
+  // id, which is the shared workspace's — as on a Mac (`Located::find`,
+  // engine/src/cloud/located.rs). Change both.
   const order = [...all].sort((a, b) => (a.space === space ? -1 : b.space === space ? 1 : a.space < b.space ? -1 : 1));
   const seen = new Set<string>();
   let opened = 0;

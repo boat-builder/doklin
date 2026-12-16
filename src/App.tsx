@@ -1464,7 +1464,9 @@ export default function App() {
   const pushToast = useCallback((tone: ToastTone, text: string, ...actions: ToastAction[]): number => {
     toastSeq.current += 1;
     const id = toastSeq.current;
-    setToasts((ts) => [...ts.slice(-3), { id, tone, text, actions, fades: actions.length === 0 } satisfies Toast]);
+    // What is on its way stays until it is here.
+    const fades = tone !== "busy" && actions.length === 0;
+    setToasts((ts) => [...ts.slice(-3), { id, tone, text, actions, fades } satisfies Toast]);
     return id;
   }, []);
   // News the Notifications list keeps: said once, with a way to it, and gone
@@ -1477,6 +1479,16 @@ export default function App() {
   const dismissToast = useCallback(
     (id: number) => setToasts((ts) => ts.filter((t) => t.id !== id)),
     [],
+  );
+  // The notices of linked pages on their way here (`awaitPage`): one the
+  // person dismissed is no longer waited for.
+  const awaitedRef = useRef(new Set<number>());
+  const closeToast = useCallback(
+    (id: number) => {
+      awaitedRef.current.delete(id);
+      dismissToast(id);
+    },
+    [dismissToast],
   );
   // Publishing: the list of every published page. The Live chip lives in
   // the title row (LiveChip).
@@ -2792,6 +2804,34 @@ export default function App() {
     },
     [pushToast, selectSidebarEntries],
   );
+  // A followed link's page that isn't on this device yet (a `link` show,
+  // src-tauri/src/links.rs): a notice says it is on its way while sync
+  // brings it, and it opens by itself once it is here, or the notice says
+  // why it never came. Dismissed, it is no longer waited for. The iPhone
+  // holds its place the same way (`ArrivingView`,
+  // ios/Doklin/WorkspaceView.swift).
+  const awaitPage = useCallback(
+    async (url: string) => {
+      const domain = cloudForRootRef.current?.domain;
+      const id = pushToast(
+        "busy",
+        `Getting that document${domain ? ` from ${domain}` : ""}. It opens here as soon as it reaches this ${backend.device}.`,
+      );
+      awaitedRef.current.add(id);
+      let page: string | null = null;
+      let why = "";
+      try {
+        page = await backend.cloud.awaitPage(url);
+      } catch (e) {
+        why = errText(e);
+      }
+      if (!awaitedRef.current.delete(id)) return;
+      dismissToast(id);
+      if (page !== null) await openTabRef.current(page);
+      else pushToast("warn", why);
+    },
+    [pushToast, dismissToast],
+  );
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -2814,6 +2854,8 @@ export default function App() {
           setSidebarMode("notifications");
         } else if (show.kind === "notification") {
           openNotification(show.item);
+        } else if (show.kind === "link") {
+          void awaitPage(show.url);
         } else {
           await openTabRef.current(show.path);
         }
@@ -2825,7 +2867,7 @@ export default function App() {
       live = false;
       un();
     };
-  }, [ready, selectSidebarEntries, pushToast, openNotification]);
+  }, [ready, selectSidebarEntries, pushToast, openNotification, awaitPage]);
 
   // Something new while this workspace's window is in front: a toast for
   // each, or one line for many, that leaves on its own. The list keeps it.
@@ -8491,7 +8533,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <Toasts toasts={toasts} onDismiss={dismissToast} />
+      <Toasts toasts={toasts} onDismiss={closeToast} />
       {showSidebar ? (
         // The sidebar's footer bar: settings, the folder's deleted
         // files — a count that is here only when there is something in it,

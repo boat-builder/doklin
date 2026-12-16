@@ -431,8 +431,13 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - A link to a page from outside the window it is clicked in
   (`doklin://open#…` from macOS, or `open_external` for one of another
   workspace) is turned into its file's path by the engine
-  (`src-tauri/src/links.rs`) and then opened like any external open; a link
-  that opens nothing says why in a dialog, since it can arrive with no window
+  (`src-tauri/src/links.rs`, `cloud_link_target`), at once whatever sync is
+  doing, and then opened like any external open. One whose page is not on
+  this Mac yet goes to its workspace's window as a `link` show: a notice
+  with a turning ring says it is on its way and the page opens by itself
+  when sync brings it (`awaitPage`, `cloud_await_link`), else the notice
+  says why it never came; dismissed, it is no longer waited for. A link that
+  opens nothing says why in a dialog, since it can arrive with no window
   up.
 - External opens (Finder, `doklin open`, cold or warm start) are placed by
   `src-tauri/src/external_open.rs` against the connected roots in

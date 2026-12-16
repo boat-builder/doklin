@@ -198,7 +198,7 @@ export type Lookup<V> = { get(key: string): V | undefined; has(key: string): boo
 /** The documents a link can open, by file id and by path (lower-cased). An
  *  id in two sections (a move between sections half done) is the shared
  *  section's, else the one in the lowest section id: every device answers
- *  alike, as `Engine::follow` does (engine/src/cloud/engine.rs). */
+ *  alike, as `Located::find` does (engine/src/cloud/located.rs). */
 export type DocumentIndex = {
   readonly list: WorkspaceDocument[];
   byId: Lookup<WorkspaceDocument>;

@@ -49,6 +49,7 @@ use super::remote::{
 };
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
 use super::layout;
+use super::located::Located;
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
     documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
@@ -535,6 +536,10 @@ pub struct Engine<R: Remote> {
     /// Every section this Mac holds, by id. Library is `LIBRARY` and always
     /// here; a unit is out of the map only while its cycle runs.
     units: BTreeMap<String, Unit<R>>,
+    /// Where each file of `units` is, by id, as this task last wrote it down
+    /// (`publish_located`): what a followed link is found with, at once,
+    /// while this task is busy with the domain.
+    located: Arc<Mutex<Located>>,
     /// The spaces this person can open — and the deleted shares they can
     /// restore — as the last poll that could say listed them. `None` until
     /// one has.
@@ -692,12 +697,14 @@ impl<R: Remote> Engine<R> {
         let pacer = Mutex::new(Pacer::new(remote.usage().clone()));
         let shown = read_json::<Shown>(&cfg.state_dir.join(NOTIFIED_FILE)).map(|shown| shown.at);
         let push_held = push::Held::read(&cfg.state_dir);
+        let located = Arc::new(Mutex::new(Located::new(cfg.root.clone())));
         let mut engine = Engine {
             cfg,
             remote,
             events,
             statuses,
             stopped: Arc::new(AtomicBool::new(false)),
+            located,
             units,
             spaces: None,
             private_refusals: 0,
@@ -750,6 +757,9 @@ impl<R: Remote> Engine<R> {
             push_on: None,
         };
         engine.set_reaches();
+        // From what this device held when it last ran: a link that launched
+        // the app is found before the first contact is over.
+        engine.publish_located();
         engine
     }
 
@@ -1014,24 +1024,13 @@ impl<R: Remote> Engine<R> {
     }
 
     /// Where the file a link names is here, workspace-relative: only one
-    /// this device holds and has on disk. A section this person is not in
+    /// this device holds and has on disk (`Located::find` says in which
+    /// order the sections are looked in). A section this person is not in
     /// is no unit here, so a link into it finds nothing — the same as one to
     /// a page that was deleted, and as one to a page that never was.
-    ///
-    /// A file keeps its id when it moves to another section, so the id is
-    /// looked for in every section, the one the link names (`space`) first.
-    /// While a move is half done one id is in two sections: then the named
-    /// one wins, else the lowest section id, which is the shared section's.
-    /// The browser looks the same way (`pathOfFile`, src/web/workspace.ts):
-    /// change both.
     pub(crate) fn follow(&self, space: Option<&str>, file: &str) -> Option<String> {
-        let named = space.unwrap_or(LIBRARY);
-        let found = |unit: &Unit<R>| {
-            let synced = unit.state.files.get(file)?;
-            unit.abs(&synced.path).is_file().then(|| unit.ws_rel(&synced.path))
-        };
-        // `units` is in section-id order.
-        self.units.get(named).and_then(found).or_else(|| self.units.values().find_map(found))
+        self.publish_located();
+        lock(&self.located).find(space, file)
     }
 
     /// `cloud_recent`: every section's documents by when their content last
@@ -1535,6 +1534,27 @@ impl<R: Remote> Engine<R> {
     /// What the manager sets when it stops this engine.
     pub(crate) fn stopped(&self) -> Arc<AtomicBool> {
         self.stopped.clone()
+    }
+
+    /// Where each file of this workspace is, as this task last wrote it down:
+    /// for the manager to read without asking the task.
+    pub(crate) fn located(&self) -> Arc<Mutex<Located>> {
+        self.located.clone()
+    }
+
+    /// Write down where each file of every section is (`Located`): only the
+    /// sections whose state, or place, changed since the last time. Between
+    /// turns of the task, never inside a pass, where a unit is out of the map
+    /// while its cycle runs.
+    fn publish_located(&self) {
+        let mut located = lock(&self.located);
+        let mut changed = located.retain(|id| self.units.contains_key(id));
+        for unit in self.units.values() {
+            changed |= located.put(&unit.id, unit.located_stamp(), || unit.located_files());
+        }
+        if changed {
+            located.changed().notify_waiters();
+        }
     }
 
     /// `CloudStatus.usage`.
@@ -4070,6 +4090,8 @@ impl<R: Remote> Engine<R> {
         let mut watching = true;
 
         loop {
+            // What the last turn changed, where a followed link finds it.
+            self.publish_located();
             let wake = self.wake_at(next_poll, fs_dirty_at, touch_dirty_at, bulk_at);
             let mut cycle_now = false;
             let mut everywhere = false;

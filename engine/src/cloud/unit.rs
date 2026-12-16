@@ -13,11 +13,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use super::engine::{PublishRequest, Trash};
+use super::located::{next_written, Stamp};
 use super::manifest::{
     clean_text, dedupe_paths, random_slug, unique_slug, valid_rel_path, valid_slug, Manifest, ManifestFile, Mount,
     PublicEntry, SpaceKind, Tombstone, MAX_DESC_LEN, MAX_TITLE_LEN,
@@ -331,6 +333,9 @@ pub(crate) struct Unit<R: Remote> {
     /// Aimed at this unit's section (`Remote::space`).
     remote: Arc<R>,
     pub state: WorkspaceState,
+    /// Moves each time `state` is written down (`persist_state`): what tells
+    /// the files' whereabouts that this section's changed (`located.rs`).
+    written: AtomicU64,
     /// The list fetched for the cycle about to run (`fetch`), so the
     /// engine can read it — who it names, what moved away — before the
     /// cycle applies it.
@@ -390,6 +395,7 @@ impl<R: Remote> Unit<R> {
             ws_id: cfg.ws_id,
             remote,
             state,
+            written: AtomicU64::new(next_written()),
             incoming: None,
             held_deletes: Vec::new(),
             allow_mass_delete: false,
@@ -492,6 +498,17 @@ impl<R: Remote> Unit<R> {
 
     pub(crate) fn persist_state(&self) {
         let _ = write_json(&self.state_dir.join("state.json"), &self.state);
+        self.written.store(next_written(), Ordering::Relaxed);
+    }
+
+    /// What this section's row of the files' whereabouts is read from.
+    pub(crate) fn located_stamp(&self) -> Stamp {
+        Stamp { written: self.written.load(Ordering::Relaxed), prefix: self.prefix.clone(), only: self.reach.only.clone() }
+    }
+
+    /// Where each of this section's files is, workspace-relative, by id.
+    pub(crate) fn located_files(&self) -> HashMap<String, String> {
+        self.state.files.iter().map(|(fid, synced)| (fid.clone(), self.ws_rel(&synced.path))).collect()
     }
 
     /// Where the domain is, for the cycle about to run: the file list with

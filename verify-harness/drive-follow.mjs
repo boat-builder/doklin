@@ -6,6 +6,9 @@
 //     was scrolled;
 //   - a *Copy link* of the workspace is followed in place too, one that
 //     opens nothing says why, and the web goes to the browser;
+//   - a link from outside whose page isn't on this Mac yet says it is on
+//     its way, and opens it by itself once it is here, or says why it never
+//     came; dismissed, it is no longer waited for;
 //   - the tree opens the folders above the note a link went to, once: one
 //     closed again stays closed;
 //   - ⌘-click opens a new tab beside, several in a row line up, and nothing
@@ -134,6 +137,34 @@ step("one that opens nothing says why, and stays", said && (await heading()) ===
 await link("the web").click();
 const web = await poll(() => page.evaluate(() => window.__opened.includes("https://example.com/")));
 step("the web goes to the browser, and the tab stays", web && (await heading()) === "A" && (await labels()) === "a,d");
+
+/* 5a — a link from outside whose page isn't here yet (a `link` show) */
+const onItsWay = (file) =>
+  page.evaluate((url) => {
+    window.__shows.push({ path: "/docs", kind: "link", url });
+    window.__say("window-shows");
+  }, `https://doklin.cc/open#d=notes.example&w=w-1&f=${file}`);
+const busy = page.locator(".toast:has(.toast-mark.is-busy)");
+const tab = (label) => page.locator(".tab", { has: page.locator(".tab-label", { hasText: new RegExp(`^${label}$`) }) });
+await onItsWay("f-d");
+const waiting = await poll(async () => (await busy.locator(".toast-text").allTextContents()).some((t) => t.startsWith("Getting that document")));
+step("a page on its way here says so, with a turning ring, and nothing opens yet", waiting && (await activeLabel()) === "a", await busy.allTextContents().then((t) => t.join(" | ")));
+await page.evaluate(() => window.__arrive("/docs/d.md"));
+const arrived = (await isActive("d")) && (await poll(async () => (await busy.count()) === 0));
+step("…and it opens by itself once it is here, the notice gone", arrived && (await labels()) === "a,d", await labels());
+await tab("a").click();
+await at("A");
+await onItsWay("f-never");
+await poll(async () => (await busy.count()) === 1);
+await page.evaluate(() => window.__arrive(null, "That page isn't one you can open in Notes: it may have been deleted, or moved where you can't see it."));
+const why = await poll(async () => (await busy.count()) === 0 && (await page.locator(".toast.is-warn .toast-text").allTextContents()).some((t) => t.startsWith("That page isn't one you can open")));
+step("one that never comes says why", why && (await activeLabel()) === "a");
+await onItsWay("f-d");
+await poll(async () => (await busy.count()) === 1);
+await busy.locator(".toast-close").click();
+await page.evaluate(() => window.__arrive("/docs/d.md"));
+await new Promise((r) => setTimeout(r, 500));
+step("one whose notice was dismissed is no longer waited for", (await busy.count()) === 0 && (await activeLabel()) === "a" && (await heading()) === "A");
 
 /* 5b — the tree shows where the note a link went to is */
 {

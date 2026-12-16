@@ -440,13 +440,16 @@ public struct WorkspaceDocument: Decodable, Hashable, Sendable {
     }
 }
 
-/// `cloud_link_target`: which workspace a link to a page is in, and its
-/// folder here when this device has joined it. Mirrors `LinkTarget`
-/// (engine/src/cloud/status.rs).
+/// `cloud_link_target`: which workspace a link to a page is in, its folder
+/// here when this device has joined it, and the page's own path here when it
+/// is on this device. Mirrors `LinkTarget` (engine/src/cloud/status.rs):
+/// change both.
 public struct PageLinkTarget: Decodable, Equatable, Sendable {
     public let domain: String
     public let wsId: String
     public let root: String?
+    /// Absolute; nil until the page is here.
+    public let path: String?
 }
 
 /// One row of the workspace's directory: a person, a personal agent with

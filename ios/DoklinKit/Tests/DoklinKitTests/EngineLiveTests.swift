@@ -260,6 +260,7 @@ final class EngineLiveTests: XCTestCase {
         let handedOn = link.url.replacingOccurrences(of: "https://doklin.cc/open", with: "doklin://open")
         await device.follow(try XCTUnwrap(URL(string: handedOn)))
         XCTAssertNil(device.linkProblem)
+        XCTAssertNil(device.arrivingPage, "a page this iPhone holds opens at once, never on its way")
         let opening = try XCTUnwrap(device.opening)
         XCTAssertEqual(opening.root, root)
         XCTAssertEqual(opening.path, made)

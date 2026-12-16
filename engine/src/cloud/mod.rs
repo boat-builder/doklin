@@ -20,6 +20,7 @@
 //!               only place a code is ever in the clear
 //! layout.rs     the Library layout, and each device's one move into it
 //! link.rs       a link to a page — the grammar of what *Copy link* copies
+//! located.rs    where each synced file is, by id: links found without the task
 //! merge.rs      the three-way merge and conflict copies
 //! mentions.rs   whom a change newly mentions: the count of a document's mentions
 //! pace.rs       the request counter, the daily allowances, the bulk lane
@@ -41,6 +42,7 @@ pub mod invite;
 pub mod layout;
 pub mod link;
 mod list;
+mod located;
 pub mod manifest;
 mod mentions;
 mod merge;
@@ -69,7 +71,7 @@ use std::time::Duration;
 
 #[cfg(not(target_os = "ios"))]
 use notify::Watcher as _;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::Core;
 
@@ -160,6 +162,9 @@ struct EngineHandle {
     root: PathBuf,
     /// The engine's `stopped`.
     stopped: Arc<AtomicBool>,
+    /// The engine's `located`: where each of the workspace's files is, read
+    /// without asking the engine's task.
+    located: Arc<Mutex<located::Located>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -342,6 +347,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     // app starts already names every workspace this device holds.
     engine.list();
     let stopped = engine.stopped();
+    let located = engine.located();
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -354,7 +360,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone());
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -1614,9 +1620,14 @@ pub async fn cloud_link(core: &Arc<Core>, path: String) -> Result<PageLinkCopy, 
 /// goes through: the absolute path of the file it names on this device.
 /// The refusal names why in words, and says the same of a page that was
 /// deleted, one in a section this person is not in and one that never was.
+///
+/// A file this device holds is found at once, in what its engine last wrote
+/// down (`located.rs`), whatever the engine is busy with. Only one that is
+/// not here asks the engine, which asks the domain first: a page another
+/// device wrote a moment ago reaches this one on a poll.
 pub async fn cloud_follow_link(core: &Arc<Core>, url: String) -> Result<String, String> {
     let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
-    let (tx, root) = with_inner(core, |inner| {
+    let (tx, root, held) = with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let entry = match file.workspaces.iter().find(|w| w.ws_id == link.ws_id) {
             Some(entry) => entry,
@@ -1631,22 +1642,106 @@ pub async fn cloud_follow_link(core: &Arc<Core>, url: String) -> Result<String, 
             }
         };
         let handle = inner.engines.get(&entry.root).ok_or_else(|| "that workspace isn't syncing right now".to_string())?;
-        Ok((handle.tx.clone(), entry.root.clone()))
+        Ok((handle.tx.clone(), entry.root.clone(), held_path(handle, &entry.root, &link)))
     })?;
+    if let Some(path) = held {
+        return Ok(path);
+    }
     let rel = ask(tx, |reply| EngineCmd::Follow { space: link.space, file: link.file, reply }).await?;
     Ok(Path::new(&root).join(rel).to_string_lossy().to_string())
 }
 
-/// Which workspace a link to a page is in, and that workspace's folder on
-/// this device when it is connected. Reads the link and this device's list
-/// of workspaces only: nothing is asked of a domain.
+/// How long a followed link's page that is not on this device yet is waited
+/// for (`cloud_await_link`), and how long between asking for it.
+const ARRIVAL_WAIT: Duration = Duration::from_secs(30);
+const ARRIVAL_ASK: Duration = Duration::from_secs(4);
+
+/// A followed link whose page is not on this device yet, in a workspace it
+/// is connected to (`cloud_link_target` has a root and no path): waited for
+/// (`await_arrival`) until it is here — the file's absolute path — or why it
+/// never came. What waits shows it on its way meanwhile: the Mac's window,
+/// the iPhone's arriving screen.
+pub async fn cloud_await_link(core: &Arc<Core>, url: String) -> Result<String, String> {
+    let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    let changed = located_of(core, &link).map(|located| unit::lock(&located).changed());
+    let look = || cloud_link_target(core, url.clone()).ok().and_then(|target| target.path);
+    await_arrival(changed, || cloud_follow_link(core, url.clone()), look).await
+}
+
+/// A file on its way here: asked for now (`ask`, the engine, which asks its
+/// domain for what it doesn't hold), again every `ARRIVAL_ASK`, and once
+/// more when `ARRIVAL_WAIT` has gone by — whose words then say why it never
+/// came. In between it is looked for (`look`) each time its engine writes
+/// down what changed (`changed`), so it opens the moment sync brings it.
+async fn await_arrival<Asked>(
+    changed: Option<Arc<Notify>>,
+    ask: impl Fn() -> Asked,
+    look: impl Fn() -> Option<String>,
+) -> Result<String, String>
+where
+    Asked: std::future::Future<Output = Result<String, String>>,
+{
+    let deadline = tokio::time::Instant::now() + ARRIVAL_WAIT;
+    loop {
+        // Told of every change from here on, so nothing sync brings while
+        // the engine is asked goes unseen.
+        let mut told = changed.as_ref().map(|changed| Box::pin(changed.notified()));
+        let words = match ask().await {
+            Ok(path) => return Ok(path),
+            Err(words) => words,
+        };
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(words);
+        }
+        let ask_again = (now + ARRIVAL_ASK).min(deadline);
+        while let (Some(changed), Some(notified)) = (changed.as_ref(), told.as_mut()) {
+            tokio::select! {
+                _ = notified.as_mut() => {
+                    notified.set(changed.notified());
+                    if let Some(path) = look() {
+                        return Ok(path);
+                    }
+                }
+                _ = tokio::time::sleep_until(ask_again) => break,
+            }
+        }
+        tokio::time::sleep_until(ask_again).await;
+    }
+}
+
+/// Where the engine of the workspace `link` is in last wrote down each of
+/// its files, when this device holds that workspace.
+fn located_of(core: &Arc<Core>, link: &link::PageLink) -> Option<Arc<Mutex<located::Located>>> {
+    with_inner(core, |inner| {
+        let file = read_cloud_file(&inner.data_dir, core.secrets());
+        let entry = file.workspaces.iter().find(|w| w.ws_id == link.ws_id);
+        Ok(entry.and_then(|entry| inner.engines.get(&entry.root)).map(|handle| handle.located.clone()))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Which workspace a link to a page is in, that workspace's folder on this
+/// device when it is connected, and the file's absolute path when it is
+/// here. Reads the link, this device's list of workspaces and where its
+/// engine last wrote down each file: nothing is asked of a domain, nor of
+/// the engine's task.
 pub fn cloud_link_target(core: &Arc<Core>, url: String) -> Result<LinkTarget, String> {
     let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
     with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let root = file.workspaces.iter().find(|w| w.ws_id == link.ws_id).map(|w| w.root.clone());
-        Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root })
+        let path = root.as_ref().and_then(|root| held_path(inner.engines.get(root)?, root, &link));
+        Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path })
     })
+}
+
+/// The absolute path of the file `link` names, when the engine of the
+/// workspace at `root` last wrote it down as on this device.
+fn held_path(handle: &EngineHandle, root: &str, link: &link::PageLink) -> Option<String> {
+    let rel = unit::lock(&handle.located).find(link.space.as_deref(), &link.file)?;
+    Some(Path::new(root).join(rel).to_string_lossy().to_string())
 }
 
 /// What changed lately in the workspace at `root`: its documents by when
