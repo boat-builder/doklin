@@ -83,6 +83,7 @@ export async function makeLink(
   ask: LinkAsk,
   again: boolean,
   now = Date.now(),
+  dry = false,
 ): Promise<DriveLink | Refusal> {
   if (ask.kind !== "download" && ask.kind !== "view") return new Refusal(400, 'A link is of kind "download" or "view".');
   const kind: LinkRow["kind"] = ask.kind;
@@ -104,6 +105,8 @@ export async function makeLink(
   if (n !== file.n && !(await versionOf(db, section, fileId, n))) return notFound();
   const secret = newSecret();
   const row = { id: `k-${randomHex(4)}`, file: fileId, n, kind, by_id: caller.id, at: now, until };
+  // A dry run: the link it would make, with no address, and no row.
+  if (dry) return toLink(row);
   try {
     await db.batch([
       db

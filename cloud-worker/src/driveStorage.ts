@@ -6,7 +6,8 @@
 // not always one of them. So the sections named are Library and the private
 // libraries the superadmin is in; everybody's My files are one line; and
 // every private library they are not in is one number (`hidden`), with no
-// name, no file count and no people. The split by state and by who uploaded
+// name, no file count and no people. A Drive share counts in the section at
+// the top of its chain. The split by state and by who uploaded
 // covers everything but `hidden`.
 //
 // This is the one Drive route that reads over a section's versions, and it
@@ -16,16 +17,27 @@
 import { LIBRARY_FOLDER } from "./layout";
 import type { DriveStorage } from "./wire";
 
-/** Which line a section with a Drive (`d`, its space `s` when it is one) is
- *  on, for the superadmin bound as ?1. */
+/** Each section with a Drive and the section at the top of its chain, as
+ *  `placed(space_id, root)`: a Drive share's bytes count in the section it
+ *  sits in, and so in that one's line. */
+const PLACED = `up(space_id, id, parent, n) AS (
+    SELECT d.space_id, s.id, s.parent, 0 FROM drive_sections d JOIN spaces s ON s.id = d.space_id
+    UNION ALL
+    SELECT u.space_id, a.id, a.parent, u.n + 1 FROM up u JOIN spaces a ON a.id = u.parent WHERE u.n < 32),
+  placed(space_id, root) AS (
+    SELECT d.space_id, COALESCE((SELECT u.id FROM up u WHERE u.space_id = d.space_id AND u.parent IS NULL), d.space_id) FROM drive_sections d)`;
+
+/** Which line a section with a Drive (`d`, the section at the top of its
+ *  chain `s` when it is a space) is on, for the superadmin bound as ?1. */
 const CLASS = `CASE WHEN d.space_id = '' THEN 'library'
                     WHEN s.kind = 'private' THEN 'private'
-                    WHEN s.kind = 'team' AND EXISTS (SELECT 1 FROM space_members x WHERE x.member_id = ?1 AND x.space_id = d.space_id) THEN 'team'
+                    WHEN s.kind = 'team' AND EXISTS (SELECT 1 FROM space_members x WHERE x.member_id = ?1 AND x.space_id = s.id) THEN 'team'
                     ELSE 'hidden' END`;
 
 /** The sections the split by state and by uploader covers, as `shown(space_id)`. */
-const SHOWN = `WITH shown(space_id) AS (
-    SELECT d.space_id FROM drive_sections d LEFT JOIN spaces s ON s.id = d.space_id WHERE ${CLASS} <> 'hidden')`;
+const SHOWN = `WITH RECURSIVE ${PLACED},
+  shown(space_id) AS (
+    SELECT d.space_id FROM drive_sections d JOIN placed p ON p.space_id = d.space_id LEFT JOIN spaces s ON s.id = p.root WHERE ${CLASS} <> 'hidden')`;
 
 type Line = { class: "library" | "private" | "team" | "hidden"; space: string; name: string; bytes: number; files: number };
 
@@ -34,9 +46,10 @@ export async function readStorage(db: D1Database, me: string, capBytes: number):
   const [lines, states, people] = await db.batch<Line | { state: string; bytes: number } | { id: string; bytes: number }>([
     db
       .prepare(
-        `WITH classed AS (
-           SELECT d.space_id, d.bytes, d.files, s.name, ${CLASS} AS class
-             FROM drive_sections d LEFT JOIN spaces s ON s.id = d.space_id)
+        `WITH RECURSIVE ${PLACED},
+         classed AS (
+           SELECT p.root AS space_id, d.bytes, d.files, s.name, ${CLASS} AS class
+             FROM drive_sections d JOIN placed p ON p.space_id = d.space_id LEFT JOIN spaces s ON s.id = p.root)
          SELECT class, CASE WHEN class IN ('library', 'team') THEN space_id ELSE '' END AS space,
                 MAX(CASE WHEN class = 'team' THEN name ELSE '' END) AS name, SUM(bytes) AS bytes, SUM(files) AS files
            FROM classed GROUP BY 1, 2`,

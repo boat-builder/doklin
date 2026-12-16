@@ -51,8 +51,10 @@ export type WorkspaceRecord = {
 /* ---------- Sections ---------- */
 
 /** `private` a person's My files; `team` a private library, a few people's
- *  as Library is everyone's; `folder` and `document` something shared. */
-export type SpaceKind = "private" | "team" | "folder" | "document";
+ *  as Library is everyone's; `folder` and `document` something shared from
+ *  the documents; `drive` a Drive share, which no list of the documents'
+ *  sections names (docs/drive-plan.md). */
+export type SpaceKind = "private" | "team" | "folder" | "document" | "drive";
 
 /**
  * A section of the workspace beside Library, as the person asking sees it.
@@ -180,8 +182,11 @@ export type Notification = {
    *  `unowned` the private library. */
   space: string;
   /** An `unowned` one's library, by name: its reader cannot open it, so no
-   *  list of theirs names it. */
+   *  list of theirs names it. And a Drive share's, which the poll never
+   *  lists. */
   name?: string;
+  /** A `shared` one about a Drive share: what it shares. */
+  drive?: DriveShareKind;
   /** A `mention`'s document, by its file's id. */
   file?: string;
   at: number;
@@ -484,6 +489,29 @@ export type DriveFile = {
   deletedAt?: number;
   deletedBy?: string;
 };
+
+/** What a Drive share shares. */
+export type DriveShareKind = "folder" | "file";
+
+/** A Drive share, where it sits or in Shared with me: `by` who made it,
+ *  `owner` whose My files it is in at the end ("" in a private library),
+ *  `people` the member ids it is shared with, and for a shared file its row. */
+export type DriveShare = {
+  id: string;
+  kind: DriveShareKind;
+  name: string;
+  by: string;
+  owner: string;
+  people: string[];
+  file?: DriveFile;
+};
+
+/** A section with a Drive, as the Drive lists its places. */
+export type DrivePlace = { space: string; kind: "library" | "private" | "team"; name: string; people: string[] };
+
+/** `GET /api/drive/places`: the sections with a Drive the caller can open,
+ *  and what others shared with them that they open through no section. */
+export type DrivePlaces = { sections: DrivePlace[]; shared: DriveShare[] };
 
 /** One version of a Drive file: `version` is the number people see, `id`
  *  what the bucket and the caches are keyed by, `madeFrom` the number Make

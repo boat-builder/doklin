@@ -23,6 +23,7 @@ import {
   fileById,
   fileByName,
   fileReadBy,
+  holdsShared,
   fitProblem,
   folderById,
   folderByName,
@@ -34,6 +35,7 @@ import {
   nameGuard,
   newFolderId,
   notFound,
+  sharedOnItsOwn,
   trailRead,
   whereIs,
   type Crumb,
@@ -62,6 +64,34 @@ export const LIVE_SUB = `WITH RECURSIVE sub(id, depth) AS (
       FROM sub CROSS JOIN drive_folders f INDEXED BY drive_folders_name ON f.space_id = ?1 AND f.parent = sub.id AND f.deleted_at IS NULL
      WHERE sub.depth < ?3)`;
 
+/** Fails its batch (`shared`, `drive_guard`) when a live Drive share sits
+ *  in the folder ?2 of the section ?1 or beneath it: nothing that holds a
+ *  share is deleted or moved to another section. One read of the mounts by
+ *  their place for each folder of the subtree. */
+export const shareGuard = (db: D1Database, section: DriveSection, folder: string): D1PreparedStatement =>
+  db
+    .prepare(
+      `${LIVE_SUB}
+       INSERT INTO drive_guard (shared)
+       SELECT 1 WHERE EXISTS (SELECT 1 FROM sub CROSS JOIN drive_mounts m INDEXED BY drive_mounts_place ON m.parent = ?1 AND m.folder = sub.id
+                                JOIN spaces s ON s.id = m.space_id WHERE s.deleted_at IS NULL)`,
+    )
+    .bind(section.space, folder, MAX_PATH_DEPTH);
+
+/** Whether a live Drive share sits in a folder or beneath it: what a dry
+ *  run reads, where a change is guarded in its batch (`shareGuard`). */
+export async function holdsShare(db: D1Database, section: DriveSection, folder: string): Promise<boolean> {
+  const found = await db
+    .prepare(
+      `${LIVE_SUB}
+       SELECT 1 AS there FROM sub CROSS JOIN drive_mounts m INDEXED BY drive_mounts_place ON m.parent = ?1 AND m.folder = sub.id
+         JOIN spaces s ON s.id = m.space_id WHERE s.deleted_at IS NULL LIMIT 1`,
+    )
+    .bind(section.space, folder, MAX_PATH_DEPTH)
+    .first();
+  return found !== null;
+}
+
 /** A deleted folder and the folders beneath it that the same delete took:
  *  ?1 the section, ?2 the folder, ?3 how deep a path goes, ?4 what took them. */
 const TAKEN_SUB = `WITH RECURSIVE sub(id, depth) AS (
@@ -88,6 +118,7 @@ export async function deleteFile(
   const row = await fileById(db, section, caller, id);
   if (!row) return notFound();
   if (row.deleted_at !== null) return again && row.deleted_by === caller.id && row.deleted_at >= now - AGAIN_MS ? row : notFound();
+  if (section.file === id) return sharedOnItsOwn(row.name);
   const marked = await db
     .prepare("UPDATE drive_files SET deleted_at = ?3, deleted_by = ?4, deleted_with = '' WHERE space_id = ?1 AND id = ?2 AND deleted_at IS NULL")
     .bind(section.space, id, now, caller.id)
@@ -135,22 +166,30 @@ export async function deleteFolder(
       .first<{ folders: number; files: number }>();
     return { folder: row, folders: (took?.folders ?? 0) + 1, files: took?.files ?? 0 };
   }
-  const [files, folders] = await db.batch([
-    db
-      .prepare(
-        `${LIVE_SUB}
+  let marked: D1Result[];
+  try {
+    marked = await db.batch([
+      shareGuard(db, section, id),
+      db
+        .prepare(
+          `${LIVE_SUB}
          UPDATE drive_files INDEXED BY drive_files_name SET deleted_at = ?4, deleted_by = ?5, deleted_with = ?2
           WHERE space_id = ?1 AND deleted_at IS NULL AND folder IN (SELECT id FROM sub)`,
-      )
-      .bind(section.space, id, MAX_PATH_DEPTH, now, caller.id),
-    db
-      .prepare(
-        `${LIVE_SUB}
+        )
+        .bind(section.space, id, MAX_PATH_DEPTH, now, caller.id),
+      db
+        .prepare(
+          `${LIVE_SUB}
          UPDATE drive_folders SET deleted_at = ?4, deleted_by = ?5, deleted_with = CASE WHEN id = ?2 THEN '' ELSE ?2 END
           WHERE space_id = ?1 AND id IN (SELECT id FROM sub)`,
-      )
-      .bind(section.space, id, MAX_PATH_DEPTH, now, caller.id),
-  ]);
+        )
+        .bind(section.space, id, MAX_PATH_DEPTH, now, caller.id),
+    ]);
+  } catch (e) {
+    if (driveFailed(e) === "shared") return holdsShared(row.name);
+    throw e;
+  }
+  const [, files, folders] = marked;
   if (folders.meta.changes === 0) return notFound();
   return {
     folder: { ...row, deleted_at: now, deleted_by: caller.id, deleted_with: "" },

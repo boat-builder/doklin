@@ -206,7 +206,8 @@ import { randomHex } from "./crypto";
 import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
 import { handleDrive, type OpenSection } from "./drive";
-import { LIBRARY_DRIVE, type DriveSection } from "./driveFiles";
+import { LIBRARY_DRIVE, ONE_FILE, type DriveSection } from "./driveFiles";
+import { drivePlaces, driveSection, makeDriveShare, placeDriveShare, placedAgain, renameDriveShare } from "./driveShares";
 import { openLink } from "./driveLinks";
 import { readStorage } from "./driveStorage";
 import { wipeDrive } from "./driveSweep";
@@ -221,6 +222,8 @@ import {
   DRIVE_PREFIX,
   MAX_FILE_BYTES,
   MEMBER_ID_RE,
+  DRIVE_FILE_ID_RE,
+  DRIVE_FOLDER_ID_RE,
   RESERVED_TOPS,
   SHARE_ID_RE,
   SLUG_RE,
@@ -547,6 +550,11 @@ export async function handleApi(
       const db = await dbOf(env);
       return json(await readStorage(db, auth.memberId, (await readDriveLimits(db)).capBytes));
     }
+    // Where the Drive is: its sections and Shared with me (driveShares.ts).
+    if (parts.length === 3 && parts[2] === "places") {
+      if (method !== "GET") return methodNotAllowed();
+      return json(await drivePlaces(await dbOf(env), auth));
+    }
     // Library's Drive: everyone here can open it.
     return handleDrive(request, env, url, parts.slice(2), auth, LIBRARY_DRIVE, driveSections(env, auth));
   }
@@ -585,20 +593,16 @@ export async function handleApi(
 
 /* ---------- The Drive's sections ---------- */
 
-/** A space's Drive, when it has one: a private library's, or a My files'.
- *  Something shared from the documents has none. */
-const driveOf = (space: Space): DriveSection | null =>
-  space.kind === "team" || space.kind === "private" ? { space: space.id, name: space.name } : null;
-
 /** The Drives the caller can open, by their section: "" Library's, a
- *  space's behind the gate. */
+ *  space's behind the gate — a private library's, a My files' or a Drive
+ *  share's (driveShares.ts). */
 const driveSections =
   (env: Env, auth: Auth): OpenSection =>
   async (space) => {
     if (space === "") return LIBRARY_DRIVE;
     if (!SPACE_ID_RE.test(space)) return null;
     const opened = await openSpace(env, auth, space);
-    return opened === null || opened === "none" ? null : driveOf(opened);
+    return opened === null || opened === "none" ? null : driveSection(await dbOf(env), opened);
   };
 
 /* ---------- People ---------- */
@@ -1022,7 +1026,7 @@ async function handleSpaces(
     const gone = await openDeleted(env, auth, id);
     if (gone === null) return noDatabase();
     if (gone === "none") return json({ error: "not found" }, 404);
-    const back = await restoreSpace(env, auth, gone);
+    const back = await restoreSpace(env, auth, gone, gone.kind === "drive" ? (db) => placedAgain(db, gone) : undefined);
     if (back === null) return noDatabase();
     return back === "orphan"
       ? json({ error: "What this was in is deleted too. Restore that, and this comes back with it." }, 409)
@@ -1048,7 +1052,7 @@ async function handleSpaces(
 
   // Its Drive: the routes of Library's (drive.ts).
   if (parts[3] === "drive") {
-    const drive = driveOf(space);
+    const drive = await driveSection(await dbOf(env), space);
     return drive ? handleDrive(request, env, url, parts.slice(4), auth, drive, driveSections(env, auth)) : json({ error: "not found" }, 404);
   }
 
@@ -1061,12 +1065,14 @@ async function handleSpaces(
       if (space.parent === null && !library) return json({ error: NOT_YOURS_TO_PLACE }, 403);
       const gone = await deleteSpace(env, space);
       if (gone === null) return noDatabase();
-      // Erased, it sits nowhere: the section it sat in stops saying where.
-      if (!gone.kept && !gone.remaining && space.parent !== null) await dropMount(env, space.parent, space.id);
+      // Erased, it sits nowhere: the section it sat in stops saying where. A
+      // Drive share's place went with its rows.
+      if (!gone.kept && !gone.remaining && space.parent !== null && space.kind !== "drive") await dropMount(env, space.parent, space.id);
       return json({ deleted: true, ...gone });
     }
     const body = await readJsonObject(request);
     if (!body) return json({ error: "invalid json body" }, 400);
+    if (space.kind === "drive") return changeDriveShare(env, auth, space, body);
     if (body.parent !== undefined) return library ? json({ error: LIBRARIES_STAY }, 409) : placeSpace(env, auth, space, body);
     if (space.kind === "document") {
       return json({ error: "A shared document is called what its file is called: rename the document." }, 409);
@@ -1105,7 +1111,9 @@ async function handleSpaces(
     return new Response(null, { status: 204 });
   }
 
-  // Everything else is the sync API again, on this space's list and part of the bucket.
+  // Everything else is the sync API again, on this space's list and part of
+  // the bucket. A Drive share has neither.
+  if (space.kind === "drive") return json({ error: "not found" }, 404);
   const res = await sync(request, spaceEnv(env, space), url, parts.slice(3));
   return res ?? json({ error: "not found" }, 404);
 }
@@ -1153,7 +1161,86 @@ async function parentOf(env: Env, auth: Auth, raw: unknown): Promise<Space | Res
   if (parent === null) return noDatabase();
   if (parent === "none") return json({ error: "That folder is gone, or you can no longer open it." }, 404);
   if (parent.kind === "document") return json({ error: "Nothing sits inside a shared document." }, 400);
+  if (parent.kind === "drive") return json({ error: "Nothing of the documents sits in a Drive share." }, 400);
   return parent;
+}
+
+/** The section a Drive share is to sit in, as a request names it: one the
+ *  caller can open that has a Drive — a My files, a private library or a
+ *  shared Drive folder. */
+async function driveParentOf(env: Env, auth: Auth, raw: unknown): Promise<{ space: Space; drive: DriveSection } | Response> {
+  if (raw === "") return json({ error: "Nothing in Library is shared separately: it is everyone's." }, 400);
+  if (typeof raw !== "string" || !SPACE_ID_RE.test(raw)) return json({ error: "parent is the id of the section it sits in" }, 400);
+  const parent = await openSpace(env, auth, raw);
+  if (parent === null) return noDatabase();
+  if (parent === "none") return json({ error: "That folder is gone, or you can no longer open it." }, 404);
+  const drive = await driveSection(await dbOf(env), parent);
+  if (!drive) return json({ error: "A Drive share sits in a My files, a private library or a shared Drive folder." }, 400);
+  if (drive.file !== undefined) return json({ error: ONE_FILE }, 400);
+  return { space: parent, drive };
+}
+
+/**
+ * A Drive share's `PATCH`: `{name}` renames it, by anyone who can open it;
+ * `{folder, parent?}` puts it in that folder of the section it sits in, or
+ * of another (`parent`), by somebody who can open the section it sits in.
+ */
+async function changeDriveShare(env: Env, auth: Auth, share: Space, body: Record<string, unknown>): Promise<Response> {
+  const db = await dbOf(env);
+  const said = (refused: Refusal | null): Promise<Response> | Response =>
+    refused ? json({ error: refused.error, ...refused.extra }, refused.status) : readShare(env, auth, share.id);
+  if (body.folder !== undefined || body.parent !== undefined) {
+    if (share.parent === null) return json({ error: NOT_YOURS_TO_PLACE }, 403);
+    if (body.folder !== "" && !(typeof body.folder === "string" && DRIVE_FOLDER_ID_RE.test(body.folder))) {
+      return json({ error: 'folder is the id of the folder it sits in, "" for the top' }, 400);
+    }
+    let to: DriveSection;
+    if (body.parent === undefined || body.parent === share.parent) {
+      const here = await openSpace(env, auth, share.parent);
+      if (here === null) return noDatabase();
+      const drive = here === "none" ? null : await driveSection(db, here);
+      if (!drive) return json({ error: "not found" }, 404);
+      to = drive;
+    } else {
+      const parent = await driveParentOf(env, auth, body.parent);
+      if (parent instanceof Response) return parent;
+      const inside = await isInside(env, parent.space.id, share.id);
+      if (inside === null) return noDatabase();
+      if (inside) return json({ error: "A folder cannot be moved inside itself." }, 400);
+      to = parent.drive;
+    }
+    return said(await placeDriveShare(db, share, to, body.folder as string));
+  }
+  const name = validItemName(body.name);
+  if (!name) return json({ error: NAME_RULE }, 400);
+  return said(await renameDriveShare(db, share, name, auth.memberId));
+}
+
+/** A share as the caller sees it now. */
+async function readShare(env: Env, auth: Auth, id: string): Promise<Response> {
+  const now = await openSpace(env, auth, id);
+  if (now === null) return noDatabase();
+  return now === "none" ? json({ error: "not found" }, 404) : json({ space: now });
+}
+
+/** Share a folder or a file of a Drive (`POST /api/spaces {kind: "drive"}`). */
+async function makeDriveSpace(env: Env, ctx: ExecutionContext | undefined, auth: Auth, id: string, body: Record<string, unknown>, people: string[]): Promise<Response> {
+  const item = body.item as { folder?: unknown; file?: unknown } | null | undefined;
+  const asked =
+    item && typeof item === "object" && typeof item.folder === "string" && DRIVE_FOLDER_ID_RE.test(item.folder)
+      ? { folder: item.folder }
+      : item && typeof item === "object" && typeof item.file === "string" && DRIVE_FILE_ID_RE.test(item.file)
+        ? { file: item.file }
+        : null;
+  if (!asked) return json({ error: "item is what is shared: {folder: <its id>} or {file: <its id>}" }, 400);
+  const parent = await driveParentOf(env, auth, body.parent);
+  if (parent instanceof Response) return parent;
+  const made = await makeDriveShare(await dbOf(env), auth, { id, parent: parent.space, item: asked, people });
+  if (made instanceof Refusal) return json({ error: made.error, ...made.extra }, made.status);
+  if (made === "taken") return json({ error: "that id is taken — mint another", code: "id_taken" }, 409);
+  if ("unknown" in made) return json({ error: "only people in this workspace can be added", unknown: made.unknown }, 400);
+  await pushAfter({ env, ctx }, { actor: auth.memberId, ids: made.told });
+  return json({ space: made.space }, 201);
 }
 
 /**
@@ -1184,13 +1271,20 @@ async function makeSpace(request: Request, env: Env, ctx: ExecutionContext | und
   if (!body) return json({ error: "invalid json body" }, 400);
   const { id, kind } = body;
   if (typeof id !== "string" || !SHARE_ID_RE.test(id)) return json({ error: "id is the share's own: s- and eight hex characters" }, 400);
-  if (kind !== "folder" && kind !== "document" && kind !== "team") {
-    return json({ error: 'kind is "folder" or "document" for something shared, "team" for a private library' }, 400);
+  if (kind !== "folder" && kind !== "document" && kind !== "team" && kind !== "drive") {
+    return json({ error: 'kind is "folder" or "document" for something shared, "drive" for a Drive\'s folder or file, "team" for a private library' }, 400);
+  }
+  const people: unknown = body.members ?? [];
+  // A Drive share is called what its item is called.
+  if (kind === "drive") {
+    if (!Array.isArray(people) || people.length > MAX_SPACE_INVITEES || !people.every((p): p is string => typeof p === "string" && MEMBER_ID_RE.test(p))) {
+      return json({ error: `members must be a list of at most ${MAX_SPACE_INVITEES} member ids` }, 400);
+    }
+    return makeDriveSpace(env, ctx, auth, id, body, people);
   }
   const name = kind === "team" ? libraryName(body.name) : validItemName(body.name);
   if (name instanceof Response) return name;
   if (!name) return json({ error: NAME_RULE }, 400);
-  const people: unknown = body.members ?? [];
   // A private library may have workspace agents put on it as it is made; a share, people only.
   const onIt = (p: string): boolean => MEMBER_ID_RE.test(p) || (kind === "team" && AGENT_ID_RE.test(p));
   if (!Array.isArray(people) || people.length > MAX_SPACE_INVITEES || !people.every((p): p is string => typeof p === "string" && onIt(p))) {

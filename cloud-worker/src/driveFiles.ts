@@ -13,12 +13,28 @@ import { Refusal } from "./commit";
 import { randomHex } from "./crypto";
 import { extOf, typeOf } from "./driveTypes";
 import { failedOn } from "./files";
-import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MAX_PATH_DEPTH, MAX_PATH_LEN, validItemName } from "./layout";
+import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MAX_PATH_DEPTH, MAX_PATH_LEN, MY_FILES_FOLDER, validItemName } from "./layout";
 import { DRIVE_MAX_FOLDERS, DRIVE_PAGE_ROWS } from "./limits";
 import type { DriveCurrent, DriveFile, DriveFolder, DriveVersion } from "./wire";
 
-/** A section's Drive: `space` is "" for Library, `name` what its top goes by. */
-export type DriveSection = { space: string; name: string };
+/** A section's Drive: `space` is "" for Library, `name` what its top goes by.
+ *  A Drive share's (driveShares.ts) says it is one (`shared`), and a shared
+ *  file's names its one file (`file`): for an agent, whose paths name that
+ *  file by the share's own path, `name` is that path. */
+export type DriveSection = { space: string; name: string; shared?: true; file?: string };
+
+/** What a shared file is told of anything but its one file. */
+export const ONE_FILE = "A shared file holds that one file and nothing else.";
+
+/** What a folder that holds a Drive share is told of a delete or a move to
+ *  another section (`drive_guard`). */
+export const holdsShared = (name: string): Refusal =>
+  new Refusal(409, `${name} holds something shared. Stop sharing it or move it out first.`, { code: "shared" });
+
+/** What the one file of a shared file is told of a delete or a move to
+ *  another section: those are the share's. */
+export const sharedOnItsOwn = (name: string): Refusal =>
+  new Refusal(409, `${name} is shared on its own: delete or move the share, or leave it.`, { code: "shared" });
 
 /** Library's Drive, which everyone here can open. */
 export const LIBRARY_DRIVE: DriveSection = { space: "", name: LIBRARY_FOLDER };
@@ -457,25 +473,43 @@ export async function currentOf(db: D1Database, file: FileRow): Promise<DriveCur
  *  holds is a `clash` whichever table refused it, and a row that is there
  *  already (a version's number, a file's id) is `stale`. Null for any other
  *  error, which goes up as it is. */
-export function driveFailed(e: unknown): "stale" | "clash" | "full" | null {
+export function driveFailed(e: unknown): "stale" | "clash" | "full" | "shared" | null {
   const failed = failedOn(e);
   if (failed === "stale" || failed === "clash" || failed === "full") return failed;
   const text = e instanceof Error ? e.message : String(e);
+  if (/CHECK constraint failed:\s*shared/.test(text)) return "shared";
   if (/UNIQUE constraint failed:\s*drive_(?:files|folders)\.space_id, drive_(?:files\.folder|folders\.parent)/.test(text)) return "clash";
   return /UNIQUE constraint failed:\s*drive_/.test(text) ? "stale" : null;
 }
 
-/** Fails its batch (`clash`) when a live folder or file of the folder holds
- *  the name: two point reads. `but` is the row that may hold it, being the
- *  one renamed. */
+/** A live Drive share sitting in the folder ?2 of the section ?1 under the
+ *  name key ?3, but the share ?4: a condition, one point read. */
+const SHARE_HOLDS = `EXISTS (SELECT 1 FROM drive_mounts m INDEXED BY drive_mounts_place JOIN spaces s ON s.id = m.space_id
+                     WHERE m.parent = ?1 AND m.folder = ?2 AND m.name_key = ?3 AND m.space_id <> ?4 AND s.deleted_at IS NULL)`;
+
+/** Fails its batch (`clash`) when a live folder or file of the folder, or a
+ *  Drive share sitting there, holds the name: three point reads. `but` is
+ *  the row that may hold it, being the one renamed, or the share. */
 export const nameGuard = (db: D1Database, section: DriveSection, folder: string, name: string, but = ""): D1PreparedStatement =>
   db
     .prepare(
       `INSERT INTO guard_fail (clash)
        SELECT 1 WHERE EXISTS (SELECT 1 FROM drive_folders WHERE space_id = ?1 AND parent = ?2 AND name_key = ?3 AND deleted_at IS NULL AND id <> ?4)
-                   OR EXISTS (SELECT 1 FROM drive_files WHERE space_id = ?1 AND folder = ?2 AND name_key = ?3 AND deleted_at IS NULL AND id <> ?4)`,
+                   OR EXISTS (SELECT 1 FROM drive_files WHERE space_id = ?1 AND folder = ?2 AND name_key = ?3 AND deleted_at IS NULL AND id <> ?4)
+                   OR ${SHARE_HOLDS}`,
     )
     .bind(section.space, folder, keyOf(name), but);
+
+/** The live Drive share sitting in a folder under a name, when there is one. */
+export function shareByName(db: D1Database, section: DriveSection, folder: string, name: string): Promise<{ id: string; name: string } | null> {
+  return db
+    .prepare(
+      `SELECT m.space_id AS id, s.name FROM drive_mounts m INDEXED BY drive_mounts_place JOIN spaces s ON s.id = m.space_id
+        WHERE m.parent = ?1 AND m.folder = ?2 AND m.name_key = ?3 AND s.deleted_at IS NULL`,
+    )
+    .bind(section.space, folder, keyOf(name))
+    .first<{ id: string; name: string }>();
+}
 
 /** Fails its batch (`stale`) unless the folder is live. The top always is. */
 export const folderGuard = (db: D1Database, section: DriveSection, folder: string): D1PreparedStatement[] =>
@@ -500,15 +534,20 @@ export async function takenRefusal(
   where: string | "here",
 ): Promise<Refusal> {
   const held = await folderByName(db, section, folder, name);
-  const called = held?.name ?? (await fileByName(db, section, { id: "", person: null }, folder, name))?.name ?? name;
-  return new Refusal(409, `A ${held ? "folder" : "file"} named ${called} is already ${where === "here" ? "here" : `in ${where}`}.`, { code: "exists" });
+  const file = held ? null : await fileByName(db, section, { id: "", person: null }, folder, name);
+  const share = held || file ? null : await shareByName(db, section, folder, name);
+  const what = held ? "folder" : file ? "file" : share ? "shared item" : "file";
+  const called = held?.name ?? file?.name ?? share?.name ?? name;
+  return new Refusal(409, `A ${what} named ${called} is already ${where === "here" ? "here" : `in ${where}`}.`, { code: "exists" });
 }
 
 /** Whether a live folder or file other than `but` holds a name in a
  *  folder: what a dry run reads, where a change is guarded in its batch. */
 export async function heldByAnother(db: D1Database, section: DriveSection, folder: string, name: string, but: string): Promise<boolean> {
   const held =
-    (await folderByName(db, section, folder, name))?.id ?? (await fileByName(db, section, { id: "", person: null }, folder, name))?.id;
+    (await folderByName(db, section, folder, name))?.id ??
+    (await fileByName(db, section, { id: "", person: null }, folder, name))?.id ??
+    (await shareByName(db, section, folder, name))?.id;
   return held !== undefined && held !== but;
 }
 
@@ -532,7 +571,10 @@ export async function keepBothName(db: D1Database, section: DriveSection, folder
     .prepare(
       `SELECT name_key FROM drive_files WHERE space_id = ?1 AND folder = ?2 AND deleted_at IS NULL AND name_key >= ?3 AND name_key < ?4
        UNION ALL
-       SELECT name_key FROM drive_folders WHERE space_id = ?1 AND parent = ?2 AND deleted_at IS NULL AND name_key >= ?3 AND name_key < ?4`,
+       SELECT name_key FROM drive_folders WHERE space_id = ?1 AND parent = ?2 AND deleted_at IS NULL AND name_key >= ?3 AND name_key < ?4
+       UNION ALL
+       SELECT m.name_key FROM drive_mounts m INDEXED BY drive_mounts_place JOIN spaces s ON s.id = m.space_id
+        WHERE m.parent = ?1 AND m.folder = ?2 AND m.name_key >= ?3 AND m.name_key < ?4 AND s.deleted_at IS NULL`,
     )
     .bind(section.space, folder, prefix, `${prefix}￿`)
     .all<{ name_key: string }>();
@@ -572,6 +614,7 @@ export async function makeFolder(
   again: boolean,
   now = Date.now(),
 ): Promise<FolderRow | Refusal> {
+  if (section.file !== undefined) return new Refusal(400, ONE_FILE);
   const name = nameOf(rawName);
   if (name instanceof Refusal) return name;
   const trail = await trailOf(db, section, parent);
@@ -719,12 +762,17 @@ export async function placeFile(
   if (name instanceof Refusal) return name;
   const folder = to.folder ?? row.folder;
   if (name === row.name && folder === row.folder) return row;
+  // A shared file's one file stays at its top, and its name is the share's,
+  // held where the share sits.
+  const one = section.file === id;
+  if (one && folder !== "") return new Refusal(400, ONE_FILE);
   const trail = await trailOf(db, section, folder);
   if (trail === null) return notFound();
   const unfit = fitProblem(trail, name, "file");
   if (unfit) return unfit;
   const placed: FileRow = { ...row, folder, name, name_key: keyOf(name), ext: extOf(name), placed_by: caller.id, placed_at: now };
-  if (dry) return (await heldByAnother(db, section, folder, name, id)) ? takenRefusal(db, section, folder, name, placeName(section, trail)) : placed;
+  const taken = (): Promise<Refusal> => (one ? shareTaken(db, section.space, name) : takenRefusal(db, section, folder, name, placeName(section, trail)));
+  if (dry) return (one ? await shareNameHeld(db, section.space, name) : await heldByAnother(db, section, folder, name, id)) ? taken() : placed;
   try {
     await db.batch([
       db
@@ -740,15 +788,66 @@ export async function placeFile(
           "UPDATE drive_files SET folder = ?3, name = ?4, name_key = ?5, ext = ?6, placed_by = ?7, placed_at = ?8 WHERE space_id = ?1 AND id = ?2",
         )
         .bind(section.space, id, folder, name, keyOf(name), extOf(name), caller.id, now),
+      ...(one ? shareNamed(db, section.space, name) : []),
     ]);
   } catch (e) {
     const failed = driveFailed(e);
-    if (failed === "clash") return takenRefusal(db, section, folder, name, placeName(section, trail));
+    if (failed === "clash") return taken();
     if (failed === "stale") return new Refusal(409, `${row.name} was moved or renamed a moment ago. Look again, then move it.`, { code: "moved_on" });
     throw e;
   }
   return placed;
 }
+
+/* ---------- A Drive share's name ---------- */
+
+/** Where a Drive share sits: its parent's Drive, by the name a sentence
+ *  gives it, and that Drive's folder. */
+export async function shareSpot(db: D1Database, share: string): Promise<{ section: DriveSection; folder: string; item: string } | null> {
+  const row = await db
+    .prepare(
+      `SELECT m.parent, m.folder, m.item, p.kind, p.name FROM drive_mounts m JOIN spaces p ON p.id = m.parent WHERE m.space_id = ?1`,
+    )
+    .bind(share)
+    .first<{ parent: string; folder: string; item: string; kind: string; name: string }>();
+  if (!row) return null;
+  return { section: { space: row.parent, name: row.kind === "private" ? MY_FILES_FOLDER : row.name }, folder: row.folder, item: row.item };
+}
+
+/** Whether something else holds `name` where the share sits. */
+export async function shareNameHeld(db: D1Database, share: string, name: string): Promise<boolean> {
+  const spot = await shareSpot(db, share);
+  return spot !== null && (await heldByAnother(db, spot.section, spot.folder, name, share));
+}
+
+/** The refusal for a share's new name that something else holds where it sits. */
+export async function shareTaken(db: D1Database, share: string, name: string): Promise<Refusal> {
+  const spot = await shareSpot(db, share);
+  if (!spot) return notFound();
+  const trail = (await trailOf(db, spot.section, spot.folder)) ?? [];
+  return takenRefusal(db, spot.section, spot.folder, name, placeName(spot.section, trail));
+}
+
+/**
+ * What names a Drive share `name`, in the batch that renames it: the name
+ * held where it sits (`clash` when something else there holds it), then
+ * the share's own name and its key there. A shared file's file is renamed
+ * by the batch's caller.
+ */
+export const shareNamed = (db: D1Database, share: string, name: string): D1PreparedStatement[] => [
+  db
+    .prepare(
+      `INSERT INTO guard_fail (clash)
+       SELECT 1 FROM drive_mounts m WHERE m.space_id = ?1 AND (
+         EXISTS (SELECT 1 FROM drive_folders f WHERE f.space_id = m.parent AND f.parent = m.folder AND f.name_key = ?2 AND f.deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM drive_files f WHERE f.space_id = m.parent AND f.folder = m.folder AND f.name_key = ?2 AND f.deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM drive_mounts o INDEXED BY drive_mounts_place JOIN spaces s ON s.id = o.space_id
+                     WHERE o.parent = m.parent AND o.folder = m.folder AND o.name_key = ?2 AND o.space_id <> ?1 AND s.deleted_at IS NULL))`,
+    )
+    .bind(share, keyOf(name)),
+  db.prepare("UPDATE spaces SET name = ?2 WHERE id = ?1").bind(share, name),
+  db.prepare("UPDATE drive_mounts SET name_key = ?2 WHERE space_id = ?1").bind(share, keyOf(name)),
+];
 
 /** A person's *seen* of a file, moved up to `n` and never back: one
  *  statement of a batch. */
@@ -783,6 +882,7 @@ export async function makeCurrent(
   ifRev: number,
   again: boolean,
   now = Date.now(),
+  dry = false,
 ): Promise<FileRow | Refusal> {
   const row = await fileById(db, section, caller, id);
   if (!row || row.deleted_at !== null) return notFound();
@@ -804,6 +904,18 @@ export async function makeCurrent(
   const from = await versionOf(db, section, id, n);
   if (!from) return notFound();
   const version = newVersionId();
+  const made: FileRow = {
+    ...row,
+    n: row.n + 1,
+    version_id: version,
+    size: from.size,
+    sha256: from.sha256,
+    by_id: caller.id,
+    at: now,
+    seen: caller.person === null ? null : Math.max(row.seen ?? 0, row.n + 1),
+  };
+  // A dry run: the file as the change would leave it, after the same refusals.
+  if (dry) return made;
   try {
     await db.batch([
       db
@@ -828,14 +940,5 @@ export async function makeCurrent(
     const newer = await fileById(db, section, caller, id);
     return newer && newer.deleted_at === null ? movedOn(newer) : notFound();
   }
-  return {
-    ...row,
-    n: row.n + 1,
-    version_id: version,
-    size: from.size,
-    sha256: from.sha256,
-    by_id: caller.id,
-    at: now,
-    seen: caller.person === null ? null : Math.max(row.seen ?? 0, row.n + 1),
-  };
+  return made;
 }

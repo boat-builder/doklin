@@ -637,6 +637,8 @@ const STEPS: readonly Step[] = [
     // `drive_leftovers` are thumbnails by version, links for other tools by
     // the hash of their secret, comment threads, where a Drive share sits,
     // and bucket keys nothing names any more that could not be removed yet.
+    // A share's name is held in the folder it sits in, as a file's is:
+    // `drive_mounts.name_key`, read beside the two tables' names.
     to: 21,
     tables: [
       "drive_sections",
@@ -798,8 +800,17 @@ const STEPS: readonly Step[] = [
       `CREATE TABLE IF NOT EXISTS drive_mounts (
          space_id TEXT PRIMARY KEY,             -- a Drive share
          parent   TEXT NOT NULL,                -- the space it sits in
-         folder   TEXT NOT NULL                 -- that Drive's folder; '' the top
+         folder   TEXT NOT NULL,                -- that Drive's folder it shows in; '' the top
+         item     TEXT NOT NULL,                -- the folder (g-) or the file (d-) that was shared
+         name_key TEXT NOT NULL                 -- its name, lower-cased: held in that folder
        ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_mounts_place ON drive_mounts(parent, folder, name_key)`,
+      `CREATE INDEX IF NOT EXISTS drive_mounts_item ON drive_mounts(item)`,
+      // What fails a batch whose folder holds a Drive share (`shared`), as
+      // `guard_fail` fails others.
+      `CREATE TABLE IF NOT EXISTS drive_guard (
+         shared INTEGER CHECK (shared = 0)
+       )`,
       `CREATE TABLE IF NOT EXISTS drive_leftovers (
          key TEXT PRIMARY KEY,
          at  INTEGER NOT NULL                   -- when it was last tried
@@ -879,6 +890,30 @@ export async function withDb<T>(env: Env, fn: (db: D1Database) => Promise<T>): P
 /** What a run on a budget of queries has left of it, to plan by: a duty
  *  stops before a step it could not finish, and goes on the next run. */
 export type Queries = { readonly remaining: number };
+
+/** What one run has left of the calls to the bucket, or of the queries to
+ *  D1: every one takes one. */
+export class Budget {
+  constructor(private left: number) {}
+  take(): boolean {
+    if (this.left <= 0) return false;
+    this.left -= 1;
+    return true;
+  }
+  get remaining(): number {
+    return this.left;
+  }
+  /** What one duty may make of it: at most `most`, counted from now. */
+  part(most: number): Queries {
+    const from = this.left;
+    const left = (): number => this.left;
+    return {
+      get remaining() {
+        return Math.max(0, Math.min(most - (from - left()), left()));
+      },
+    };
+  }
+}
 
 /** The queries of a request, which no budget counts. */
 export const UNCOUNTED: Queries = { remaining: Infinity };

@@ -73,6 +73,11 @@ export const DRIVE_SWEEP_CALLS = 16;
 /** Queries to D1 the Drive's duties make in one run of the daily sweep, at
  *  most: a share of the run's `D1_QUERIES_PER_INVOCATION`. */
 export const DRIVE_SWEEP_QUERIES = 15;
+/** Queries to D1 erasing what is over makes, at most: in a run of the daily
+ *  sweep, where the shares leave one document's erasing of it for the
+ *  documents never filled, and in a `DELETE /api/spaces/<id>` that erases
+ *  one holding nothing. */
+export const ERASE_QUERIES = 20;
 
 /** What the Drive takes until the superadmin says otherwise. */
 export const DRIVE_LIMITS: DriveLimits = { maxFileBytes: DRIVE_MAX_FILE_BYTES, capBytes: DRIVE_CAP_BYTES, partBytes: DRIVE_PART_BYTES };

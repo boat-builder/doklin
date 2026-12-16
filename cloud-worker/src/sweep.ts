@@ -47,8 +47,8 @@
 import { sweepDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { BLOBS_PREFIX, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
-import { D1_QUERIES_PER_INVOCATION, DRIVE_SWEEP_CALLS, DRIVE_SWEEP_QUERIES } from "./limits";
-import { leaving, metered, withDb, type Queries } from "./schema";
+import { D1_QUERIES_PER_INVOCATION, DRIVE_SWEEP_CALLS, DRIVE_SWEEP_QUERIES, ERASE_QUERIES } from "./limits";
+import { Budget, leaving, metered, withDb, type Queries } from "./schema";
 import { dropMount } from "./mounts";
 import { ERASE_LEAST_QUERIES, eraseSpace, spaceStore } from "./spaces";
 
@@ -66,9 +66,6 @@ export const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 export const NOTIFICATIONS_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 /** Calls to the bucket a run spends on erasing what is over, at most. */
 const ERASE_CALLS = 12;
-/** Queries to D1 a run spends on erasing what is over, at most: the shares
- *  leave one document's erasing of it for the documents never filled. */
-const ERASE_QUERIES = 20;
 /** The queries dropping where an erased share sat makes (`dropMount`): a
  *  commit's read of its section's list and its mounts, and its batch. A
  *  commit that loses a race makes them again, past ERASE_QUERIES: what the
@@ -97,36 +94,13 @@ export type SweepReport = {
   drive: { purged: number; uploads: number; leftovers: number };
 };
 
-/** What one run has left of the calls to the bucket, or of the queries to
- *  D1: every one takes one. */
-class Budget {
-  constructor(private left: number) {}
-  take(): boolean {
-    if (this.left <= 0) return false;
-    this.left -= 1;
-    return true;
-  }
-  get remaining(): number {
-    return this.left;
-  }
-  /** What one duty may make of it: at most `most`, counted from now. */
-  part(most: number): Queries {
-    const from = this.left;
-    const left = (): number => this.left;
-    return {
-      get remaining() {
-        return Math.max(0, Math.min(most - (from - left()), left()));
-      },
-    };
-  }
-}
 
 /** A share or a document that is over, and the section it sits in. */
-type Over = { id: string; parent: string | null };
+type Over = { id: string; kind: string; parent: string | null };
 
 /** The shares deleted thirty days ago (?1) — the top one of each tree that
  *  was deleted together; what was beneath it goes with it. */
-const SHARES_OVER_SQL = `SELECT s.id, s.parent FROM spaces s
+const SHARES_OVER_SQL = `SELECT s.id, s.kind, s.parent FROM spaces s
   WHERE s.deleted_at IS NOT NULL AND s.deleted_at < ?1
     AND NOT EXISTS (SELECT 1 FROM spaces p WHERE p.id = s.parent AND p.deleted_at IS NOT NULL)
   ORDER BY s.deleted_at LIMIT 20`;
@@ -134,7 +108,7 @@ const SHARES_OVER_SQL = `SELECT s.id, s.parent FROM spaces s
 /** The shared documents made before ?1 whose file list holds no file. Read
  *  off the database, not the bucket, which may hold nothing of one at all;
  *  one whose list is not in the database yet is not one of them. */
-const UNFILLED_SQL = `SELECT s.id, s.parent FROM spaces s JOIN sections c ON c.space_id = s.id
+const UNFILLED_SQL = `SELECT s.id, s.kind, s.parent FROM spaces s JOIN sections c ON c.space_id = s.id
   WHERE s.kind = 'document' AND s.deleted_at IS NULL AND s.created_at < ?1 AND c.files = 0
   LIMIT 10`;
 
@@ -206,8 +180,9 @@ async function sweepShares(env: Env, over: readonly Over[], budget: Budget, quer
     left -= erased.spent;
     if (erased.remaining) continue;
     report.erased += 1;
-    // The section it sat in stops saying where.
-    if (share.parent) await dropMount(env, share.parent, share.id);
+    // The section it sat in stops saying where. A Drive share's place went
+    // with its rows.
+    if (share.parent && share.kind !== "drive") await dropMount(env, share.parent, share.id);
   }
 }
 
