@@ -74,7 +74,7 @@ pub enum Plan {
 /// What the Drive takes, in bytes: the largest file, what every section's
 /// Drive may hold together, and an upload's part (`DriveLimits`,
 /// `cloud-worker/src/wire.ts` — change both).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DriveLimits {
     pub max_file_bytes: u64,
