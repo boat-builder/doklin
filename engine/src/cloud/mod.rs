@@ -21,6 +21,7 @@
 //! layout.rs     the Library layout, and each device's one move into it
 //! link.rs       a link to a page — the grammar of what *Copy link* copies
 //! located.rs    where each synced file is, by id: links found without the task
+//! notices.rs    what is unread and shown, and the Notifications list beside the task
 //! merge.rs      the three-way merge and conflict copies
 //! mentions.rs   whom a change newly mentions: the count of a document's mentions
 //! pace.rs       the request counter, the daily allowances, the bulk lane
@@ -43,6 +44,7 @@ pub mod layout;
 pub mod link;
 mod list;
 mod located;
+mod notices;
 pub mod manifest;
 mod mentions;
 mod merge;
@@ -165,6 +167,9 @@ struct EngineHandle {
     /// The engine's `located`: where each of the workspace's files is, read
     /// without asking the engine's task.
     located: Arc<Mutex<located::Located>>,
+    /// The workspace's Notifications list, read and marked without asking
+    /// the engine's task.
+    notices: Arc<notices::List<HttpRemote>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -348,6 +353,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     engine.list();
     let stopped = engine.stopped();
     let located = engine.located();
+    let notices = Arc::new(engine.notices_list(Some(cmd_tx.clone())));
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -360,7 +366,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone());
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, notices, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -1855,17 +1861,27 @@ pub async fn cloud_directory(core: &Arc<Core>, root: String, fresh: bool) -> Res
 /// page at a time: the newest, or — with `before`, a page's `next` — the one
 /// after it. Something shared with them, a document they were mentioned in:
 /// each named as this device has it, and only what they can open now.
+///
+/// Asked of the domain at once, whatever the workspace's engine is busy
+/// with, and named from what it last wrote down (`notices.rs`): a list that
+/// waited on the engine's task waited out a whole pass first.
 pub async fn cloud_notifications(core: &Arc<Core>, root: String, before: Option<String>) -> Result<Notifications, String> {
-    let tx = engine_of(core, &root)?;
-    ask(tx, |reply| EngineCmd::Notifications { before, reply }).await
+    notices_of(core, &root)?.page(before.as_deref()).await
 }
 
 /// Mark notifications read, by their ids — or, with no `ids`, every one this
 /// person is shown. Read is the person's: it holds on every device of
 /// theirs. Answers how many are unread after, which the status says too.
+/// Like the list, never waits on the engine's task.
 pub async fn cloud_notifications_read(core: &Arc<Core>, root: String, ids: Option<Vec<String>>) -> Result<u32, String> {
-    let tx = engine_of(core, &root)?;
-    ask(tx, |reply| EngineCmd::NotificationsRead { ids, reply }).await
+    notices_of(core, &root)?.read(ids.as_deref()).await
+}
+
+/// The Notifications list of the workspace at `root`.
+fn notices_of(core: &Arc<Core>, root: &str) -> Result<Arc<notices::List<HttpRemote>>, String> {
+    with_inner(core, |inner| {
+        inner.engines.get(root).map(|h| h.notices.clone()).ok_or_else(|| "that workspace isn't connected".to_string())
+    })
 }
 
 /// Whether this device shows banners for what its person is told: a toast

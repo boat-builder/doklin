@@ -1,0 +1,405 @@
+//! What a device knows of its person's notifications, where the app's list
+//! reads and marks them without the engine's task (`cloud_notifications`,
+//! `cloud_notifications_read`). The task can be in a pass or a poll for
+//! seconds — at launch its first contact and full pass, and whenever the app
+//! comes to the front — and a list it answered waited all of that out before
+//! its own request even went. So the task writes down between its turns what
+//! a row is named with (`Naming`), as it writes down where each file is
+//! (`located.rs`), and the list asks the domain itself and names its rows
+//! from those two. The count the domain last said and what this device has
+//! shown are kept here, for both.
+//!
+//! What only the task can do is handed to it: the directory a stranger had
+//! the list ask for (`EngineCmd::Met`), and what the domain said of this
+//! device (`EngineCmd::Heard`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+use super::engine::EngineCmd;
+use super::located::Located;
+use super::manifest::Unread;
+use super::remote::{Meta, NotificationKind, NotificationRecord, Remote, RemoteError};
+use super::scan::{read_json, write_json};
+use super::space::split_name;
+use super::status::{emit_statuses, Events, Notification, Notifications, StatusTable};
+use super::unit::lock;
+
+/// The newest notification this device has shown (`Shown`), beside the
+/// shared section's state.
+const NOTIFIED_FILE: &str = "notified.json";
+
+/// The newest notification this device has shown its person, by when it was
+/// written: a banner is only ever for one newer. Kept across restarts, so
+/// nothing is shown twice; a device with none has shown nothing yet, and its
+/// first poll shows none.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Shown {
+    at: u64,
+}
+
+/// A section as a row names it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Section {
+    /// In words: `Library`, `My files`, or what a private library or a
+    /// share is called.
+    pub name: String,
+    /// It is a private library.
+    pub library: bool,
+    /// Where its own item is on this device, workspace-relative, and whether
+    /// that is a folder: a shared document's file, else the section's
+    /// folder. None while it is not here.
+    pub item: Option<(String, bool)>,
+}
+
+/// What a row is named with.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Naming {
+    /// Who is who: a person's or an agent's id → what they are called.
+    pub people: BTreeMap<String, String>,
+    /// When that directory was heard: a newer one replaces it, never an
+    /// older one.
+    pub heard: Option<Instant>,
+    /// Every section this device holds or a poll listed, by id, as the task
+    /// last wrote them down.
+    pub sections: BTreeMap<String, Section>,
+}
+
+/// What a device knows of its person's notifications.
+pub(crate) struct Notices {
+    /// What is unread, as the domain last said: a poll, a page read, a mark
+    /// made.
+    unread: Unread,
+    /// When the newest notification this device has shown was written. None
+    /// until its first poll that could say.
+    shown: Option<u64>,
+    /// Where `shown` is kept.
+    file: PathBuf,
+    /// Who did something this person was told of, whom the directory asked
+    /// for then did not name: asked about once a run (`strangers`).
+    unnamed: BTreeSet<String>,
+    naming: Naming,
+}
+
+impl Notices {
+    /// As the device left them: what it showed is kept in `state_dir`.
+    pub(crate) fn new(state_dir: &Path) -> Self {
+        let file = state_dir.join(NOTIFIED_FILE);
+        let shown = read_json::<Shown>(&file).map(|shown| shown.at);
+        Notices { unread: Unread::default(), shown, file, unnamed: BTreeSet::new(), naming: Naming::default() }
+    }
+
+    pub(crate) fn unread(&self) -> Unread {
+        self.unread
+    }
+
+    /// The count a poll said. True when it moved.
+    pub(crate) fn set_unread(&mut self, now: Unread) -> bool {
+        let moved = now != self.unread;
+        self.unread = now;
+        moved
+    }
+
+    /// The domain said how many are unread outside a poll: a page read, or
+    /// a mark made. `newest` is the newest unread one's time where the
+    /// answer showed it; with none unread there is none. True when the count
+    /// moved.
+    pub(crate) fn hear_unread(&mut self, unread: u32, newest: Option<u64>) -> bool {
+        let latest = if unread == 0 { 0 } else { newest.unwrap_or(self.unread.latest) };
+        self.set_unread(Unread { unread, latest })
+    }
+
+    pub(crate) fn shown(&self) -> Option<u64> {
+        self.shown
+    }
+
+    /// This device has shown its person everything written up to `at`, and
+    /// never less than it had: the list and a poll's banners both move it.
+    pub(crate) fn show_up_to(&mut self, at: u64) {
+        let at = self.shown.map_or(at, |was| was.max(at));
+        if self.shown == Some(at) {
+            return;
+        }
+        self.shown = Some(at);
+        let _ = write_json(&self.file, &Shown { at });
+    }
+
+    /// What a row is named with now.
+    pub(crate) fn naming(&self) -> Naming {
+        self.naming.clone()
+    }
+
+    /// The sections as the task last wrote them down.
+    pub(crate) fn name_sections(&mut self, sections: BTreeMap<String, Section>) {
+        if sections != self.naming.sections {
+            self.naming.sections = sections;
+        }
+    }
+
+    /// The directory, heard at `heard`: it names from now on, unless a newer
+    /// one was heard first.
+    pub(crate) fn met(&mut self, people: BTreeMap<String, String>, heard: Instant) {
+        if self.naming.heard.is_some_and(|was| was > heard) {
+            return;
+        }
+        self.naming.people = people;
+        self.naming.heard = Some(heard);
+    }
+
+    /// The actors of `actors` this device cannot name, and has not asked
+    /// about since it started: whom to ask the directory for.
+    pub(crate) fn strangers<'a>(&self, actors: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+        actors
+            .into_iter()
+            .filter(|actor| !self.naming.people.contains_key(*actor) && !self.unnamed.contains(*actor))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The directory was asked for `asked`: whoever it did not name is not
+    /// asked about again while the app runs.
+    pub(crate) fn asked_about(&mut self, asked: BTreeSet<String>) {
+        let unnamed: Vec<String> = asked.into_iter().filter(|actor| !self.naming.people.contains_key(actor)).collect();
+        self.unnamed.extend(unnamed);
+    }
+}
+
+/// A notification as the apps are told it: the domain's row, which holds
+/// ids alone, with what it is about named as this device has it now — off
+/// what its task last wrote down, asking the domain nothing, as a link is
+/// followed (`Located::find`). Something shared is its share, wherever that
+/// sits here — a private library its folder; a mention is its document, in
+/// whichever section it is now. What is not here yet has no path, and a
+/// document no name: the row says its section until a pass has brought it.
+/// A private library left with nobody is not here at all, and is named by
+/// the row itself. None for a kind this app does not know. A browser names
+/// one the same way (`named`, src/web/workspace.ts): change both.
+pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord) -> Option<Notification> {
+    let kind = row.kind()?;
+    let section = naming.sections.get(&row.space);
+    let library = section.is_some_and(|section| section.library);
+    let (name, path, dir) = match kind {
+        NotificationKind::Unowned => (row.name.clone(), None, false),
+        NotificationKind::Shared => {
+            let item = section.and_then(|section| section.item.clone());
+            let dir = item.as_ref().is_some_and(|(_, dir)| *dir);
+            (section.map(|section| section.name.clone()), item.map(|(path, _)| path), dir)
+        }
+        NotificationKind::Mention | NotificationKind::Tagged => {
+            let path = row.file.as_deref().and_then(|file| located.find(Some(&row.space), file));
+            let name = path.as_deref().map(|path| split_name(path.rsplit('/').next().unwrap_or(path)).0.to_string());
+            (name, path, false)
+        }
+    };
+    let by = naming.people.get(&row.actor).cloned().unwrap_or_else(|| row.actor.clone());
+    let section = section.map(|section| section.name.clone());
+    // A `tagged` one says its tag; the worker always gives one.
+    let made = row.tag.as_deref().map_or_else(|| "named you on".to_string(), |tag| format!("made you {tag} of"));
+    let text = match (kind, &name, &section) {
+        (NotificationKind::Shared, Some(name), _) if library => format!("{by} added you to “{name}”"),
+        (NotificationKind::Shared, Some(name), _) => format!("{by} shared “{name}” with you"),
+        (NotificationKind::Unowned, Some(name), _) => format!("“{name}” has nobody in it now: {by} was removed"),
+        (NotificationKind::Unowned, None, _) => format!("A private library has nobody in it now: {by} was removed"),
+        (NotificationKind::Shared, None, _) => format!("{by} shared something with you"),
+        (NotificationKind::Mention, Some(name), _) => format!("{by} mentioned you in “{name}”"),
+        (NotificationKind::Mention, None, Some(section)) => format!("{by} mentioned you in a document in {section}"),
+        (NotificationKind::Mention, None, None) => format!("{by} mentioned you in a document"),
+        (NotificationKind::Tagged, Some(name), _) => format!("{by} {made} “{name}”"),
+        (NotificationKind::Tagged, None, Some(section)) => format!("{by} {made} a document in {section}"),
+        (NotificationKind::Tagged, None, None) => format!("{by} {made} a document"),
+    };
+    Some(Notification {
+        id: row.id.clone(),
+        kind,
+        actor: row.actor.clone(),
+        by,
+        text,
+        name,
+        path,
+        dir,
+        section,
+        library: library || kind == NotificationKind::Unowned,
+        at: row.at,
+        read: row.read,
+    })
+}
+
+/// Every row of `rows` named, as `named` names one.
+pub(crate) fn all_named<'a>(
+    notices: &Mutex<Notices>,
+    located: &Mutex<Located>,
+    rows: impl IntoIterator<Item = &'a NotificationRecord>,
+) -> Vec<Notification> {
+    let naming = lock(notices).naming();
+    let located = lock(located);
+    rows.into_iter().filter_map(|row| named(&naming, &located, row)).collect()
+}
+
+/// The list of one workspace, read and marked beside its engine's task:
+/// what `cloud_notifications` and `cloud_notifications_read` answer with.
+pub(crate) struct List<R: Remote> {
+    pub(crate) remote: Arc<R>,
+    pub(crate) notices: Arc<Mutex<Notices>>,
+    pub(crate) located: Arc<Mutex<Located>>,
+    pub(crate) statuses: StatusTable,
+    pub(crate) events: Arc<dyn Events>,
+    /// The engine's: once it is stopped, nothing here is written down.
+    pub(crate) stopped: Arc<AtomicBool>,
+    /// The workspace's folder, as the status table keys it.
+    pub(crate) root: String,
+    pub(crate) domain: String,
+    /// The task, for what only it can do. None for an engine a test drives
+    /// by hand.
+    pub(crate) task: Option<mpsc::UnboundedSender<EngineCmd>>,
+}
+
+impl<R: Remote> List<R> {
+    /// One page of what this person was told, newest first — the newest, or
+    /// the one a page's `next` leads to — each row named. The newest page
+    /// read is this device showing it: nothing in it is then shown as new
+    /// (`Engine::show_new`).
+    pub(crate) async fn page(&self, before: Option<&str>) -> Result<Notifications, String> {
+        let page = self.remote.notifications(before).await.map_err(|e| self.failed(e))?;
+        if !self.stopped.load(Ordering::SeqCst) {
+            if before.is_none() {
+                lock(&self.notices).show_up_to(page.notifications.first().map_or(0, |n| n.at));
+            }
+            let newest_unread = page.notifications.iter().find(|n| !n.read).map(|n| n.at);
+            self.heard_unread(page.unread, newest_unread.filter(|_| before.is_none()));
+        }
+        self.learn_actors(&page.notifications).await;
+        Ok(Notifications {
+            items: all_named(&self.notices, &self.located, &page.notifications),
+            unread: page.unread,
+            next: page.next,
+        })
+    }
+
+    /// Mark these read — or, with none named, every one this person is
+    /// shown — for this person on every device of theirs. The status has the
+    /// count at once. Answers how many are unread.
+    pub(crate) async fn read(&self, ids: Option<&[String]>) -> Result<u32, String> {
+        if ids.is_some_and(|ids| ids.is_empty()) {
+            return Ok(lock(&self.notices).unread().unread);
+        }
+        let unread = self.remote.read_notifications(ids).await.map_err(|e| self.failed(e))?;
+        if !self.stopped.load(Ordering::SeqCst) {
+            self.heard_unread(unread, None);
+        }
+        Ok(unread)
+    }
+
+    /// The domain said how many are unread: the status says so at once.
+    /// Under the status table's lock, which is where the task reads the
+    /// count for its own status (`Engine::refresh_status`): neither then
+    /// writes over the other with an older one.
+    fn heard_unread(&self, unread: u32, newest: Option<u64>) {
+        let moved = {
+            let mut table = lock(&self.statuses);
+            let mut notices = lock(&self.notices);
+            let moved = notices.hear_unread(unread, newest);
+            let now = notices.unread();
+            match table.get_mut(&self.root) {
+                Some(status) if moved => {
+                    status.notifications = now;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if moved {
+            emit_statuses(self.events.as_ref(), &self.statuses);
+        }
+    }
+
+    /// Ask who an actor of `rows` is when this device has no name for them:
+    /// a person invited, or an agent added, since its task last asked. A
+    /// notification is a sentence that says who, so this does not wait out
+    /// `DIRECTORY_MIN_GAP` as a stranger in a list does; an id the answer
+    /// does not name is asked about once a run, never once a page. The task
+    /// is handed the answer, which is the directory it names everyone else
+    /// with. The task does the same for a banner (`Engine::learn_actors`),
+    /// and a browser too (`learnActors`, src/web/workspace.ts): change all
+    /// three.
+    async fn learn_actors(&self, rows: &[NotificationRecord]) {
+        let strangers = lock(&self.notices).strangers(rows.iter().map(|row| row.actor.as_str()));
+        if strangers.is_empty() {
+            return;
+        }
+        match self.remote.meta().await {
+            Ok(meta) => {
+                let heard = Instant::now();
+                {
+                    let mut notices = lock(&self.notices);
+                    notices.met(directory_of(&meta), heard);
+                    notices.asked_about(strangers);
+                }
+                self.tell(EngineCmd::Met(Box::new(meta), heard));
+            }
+            Err(e) => {
+                if e.about_this_device() {
+                    self.tell(EngineCmd::Heard(e));
+                }
+            }
+        }
+    }
+
+    /// A failed call, in a sentence. What it says of this device is the
+    /// status as well, whichever request heard it: the task is told.
+    fn failed(&self, e: RemoteError) -> String {
+        let words = match &e {
+            // Only a worker from before notifications has no such route.
+            RemoteError::NotFound => format!("{} has no notifications yet: its worker needs an update first.", self.domain),
+            other => super::flows::describe(&self.domain, other.clone().into()),
+        };
+        if e.about_this_device() {
+            self.tell(EngineCmd::Heard(e));
+        }
+        words
+    }
+
+    fn tell(&self, cmd: EngineCmd) {
+        if let Some(task) = &self.task {
+            let _ = task.send(cmd);
+        }
+    }
+}
+
+/// Who is who, as a probe's answer says: id → name.
+fn directory_of(meta: &Meta) -> BTreeMap<String, String> {
+    meta.people.iter().map(|p| (p.id.clone(), p.name.clone())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_shown_only_moves_forward_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut notices = Notices::new(dir.path());
+        assert_eq!(notices.shown(), None, "a device that never showed anything");
+        notices.show_up_to(20);
+        notices.show_up_to(10);
+        assert_eq!(notices.shown(), Some(20), "a page read after a newer banner moves nothing back");
+        assert_eq!(Notices::new(dir.path()).shown(), Some(20), "kept across a restart");
+    }
+
+    #[test]
+    fn an_older_directory_never_replaces_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut notices = Notices::new(dir.path());
+        let earlier = Instant::now();
+        let later = earlier + std::time::Duration::from_secs(1);
+        notices.met(BTreeMap::from([("m-cy".to_string(), "Cy".to_string())]), later);
+        notices.met(BTreeMap::new(), earlier);
+        assert_eq!(notices.strangers(["m-cy", "m-dee"]), BTreeSet::from(["m-dee".to_string()]));
+        notices.asked_about(BTreeSet::from(["m-dee".to_string()]));
+        assert!(notices.strangers(["m-dee"]).is_empty(), "asked about once a run");
+    }
+}
