@@ -2392,6 +2392,8 @@ await check("drive versions, revert: every version newest first; revert without 
   const versions = await doklin(editorBox, ["drive", "versions", "Library/Brand/logo.svg"]);
   const noRev = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "1"]);
   const noTo = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--if-rev", "3"]);
+  const dry = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "1", "--if-rev", "3", "--dry-run"]);
+  const afterDry = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json.file.version;
   const reverted = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "1", "--if-rev", "3"]);
   const stale = await doklin(editorBox, ["drive", "revert", "Library/Brand/logo.svg", "--to", "2", "--if-rev", "3"]);
   const now = await doklin(editorBox, ["drive", "get", "Library/Brand/logo.svg", "-o", "-"]);
@@ -2399,6 +2401,7 @@ await check("drive versions, revert: every version newest first; revert without 
     "every version, newest first": versions.code === 0 && same(versions.json.versions.map((v) => v.version), [3, 2, 1]) && versions.json.file.path === "Library/Brand/logo.svg",
     "without --if-rev: exit 2, with the current number, who and when": refused(noRev, 2, /^Say which version is current as you see it: --if-rev 3 \(Editor bot, today \d\d:\d\d\)\. Then nothing newer is put aside without you knowing\.$/),
     "without --to: exit 2": refused(noTo, 2),
+    "a dry run says the version it would make, and makes none": dry.code === 0 && dry.json.dryRun === true && dry.json.file.version === 4 && afterDry === 3,
     "reverted: version 4, made from 1; 2 and 3 no longer shown": reverted.code === 0 && reverted.json.file.version === 4 && same(reverted.json.noLongerShown, [{ version: 2, byName: "Editor bot" }, { version: 3, byName: "Editor bot" }]),
     "its bytes are version 1's": now.out === LOGO_1,
     "a stale --if-rev: exit 5, sentence A4": refused(stale, 5, /^Library\/Brand\/logo\.svg moved on: Editor bot uploaded version 4 at \d\d:\d\d\. Look at it \(doklin drive versions\), then revert with --if-rev 4\.$/),
@@ -2407,6 +2410,9 @@ await check("drive versions, revert: every version newest first; revert without 
 
 await check("drive link --download: the address alone on stdout, the sentence on stderr with how to switch it off; it fetches the file with no sign-in; info lists it by its id; link rm switches it off", async () => {
   const hours = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--hours", "2"]);
+  const before = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json.links.length;
+  const dry = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--download", "--hours", "2", "--dry-run"]);
+  const afterDry = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json.links.length;
   const made = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--download", "--hours", "2"]);
   const url = made.out.trim();
   const id = /k-[0-9a-f]{8}/.exec(made.err)?.[0];
@@ -2417,6 +2423,7 @@ await check("drive link --download: the address alone on stdout, the sentence on
   const after = await fetch(url);
   return {
     "--hours without --download: exit 2": refused(hours, 2),
+    "a dry run makes no address, and says which version it would hand out": dry.code === 0 && dry.json.dryRun === true && dry.json.link.version === 4 && dry.json.link.url === undefined && afterDry === before,
     "the address alone on stdout": made.code === 0 && /^http:\/\/localhost:\d+\/api\/drive\/open\/\S+\/logo\.svg\n$/.test(made.out),
     "the sentence on stderr": /^Anyone with this address can download version 4 of Library\/Brand\/logo\.svg until today \d\d:\d\d\. It is shown this once\. Switch it off with doklin drive link rm Library\/Brand\/logo\.svg k-[0-9a-f]{8}\.\n$/.test(made.err) ||
       /^Anyone with this address can download version 4 of Library\/Brand\/logo\.svg until tomorrow \d\d:\d\d\./.test(made.err),
@@ -2439,6 +2446,34 @@ await check("drive: an agent that may only read is refused every change (exit 4)
     "ls works": ls.code === 0 && ls.json.files.some((f) => f.path === "Library/Brand/logo.svg"),
     "not there: exit 3": refused(none, 3),
   };
+});
+
+await check("drive shares: a folder Sherin's Mac shares stays where it is, listed there as shared; Dave's agent finds it under Shared with me and puts into it; it is not removed by an agent (exit 5)", async () => {
+  const dir = here("share");
+  writeFileSync(join(dir, "deck.pdf"), "%PDF-1.4\n");
+  const put = await doklin(editorBox, ["drive", "put", join(dir, "deck.pdf"), "My files/Partner kit/"]);
+  const kit = (await doklin(editorBox, ["drive", "ls", "My files"])).json.folders.find((f) => f.path === "My files/Partner kit");
+  const mine = (await (await owner("/api/spaces/private", { method: "PUT" })).json()).space.id;
+  const made = await owner("/api/spaces", { method: "POST", json: { id: `s-${randomBytes(4).toString("hex")}`, kind: "drive", parent: mine, item: { folder: kit?.id }, members: [dave.id] } });
+  const hers = (await doklin(editorBox, ["drive", "ls", "My files"])).json;
+  const top = (await doklin(daveBox, ["drive", "ls"])).json;
+  const shared = (await doklin(daveBox, ["drive", "ls", "Shared with me"])).json;
+  writeFileSync(join(dir, "notes.txt"), "from Dave\n");
+  const his = await doklin(daveBox, ["drive", "put", join(dir, "notes.txt"), "Shared with me/Partner kit/"]);
+  const inside = (await doklin(editorBox, ["drive", "ls", "My files/Partner kit"])).json;
+  const rm = await doklin(editorBox, ["drive", "rm", "-r", "My files/Partner kit"]);
+  const facts = {
+    "a file put into a folder of My files": put.code === 0 && Boolean(kit?.id),
+    "Sherin's Mac shares the folder with Dave": made.status === 201,
+    "her agent lists it where it was, as a share": hers.shares?.some((x) => x.path === "My files/Partner kit" && x.kind === "folder") && !hers.folders.some((f) => f.path === "My files/Partner kit"),
+    "Dave's agent has Shared with me among its sections": top.sections.some((x) => x.path === "Shared with me" && x.kind === "shared"),
+    "…and the share in it": shared.shares?.some((x) => x.path === "Shared with me/Partner kit"),
+    "Dave's agent puts into it": his.code === 0 && his.json.put[0].path === "Shared with me/Partner kit/notes.txt",
+    "…and Sherin's agent finds it there": same(inside.files.map((f) => f.path), ["My files/Partner kit/deck.pdf", "My files/Partner kit/notes.txt"]),
+    "an agent removes no share: exit 5, the worker's sentence": rm.code === 5 && JSON.parse(rm.err).code === "shared",
+  };
+  if (canTty) facts["on a terminal it is marked shared"] = (await doklin(editorBox, ["drive", "ls", "My files"], { tty: true })).out.includes("My files/Partner kit/  (shared)");
+  return facts;
 });
 
 if (canTty) {

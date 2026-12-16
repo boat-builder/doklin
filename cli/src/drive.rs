@@ -543,7 +543,7 @@ fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if deleted {
         query.push(("deleted", "1"));
     }
-    let v = all_pages(&s, "drive/ls", &query, &["folders", "files"])?;
+    let v = all_pages(&s, "drive/ls", &query, &["folders", "files", "shares"])?;
     ctx.answer(&v, || {
         let mut lines = Vec::new();
         if let Some(sections) = v["sections"].as_array() {
@@ -559,6 +559,13 @@ fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
                 lines.push(format!("{}/  {}  {}", text(folder, "path"), since(folder), text(folder, "id")));
             } else {
                 lines.push(format!("{}/", text(folder, "path")));
+            }
+        }
+        // A share sitting here is listed, never opened: `ls` of its path is what is in it.
+        for share in v["shares"].as_array().into_iter().flatten() {
+            match share.get("file") {
+                Some(file) => lines.push(format!("{}  {}  (shared)", text(share, "path"), version_row(file, num(file, "version")))),
+                None => lines.push(format!("{}/  (shared)", text(share, "path"))),
             }
         }
         for file in v["files"].as_array().into_iter().flatten() {
@@ -1584,7 +1591,8 @@ fn link(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let l = &v["link"];
     let path = text(l, "path");
     if ctx.dry_run || v.get("dryRun").is_some() {
-        eprintln!("Would make an address that downloads version {} of {} until {}.", num(l, "version"), path, when(num(l, "until")));
+        // No address is made, so there is none to print: what it would be is the answer.
+        ctx.answer(&v, || format!("Would make an address that downloads version {} of {} until {}.", num(l, "version"), path, when(num(l, "until"))));
         return Ok(());
     }
     let url = text(l, "url");
