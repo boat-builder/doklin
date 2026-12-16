@@ -4,9 +4,9 @@ Not built. This file is the contract every phase of the Drive builds against: a
 change to a route, a shape, a table, a limit or a sentence is made here first,
 in the phase that needs it. Delete it once the Drive is built; its lasting
 rules move to `cloud-worker/README.md`, `cloud.md`, `cloud-people-agents.md`,
-`architecture.md` and `ios.md` (phase 22).
+`architecture.md` and `ios.md` (phase 23).
 
-The Drive is built in 22 phases, stacked and never merged until the last, and
+The Drive is built in 23 phases, stacked and never merged until the last, and
 ships as one release (*Phases*, at the end).
 
 ## What people get
@@ -18,8 +18,10 @@ ships as one release (*Phases*, at the end).
   downloaded when it is opened.
 - **The documents' sections are its top level**: Library (everyone), each
   private library (its people and their agents), My files (the person and
-  their agents). *Shared with me* has no Drive. Each section's Drive has its
-  own folders, apart from that section's document folders.
+  their agents). Each section's Drive has its own folders, apart from that
+  section's document folders. A Drive folder or a single Drive file can be
+  shared with people as a document can; it shows in *Shared with me* in
+  their Drive (*Sharing a folder or a file*).
 - **Every upload is a new version, and every version is kept.** A person is
   asked only when their upload would bury a version they have not seen
   (*Replacing a file*).
@@ -150,7 +152,7 @@ drive_files ((space_id, id) PK, folder, name, name_key, ext, n, version_id, size
              by_id, at, created_by, created_at, description,
              placed_by, placed_at, deleted_at, deleted_by, deleted_with)
     -- n, version_id, size, sha256, by_id, at = the current version's (edited, edited by);
-    -- created_* = version 1's; description '' until phase 18.
+    -- created_* = version 1's; description '' until phase 19.
     -- by (space_id, folder, name_key) WHERE deleted_at IS NULL, unique; by (id), unique:
     -- an id is the workspace's, whichever section holds it;
     -- by (space_id, deleted_at) WHERE deleted_at IS NOT NULL
@@ -176,6 +178,8 @@ drive_comments ((space_id, id) PK, file, thread, n, by_id, at, body, people,
     -- thread = the id of the comment that began it (its own for that one); n = the file's
     -- current version when it was written; people = JSON [{name, id}], whom its @names
     -- mean; resolved_* on the comment that began the thread. by (space_id, file, thread, at)
+drive_mounts ((space_id) PK, parent, folder)
+    -- a Drive share (spaces.kind 'drive'): the space it sits in and that Drive's folder ('' the top)
 drive_leftovers ((key) PK, at)
     -- bucket keys nothing names any more that could not be removed yet
 ```
@@ -184,11 +188,11 @@ drive_leftovers ((key) PK, at)
   batch that would take it, and refused through `guard_fail` (`clash`), as a
   path is.
 - `by_id` is a member's id, or an agent's.
-- **For tags** (phase 18): a Drive file's tags are rows of the documents'
+- **For tags** (phase 19): a Drive file's tags are rows of the documents'
   `tags` table and its name and description a row of `search_text`, under its
   `d-` id, so one query answers notes and files. Its four automatic
   properties are `created_at`, `created_by`, `at` and `by_id` of its
-  `drive_files` row. Nothing before phase 18 writes those two tables for a
+  `drive_files` row. Nothing before phase 19 writes those two tables for a
   Drive file.
 - Removing a person deletes their `drive_seen` rows and revokes the links
   they made; what they uploaded keeps their id, shown as somebody gone.
@@ -211,7 +215,7 @@ link    = {id, kind, file, version, by, at, until, url?}
   base64 WebP) when one was made.
 - `version` is the current version's number; `seen` the caller's (a person
   only; absent for an agent, `null` when they saw none); `threads` the
-  comment threads not resolved (from phase 16).
+  comment threads not resolved (from phase 17).
 - An agent's answers also carry `path`, the literal path that starts with the
   section, and `byName`, `createdByName` (*Agents*).
 - These are `wire.ts` types (`DriveFile`…) mirrored by the engine
@@ -221,7 +225,8 @@ link    = {id, kind, file, version, by, at, until, url?}
 ## Routes for a device and a browser (`src/drive.ts`…)
 
 `D` is `/api/drive` for Library and `/api/spaces/<id>/drive` for a private
-library or a My files the caller can open. A share has no Drive: `404`.
+library, a My files or a Drive share the caller can open. A document's share
+has no Drive: `404`.
 A person's device (its bearer) and a browser's sign-in (the routes join what
 `web.ts` answers a browser on) call these; any person may (`work`). An
 agent's bearer is `403` here, as everywhere off `/api/agent`. Bodies and
@@ -241,13 +246,13 @@ GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, fo
 GET    D/deleted[?after=]  {folders: [folder], files: [file], next?}: Recently deleted, newest
        first: what was deleted itself, never what a folder's delete took with it
 GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, links: [link]}:
-       usedIn = the documents the caller can open that link to it (phase 11; ≤ 50, then
+       usedIn = the documents the caller can open that link to it (phase 12; ≤ 50, then
        usedInMore: true); links = its unexpired share links
 GET    D/files/<id>/versions[?after=]  {versions: [version], next?}: newest first, 100 a page
 GET    D/files/<id>/bytes[?v=<n>]  the bytes (Downloads)
-GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none (phase 12)
+GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none (phase 13)
 PATCH  D/files/<id>  {name?, folder?} → {file, links?}: rename, or move inside the section;
-       409 {code: "exists"}; links = the first round of a rename's links (phase 11)
+       409 {code: "exists"}; links = the first round of a rename's links (phase 12)
 DELETE D/files/<id>  → {file}, in Recently deleted
 POST   D/files/<id>/restore  → {file}: where it was, under its name or, when that is taken, a
        "Keep both" name; 409 {code: "parent_deleted"}; a file that is not deleted is answered
@@ -263,9 +268,9 @@ POST   D/uploads · GET|DELETE D/uploads/<id> · PUT D/uploads/<id>/parts/<n> ·
 POST   D/files/<id>/links  {kind: "share"|"view", version?, hours?} → 201 {link} with url
 DELETE D/links/<id>  204: revoked, by anyone who can open the section
 GET    D/files/<id>/comments · POST D/files/<id>/comments · POST|DELETE D/comments/<thread>
-       (Comments, phase 16)
+       (Comments, phase 17)
 POST   D/links/words  {file, was, after?} → {rewritten, left, next?}: the next round of a
-       rename's links (phase 11)
+       rename's links (phase 12)
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes (Links for other tools)
 GET    /api/drive/storage  superadmin (`workspace.manage`): the storage view (Limits)
 PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, capBytes?} →
@@ -287,9 +292,9 @@ PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, cap
 Under `/api/agent/drive/`, the same operations by path. A path is literal and
 starts with its section, by the documents' rule (`agentPlace.ts`):
 `Library/Brand/logo.svg`, `My files/…`, a private library by its name. A
-section's own name is its Drive's top. `Shared with me/…` → `400 "Shared with
-me has no Drive. Files live in Library, a private library or My files."`. A
-path in no section is told its choices as a document's is. Missing scope →
+section's own name is its Drive's top. `Shared with me/<name>/…` reaches a
+Drive share, named as a Mac names something shared (`shownNames`); a
+document's share is not there. A path in no section is told its choices as a document's is. Missing scope →
 `403 {error, need, scopes}`. `dry=1` / `dryRun: true` on every change.
 
 ```
@@ -299,11 +304,11 @@ GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [fil
      deleted = that section's Recently deleted, each with its id
 GET  info?path=[&v=<n>]  {file, versions: [version] (newest 20), usedIn: [{path}], links: [link],
      link, thumbnail?}: link = its Copy link (pinned with v); thumbnail = its small one's
-     data: address (phase 12)
+     data: address (phase 13)
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
 POST link  {path, version?, hours?} → 201 {link} with url: a share link (it hands bytes
      outside, and an agent that reads could do the same)
-GET  comments?path=  (phase 16)
+GET  comments?path=  (phase 17)
 edit:
 POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads
 GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commit
@@ -315,7 +320,7 @@ POST   restore  {path} | {id} → {kind, path}: path = the newest deleted thing 
 POST   current  {path, version, ifRev} → {file}
 comment:
 POST comments {path, body, thread?} · POST comments/resolve {path, thread, resolved}
-     (phase 16)
+     (phase 17)
 ```
 
 - `read`, `edit` and `comment` are the documents' scopes; there is no `write`
@@ -326,7 +331,7 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
   are `by` the agent, and never move its person's *seen*.
 - The CLI is thin here too: `doklin drive ls | put | get | info | mv | rm |
   restore | link | mkdir | versions | comment | comments`, each one of these
-  routes. Its words, its help and its output are phase 4's; this fixes what
+  routes. Its words, its help and its output are phase 5's; this fixes what
   each does, `--if-rev <n>`, `--force`, `--dry-run`, `--json`, the answers'
   JSON (the shapes above, as the worker sends them) and the exit codes.
 
@@ -402,7 +407,7 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
 - **Version numbers, not hashes, say whether a cached copy is current.** The
   engine's cache holds a version at `<version id>/<name>`, read-only, and
   never asks the Worker about one it holds. It is capped and evicts the
-  least recently opened (phase 6 sets the cap; it is the client's, not a
+  least recently opened (phase 7 sets the cap; it is the client's, not a
   limit of the domain).
 - **A served type comes from the Worker's table by extension, never from the
   uploader** (*File types*): an extension outside it is
@@ -487,8 +492,8 @@ time as the app says times:
 | Row 2, one file | "A file named logo.svg is already here." **Replace** (the same upload with `{file}`; the rows above then apply), **Keep both** (`keepBoth`), **Cancel** |
 | Row 2, several | One question listing them, with "Do this for all". |
 | Row 3 | "Maya deleted logo.svg 5 minutes ago." **Restore it with your version** (`restore`), **Cancel** |
-| Rows 7 and 9 | Title "Maya uploaded a newer logo.svg". Below: "Version 4, 12 minutes ago. You haven't opened it." Her version and yours side by side (thumbnails from phase 12; until then name, size and time); hers has **Open**. **Make yours the newest** (the default; `ifRev` = the version shown), **Keep both**, **Cancel**. Footer: "Maya's version stays in the file's history either way." |
-| Before a delete or a replace of a file documents use (phase 11) | "logo.svg is used in 4 documents." |
+| Rows 7 and 9 | Title "Maya uploaded a newer logo.svg". Below: "Version 4, 12 minutes ago. You haven't opened it." Her version and yours side by side (thumbnails from phase 13; until then name, size and time); hers has **Open**. **Make yours the newest** (the default; `ifRev` = the version shown), **Keep both**, **Cancel**. Footer: "Maya's version stays in the file's history either way." |
+| Before a delete or a replace of a file documents use (phase 12) | "logo.svg is used in 4 documents." |
 | Kept both | Note: "Saved as logo 2.svg." |
 
 *Cancel* is `DELETE D/uploads/<id>`. *Replace* is asked by the app from the
@@ -537,6 +542,68 @@ number the history showed.
   now, and answers which. Something whose folder is deleted too is `409
   {code: "parent_deleted"}` "Restore the folder Brand first."
 - An upload aimed at a deleted file is row 3 above.
+
+## Sharing a folder or a file (phase 4)
+
+A Drive folder or one Drive file in a My files or a private library is
+shared with people as a document's folder or a document is
+([cloud-people-agents.md](cloud-people-agents.md), *Spaces*): it stays where
+it is for its owner, and shows in *Shared with me* in the Drive of each
+person it is shared with, never among their documents. Nothing in Library is
+shared on its own: everyone has it.
+
+- **A Drive share is a space of kind `drive`**, `s-<8 hex>`, minted by the
+  device as a share is, in the same access tree (`spaces.parent`,
+  `space_members`, `OPEN_CTE`). Its parent is a My files, a private library
+  or a shared Drive folder; never Library, a document's share or a shared
+  file. Its own kind keeps it out of everything that lists places for
+  documents: the poll's spaces, the document tree, the documents' *Shared
+  with me*, sync. **Trap:** a query that lists spaces without naming a kind
+  must say `kind <> 'drive'`, or an app from before the Drive shows an empty
+  shared folder.
+- **Making one is a change of rows, never of bytes** (*Bucket*): `POST
+  /api/spaces {id, kind: "drive", parent, item: {folder} | {file}, members}`
+  makes the space, moves the folder with everything beneath it, or the one
+  file, into it (`space_id`), records where it sits, and puts its people on
+  it, each told `shared`, in its batches. Asked again by its maker it is the
+  same share (`sharedAlready`'s rule); somebody else's id is `409 {code:
+  "id_taken"}`.
+- **Where it sits** is its parent's to say: `drive_mounts ((space_id) PK,
+  parent, folder)`, the folder of the parent's Drive it shows in (`''` the
+  top). Folders keep their ids, so moving that folder inside its section
+  carries the share. The parent's `D/list` adds what sits in the folder it
+  lists: `shares: [{id, kind: "folder" | "file", name, people, file?}]`, a
+  shared file with its row, so its owner sees it among that folder's files,
+  marked shared.
+- **A shared file** holds that one file at its top and nothing else: an
+  upload there is a new version of it, and a name of its own is `400`.
+  Renaming the file renames the share (`spaces.name`, in the same batch). A
+  shared folder's `spaces.name` is its name.
+- **Rights are a document share's**: anyone who can open it renames it,
+  shares it with more people and stops sharing with one, themselves included,
+  which is leaving it. Only somebody who can open the section it sits in
+  moves it inside that section, deletes it and restores it; anyone else is
+  `403` with the sentence that says to leave it instead. A share shared with
+  nobody stays a share. It is deleted, kept `DELETED_KEPT_MS` and restored as
+  a document's share is; one that holds nothing is erased at once.
+- **A folder that holds a share** is not deleted or moved to another
+  section: `409 {code: "shared"}` "Brand holds something shared. Stop sharing
+  it or move it out first."
+- **The Drive's places**: `GET /api/drive/places` → `{sections: [{space,
+  kind, name, people}], shared: [{id, kind: "folder" | "file", name, owner,
+  above}]}`, read when the Drive is shown. `shared` is what others shared
+  with the caller and the caller cannot open through a section; the Drive
+  lists *Shared with me* only while it holds something.
+- **Agents** reach one by `Shared with me/<name>/…`. They make, delete and
+  move to another section no share and change nobody's access (`409 {code:
+  "shared"}`), as with documents. A workspace agent is never on one.
+- **Its bytes count in the section it sits in**: the storage view's
+  `sections` include the shares in each.
+- **Told**: each person newly put on one gets the documents' `shared` row,
+  with `space_id` the share's id; its words are "Sherin shared logo.svg with
+  you" or "Sherin shared Brand with you", and it opens in the Drive.
+- A person removed from the workspace is off every Drive share; what they
+  shared stays for the people it is shared with, as a document's does.
 
 ## Sent again
 
@@ -592,7 +659,7 @@ client holds one icon per `kind` and one viewer per `view`.
 - **Video** plays MP4, MOV and WebM. The iPhone plays WebM in a web view,
   since Quick Look and Apple's player cannot read it; everything else it
   shows through Quick Look.
-- **Thumbnails** (phase 12; `driveThumbs.ts`). Made after the commit has
+- **Thumbnails** (phase 13; `driveThumbs.ts`). Made after the commit has
   answered (`ctx.waitUntil`), from the stored object, once per version:
   - An image ≤ `DRIVE_IMAGE_THUMB_BYTES` (20 MB) through the Images binding
     (`IMAGES`). A video ≤ `DRIVE_VIDEO_THUMB_BYTES` (100 MB) through Media
@@ -662,7 +729,7 @@ drive: {maxFileBytes, capBytes, partBytes}
   D1's own sums (`GROUP BY`), never rows brought into the Worker; it is read
   when the panel is opened, never by a timer.
 
-## Links (phase 11)
+## Links (phase 12)
 
 - **Copy link** on a Drive file is a document's link with the file's id:
   `https://doklin.cc/open#d=<domain>&w=<wsId>&s=<space id>&f=d-<12 hex>`, `s`
@@ -709,11 +776,11 @@ drive: {maxFileBytes, capBytes, partBytes}
   `doklin` takes a Drive link wherever a `doklin drive` command names a
   file; one given to a document's command, and a document's link given to a
   Drive command, are exit `2` with a sentence naming the other command.
-- Pictures in notes (`![logo](link)`, phase 19) and what a published page may
-  fetch (phase 20) get their own design passes; nothing here serves Drive
+- Pictures in notes (`![logo](link)`, phase 20) and what a published page may
+  fetch (phase 21) get their own design passes; nothing here serves Drive
   bytes without a sign-in or a link somebody made.
 
-## Comments (phase 16)
+## Comments (phase 17)
 
 ```
 GET    D/files/<id>/comments  {threads: [{id, version, resolved?: {by, at},
@@ -745,7 +812,7 @@ DELETE D/comments/<thread>  → {removed}
   person told like anybody, never an agent, nothing in a My files; the row
   shows only while its reader can open the section **and the file is not
   deleted**; the same person, actor and file again while unread moves `at`.
-- A Drive mention opens the file in the Drive with its comments (phase 17).
+- A Drive mention opens the file in the Drive with its comments (phase 18).
   The answer of `GET /api/notifications` needs no new field: the id's prefix
   says it.
 - **Apps from before the Drive are not sent one**, since they could not open
@@ -796,7 +863,7 @@ counted: the last answer carries `driveKept: <n>`. The Worker cannot see a
 lock, so the app's words never depend on one: *Delete everything…* always
 says "If the bucket has a lock on Drive files, files younger than 30 days
 stay in it until the lock lets go.", and with `driveKept` the teardown
-prompt says the bucket is not empty yet and why (phase 9).
+prompt says the bucket is not empty yet and why (phase 10).
 
 **A copy outside Cloudflare**: none ships with the Drive. The scheduled
 export of [backup-hardening-plan.md](backup-hardening-plan.md) (item 3)
@@ -822,25 +889,26 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 1 | Contract | this file | `docs/drive-plan.md`, `CLAUDE.md` |
 | 2 | Worker: files and versions | the D1 step; Library's Drive: folders, list, info, uploads with resume, bytes with ranges, rename, move; versions, `ifRev`, *seen*, the commit and *Replacing a file*; *Sent again*; plan tests | `cloud-worker/src/drive.ts` (the routes), `driveFiles.ts`, `driveUploads.ts`, `driveBytes.ts`, `driveTypes.ts`, `agentDrive.ts`; `schema.ts`, `wire.ts`, `layout.ts`, `api.ts`, `web.ts`, `agentApi.ts`; `cloud-worker/test/run.mjs` |
 | 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore, Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveSweep.ts`, `driveStorage.ts`, `driveLinks.ts`; `sweep.ts`, `spaces.ts`, `limits.ts`, `roles.ts` |
-| 4 | CLI design | every `doklin drive` command's words, output and help, tried on a fresh agent | a prototype, then this file |
-| 5 | CLI | the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`; `verify-harness/drive-cli.mjs` |
-| 6 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`); `pace.rs` |
-| 7 | App design | one prototype for the Mac, the web and the iPhone | a prototype, then this file |
-| 8 | Mac and web: the Drive | Drive calls on `src/backend.ts`; the view, uploads, the questions, history, opening, Recently deleted | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`; `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx` |
-| 9 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
-| 10 | iPhone and iPad | the Drive tab and all of phase 8 there; the limits in Settings | `ios/Doklin/Drive*.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
-| 11 | Links | *Links*, above | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts` |
-| 12 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails | `driveThumbs.ts`; `env.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
-| 13 | Viewer design | the viewer, with room for comments | a prototype, then this file |
-| 14 | Viewer on the Mac and the web | thumbnails in the grid, the viewers, video by ranges | `src/DriveViewer*.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
-| 15 | Viewer on the iPhone | thumbnails, Quick Look, video and WebM through a `view` link | `ios/Doklin/DriveViewer*.swift` |
-| 16 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
-| 17 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/` |
-| 18 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
-| 19 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
-| 20 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
-| 21 | Automatic descriptions (optional) | its own design first | — |
-| 22 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the stack landed | `docs/` |
+| 4 | Worker: Drive shares | *Sharing a folder or a file* | `driveShares.ts`; `spaces.ts`, `mounts.ts`, `notifications.ts`, `notificationWords.ts`, `agentPlace.ts` |
+| 5 | CLI design | every `doklin drive` command's words, output and help, tried on a fresh agent | a prototype, then this file |
+| 6 | CLI | the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`; `verify-harness/drive-cli.mjs` |
+| 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`); `pace.rs` |
+| 8 | App design | one prototype for the Mac, the web and the iPhone | a prototype, then this file |
+| 9 | Mac and web: the Drive | Drive calls on `src/backend.ts`; the view, uploads, the questions, history, opening, Recently deleted | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`; `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx` |
+| 10 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
+| 11 | iPhone and iPad | the Drive tab and all of phase 9 there; the limits in Settings | `ios/Doklin/Drive*.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
+| 12 | Links | *Links*, above | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts` |
+| 13 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails | `driveThumbs.ts`; `env.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `update.ts`, `src/cloudPrompts.ts` |
+| 14 | Viewer design | the viewer, with room for comments | a prototype, then this file |
+| 15 | Viewer on the Mac and the web | thumbnails in the grid, the viewers, video by ranges | `src/DriveViewer*.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
+| 16 | Viewer on the iPhone | thumbnails, Quick Look, video and WebM through a `view` link | `ios/Doklin/DriveViewer*.swift` |
+| 17 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
+| 18 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/` |
+| 19 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
+| 20 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
+| 21 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
+| 22 | Automatic descriptions (optional) | its own design first | — |
+| 23 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the stack landed | `docs/` |
 
 Traps for whoever builds:
 
@@ -862,10 +930,11 @@ Traps for whoever builds:
 
 ## Open for Sherin
 
-1. **The Drive's release as a mandatory one** (needed by phase 16). The
+1. **The Drive's release as a mandatory one** (needed by phase 4). The
    design says apps from before the Drive are not sent Drive notifications.
    The simplest way to
    keep that is to make the release that ships the Drive mandatory, as this
-   plan assumes. The other way is for the worker to leave Drive mentions out
-   of the list, the count and the push for older apps, which needs each
-   sign-in's app version recorded.
+   plan assumes. The other way is for the worker to leave Drive mentions and
+   Drive shares' `shared` rows out of the list, the count and the push for
+   older apps, which needs each sign-in's app version recorded. It matters
+   from phase 4, which writes the first such row.
