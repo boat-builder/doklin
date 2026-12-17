@@ -1,0 +1,236 @@
+// The Drive as the app holds it (docs/drive-plan.md): the store for files
+// that are not documents, beside the documents and never inside them.
+//
+// The shapes are the worker's (`DriveFile`…, cloud-worker/src/wire.ts),
+// imported, never retyped; the engine (engine/src/cloud/drive.rs), the iPhone
+// (Models/Drive.swift) and the CLI (cli/src/drive.rs) read the same answers
+// with types of their own: change all. A file's `kind`, its `view` and a
+// refusal's words are the worker's (rule 8): nothing here holds the file-type
+// table or a limit.
+//
+// The UI asks `backend.drive` (src/backend.ts) and nothing beneath it: on the
+// Mac every call and every byte goes through the engine (src/mac/backend.ts),
+// in a browser through src/web/http.ts (src/web/drive.ts).
+
+import type {
+  DriveCurrent,
+  DriveFile,
+  DriveFolder,
+  DriveLimits,
+  DriveLink,
+  DriveRest,
+  DriveShare,
+  DriveThumb,
+  DriveVersion,
+} from "../cloud-worker/src/wire";
+
+export type {
+  DriveCurrent,
+  DriveFile,
+  DriveFolder,
+  DriveKind,
+  DriveLimits,
+  DriveLink,
+  DrivePlace,
+  DrivePlaces,
+  DriveRest,
+  DriveShare,
+  DriveThumb,
+  DriveVersion,
+  DriveView,
+} from "../cloud-worker/src/wire";
+
+/* ---------- Answers ---------- */
+
+/** A refusal the worker gave a `code`: a question for the person (`exists`,
+ *  `deleted`, `unseen`), or something the app says in its own words
+ *  (`too_large`, `full`, `shared`, `moved_on`, `upload_gone`). A refusal is
+ *  told by its `code`, never by its words; `message` is the worker's
+ *  sentence, and `body` its whole answer (`file`, `current`…). Every other
+ *  failure is a plain `Error` whose message is a sentence. */
+export class DriveRefused extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "DriveRefused";
+  }
+  /** The file a question is about, when the answer names one. */
+  get file(): DriveFile | null {
+    const file = this.body.file;
+    return file && typeof file === "object" ? (file as DriveFile) : null;
+  }
+  /** The version that is current, for `unseen` and `moved_on`. */
+  get current(): DriveCurrent | null {
+    const current = this.body.current;
+    return current && typeof current === "object" ? (current as DriveCurrent) : null;
+  }
+}
+
+/** The refusal's code when `e` is one. */
+export const refusalCode = (e: unknown): string | null => (e instanceof DriveRefused ? e.code : null);
+
+/** Whether the workspace has a Drive to show. `needs-worker`: its worker is
+ *  from before the Drive, and the view says to update it (rule 7). */
+export type DriveState = {
+  state: "unknown" | "needs-worker" | "ready";
+  limits?: DriveLimits;
+};
+
+/** One folder of the way down to something. */
+export type DriveCrumb = { id: string; name: string };
+
+/** `GET D/list`: what is directly in a folder, one page of its files. `next`
+ *  asks for the page after; `folders` and `shares` ride the first alone. */
+export type DriveListing = {
+  folder: { id: string; name: string; trail: DriveCrumb[] };
+  folders: DriveFolder[];
+  files: DriveFile[];
+  shares: DriveShare[];
+  next?: string | number;
+};
+
+/** `GET D/deleted`: Recently deleted, newest first, and where each was:
+ *  its folder's id ("" the top) → the way down to it. */
+export type DriveDeletedPage = {
+  folders: DriveFolder[];
+  files: DriveFile[];
+  trails: Record<string, DriveCrumb[]>;
+  next?: string | number;
+};
+
+/** A document that links to a Drive file (phase 14). */
+export type DriveUse = { space: string; file: string; path: string };
+
+/** `GET D/files/<id>`. */
+export type DriveFileInfo = {
+  file: DriveFile;
+  trail: DriveCrumb[];
+  usedIn: DriveUse[];
+  usedInMore?: boolean;
+  links: DriveLink[];
+};
+
+export type DriveVersionsPage = { versions: DriveVersion[]; next?: string | number };
+
+/** How many folders and files a folder's delete took, or its restore brought back. */
+export type DriveCounts = { folders: number; files: number };
+
+export type DriveFolderAnswer = { folder: DriveFolder; restored?: DriveCounts; rest?: DriveRest };
+export type DriveFileAnswer = { file: DriveFile; rest?: DriveRest };
+
+/** A commit's answer: the file as it is now and, unless nothing changed,
+ *  the version the upload became. */
+export type DriveCommitted = {
+  file: DriveFile;
+  version?: DriveVersion;
+  created: boolean;
+  unchanged?: boolean;
+  keptBoth?: boolean;
+  restored?: boolean;
+  usedIn: DriveUse[];
+};
+
+/* ---------- Uploads ---------- */
+
+/** A file on this device to upload: a Mac's by its path, a browser's by the
+ *  `File` it was given. Only the backend that made one reads `handle`.
+ *  `size` is null where it is read only when the upload is added (a Mac). */
+export type DriveSource = { name: string; size: number | null; readonly handle: unknown };
+
+/** Where an upload is aimed, and the answers its person already gave
+ *  (*Replacing a file*): `file` a new version of that file (a drop onto
+ *  it, or *Replace*), else a file called `name` (the source's own name when
+ *  none is said) in `folder` ("" the top). */
+export type DriveAim = {
+  space: string;
+  file?: string;
+  folder?: string;
+  name?: string;
+  ifRev?: number;
+  keepBoth?: boolean;
+  restore?: boolean;
+};
+
+/** An answer to the question an upload stopped at: `file` is *Replace*,
+ *  `ifRev` *Make yours the newest*, `keepBoth` and `restore` their own. An
+ *  empty answer tries it again as it is (*Try again*). */
+export type DriveAnswer = { file?: string; ifRev?: number; keepBoth?: boolean; restore?: boolean };
+
+/** Why an upload is uploading and not moving. */
+export type DriveStall = "offline" | "bulk-waits";
+
+/** The refusal an upload stopped at, as the engine keeps it. */
+export type DriveQuestion = { status: number; code: string; error: string; body: Record<string, unknown> };
+
+/** One upload on this device (`UploadJob`, engine/src/cloud/drive_uploads.rs;
+ *  a browser's tab keeps the same: change both). */
+export type DriveUploadJob = {
+  id: string;
+  space: string;
+  file?: string;
+  folder?: string;
+  name: string;
+  size: number;
+  ifRev?: number;
+  keepBoth: boolean;
+  restore: boolean;
+  state: "waiting" | "uploading" | "paused" | "asking" | "failed";
+  /** Bytes the domain holds, and those on their way. */
+  sent: number;
+  stalled?: DriveStall;
+  question?: DriveQuestion;
+  error?: string;
+};
+
+/** An upload landed: the job as it was, and the commit's answer. */
+export type DriveUploaded = { root: string; job: DriveUploadJob; committed: DriveCommitted };
+
+/** Files dragged over the window from another app: where the pointer is,
+ *  in the page's own pixels, and on the drop what can be uploaded. `folders`
+ *  counts what was dropped that is a folder, which the Drive does not take. */
+export type DriveDrag =
+  | { type: "over"; x: number; y: number }
+  | { type: "drop"; x: number; y: number; sources: DriveSource[]; folders: number }
+  | { type: "leave" };
+
+/* ---------- Bytes ---------- */
+
+/** A version of a file, as the viewer and Download name it. */
+export type DriveAt = { space: string; file: string; version: number; name: string };
+
+/** A version arriving: bytes so far of `total`. */
+export type DriveLoading = { root: string; file: string; version: number; done: number; total: number | null };
+
+/** A version ready to show: an address an `<img>` or a `<video>` may load,
+ *  and its size. Never framed, never navigated to (*Downloads*, the trap). */
+export type DriveShown = { url: string; size: number };
+
+/* ---------- What the UI holds ---------- */
+
+/** Where the Drive view is: a folder of a section, Shared with me, or
+ *  Recently deleted of a section. A Drive share is a section of its own:
+ *  `space` its id. */
+export type DrivePlaceRef =
+  | { at: "folder"; space: string; folder: string }
+  | { at: "shared" }
+  | { at: "deleted"; space: string };
+
+/** Whether the person asking has opened the file's current version: the
+ *  dot (*What the apps show*). An agent's upload shows it to its person too,
+ *  so only "I uploaded it" (`seen` at it) clears it. */
+export const unseen = (file: DriveFile): boolean => file.seen !== undefined && (file.seen ?? 0) < file.version;
+
+/** A thumbnail's small picture, ready for an `<img>`. */
+export const thumbSrc = (thumb: DriveThumb): string | null =>
+  thumb.small ? `data:image/webp;base64,${thumb.small}` : null;
+
+/** The extension as a tile shows it under the icon: "SVG". */
+export const extLabel = (file: Pick<DriveFile, "type">): string => file.type.toUpperCase();
+
+/** Whether a file's type can be see-through, for the viewer's Backdrop. */
+export const seeThrough = (file: Pick<DriveFile, "type" | "view">): boolean =>
+  file.view === "svg" || ["png", "webp", "gif", "avif"].includes(file.type);

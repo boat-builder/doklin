@@ -58,6 +58,28 @@ import type {
 } from "./cloud";
 import type { UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
 import type { WorkspaceDocument } from "./docLinks";
+import type {
+  DriveAim,
+  DriveAnswer,
+  DriveAt,
+  DriveCounts,
+  DriveDeletedPage,
+  DriveDrag,
+  DriveFile,
+  DriveFileAnswer,
+  DriveFileInfo,
+  DriveFolder,
+  DriveFolderAnswer,
+  DriveListing,
+  DriveLoading,
+  DrivePlaces,
+  DriveShown,
+  DriveSource,
+  DriveState,
+  DriveUploaded,
+  DriveUploadJob,
+  DriveVersionsPage,
+} from "./drive";
 import type { TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
 import type {
@@ -635,6 +657,89 @@ export interface Versions {
   export(root: string, dest: string): Promise<ExportReport>;
 }
 
+/** The Drive (docs/drive-plan.md, src/drive.ts): the store for files that
+ *  are not documents, for the workspace at `root`. `space` is the section
+ *  whose Drive is meant: "" Library, else a private library's, a My files'
+ *  or a Drive share's id. A refusal the app asks its person about throws
+ *  `DriveRefused` (told by its `code`); any other failure an `Error` whose
+ *  message is a sentence. Optional: a backend with no domain to reach has
+ *  none. */
+export interface Drive {
+  /** Whether there is a Drive to show, and its limits. */
+  state(root: string): Promise<DriveState>;
+  places(root: string): Promise<DrivePlaces>;
+  /** Every live folder of a section. */
+  folders(root: string, space: string): Promise<DriveFolder[]>;
+  /** What is directly in `folder` ("" the top): a page of its files, the
+   *  page after `after`. */
+  list(root: string, space: string, folder: string, after?: string | number): Promise<DriveListing>;
+  deleted(root: string, space: string, after?: string | number): Promise<DriveDeletedPage>;
+  file(root: string, space: string, id: string): Promise<DriveFileInfo>;
+  versions(root: string, space: string, id: string, after?: string | number): Promise<DriveVersionsPage>;
+  folderNew(root: string, space: string, parent: string, name: string): Promise<DriveFolder>;
+  /** Rename a folder, or move it inside its section. */
+  folderChange(root: string, space: string, id: string, change: { name?: string; parent?: string }): Promise<DriveFolder>;
+  folderDelete(root: string, space: string, id: string): Promise<DriveCounts>;
+  folderRestore(root: string, space: string, id: string): Promise<DriveFolderAnswer>;
+  /** Move a folder to another section (`to.space` "" Library). */
+  folderMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFolder>;
+  /** Rename a file, or move it inside its section. */
+  fileChange(root: string, space: string, id: string, change: { name?: string; folder?: string }): Promise<DriveFile>;
+  fileDelete(root: string, space: string, id: string): Promise<DriveFile>;
+  fileRestore(root: string, space: string, id: string): Promise<DriveFileAnswer>;
+  fileMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFile>;
+  /** *Make current*: `version`'s bytes as the newest version, while the
+   *  current one is `ifRev`. */
+  makeCurrent(root: string, space: string, id: string, version: number, ifRev: number): Promise<DriveFile>;
+  /** The person opened that version of the file. */
+  seen(root: string, space: string, file: string, version: number): Promise<void>;
+
+  /** Share a Drive folder or file of the section `parent` with `members`:
+   *  it becomes a Drive share, shown where it sat (`DriveListing.shares`). */
+  share(root: string, parent: string, item: { folder: string } | { file: string }, members: string[]): Promise<void>;
+  shareMember(root: string, id: string, memberId: string, add: boolean): Promise<void>;
+  shareRename(root: string, id: string, name: string): Promise<void>;
+  shareDelete(root: string, id: string): Promise<void>;
+  shareRestore(root: string, id: string): Promise<void>;
+
+  /** The uploads on this device, and as they change. */
+  uploads(root: string): Promise<DriveUploadJob[]>;
+  onUploads(cb: (root: string, uploads: DriveUploadJob[]) => void): Unsubscribe;
+  /** An upload landed. */
+  onUploaded(cb: (e: DriveUploaded) => void): Unsubscribe;
+  /** Add an upload to this device's list; it goes when its turn comes. */
+  upload(root: string, source: DriveSource, aim: DriveAim): Promise<DriveUploadJob>;
+  pause(root: string, id: string, paused: boolean): Promise<void>;
+  cancel(root: string, id: string): Promise<void>;
+  /** Answer the question an upload stopped at, and send it on. */
+  answer(root: string, id: string, answer: DriveAnswer): Promise<void>;
+  /** The picture of the file an upload is sending, for the question that
+   *  shows "yours" beside theirs; null when it is no picture this device
+   *  shows. */
+  uploadPicture(root: string, id: string): Promise<string | null>;
+  /** Ask for files to upload; null when the question was dismissed. */
+  pickFiles(): Promise<DriveSource[] | null>;
+  /** Files dragged over the window from another app. */
+  onDrag(cb: (drag: DriveDrag) => void): Unsubscribe;
+
+  /** A version, ready to show in an `<img>` or a `<video>`: downloaded
+   *  first where this device keeps a copy (`onLoading`). */
+  show(root: string, at: DriveAt): Promise<DriveShown>;
+  /** Bytes `start` to `end` (exclusive) of a version: what the PDF reader
+   *  reads it by. */
+  read(root: string, at: DriveAt, start: number, end: number): Promise<Uint8Array>;
+  /** A version's larger thumbnail, ready for an `<img>`; null when it has none. */
+  preview(root: string, space: string, id: string, version: number): Promise<string | null>;
+  /** A version arriving on this device. */
+  onLoading(cb: (e: DriveLoading) => void): Unsubscribe;
+  /** *Download*: a copy of the version where this device keeps downloads,
+   *  asked where on a Mac. False when the question was dismissed. */
+  download(root: string, at: DriveAt): Promise<boolean>;
+  /** *Open*: the version in the app this device opens its type with.
+   *  Absent where there is none to hand it to: a browser. */
+  readonly openInApp?: (root: string, at: DriveAt) => Promise<void>;
+}
+
 /** What a window opens with. */
 export type WindowInit = {
   isMain: boolean;
@@ -850,6 +955,7 @@ export interface Backend {
   readonly untitled?: UntitledNotes;
   readonly localFiles?: LocalFiles;
   readonly updater?: Updater;
+  readonly drive?: Drive;
 }
 
 /** The backend the app runs on. Set once, by the entry, before anything renders. */

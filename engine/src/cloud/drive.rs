@@ -1589,6 +1589,43 @@ pub async fn cloud_drive_save(
     drive_of(core, &root)?.save(&space, &id, version, name, dest).await
 }
 
+/// The most one `cloud_drive_read` hands over: what a PDF reader asks a
+/// range of at a time, with room.
+const READ_MOST: u64 = 16 * 1024 * 1024;
+
+/// Bytes `start` to `end` (exclusive, at most `READ_MOST`) of a version,
+/// from its cached copy, downloaded first when it is not held: what the
+/// Mac's PDF reader reads a file by.
+#[allow(clippy::too_many_arguments)]
+pub async fn cloud_drive_read(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    id: String,
+    version: u64,
+    name: String,
+    start: u64,
+    end: u64,
+) -> Asked<Vec<u8>> {
+    let opened = match drive_of(core, &root)?.open(&space, &id, Some(version), Some(name)).await? {
+        Told::Done(opened) => opened,
+        Told::Refused(refusal) => return Ok(Told::Refused(refusal)),
+    };
+    let end = end.min(start.saturating_add(READ_MOST));
+    let read = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+        let mut file = std::fs::File::open(&opened.path)?;
+        let size = file.metadata()?.len();
+        let (start, end) = (start.min(size), end.min(size));
+        file.seek(SeekFrom::Start(start))?;
+        let mut buf = vec![0u8; (end.saturating_sub(start)) as usize];
+        file.read_exact(&mut buf)?;
+        Ok(buf)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    read.map(Told::Done).map_err(|e| format!("This device couldn't read the file: {}.", e))
+}
+
 /// What the Drive's cache holds on this device, and the most it holds.
 pub fn cloud_drive_cache(core: &Arc<Core>, root: String) -> Result<CacheUsage, String> {
     Ok(drive_of(core, &root)?.cache_usage())

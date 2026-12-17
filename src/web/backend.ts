@@ -40,6 +40,7 @@ import { unreadLabel } from "../cloud";
 import { bannerAsk, showBanners } from "./banners";
 import { followLink, linkTo, ownLink, takeLink } from "./address";
 import { boardsOf } from "./boards";
+import { driveOf } from "./drive";
 import { browserHistory } from "./steps";
 import { mintAgentLogin, mintDeviceCode, mintInvite } from "./codes";
 import { Refused, ask, askJson, deviceId } from "./http";
@@ -546,5 +547,6 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     bannerAsk: bannerAsk(),
     leaving,
     browserHistory: browserHistory(),
+    drive: driveOf(() => ws.driveLimits()),
   };
 }

@@ -891,3 +891,61 @@ pub(crate) fn cloud_drive_cache_clear(
 ) -> Result<CacheUsage, String> {
     cloud::cloud_drive_cache_clear(&core(&app)?, root)
 }
+
+/// Bytes `start` to `end` of a version, raw: what the PDF reader reads a
+/// Drive file by (`cloud_drive_read`, engine/src/cloud/drive.rs). A refusal
+/// comes back as its JSON, as every Drive command's does, in the error.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn cloud_drive_read(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: u64,
+    name: String,
+    start: u64,
+    end: u64,
+) -> Result<tauri::ipc::Response, String> {
+    match cloud::cloud_drive_read(&core(&app)?, root, space, id, version, name, start, end).await? {
+        Told::Done(bytes) => Ok(tauri::ipc::Response::new(bytes)),
+        refused => Err(serde_json::to_string(&refused).unwrap_or_default()),
+    }
+}
+
+/// *Open*: a version handed to the app this Mac opens its type with, from
+/// its cached copy (read-only, so another app saves a change elsewhere).
+/// macOS-only.
+#[tauri::command]
+pub(crate) async fn cloud_drive_open_in_app(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+    name: Option<String>,
+) -> Result<Told<DriveOpened>, String> {
+    let told = cloud::cloud_drive_open(&core(&app)?, root, space, id, version, name).await?;
+    if let Told::Done(opened) = &told {
+        #[cfg(target_os = "macos")]
+        std::process::Command::new("open")
+            .arg(&opened.path)
+            .spawn()
+            .map_err(|e| format!("This Mac couldn't open the file: {}.", e))?;
+        #[cfg(not(target_os = "macos"))]
+        let _ = opened;
+    }
+    Ok(told)
+}
+
+/// The file an upload on this device is sending, let into the web view's
+/// asset protocol (that file alone) so the question that shows "yours"
+/// beside theirs can draw it: its path, or none when there is no such
+/// upload.
+#[tauri::command]
+pub(crate) fn cloud_drive_upload_picture(app: AppHandle, root: String, id: String) -> Result<Option<String>, String> {
+    let jobs = cloud::cloud_drive_uploads(&core(&app)?, root)?;
+    let Some(job) = jobs.into_iter().find(|job| job.id == id) else { return Ok(None) };
+    app.asset_protocol_scope().allow_file(&job.path).map_err(|e| e.to_string())?;
+    Ok(Some(job.path))
+}

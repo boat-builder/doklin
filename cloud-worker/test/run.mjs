@@ -3265,7 +3265,12 @@ await test(`the browser version: ${bundlePath ? "its page, scripts and frame pag
   assert.equal(page.headers.get("cache-control"), "no-cache", "one Cache-Control rule matches, and it is not kept");
   const policy = page.headers.get("content-security-policy");
   assert.ok(!policy.includes(","), "one policy: two rules matching would be two, both enforced");
-  assert.match(policy, /(^|; )script-src 'self'(;|$)/, "script from this domain's files only");
+  assert.match(
+    policy,
+    /(^|; )script-src 'self' 'wasm-unsafe-eval'(;|$)/,
+    "script from this domain's files only, and WebAssembly that ships with them",
+  );
+  assert.match(policy, /(^|; )media-src 'self'(;|$)/, "a Drive video from a view link of this domain");
   assert.match(policy, /(^|; )frame-ancestors 'none'(;|$)/, "framed by nobody");
   assert.equal(page.headers.get("x-content-type-options"), "nosniff");
   assert.equal(page.headers.get("x-robots-tag"), "noindex");

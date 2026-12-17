@@ -185,7 +185,7 @@ function indexOf(list: List): Map<string, Entry> {
 /** A new share's id (`share_id`, engine/src/cloud/engine.rs; `SHARE_ID_RE`,
  *  cloud-worker/src/layout.ts): the device mints it, so asking twice for one
  *  share makes one. */
-const shareId = (): string =>
+export const shareId = (): string =>
   `s-${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 type Listeners<T> = Set<(value: T) => void>;
@@ -296,6 +296,11 @@ export class Workspace {
     }
     await ws.take(poll);
     return ws;
+  }
+
+  /** The Drive's limits, as the domain last said them. */
+  driveLimits(): Limits["drive"] {
+    return this.limits.drive;
   }
 
   /* ---------- Names and places ---------- */
