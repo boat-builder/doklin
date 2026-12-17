@@ -237,6 +237,10 @@ const CONTENT_TYPES = {
   ttf: "font/ttf",
   otf: "font/otf",
   wasm: "application/wasm",
+  // The PDF reader's own data (src/DriveViewerPdfjs.ts): its character
+  // maps and the standard fonts it draws a PDF's unembedded text with.
+  bcmap: "application/octet-stream",
+  pfb: "application/octet-stream",
 };
 
 /** What Cloudflare is not sent as a file of the directory: wrangler's rule.

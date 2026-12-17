@@ -188,6 +188,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_drive_open" => json(cloud::cloud_drive_open(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("name")?).await?),
         "cloud_drive_preview" => json(cloud::cloud_drive_preview(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?).await?),
         "cloud_drive_save" => json(cloud::cloud_drive_save(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("name")?, a.get("dest")?).await?),
+        "cloud_drive_read" => json(cloud::cloud_drive_read(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("name")?, a.get("start")?, a.get("end")?).await?),
         "cloud_drive_cache" => json(cloud::cloud_drive_cache(core, a.get("root")?)?),
         "cloud_drive_cache_clear" => json(cloud::cloud_drive_cache_clear(core, a.get("root")?)?),
 
