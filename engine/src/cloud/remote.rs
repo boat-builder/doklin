@@ -1266,7 +1266,7 @@ fn http_client() -> reqwest::Client {
         .expect("reqwest client")
 }
 
-fn transport_err(e: reqwest::Error) -> RemoteError {
+pub(crate) fn transport_err(e: reqwest::Error) -> RemoteError {
     RemoteError::Offline(e.to_string())
 }
 
@@ -1300,28 +1300,34 @@ async fn status_of(res: reqwest::Response) -> RemoteResult<reqwest::Response> {
     if matches!(status, 200..=299 | 304) {
         return Ok(res);
     }
-    let retry_after = res
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<u64>().ok());
+    let retry_after = retry_after_of(&res);
     let body = res.text().await.unwrap_or_default();
-    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    Err(failure_of(status, retry_after, &body))
+}
+
+/// The seconds a refusal asks its caller to wait (`Retry-After`).
+pub(crate) fn retry_after_of(res: &reqwest::Response) -> Option<u64> {
+    res.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+/// What an answer that is not a success means, by its status and its body.
+pub(crate) fn failure_of(status: u16, retry_after: Option<u64>, body: &str) -> RemoteError {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     // Cloudflare answers for an account past its daily requests before the
     // worker runs, with a page of its own, and for a request it cut off with
     // another. Their statuses are not documented, so each is known by what
     // it says.
-    if v.is_null() && names_code(&body, DAILY_LIMIT_CODE) {
-        return Err(RemoteError::DailyLimit);
+    if v.is_null() && names_code(body, DAILY_LIMIT_CODE) {
+        return RemoteError::DailyLimit;
     }
-    if v.is_null() && names_code(&body, CUT_OFF_CODE) {
-        return Err(RemoteError::CutOff);
+    if v.is_null() && names_code(body, CUT_OFF_CODE) {
+        return RemoteError::CutOff;
     }
     // The worker's own sentence for a status whose body carries one, so what
     // the user reads is what the worker said ("this domain has no database —
     // update the worker") rather than a code with a sentence stapled to it.
     let said = |fallback: &str| body_error(&v).unwrap_or_else(|| fallback.to_string());
-    Err(match status {
+    match status {
         400 => RemoteError::Other(said("the domain refused that")),
         // Two refusals share the status, and only the body tells them apart:
         // `removed: true` is said of a credential an owner took away, and of
@@ -1360,7 +1366,7 @@ async fn status_of(res: reqwest::Response) -> RemoteResult<reqwest::Response> {
             code,
             body_error(&v).unwrap_or_else(|| body.chars().take(200).collect())
         )),
-    })
+    }
 }
 
 /// Cloudflare's error for an account's Workers past their daily requests.
@@ -1381,6 +1387,17 @@ pub(crate) fn names_code(body: &str, code: &str) -> bool {
 }
 
 impl HttpRemote {
+    /// A request to `/api/<tail>` with the bearer, counted: what the Drive's
+    /// client builds its own on (drive.rs).
+    pub(crate) fn request(&self, method: reqwest::Method, tail: &str) -> reqwest::RequestBuilder {
+        self.auth(self.client.request(method, self.url(tail)))
+    }
+
+    /// One more of this device's requests Cloudflare cut off.
+    pub(crate) fn heard_cut_off(&self) {
+        self.usage.cut_off();
+    }
+
     /// What an answer is (`status_of`) — and a request Cloudflare cut off
     /// counted, whichever request it was (`Usage::cut_off`).
     async fn expect_status(&self, res: reqwest::Response) -> RemoteResult<reqwest::Response> {

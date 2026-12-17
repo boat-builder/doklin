@@ -508,7 +508,7 @@ struct Agreed {
 }
 
 /// A share's id, as a device mints one: `s-` and eight hex characters.
-fn share_id() -> String {
+pub(crate) fn share_id() -> String {
     let mut buf = [0u8; 4];
     let _ = getrandom::getrandom(&mut buf);
     format!("s-{}", buf.iter().map(|b| format!("{:02x}", b)).collect::<String>())
@@ -635,7 +635,7 @@ pub struct Engine<R: Remote> {
     /// (`Shown`). None until its first poll that could say.
     shown: Option<u64>,
     /// The request count, the allowances, the bulk lane (pace.rs).
-    pacer: Mutex<Pacer>,
+    pacer: Arc<Mutex<Pacer>>,
     /// Workspace-relative paths the app wrote since they last went up: a
     /// person's own edits, which go before any bulk work.
     touched: HashSet<String>,
@@ -694,7 +694,7 @@ impl<R: Remote> Engine<R> {
             let Some(place) = read_json::<DocPlace>(&state_dir.join(DOC_FILE)) else { continue };
             units.entry(id.clone()).or_insert_with(|| Self::document_unit(&cfg, &remote, &id, &place));
         }
-        let pacer = Mutex::new(Pacer::new(remote.usage().clone()));
+        let pacer = Arc::new(Mutex::new(Pacer::new(remote.usage().clone())));
         let shown = read_json::<Shown>(&cfg.state_dir.join(NOTIFIED_FILE)).map(|shown| shown.at);
         let push_held = push::Held::read(&cfg.state_dir);
         let located = Arc::new(Mutex::new(Located::new(cfg.root.clone())));
@@ -1534,6 +1534,12 @@ impl<R: Remote> Engine<R> {
     /// What the manager sets when it stops this engine.
     pub(crate) fn stopped(&self) -> Arc<AtomicBool> {
         self.stopped.clone()
+    }
+
+    /// The workspace's pacer, for what sends to the domain beside this task:
+    /// the Drive's transfers draw on the same bulk lane (drive.rs).
+    pub(crate) fn pacer(&self) -> Arc<Mutex<Pacer>> {
+        self.pacer.clone()
     }
 
     /// Where each file of this workspace is, as this task last wrote it down:

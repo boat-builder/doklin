@@ -28,6 +28,9 @@
 //! scan.rs       the local walk, hashing, atomic writes
 //! bus.rs        the edit bus (every write command → the engine)
 //! config.rs     cloud.json, the marker, endpoints and names
+//! drive.rs     the Drive's client: files that are not documents, online only
+//! drive_uploads.rs  its uploads: the list, parts, resume, the questions
+//! drive_cache.rs    the versions of Drive files this device holds
 //! status.rs     the status/event contract
 //! terminal.rs   logging the bundled `doklin` in, as this person's agent
 //! tests.rs      the in-memory worker and the two-device matrix
@@ -36,6 +39,9 @@
 
 pub mod bus;
 pub mod config;
+pub mod drive;
+pub mod drive_cache;
+pub mod drive_uploads;
 mod engine;
 mod flows;
 pub mod invite;
@@ -76,6 +82,17 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::Core;
 
 pub use bus::EditBus;
+pub use drive::{
+    cloud_drive_cache, cloud_drive_cache_clear, cloud_drive_deleted, cloud_drive_file, cloud_drive_file_change,
+    cloud_drive_file_delete, cloud_drive_file_move, cloud_drive_file_restore, cloud_drive_folder_change,
+    cloud_drive_folder_delete, cloud_drive_folder_move, cloud_drive_folder_new, cloud_drive_folder_restore,
+    cloud_drive_folders, cloud_drive_link_new, cloud_drive_link_revoke, cloud_drive_list, cloud_drive_make_current,
+    cloud_drive_open, cloud_drive_places, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
+    cloud_drive_set_limits, cloud_drive_share, cloud_drive_share_delete, cloud_drive_share_member,
+    cloud_drive_share_place, cloud_drive_share_rename, cloud_drive_share_restore,
+    cloud_drive_state, cloud_drive_storage, cloud_drive_upload, cloud_drive_upload_answer,
+    cloud_drive_upload_cancel, cloud_drive_upload_pause, cloud_drive_uploads, cloud_drive_versions,
+};
 pub use config::device_display_name;
 pub use terminal::log_cli_in;
 
@@ -165,6 +182,9 @@ struct EngineHandle {
     /// The engine's `located`: where each of the workspace's files is, read
     /// without asking the engine's task.
     located: Arc<Mutex<located::Located>>,
+    /// The workspace's Drive client (drive.rs): asked by the commands
+    /// themselves, never through the engine's task.
+    drive: Arc<drive::Drive<HttpRemote>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -308,9 +328,12 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     let _ = std::fs::create_dir_all(state_dir.join("base"));
     // Every request the engine sends is counted here, across restarts.
     let usage = pace::Usage::at(&state_dir);
+    let drive_dir = state_dir.join("drive");
 
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<EngineCmd>();
     let (watcher, fs_rx) = watch_folder(core, &root, "cloud");
+    // One count for the workspace: the engine's requests and the Drive's.
+    let remote = HttpRemote::new(&ws.endpoint, &ws.token, &inner.device.id, &core.client).counted(usage);
 
     let mut engine = Engine::new(
         EngineConfig {
@@ -336,10 +359,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
             quiet: inner.quiet.clone(),
             push: inner.push.clone(),
         },
-        Arc::new(
-            HttpRemote::new(&ws.endpoint, &ws.token, &inner.device.id, &core.client)
-                .counted(usage),
-        ),
+        Arc::new(remote.clone()),
         core.sync_events(),
         inner.statuses.clone(),
     );
@@ -348,6 +368,16 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     engine.list();
     let stopped = engine.stopped();
     let located = engine.located();
+    // The Drive's client, beside the engine: it shares the request count and
+    // the bulk lane, and has the engine ask the domain when an answer was
+    // about this device. Its uploads go on from where they stopped.
+    let drive = drive::Drive::new(remote, &ws.root, &ws.domain, drive_dir, engine.pacer(), core.events(), {
+        let tx = cmd_tx.clone();
+        Box::new(move || {
+            let _ = tx.send(EngineCmd::Probe);
+        })
+    });
+    core.runtime.spawn(drive.clone().run_uploads());
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -360,7 +390,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone());
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -512,6 +542,7 @@ fn free_folder(parent: &Path, name: &str) -> PathBuf {
 fn stop_engine(core: &Core, inner: &mut ManagerInner, root: &str) -> bool {
     let Some(handle) = inner.engines.remove(root) else { return false };
     let _ = handle.tx.send(EngineCmd::Shutdown);
+    handle.drive.stop();
     core.edit_bus.unregister(&handle.root);
     // A pass may still be running, and writes the row again as it ends
     // unless the engine is marked stopped under the same lock.
@@ -1940,6 +1971,13 @@ fn tell_engines(inner: &ManagerInner, cmd: impl Fn() -> EngineCmd) {
 fn engine_of(core: &Arc<Core>, root: &str) -> Result<mpsc::UnboundedSender<EngineCmd>, String> {
     with_inner(core, |inner| {
         inner.engines.get(root).map(|h| h.tx.clone()).ok_or_else(|| "that workspace isn't connected".to_string())
+    })
+}
+
+/// The Drive client of the workspace at `root`.
+pub(crate) fn drive_of(core: &Arc<Core>, root: &str) -> Result<Arc<drive::Drive<HttpRemote>>, String> {
+    with_inner(core, |inner| {
+        inner.engines.get(root).map(|h| h.drive.clone()).ok_or_else(|| "that workspace isn't connected".to_string())
     })
 }
 

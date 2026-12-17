@@ -53,6 +53,15 @@ pub const EV_ADDRESS_TAKEN: &str = "cloud-address-taken";
 /// banners (`cloud_set_banners`). `front`: a window of the workspace has
 /// focus, so the app says it itself; otherwise the device's own banner does.
 pub const EV_NOTIFIED: &str = "cloud-notified";
+/// `{root, uploads: [UploadJob]}` — the Drive's uploads on this device, on
+/// every change and as bytes go: the whole list (drive_uploads.rs).
+pub const EV_DRIVE_UPLOADS: &str = "cloud-drive-uploads";
+/// `{root, job: UploadJob, committed: DriveCommitted}` — an upload became a
+/// version (or was the version already there), and left the list.
+pub const EV_DRIVE_UPLOADED: &str = "cloud-drive-uploaded";
+/// `{root, file, version, done, total}` — a Drive file arriving in the
+/// cache: bytes of version number `version` so far, of how many.
+pub const EV_DRIVE_LOADING: &str = "cloud-drive-loading";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
