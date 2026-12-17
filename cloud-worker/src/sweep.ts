@@ -46,7 +46,7 @@
 
 import { sweepDrive } from "./driveSweep";
 import type { Env } from "./env";
-import { BLOBS_PREFIX, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
+import { BLOBS_PREFIX, DELETED_KEPT_MS, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
 import { D1_QUERIES_PER_INVOCATION, DRIVE_SWEEP_CALLS, DRIVE_SWEEP_QUERIES, ERASE_QUERIES } from "./limits";
 import { Budget, leaving, metered, withDb, type Queries } from "./schema";
 import { dropMount } from "./mounts";
@@ -59,9 +59,6 @@ export const SWEEP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 export const SWEEP_CALLS = 28;
 /** How far round the sections each day's run starts from the last one's. */
 export const SWEEP_STRIDE = 10;
-/** How long a deleted share can be restored (`deleted_at`, schema.ts), and
- *  a deleted Drive file. */
-export const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 /** How long a notification is kept, read or not. */
 export const NOTIFICATIONS_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 /** Calls to the bucket a run spends on erasing what is over, at most. */

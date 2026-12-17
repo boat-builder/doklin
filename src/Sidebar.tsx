@@ -1,3 +1,6 @@
+import DriveSidebar from "./DriveSidebar";
+import { DriveIcon } from "./DriveIcons";
+import { SWITCH_DOCUMENTS, SWITCH_DRIVE, SWITCH_LABEL } from "./driveWords";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDismiss } from "./dismiss";
 import { BoardIcon } from "./Board";
@@ -94,6 +97,11 @@ type TreeDnd = {
 
 type Props = {
   root: string;
+  // Documents or the Drive (docs/drive-plan.md, *What the apps show*): the
+  // switch at the top, there while `onMode` is — a workspace with a Drive
+  // to show. In Drive the places take the tree's room (DriveSidebar.tsx).
+  mode?: SidebarMode;
+  onMode?: (mode: SidebarMode) => void;
   // The workspace's cloud status when it is connected (the dot beside its
   // name); null or absent when it is purely local.
   cloud?: CloudStatus | null;
@@ -226,6 +234,9 @@ type Props = {
 
 /** A workspace this Mac belongs to, as the menu lists it: where its copy is
  *  on this Mac, and what it is called. */
+/** What the sidebar lists: the documents, or the Drive's places. */
+export type SidebarMode = "documents" | "drive";
+
 export type SidebarWorkspace = { root: string; name: string; domain: string };
 
 // A press becomes a drag only after moving this far, so plain clicks are untouched.
@@ -446,7 +457,10 @@ export default function Sidebar({
   onCopyLink,
   onCopyPageLink,
   onCopyAgentPath,
+  mode = "documents",
+  onMode,
 }: Props) {
+  const inDrive = onMode !== undefined && mode === "drive";
   const [tree, setTree] = useState<TreeNode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1161,7 +1175,8 @@ export default function Sidebar({
   // so the subscription outlives the renders a drag causes.
   const onFileDragRef = useRef<((drag: FileDrag) => void) | null>(null);
   useEffect(() => {
-    onFileDragRef.current = onBringIn
+    // In Drive, files dragged in are the Drive's to take (Drive.tsx).
+    onFileDragRef.current = onBringIn && !inDrive
       ? (drag) => {
           if (drag.type !== "leave") {
             fileDragRef.current = true;
@@ -1176,7 +1191,7 @@ export default function Sidebar({
         }
       : null;
   });
-  const bringsIn = onBringIn != null;
+  const bringsIn = onBringIn != null && !inDrive;
   useEffect(() => {
     if (!bringsIn) return;
     return backend.localFiles?.onFileDrag((drag) => onFileDragRef.current?.(drag));
@@ -1719,9 +1734,26 @@ export default function Sidebar({
         onNewLibrary={sectioned ? onNewLibrary : undefined}
         unread={cloud?.notifications.unread ?? 0}
         onOpenNotifications={onOpenNotifications}
+        inDrive={inDrive}
       />
+      {onMode && (
+        <div className="drive-seg sidebar-switch" role="group" aria-label={SWITCH_LABEL} data-testid="sidebar-switch">
+          <button type="button" className={inDrive ? "" : "is-on"} aria-pressed={!inDrive} data-testid="switch-documents" onClick={() => onMode("documents")}>
+            <DriveIcon name="file" />
+            {SWITCH_DOCUMENTS}
+          </button>
+          <button type="button" className={inDrive ? "is-on" : ""} aria-pressed={inDrive} data-testid="switch-drive" onClick={() => onMode("drive")}>
+            <DriveIcon name="drive" />
+            {SWITCH_DRIVE}
+          </button>
+        </div>
+      )}
+      {inDrive && <DriveSidebar />}
       <div
         ref={bodyRef}
+        // The tree stays mounted behind the Drive's places: what is open in
+        // it is there again when the switch goes back.
+        hidden={inDrive}
         className={`sidebar-body ${!sectioned && dropDir === root ? "is-drop-root" : ""}`}
         onClick={(e) => {
           // Clicking empty space clears the selection (the first list's
@@ -2019,7 +2051,10 @@ function SidebarHeader({
   onNewLibrary,
   unread,
   onOpenNotifications,
+  inDrive,
 }: {
+  /** The Drive's places are listed: searching and making documents wait. */
+  inDrive: boolean;
   name: string;
   /** The folder this window has open — which of `workspaces` is this one. */
   root: string;
@@ -2248,7 +2283,7 @@ function SidebarHeader({
           </button>
         )}
       </div>
-      <div className="sidebar-tools">
+      <div className="sidebar-tools" hidden={inDrive}>
         <button
           className="sidebar-search"
           onClick={onSwitchToSearch}

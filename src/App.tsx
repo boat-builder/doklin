@@ -60,6 +60,7 @@ import type {
 import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
+import Drive from "./Drive";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
@@ -83,6 +84,7 @@ import Sidebar, {
   moveTreeViewIntoLibrary,
   moveTreeViewPath,
   pruneNestedSelection,
+  type SidebarMode,
   type SidebarSelection,
 } from "./Sidebar";
 import TabBar, { type SheetTab } from "./TabBar";
@@ -469,6 +471,29 @@ const suggestedFileName = (title: string) =>
 const COMMENTS_VISIBLE_STORAGE_KEY = "doklin:comments-visible";
 const SIDEBAR_OPEN_STORAGE_KEY = "doklin:sidebar-open";
 const SESSION_STORAGE_KEY = "doklin:session";
+// Documents or the Drive, per workspace: the window's own (sessionStorage),
+// so two windows on one workspace each keep theirs.
+const MAIN_MODE_STORAGE_KEY = "doklin:main-mode";
+
+function readMainMode(root: string | null): SidebarMode {
+  if (!root) return "documents";
+  try {
+    const all = JSON.parse(sessionStorage.getItem(MAIN_MODE_STORAGE_KEY) || "{}") as Record<string, unknown>;
+    return all[root] === "drive" ? "drive" : "documents";
+  } catch {
+    return "documents";
+  }
+}
+
+function writeMainMode(root: string | null, mode: SidebarMode) {
+  if (!root) return;
+  try {
+    const all = JSON.parse(sessionStorage.getItem(MAIN_MODE_STORAGE_KEY) || "{}") as Record<string, unknown>;
+    sessionStorage.setItem(MAIN_MODE_STORAGE_KEY, JSON.stringify({ ...all, [root]: mode }));
+  } catch {
+    // Not kept: the documents next time.
+  }
+}
 const DOC_ZOOM_STORAGE_KEY = "doklin:doc-zoom";
 const FULL_WIDTH_STORAGE_KEY = "doklin:full-width";
 
@@ -1601,6 +1626,27 @@ export default function App() {
   // Workspace search (⌘⇧F): the left sidebar toggles between the file tree
   // ("files") and a folder-wide search view ("search").
   const [sidebarMode, setSidebarMode] = useState<"files" | "search" | "deleted" | "notifications">("files");
+  // Documents or the Drive (docs/drive-plan.md, *What the apps show*): what
+  // the sidebar's switch chose for this window, per workspace. The Drive
+  // takes the documents' room; they stay mounted behind it.
+  const [mainMode, setMainModeState] = useState<SidebarMode>(() => readMainMode(workspaceRoot));
+  const setMainMode = useCallback(
+    (mode: SidebarMode) => {
+      setMainModeState(mode);
+      writeMainMode(workspaceRoot, mode);
+    },
+    [workspaceRoot],
+  );
+  useEffect(() => setMainModeState(readMainMode(workspaceRoot)), [workspaceRoot]);
+  // A workspace has a Drive to show when it is connected to a domain.
+  const hasDrive = backend.drive !== undefined && cloudForRoot !== null && workspaceRoot !== null;
+  const inDrive = hasDrive && mainMode === "drive";
+  // Another document comes to the front: the documents are what is wanted.
+  const frontBefore = useRef(activeId);
+  useEffect(() => {
+    if (frontBefore.current !== null && activeId !== null && activeId !== frontBefore.current) setMainModeState("documents");
+    frontBefore.current = activeId;
+  }, [activeId]);
   const [wsQuery, setWsQuery] = useState("");
   const [wsCase, setWsCase] = useState(false);
   const [wsFocusToken, setWsFocusToken] = useState(0);
@@ -7977,7 +8023,11 @@ export default function App() {
         onSwitchSheet={(id) => void switchToSheet(id)}
         onCloseSheet={closeSheet}
         dirty={dirty}
-        onSwitch={(id) => void switchToNote(id)}
+        onSwitch={(id) => {
+          // A tab chosen is a document wanted, the one in front too.
+          if (inDrive) setMainMode("documents");
+          void switchToNote(id);
+        }}
         onClose={(id) => void closeTab(id)}
         onCloseTabs={(ids, keep) => void closeTabs(ids, keep)}
         onNewNote={onNewNote}
@@ -8133,6 +8183,8 @@ export default function App() {
         <Sidebar
           key={treeViewEpoch}
           root={workspaceRoot}
+          mode={mainMode}
+          onMode={hasDrive ? setMainMode : undefined}
           cloud={cloudForRoot}
           currentPath={activeFilePath ?? activeBoardPath}
           currentTitle={activeTab?.kind === "file" ? activeTab.title : undefined}
@@ -8349,8 +8401,9 @@ export default function App() {
         />
       )}
       {unsavedPrompt && <UnsavedPrompt title={unsavedPrompt.title} onAnswer={answerUnsaved} />}
+      {inDrive && cloudForRoot && workspaceRoot && <Drive root={workspaceRoot} meId={cloudForRoot.meId} workspace={cloudForRoot.name} />}
       <main
-        className="editor-area"
+        className={`editor-area${inDrive ? " is-behind-drive" : ""}`}
         ref={editorAreaRef}
         onMouseLeave={hoverNone}
       >
@@ -8542,7 +8595,7 @@ export default function App() {
         // in words.
         <div className="side-footer">
           {settingsMenu}
-          {showSidebar && workspaceRoot && deletedCount > 0 && (
+          {showSidebar && workspaceRoot && deletedCount > 0 && !inDrive && (
             <button
               className="side-footer-btn"
               data-testid="recently-deleted-button"

@@ -154,6 +154,11 @@ export const MAX_TITLE_LEN = 300;
 export const MAX_DESC_LEN = 600;
 /** The most documents one search answers with (search.ts). */
 export const SEARCH_LIMIT_MAX = 30;
+
+/** How long a deleted share can be restored (`deleted_at`, schema.ts), and
+ *  a deleted Drive file. Here, not in sweep.ts, so the apps' Recently
+ *  deleted counts its days from the same number (src/driveWords.ts). */
+export const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 /** The shortest a beat keeps a device "here", and how long one holds that
  *  says nothing: a beat says how long it holds (`ttl`, presence.ts), clamped
  *  to these two. */

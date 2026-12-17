@@ -30,6 +30,27 @@ import {
 import Avatar from "./Avatar";
 import { useDismiss } from "./dismiss";
 import { backend, type CloudAccess, type CloudShares } from "./backend";
+import type { DriveShare } from "./drive";
+import type { DriveNames } from "./drivePeople";
+import { DriveActions, DriveDialog, DriveQuestion } from "./DriveQuestions";
+import {
+  CANCEL,
+  DRIVE_LOADING,
+  NAME_LABEL,
+  SHARE_BUTTON,
+  SHARE_EVERYONE_ON,
+  SHARE_HINT,
+  SHARE_NEW,
+  SHARE_NOBODY,
+  SHARE_OWNER,
+  SHARE_OWNER_YOU,
+  SHARE_WITH,
+  SHARE_YOU,
+  STOP_BODY,
+  STOP_SHARING,
+  shareTitle,
+  stopTitle,
+} from "./driveWords";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
@@ -437,5 +458,208 @@ export default function ShareDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+/* ---------- The Drive's Share dialog ---------- */
+
+/** What the Drive's dialog is opened on: a folder or a file of the section
+ *  `parent`, not shared yet, or a Drive share as it is. */
+export type DriveShareTarget = {
+  name: string;
+  parent: string;
+  item: { folder: string } | { file: string };
+  share: DriveShare | null;
+  /** Whose it is once shared, when it is not shared yet: the reader in
+   *  their My files, nobody ("") in a private library. */
+  owner: string;
+};
+
+/** *Share…* on a Drive folder or file (docs/drive-plan.md, *Sharing a folder
+ *  or a file*): the documents' dialog with the Drive's words. It stays where
+ *  it is, and the people picked find it under Shared with me in their Drive.
+ *  The iPhone's sheet says the same (`ShareSheet.swift`): change both. */
+export function DriveShareDialog({
+  root,
+  workspace,
+  names,
+  target,
+  onShared,
+  onStopped,
+  onClose,
+}: {
+  root: string;
+  workspace: string;
+  names: DriveNames;
+  target: DriveShareTarget;
+  /** It was shared with these people, by name: a new share, or more people
+   *  on one. */
+  onShared: (people: string[]) => void;
+  /** Somebody was taken off it. */
+  onStopped: () => void;
+  onClose: () => void;
+}) {
+  const drive = backend.drive;
+  const me = names.me;
+  const share = target.share;
+  const owner = share ? share.owner : target.owner;
+  // The people on it, as this dialog left them.
+  const [on, setOn] = useState<string[]>(() => share?.people ?? []);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<string | null>(null);
+
+  const others = names.people.filter((p) => p.id !== me);
+  const addable = others.filter((p) => p.id !== owner && !on.includes(p.id) && !picked.includes(p.id));
+  const query = typed.trim().toLowerCase();
+  const offered = query ? addable.filter((p) => p.name.toLowerCase().includes(query)) : addable;
+  const pick = (id: string) => {
+    setPicked((prev) => [...prev, id]);
+    setTyped("");
+  };
+
+  const shareNow = async () => {
+    if (!drive || picked.length === 0) return;
+    setError(null);
+    try {
+      if (share) for (const id of picked) await drive.shareMember(root, share.id, id, true);
+      else await drive.share(root, target.parent, target.item, picked);
+      onShared(picked.map(names.plain));
+      onClose();
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  if (stopping !== null && share) {
+    return (
+      <DriveQuestion
+        title={stopTitle(target.name, names.plain(stopping))}
+        lines={[STOP_BODY]}
+        testid="drive-share-stop"
+        actions={[
+          { label: CANCEL, kind: "ghost", run: () => setStopping(null) },
+          {
+            label: STOP_SHARING,
+            kind: "danger",
+            run: async () => {
+              try {
+                await drive?.shareMember(root, share.id, stopping, false);
+                setOn((prev) => prev.filter((p) => p !== stopping));
+                onStopped();
+              } catch (e) {
+                setError(errText(e));
+              }
+              setStopping(null);
+            },
+          },
+        ]}
+      />
+    );
+  }
+
+  const title = shareTitle(target.name);
+  const rows: { id: string; tag: string | null; isNew: boolean }[] = [
+    ...(owner ? [{ id: owner, tag: owner === me ? SHARE_OWNER_YOU : SHARE_OWNER, isNew: false }] : []),
+    ...on.filter((p) => p !== owner).map((id) => ({ id, tag: id === me ? SHARE_YOU : null, isNew: false })),
+    ...picked.map((id) => ({ id, tag: null, isNew: true })),
+  ];
+
+  return (
+    <DriveDialog label={title} onDismiss={onClose} testid="drive-share-dialog">
+      <h2>{title}</h2>
+      <p>{SHARE_HINT}</p>
+      <label className="drive-cap" htmlFor="drive-share-who">
+        {SHARE_WITH}
+      </label>
+      <input
+        id="drive-share-who"
+        className="drive-field"
+        placeholder={NAME_LABEL}
+        value={typed}
+        autoComplete="off"
+        spellCheck={false}
+        data-autofocus=""
+        onChange={(e) => setTyped(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && offered.length > 0 && query) {
+            e.preventDefault();
+            pick(offered[0].id);
+          }
+        }}
+      />
+      {names.people.length === 0 ? (
+        <p className="drive-muted">{DRIVE_LOADING}</p>
+      ) : others.length === 0 ? (
+        <p className="drive-muted">{SHARE_NOBODY(workspace)}</p>
+      ) : addable.length === 0 && picked.length === 0 ? (
+        <p className="drive-muted">{SHARE_EVERYONE_ON}</p>
+      ) : (
+        offered.length > 0 && (
+          <ul className="drive-share-offer" data-testid="drive-share-offer">
+            {offered.slice(0, 6).map((p) => (
+              <li key={p.id}>
+                <button type="button" className="drive-share-pick" data-testid={`drive-share-pick-${p.id}`} onClick={() => pick(p.id)}>
+                  <Avatar name={p.name} size={22} />
+                  <span>{p.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+      {rows.length > 0 && (
+        <ul className="drive-share-people" data-testid="drive-share-people">
+          {rows.map((row) => {
+            const name = names.plain(row.id);
+            return (
+              <li key={row.id}>
+                <Avatar name={name} size={22} />
+                <span className="drive-share-name">
+                  {name}
+                  {row.tag && <span className="drive-muted drive-sm"> {row.tag}</span>}
+                  {row.isNew && <span className="drive-pill">{SHARE_NEW}</span>}
+                </span>
+                {row.isNew ? (
+                  <button
+                    type="button"
+                    className="drive-btn is-ghost is-icon is-compact"
+                    aria-label={`Remove ${name}`}
+                    onClick={() => setPicked((prev) => prev.filter((p) => p !== row.id))}
+                  >
+                    <CloseIcon />
+                  </button>
+                ) : (
+                  share &&
+                  row.id !== owner &&
+                  row.id !== me && (
+                    <button
+                      type="button"
+                      className="drive-btn is-ghost is-danger is-compact"
+                      data-testid={`drive-share-stop-${row.id}`}
+                      onClick={() => setStopping(row.id)}
+                    >
+                      {STOP_SHARING}
+                    </button>
+                  )
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && (
+        <p className="is-error" role="alert">
+          {error}
+        </p>
+      )}
+      <DriveActions
+        actions={[
+          { label: CANCEL, kind: "ghost", run: onClose },
+          { label: SHARE_BUTTON, kind: "primary", run: shareNow, disabled: picked.length === 0 },
+        ]}
+      />
+    </DriveDialog>
   );
 }

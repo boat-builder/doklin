@@ -7,4 +7,514 @@
 
 /* ---------- The Drive view: places, folders, the panel, uploads, questions ---------- */
 
+import { DELETED_KEPT_MS } from "../cloud-worker/src/layout";
+import type { DriveKind } from "./drive";
+import { bytes } from "./usageWords";
+
+/** A size as the Drive says it: "24 KB", "1.4 GB". */
+export const sizeWords = (n: number): string => bytes(n);
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/** A time as a sentence of the Drive says it: "just now", "12 minutes ago",
+ *  "3 hours ago", "yesterday", "12 days ago". It ends a sentence or follows
+ *  a comma, so it never starts with a capital. */
+export function timeWords(ms: number, now = Date.now()): string {
+  const secs = Math.max(0, Math.round((now - ms) / 1000));
+  if (secs < 45) return "just now";
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return `${plural(mins, "minute")} ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${plural(hours, "hour")} ago`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return "yesterday";
+  if (days < 60) return `${days} days ago`;
+  if (days < 365) return `${Math.round(days / 30)} months ago`;
+  return `${plural(Math.round(days / 365), "year")} ago`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** A time as a column of the list says it: "Just now", "12 min ago",
+ *  "Today", "Yesterday", "Monday", "3 Dec", "3 Dec 2025". */
+export function whenWords(ms: number, now = Date.now()): string {
+  const secs = Math.max(0, Math.round((now - ms) / 1000));
+  if (secs < 45) return "Just now";
+  if (secs < 3570) return `${Math.round(secs / 60)} min ago`;
+  const at = new Date(ms);
+  const today = new Date(now);
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (ms >= midnight) return "Today";
+  if (ms >= midnight - 86_400_000) return "Yesterday";
+  if (ms >= midnight - 6 * 86_400_000) return WEEKDAYS[at.getDay()];
+  const day = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+  return at.getFullYear() === today.getFullYear() ? day : `${day} ${at.getFullYear()}`;
+}
+
+/** What a few file types are called by name; every other by its kind. */
+const TYPE_NAMES: Record<string, string> = {
+  pdf: "PDF",
+  fig: "Figma file",
+  key: "Keynote",
+  sketch: "Sketch file",
+  psd: "Photoshop file",
+  ai: "Illustrator file",
+};
+/** Extensions that are not written all in capitals. */
+const TYPE_CASE: Record<string, string> = { webp: "WebP", jpg: "JPEG", jpeg: "JPEG" };
+
+/** What a file is, in words: "SVG image", "PDF", "Figma file", "Video". The
+ *  kind is the worker's (rule 8); these are only its names. */
+export function kindWords(kind: DriveKind, type: string): string {
+  const named = TYPE_NAMES[type.toLowerCase()];
+  if (named) return named;
+  const ext = TYPE_CASE[type.toLowerCase()] ?? type.toUpperCase();
+  switch (kind) {
+    case "image":
+    case "vector":
+      return ext ? `${ext} image` : "Image";
+    case "pdf":
+      return "PDF";
+    case "video":
+      return "Video";
+    case "audio":
+      return "Audio";
+    case "design":
+      return ext ? `${ext} design file` : "Design file";
+    case "text":
+      return ext ? `${ext} text` : "Text";
+    case "sheet":
+      return "Spreadsheet";
+    case "slides":
+      return "Presentation";
+    case "archive":
+      return ext ? `${ext} archive` : "Archive";
+    case "font":
+      return "Font";
+    default:
+      return ext ? `${ext} file` : "File";
+  }
+}
+
+/** "Maya", "Maya and Arjun", "Maya, Arjun and Lea". */
+export function listed(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** "Maya’s", "Luis’s", and "Yours" for the person reading. */
+export const whose = (name: string): string => (name === "You" ? "Yours" : `${name}’s`);
+
+/* The switch and the places. */
+
+export const SWITCH_LABEL = "Documents or Drive";
+export const SWITCH_DOCUMENTS = "Documents";
+export const SWITCH_DRIVE = "Drive";
+export const SHARED_WITH_ME = "Shared with me";
+export const RECENTLY_DELETED = "Recently deleted";
+/** Rule 7: said in place of asking a route that is not there. */
+export const NEEDS_WORKER = "Update this workspace's worker to use the Drive.";
+export const DRIVE_LOADING = "Loading…";
+
+/* A folder. */
+
+export const NEW_FOLDER = "New folder";
+export const UPLOAD = "Upload";
+export const REFRESH = "Refresh";
+export const VIEW_LABEL = "View";
+export const VIEW_GRID = "Grid";
+export const VIEW_LIST = "List";
+export const COLUMNS = { name: "Name", version: "Version", size: "Size", updated: "Updated", by: "By" };
+export const EMPTY_TITLE = "Nothing here yet";
+export const EMPTY_LINE = "Drop files anywhere in this window, or choose Upload.";
+export const FOLDER_KIND = "Folder";
+export const SHARED_MARK = "Shared";
+export const UNSEEN_MARK = "New version you haven’t opened";
+export const LOADING_MORE = "Loading more…";
+export const SHOW_MORE = "Show more";
+
+/** Under a tile's name: "v5 · 24 KB". */
+export const fileMeta = (version: number, size: number): string => `v${version} · ${sizeWords(size)}`;
+/** A list row's Version: "v5". */
+export const versionMark = (version: number): string => `v${version}`;
+/** Under a shared folder's name: "Shared with 2". */
+export const sharedWith = (people: number): string => `Shared with ${people}`;
+/** A tile whose file is on its way: "Uploading · 62%". */
+export const uploadingMeta = (fraction: number): string => `Uploading · ${Math.round(fraction * 100)}%`;
+export const itemsWords = (n: number): string => plural(n, "item");
+
+/* The panel. */
+
+export const OPEN = "Open";
+export const SHARE = "Share…";
+export const DELETE = "Delete";
+export const RENAME = "Rename";
+export const DOWNLOAD = "Download";
+export const MOVE_TO = "Move to";
+export const VERSIONS = "Versions";
+export const VERSIONS_DROP = "Drop a file here for a new one";
+export const CURRENT = "Current";
+export const MAKE_CURRENT = "Make current";
+export const DOWNLOAD_VERSION = "Download this version";
+export const WHERE = "Where";
+export const ACCESS = "Access";
+export const SHA256 = "SHA-256";
+export const SHA_COPY = "Copy the whole SHA-256";
+export const COPIED = "Copied";
+export const DETAILS_LABEL = "File details";
+export const MORE_VERSIONS = "Show older versions";
+export const selectedWords = (n: number): string => `${n} selected`;
+
+/** "SVG image · 24 KB". */
+export const kindLine = (kind: DriveKind, type: string, size: number): string =>
+  `${kindWords(kind, type)} · ${sizeWords(size)}`;
+
+/** The dot's sentence. `who` is a name, never "You". */
+export const unseenLine = (who: string, version: number, at: number): string =>
+  `${who} uploaded version ${version} ${timeWords(at)}. You haven’t opened it.`;
+
+/** A version's row: "Maya · 12 min ago", and "from version 3" when Make
+ *  current took it from one. */
+export const versionLine = (who: string, at: number): string => `${who} · ${whenWords(at)}`;
+export const versionFrom = (madeFrom: number): string => `from version ${madeFrom}`;
+export const versionLabel = (version: number): string => `Version ${version}`;
+
+/** A SHA-256 as the panel shows it: "9f2c…41ab". */
+export const shaShort = (sha: string): string => (sha.length > 10 ? `${sha.slice(0, 4)}…${sha.slice(-4)}` : sha);
+
+/** Who can open what is in a section. `others` are its people's names
+ *  besides the reader. */
+export const accessEveryone = (workspace: string): string => `Everyone in ${workspace}`;
+export const ACCESS_ONLY_YOU = "Only you";
+export const accessPeople = (others: string[]): string => (others.length === 0 ? ACCESS_ONLY_YOU : `You and ${listed(others)}`);
+
+/* Dropping files. */
+
+export const dropToFolder = (folder: string): string => `Drop to upload to ${folder}`;
+export const dropToVersion = (next: number): string => `Drop to add version ${next}`;
+export const FOLDERS_NOT_TAKEN = "The Drive takes files, not folders.";
+export const ONE_FILE_A_VERSION = "A new version is one file: drop one at a time.";
+
+/* The questions (*Replacing a file*). */
+
+export const CANCEL = "Cancel";
+export const OK = "OK";
+export const KEEP_BOTH = "Keep both";
+export const REPLACE = "Replace";
+export const SKIP_THESE = "Skip these";
+
+export const existsTitle = (name: string): string => `A file named ${name} is already here.`;
+export const EXISTS_BODY = "Replacing adds yours as its newest version. Every version is kept.";
+export const severalTitle = (taken: number, all: number): string => `${taken} of these ${all} files are already here.`;
+/** "logo.svg, palette.webp and hero-loop.mp4. The other 5 are uploading." */
+export const severalBody = (names: string[], others: number): string =>
+  `${listed(names)}.${others > 0 ? ` The other ${others === 1 ? "one is" : `${others} are`} uploading.` : ""}`;
+export const doForAll = (n: number): string => `Do this for all ${n}`;
+
+export const deletedTitle = (who: string, name: string, at: number): string => `${who} deleted ${name} ${timeWords(at)}.`;
+export const DELETED_BODY = "Your upload can bring it back, with yours as its newest version.";
+export const RESTORE_WITH_YOURS = "Restore it with your version";
+
+export const unseenTitle = (who: string, name: string): string => `${who} uploaded a newer ${name}`;
+export const unseenBody = (version: number, at: number): string =>
+  `Version ${version}, ${timeWords(at)}. You haven’t opened it.`;
+/** "Maya’s, version 5". */
+export const theirsLabel = (who: string, version: number): string => `${whose(who)}, version ${version}`;
+export const YOURS = "Yours";
+/** "24 KB · 12 minutes ago". */
+export const theirsMeta = (size: number, at: number): string => `${sizeWords(size)} · ${timeWords(at)}`;
+/** "26 KB · from your Mac". */
+export const yoursMeta = (size: number, device: string): string =>
+  `${sizeWords(size)} · from ${device === "browser" ? "this browser" : `your ${device}`}`;
+export const MAKE_YOURS_NEWEST = "Make yours the newest";
+export const unseenFooter = (who: string): string => `${whose(who)} version stays in the file’s history either way.`;
+
+export const tooLargeTitle = (name: string): string => `${name} is too large`;
+export const FULL_TITLE = "The Drive is full";
+export const SHOW_DELETED = "Show Recently deleted";
+export const sharedTitle = (folder: string): string => `${folder} holds something shared`;
+export const SHARED_BODY = "Stop sharing it or move it out first.";
+
+/* Names: a new folder, a rename. */
+
+export const NEW_FOLDER_TITLE = "New folder";
+export const NEW_FOLDER_NAME = "Untitled folder";
+export const CREATE = "Create";
+export const renameTitle = (name: string): string => `Rename ${name}`;
+export const NAME_LABEL = "Name";
+
+/* Moving to another section (*Moving, deleting, restoring*). */
+
+/** "Move Partner kit to Library?" */
+export const moveTitle = (what: string, to: string): string => `Move ${what} to ${to}?`;
+export const moveButton = (to: string): string => `Move to ${to}`;
+/** Who will see it there. `what` is how the moved thing is called after
+ *  "see": "it" for a file, "everything in it" for a folder, "them" for
+ *  several. */
+export const moveToEveryone = (workspace: string, what: string): string => `Everyone in ${workspace} will see ${what}.`;
+export const moveToOnlyYou = (what: string): string => `Only you will see ${what}.`;
+/** A private library's people: their names, or "The 4 people in Growth team". */
+export const moveToPeople = (others: string[], place: string, what: string): string =>
+  others.length === 0
+    ? moveToOnlyYou(what)
+    : others.length <= 3
+      ? `You and ${listed(others)} will see ${what}.`
+      : `The ${others.length + 1} people in ${place} will see ${what}.`;
+/** Who does today: "Today only you, Maya and Arjun can." */
+export const TODAY_EVERYONE = (workspace: string): string => `Today everyone in ${workspace} can.`;
+export const TODAY_ONLY_YOU = "Today only you can.";
+export const todayPeople = (others: string[], place: string): string =>
+  others.length === 0
+    ? TODAY_ONLY_YOU
+    : others.length <= 3
+      ? `Today only you and ${listed(others)} can.`
+      : `Today only the ${others.length + 1} people in ${place} can.`;
+
+/* Uploads: the tray. */
+
+export const uploadingCount = (nth: number, of: number): string => `Uploading ${nth} of ${of}`;
+export const UPLOADS_PAUSED = "Uploads paused";
+export const UPLOADS_STOPPED = "Uploads need you";
+export const HIDE_UPLOADS = "Hide uploads";
+export const SHOW_UPLOADS = "Show uploads";
+export const PAUSE = "Pause";
+export const RESUME = "Resume";
+export const CANCEL_UPLOAD = "Cancel upload";
+export const TRY_AGAIN = "Try again";
+export const ANSWER = "Answer";
+export const WAITING = "Waiting";
+export const PAUSED = "Paused";
+export const NEEDS_ANSWER = "Waiting for your answer";
+export const STALLED_OFFLINE = "Waiting for the connection.";
+export const STALLED_BULK = "Waiting until 00:00 UTC: today’s requests are used up.";
+
+/** How long is left, from seconds: "45 s left", "2 min left", "1 h 20 min left". */
+export function leftWords(secs: number): string {
+  if (secs < 60) return `${Math.max(1, Math.round(secs))} s left`;
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return `${mins} min left`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest === 0 ? `${hours} h left` : `${hours} h ${rest} min left`;
+}
+
+/** "870 MB of 1.4 GB · 2 min left"; without a rate yet, "870 MB of 1.4 GB". */
+export const progressLine = (sent: number, size: number, secsLeft: number | null): string =>
+  `${sizeWords(sent)} of ${sizeWords(size)}${secsLeft === null ? "" : ` · ${leftWords(secsLeft)}`}`;
+
+/** The tray's last line. A Mac's uploads are the engine's and outlive the
+ *  window; a browser's are the tab's. */
+export function uploadsFooter(waiting: number, device: string): string {
+  const first = waiting > 0 ? `${waiting} waiting. ` : "";
+  return device === "browser"
+    ? `${first}Keep this tab open until they finish: uploads stop when it closes.`
+    : `${first}Uploads carry on if you close this window, and pick up where they stopped.`;
+}
+
+/* Notes. */
+
+export const SHOW_VERSIONS = "Show versions";
+export const UNDO = "Undo";
+export const DISMISS = "Dismiss";
+export const noteSameVersion = (name: string): string => `${name} is already this version.`;
+/** "logo.svg updated to version 5", and moved meanwhile ", in Brand/2026." */
+export const noteUpdated = (name: string, version: number, movedTo?: string): string =>
+  `${name} updated to version ${version}${movedTo ? `, in ${movedTo}.` : ""}`;
+export const noteKeptBoth = (name: string): string => `Saved as ${name}.`;
+export const noteDeleted = (name: string): string => `${name} moved to Recently deleted.`;
+export const noteDeletedSeveral = (n: number): string => `${itemsWords(n)} moved to Recently deleted.`;
+export const noteRestored = (name: string, where: string): string => `${name} restored to ${where}.`;
+export const noteRestoredRest = (name: string, folder: string): string =>
+  `Restored ${name}. The rest of ${folder} stays in Recently deleted.`;
+export const noteShared = (name: string, people: string[]): string => `Shared ${name} with ${listed(people)}.`;
+
+/* Recently deleted. */
+
+const KEPT_DAYS = Math.round(DELETED_KEPT_MS / 86_400_000);
+
+export const DELETED_HEAD = `Deleted files stay here for ${KEPT_DAYS} days and still count toward the Drive’s limit. A folder comes back with everything it took.`;
+export const DELETED_EMPTY = "Nothing was deleted lately.";
+export const RESTORE = "Restore";
+/** "Maya, 5 minutes ago". */
+export const deletedBy = (who: string, at: number): string => `${who}, ${timeWords(at)}`;
+/** Days until a deleted thing leaves for good. */
+export const daysLeft = (deletedAt: number, now = Date.now()): number =>
+  Math.max(0, Math.ceil((deletedAt + DELETED_KEPT_MS - now) / 86_400_000));
+export const daysLeftWords = (days: number): string => `${plural(days, "day")} left`;
+/** At how few days the line takes the warning colour. */
+export const DAYS_LEFT_WARN = 3;
+
+/* Shared with me, and sharing (*Sharing a folder or a file*). */
+
+export const SHARED_HEAD = "Folders and files other people shared with you. They stay where their owner keeps them.";
+export const sharedBy = (who: string): string => `${who} shared it`;
+export const shareTitle = (name: string): string => `Share ${name}`;
+export const SHARE_HINT =
+  "It stays where it is. The people you pick find it under Shared with me in their Drive, and can open it, add versions and share it with others.";
+export const SHARE_WITH = "Share with";
+export const SHARE_NOBODY = (workspace: string): string =>
+  `Nobody else is in ${workspace} yet. Invite somebody from People, then share this with them.`;
+export const SHARE_EVERYONE_ON = "Everyone who could be picked can open it already.";
+export const SHARE_OWNER_YOU = "you · owner";
+export const SHARE_OWNER = "owner";
+export const SHARE_YOU = "you";
+export const SHARE_NEW = "new";
+export const SHARE_BUTTON = "Share";
+export const SHARING = "Sharing…";
+export const STOP_SHARING = "Stop sharing";
+export const stopTitle = (name: string, who: string): string => `Stop sharing ${name} with ${who}?`;
+export const STOP_BODY = "It leaves their Shared with me. Versions they uploaded stay in each file’s history.";
+
 /* ---------- The viewer ---------- */
+// What the viewer says (docs/drive-plan.md, *The viewer*). `mac` is whether
+// this device can hand a file to the app made for it (*Open*): a browser
+// cannot, and says so in other words.
+
+/* The bar. */
+
+export const backTo = (folder: string): string => `Back to ${folder}`;
+/** "1 of 8": which file of its folder. */
+export const positionWords = (nth: number, of: number): string => `${nth} of ${of}`;
+export const SIDE_PANEL = "Side panel";
+export const DETAILS = "Details";
+export const PREVIOUS_FILE = "Previous file";
+export const NEXT_FILE = "Next file";
+
+/* A file arriving, and one that did not. */
+
+const UNITS: Record<string, number> = { GB: 1e9, MB: 1e6, KB: 1e3 };
+
+/** "Loading 12 of 48 MB": both in the whole's unit, said once. */
+export function loadingWords(done: number, total: number | null): string {
+  if (!total || total <= 0) return done > 0 ? `Loading ${sizeWords(done)}` : "Loading…";
+  const whole = sizeWords(total);
+  const per = UNITS[whole.slice(whole.lastIndexOf(" ") + 1)] ?? 1;
+  const part = Math.min(done, total) / per;
+  return `Loading ${part >= 10 || per === 1 ? Math.round(part) : Math.round(part * 10) / 10} of ${whole}`;
+}
+export const couldntShow = (name: string): string => `Doklin couldn’t show ${name}.`;
+
+/* Versions. */
+
+/** "You’re looking at version 4, from You." `who` is null until the
+ *  version's row has been read. */
+export const olderNote = (version: number, who: string | null): string =>
+  `You’re looking at version ${version}${who ? `, from ${who}` : ""}.`;
+export const backToVersion = (version: number): string => `Back to version ${version}`;
+/** "logo.svg updated to version 6, a copy of version 4." */
+export const noteMadeCurrent = (name: string, version: number, from: number): string =>
+  `${name} updated to version ${version}, a copy of version ${from}.`;
+
+/* Download and Open. */
+
+export const noteDownloading = (name: string): string => `Downloading ${name}…`;
+export const noteDownloaded = (name: string): string => `${name} downloaded.`;
+export const noteOpening = (name: string): string => `Opening ${name} in its app.`;
+
+/* Pictures. */
+
+export const ZOOM = "Zoom";
+export const ZOOM_IN = "Zoom in";
+export const ZOOM_OUT = "Zoom out";
+export const FIT = "Fit";
+export const ACTUAL_SIZE = "Actual size";
+/** "82%". */
+export const zoomWords = (scale: number): string => `${Math.round(scale * 100)}%`;
+/** A picture's size in pixels: "2400 × 1350". */
+export const pixelsWords = (w: number, h: number): string => `${Math.round(w)} × ${Math.round(h)}`;
+/** What a see-through picture is shown on. */
+export const BACKDROPS = { checks: "Checks", light: "Light", dark: "Dark" };
+export const backdropWords = (name: string): string => `Backdrop: ${name}`;
+export const previewNote = (name: string): string => `This is a preview. Download ${name} for the full picture.`;
+
+/* A PDF. */
+
+export const PAGES = "Pages";
+export const PAGES_AND_ZOOM = "Pages and zoom";
+export const TOGGLE_PAGES = "Show or hide the pages";
+export const PREVIOUS_PAGE = "Previous page";
+export const NEXT_PAGE = "Next page";
+export const pageLabel = (page: number): string => `Page ${page}`;
+/** "Page 3 of 24". */
+export const pageOf = (page: number, of: number): string => `Page ${page} of ${of}`;
+export const FIND_IN_PDF = "Find in this PDF";
+export const FIND = "Find";
+export const FIND_NONE = "Not found";
+export const FIND_PREVIOUS = "Previous match";
+export const FIND_NEXT = "Next match";
+export const FIND_CLOSE = "Close find";
+/** "3 of 17": which match of how many. */
+export const findCount = (nth: number, of: number): string => `${nth} of ${of}`;
+
+/* A video. */
+
+export const PLAY = "Play";
+export const PLAY_OR_PAUSE = "Play or pause";
+export const POSITION = "Position";
+export const MUTE = "Mute";
+export const UNMUTE = "Unmute";
+export const VOLUME = "Volume";
+export const SPEED = "Speed";
+export const LOOP = "Loop";
+export const FULL_SCREEN = "Full screen";
+export const LEAVE_FULL_SCREEN = "Leave full screen";
+/** "1.5×". */
+export const speedWords = (speed: number): string => `${speed}×`;
+
+/** A length of a video: "0:07", "1:02:45". */
+export function clockWords(secs: number): string {
+  const s = Math.max(0, Math.floor(Number.isFinite(secs) ? secs : 0));
+  const two = (n: number): string => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+/* What the viewer cannot show. */
+
+/** A kind of file as many of it: "Figma files", "MKV videos", "ZIP
+ *  archives". The one of it is `kindWords`. */
+export function kindsWords(kind: DriveKind, type: string): string {
+  const one = kindWords(kind, type);
+  // With no extension the kind's name stands alone, inside a sentence.
+  if (!type) return one === "File" ? "this kind of file" : `${one.toLowerCase()}${/(file|image|archive)$/i.test(one) ? "s" : " files"}`;
+  if (/ (file|image|archive)$/.test(one)) return `${one}s`;
+  const ext = type.toUpperCase();
+  const some = (what: string): string => (ext ? `${ext} ${what}` : what);
+  switch (one) {
+    case "Video":
+      return some("videos");
+    case "Audio":
+      return some("audio files");
+    case "Spreadsheet":
+      return some("spreadsheets");
+    case "Presentation":
+      return some("presentations");
+    case "Font":
+      return some("fonts");
+    case "Text":
+      return "text files";
+    default:
+      // "PDF files", "Keynote files", "DOCX text files".
+      return `${one} files`;
+  }
+}
+
+const orDownload = (mac: boolean, web: string): string => (mac ? "Open it in its app, or download it." : web);
+
+/** "Doklin can’t show Figma files. Open it in its app, or download it." */
+export const cantShow = (kind: DriveKind, type: string, mac: boolean): string =>
+  `Doklin can’t show ${kindsWords(kind, type)}. ${orDownload(mac, "Download it to open it.")}`;
+/** A video the player refused. */
+export const cantPlay = (name: string, mac: boolean): string =>
+  `This ${mac ? "Mac" : "browser"} can’t play ${name}. ${orDownload(mac, "Download it to watch it.")}`;
+/** A PDF that asks for a password. */
+export const cantUnlock = (name: string, mac: boolean): string =>
+  `${name} is locked with a password, so Doklin can’t show it. ${orDownload(mac, "Download it to open it.")}`;
+/** A file that is not what its name says, or is damaged. */
+export const cantRead = (name: string, mac: boolean): string =>
+  `Doklin can’t read ${name}. It may be damaged. ${orDownload(mac, "Download it to open it.")}`;
+/** A picture with no preview to show. */
+export const cantPreview = (name: string, mac: boolean): string =>
+  `There is no preview of ${name} yet. ${orDownload(mac, "Download it to open it.")}`;

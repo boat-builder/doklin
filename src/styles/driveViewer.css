@@ -1,0 +1,1121 @@
+/* ---------- The Drive's viewer (DriveViewer*.tsx) ----------
+   One file over the whole window: a bar, the stage, a side panel 320px
+   wide. Colours are the app's tokens (tokens.css); the two of its own are
+   the stage a file lies on and the paper a PDF's page is. It sits under the
+   app's dialogs and notices (30, 25), which a file's Details opens over it. */
+
+.dv {
+  --dv-stage: #eceae4;
+  --dv-page: #ffffff;
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  outline: none;
+}
+
+[data-theme="paper"] .dv {
+  --dv-stage: #e7e3d8;
+}
+
+[data-theme="dark"] .dv {
+  --dv-stage: #151515;
+  --dv-page: #f4f3ef;
+}
+
+.dv *,
+.dv *::before,
+.dv *::after {
+  box-sizing: border-box;
+}
+
+.dv-ic {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dv-ic.is-filled {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* ---------- Buttons ---------- */
+
+.dv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text-1);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+
+.dv-btn:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.dv-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dv-btn.is-primary {
+  border-color: transparent;
+  background: var(--link);
+  color: var(--on-fill);
+}
+
+.dv-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+[data-theme="dark"] .dv-btn.is-primary {
+  background: var(--accent);
+}
+
+[data-theme="dark"] .dv-btn.is-primary:hover:not(:disabled) {
+  background: var(--link);
+}
+
+.dv-btn.is-ghost {
+  border-color: transparent;
+  background: none;
+}
+
+.dv-btn.is-ghost:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.dv-btn.is-ghost[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+.dv-btn.is-icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.dv-btn.is-tall {
+  height: 32px;
+}
+
+.dv :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+/* ---------- The bar ---------- */
+
+.dv-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: calc(var(--bar-h) + 4px);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sheet);
+  user-select: none;
+}
+
+/* The window's own buttons sit over the bar's start (App.css, the lead). */
+.dv-bar.clears-window-buttons {
+  padding-left: 84px;
+}
+
+.dv-back {
+  padding: 0 8px 0 4px;
+  max-width: 220px;
+}
+
+.dv-back span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dv-bar-rule {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+.dv-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dv-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.dv-versions {
+  position: relative;
+  flex: none;
+}
+
+.dv-version {
+  height: 24px;
+  padding: 0 6px;
+  color: var(--text-2);
+}
+
+.dv-count {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dv-seg {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.dv-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dv-seg button.is-on {
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* The versions menu. */
+
+.dv-menu {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 300px;
+  max-height: min(420px, 70vh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.dv-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dv-menu-row:hover {
+  background: var(--hover);
+}
+
+.dv-menu-row.is-on {
+  background: var(--selection);
+}
+
+.dv-menu-row.is-more {
+  min-height: 32px;
+  justify-content: center;
+  color: var(--text-2);
+}
+
+.dv-menu-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.dv-menu-by,
+.dv-menu-size {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dv-menu-size {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.dv-menu-note {
+  padding: 10px 8px;
+  color: var(--text-2);
+}
+
+.dv-menu-note.is-error {
+  color: var(--error-ink);
+}
+
+.dv-av {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dv-pill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-wash);
+  color: var(--link);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---------- The stage and the panel ---------- */
+
+.dv-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.dv-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--dv-stage);
+}
+
+.dv-fill {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.dv-panel {
+  flex: none;
+  width: 320px;
+  overflow: hidden auto;
+  padding: 14px;
+  border-left: 1px solid var(--border);
+  background: var(--sheet);
+}
+
+/* The two round buttons: the file before and the file after. */
+
+.dv-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: var(--shadow-pop);
+  transform: translateY(-50%);
+  cursor: pointer;
+  transition: background var(--dur-fast), left var(--dur) var(--ease);
+}
+
+.dv-nav:hover {
+  background: var(--sunken);
+}
+
+.dv-nav.is-next {
+  right: 12px;
+}
+
+/* What is said over the stage: the version looked at, a preview. */
+
+.dv-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.dv-banner > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dv-banner > span:only-child {
+  padding: 4px 6px 4px 0;
+}
+
+/* What the viewer just did. Dark on every theme, as a notice is. */
+
+.dv-note {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #1f1e1d;
+  color: #ffffff;
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  animation: dv-rise var(--dur) var(--ease);
+}
+
+[data-theme="dark"] .dv-note {
+  background: #2c2c2a;
+  border: 1px solid var(--border);
+}
+
+.dv-note.is-error {
+  background: var(--error-ink);
+}
+
+[data-theme="dark"] .dv-note.is-error {
+  background: #7d2623;
+}
+
+@keyframes dv-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+}
+
+/* A file arriving. */
+
+.dv-arriving {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* Over a picture already there: a chip above the bar. */
+.dv-arriving.is-over {
+  top: auto;
+  bottom: 64px;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+}
+
+.dv-ring {
+  --dv-part: 0%;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: conic-gradient(currentColor var(--dv-part), transparent 0);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent);
+  -webkit-mask: radial-gradient(circle, transparent 4.5px, #000 5px);
+  mask: radial-gradient(circle, transparent 4.5px, #000 5px);
+}
+
+.dv-ring.is-turning {
+  background: conic-gradient(from 0deg, transparent 25%, currentColor);
+  box-shadow: none;
+  animation: dv-turn 0.8s linear infinite;
+}
+
+.dv-ring.is-large {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 36px;
+  height: 36px;
+  margin: -18px;
+  color: #ffffff;
+  -webkit-mask: radial-gradient(circle, transparent 13.5px, #000 14px);
+  mask: radial-gradient(circle, transparent 13.5px, #000 14px);
+}
+
+@keyframes dv-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* A sentence in the stage's middle. */
+
+.dv-says {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 380px;
+  max-width: calc(100% - 32px);
+  margin: auto;
+  text-align: center;
+  color: var(--text-2);
+}
+
+.dv-says p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dv-says-acts {
+  display: flex;
+  gap: 8px;
+}
+
+/* The bar under a picture and a PDF. */
+
+.dv-pillbar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.dv-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--border);
+}
+
+.dv-pill-num {
+  min-width: 44px;
+  text-align: center;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-pill-page {
+  padding: 0 4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-pill-dim {
+  padding-right: 8px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- A picture ---------- */
+
+.dv-image {
+  touch-action: none;
+  user-select: none;
+}
+
+.dv-image.can-pan {
+  cursor: grab;
+}
+
+.dv-image.is-dragging {
+  cursor: grabbing;
+}
+
+.dv-pic {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  will-change: transform;
+}
+
+/* A step of zoom glides; a pinch and a drag follow the hand. */
+.dv-pic.is-easing {
+  transition:
+    transform var(--dur) var(--ease),
+    width var(--dur) var(--ease),
+    height var(--dur) var(--ease);
+}
+
+.dv-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  -webkit-user-drag: none;
+}
+
+.dv-layer.is-waiting {
+  opacity: 0;
+}
+
+/* The small thumbnail is a few pixels wide: soft, not blocky. */
+.dv-layer.is-small {
+  filter: blur(6px);
+  transform: scale(1.04);
+}
+
+.dv-pic.is-pixels .dv-layer {
+  image-rendering: pixelated;
+}
+
+.dv-pic.on-checks {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #e4e2dc 25%, transparent 25%, transparent 75%, #e4e2dc 75%),
+    linear-gradient(45deg, #e4e2dc 25%, transparent 25%, transparent 75%, #e4e2dc 75%);
+  background-size: 20px 20px;
+  background-position:
+    0 0,
+    10px 10px;
+}
+
+.dv-pic.on-light {
+  background: #ffffff;
+}
+
+.dv-pic.on-dark {
+  background: #1b1b1a;
+}
+
+/* ---------- A PDF ---------- */
+
+.dv-pdf-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 92px;
+  overflow: hidden auto;
+  padding: 10px 6px 70px;
+  border-right: 1px solid var(--border);
+  background: var(--sheet);
+}
+
+.dv-pdf-thumb {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.dv-pdf-thumb i {
+  display: block;
+  width: 64px;
+  background: var(--dv-page);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.dv-pdf-thumb canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dv-pdf-thumb.is-on {
+  color: var(--link);
+  font-weight: 600;
+}
+
+.dv-pdf-thumb.is-on i {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.dv-pdf-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.dv-pdf-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  outline: none;
+  /* The app keeps a page where it was through a zoom itself. */
+  overflow-anchor: none;
+}
+
+.dv-pdf-pages {
+  position: relative;
+}
+
+.dv-pdf-page {
+  position: absolute;
+  overflow: hidden;
+  background: var(--dv-page);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  /* What pdf.js's text layer sizes itself by (pdf_viewer.css). */
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+
+.dv-pdf-canvas,
+.dv-pdf-canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* pdf.js's text layer, as its own stylesheet lays it out
+   (pdfjs-dist/web/pdf_viewer.css, `.textLayer`): each run of words lies,
+   unseen, where the canvas draws it, so a selection and find's marks land
+   on the drawing. */
+.dv-pdf-text {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: clip;
+  color-scheme: only light;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  user-select: text;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.dv-pdf-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.dv-pdf-text > :not(.markedContent),
+.dv-pdf-text .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.dv-pdf-text .markedContent {
+  display: contents;
+}
+
+.dv-pdf-text ::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: transparent;
+}
+
+/* Find's marks, inside a run of words. */
+.dv-pdf-text span.dv-pdf-hit {
+  position: static;
+  margin: -1px;
+  padding: 1px;
+  border-radius: 3px;
+  background: rgba(255, 214, 0, 0.42);
+  font-size: inherit;
+  transform: none;
+  scroll-margin: 96px;
+}
+
+.dv-pdf-text span.dv-pdf-hit.is-front {
+  background: rgba(255, 145, 0, 0.6);
+  box-shadow: 0 0 0 1.5px rgba(255, 145, 0, 0.9);
+}
+
+.dv-find {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text-2);
+  box-shadow: var(--shadow-pop);
+}
+
+.dv-find input {
+  width: 180px;
+  height: 28px;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  outline: none;
+}
+
+.dv .dv-find input:focus-visible {
+  outline: none;
+}
+
+.dv-find:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px var(--accent-ring),
+    var(--shadow-pop);
+}
+
+.dv-find input::placeholder {
+  color: var(--text-3);
+}
+
+.dv-find-count {
+  min-width: 56px;
+  padding: 0 6px;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---------- A video ---------- */
+
+.dv-video {
+  align-items: center;
+  justify-content: center;
+}
+
+.dv-video-box {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #000000;
+  color: #ffffff;
+}
+
+.dv-video-box.is-full {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.dv-video-box.is-idle {
+  cursor: none;
+}
+
+.dv-video-box video,
+.dv-video-poster {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.dv-video-box .dv-arriving.is-over {
+  bottom: 50%;
+  border-color: transparent;
+  background: rgba(0, 0, 0, 0.66);
+  color: #ffffff;
+  box-shadow: none;
+  transform: translate(-50%, 50%);
+}
+
+.dv-video-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+
+.dv-video-play:hover {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.dv-video-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.66);
+  transition: opacity var(--dur-slow);
+}
+
+.dv-video-box.is-idle .dv-video-bar:not(:focus-within) {
+  opacity: 0;
+}
+
+.dv-video-time {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dv-vbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.dv-vbtn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dv-vbtn.is-on {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.dv-video-box :is(button, input):focus-visible {
+  outline-color: rgba(255, 255, 255, 0.8);
+}
+
+/* The position and the volume: a thin track, filled as far as it has got. */
+.dv-range {
+  --dv-part: 0%;
+  flex: 1;
+  min-width: 60px;
+  height: 16px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.dv-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #ffffff var(--dv-part), rgba(255, 255, 255, 0.3) var(--dv-part));
+}
+
+.dv-range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #ffffff var(--dv-part), rgba(255, 255, 255, 0.3) var(--dv-part));
+}
+
+.dv-range::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.dv-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+/* The volume opens beside Mute when the pointer or focus is there. */
+.dv-video-sound {
+  display: inline-flex;
+  align-items: center;
+}
+
+.dv-range.is-volume {
+  flex: none;
+  width: 0;
+  min-width: 0;
+  opacity: 0;
+  transition:
+    width var(--dur) var(--ease),
+    opacity var(--dur);
+}
+
+.dv-video-sound:hover .dv-range.is-volume,
+.dv-video-sound:focus-within .dv-range.is-volume {
+  width: 64px;
+  margin: 0 6px 0 2px;
+  opacity: 1;
+}
+
+/* ---------- What cannot be shown here ---------- */
+
+.dv-none {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 360px;
+  max-width: 100%;
+  margin: auto;
+  padding: 16px;
+  text-align: center;
+}
+
+.dv-none .drive-thumb {
+  width: 120px;
+  background: var(--raised);
+}
+
+.dv-none-name {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dv-none-kind,
+.dv-none p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.dv-none-acts {
+  display: flex;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dv-pic.is-easing,
+  .dv-nav,
+  .dv-note {
+    transition: none;
+    animation: none;
+  }
+}

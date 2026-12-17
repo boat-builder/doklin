@@ -978,7 +978,7 @@ shared on its own: everyone has it.
   Label "Share with", the people it is shared with below, the owner tagged
   "you · owner", each other person with **Stop sharing**. **Cancel**,
   **Share**. Stopping asks: "Stop sharing Partner kit with Maya?" "It leaves
-  her Shared with me. Versions she uploaded stay in each file's history."
+  their Shared with me. Versions they uploaded stay in each file's history."
   **Cancel**, **Stop sharing**.
 - **Share…** is offered in a My files, a private library and a shared
   folder, never in Library, where a file's Access line says "Everyone in
