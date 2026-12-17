@@ -60,7 +60,7 @@ import type {
 import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
-import Drive from "./Drive";
+import Drive from "./DriveView";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";

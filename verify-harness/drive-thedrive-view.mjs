@@ -1,5 +1,5 @@
 // Drives the REAL Drive view in Chromium (drive-thedrive-view.html mounts
-// src/Drive.tsx and src/DriveSidebar.tsx over a Drive held in memory): the
+// src/DriveView.tsx and src/DriveSidebar.tsx over a Drive held in memory): the
 // places, a folder as grid and as list, the panel and its versions, Make
 // current, the keys, rename, New folder, delete and Undo, a move inside a
 // section and the question before one to another, files dropped on the

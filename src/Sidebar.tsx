@@ -1175,7 +1175,7 @@ export default function Sidebar({
   // so the subscription outlives the renders a drag causes.
   const onFileDragRef = useRef<((drag: FileDrag) => void) | null>(null);
   useEffect(() => {
-    // In Drive, files dragged in are the Drive's to take (Drive.tsx).
+    // In Drive, files dragged in are the Drive's to take (DriveView.tsx).
     onFileDragRef.current = onBringIn && !inDrive
       ? (drag) => {
           if (drag.type !== "leave") {

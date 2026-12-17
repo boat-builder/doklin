@@ -1,5 +1,5 @@
 // What a window's Drive view holds between its two halves: the places in the
-// sidebar (DriveSidebar.tsx) and the folder beside them (Drive.tsx) are
+// sidebar (DriveSidebar.tsx) and the folder beside them (DriveView.tsx) are
 // mounted apart, and both read this. One per window, for the workspace the
 // window shows.
 //

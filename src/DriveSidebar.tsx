@@ -4,7 +4,7 @@
 // with its count (docs/drive-plan.md, *What the apps show*).
 //
 // A row is also somewhere to move to: a drag in the folder beside it finds
-// the row under the pointer by `data-drive-into` (Drive.tsx).
+// the row under the pointer by `data-drive-into` (DriveView.tsx).
 
 import { useMemo, useState } from "react";
 import { DriveIcon, type DriveIconName } from "./DriveIcons";

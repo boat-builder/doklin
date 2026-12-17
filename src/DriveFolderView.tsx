@@ -4,7 +4,7 @@
 // a file with a version its reader has not opened a dot before its name; a
 // shared folder or file the people mark.
 //
-// One list box whatever the view: the folder beside it (Drive.tsx) holds
+// One list box whatever the view: the folder beside it (DriveView.tsx) holds
 // the selection and answers the keys, and finds what is under a drag by the
 // `data-drive-*` attributes written here.
 

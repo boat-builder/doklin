@@ -1,5 +1,5 @@
 /* ---------- The Drive ----------
-   The Drive view (Drive.tsx and its friends) and its places in the sidebar
+   The Drive view (DriveView.tsx and its friends) and its places in the sidebar
    (DriveSidebar.tsx). Rules here consume tokens (tokens.css); a
    theme-specific literal is a bug. Meta text people read takes --text-2;
    --text-3 is for decoration alone. */

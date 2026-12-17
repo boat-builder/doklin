@@ -1,4 +1,4 @@
-// Mounts the REAL Drive view (src/Drive.tsx) and its places
+// Mounts the REAL Drive view (src/DriveView.tsx) and its places
 // (src/DriveSidebar.tsx) in the app's own frame, over a pretend workspace
 // held in memory, to try it by hand and from drive-thedrive-view.mjs: a
 // Library with folders and files of every kind, a private library, My files
@@ -28,7 +28,7 @@ import {
   type DriveUploadJob,
   type DriveVersion,
 } from "../src/drive";
-import Drive from "../src/Drive";
+import Drive from "../src/DriveView";
 import DriveSidebar from "../src/DriveSidebar";
 import { DriveIcon } from "../src/DriveIcons";
 
