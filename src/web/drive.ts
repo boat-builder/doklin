@@ -608,7 +608,7 @@ export function driveOf(limits: () => DriveLimits | undefined, workspace: () => 
         input.addEventListener("cancel", () => chosen(null));
         input.click();
       }),
-    held: async (file) => ({ name: file.name, size: file.size, handle: file }),
+    held: async (_root, file) => ({ name: file.name, size: file.size, handle: file }),
     onDrag(cb) {
       // The page's own drags (a tab, a row of the tree) carry no files.
       let inside = 0;

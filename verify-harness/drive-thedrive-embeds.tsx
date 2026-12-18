@@ -350,7 +350,7 @@ const drive = {
     dragHeard.add(cb);
     return () => dragHeard.delete(cb);
   },
-  held: async (file: File) => {
+  held: async (_root: string, file: File) => {
     calls.push({ name: "held", args: [file.name, file.size] });
     return { name: file.name, size: file.size, handle: file };
   },

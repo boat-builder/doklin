@@ -91,7 +91,7 @@ pub use drive::{
     cloud_drive_make_current, cloud_drive_open, cloud_drive_remove_thread, cloud_drive_resolve, cloud_drive_places, cloud_drive_read, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
     cloud_drive_set_limits, cloud_drive_share, cloud_drive_share_delete, cloud_drive_share_member,
     cloud_drive_share_place, cloud_drive_share_rename, cloud_drive_share_restore,
-    cloud_drive_state, cloud_drive_storage, cloud_drive_upload, cloud_drive_upload_answer,
+    cloud_drive_state, cloud_drive_storage, cloud_drive_hold, cloud_drive_upload, cloud_drive_upload_answer,
     cloud_drive_upload_cancel, cloud_drive_upload_pause, cloud_drive_uploads, cloud_drive_versions,
 };
 pub use config::device_display_name;

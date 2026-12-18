@@ -875,13 +875,14 @@ const drive: Drive = {
     const items = listOf<{ path: string; kind: string }>(await invoke<unknown>("file_entries", { paths }).catch(() => []));
     return items.filter((item) => item.kind === "file").map((item) => sourceAt(item.path));
   },
-  // `cloud_drive_hold` (src-tauri/src/cloud.rs): the bytes kept as a file
-  // of the app's own, whose path it answers, until the upload it is for
-  // has ended.
-  held: async (file) => {
-    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+  // `cloud_drive_hold` (src-tauri/src/cloud.rs): the bytes, as the
+  // request's own body, kept as a file of the app's own until the upload
+  // they are for has ended; it answers the file's path.
+  held: async (root, file) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
     try {
-      return sourceAt(await invoke<string>("cloud_drive_hold", { name: file.name, bytes }));
+      const headers = { root: encodeURIComponent(root), name: encodeURIComponent(file.name) };
+      return sourceAt(await invoke<string>("cloud_drive_hold", bytes, { headers }));
     } catch (e) {
       throw new Error(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
     }

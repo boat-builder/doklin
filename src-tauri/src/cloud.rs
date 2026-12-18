@@ -1008,6 +1008,25 @@ pub(crate) async fn cloud_drive_open_in_app(
     Ok(told)
 }
 
+/// Keep a file the page was handed (one pasted into a note, a screenshot
+/// among them) for its upload: the bytes are the request's own body, the
+/// workspace and the file's name its `root` and `name` headers, each
+/// percent-encoded. Answers the path `cloud_drive_upload` takes.
+#[tauri::command]
+pub(crate) fn cloud_drive_hold(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("That file came without its bytes, so it can't be uploaded.".to_string());
+    };
+    let header = |key: &str| -> Result<String, String> {
+        let raw = request.headers().get(key).and_then(|v| v.to_str().ok()).unwrap_or("");
+        url::form_urlencoded::parse(format!("v={}", raw.replace('+', "%2B")).as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+            .ok_or_else(|| "That file came without its name, so it can't be uploaded.".to_string())
+    };
+    cloud::cloud_drive_hold(&core(&app)?, header("root")?, header("name")?, bytes)
+}
+
 /// The file an upload on this device is sending, let into the web view's
 /// asset protocol (that file alone) so the question that shows "yours"
 /// beside theirs can draw it: its path, or none when there is no such

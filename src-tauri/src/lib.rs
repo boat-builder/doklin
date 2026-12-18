@@ -2058,6 +2058,7 @@ pub fn run() {
             cloud::cloud_drive_read,
             cloud::cloud_drive_open_in_app,
             cloud::cloud_drive_upload_picture,
+            cloud::cloud_drive_hold,
             cloud::cloud_banners,
             cloud::cloud_set_banners,
             cloud::cloud_publish,

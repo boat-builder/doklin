@@ -45,6 +45,9 @@ const RETRY_MOST: Duration = Duration::from_secs(60);
 const RESTARTS: u32 = 3;
 
 const FILE: &str = "uploads.json";
+/// Where files handed over as bytes are kept for their uploads (`hold`):
+/// one folder each, removed when its upload leaves the list.
+const HELD: &str = "held";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -140,7 +143,21 @@ impl Queue {
             job.stalled = None;
             job.path = crate::paths::resolved(&job.path);
         }
+        // What was held for an upload no longer in the list goes.
+        if let Ok(entries) = std::fs::read_dir(dir.join(HELD)) {
+            for entry in entries.flatten() {
+                let kept = entry.path();
+                if !jobs.iter().any(|job| Path::new(&job.path).starts_with(&kept)) {
+                    let _ = std::fs::remove_dir_all(&kept);
+                }
+            }
+        }
         Queue { path, jobs, flying: Arc::new(AtomicU64::new(0)) }
+    }
+
+    /// The folder `hold` keeps files in.
+    fn held_dir(&self) -> PathBuf {
+        self.path.with_file_name(HELD)
     }
 
     /// Written down with each file's path relative to the app's folder,
@@ -186,6 +203,30 @@ impl Drop for CancelOnDrop {
 
 impl<W: DriveWire> Drive<W> {
     /* ---------- The list ---------- */
+
+    /// Keep `bytes` as a file called `name` for an upload (a file pasted
+    /// into a note, a screenshot among them: *Files in notes*), and answer
+    /// its path. It is removed when the upload it is for leaves the list.
+    pub(crate) fn hold(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+        if name.is_empty() || name == "." || name == ".." {
+            return Err("That file has no name, so it can't be uploaded.".to_string());
+        }
+        let dir = lock(&self.queue).held_dir().join(random_id("h"));
+        let path = dir.join(name);
+        std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(&path, bytes))
+            .map_err(|e| format!("{} couldn't be kept for its upload: {}.", name, e))?;
+        Ok(path.to_string_lossy().to_string())
+    }
+
+    /// A job left the list: what was held for it goes.
+    fn let_go(&self, job: &UploadJob) {
+        let held = lock(&self.queue).held_dir();
+        if let Some(dir) = Path::new(&job.path).parent().filter(|dir| dir.parent() == Some(held.as_path())) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 
     /// The uploads, the one under way with its bytes in flight counted.
     pub(crate) fn jobs(&self) -> Vec<UploadJob> {
@@ -371,6 +412,7 @@ impl<W: DriveWire> Drive<W> {
         // The domain drops its parts now; one it does not hear of is dropped
         // by its sweep.
         if let Some(job) = job {
+            self.let_go(&job);
             for upload in job.upload.iter().map(|u| u.id.clone()).chain(job.stale.clone()) {
                 self.drop_upload(&job.space, &upload).await;
             }
@@ -474,6 +516,7 @@ impl<W: DriveWire> Drive<W> {
                     };
                     self.tell();
                     if let Some(job) = job {
+                        self.let_go(&job);
                         self.events.emit_json(
                             EV_DRIVE_UPLOADED,
                             json!({ "root": self.root, "job": job, "committed": committed }),

@@ -1744,6 +1744,13 @@ pub async fn cloud_drive_upload(
     drive.add(space, path, file, folder, name, if_rev, keep_both, restore, reserve).await
 }
 
+/// Keep `bytes` as a file called `name` for an upload (a file pasted into a
+/// note): its path, which `cloud_drive_upload` takes. It is removed when its
+/// upload leaves the list.
+pub fn cloud_drive_hold(core: &Arc<Core>, root: String, name: String, bytes: &[u8]) -> Result<String, String> {
+    drive_of(core, &root)?.hold(&name, bytes)
+}
+
 /// The uploads on this device: under way, waiting, paused, asking, failed.
 pub fn cloud_drive_uploads(core: &Arc<Core>, root: String) -> Result<Vec<UploadJob>, String> {
     Ok(drive_of(core, &root)?.jobs())

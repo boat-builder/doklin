@@ -766,7 +766,7 @@ export interface Drive {
    *  pasted into a note, a screenshot among them), as something `upload`
    *  can read: a browser's is the `File` itself, a Mac keeps a copy of it
    *  for the upload (*Files in notes*). */
-  held(file: File): Promise<DriveSource>;
+  held(root: string, file: File): Promise<DriveSource>;
 
   /** A version, ready to show in an `<img>` or a `<video>`: downloaded
    *  first where this device keeps a copy (`onLoading`). */

@@ -676,3 +676,23 @@ async fn a_files_comments_are_read_written_resolved_and_removed_and_a_comment_ke
     let gone = drive.change::<DriveThreadRemoved>("DELETE", "drive/comments/c-00000000000f", None).await;
     assert!(matches!(gone, Ok(Told::Refused(r)) if r.code == "gone"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_file_handed_over_as_bytes_is_kept_until_its_upload_leaves_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let wire = FakeWire::default();
+    wire.with(|fake| fake.part_bytes = 4);
+    let Bench { drive, .. } = bench(dir.path(), &wire);
+    assert!(drive.hold("", b"x").is_err(), "a file with no name is refused in words");
+    let path = drive.hold("Screenshot 1.png", b"a picture").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"a picture");
+    let job = drive.add(String::new(), path.clone(), None, Some(String::new()), None, None, true, false, false).await.unwrap().done();
+    drive.cancel(&job.id).await.unwrap();
+    assert!(!Path::new(&path).parent().unwrap().exists(), "cancelled, what was held for it goes");
+    // One the list no longer names goes when the list is read again.
+    let left = drive.hold("left.png", b"left").unwrap();
+    drive.stop();
+    let again = bench(dir.path(), &wire);
+    assert!(!Path::new(&left).exists());
+    again.drive.stop();
+}

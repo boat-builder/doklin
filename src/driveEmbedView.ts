@@ -861,7 +861,8 @@ export function configureEmbedPaste(ctx: Ctx): void {
       if (view.state.selection.$from.parent.type.spec.code) return false;
       if ((data?.getData("text/plain") ?? "").trim() !== "" || (data?.getData("text/html") ?? "").trim() !== "") return false;
       const at = view.state.selection.from;
-      void Promise.all(files.map((file) => drive.held(file))).then(
+      const root = driveLinks.home()!.root;
+      void Promise.all(files.map((file) => drive.held(root, file))).then(
         (sources) => uploadFilesAt(view, at, sources),
         (e) => say(view, e),
       );
