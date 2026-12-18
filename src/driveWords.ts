@@ -66,6 +66,9 @@ const TYPE_NAMES: Record<string, string> = {
   sketch: "Sketch file",
   psd: "Photoshop file",
   ai: "Illustrator file",
+  doc: "Word document",
+  docx: "Word document",
+  pages: "Pages document",
 };
 /** Extensions that are not written all in capitals. */
 const TYPE_CASE: Record<string, string> = { webp: "WebP", jpg: "JPEG", jpeg: "JPEG" };
@@ -89,7 +92,7 @@ export function kindWords(kind: DriveKind, type: string): string {
     case "design":
       return ext ? `${ext} design file` : "Design file";
     case "text":
-      return ext ? `${ext} text` : "Text";
+      return ext ? `${ext} file` : "Document";
     case "sheet":
       return "Spreadsheet";
     case "slides":
@@ -489,8 +492,8 @@ export function clockWords(secs: number): string {
 export function kindsWords(kind: DriveKind, type: string): string {
   const one = kindWords(kind, type);
   // With no extension the kind's name stands alone, inside a sentence.
-  if (!type) return one === "File" ? "this kind of file" : `${one.toLowerCase()}${/(file|image|archive)$/i.test(one) ? "s" : " files"}`;
-  if (/ (file|image|archive)$/.test(one)) return `${one}s`;
+  if (!type) return one === "File" ? "this kind of file" : `${one.toLowerCase()}${/(file|image|archive|document)$/i.test(one) ? "s" : " files"}`;
+  if (/ (file|image|archive|document)$/.test(one)) return `${one}s`;
   const ext = type.toUpperCase();
   const some = (what: string): string => (ext ? `${ext} ${what}` : what);
   switch (one) {
@@ -504,10 +507,8 @@ export function kindsWords(kind: DriveKind, type: string): string {
       return some("presentations");
     case "Font":
       return some("fonts");
-    case "Text":
-      return "text files";
     default:
-      // "PDF files", "Keynote files", "DOCX text files".
+      // "PDF files", "Keynote files".
       return `${one} files`;
   }
 }

@@ -94,6 +94,19 @@ const calls = (page, name) => page.evaluate((n) => window.__viewer.calls.filter(
 const text = (page, sel) => page.locator(sel).first().innerText();
 const count = (page) => text(page, ".dv-count");
 const zoom = (page) => text(page, ".dv-pill-num");
+// The zoom once the scroll box has stopped changing size: a fit follows the
+// box, so a read straight after the rail comes or goes can see the old width.
+async function steadyZoom(page) {
+  let last = await zoom(page);
+  await poll(async () => {
+    await settle(150);
+    const now = await zoom(page);
+    const same = now === last;
+    last = now;
+    return same;
+  });
+  return last;
+}
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}viewer-${name}.png` });
 
 /* ---------- A browser ---------- */
@@ -241,7 +254,7 @@ await attempt("↓ and ↑ go a page, and the rail follows and hides", async () 
 });
 
 await attempt("a PDF zooms and fits, sharp at each", async () => {
-  const fitted = await zoom(page);
+  const fitted = await steadyZoom(page);
   await page.keyboard.press("+");
   await settle(500);
   const more = await zoom(page);
