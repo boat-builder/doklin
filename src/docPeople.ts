@@ -19,7 +19,6 @@
 // (engine/src/cloud/mentions.rs, held to the fixture's `find`): change it
 // with them.
 
-import type { DirectoryPerson } from "./cloud";
 import type { EntityMeta, PersonRecord } from "./metaFile";
 
 /** A person of the workspace, as its directory lists them. `gone`: removed,
@@ -27,8 +26,12 @@ import type { EntityMeta, PersonRecord } from "./metaFile";
  *  person: nothing here is handed one. */
 export type Person = { id: string; name: string; gone: boolean };
 
-/** The people of a directory, for mentions: no agent is one. */
-export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
+/** The people of a directory (`DirectoryPerson`, src/cloud.ts, which the
+ *  worker that imports this file cannot reach), for mentions: no agent is
+ *  one. */
+export const peopleOf = (
+  directory: { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean }[],
+): Person[] =>
   directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
 /**
