@@ -8,6 +8,7 @@
 /* ---------- The Drive view: places, folders, the panel, uploads, questions ---------- */
 
 import { DELETED_KEPT_MS } from "../cloud-worker/src/layout";
+import limitsSource from "../cloud-worker/src/limits.ts?raw";
 import type { DriveKind } from "./drive";
 import { bytes } from "./usageWords";
 
@@ -131,7 +132,7 @@ export const REFRESH = "Refresh";
 export const VIEW_LABEL = "View";
 export const VIEW_GRID = "Grid";
 export const VIEW_LIST = "List";
-export const COLUMNS = { name: "Name", version: "Version", size: "Size", updated: "Updated", by: "By" };
+export const COLUMNS = { name: "Name", tags: "Tags", version: "Version", size: "Size", updated: "Updated", by: "By" };
 export const EMPTY_TITLE = "Nothing here yet";
 export const EMPTY_LINE = "Drop files anywhere in this window, or choose Upload.";
 export const FOLDER_KIND = "Folder";
@@ -644,6 +645,136 @@ export const notMention = (name: string, why: string): string =>
   why === "" ? `@${name} is not a mention.` : `@${name} is not a mention: ${why}`;
 /** Somebody picked in the `@` list who cannot open the file. */
 export const cantOpenFile = (name: string): string => `${name} can't open this file, so the mention won't reach them.`;
+
+/* ---------- Tags, descriptions and search (phase 17) ----------
+   What the Drive says of a file's description and tags, of the filter bar
+   under a folder's header and of the workspace's search (docs/drive-plan.md,
+   *Tags, descriptions and search*, *What the apps show*). A tag's chips,
+   menus and dialogs say the documents' own words (TagsRow.tsx,
+   TagDialogs.tsx); these are the Drive's.
+
+   CHANGE BOTH: every word of this block is the iPhone's too
+   (ios/DoklinKit/Sources/DoklinKit/Models/DriveWords.swift), down to the
+   line that ends it. `SEARCH_OFFLINE` is the engine's as well
+   (engine/src/cloud/drive.rs): change all three. */
+
+/** The longest description, in characters: the worker's, parsed from its
+ *  one source (`DRIVE_DESC_MAX`, cloud-worker/src/limits.ts). */
+export const DESC_MAX = Number(/DRIVE_DESC_MAX = ([\d_]+)/.exec(limitsSource)?.[1].replace(/_/g, ""));
+
+/* A file's description. */
+
+export const ADD_DESCRIPTION = "Add a description";
+export const EDIT_DESCRIPTION = "Edit the description";
+/** Over the box a description is written in. */
+export const DESCRIPTION_LABEL = "What this file is, for people, agents and search";
+export const SAVE = "Save";
+/** Under the box: "86 of 1,000". */
+export const descriptionCount = (chars: number): string => `${count(chars)} of ${count(DESC_MAX)}`;
+
+/* A file's tags, and its Info. */
+
+export const TAGS = "Tags";
+export const CREATED = "Created";
+export const EDITED = "Edited";
+/** Under Created's time: "by you", "by Maya". */
+export const factBy = (who: string): string => `by ${who === "You" ? "you" : who}`;
+/** Under Edited's: "by Maya · version 5". */
+export const factByVersion = (who: string, version: number): string => `${factBy(who)} · version ${version}`;
+/** Somebody put in a person tag of a file: "Maya Chen is told once." */
+export const toldOnce = (names: string[]): string => `${listed(names)} ${names.length === 1 ? "is" : "are"} told once.`;
+/** In a person tag's menu, beside somebody who cannot open the file. */
+export const CANT_OPEN_FILE_HINT = "can't open this file";
+
+/* The filter bar. */
+
+export const FILTER_LABEL = "Filter files";
+/** The box's hint, and what it is called: "Filter Brand". */
+export const filterHint = (folder: string): string => `Filter ${folder}`;
+export const FILTER_TYPE = "Type";
+export const FILTER_TAG = "Tag";
+export const FILTER_PERSON = "Person";
+export const FILTER_EDITED = "Edited";
+export const ANY_TYPE = "Any type";
+export const ANY_TAGS = "Any tags";
+export const ANY_VALUE = "Any value";
+export const ANY_DAY = "Any day";
+export const ANYONE = "Anyone";
+export const ANY_TIME = "Any time";
+export const FILTER_ME = "Me";
+export const LAST_EDITED_BY = "Last edited by";
+export const LAST_EDITED = "Last edited";
+export const FILTER_AGENTS = "Agents";
+/** A date tag's two spans. */
+export const DAY_TODAY_OR_BEFORE = "Today or before";
+export const DAY_NEXT_7 = "Next 7 days";
+/** When a file was last edited, as the Edited chip offers it. */
+export const EDITED_SPANS = { today: "Today", week: "Last 7 days", month: "Last 30 days" };
+/** A kind of file as the Type chip lists it. */
+export const KIND_NAMES: Record<DriveKind, string> = {
+  image: "Images",
+  vector: "Vector images",
+  pdf: "PDFs",
+  video: "Videos",
+  audio: "Audio",
+  design: "Design files",
+  text: "Text files",
+  sheet: "Spreadsheets",
+  slides: "Presentations",
+  archive: "Archives",
+  font: "Fonts",
+  file: "Other files",
+};
+/** A chip that filters: "Type: Images", "Status: Final", "Status: any",
+ *  "Edited by Maya", "Edited by me", "Edited: last 7 days". */
+export const typeChip = (kind: string): string => `${FILTER_TYPE}: ${kind}`;
+export const tagChip = (name: string, value: string | null): string => `${name}: ${value ?? "any"}`;
+export const personChip = (who: string): string => `Edited by ${who === FILTER_ME ? "me" : who}`;
+export const editedChip = (span: string): string => `${FILTER_EDITED}: ${span.toLowerCase()}`;
+/** A chip's ×: "Clear Type". */
+export const clearFilter = (name: string): string => `Clear ${name}`;
+/** "3 files", "1 file"; with more past the page, "100 files and 12 more". */
+export const foundCount = (n: number, more = 0): string =>
+  more > 0 ? `${filesWords(n)} and ${count(more)} more` : filesWords(n);
+export const SCOPE_LABEL = "Where to look";
+/** The folder's own half of the switch: "Brand and its folders", and at a
+ *  section's top "All of Library". */
+export const scopeHere = (name: string, top: boolean): string => (top ? `All of ${name}` : `${name} and its folders`);
+export const WHOLE_DRIVE = "The whole Drive";
+export const CLEAR_FILTERS = "Clear filters";
+export const NO_MATCH = "No file here matches.";
+/** Under it: where nothing was found. `folder` null: the whole Drive. */
+export const noMatchLine = (folder: string | null): string =>
+  folder === null ? "Nothing in the Drive has all of these." : `Nothing in ${folder} or its folders has all of these.`;
+export const LOOK_WHOLE_DRIVE = "Look in the whole Drive";
+/** A found file's menu: its folder, with it selected. */
+export const SHOW_IN_FOLDER = "Show in its folder";
+
+/* The workspace's search. */
+
+export const SEARCH_BACK = "Search";
+/** Over the box. */
+export const SEARCH_HINT = "Documents and Drive files, by name, words or a tag";
+export const SEARCH_WHAT = "What to search";
+export const SEARCH_ALL = "All";
+export const SEARCH_DOCUMENTS = "Documents";
+export const SEARCH_DRIVE = "Drive";
+/** "3 documents and 2 Drive files". */
+export const searchSummary = (documents: number, files: number): string =>
+  `${plural(documents, "document")} and ${count(files)} Drive ${files === 1 ? "file" : "files"}`;
+/** A found file's place: "Library / Brand · v5 · 24 KB". */
+export const foundPlace = (place: string, version: number, size: number): string => `${place} · ${fileMeta(version, size)}`;
+/** And who edited it last: "Edited 12 min ago by Maya", "… by you". */
+export const foundEdited = (when: string, who: string): string => `${EDITED} ${when} ${factBy(who)}`;
+/** Under the Drive's group, past its page: "12 more Drive files match; a longer search narrows it". */
+export const foundMore = (more: number): string =>
+  `${count(more)} more Drive ${more === 1 ? "file matches" : "files match"}; a longer search narrows it`;
+/** Under the results. */
+export const SEARCH_DRIVE_NOTE = "A Drive file is found by its name, its description and its tags. Words inside a file are not read.";
+/** Where the domain cannot be reached: documents are searched on the device. */
+export const SEARCH_OFFLINE = "Drive files can't be searched offline.";
+
+/* The end of the block the iPhone says too. */
 
 /* ---------- The Cloud panel ---------- */
 

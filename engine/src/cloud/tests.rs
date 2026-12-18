@@ -9746,6 +9746,30 @@ async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
     assert_eq!(page.items[0].text, "Alice mentioned you in a document in Library", "a document's is as it was");
 }
 
+/// A person tag of a Drive file is named by the row too: the documents'
+/// sentence with the file's name, "a file" where the worker named none, and
+/// the file to open in the viewer.
+#[tokio::test]
+async fn a_person_tag_of_a_drive_file_is_named_by_its_file_and_says_which_to_open() {
+    let be = fake_worker();
+    let alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let writer = member_of(&alice);
+    be.lock().unwrap().drive_names.insert("d-0a1b2c3d4e5f".into(), "logo.svg".into());
+    for file in ["d-0a1b2c3d4e5f", "d-00000000000f"] {
+        let mut b = be.lock().unwrap();
+        b.tell(ADA, NotificationKind::Tagged, &writer, "", Some(file));
+        b.told.last_mut().unwrap().tag = Some("Owner".into());
+    }
+    let page = ada.notifications(None).await.unwrap();
+    let (gone, logo) = (&page.items[0], &page.items[1]);
+    assert_eq!(logo.text, "Alice made you Owner of “logo.svg”");
+    assert_eq!((logo.kind, logo.name.as_deref(), logo.path.as_deref()), (NotificationKind::Tagged, Some("logo.svg"), None));
+    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: "d-0a1b2c3d4e5f".into() }));
+    assert_eq!(gone.text, "Alice made you Owner of a file in Library", "a row the worker named nothing says where");
+}
+
 /// The count rides the poll, and nothing else asks for it. A database that
 /// cannot answer changes nothing; a mark made here shows at once; and what
 /// this person can no longer open is out of the count, and back with it.

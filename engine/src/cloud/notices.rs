@@ -178,7 +178,8 @@ impl Notices {
 /// document no name: the row says its section until a pass has brought it.
 /// A private library left with nobody is not here at all, and is named by
 /// the row itself. None for a kind this app does not know. A mention on a
-/// Drive file is named by the row: "Sherin mentioned you on logo.svg"
+/// Drive file, and a person tag of one, are named by the row: "Sherin
+/// mentioned you on logo.svg", "Sherin made you Owner of “logo.svg”"
 /// (`notificationText`, `onFile`, cloud-worker/src/notificationWords.ts). A
 /// browser names one the same way (`named`, src/web/workspace.ts): change
 /// both.
@@ -186,10 +187,11 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
     let kind = row.kind()?;
     let section = naming.sections.get(&row.space);
     let library = section.is_some_and(|section| section.library);
-    // A mention in a comment on a Drive file: its `file` a `d-` id, its
-    // name the worker's (docs/drive-plan.md, *Comments*).
+    // A mention in a comment on a Drive file, or a person tag of one: its
+    // `file` a `d-` id, its name the worker's (docs/drive-plan.md,
+    // *Comments* and *Tags, descriptions and search*).
     let drive = match (kind, row.file.as_deref()) {
-        (NotificationKind::Mention, Some(file)) if super::link::is_drive_file(file) => {
+        (NotificationKind::Mention | NotificationKind::Tagged, Some(file)) if super::link::is_drive_file(file) => {
             Some(NotificationDrive { space: row.space.clone(), file: file.to_string() })
         }
         _ => None,
@@ -213,6 +215,9 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
     // A `tagged` one says its tag; the worker always gives one.
     let made = row.tag.as_deref().map_or_else(|| "named you on".to_string(), |tag| format!("made you {tag} of"));
     let text = match (kind, &name, &section) {
+        (NotificationKind::Tagged, Some(name), _) if drive.is_some() => format!("{by} {made} “{name}”"),
+        (NotificationKind::Tagged, None, Some(section)) if drive.is_some() => format!("{by} {made} a file in {section}"),
+        (NotificationKind::Tagged, None, None) if drive.is_some() => format!("{by} {made} a file"),
         (_, Some(name), _) if drive.is_some() => format!("{by} mentioned you on {name}"),
         (_, None, Some(section)) if drive.is_some() => format!("{by} mentioned you on a file in {section}"),
         (_, None, None) if drive.is_some() => format!("{by} mentioned you on a file"),

@@ -36,6 +36,8 @@ export const DRIVE_ICON_PATHS = {
   check: "M3.5 8.5l3 3 6-7",
   link: "M6.6 9.4l2.8-2.8 M7.2 4.6l.9-.9a2.6 2.6 0 013.7 3.7l-.9.9 M8.8 11.4l-.9.9a2.6 2.6 0 01-3.7-3.7l.9-.9",
   doc: "M4 2h5l3 3v9H4z M9 2v3h3 M6 8.5h4 M6 11h2.5",
+  search: "M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9z M10.5 10.5L14 14",
+  caret: "M4 6l4 4 4-4",
 } as const;
 
 export type DriveIconName = keyof typeof DRIVE_ICON_PATHS;

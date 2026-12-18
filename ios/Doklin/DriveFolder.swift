@@ -102,6 +102,13 @@ final class DriveListingModel {
 /// A tap opens a folder over this one and a file in the viewer, with the
 /// folder's files to step through. A long press is the row's menu. **+**
 /// adds from the Photo Library or Files, or makes a folder.
+///
+/// Under the title a search box ("Search Brand") and one row of chips: where
+/// to look (In Brand), Type, Tag, Person, Edited — each a sheet
+/// (`DriveFilterChips`, `DriveFilterSheet`). With words or a pick the
+/// folder shows what the domain found in it and everything beneath it,
+/// flat, each file with its place (`DriveFindModel`, `DriveFoundFiles`);
+/// the first chip widens it to the whole Drive. Nothing of it is kept.
 struct DriveFolderScreen: View {
     let workspace: Workspace
     let space: String
@@ -120,6 +127,10 @@ struct DriveFolderScreen: View {
     @State private var acting = DriveActing()
     @State private var viewing: DriveViewing?
     @State private var pick: DrivePick?
+    /// The folder's search: its words, its chips, what they found.
+    @State private var find: DriveFindModel
+    /// The chip whose sheet is up.
+    @State private var asking: DriveFilterAsk?
 
     init(workspace: Workspace, space: String, folder: String, name: String) {
         self.workspace = workspace
@@ -127,6 +138,7 @@ struct DriveFolderScreen: View {
         self.folder = folder
         self.name = name
         _model = State(initialValue: DriveListingModel(drive: workspace.drive, space: space, folder: folder))
+        _find = State(initialValue: DriveFindModel(drive: workspace.drive, space: space, folder: folder))
     }
 
     /// The folder's name now: the listing's, once it has said.
@@ -152,45 +164,78 @@ struct DriveFolderScreen: View {
         let items = model.items
         let arriving = self.arriving
         let names = DriveNames(workspace)
-        ScrollView {
-            if model.loaded, !(items.isEmpty && arriving.isEmpty) {
-                Group {
-                    if isList {
-                        list(items, arriving, names: names)
-                    } else {
-                        grid(items, arriving)
-                    }
+        let finding = find.filter.isActive
+        shown(items, arriving, names: names, finding: finding)
+            .background(Theme.canvas)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar { tools }
+            .searchable(text: $find.filter.text, placement: .navigationBarDrawer(displayMode: .always), prompt: DriveWords.searchIn(title))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .refreshable { await refresh() }
+            .task { await read() }
+            // Not a search a keystroke: wait until the typing pauses.
+            .task(id: find.filter) {
+                if find.filter.isActive { try? await Task.sleep(nanoseconds: 250_000_000) }
+                guard !Task.isCancelled else { return }
+                await search()
+            }
+            .onChange(of: workspace.drive.changes) { _, _ in
+                Task {
+                    await read()
+                    await search()
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 16)
+            }
+            .sheet(item: $asking) { ask in
+                DriveFilterSheet(ask: ask, filter: $find.filter, workspace: workspace, folder: title, top: folder.isEmpty)
+            }
+            .modifier(DriveActions(workspace: workspace, acting: acting, here: here))
+            .drivePickers($pick, multiple: true) { urls in
+                await upload(urls)
+            } failed: { words in
+                toaster.show(words, tone: .error)
+            }
+            .fullScreenCover(item: $viewing) {
+                // Opened, so seen; and a version may have been added there, or
+                // a tag that the search asks for.
+                Task {
+                    await read()
+                    await search()
+                }
+            } content: { viewing in
+                DriveViewer(workspace: workspace, files: viewing.files, start: viewing.start, folderName: viewing.folderName)
+                    .modifier(DriveRaised(workspace: workspace, cover: true))
+                    .environment(desk)
+                    .environment(shell)
+            }
+            .driveCovering("viewer:\(space)|\(folder)", viewing != nil, desk: desk)
+    }
+
+    /// The chips, then the folder's own files, or what its search found in
+    /// their place.
+    private func shown(_ items: [DriveItem], _ arriving: [DriveUploadJob], names: DriveNames, finding: Bool) -> some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                DriveFilterChips(filter: find.filter, folder: title) { asking = $0 }
+                if finding {
+                    found
+                } else if model.loaded, !(items.isEmpty && arriving.isEmpty) {
+                    Group {
+                        if isList {
+                            list(items, arriving, names: names)
+                        } else {
+                            grid(items, arriving)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 16)
+                }
             }
         }
-        .overlay { blank(empty: items.isEmpty && arriving.isEmpty) }
-        .background(Theme.canvas)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar { tools }
-        .refreshable { await refresh() }
-        .task { await read() }
-        .onChange(of: workspace.drive.changes) { _, _ in
-            Task { await read() }
+        .overlay {
+            if !finding { blank(empty: items.isEmpty && arriving.isEmpty) }
         }
-        .modifier(DriveActions(workspace: workspace, acting: acting, here: here))
-        .drivePickers($pick, multiple: true) { urls in
-            await upload(urls)
-        } failed: { words in
-            toaster.show(words, tone: .error)
-        }
-        .fullScreenCover(item: $viewing) {
-            // Opened, so seen; and a version may have been added there.
-            Task { await read() }
-        } content: { viewing in
-            DriveViewer(workspace: workspace, files: viewing.files, start: viewing.start, folderName: viewing.folderName)
-                .modifier(DriveRaised(workspace: workspace, cover: true))
-                .environment(desk)
-                .environment(shell)
-        }
-        .driveCovering("viewer:\(space)|\(folder)", viewing != nil, desk: desk)
     }
 
     /* ---------- Reading ---------- */
@@ -203,6 +248,109 @@ struct DriveFolderScreen: View {
     private func refresh() async {
         await workspace.drive.load()
         await read()
+        await search()
+    }
+
+    /* ---------- The folder, searched ---------- */
+
+    /// Ask for what the box and the chips say now.
+    private func search() async {
+        await find.run(list: workspace.tagList, offline: workspace.status?.phase == .offline)
+    }
+
+    /// What the search found, in place of the folder's own files: how many
+    /// and where, with Clear; the files, flat; or that nothing matches,
+    /// with the way to the whole Drive.
+    @ViewBuilder private var found: some View {
+        if let problem = find.problem {
+            Text(problem)
+                .font(.subheadline)
+                .foregroundStyle(Theme.text2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
+                .padding(.top, 40)
+                .accessibilityIdentifier("drive-found-problem")
+        } else if !find.loaded {
+            ProgressView(DriveWords.searching)
+                .padding(.top, 40)
+        } else {
+            HStack(spacing: 8) {
+                Text(DriveWords.countLine(find.count, whole: find.filter.whole, folder: title, top: folder.isEmpty))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("drive-found-count")
+                Button(DriveWords.clear) { find.clear() }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel(DriveWords.clearFilters)
+                    .accessibilityIdentifier("drive-found-clear")
+            }
+            .padding(.horizontal, 16)
+            if find.found.isEmpty {
+                VStack(spacing: 12) {
+                    Text(DriveWords.noMatch)
+                        .font(.headline)
+                        .foregroundStyle(Theme.text1)
+                    Text(DriveWords.noMatchLine(find.filter.whole ? nil : title))
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.text2)
+                    if !find.filter.whole {
+                        Button(DriveWords.lookWholeDrive) { find.filter.whole = true }
+                            .buttonStyle(DrivePhoneButton(kind: .primary))
+                            .frame(maxWidth: 280)
+                            .accessibilityIdentifier("drive-found-whole")
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
+                .padding(.top, 32)
+                .accessibilityIdentifier("drive-found-none")
+            } else {
+                DriveFoundFiles(workspace: workspace, found: find.found, isList: isList) { one in
+                    // The files found, in the order shown, to step through.
+                    let files = find.found.map(\.file)
+                    viewing = DriveViewing(files: files, start: files.firstIndex { $0.id == one.file.id } ?? 0, folderName: title)
+                } show: { one in
+                    showFolder(of: one)
+                }
+                .padding(.horizontal, 12)
+                if find.more > 0 {
+                    ProgressView(DriveWords.loadingMore)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text3)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        // A new page is a new end to scroll to.
+                        .id(find.found.count)
+                        .task { await moreFound() }
+                }
+                Color.clear.frame(height: 16)
+            }
+        }
+    }
+
+    /// *Show in its folder*: the folder a found file is in opens over this
+    /// one; a file of this very folder shows by the search being cleared.
+    private func showFolder(of one: DriveFound) {
+        let file = one.file
+        guard file.space != space || file.folder != folder else {
+            find.clear()
+            return
+        }
+        let name = one.trail.last?.name ?? desk.spaceName(file.space, in: workspace.drive)
+        shell.drive.append(.drive(.folder(space: file.space, folder: file.folder, name: name)))
+    }
+
+    private func moreFound() async {
+        do {
+            try await find.readMore()
+        } catch {
+            toaster.show(DriveModel.words(error), tone: .error)
+        }
     }
 
     private func more() async {

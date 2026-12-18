@@ -11,6 +11,14 @@
 //   ?uploads=0      no uploads under way
 //
 //   ?note=1         starts on Documents, where a note links to Drive files
+//   ?search=1       the sidebar is the workspace's search (the Mac's way:
+//                   the Drive's files asked beside the documents)
+//   ?offline=1      the Drive's search is refused, as the Mac's is offline
+//
+// Files carry tags and descriptions (*Tags, descriptions and search*): the
+// REAL tags row and New tag dialog, the filter bar over a pretend search
+// that reads `where` as the worker does, and the workspace's search
+// (src/WorkspaceSearch.tsx) with its Drive group (drive-thedrive-tags.mjs).
 //
 // Behind the Drive is a note (the REAL Editor) that links to Drive files, to
 // try *Links* (drive-thedrive-links.mjs): the chips and their cards, a click
@@ -20,6 +28,11 @@
 // `window.__drive` lets a driver make what a person cannot from here: a
 // drag from another app, and an upload stopped at each question.
 import React, { useCallback, useEffect, useState } from "react";
+import WorkspaceSearch from "../src/WorkspaceSearch";
+import { NewTagDialog } from "../src/TagDialogs";
+import { noteTagOf, type TagDef } from "../src/tags";
+import type { DriveFound, DriveSearch, DriveTag } from "../src/drive";
+import type { NewFileTag } from "../src/driveStore";
 import ReactDOM from "react-dom/client";
 import "../src/App.css";
 import { installBackend, type Backend, type Drive as DriveBackend } from "../src/backend";
@@ -100,7 +113,7 @@ function file(space: string, inFolder: string, name: string, kind: DriveFile["ki
   });
   const row: Row = {
     id: `d-${(++seq).toString(16).padStart(12, "0")}`, space, folder: inFolder, name, size, type, kind, view, version, sha256: versions[0].sha256, by, at,
-    createdBy: ME, createdAt: at - version * 2 * DAY, description: "", thumb: { state: "none" }, seen: version, ...more, versions,
+    createdBy: ME, createdAt: at - version * 2 * DAY, description: "", tags: [], thumb: { state: "none" }, seen: version, ...more, versions,
   };
   files.set(row.id, row);
   return row;
@@ -117,15 +130,37 @@ folder("", brand, "Social");
 folder("", y2026, "Q1");
 folder(GROWTH, "", "Reports");
 
-const logo = file("", brand, "logo.svg", "vector", "svg", 24_000, 5, MAYA, now - 12 * MIN, { thumb: { state: "self" }, seen: 4 });
-const guidelines = file("", brand, "brand-guidelines.pdf", "pdf", "pdf", 8_100_000, 2, ME, now - DAY - 3600_000);
+// The workspace's tags, which a file takes as a note does.
+let tagList: TagDef[] = [
+  { name: "Status", values: ["Draft", "In review", "Final"] },
+  { name: "Due", values: [], kind: "date" },
+  { name: "Owner", values: [], kind: "person" },
+  { name: "Edited", values: [], kind: "edited" },
+];
+const isoIn = (days: number) => {
+  const d = new Date(now + days * DAY);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const logo = file("", brand, "logo.svg", "vector", "svg", 24_000, 5, MAYA, now - 12 * MIN, {
+  thumb: { state: "self" }, seen: 4,
+  description: "The mark, in one colour. Use the PNG below 24 px.",
+  tags: [{ name: "Status", value: "Final", known: true }, { name: "Owner", value: "Maya", known: true, person: MAYA }],
+});
+const guidelines = file("", brand, "brand-guidelines.pdf", "pdf", "pdf", 8_100_000, 2, ME, now - DAY - 3600_000, {
+  description: "How the logo, colour and type are used. The print rules start on page 12.",
+  tags: [{ name: "Status", value: "In review", known: true }, { name: "Due", value: isoIn(3), known: true }],
+});
 file("", brand, "hero-loop.mp4", "video", "video", 48_000_000, 3, MAYA, now - 3 * DAY, { thumb: { state: "made", small: thumb("#2b2a28", "#ffffff", "M26 14v20l16-10z") } });
 const banner = file("", brand, "launch-banner.png", "image", "image", 1_200_000, 1, AGENT, now - 14 * DAY, { thumb: { state: "made", small: thumb("#fbe9df", "#eb6834", "M0 36l16-14 12 10 14-18 22 20v14H0z") }, seen: null });
 const palette = file("", brand, "palette.webp", "image", "image", 310_000, 4, ME, now - 19 * DAY, { thumb: { state: "made", small: thumb("#e3f3ec", "#1baf7a", "M6 8h11v32H6z M20 8h11v32H20z M34 8h11v32H34z M48 8h10v32H48z") } });
 file("", brand, "icon-set.fig", "design", "none", 12_000_000, 7, MAYA, now - 26 * DAY);
 file("", brand, "press-kit.zip", "archive", "none", 96_000_000, 1, ME, now - 30 * DAY);
 file("", brand, "jingle.mp3", "audio", "none", 3_400_000, 2, MAYA, now - 400 * DAY);
-const pitch = file(MINE, "", "pitch-deck.key", "slides", "none", 86_000_000, 9, ME, now - 4 * DAY);
+const pitch = file(MINE, "", "pitch-deck.key", "slides", "none", 86_000_000, 9, ME, now - 4 * DAY, {
+  description: "The deck for the launch, with the logo on every slide.",
+  tags: [{ name: "Status", value: "Draft", known: true }],
+});
 file(GROWTH, "", "q3-numbers.xlsx", "sheet", "none", 420_000, 3, ARJUN, now - 2 * DAY, { seen: 2 });
 
 // Shared by this person, where they keep them: a folder and one file.
@@ -295,7 +330,81 @@ const comments = commentsStub({
 });
 logo.threads = 2;
 
+/* ---------- Tags and search ---------- */
+
+const tagCalls: { file: string; set: unknown }[] = [];
+const searches: DriveSearch[] = [];
+const renames: { from: string; to: string; value?: [string, string] }[] = [];
+const sameWord = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const beneath = (folderId: string, top: string): boolean => {
+  for (let at: string | undefined = folderId; at !== undefined && at !== ""; at = folders.get(at)?.parent) if (at === top) return true;
+  return top === "";
+};
+/** One `where` held against a file, as the worker reads it (driveTags.ts). */
+function holds(f: Row, where: string): boolean {
+  const colon = where.indexOf(":");
+  const name = colon < 0 ? where : where.slice(0, colon);
+  const rest = colon < 0 ? null : where.slice(colon + 1);
+  const op = rest?.startsWith("<=") ? "<=" : rest?.startsWith(">=") ? ">=" : "";
+  const value = rest === null ? null : rest.slice(op.length);
+  const day = (ms: number) => isoIn((ms - now) / DAY);
+  if (sameWord(name, "Edited by")) return value === null || f.by === (value === "me" ? ME : value) || people.some((p) => p.id === f.by && sameWord(p.name, value));
+  if (sameWord(name, "Edited")) return value === null || (op === ">=" ? day(f.at) >= value : op === "<=" ? day(f.at) <= value : day(f.at) === value);
+  const tag = f.tags.find((t) => sameWord(t.name, name));
+  if (!tag) return false;
+  if (value === null) return true;
+  if (op) return op === "<=" ? tag.value <= value : tag.value >= value;
+  if (tag.person !== undefined) return tag.person === (value === "me" ? ME : value) || sameWord(tag.value, value);
+  return sameWord(tag.value, value);
+}
+
 const drive: DriveBackend = {
+  tags: async (_r, _space, fileId, set) => {
+    tagCalls.push({ file: fileId, set });
+    const f = files.get(fileId);
+    if (!f) throw gone();
+    const told: string[] = [];
+    for (const one of set) {
+      const def = tagList.find((d) => sameWord(d.name, one.name));
+      if (!def) throw new DriveRefused(400, "bad_request", `${one.name} isn't one of this workspace's tags.`, {});
+      const rest = f.tags.filter((t) => !sameWord(t.name, def.name));
+      if (one.value === null) f.tags = rest;
+      else {
+        const made = noteTagOf(def, one.value);
+        if (!made) continue;
+        const tag: DriveTag = { ...made, ...(one.person ? { person: one.person } : {}) };
+        if (one.person && one.person !== ME) told.push(one.person);
+        // In the list's order.
+        f.tags = [...rest, tag].sort((a, b) => tagList.findIndex((d) => d.name === a.name) - tagList.findIndex((d) => d.name === b.name));
+      }
+    }
+    return { file: plain(f), told: told.length > 0 ? told : undefined };
+  },
+  search: async (_r, ask) => {
+    searches.push(ask);
+    await wait(40);
+    if (params.get("offline") === "1") throw new Error("Drive files can't be searched offline.");
+    const q = (ask.q ?? "").toLowerCase();
+    const found: DriveFound[] = [];
+    for (const f of files.values()) {
+      if (f.deletedAt !== undefined || (!shares.has(f.space) && !["", MINE, GROWTH].includes(f.space))) continue;
+      if (ask.within && (f.space !== ask.within.space || !beneath(f.folder, ask.within.folder))) continue;
+      if (ask.kind && f.kind !== ask.kind) continue;
+      if (!(ask.where ?? []).every((w) => holds(f, w))) continue;
+      const inName = q !== "" && f.name.toLowerCase().includes(q);
+      const inWords = q !== "" && f.description.toLowerCase().includes(q);
+      if (q !== "" && !inName && !inWords) continue;
+      found.push({ ...plain(f), trail: [...trailOf(f.folder)], ...(inName ? { inName: true as const } : {}), ...(inWords ? { line: f.description } : {}) });
+    }
+    found.sort((a, b) => Number(b.inName ?? false) - Number(a.inName ?? false) || a.name.localeCompare(b.name));
+    const limit = ask.limit ?? 50;
+    return { files: found.slice(0, limit), more: Math.max(0, found.length - limit), where: [] };
+  },
+  renameTag: async (_r, from, to, value) => {
+    renames.push({ from, to, value });
+    for (const f of files.values())
+      f.tags = f.tags.map((t) => (!sameWord(t.name, from) ? t : value ? (sameWord(t.value, value[0]) ? { ...t, value: value[1] } : t) : { ...t, name: to }));
+  },
   comments: comments.comments,
   comment: comments.comment,
   resolveThread: comments.resolveThread,
@@ -520,7 +629,22 @@ const people = [
   { id: AGENT, name: "Claude", person: MAYA, workspaceAgent: false, gone: false },
 ];
 
-installBackend({ device: MAC ? "Mac" : "browser", drive, cloud: { directory: async () => people } } as unknown as Backend);
+// The documents the workspace's search finds: one note, by its words.
+const documents = {
+  searchByCase: MAC,
+  searchesDrive: false,
+  search: async (_r: string, query: string) => {
+    await wait(40);
+    const hit = query !== "" && NOTE_WORDS.toLowerCase().includes(query.toLowerCase());
+    return {
+      files: hit ? [{ path: `${ROOT}/Library/GTM/Launch plan.md`, name: "Launch plan.md", named: false, matches: [{ line: 3, preview: NOTE_WORDS }], facts: { created: now - 9 * DAY, createdBy: ME, edited: now - DAY, editedBy: MAYA } }] : [],
+      more: 0,
+    };
+  },
+};
+const NOTE_WORDS = "The rules are in brand-guidelines.pdf and the header carries the logo.";
+
+installBackend({ device: MAC ? "Mac" : "browser", drive, documents, cloud: { directory: async () => people } } as unknown as Backend);
 
 /* ---------- What a driver reaches for ---------- */
 
@@ -555,7 +679,14 @@ Object.assign(window, {
     /** A mention's row chosen in the Notifications list, as the app opens
      *  it (src/App.tsx `openNotification`): the Drive, the file's viewer,
      *  its Comments. */
-    openMention: (file: string, space = "") => driveStore.openMention(space, file),
+    openMention: (file: string, space = "") => driveStore.openTold(space, file, true),
+    /** A *tagged* row chosen there: the file's viewer, its panel open. */
+    openTagged: (file: string, space = "") => driveStore.openTold(space, file, false),
+    /** What the tags' and the search's calls were asked. */
+    tagCalls,
+    searches,
+    renames,
+    editedTags: [] as string[],
   },
 });
 
@@ -591,6 +722,15 @@ driveLinks.setHome({ root: ROOT, domain: DOMAIN, workspace: WORKSPACE, me: ME })
 function Frame() {
   const [mode, setMode] = useState<"documents" | "drive">(params.get("note") === "1" ? "documents" : "drive");
   const inDrive = mode === "drive";
+  // As the app does: the tags, *New tag…* from a file's panel, and the
+  // workspace's search in the sidebar's place, a found file opened in the
+  // Drive whose viewer goes back to the search.
+  const [tags, setTags] = useState(tagList);
+  const [newTag, setNewTag] = useState<NewFileTag | null>(null);
+  const [searching, setSearching] = useState(params.get("search") === "1");
+  const [query, setQuery] = useState("");
+  const [focusToken, setFocusToken] = useState(0);
+  const [foundFrom, setFoundFrom] = useState<"documents" | "drive" | null>(null);
   // As the app does (src/App.tsx): a Drive link followed shows the Drive.
   useEffect(() => {
     driveLinks.setShower((target, how) => {
@@ -616,6 +756,7 @@ function Frame() {
           </button>
         </div>
       </div>
+      {!searching && (
       <aside className="sidebar" aria-label="File browser">
         <div className="sidebar-head" style={{ padding: "0 16px 10px", fontWeight: 600 }}>
           Boat Builder
@@ -630,8 +771,54 @@ function Frame() {
             Drive
           </button>
         </div>
+        <button type="button" className="drive-btn is-ghost" style={{ margin: "0 12px 8px" }} data-testid="frame-search" onClick={() => setSearching(true)}>
+          <DriveIcon name="search" />
+          Search
+        </button>
         {inDrive && <DriveSidebar />}
       </aside>
+      )}
+      {searching && (
+        <WorkspaceSearch
+          root={ROOT}
+          query={query}
+          onQueryChange={setQuery}
+          caseSensitive={false}
+          onToggleCase={() => {}}
+          onOpenResult={(path) => openedUses.push({ path, newTab: false })}
+          onBackToFiles={() => setSearching(false)}
+          focusToken={focusToken}
+          tagList={tags}
+          people={people.filter((p) => p.person === null).map((p) => ({ id: p.id, name: p.name, gone: false }))}
+          agents={[{ id: AGENT, name: "Claude", gone: false }]}
+          me={{ id: ME, name: "Sherin", gone: false }}
+          drive={{
+            side: mode,
+            workspace: "Boat Builder",
+            onOpen: (found) => {
+              setFoundFrom(mode);
+              setMode("drive");
+              driveStore.openFound(found.space, found.id);
+            },
+          }}
+        />
+      )}
+      {newTag && (
+        <NewTagDialog
+          list={tags}
+          forNote
+          forFile
+          people={newTag.people}
+          onSubmit={async (def, value, person) => {
+            tagList = [...tagList, def];
+            setTags(tagList);
+            const failed = value !== null ? await newTag.give(def, value, person) : null;
+            if (!failed) setNewTag(null);
+            return failed;
+          }}
+          onClose={() => setNewTag(null)}
+        />
+      )}
       {inDrive && (
         <Drive
           root={ROOT}
@@ -640,6 +827,15 @@ function Frame() {
           onOpenDocument={(use, newTab) => openedUses.push({ path: use.path, newTab })}
           documentPath={(use) => use.path}
           onShowDocuments={() => setMode("documents")}
+          tagList={tags}
+          onNewTag={setNewTag}
+          onEditTag={(name) => (window as unknown as { __drive: { editedTags: string[] } }).__drive.editedTags.push(name)}
+          onBackToSearch={() => {
+            if (foundFrom) setMode(foundFrom);
+            setFoundFrom(null);
+            setSearching(true);
+            setFocusToken((t) => t + 1);
+          }}
         />
       )}
       <main className={`editor-area${inDrive ? " is-behind-drive" : ""}`}>

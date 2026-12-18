@@ -549,6 +549,26 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   With tokens and no text, every note that has the tags is a result, with no
   lines. In a browser the worker answers them from its index
   ([cloud-people-agents.md](cloud-people-agents.md) *Search*).
+- **A Drive file takes the same tags, as rows on the domain, never lines**
+  ([drive-plan.md](drive-plan.md) *Tags, descriptions and search*): its
+  panel shows the documents' row, menus and dialogs (`TagsRow` with `file`,
+  `NewTagDialog` with `forFile`: **never a second set**), each change asked
+  of the worker (`Drive.tags`), whose answer is the file from then on. The
+  worker holds a file to the list; nothing here does. A rename tells the
+  Drive after the notes and before the old name leaves the list
+  (`Drive.renameTag`: each renamed value under the old name, then the
+  name); where the domain can't be reached the list is still finished and
+  the notice says the Drive's files keep the old.
+- **The search finds the Drive's files beside the documents** where the
+  workspace has a Drive (`WorkspaceSearch`'s `drive`). A browser's one
+  search answers both (`Documents.searchesDrive`; every other caller of
+  `Documents.search` asks for `only=docs`); the Mac searches documents on
+  the device and asks `Drive.search` beside them, which fails on its own:
+  offline it says the engine's `SEARCH_OFFLINE` (⇄ `src/driveWords.ts` ⇄
+  `DriveWords.swift`: **change all three**). The Drive is sent the tokens as
+  typed (`whereOf`): the worker finds whom a name means and what a day is.
+  A folder's filter bar (`DriveFilterBar.tsx`) is the same `Drive.search`,
+  held to the folder (`within`); nothing of it is saved.
 - **No tags** on untitled notes, html-only documents, or in the html view.
   Read-only where the note is: a leased note, the other pane, a version.
 - **Promoting the other pane changes nothing under the pointer.** It is
@@ -765,8 +785,9 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - **`openNotification` (`src/App.tsx`) is the one way a notification
   opens**, from a row, a toast or a banner: a document in its tab, a shared
   folder or a private library shown in the tree, a mention on a Drive file
-  (`drive`) in the Drive's viewer with its Comments
-  (`driveStore.openMention`; a file gone since says the Drive's `GONE`),
+  or a person tag of one (`drive`) in the Drive's viewer, with its Comments
+  for a mention and its Details for a tag
+  (`driveStore.openTold`; a file gone since says the Drive's `GONE`),
   and a sentence for what
   has nowhere to open: something not here yet (`notificationNotHere`,
   `src/cloud.ts` ⇄ `NotificationWords.notHere`: **change both**). A private

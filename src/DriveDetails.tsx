@@ -10,35 +10,52 @@
 // Comments come with theirs: until then they are left out, never stood in
 // for (rule 10).
 //
+// With *Tags, descriptions and search*: under the name and kind the
+// description, written in place, then the tags row — the documents' own
+// (TagsRow.tsx), handed the file's rows — then the buttons; below them
+// Created and Edited, each with who: the file's Info. Neither a description
+// nor a tag is an edit: the file's version and Edited stay.
+//
 // Versions are read when the panel shows a file and after a change made
 // here; nothing is kept past it.
 
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "./backend";
 import { documentName } from "./docLinks";
-import { DriveRefused, unseen, type DriveFile, type DriveFileInfo, type DriveUse, type DriveVersion } from "./drive";
+import type { Person } from "./docPeople";
+import { DriveRefused, unseen, type DriveFile, type DriveFileInfo, type DriveTagSet, type DriveUse, type DriveVersion } from "./drive";
 import { DriveIcon, DriveThumb } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
 import { driveLinks } from "./driveLinks";
 import { UsedDeleteQuestion } from "./DriveQuestions";
-import { DriveHostContext, driveStore, folderTrail, othersIn, sectionOf, trailTo, useDriveStore } from "./driveStore";
+import { DriveHostContext, driveStore, folderTrail, othersIn, readersOf, sectionOf, trailTo, useDriveStore } from "./driveStore";
 import { DriveShareDialog, type DriveShareTarget } from "./ShareDialog";
+import { TagsRow, type RowPeople } from "./TagsRow";
 import {
   ACCESS,
   ACCESS_ONLY_YOU,
+  ADD_DESCRIPTION,
+  CANCEL,
   COPIED,
   COPY_LINK,
+  CREATED,
   CURRENT,
   DELETE,
+  DESCRIPTION_LABEL,
+  DESC_MAX,
   DOWNLOAD_VERSION,
   DRIVE_LOADING,
+  EDITED,
+  EDIT_DESCRIPTION,
   MAKE_CURRENT,
   MORE_VERSIONS,
   OPEN,
+  SAVE,
   SHA256,
   SHARE,
   SHARED_WITH_ME,
   SHA_COPY,
+  TAGS,
   USED_IN,
   USED_IN_MORE,
   USED_IN_NONE,
@@ -48,14 +65,19 @@ import {
   accessEveryone,
   accessPeople,
   copyVersionLink,
+  descriptionCount,
+  factBy,
+  factByVersion,
   kindLine,
   noteShared,
   shaShort,
   sizeWords,
+  toldOnce,
   unseenLine,
   versionFrom,
   versionLabel,
   versionLine,
+  whenWords,
 } from "./driveWords";
 
 export type DriveDetailsProps = {
@@ -95,6 +117,10 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
   const usedRef = useRef<HTMLElement>(null);
   const [sharing, setSharing] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // The description being written: its text, while the box is open.
+  const [draft, setDraft] = useState<string | null>(null);
+  const draftBox = useRef<HTMLTextAreaElement>(null);
 
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
@@ -235,6 +261,70 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
       else await removeNow();
     });
 
+  /* ---------- The description and the tags ---------- */
+
+  // Opened: the caret at the end of what is there.
+  const writing = draft !== null;
+  useEffect(() => {
+    const box = draftBox.current;
+    if (!writing || !box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }, [writing]);
+
+  const saveDescription = () =>
+    act(async () => {
+      if (!drive || draft === null) return;
+      const description = draft.trim();
+      if (description !== file.description) onChanged((await drive.fileChange(root, file.space, file.id, { description })).file);
+      setDraft(null);
+    });
+
+  /** Set tags of the file, or remove them: its row as it is after, and a
+   *  note of whom a person tag's change told. */
+  const setTags = useCallback(
+    async (set: DriveTagSet[]) => {
+      if (!drive) return;
+      setError(null);
+      try {
+        const answer = await drive.tags(root, file.space, file.id, set);
+        onChangedRef.current(answer.file);
+        if (answer.told && answer.told.length > 0) driveStore.note(toldOnce(answer.told.map(names.plain)));
+      } catch (e) {
+        setError(errText(e));
+      }
+    },
+    [drive, root, file.space, file.id, names],
+  );
+  const setTagsRef = useRef(setTags);
+  setTagsRef.current = setTags;
+
+  // Whom a person tag can name: the workspace's people, those who can open
+  // the file first. The tag's row holds whom it names, so no record does.
+  const readers = useMemo(() => readersOf(held, file.space, meId), [held, file.space, meId]);
+  const tagPeople = useMemo(
+    (): RowPeople => ({
+      list: names.mentioned,
+      readers,
+      records: [],
+      onPick: (tag: string, person: Person) => void setTagsRef.current([{ name: tag, value: person.name, person: person.id }]),
+    }),
+    [names.mentioned, readers],
+  );
+
+  /** A tag made from this panel's *New tag…*: the file gets its value. */
+  const giveNew = async (name: string, value: string, person?: Person): Promise<string | null> => {
+    if (!drive) return null;
+    try {
+      const answer = await drive.tags(root, file.space, file.id, [person ? { name, value: person.name, person: person.id } : { name, value }]);
+      onChangedRef.current(answer.file);
+      if (answer.told && answer.told.length > 0) driveStore.note(toldOnce(answer.told.map(names.plain)));
+      return null;
+    } catch (e) {
+      return errText(e);
+    }
+  };
+
   const openUse = (use: DriveUse) => (e: React.MouseEvent) => host?.openDocument(use, e.metaKey || e.ctrlKey);
 
   const copySha = () =>
@@ -289,6 +379,72 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
           {file.name}
         </div>
         <div className="drive-muted">{kindLine(file.kind, file.type, file.size)}</div>
+        {draft === null ? (
+          <button
+            type="button"
+            className={`drive-desc${file.description === "" ? " is-none" : ""}`}
+            aria-label={file.description === "" ? undefined : EDIT_DESCRIPTION}
+            title={file.description === "" ? undefined : EDIT_DESCRIPTION}
+            data-testid="drive-desc"
+            onClick={() => setDraft(file.description)}
+          >
+            {file.description === "" ? ADD_DESCRIPTION : file.description}
+          </button>
+        ) : (
+          <div className="drive-desc-edit">
+            <label className="drive-muted drive-sm" htmlFor={`drive-desc-${file.id}`}>
+              {DESCRIPTION_LABEL}
+            </label>
+            <textarea
+              ref={draftBox}
+              id={`drive-desc-${file.id}`}
+              className="drive-desc-box"
+              data-testid="drive-desc-box"
+              value={draft}
+              maxLength={DESC_MAX}
+              disabled={busy}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                // The box's own: Esc puts it away (never the viewer), ⌘↩ saves.
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDraft(null);
+                } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  void saveDescription();
+                }
+              }}
+            />
+            <div className="drive-desc-acts">
+              <span className="drive-muted drive-sm" data-testid="drive-desc-count">
+                {descriptionCount([...draft].length)}
+              </span>
+              <button type="button" className="drive-btn is-ghost is-compact" disabled={busy} onClick={() => setDraft(null)}>
+                {CANCEL}
+              </button>
+              <button type="button" className="drive-btn is-primary is-compact" disabled={busy} data-testid="drive-desc-save" onClick={() => void saveDescription()}>
+                {SAVE}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="drive-details-tags" aria-label={TAGS} data-testid="drive-details-tags">
+        <TagsRow
+          head=""
+          file={file.tags ?? []}
+          list={host?.tags ?? []}
+          readOnly={!drive}
+          onSet={(name, value) => void setTags([{ name, value }])}
+          onNewTag={
+            host?.newTag
+              ? () => host.newTag?.({ people: { list: names.mentioned, readers }, give: (def, value, person) => giveNew(def.name, value, person) })
+              : undefined
+          }
+          onEditTag={host?.editTag}
+          people={tagPeople}
+        />
       </div>
       <div className="drive-details-acts">
         {inGrid && (
@@ -330,6 +486,19 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
           {error}
         </p>
       )}
+      <hr className="drive-hr" />
+      <dl className="drive-facts is-info" data-testid="drive-details-info">
+        <dt>{CREATED}</dt>
+        <dd title={new Date(file.createdAt).toLocaleString()}>
+          {whenWords(file.createdAt)}
+          <span className="drive-muted drive-sm">{factBy(names.name(file.createdBy))}</span>
+        </dd>
+        <dt>{EDITED}</dt>
+        <dd title={new Date(file.at).toLocaleString()}>
+          {whenWords(file.at)}
+          <span className="drive-muted drive-sm">{factByVersion(names.name(file.by), file.version)}</span>
+        </dd>
+      </dl>
       <hr className="drive-hr" />
       <section className="drive-versions" aria-label={VERSIONS} data-drive-versions={file.id}>
         <div className="drive-details-head">

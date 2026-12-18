@@ -2,12 +2,18 @@
 // *What the apps show*): folders first, then files by name. A tile shows
 // the thumbnail or the icon with the extension, the name and "v5 · 24 KB";
 // a file with a version its reader has not opened a dot before its name; a
-// shared folder or file the people mark.
+// shared folder or file the people mark. The list has a Tags column: a
+// file's tags as their values, in the list's order. A tile shows none.
+//
+// What a filter found is shown the same way, flat (DriveView.tsx): each
+// file then says its place, under its name.
 //
 // One list box whatever the view: the folder beside it (DriveView.tsx) holds
 // the selection and answers the keys, and finds what is under a drag by the
 // `data-drive-*` attributes written here.
 
+import { todayHere } from "./docDates";
+import { shownPerson } from "./docPeople";
 import type { DriveFile, DriveFolder, DriveShare, DriveUploadJob } from "./drive";
 import { unseen } from "./drive";
 import { DriveIcon, DriveThumb } from "./DriveIcons";
@@ -28,13 +34,25 @@ import {
   versionMark,
   whenWords,
 } from "./driveWords";
+import { tagShown, type TagDef } from "./tags";
+
+/** A file's tags as the list's column says them: their values, "Final ·
+ *  Dec 20 · Maya Chen", and with their names for whoever points at it. */
+function tagWords(file: DriveFile, list: TagDef[], names: DriveNames): { line: string; full: string } {
+  const today = todayHere();
+  const said = (file.tags ?? []).map((tag) => {
+    const value = tag.person !== undefined ? shownPerson(tag.person, tag.value, names.mentioned).name : tagShown(list.find((d) => d.name === tag.name), tag, today);
+    return { name: tag.name, value };
+  });
+  return { line: said.map((t) => t.value).join(" · "), full: said.map((t) => `${t.name}: ${t.value}`).join("\n") };
+}
 
 /** One thing a folder shows: a folder, a shared folder sitting in it, or a
  *  file (a shared file with its share). */
 export type DriveItem =
   | { key: string; type: "folder"; name: string; space: string; folder: DriveFolder }
   | { key: string; type: "share"; name: string; share: DriveShare }
-  | { key: string; type: "file"; name: string; file: DriveFile; share?: DriveShare };
+  | { key: string; type: "file"; name: string; file: DriveFile; share?: DriveShare; place?: string };
 
 export const itemId = (key: string): string => `drive-item-${key}`;
 
@@ -57,6 +75,9 @@ export type DriveFolderViewProps = {
   /** What is being moved, by key. */
   moving: Set<string> | null;
   names: DriveNames;
+  /** The workspace's tags: how a date tag's day and a person tag's person
+   *  are said in the Tags column. */
+  tags?: TagDef[];
   onPress: (item: DriveItem, e: React.MouseEvent) => void;
   onOpen: (item: DriveItem) => void;
   onMenu: (item: DriveItem, e: React.MouseEvent) => void;
@@ -67,7 +88,7 @@ const into = (item: DriveItem): string | undefined =>
   item.type === "folder" ? intoAttr(item.space, item.folder.id) : item.type === "share" ? intoAttr(item.share.id, "") : undefined;
 
 export default function DriveFolderView(props: DriveFolderViewProps) {
-  const { root, view, shared = false, label, items, arriving, uploading, selected, cursor, dropFile, moving, names } = props;
+  const { root, view, shared = false, label, items, arriving, uploading, selected, cursor, dropFile, moving, names, tags = [] } = props;
 
   const common = (item: DriveItem) => ({
     id: itemId(item.key),
@@ -137,7 +158,9 @@ export default function DriveFolderView(props: DriveFolderViewProps) {
                 <span className="drive-nm">{file.name}</span>
                 {mark(item)}
               </div>
-              <div className="drive-muted drive-sm">{job ? uploadingMeta(fractionOf(job)) : fileMeta(file.version, file.size)}</div>
+              <div className="drive-muted drive-sm drive-tile-meta" title={item.place}>
+                {job ? uploadingMeta(fractionOf(job)) : (item.place ?? fileMeta(file.version, file.size))}
+              </div>
             </div>
           );
         })}
@@ -168,6 +191,7 @@ export default function DriveFolderView(props: DriveFolderViewProps) {
       {!shared && (
         <div className="drive-lrow is-head" aria-hidden>
           <span>{COLUMNS.name}</span>
+          <span>{COLUMNS.tags}</span>
           <span>{COLUMNS.version}</span>
           <span>{COLUMNS.size}</span>
           <span>{COLUMNS.updated}</span>
@@ -179,14 +203,26 @@ export default function DriveFolderView(props: DriveFolderViewProps) {
           const file = item.type === "file" ? item.file : null;
           const job = file ? uploading[file.id] : undefined;
           const share = item.type === "share" ? item.share : item.type === "file" ? item.share : undefined;
+          const place = item.type === "file" ? item.place : undefined;
+          const words = <span className="drive-nm">{file && dropFile === file.id ? dropToVersion(file.version + 1) : item.name}</span>;
           const name = (
             <span className="drive-lrow-name">
               {file ? <DriveThumb root={root} file={file} small /> : <DriveIcon name="folder" />}
               {file && unseen(file) && <span className="drive-dot" role="img" aria-label={UNSEEN_MARK} />}
-              <span className="drive-nm">{file && dropFile === file.id ? dropToVersion(file.version + 1) : item.name}</span>
+              {place === undefined ? (
+                words
+              ) : (
+                <span className="drive-lrow-words">
+                  {words}
+                  <span className="drive-muted drive-sm drive-nm" data-testid="drive-item-place">
+                    {place}
+                  </span>
+                </span>
+              )}
               {mark(item)}
             </span>
           );
+          const tagged = file && !shared ? tagWords(file, tags, names) : null;
           return (
             <div key={item.key} className={`drive-lrow${state(item)}`} {...common(item)}>
               {name}
@@ -197,6 +233,9 @@ export default function DriveFolderView(props: DriveFolderViewProps) {
                 </>
               ) : (
                 <>
+                  <span className="drive-t2 drive-nm" title={tagged?.full || undefined} data-testid="drive-item-tags">
+                    {tagged?.line ?? ""}
+                  </span>
                   <span className="drive-t2">{file ? versionMark(file.version) : ""}</span>
                   <span className="drive-t2">
                     {file ? (job ? uploadingMeta(fractionOf(job)) : sizeWords(file.size)) : item.type === "share" ? sharedWith(item.share.people.length) : ""}

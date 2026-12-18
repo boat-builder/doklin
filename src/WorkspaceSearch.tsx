@@ -1,8 +1,34 @@
+// The workspace's search, in the sidebar's place: one box, and what it
+// finds in two groups, Documents and Drive, each with its count, the group
+// of the side it was opened from first (docs/drive-plan.md, *What the apps
+// show*). A document is found by its name, its text and its tags, on this
+// device where it holds them; a Drive file by its name, its description and
+// its tags, by the worker (`Drive.search`, or the one call that answers both
+// in a browser), so on a Mac with no connection the Drive group says it
+// can't be searched. A Drive row opens the file in the viewer.
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backend, type FileMatches } from "./backend";
 import { agoOrDay } from "./cloud";
 import { todayHere } from "./docDates";
 import type { Person } from "./docPeople";
+import { whereOf, type DriveFound } from "./drive";
+import { DriveIcon, DriveThumb } from "./DriveIcons";
+import { driveStore, trailTo, useDriveStore } from "./driveStore";
+import {
+  SEARCH_ALL,
+  SEARCH_DOCUMENTS,
+  SEARCH_DRIVE,
+  SEARCH_DRIVE_NOTE,
+  SEARCH_HINT,
+  SEARCH_WHAT,
+  SHARED_WITH_ME,
+  foundEdited,
+  foundMore,
+  foundPlace,
+  searchSummary,
+} from "./driveWords";
+import "./styles/drive.css";
 import { localSpan, personFilters, searchQuery, withSpans, type DocFacts, type TagDef, type TagFilter } from "./tags";
 
 type Props = {
@@ -27,7 +53,14 @@ type Props = {
   people: Person[];
   agents: Person[];
   me: Person | null;
+  // The workspace has a Drive: its files are searched too, `drive.side` the
+  // side the search was opened from, whose group comes first, and
+  // `drive.workspace` the workspace's name. A Drive result is opened by `onOpen`.
+  drive?: { side: "documents" | "drive"; workspace: string; onOpen: (file: DriveFound) => void };
 };
+
+/** What is listed: everything found, or one of its two groups. */
+type Only = "all" | "docs" | "drive";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -61,7 +94,15 @@ export default function WorkspaceSearch({
   people,
   agents,
   me,
+  drive,
 }: Props) {
+  const hasDrive = drive !== undefined && backend.drive !== undefined;
+  const held = useDriveStore();
+  const [only, setOnly] = useState<Only>("all");
+  // The Drive's files the same words and filters found, and how many more
+  // matched; why they could not be asked for, in a sentence.
+  const [driveFound, setDriveFound] = useState<{ files: DriveFound[]; more: number }>({ files: [], more: 0 });
+  const [driveError, setDriveError] = useState<string | null>(null);
   const [results, setResults] = useState<FileMatches[]>([]);
   const [order, setOrder] = useState<Order>("found");
   // Documents that matched beyond the ones listed.
@@ -84,6 +125,9 @@ export default function WorkspaceSearch({
   const words = split.text;
   // A day of Created or Edited is the whole of it on this device's clock.
   const tagKey = JSON.stringify(withSpans(personFilters(split.tags, tagList, people, me, agents), localSpan));
+  // The Drive is asked the tokens as they were typed: the worker finds whom
+  // a name means, and what a day is where this device is.
+  const whereKey = JSON.stringify(split.tags.map(whereOf));
 
   // Debounced search whenever the query, case-sensitivity, or workspace changes.
   useEffect(() => {
@@ -93,17 +137,40 @@ export default function WorkspaceSearch({
       setMore(0);
       setError(null);
       setLoading(false);
+      setDriveFound({ files: [], more: 0 });
+      setDriveError(null);
       return;
     }
     setLoading(true);
     let cancelled = false;
     const handle = window.setTimeout(async () => {
+      // The Drive's files, where the documents' search does not answer them
+      // itself: asked beside it, and failing on its own.
+      const aside = hasDrive && !backend.documents.searchesDrive ? backend.drive : undefined;
+      if (aside) {
+        void aside.search(root, { q: words || undefined, where: JSON.parse(whereKey) as string[] }).then(
+          (found) => {
+            if (cancelled) return;
+            setDriveFound({ files: found.files, more: found.more });
+            setDriveError(null);
+          },
+          (e) => {
+            if (cancelled) return;
+            setDriveFound({ files: [], more: 0 });
+            setDriveError(e instanceof Error ? e.message : String(e));
+          },
+        );
+      }
       try {
-        const res = await backend.documents.search(root, words, byCase && caseSensitive, tags);
+        const res = await backend.documents.search(root, words, byCase && caseSensitive, tags, { drive: hasDrive });
         if (cancelled) return;
         setResults(res.files);
         setMore(res.more);
         setError(null);
+        if (!aside) {
+          setDriveFound({ files: res.drive ?? [], more: res.driveMore ?? 0 });
+          setDriveError(null);
+        }
       } catch (e) {
         if (cancelled) return;
         setResults([]);
@@ -117,7 +184,30 @@ export default function WorkspaceSearch({
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [root, words, tagKey, caseSensitive, byCase]);
+  }, [root, words, tagKey, whereKey, caseSensitive, byCase, hasDrive]);
+
+  // Where a found file is, in words, is read from the Drive's places: read
+  // for this workspace once something is found, when the Drive has not
+  // been shown in this window yet.
+  const anyFound = driveFound.files.length > 0;
+  const workspace = drive?.workspace;
+  useEffect(() => {
+    if (anyFound && workspace !== undefined && driveStore.get().root !== root) void driveStore.open(root, workspace);
+  }, [anyFound, root, workspace]);
+  const placeOfFound = (file: DriveFound): string =>
+    held.root === root && held.places
+      ? trailTo(held, file.space, file.trail, SHARED_WITH_ME)
+          .map((step) => step.name)
+          .join(" / ")
+      : file.trail.map((step) => step.name).join(" / ");
+
+  // The Drive's files in the order asked for, as the documents are.
+  const foundListed = useMemo(() => {
+    if (order === "found") return driveFound.files;
+    const newest = order.endsWith("new");
+    const time = (f: DriveFound) => (order.startsWith("created") ? f.createdAt : f.at);
+    return [...driveFound.files].sort((a, b) => (newest ? time(b) - time(a) : time(a) - time(b)));
+  }, [driveFound.files, order]);
 
   // The results in the order asked for: by a time, newest or oldest first,
   // one that has none last; each run as the search found it (a stable sort).
@@ -135,7 +225,10 @@ export default function WorkspaceSearch({
     const names = new Map([...people, ...agents].map((p) => [p.id, p.name]));
     return (id: string | null): string | null => (id === null ? null : id === me?.id ? "you" : (names.get(id) ?? null));
   }, [people, agents, me]);
-  const sortable = results.some((f) => f.facts);
+  const sortable = results.some((f) => f.facts) || driveFound.files.length > 0;
+  const showDocs = only !== "drive" && results.length > 0;
+  const showDrive = hasDrive && only !== "docs" && (driveFound.files.length > 0 || driveError !== null);
+  const anything = results.length > 0 || (hasDrive && (driveFound.files.length > 0 || driveError !== null));
 
   // A name that holds the query is a result of its own, beside its lines,
   // and so is a note found by its tags alone.
@@ -170,12 +263,18 @@ export default function WorkspaceSearch({
         </button>
       </div>
 
+      {hasDrive && (
+        <label className="ws-search-hint" htmlFor="ws-search-input">
+          {SEARCH_HINT}
+        </label>
+      )}
       <div className="ws-search-input-row">
         <input
           ref={inputRef}
+          id="ws-search-input"
           className="ws-search-input"
           type="text"
-          placeholder="Search in folder"
+          placeholder={hasDrive && drive ? `Search in ${drive.workspace}` : "Search in folder"}
           value={query}
           spellCheck={false}
           autoComplete="off"
@@ -199,20 +298,50 @@ export default function WorkspaceSearch({
         )}
       </div>
 
+      {hasDrive && (
+        <div className="drive-seg ws-search-only" role="group" aria-label={SEARCH_WHAT}>
+          {(
+            [
+              ["all", SEARCH_ALL, results.length + driveFound.files.length],
+              ["docs", SEARCH_DOCUMENTS, results.length],
+              ["drive", SEARCH_DRIVE, driveFound.files.length],
+            ] as const
+          ).map(([which, label, n]) => (
+            <button
+              key={which}
+              type="button"
+              className={only === which ? "is-on" : ""}
+              aria-pressed={only === which}
+              data-testid={`ws-search-only-${which}`}
+              onClick={() => setOnly(which)}
+            >
+              {label}
+              {query.trim() !== "" && !loading && <span className="ws-search-only-count">{n}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="sidebar-body ws-search-body">
         {error && <div className="sidebar-message sidebar-message-error">{error}</div>}
         {!error && loading && (
           <div className="sidebar-message">Searching…</div>
         )}
-        {!error && !loading && query.trim() && results.length === 0 && (
+        {!error && !loading && query.trim() && (!anything || (!showDocs && !showDrive)) && (
           <div className="sidebar-message">No results</div>
         )}
-        {!error && !loading && results.length > 0 && (
+        {!error && !loading && anything && (showDocs || showDrive) && (
           <>
             <div className="ws-search-summary">
               <span>
-                {totals.matches} {totals.matches === 1 ? "result" : "results"} in{" "}
-                {totals.files} {totals.files === 1 ? "file" : "files"}
+                {hasDrive ? (
+                  <span data-testid="ws-search-both">{searchSummary(results.length, driveFound.files.length)}</span>
+                ) : (
+                  <>
+                    {totals.matches} {totals.matches === 1 ? "result" : "results"} in{" "}
+                    {totals.files} {totals.files === 1 ? "file" : "files"}
+                  </>
+                )}
                 {more > 0 && (
                   <span data-testid="ws-search-more">
                     {" "}
@@ -236,6 +365,16 @@ export default function WorkspaceSearch({
                 </select>
               )}
             </div>
+            <div className="ws-groups">
+            {showDocs && (
+            <section className="ws-group" style={{ order: drive?.side === "drive" ? 2 : 1 }} aria-label={SEARCH_DOCUMENTS} data-testid="ws-group-docs">
+            {hasDrive && (
+              <h3 className="ws-group-head">
+                <DriveIcon name="doc" />
+                {SEARCH_DOCUMENTS}
+                <span>{results.length}</span>
+              </h3>
+            )}
             <ul className="ws-result-list">
               {listed.map((file) => {
                 const isCollapsed = collapsed.has(file.path);
@@ -286,6 +425,46 @@ export default function WorkspaceSearch({
                 );
               })}
             </ul>
+            </section>
+            )}
+            {showDrive && drive && (
+              <section className="ws-group" style={{ order: drive.side === "drive" ? 1 : 2 }} aria-label={SEARCH_DRIVE} data-testid="ws-group-drive">
+                <h3 className="ws-group-head">
+                  <DriveIcon name="drive" />
+                  {SEARCH_DRIVE}
+                  <span>{driveFound.files.length}</span>
+                </h3>
+                {driveError && (
+                  <div className="sidebar-message" data-testid="ws-drive-error">
+                    {driveError}
+                  </div>
+                )}
+                <ul className="ws-result-list">
+                  {foundListed.map((file) => (
+                    <li key={file.id}>
+                      <button className="ws-found" data-testid="ws-found" title={file.name} onClick={() => drive.onOpen(file)}>
+                        <DriveThumb root={root} file={file} small />
+                        <span className="ws-found-words">
+                          <span className="ws-found-name">{file.inName ? highlight(file.name, words, false) : file.name}</span>
+                          {file.line !== undefined && <span className="ws-found-line">{highlight(file.line, words, false)}</span>}
+                          <span className="ws-found-fact">{foundPlace(placeOfFound(file), file.version, file.size)}</span>
+                          <span className="ws-found-fact" title={new Date(file.at).toLocaleString()}>
+                            {foundEdited(agoOrDay(file.at), nameOf(file.by) ?? file.by)}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {driveFound.more > 0 && (
+                  <div className="ws-result-facts" data-testid="ws-found-more">
+                    {foundMore(driveFound.more)}
+                  </div>
+                )}
+              </section>
+            )}
+            </div>
+            {hasDrive && <p className="ws-search-note">{SEARCH_DRIVE_NOTE}</p>}
           </>
         )}
       </div>

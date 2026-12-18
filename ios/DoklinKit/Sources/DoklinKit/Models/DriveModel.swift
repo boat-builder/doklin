@@ -61,6 +61,13 @@ public final class DriveModel {
         }
     }
 
+    /// Whether the workspace has a Drive to ask, read once when nothing has
+    /// said yet: what a search and a tag's rename ask before they ask it.
+    public func ready() async -> Bool {
+        if state == nil || state?.state == .unknown, let said = try? await client.state() { state = said }
+        return state?.state == .ready
+    }
+
     /// The uploads this iPhone holds, from the engine's own list (no
     /// request to the domain): ones from an earlier launch show at once.
     public func loadUploads() async {

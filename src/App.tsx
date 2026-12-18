@@ -61,10 +61,10 @@ import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
 import Drive from "./DriveView";
-import type { DriveUse } from "./drive";
+import type { DriveFound, DriveUse } from "./drive";
 import { driveTargetOf, type DriveTarget } from "./driveLink";
 import { driveLinks, type DriveShowHow } from "./driveLinks";
-import { driveStore } from "./driveStore";
+import { driveStore, type NewFileTag } from "./driveStore";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
@@ -2873,14 +2873,15 @@ export default function App() {
         setUnownedToken((t) => t + 1);
         return;
       }
-      // A mention in a comment on a Drive file: the Drive in the documents'
-      // place, the file in its viewer with its Comments showing. A file
-      // that is gone says so there. The iPhone opens one the same way
+      // A mention in a comment on a Drive file, or a person tag of one: the
+      // Drive in the documents' place, the file in its viewer — a mention's
+      // with its Comments showing, a tag's with its Details. A file that is
+      // gone says so there. The iPhone opens one the same way
       // (`Shell.open`, ios/Doklin/NotificationsView.swift) — change both.
       if (item.drive) {
         if (backend.drive === undefined) return;
         setMainMode("drive");
-        driveStore.openMention(item.drive.space, item.drive.file);
+        driveStore.openTold(item.drive.space, item.drive.file, item.kind === "mention");
         return;
       }
       if (item.path === null) {
@@ -3370,6 +3371,25 @@ export default function App() {
   );
   // A file dragged out of the Drive rested on a tab: the documents show.
   const showDocuments = useCallback(() => setMainMode("documents"), [setMainMode]);
+  // A Drive file found by the workspace's search: the Drive shows it in the
+  // viewer, whose Back comes here again — the side the search was made on,
+  // the search's box focused.
+  const foundFromRef = useRef<SidebarMode | null>(null);
+  const openFound = useCallback(
+    (file: DriveFound) => {
+      foundFromRef.current = mainMode;
+      setMainMode("drive");
+      driveStore.openFound(file.space, file.id);
+    },
+    [mainMode, setMainMode],
+  );
+  const backToSearch = useCallback(() => {
+    const from = foundFromRef.current;
+    foundFromRef.current = null;
+    if (from) setMainMode(from);
+    setSidebarMode("search");
+    setWsFocusToken((t) => t + 1);
+  }, [setMainMode]);
 
   // The tab the pane on `side` shows, which a link in it is followed from:
   // read as the click lands, before anything is awaited.
@@ -7547,7 +7567,9 @@ export default function App() {
   );
 
   // A note's own *New tag…* and *Edit…*, and Settings' *Tags*.
-  const [tagDialog, setTagDialog] = useState<{ kind: "new"; note: string | null } | { kind: "edit"; def: TagDef } | null>(null);
+  const [tagDialog, setTagDialog] = useState<
+    { kind: "new"; note: string | null; file?: NewFileTag } | { kind: "edit"; def: TagDef } | null
+  >(null);
   const [tagsPageOpen, setTagsPageOpen] = useState(false);
   const editTagNamed = useCallback((name: string) => {
     const def = tagListRef.current.find((d) => d.name === name);
@@ -7673,6 +7695,18 @@ export default function App() {
       if (failed) return failed;
       saved();
       const done = await renameInNotes(from, def, renames);
+      // The Drive's files, after the notes and before the old name leaves
+      // the list: the worker changes every file's row at once. Offline it
+      // is refused, and the files keep the old name until it is tried again.
+      const drive = backend.drive;
+      if (drive && workspaceRoot) {
+        try {
+          for (const [old, now] of renames) await drive.renameTag(workspaceRoot, from, from, [old, now]);
+          if (renamedTag) await drive.renameTag(workspaceRoot, from, def.name);
+        } catch (e) {
+          done.failed.push(`The Drive's files still say ${from}: ${errText(e)}`);
+        }
+      }
       // Every board grouped by it, after its notes and before the old name
       // leaves the list.
       if (renamedTag && workspaceRoot) {
@@ -8309,6 +8343,7 @@ export default function App() {
           people={workspacePeople ?? NO_PEOPLE}
           agents={workspaceAgents}
           me={workspacePeople?.find((p) => p.id === meId) ?? null}
+          drive={hasDrive && cloudForRoot ? { side: mainMode, workspace: cloudForRoot.name, onOpen: openFound } : undefined}
         />
       )}
       {showSidebar && libraryDir && sidebarMode === "deleted" && (versionStore || sharing) && (
@@ -8508,10 +8543,19 @@ export default function App() {
       {tagDialog?.kind === "new" && (
         <NewTagDialog
           list={tagList}
-          forNote={tagDialog.note !== null}
-          people={tagDialog.note !== null && tagDialog.note === activeFilePath ? activeTagPeople : undefined}
+          forNote={tagDialog.note !== null || tagDialog.file !== undefined}
+          forFile={tagDialog.file !== undefined}
+          people={
+            tagDialog.file
+              ? tagDialog.file.people
+              : tagDialog.note !== null && tagDialog.note === activeFilePath
+                ? activeTagPeople
+                : undefined
+          }
           onSubmit={async (def, value, person) => {
-            const failed = await createTag(def, value, tagDialog.note, person);
+            const failed =
+              (await createTag(def, value, tagDialog.note, person)) ??
+              (tagDialog.file && value !== null ? await tagDialog.file.give(def, value, person) : null);
             if (!failed) setTagDialog(null);
             return failed;
           }}
@@ -8601,6 +8645,10 @@ export default function App() {
           onOpenDocument={openDriveUse}
           documentPath={driveUsePath}
           onShowDocuments={showDocuments}
+          tagList={tagList}
+          onNewTag={mayOn(cloudForRoot, "work") ? (file) => setTagDialog({ kind: "new", note: null, file }) : undefined}
+          onEditTag={editTagNamed}
+          onBackToSearch={backToSearch}
         />
       )}
       <main

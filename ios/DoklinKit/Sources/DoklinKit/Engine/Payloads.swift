@@ -499,7 +499,7 @@ public enum NotificationKind: String, Decodable, Sendable {
     case shared
     /// They were mentioned in a document.
     case mention
-    /// They were put in a document's person tag.
+    /// They were put in a person tag, a document's or a Drive file's.
     case tagged
     /// A private library was left with nobody in it: said to the
     /// superadmin, who can take it over.
@@ -538,8 +538,10 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     /// or one was left with nobody in it.
     public let library: Bool
     /// A mention in a comment on a Drive file ("Maya mentioned you on
-    /// logo.svg"): the file to open in the Drive's viewer, with its
-    /// comments. Nil for every other row, whose `path` says where it is.
+    /// logo.svg"), or a person tag set on one (`tagged`: "Maya made you
+    /// Owner of “logo.svg”"): the file to open in the Drive's viewer, with
+    /// its comments or its Details. Nil for every other row, whose `path`
+    /// says where it is.
     public let drive: NotificationDrive?
     public let at: Int
     /// Read by this person, here or on another device of theirs. The list

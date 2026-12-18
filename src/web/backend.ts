@@ -80,7 +80,7 @@ async function mirrored<T>(at: string, still: string): Promise<T> {
 /** Every section the person can open, searched by the worker (search.ts):
  *  the first documents that match, each with its first matching lines. What
  *  this page has typed and not yet sent is not in it. */
-async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<SearchResults> {
+async function search(ws: Workspace, query: string, tags: TagFilter[], withDrive: boolean): Promise<SearchResults> {
   // A tag token rides as `tag=name:value`, how it compares before the value
   // (`due:<=2026-12-20`, `status:!=Done`), or `tag=name` for a note that has
   // the tag at all: a name never holds a colon (src/tags.ts). A person tag's
@@ -95,10 +95,15 @@ async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<
     .join("");
   // A day of Created or Edited is the whole of it where this browser is.
   const zone = `&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`;
-  const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}${zone}`;
+  // The Drive's files ride the first page, from the same words and filters
+  // (docs/drive-plan.md, *Tags, descriptions and search*), when they are asked for.
+  const only = withDrive ? "" : "&only=docs";
+  const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}${zone}${only}`;
   const needle = query.toLowerCase();
   const files: SearchResults["files"] = [];
   let more = 0;
+  let drive: SearchResults["drive"];
+  let driveMore = 0;
   let after: number | undefined = 0;
   for (let page = 0; after !== undefined && page < SEARCH_PAGES && files.length < SEARCH_LIMIT_MAX; page += 1) {
     const found: SearchAnswer = await mirrored<SearchAnswer>(after === 0 ? at : `${at}&after=${after}`, "Search is still reading this workspace");
@@ -118,9 +123,13 @@ async function search(ws: Workspace, query: string, tags: TagFilter[]): Promise<
       });
     }
     more += found.total - found.results.length;
+    if (found.drive) {
+      drive = found.drive;
+      driveMore = found.driveMore ?? 0;
+    }
     after = found.next;
   }
-  return { files, more };
+  return withDrive ? { files, more, drive: drive ?? [], driveMore } : { files, more };
 }
 
 type Linker = LinkersAnswer["to"][number];
@@ -210,9 +219,10 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
       ws.watch(paths);
     },
     onChange: (cb) => ws.onChange(cb),
-    search: (_root, query, _caseSensitive, tags) => search(ws, query, tags),
+    search: (_root, query, _caseSensitive, tags, opts) => search(ws, query, tags, opts?.drive === true),
     // The worker searches a lower-cased mirror.
     searchByCase: false,
+    searchesDrive: true,
     facts: async () => ws.facts(),
   };
 }

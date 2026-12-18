@@ -64,16 +64,21 @@ import {
   type DriveListing,
   type DriveLoading,
   type DrivePlaces,
+  type DriveSearchAnswer,
   type DriveSource,
   type DriveLimits,
   type DriveState,
   type DriveStorage,
+  type DriveTagged,
   type DriveThread,
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
   type LinksAnswer,
+  withinOf,
+  zoneHere,
 } from "../drive";
+import { isoDay, todayHere } from "../docDates";
 import { changeOf, filesOfDocument } from "../docFiles";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import {
@@ -777,7 +782,26 @@ const drive: Drive = {
       id,
       name: change.name ?? null,
       folder: change.folder ?? null,
+      description: change.description ?? null,
     }),
+  tags: (root, space, id, set) => told<DriveTagged>("cloud_drive_tags", { root, space, id, set, today: isoDay(todayHere()) }),
+  search: (root, ask) =>
+    told<DriveSearchAnswer>("cloud_drive_search", {
+      root,
+      q: ask.q ?? null,
+      where: ask.where ?? null,
+      kind: ask.kind ?? null,
+      type: ask.type ?? null,
+      within: ask.within ? withinOf(ask.within) : null,
+      sort: ask.sort ?? null,
+      limit: ask.limit ?? null,
+      after: ask.after ?? null,
+      today: isoDay(todayHere()),
+      zone: zoneHere(),
+    }),
+  renameTag: async (root, from, to, value) => {
+    await told<unknown>("cloud_drive_rename_tag", { root, from, to, value: value?.[0] ?? null, toValue: value?.[1] ?? null });
+  },
   linksWords: (root, space, file, from, to, after) =>
     told<LinksAnswer>("cloud_drive_links_words", { root, space, file, from, to, after: after ?? null }),
   copyLink: async (root, space, id, version) =>

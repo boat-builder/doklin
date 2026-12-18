@@ -76,8 +76,20 @@ pub struct DriveFolder {
     pub deleted_by: Option<String>,
 }
 
+/// One of a Drive file's tags, spelled as the list spells it. `known`: its
+/// value is one of the tag's; `person` the member id a person tag's row holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveTag {
+    pub name: String,
+    pub value: String,
+    pub known: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
 /// A Drive file, as its current version is. `space` is "" for Library;
-/// `seen` the newest version this person opened or uploaded.
+/// `seen` the newest version this person opened or uploaded; `tags` its
+/// listed tags, in the list's order (the automatic four are its own fields).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DriveFile {
@@ -98,6 +110,8 @@ pub struct DriveFile {
     pub created_at: u64,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub tags: Vec<DriveTag>,
     pub thumb: DriveThumb,
     #[serde(default)]
     pub seen: Option<u64>,
@@ -298,6 +312,52 @@ pub struct DriveFileAnswer {
     pub links: Option<Value>,
 }
 
+/// One tag a file's `tags` sets, or removes (`value` null): a person tag's
+/// person by `person`, the member id the app picked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveTagSet {
+    pub name: String,
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+/// What setting a file's tags answers: the file as it is now, and whom the
+/// change told, by member id.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DriveTagged {
+    pub file: DriveFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Vec<String>>,
+}
+
+/// A file a search found: `trail` the folders down to it in its section,
+/// `in_name` when its name holds the words, `line` the first line of its
+/// description that does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveFound {
+    #[serde(flatten)]
+    pub file: DriveFile,
+    #[serde(default)]
+    pub trail: Vec<DriveCrumb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_name: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+}
+
+/// A page of what a search found, how many matched past it, and the filters
+/// as the worker read them (the documents' `TagFilter`, passed on).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DriveSearchAnswer {
+    pub files: Vec<DriveFound>,
+    #[serde(default)]
+    pub more: u64,
+    #[serde(default, rename = "where")]
+    pub filters: Vec<Value>,
+}
+
 /// A Drive file's *Copy link* (`cloud_drive_copy_link`): the link a note,
 /// a chat or a mail takes, which opens the file in the Drive for anybody
 /// who can open its section (engine/src/cloud/link.rs).
@@ -496,6 +556,11 @@ pub struct Refusal {
 /// (docs/drive-plan.md): the apps tell it by its code, `gone`, and say this.
 /// src/driveWords.ts `GONE` ⇄ this, change both.
 const GONE: &str = "That isn't in the Drive any more: it was moved or deleted, or you can no longer open it.";
+
+/// What a search says where the domain cannot be reached: documents are
+/// searched on the device, Drive files are not. src/driveWords.ts
+/// `SEARCH_OFFLINE` ⇄ this ⇄ DriveWords.swift, change all.
+const SEARCH_OFFLINE: &str = "Drive files can't be searched offline.";
 
 fn gone() -> Refusal {
     Refusal { status: 404, code: "gone".to_string(), error: GONE.to_string(), body: Value::Object(Default::default()) }
@@ -1418,7 +1483,9 @@ pub async fn cloud_drive_folder_move(
     drive_of(core, &root)?.change("POST", &format!("{}/folders/{}/move", d(&space), seg(&id)), Some(body)).await
 }
 
-/// Rename a file, move it inside its section, or both.
+/// Rename a file, move it inside its section, write its description (""
+/// clears it), or any of them at once. A description is no edit: the file's
+/// version and who edited it stay.
 pub async fn cloud_drive_file_change(
     core: &Arc<Core>,
     root: String,
@@ -1426,9 +1493,125 @@ pub async fn cloud_drive_file_change(
     id: String,
     name: Option<String>,
     folder: Option<String>,
+    description: Option<String>,
 ) -> Asked<DriveFileAnswer> {
-    let body = placed(name, "folder", folder);
+    let mut body = placed(name, "folder", folder);
+    if let Some(description) = description {
+        body["description"] = json!(description);
+    }
     drive_of(core, &root)?.change("PATCH", &format!("{}/files/{}", d(&space), seg(&id)), Some(body)).await
+}
+
+/// Set a file's tags, or remove them (`value` null), in one change, held to
+/// the workspace's list as a note's are. `today` is the day where this
+/// device is, `2026-12-20`: what a date tag's words are read on.
+pub async fn cloud_drive_tags(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    id: String,
+    set: Vec<DriveTagSet>,
+    today: Option<String>,
+) -> Asked<DriveTagged> {
+    let (path, body) = tags_ask(&space, &id, &set, today);
+    drive_of(core, &root)?.change("POST", &path, Some(body)).await
+}
+
+/// The route and the body of a change of a file's tags.
+pub(crate) fn tags_ask(space: &str, id: &str, set: &[DriveTagSet], today: Option<String>) -> (String, Value) {
+    let mut body = json!({ "set": set });
+    if let Some(today) = today {
+        body["today"] = json!(today);
+    }
+    (format!("{}/files/{}/tags", d(space), seg(id)), body)
+}
+
+/// Search the Drive: the files whose name or description holds `q`, that
+/// hold every filter of `where` (the documents' grammar, `status:Final`,
+/// `due:<=friday`, a name alone), of `kind` (a word of the worker's) and of
+/// `type` (an extension) — in every section this person opens, or with
+/// `within` (`<space>` or `<space>:<folder>`, "" Library and a section's
+/// top) in that folder and everything beneath it. `after` is how many files
+/// the pages before carried; `today` and `zone` say the day and the time
+/// zone here. Where the domain cannot be reached it says so in a sentence.
+#[allow(clippy::too_many_arguments)]
+pub async fn cloud_drive_search(
+    core: &Arc<Core>,
+    root: String,
+    q: Option<String>,
+    r#where: Option<Vec<String>>,
+    kind: Option<String>,
+    r#type: Option<String>,
+    within: Option<String>,
+    sort: Option<String>,
+    limit: Option<u64>,
+    after: Option<Value>,
+    today: Option<String>,
+    zone: Option<String>,
+) -> Asked<DriveSearchAnswer> {
+    let path = search_ask(q, r#where.unwrap_or_default(), kind, r#type, within, sort, limit, cursor(&after), today, zone);
+    let drive = drive_of(core, &root)?;
+    match drive.asked("GET", &path, None).await {
+        Err(DriveError::Remote(RemoteError::Offline(_))) => Err(SEARCH_OFFLINE.to_string()),
+        answer => drive.told(answer),
+    }
+}
+
+/// The route of a search: what was left out is not said.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_ask(
+    q: Option<String>,
+    filters: Vec<String>,
+    kind: Option<String>,
+    ext: Option<String>,
+    within: Option<String>,
+    sort: Option<String>,
+    limit: Option<u64>,
+    after: Option<String>,
+    today: Option<String>,
+    zone: Option<String>,
+) -> String {
+    let said = |text: Option<String>| text.filter(|t| !t.trim().is_empty());
+    let mut pairs: Vec<(&str, Option<String>)> = vec![("q", said(q))];
+    pairs.extend(filters.into_iter().map(|filter| ("where", Some(filter))));
+    pairs.extend([
+        ("kind", said(kind)),
+        ("type", said(ext)),
+        // "" is Library's top: said even when empty.
+        ("in", within),
+        ("sort", said(sort)),
+        ("limit", limit.map(|n| n.to_string())),
+        ("after", after),
+        ("today", said(today)),
+        ("zone", said(zone)),
+    ]);
+    format!("drive/search{}", query(&pairs))
+}
+
+/// A tag of the list was renamed (`from` → `to`), or one of its values
+/// (`value` → `to_value`, with `to` the tag's name as it is): the Drive
+/// files' rows follow, in every section. The app's rename calls it between
+/// rewriting the notes and changing the list.
+pub async fn cloud_drive_rename_tag(
+    core: &Arc<Core>,
+    root: String,
+    from: String,
+    to: String,
+    value: Option<String>,
+    to_value: Option<String>,
+) -> Asked<()> {
+    let body = rename_tag_ask(&from, &to, value, to_value);
+    drive_of(core, &root)?.change("POST", "drive/tags/rename", Some(body)).await
+}
+
+/// The body of a tag's rename.
+pub(crate) fn rename_tag_ask(from: &str, to: &str, value: Option<String>, to_value: Option<String>) -> Value {
+    let mut body = json!({ "name": from, "to": to });
+    if let (Some(value), Some(to_value)) = (value, to_value) {
+        body["value"] = json!(value);
+        body["toValue"] = json!(to_value);
+    }
+    body
 }
 
 /// Delete a file, to Recently deleted.

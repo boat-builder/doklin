@@ -10,9 +10,11 @@
 import { createContext, useSyncExternalStore } from "react";
 import { backend } from "./backend";
 import type { DriveFile, DriveFolder, DriveLimits, DrivePlace, DrivePlaces, DriveShare, DriveUse } from "./drive";
+import type { Person } from "./docPeople";
 import type { DriveTarget } from "./driveLink";
 import { driveLinks } from "./driveLinks";
 import { NOTE_LINK_COPIED, SHARED_WITH_ME } from "./driveWords";
+import type { TagDef } from "./tags";
 
 /** Where the Drive view is: a folder of a section (a Drive share is a
  *  section of its own, `space` its id), Shared with me, or Recently deleted
@@ -48,9 +50,11 @@ export type DriveHeld = {
   select: string | null;
   /** A link's file to open in the viewer once the Drive shows: a Drive link
    *  clicked in a note, or opened from outside the app (*Links*). `seq`
-   *  tells one ask from the next. `comments`: a mention's file, opened with
-   *  its Comments showing (*Comments*). */
-  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean }) | null;
+   *  tells one ask from the next. `told`: the file of a notification, which
+   *  says one sentence when it is gone; `comments`: a mention's, opened with
+   *  its Comments showing (*Comments*). `from`: opened from the workspace's
+   *  search, which the viewer's Back then says and returns to. */
+  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean; told?: boolean; from?: "search" }) | null;
   /** The file whose Used in the panel is to bring into view (Show the
    *  documents). */
   showUses: string | null;
@@ -277,11 +281,18 @@ export const driveStore = {
     openSeq += 1;
     set({ opening: { ...target, seq: openSeq, how } });
   },
-  /** Open the file a mention is on in the viewer, with its Comments
-   *  showing, once the Drive shows. */
-  openMention(space: string, file: string): void {
+  /** Open the file a notification is about in the viewer, once the Drive
+   *  shows: a mention's with its Comments showing, a person tag's with its
+   *  Details. */
+  openTold(space: string, file: string, comments: boolean): void {
     openSeq += 1;
-    set({ opening: { space, file, version: null, seq: openSeq, how: "viewer", comments: true } });
+    set({ opening: { space, file, version: null, seq: openSeq, how: "viewer", comments, told: true } });
+  },
+  /** Open a file the workspace's search found in the viewer, once the
+   *  Drive shows. */
+  openFound(space: string, file: string): void {
+    openSeq += 1;
+    set({ opening: { space, file, version: null, seq: openSeq, how: "viewer", from: "search" } });
   },
   /** The link asked for was taken up. */
   opened(): void {
@@ -328,6 +339,23 @@ export type DriveHost = {
   /** Show the documents in the Drive's place: a file dragged out of it
    *  rested on a tab. */
   showDocuments: () => void;
+  /** The workspace's tags, which a file takes as a note does. */
+  tags: TagDef[];
+  /** *New tag…* from a file's panel: the documents' dialog, after which
+   *  the file gets the new tag's value (`give`; a sentence when it could
+   *  not). Absent where the window has no such dialog. */
+  newTag?: (ask: NewFileTag) => void;
+  /** A chip's *Edit…*: the tag's editor. */
+  editTag?: (name: string) => void;
+  /** The viewer opened from the workspace's search was closed: back there. */
+  backToSearch: () => void;
+};
+
+/** What a file's *New tag…* hands the window: whom a person tag can name,
+ *  and how the file gets the tag once it is made. */
+export type NewFileTag = {
+  people: { list: Person[]; readers: ReadonlySet<string> | null };
+  give: (def: TagDef, value: string, person?: Person) => Promise<string | null>;
 };
 
 export const DriveHostContext = createContext<DriveHost | null>(null);

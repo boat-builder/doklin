@@ -7,8 +7,10 @@
 // A rename puts the new name or value in the list beside the old, rewrites
 // every note on this iPhone that has it — and a tag's rename, every board
 // grouped by it (Board.swift) — and only then takes the old out: one that
-// stops part-way leaves nothing reading as wrong. Removing a value or a tag
-// rewrites nothing.
+// stops part-way leaves nothing reading as wrong. Between the notes and the
+// old name leaving, the Drive is told (`POST /api/drive/tags/rename`): its
+// files hold their tags as rows on the domain, which no write here reaches.
+// Removing a value or a tag rewrites nothing.
 
 import Foundation
 
@@ -47,6 +49,15 @@ public struct TagRenamed: Equatable, Sendable {
     public let failed: [String]
     /// Why the list couldn't take the old name or values out.
     public let listLeft: String?
+    /// Why the Drive's files keep the old name or values, in a sentence.
+    public let driveLeft: String?
+
+    public init(changed: Int, failed: [String], listLeft: String?, driveLeft: String? = nil) {
+        self.changed = changed
+        self.failed = failed
+        self.listLeft = listLeft
+        self.driveLeft = driveLeft
+    }
 
     /// What it did, in a sentence.
     public var words: String {
@@ -234,12 +245,32 @@ extension Workspace {
         // Every board grouped by it, after its notes and before the old name
         // leaves the list.
         if edit.renamesTag { failed += await regroupBoards(from: from, to: def.name) }
+        // The Drive's files, after the notes and before the old name leaves.
+        let driveLeft = await renameOnDrive(edit)
         // The old name, when `saveTagEdit` kept it beside the new.
         let oldKept = edit.renamesTag && !Tags.same(from, def.name) && tag(named: from) != nil
         let left = await changeList {
             if oldKept { try await removeTag(from) }
             try await setTag(at: def.name, def)
         }
-        return TagRenamed(changed: changed, failed: failed, listLeft: left)
+        return TagRenamed(changed: changed, failed: failed, listLeft: left, driveLeft: driveLeft)
+    }
+
+    /// A rename, told to the Drive: the rows of its files that name the tag
+    /// say the new values, then the new name, in every section. Nothing is
+    /// asked where the workspace has no Drive. Nil when it was done, else
+    /// why the files keep the old, in a sentence.
+    private func renameOnDrive(_ edit: TagEdit) async -> String? {
+        guard edit.rewritesNotes, await drive.ready() else { return nil }
+        do {
+            for rename in edit.renames {
+                try await drive.client.renameTag(from: edit.from, to: edit.from, value: rename.from, toValue: rename.to)
+            }
+            if edit.renamesTag { try await drive.client.renameTag(from: edit.from, to: edit.def.name) }
+            drive.touched()
+            return nil
+        } catch {
+            return DriveWords.renameLeft(DriveModel.words(error))
+        }
     }
 }

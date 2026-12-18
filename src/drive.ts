@@ -12,10 +12,12 @@
 // Mac every call and every byte goes through the engine (src/mac/backend.ts),
 // in a browser through src/web/http.ts (src/web/drive.ts).
 
+import type { TagFilter } from "./tags";
 import type {
   DriveCurrent,
   DriveFile,
   DriveFolder,
+  DriveKind,
   DriveLimits,
   DriveLink,
   DriveRest,
@@ -31,14 +33,19 @@ export type {
   DriveCurrent,
   DriveFile,
   DriveFolder,
+  DriveFound,
   DriveKind,
   DriveLimits,
   DriveLink,
   DrivePlace,
   DrivePlaces,
   DriveRest,
+  DriveSearchAnswer,
   DriveShare,
   DriveStorage,
+  DriveTag,
+  DriveTagSet,
+  DriveTagged,
   DriveThread,
   DriveThumb,
   DriveVersion,
@@ -126,6 +133,39 @@ export type DriveFileInfo = {
 };
 
 export type DriveVersionsPage = { versions: DriveVersion[]; next?: string | number };
+
+/** What a search of the Drive asks (*Tags, descriptions and search*): the
+ *  files whose name or description holds `q`, that hold every filter of
+ *  `where` (the documents' grammar, one filter each: `Status:Final`,
+ *  `Due:<=2026-12-20`, a name alone; `whereOf` writes one), of `kind` and of
+ *  `type` (an extension) — everywhere this person opens, or with `within`
+ *  in that folder (`folder` "" a section's top) and everything beneath it.
+ *  `after` is how many files the pages before carried. The backend says the
+ *  day and the time zone here. */
+export type DriveSearch = {
+  q?: string;
+  where?: string[];
+  kind?: DriveKind;
+  type?: string;
+  within?: { space: string; folder: string };
+  sort?: string;
+  limit?: number;
+  after?: number;
+};
+
+/** A filter as a search's `where` says it. A person's is said by their
+ *  member id when it names one of Created by or Edited by (the worker
+ *  holds those to the id), else by the name, which the worker finds. */
+export const whereOf = (f: Pick<TagFilter, "name" | "value" | "op">): string =>
+  f.value === null ? f.name : `${f.name}:${f.op ?? ""}${f.value}`;
+
+/** `in=`: a section, or a folder of it. */
+export const withinOf = (within: { space: string; folder: string }): string =>
+  within.folder === "" ? within.space : `${within.space}:${within.folder}`;
+
+/** The time zone here, as a search says it (`zone=`): a day of Created or
+ *  Edited is the whole of it where this device is. */
+export const zoneHere = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** How many folders and files a folder's delete took, or its restore brought back. */
 export type DriveCounts = { folders: number; files: number };

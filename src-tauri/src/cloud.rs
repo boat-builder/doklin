@@ -9,8 +9,8 @@ use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::drive::{
     DriveCommented, DriveCopyLink, DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted,
-    DriveFolders, DriveLinkAnswer, DriveListing, DriveOpened, DrivePerson, DriveState, DriveStorage, DriveThreadAnswer,
-    DriveThreadRemoved, DriveThreads, DriveVersions, LinksAnswer, Told,
+    DriveFolders, DriveLinkAnswer, DriveListing, DriveOpened, DrivePerson, DriveSearchAnswer, DriveState, DriveStorage,
+    DriveTagSet, DriveTagged, DriveThreadAnswer, DriveThreadRemoved, DriveThreads, DriveVersions, LinksAnswer, Told,
 };
 use doklin_engine::cloud::drive_cache::CacheUsage;
 use doklin_engine::cloud::drive_uploads::UploadJob;
@@ -631,8 +631,52 @@ pub(crate) async fn cloud_drive_file_change(
     id: String,
     name: Option<String>,
     folder: Option<String>,
+    description: Option<String>,
 ) -> Result<Told<DriveFileAnswer>, String> {
-    cloud::cloud_drive_file_change(&core(&app)?, root, space, id, name, folder).await
+    cloud::cloud_drive_file_change(&core(&app)?, root, space, id, name, folder, description).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_tags(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    set: Vec<DriveTagSet>,
+    today: Option<String>,
+) -> Result<Told<DriveTagged>, String> {
+    cloud::cloud_drive_tags(&core(&app)?, root, space, id, set, today).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn cloud_drive_search(
+    app: AppHandle,
+    root: String,
+    q: Option<String>,
+    r#where: Option<Vec<String>>,
+    kind: Option<String>,
+    r#type: Option<String>,
+    within: Option<String>,
+    sort: Option<String>,
+    limit: Option<u64>,
+    after: Option<Value>,
+    today: Option<String>,
+    zone: Option<String>,
+) -> Result<Told<DriveSearchAnswer>, String> {
+    cloud::cloud_drive_search(&core(&app)?, root, q, r#where, kind, r#type, within, sort, limit, after, today, zone).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_rename_tag(
+    app: AppHandle,
+    root: String,
+    from: String,
+    to: String,
+    value: Option<String>,
+    to_value: Option<String>,
+) -> Result<Told<()>, String> {
+    cloud::cloud_drive_rename_tag(&core(&app)?, root, from, to, value, to_value).await
 }
 
 #[tauri::command]

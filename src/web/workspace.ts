@@ -1236,9 +1236,13 @@ export class Workspace {
     let path: string | null = null;
     let dir = false;
     const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
-    // A mention in a comment on a Drive file: its `file` a `d-` id, its name
-    // the worker's (docs/drive-plan.md, *Comments*).
-    const drive = row.kind === "mention" && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file) ? { space: row.space, file: row.file } : null;
+    // A mention in a comment on a Drive file, or a person tag of one: its
+    // `file` a `d-` id, its name the worker's (docs/drive-plan.md,
+    // *Comments* and *Tags, descriptions and search*).
+    const drive =
+      (row.kind === "mention" || row.kind === "tagged") && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file)
+        ? { space: row.space, file: row.file }
+        : null;
     if (row.kind === "unowned") {
       name = row.name ?? null;
     } else if (row.kind === "shared") {

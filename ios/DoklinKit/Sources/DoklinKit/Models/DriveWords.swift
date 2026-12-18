@@ -577,6 +577,172 @@ public enum DriveWords {
     /// The sheet while its threads are read.
     public static let commentsReading = "Reading comments…"
 
+    /* ---------- Tags, descriptions and search (phase 17) ----------
+       What the Drive says of a file's description and tags, of the filters
+       of a folder and of the workspace's search (docs/drive-plan.md, *Tags,
+       descriptions and search*, *What the apps show*). A tag's chips, menus
+       and sheets say the documents' own words (TagsRow.swift,
+       TagSheets.swift); these are the Drive's.
+
+       CHANGE BOTH: every word of this block is the Mac's and a browser's
+       too (src/driveWords.ts), down to the line that ends it.
+       `searchOffline` is the engine's as well (`SEARCH_OFFLINE`,
+       engine/src/cloud/drive.rs): change all three. */
+
+    /// A count as these words write it: "1,000".
+    static func count(_ n: Int) -> String { LimitWords.count(n, locale: Locale(identifier: "en_US")) }
+
+    /* A file's description. The longest one is the worker's
+       (`DRIVE_DESC_MAX`, cloud-worker/src/limits.ts): the iPhone never
+       holds the number, and reads it from the refusal that says it
+       (`DriveRefused.most`). */
+
+    public static let addDescription = "Add a description"
+    public static let editDescription = "Edit the description"
+    /// Over the box a description is written in.
+    public static let descriptionLabel = "What this file is, for people, agents and search"
+    public static let save = "Save"
+    /// Under the box: "86 of 1,000".
+    public static func descriptionCount(_ chars: Int, most: Int) -> String { "\(count(chars)) of \(count(most))" }
+
+    /* A file's tags, and its Info. */
+
+    public static let tags = "Tags"
+    public static let created = "Created"
+    public static let edited = "Edited"
+    /// Under Created's time: "by you", "by Maya".
+    public static func factBy(_ who: String) -> String { "by \(who == "You" ? "you" : who)" }
+    /// Under Edited's: "by Maya · version 5".
+    public static func factByVersion(_ who: String, _ version: Int) -> String { "\(factBy(who)) · version \(version)" }
+    /// Somebody put in a person tag of a file: "Maya Chen is told once."
+    public static func toldOnce(_ names: [String]) -> String { "\(listed(names)) \(names.count == 1 ? "is" : "are") told once." }
+    /// In a person tag's menu, beside somebody who cannot open the file.
+    public static let cantOpenFileHint = "can't open this file"
+
+    /* The filter bar. */
+
+    public static let filterLabel = "Filter files"
+    /// The box's hint, and what it is called: "Filter Brand".
+    public static func filterHint(_ folder: String) -> String { "Filter \(folder)" }
+    public static let filterType = "Type"
+    public static let filterTag = "Tag"
+    public static let filterPerson = "Person"
+    public static let filterEdited = "Edited"
+    public static let anyType = "Any type"
+    public static let anyTags = "Any tags"
+    public static let anyValue = "Any value"
+    public static let anyDay = "Any day"
+    public static let anyone = "Anyone"
+    public static let anyTime = "Any time"
+    public static let filterMe = "Me"
+    public static let lastEditedBy = "Last edited by"
+    public static let lastEdited = "Last edited"
+    public static let filterAgents = "Agents"
+    /// A date tag's two spans.
+    public static let dayTodayOrBefore = "Today or before"
+    public static let dayNext7 = "Next 7 days"
+    /// When a file was last edited, as the Edited chip offers it.
+    public static let editedToday = "Today"
+    public static let editedWeek = "Last 7 days"
+    public static let editedMonth = "Last 30 days"
+    /// A kind of file as the Type chip lists it.
+    public static func kindName(_ kind: DriveKind) -> String {
+        switch kind {
+        case .image: "Images"
+        case .vector: "Vector images"
+        case .pdf: "PDFs"
+        case .video: "Videos"
+        case .audio: "Audio"
+        case .design: "Design files"
+        case .text: "Text files"
+        case .sheet: "Spreadsheets"
+        case .slides: "Presentations"
+        case .archive: "Archives"
+        case .font: "Fonts"
+        case .file: "Other files"
+        }
+    }
+    /// A chip that filters: "Type: Images", "Status: Final", "Status: any",
+    /// "Edited by Maya", "Edited by me", "Edited: last 7 days".
+    public static func typeChip(_ kind: String) -> String { "\(filterType): \(kind)" }
+    public static func tagChip(_ name: String, _ value: String?) -> String { "\(name): \(value ?? "any")" }
+    public static func personChip(_ who: String) -> String { "Edited by \(who == filterMe ? "me" : who)" }
+    public static func editedChip(_ span: String) -> String { "\(filterEdited): \(span.lowercased())" }
+    /// A chip's ×: "Clear Type".
+    public static func clearFilter(_ name: String) -> String { "Clear \(name)" }
+    /// "3 files", "1 file"; with more past the page, "100 files and 12 more".
+    public static func foundCount(_ n: Int, more: Int = 0) -> String {
+        more > 0 ? "\(filesWords(n)) and \(count(more)) more" : filesWords(n)
+    }
+    public static let scopeLabel = "Where to look"
+    /// The folder's own half of the switch: "Brand and its folders", and at a
+    /// section's top "All of Library".
+    public static func scopeHere(_ name: String, top: Bool) -> String { top ? "All of \(name)" : "\(name) and its folders" }
+    public static let wholeDrive = "The whole Drive"
+    public static let clearFilters = "Clear filters"
+    public static let noMatch = "No file here matches."
+    /// Under it: where nothing was found. `folder` nil: the whole Drive.
+    public static func noMatchLine(_ folder: String?) -> String {
+        folder.map { "Nothing in \($0) or its folders has all of these." } ?? "Nothing in the Drive has all of these."
+    }
+    public static let lookWholeDrive = "Look in the whole Drive"
+    /// A found file's menu: its folder, with it selected.
+    public static let showInFolder = "Show in its folder"
+
+    /* The workspace's search. */
+
+    public static let searchBack = "Search"
+    /// Over the box.
+    public static let searchHint = "Documents and Drive files, by name, words or a tag"
+    public static let searchWhat = "What to search"
+    public static let searchAll = "All"
+    public static let searchDocuments = "Documents"
+    public static let searchDrive = "Drive"
+    /// "3 documents and 2 Drive files".
+    public static func searchSummary(_ documents: Int, _ files: Int) -> String {
+        "\(plural(documents, "document")) and \(count(files)) Drive \(files == 1 ? "file" : "files")"
+    }
+    /// A found file's place: "Library / Brand · v5 · 24 KB".
+    public static func foundPlace(_ place: String, _ version: Int, _ size: Int) -> String { "\(place) · \(fileMeta(version, size))" }
+    /// And who edited it last: "Edited 12 min ago by Maya", "… by you".
+    public static func foundEdited(_ when: String, _ who: String) -> String { "\(edited) \(when) \(factBy(who))" }
+    /// Under the Drive's group, past its page: "12 more Drive files match; a longer search narrows it".
+    public static func foundMore(_ more: Int) -> String {
+        "\(count(more)) more Drive \(more == 1 ? "file matches" : "files match"); a longer search narrows it"
+    }
+    /// Under the results.
+    public static let searchDriveNote =
+        "A Drive file is found by its name, its description and its tags. Words inside a file are not read."
+    /// Where the domain cannot be reached: documents are searched on the device.
+    public static let searchOffline = "Drive files can't be searched offline."
+
+    /* The end of the block the Mac says too. */
+
+    /// "1,204 files", "1 file" (`filesWords`, src/driveWords.ts: change both).
+    public static func filesWords(_ n: Int) -> String { "\(count(n)) file\(n == 1 ? "" : "s")" }
+
+    /* The iPhone's own (phase 17): its Details sheet, its search box, its
+       chips and their sheets, its Search tab. */
+
+    /// Over a file's description, in Details.
+    public static let descriptionTitle = "Description"
+    /// A folder's search box: "Search Brand".
+    public static func searchIn(_ folder: String) -> String { "Search \(folder)" }
+    /// The first chip: "In Brand".
+    public static func chipIn(_ folder: String) -> String { "In \(folder)" }
+    /// Above what was found: "3 files in Brand and its folders", "3 files
+    /// in all of Library", "3 files in the whole Drive".
+    public static func countLine(_ n: Int, whole: Bool, folder: String, top: Bool) -> String {
+        "\(filesWords(n)) in \(whole ? "the whole Drive" : top ? "all of \(folder)" : scopeHere(folder, top: false))"
+    }
+    /// The button beside it; read aloud, `clearFilters`.
+    public static let clear = "Clear"
+    public static let searching = "Searching…"
+    /// The Search tab's Drive group, past its first page: "Show 12 more".
+    public static func showMoreFiles(_ n: Int) -> String { "Show \(count(n)) more" }
+    /// A rename's last line when the Drive could not be told.
+    public static func renameLeft(_ why: String) -> String { "Drive files keep the old tag for now. \(why)" }
+
     /* ---------- The limits, in Settings (the superadmin's) ---------- */
 
     public static let limitsTitle = "Drive limits"

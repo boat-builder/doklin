@@ -83,6 +83,8 @@ export type DriveViewerProps = {
   /** Opened from a mention: the panel shows the file's Comments, with the
    *  thread that mentions this person in view. */
   comments?: boolean;
+  /** Opened from a person tag's notification: the panel shows Details. */
+  details?: boolean;
   /** Back's label. */
   folderName: string;
   onIndex: (index: number) => void;
@@ -114,6 +116,7 @@ function Viewer({
   index,
   version,
   comments,
+  details,
   folderName,
   onIndex,
   onClose,
@@ -135,6 +138,7 @@ function Viewer({
 
   const [panel, setPanel] = useState<Panel>(() => {
     if (comments) return "comments";
+    if (details) return "details";
     const was = kept("panel");
     return was === "none" || was === "comments" ? was : "details";
   });
