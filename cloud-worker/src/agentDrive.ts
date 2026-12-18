@@ -16,8 +16,10 @@
 //                                    path, the Drive shares sitting there never descended into; dir
 //                                    "" is {dir, sections}; `Shared with me` its shares; `deleted` a
 //                                    section's Recently deleted
-//   GET  info?path=[&after=<n>]      {file, versions (20, newest first), next?, usedIn, links}: `after`
-//                                    is the page before's `next`
+//   GET  info?path=[&v=<n>][&after=<n>]   {file, versions (20, newest first), next?, usedIn,
+//                                    usedInMore?, links, link}: `after` is the page before's `next`;
+//                                    usedIn the documents its person can open that link to it, and
+//                                    link its Copy link, pinned to version v with `v`
 //   GET  get?path=[&v=<n>]           the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
 //   POST link                        {path, version?, hours?, dryRun?} → 201 {link}, with its
 //                                    address: a download link; a dry run {dryRun, link: {version,
@@ -28,9 +30,12 @@
 //                                    created, version}
 //   GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commit {sha256, ifRev?, force?}
 //   POST folder                      {path, dryRun?} → 201 {folder}: every folder of the path that is missing
-//   POST move                        {from, to, dryRun?} → {kind: "file"|"folder", from, to,
-//                                    nowSeenBy?}; `to` ending in `/`, or a section's own folder, =
-//                                    into; nowSeenBy when it went to another section
+//   POST move                        {from, to, dryRun?} → {kind: "file"|"folder", from, to, id?,
+//                                    links?, nowSeenBy?}; `to` ending in `/`, or a section's own
+//                                    folder, = into; nowSeenBy when it went to another section; a
+//                                    file's id, and links = the first round of a rename's links
+//                                    (driveUsedIn.ts), which `POST links {file, from, to, after?}`
+//                                    goes on with (agentLinks.ts)
 //   DELETE item?path=[&dry=1]        {kind, path, files?}: a file, or a folder and all in it
 //   POST restore                     {path} | {id}, dryRun? → {kind, path, renamedFrom?, rest?}
 //   POST current                     {path, version, ifRev, dryRun?} → {file}; a dry run the file as
@@ -81,12 +86,15 @@ import {
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { moveFile, moveFolder } from "./driveMoves";
+import { agentUsedIn, driveWords, usedInOf, wordsAfterRename } from "./driveUsedIn";
+import { relinker } from "./agentLinks";
+import { readWorkspace } from "./bucket";
 import { sharesIn } from "./driveShares";
 import { thumbOf } from "./driveThumbs";
 import { commitUpload, dropUpload, pathIn, putPart, readUpload, sayTime, startUpload, unchangedSentence, uploadSpace, wouldUpload } from "./driveUploads";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER, SHARED_FOLDER, SPACE_ID_RE } from "./layout";
-import { openSpace } from "./spaces";
+import { openSpace, sharedEnv } from "./spaces";
 import type { DriveCommitted, DriveCurrent, DriveShare } from "./wire";
 import { dbOf } from "./workspace";
 
@@ -284,6 +292,79 @@ async function oneFile(db: D1Database, section: DriveSection, file: FileRow, cal
   return fileAnswer(file, pathIn(section, folders, file.name), await namesFor(db, [file.by_id, file.created_by]), caller);
 }
 
+/* ---------- Links to a Drive file ---------- */
+
+/**
+ * A Drive file's *Copy link*, as the apps copy it (src/pageLink.ts ⇄
+ * engine/src/cloud/link.rs ⇄ cli/src/link.rs: change all): the domain this
+ * worker answers on, the workspace, the file's section (none for Library)
+ * and its id, and `v` when it pins a version. Null while the domain holds no
+ * workspace.
+ */
+async function copyLink(c: Call, file: FileRow, version: number | null): Promise<string | null> {
+  const workspace = await readWorkspace(sharedEnv(c.env));
+  if (!workspace) return null;
+  const params = new URLSearchParams({ d: c.url.host.toLowerCase(), w: workspace.id });
+  if (file.space_id !== "") params.set("s", file.space_id);
+  params.set("f", file.id);
+  if (version !== null) params.set("v", String(version));
+  return `https://doklin.cc/open#${params}`;
+}
+
+/** A Drive file by its id, where the agent can open it, with its path; a
+ *  deleted one too. Null for one it cannot open, one purged and one that
+ *  never was, alike. */
+export async function driveFileFor(c: Call, id: string): Promise<{ file: FileRow; section: DriveSection; path: string } | null> {
+  if (!DRIVE_FILE_ID_RE.test(id)) return null;
+  const db = await dbOf(c.env);
+  const space = await db.prepare("SELECT space_id FROM drive_files WHERE id = ?1").bind(id).first<string>("space_id");
+  const section = space === null ? null : await sectionOf(c, space);
+  if (!section) return null;
+  const file = await fileById(db, section, callerOf(c), id);
+  if (!file) return null;
+  const at = await whereIs(db, section, file.folder);
+  return { file, section, path: pathIn(section, at?.trail ?? [], file.name) };
+}
+
+/**
+ * `GET find?…&file=d-…[&v=]` (agentDocs.ts): where a Drive file's link
+ * leads, `{path, drive: true, version?, deletedAt?}` — in Recently deleted
+ * it says so, with when. Null for everything else the agent cannot open: a
+ * section it is not in, a file purged, a version the file never had, and
+ * one that never was, which the caller answers alike.
+ */
+export async function findDrive(c: Call, id: string, v: string | null): Promise<Record<string, unknown> | null> {
+  const found = await driveFileFor(c, id);
+  if (!found) return null;
+  const version = v === null ? null : countOf(v);
+  if (v !== null && (version === null || !(await versionOf(await dbOf(c.env), found.section, id, version)))) return null;
+  return {
+    path: found.path,
+    drive: true,
+    ...(version === null ? {} : { version }),
+    ...(found.file.deleted_at === null ? {} : { deletedAt: found.file.deleted_at }),
+  };
+}
+
+/** `POST links {file: "d-…", from, to, after?}` (agentLinks.ts): the next
+ *  round of the words of the links around a Drive file's rename, as `move`
+ *  answered it. */
+export async function postDriveWords(c: Call, body: Record<string, unknown>): Promise<Response | Refusal> {
+  const { file, from, to, after } = body;
+  if (typeof file !== "string" || typeof from !== "string" || typeof to !== "string" || (after !== undefined && typeof after !== "string")) {
+    return new Refusal(400, "Say which file was renamed, as move answered it: {file, from, to, after?}.");
+  }
+  const found = await driveFileFor(c, file);
+  if (!found || found.file.deleted_at !== null) return new Refusal(404, "There is no such file in the Drive that this agent can open.");
+  const sections = await c.places.all();
+  if (sections === null) return new Refusal(503, "this domain's database is not answering — try again in a moment");
+  const round = await driveWords(relinker(c), sections, file, found.file.space_id, nameOfPath(from), nameOfPath(to), { after });
+  return round instanceof Refusal ? round : json(round);
+}
+
+/** A name, or the last name of a path. */
+const nameOfPath = (path: string): string => path.replace(/\/+$/, "").split("/").pop() ?? path;
+
 /* ---------- Reading ---------- */
 
 async function getLs(c: Call): Promise<Response | Refusal> {
@@ -367,6 +448,15 @@ async function getInfo(c: Call): Promise<Response | Refusal> {
   if (found instanceof Refusal) return found;
   const after = c.url.searchParams.get("after");
   if (after !== null && countOf(after) === null) return new Refusal(400, "after is the next of the page before.");
+  // `v` pins the link to a version the file has.
+  const pinned = c.url.searchParams.get("v");
+  const pin = pinned === null ? null : countOf(pinned);
+  if (pinned !== null && (pin === null || !(await versionOf(db, at.section, found.file.id, pin)))) {
+    return new Refusal(404, `${pathIn(at.section, found.trail, found.file.name)} has no version ${pinned}. Its newest is version ${found.file.n}.`);
+  }
+  const sections = await c.places.all();
+  const used = sections === null ? null : await usedInOf(c.env, sections, found.file.id, found.file.space_id);
+  const link = await copyLink(c, found.file, pin);
   const { versions, next } = await listVersions(db, at.section, found.file, after === null ? null : countOf(after), INFO_VERSIONS);
   const names = await namesFor(db, [found.file.by_id, found.file.created_by, ...versions.map((v) => v.by)]);
   const small = thumbOf(found.file.ext, found.file.size, found.file).small;
@@ -374,8 +464,10 @@ async function getInfo(c: Call): Promise<Response | Refusal> {
     file: fileAnswer(found.file, pathIn(at.section, found.trail, found.file.name), names, caller),
     versions: versions.map((v) => ({ ...v, ...named(names, "byName", v.by) })),
     ...(next === undefined ? {} : { next }),
-    usedIn: [],
+    usedIn: used ? agentUsedIn(used) : [],
+    ...(used?.more ? { usedInMore: true } : {}),
     links: await listLinks(db, at.section, found.file.id),
+    ...(link === null ? {} : { link }),
     // What the file looks like, for an agent that reads pictures.
     ...(small === undefined ? {} : { thumbnail: `data:image/webp;base64,${small}` }),
   });
@@ -405,11 +497,15 @@ async function getBytes(c: Call): Promise<Response | Refusal> {
 
 /** A commit's answer as an agent reads it: the file with its path and names,
  *  and the sentence for bytes that were there already. */
-async function committed(db: D1Database, section: DriveSection, caller: DriveCaller, body: DriveCommitted): Promise<Record<string, unknown>> {
+async function committed(c: Call, db: D1Database, section: DriveSection, caller: DriveCaller, body: DriveCommitted): Promise<Record<string, unknown>> {
   // Where the file is now: a commit asked again answers what it stored.
   const row = await fileById(db, section, caller, body.file.id);
+  // The documents that show the new version at once: by the index as it is.
+  const sections = await c.places.all();
+  const used = sections === null ? null : await usedInOf(c.env, sections, body.file.id, body.file.space, { catchUp: false });
   return {
     ...body,
+    usedIn: used ? agentUsedIn(used) : body.usedIn,
     file: row ? await oneFile(db, section, row, caller) : body.file,
     ...(body.unchanged && row ? { message: await unchangedSentence(db, section, row) } : {}),
   };
@@ -478,7 +574,7 @@ async function upload(c: Call, rest: readonly string[]): Promise<Response | Refu
   const asked = askedOf(body, true);
   if (asked instanceof Refusal) return asked;
   const done = await commitUpload(c, db, section, caller, id, null, asked);
-  return done instanceof Refusal ? done : json(await committed(db, section, caller, done.body), done.status);
+  return done instanceof Refusal ? done : json(await committed(c, db, section, caller, done.body), done.status);
 }
 
 /* ---------- Changing ---------- */
@@ -568,7 +664,20 @@ async function postMove(c: Call): Promise<Response | Refusal> {
   if (found.kind === "file") {
     const placed = await moveFile(db, from.section, to.section, caller, found.file.id, { name, folder: parent }, dry);
     if (placed instanceof Refusal) return placed;
-    return json({ kind: "file", from: was, to: pathIn(to.section, dest.trail, placed.name), ...seen, ...(dry ? { dryRun: true } : {}) });
+    // A rename's first round of the words of the links around it; a move changes no link.
+    const renamed = placed.name !== found.file.name;
+    const links = renamed
+      ? await wordsAfterRename(relinker(c), await c.places.all(), found.file.id, placed.space_id, found.file.name, placed.name, dry)
+      : null;
+    return json({
+      kind: "file",
+      from: was,
+      to: pathIn(to.section, dest.trail, placed.name),
+      ...seen,
+      // The file's id goes with its links, for `POST links` to go on with.
+      ...(links ? { id: found.file.id, links } : {}),
+      ...(dry ? { dryRun: true } : {}),
+    });
   }
   const id = found.folder.id;
   // A folder never goes onto another: that would be a merge.
@@ -626,9 +735,13 @@ async function deleteItem(c: Call): Promise<Response | Refusal> {
     return found;
   }
   if (found.kind === "file") {
-    if (dry) return json({ kind: "file", path: path(found.trail, found.file.name), dryRun: true });
+    // The documents whose links now say it was deleted: by the index as it is.
+    const sections = await c.places.all();
+    const used = sections === null ? null : await usedInOf(c.env, sections, found.file.id, found.file.space_id, { catchUp: false });
+    const usedIn = used && used.usedIn.length > 0 ? { usedIn: agentUsedIn(used) } : {};
+    if (dry) return json({ kind: "file", path: path(found.trail, found.file.name), ...usedIn, dryRun: true });
     const gone = await deleteFile(db, at.section, caller, found.file.id, again);
-    return gone instanceof Refusal ? gone : json({ kind: "file", path: path(found.trail, gone.name) });
+    return gone instanceof Refusal ? gone : json({ kind: "file", path: path(found.trail, gone.name), ...usedIn });
   }
   if (dry) {
     if (await holdsShare(db, at.section, found.folder.id)) return holdsShared(found.folder.name);

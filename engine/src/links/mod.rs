@@ -423,12 +423,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         write(root, "Library/launch.md", "# Launch\n");
-        let here = PageLink { domain: "notes.example.com".into(), ws_id: "w-here".into(), space: None, file: "f-launch".into() };
+        let here = PageLink { domain: "notes.example.com".into(), ws_id: "w-here".into(), space: None, file: "f-launch".into(), version: None };
         let there = PageLink { ws_id: "w-there".into(), ..here.clone() };
         write(root, "Library/a.md", &format!("[launch]({})\n", here.url()));
         write(root, "Library/b.md", &format!("[launch]({})\n", there.url()));
         let found = linkers(&Cache::default(), "/ws", &asked(root, "", "launch.md", &["f-launch"]));
         assert_eq!(found, ["Library/a.md"]);
+    }
+
+    #[test]
+    fn a_link_to_a_drive_file_links_no_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "Library/launch.md", "# Launch\n");
+        let logo = PageLink {
+            domain: "notes.example.com".into(),
+            ws_id: "w-here".into(),
+            space: None,
+            file: "d-0a1b2c3d4e5f".into(),
+            version: Some(2),
+        };
+        let key = link_key(&logo.url()).expect("a Drive link has a key");
+        assert_eq!(key, logo.url(), "filed under the link as Copy link writes it");
+        assert_eq!(key_target(&key, "Library/a.md"), None, "which leads to no path");
+        // Filed under its link, naming the Drive file; words that are a document's name.
+        write(root, "Library/a.md", &format!("[launch]({})\n", logo.url()));
+        write(root, "Library/a.meta.jsonl", &meta(&[(&key, "d-0a1b2c3d4e5f")]));
+        // And beside a link to the document, which it is listed for.
+        write(root, "Library/b.md", &format!("[logo]({}) and [launch](launch.md)\n", logo.url()));
+        let found = linkers(&Cache::default(), "/ws", &asked(root, "", "launch.md", &["f-launch"]));
+        assert_eq!(found, ["Library/b.md"]);
     }
 
     #[test]

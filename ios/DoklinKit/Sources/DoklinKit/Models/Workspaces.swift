@@ -16,6 +16,17 @@ public struct Opening: Identifiable, Equatable, Sendable {
     public let path: String
 }
 
+/// A Drive file a followed link asked to see (docs/drive-plan.md, *Links*):
+/// the screens of its workspace show the Drive and open it there. `space`
+/// is the section the link says ("" Library), `version` what it pins.
+public struct DriveOpening: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let root: String
+    public let space: String
+    public let file: String
+    public let version: Int?
+}
+
 /// A followed link whose page is not on this device yet: its workspace's
 /// screens show it on its way, and it opens by itself when sync brings it —
 /// or, after a while, says why it can't (`cloud_await_link`).
@@ -83,6 +94,9 @@ public final class Workspaces {
     public private(set) var removed: Removed?
     /// The page a followed link asked to see, until its workspace has opened it.
     public private(set) var opening: Opening?
+    /// The Drive file a followed link asked to see, until its workspace has
+    /// opened it.
+    public private(set) var openingDrive: DriveOpening?
     /// Why a followed link opened nothing, as a sentence — when there is no
     /// workspace on this device to show it in.
     public private(set) var linkProblem: String?
@@ -321,7 +335,8 @@ public final class Workspaces {
     /// — straight from doklin.cc, or by the page there as `doklin://open#…`.
     /// Its workspace is shown and opens the page (`opening`), or the person
     /// is told why it can't be (`linkProblem`). A link that launched the app
-    /// waits for the engine first.
+    /// waits for the engine first. A link to a Drive file (`target.drive`)
+    /// is handed to its workspace's Drive instead (`openingDrive`).
     ///
     /// A page this device holds opens at once, whatever sync is busy with:
     /// the engine finds it in what it last wrote down. One another device
@@ -342,6 +357,13 @@ public final class Workspaces {
         }
         guard let root = target.root else {
             linkProblem = LinkWords.notJoined(domain: target.domain, kind: kind)
+            return
+        }
+        // A Drive file is never on this device to wait for: its workspace
+        // shows the Drive and asks the domain for it there.
+        if let drive = target.drive {
+            select(root)
+            openingDrive = DriveOpening(root: root, space: drive.space, file: drive.file, version: drive.version)
             return
         }
         if let held = target.path, await openPage(held) { return }
@@ -382,7 +404,10 @@ public final class Workspaces {
 
     /// Whether `url` is a link to a page, which the app follows rather than
     /// a browser: the address and the scheme of engine/src/cloud/link.rs
-    /// (`PAGE`, `SCHEME`: change both). The engine reads the rest.
+    /// (`PAGE`, `SCHEME`: change both). The engine reads the rest, keys
+    /// and all: a Drive file's link (its `f` starts `d-`, a `v` may pin a
+    /// version) is one too, which `cloud_link_target` names in `drive` and
+    /// the app opens in the Drive.
     public nonisolated static func isPageLink(_ url: URL) -> Bool {
         switch url.scheme?.lowercased() {
         case "https", "http":
@@ -397,6 +422,11 @@ public final class Workspaces {
     /// The workspace opened the page a link asked for.
     public func opened(_ done: Opening) {
         if opening == done { opening = nil }
+    }
+
+    /// The workspace took the Drive file a link asked for.
+    public func opened(_ done: DriveOpening) {
+        if openingDrive == done { openingDrive = nil }
     }
 
     public func dismissLinkProblem() {

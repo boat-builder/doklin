@@ -36,6 +36,10 @@ public final class DriveModel {
     /// a folder was made, moved, deleted or restored — so a folder on
     /// screen reads itself again.
     public private(set) var changes = 0
+    /// The files the Drive links of the notes read here lead to, by id, as
+    /// far as they were asked for: a link's chip shows its file's icon.
+    public private(set) var linked: [String: DriveFile] = [:]
+    @ObservationIgnored private var askedLinked: Set<String> = []
 
     init(root: String, dataDirectory: @escaping @MainActor () -> URL?) {
         self.root = root
@@ -78,7 +82,61 @@ public final class DriveModel {
         places?.shared.first { $0.id == id }
     }
 
+    /* ---------- A file by its id ---------- */
+
+    /// A file by its id, as a link names it (*Links*): looked for in the
+    /// section the link says first, then in every other this person can
+    /// open, since a file keeps its id when it moves to another section. One
+    /// that is nowhere is the first section's refusal.
+    public func find(_ id: String, in space: String) async throws -> DriveFileInfo {
+        do {
+            let info = try await client.file(space: space, id: id)
+            linked[id] = info.file
+            return info
+        } catch let refused as DriveRefused where refused.status == 404 || refused.status == 403 {
+            if places == nil { places = try? await client.places() }
+            let others = (places?.sections.map(\.space) ?? []) + (places?.shared.map(\.id) ?? [])
+            for other in others where other != space {
+                if let info = try? await client.file(space: other, id: id) {
+                    linked[id] = info.file
+                    return info
+                }
+            }
+            throw refused
+        }
+    }
+
+    /// The Drive links a note on screen shows: each one's file is asked
+    /// for once, for its chip's icon. One this person can't open stays the
+    /// plain chip, and is not asked for again; a failure to ask is.
+    public func know(_ refs: [DriveDestination]) async {
+        for ref in refs where !askedLinked.contains(ref.file) {
+            askedLinked.insert(ref.file)
+            do {
+                _ = try await find(ref.file, in: ref.space)
+            } catch is DriveRefused {
+                continue
+            } catch {
+                askedLinked.remove(ref.file)
+            }
+        }
+    }
+
     /* ---------- Uploads ---------- */
+
+    /// Keep a picked file while its person is asked about it: iOS takes a
+    /// picker's copy back before an answer. The copy is the uploads' own
+    /// once it is added (`add(files:aim:move:)` with `move`), or is let go
+    /// (`release`).
+    public func hold(_ file: URL) throws -> URL {
+        guard let dataDirectory else { throw DoklinError("The Drive isn’t ready on this iPhone yet.") }
+        return try DriveStaging.take(file, name: file.lastPathComponent, in: dataDirectory)
+    }
+
+    /// Let go of a copy `hold` made, when nothing is uploaded from it.
+    public func release(_ copy: URL) {
+        if let dataDirectory { DriveStaging.release(copy.path, in: dataDirectory) }
+    }
 
     /// Upload these files, picked or handed over, to `aim`: each is copied
     /// in first, since iOS takes its own copy back. A file that cannot be

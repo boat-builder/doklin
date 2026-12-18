@@ -205,6 +205,7 @@ struct DriveSharedScreen: View {
             DriveViewer(workspace: workspace, files: viewing.files, start: viewing.start, folderName: viewing.folderName)
                 .modifier(DriveRaised(workspace: workspace, cover: true))
                 .environment(desk)
+                .environment(shell)
         }
         .driveCovering("viewer:shared", viewing != nil, desk: desk)
     }

@@ -59,20 +59,81 @@ pub(crate) fn session(ctx: &Ctx) -> Result<Session, Failure> {
 /// then the workspace the command runs in. A link only names ids; the domain
 /// says where they lead, and says the same of every page this agent cannot
 /// open.
-pub fn follow_links(args: &mut Args, ctx: &mut Ctx) -> Result<(), Failure> {
-    for i in 0..args.positionals.len() {
-        let Some(link) = PageLink::parse(&args.positionals[i]) else { continue };
-        if let Some(wanted) = ctx.workspace.as_deref() {
-            let wanted = creds::domain_of(wanted.trim_end_matches('/'));
-            if !wanted.eq_ignore_ascii_case(&link.domain) {
-                return Err(Failure::usage(format!("that link is to a page in {}, not in {}", link.domain, wanted)));
-            }
-        }
-        ctx.workspace = Some(link.domain.clone());
-        let s = session(ctx)?;
-        let query = [("workspace", link.ws_id.as_str()), ("space", link.space.as_str()), ("file", link.file.as_str())];
-        let found = s.client.send("GET", "find", &query, &[], None)?.json()?;
+pub fn follow_links(args: &mut Args, ctx: &mut Ctx, command: &str) -> Result<(), Failure> {
+    let links = links_in(args);
+    // A Drive file's link opens in the Drive, never as a document: said
+    // before anything is asked of the domain.
+    if links.iter().any(|(_, link)| link.is_drive()) {
+        let drive = match command {
+            "read" => "get",
+            "mv" => "mv",
+            "rm" => "rm",
+            _ => "info",
+        };
+        return Err(Failure::usage(format!(
+            "That link is to a file of the Drive, not a document. Say doklin drive {} <link> (doklin help drive).",
+            drive
+        )));
+    }
+    for (i, link) in links {
+        let found = find(ctx, &link)?;
         args.positionals[i] = text(&found, "path").to_string();
+    }
+    Ok(())
+}
+
+/// Every word of `args` that is a link to a page, by where it is.
+fn links_in(args: &Args) -> Vec<(usize, PageLink)> {
+    args.positionals.iter().enumerate().filter_map(|(i, word)| PageLink::parse(word).map(|link| (i, link))).collect()
+}
+
+/// Where `link` leads, asked of its domain (`GET find`), which is then the
+/// workspace the command runs in.
+fn find(ctx: &mut Ctx, link: &PageLink) -> Result<Value, Failure> {
+    if let Some(wanted) = ctx.workspace.as_deref() {
+        let wanted = creds::domain_of(wanted.trim_end_matches('/'));
+        if !wanted.eq_ignore_ascii_case(&link.domain) {
+            return Err(Failure::usage(format!("that link is to a page in {}, not in {}", link.domain, wanted)));
+        }
+    }
+    ctx.workspace = Some(link.domain.clone());
+    let s = session(ctx)?;
+    let version = link.version.map(|v| v.to_string());
+    let mut query = vec![("workspace", link.ws_id.as_str()), ("space", link.space.as_str()), ("file", link.file.as_str())];
+    if let (Some(v), true) = (version.as_deref(), link.is_drive()) {
+        query.push(("v", v));
+    }
+    s.client.send("GET", "find", &query, &[], None)?.json()
+}
+
+/// The same for a `doklin drive` command (`verb`): each word that is a Drive
+/// file's link becomes the file's path, and the version the link pins is
+/// `--version` when the command takes one and none was given. A document's
+/// link is no file of the Drive, and says which command takes it.
+pub(crate) fn follow_drive_links(args: &mut Args, ctx: &mut Ctx, verb: &str, takes_version: bool) -> Result<(), Failure> {
+    let links = links_in(args);
+    if links.iter().any(|(_, link)| !link.is_drive()) {
+        let documents = match verb {
+            "get" => "read",
+            "mv" => "mv",
+            "rm" => "rm",
+            _ => "info",
+        };
+        return Err(Failure::usage(format!(
+            "That link is to a document, not a file of the Drive. Say doklin {} <link> (doklin help).",
+            documents
+        )));
+    }
+    for (i, link) in links {
+        let found = find(ctx, &link)?;
+        // A worker from before the Drive's links answers no such thing.
+        if found.get("drive").and_then(Value::as_bool) != Some(true) {
+            return Err(too_old(&link.domain));
+        }
+        args.positionals[i] = text(&found, "path").to_string();
+        if let (Some(v), true, None) = (link.version, takes_version, args.value("version")) {
+            args.set_value("version", &v.to_string());
+        }
     }
     Ok(())
 }
@@ -917,9 +978,22 @@ impl Links {
 /// round that fails ends it with `left` unknown, never the command: the
 /// move was made.
 fn relink(s: &Session, ctx: &Ctx, moved: &mut Value, said: &Cell<bool>) {
+    let body = json!({ "from": moved["from"], "to": moved["to"], "kind": moved["kind"] });
+    relink_with(s, ctx, moved, body, said);
+}
+
+/// The same for a Drive file's rename (`doklin drive mv`): the words of the
+/// links that showed its old name, the file named by its id, as `move`
+/// answered it (cloud-worker/src/driveUsedIn.ts).
+pub(crate) fn relink_drive(s: &Session, ctx: &Ctx, moved: &mut Value) {
+    let body = json!({ "file": moved["id"], "from": moved["from"], "to": moved["to"] });
+    relink_with(s, ctx, moved, body, &Cell::new(false));
+}
+
+fn relink_with(s: &Session, ctx: &Ctx, moved: &mut Value, base: Value, said: &Cell<bool>) {
     let Some(mut links) = Links::read(&moved["links"]) else { return };
     while links.left != Some(0) {
-        let mut body = json!({ "from": moved["from"], "to": moved["to"], "kind": moved["kind"] });
+        let mut body = base.clone();
         if let Some(after) = &links.next {
             body["after"] = json!(after);
         }

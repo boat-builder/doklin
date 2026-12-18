@@ -6,8 +6,8 @@
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::drive::{
-    DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted, DriveFolders, DriveLinkAnswer,
-    DriveListing, DriveOpened, DriveState, DriveStorage, DriveVersions, Told,
+    DriveCopyLink, DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted, DriveFolders,
+    DriveLinkAnswer, DriveListing, DriveOpened, DriveState, DriveStorage, DriveVersions, LinksAnswer, Told,
 };
 use doklin_engine::cloud::drive_cache::CacheUsage;
 use doklin_engine::cloud::drive_uploads::UploadJob;
@@ -691,6 +691,30 @@ pub(crate) async fn cloud_drive_link_new(
     hours: Option<u64>,
 ) -> Result<Told<DriveLinkAnswer>, String> {
     cloud::cloud_drive_link_new(&core(&app)?, root, space, id, kind, version, hours).await
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_copy_link(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+) -> Result<Told<DriveCopyLink>, String> {
+    cloud::cloud_drive_copy_link(&core(&app)?, root, space, id, version)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_links_words(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+    from: String,
+    to: String,
+    after: Option<String>,
+) -> Result<Told<LinksAnswer>, String> {
+    cloud::cloud_drive_links_words(&core(&app)?, root, space, file, from, to, after).await
 }
 
 #[tauri::command]

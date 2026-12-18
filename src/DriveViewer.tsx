@@ -10,8 +10,9 @@
 // (DriveViewerPdf.tsx), a video (DriveViewerVideo.tsx), or the file's card
 // with Download and Open for what cannot be shown here.
 //
-// Copy link comes with *Links* and Comments with theirs: until then the bar
-// and the panel leave them out, with nothing standing in (rule 10). The
+// Copy link is the file's link (*Links*); a version's row in the Versions
+// menu copies one pinned to it. Comments come with theirs: until then the
+// bar and the panel leave them out, with nothing standing in (rule 10). The
 // panel is named by what it shows, so Comments joins as a second name.
 //
 // Every byte comes through `backend.drive`: nothing here fetches, and
@@ -25,7 +26,9 @@ import { unseen, type DriveAt, type DriveFile, type DriveVersion } from "./drive
 import DriveDetails from "./DriveDetails";
 import { DriveThumb } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
+import { driveStore } from "./driveStore";
 import {
+  COPY_LINK,
   CURRENT,
   DETAILS,
   DOWNLOAD,
@@ -44,6 +47,7 @@ import {
   cantRead,
   cantShow,
   cantUnlock,
+  copyVersionLink,
   kindLine,
   noteDownloaded,
   noteDownloading,
@@ -465,26 +469,40 @@ function Viewer({
                 {!versions && <div className="dv-menu-note">{DRIVE_LOADING}</div>}
                 {versions?.error && <div className="dv-menu-note is-error">{versions.error}</div>}
                 {versions?.versions.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={v.version === showing}
-                    className={`dv-menu-row${v.version === showing ? " is-on" : ""}`}
-                    onClick={() => view(v.version)}
-                  >
-                    <span className="dv-av" aria-hidden>
-                      {v.version}
-                    </span>
-                    <span className="dv-menu-words">
-                      <span className="dv-menu-by">{versionLine(names.name(v.by), v.at)}</span>
-                      <span className="dv-menu-size">
-                        {sizeWords(v.size)}
-                        {v.madeFrom !== undefined && ` · ${versionFrom(v.madeFrom)}`}
+                  <div key={v.id} className="dv-menu-item">
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={v.version === showing}
+                      className={`dv-menu-row${v.version === showing ? " is-on" : ""}`}
+                      onClick={() => view(v.version)}
+                    >
+                      <span className="dv-av" aria-hidden>
+                        {v.version}
                       </span>
-                    </span>
-                    {v.version === file.version && <span className="dv-pill">{CURRENT}</span>}
-                  </button>
+                      <span className="dv-menu-words">
+                        <span className="dv-menu-by">{versionLine(names.name(v.by), v.at)}</span>
+                        <span className="dv-menu-size">
+                          {sizeWords(v.size)}
+                          {v.madeFrom !== undefined && ` · ${versionFrom(v.madeFrom)}`}
+                        </span>
+                      </span>
+                      {v.version === file.version && <span className="dv-pill">{CURRENT}</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="dv-btn is-ghost is-icon dv-menu-link"
+                      aria-label={copyVersionLink(v.version)}
+                      title={copyVersionLink(v.version)}
+                      onClick={() => {
+                        setMenu(false);
+                        void driveStore.copyLink(file, v.version);
+                      }}
+                    >
+                      <Ic name="link" />
+                    </button>
+                  </div>
                 ))}
                 {versions && versions.next !== undefined && !versions.error && (
                   <button type="button" className="dv-menu-row is-more" onClick={() => void readVersions(versions.next)}>
@@ -496,6 +514,10 @@ function Viewer({
           </div>
         </div>
         <span className="dv-count">{positionWords(index + 1, files.length)}</span>
+        <button type="button" className="dv-btn" data-testid="dv-copy-link" onClick={() => void driveStore.copyLink(file)}>
+          <Ic name="link" />
+          {COPY_LINK}
+        </button>
         <button type="button" className="dv-btn is-icon" aria-label={DOWNLOAD} title={DOWNLOAD} onClick={() => void download()}>
           <Ic name="download" />
         </button>

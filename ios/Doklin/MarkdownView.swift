@@ -32,11 +32,23 @@ struct ReaderMarks {
 
 extension EnvironmentValues {
     @Entry var readerMarks = ReaderMarks()
+    /// The Drive whose files a note's Drive links lead to: set, a link's
+    /// chip has its file's icon (`InlineText`).
+    @Entry var driveChips: DriveChips? = nil
+}
+
+/// What a Drive link's chip is drawn from: the note's workspace's Drive,
+/// which knows the files that were asked for (`DriveModel.linked`), and the
+/// workspace's id, since a link to another workspace's file asks nothing.
+struct DriveChips {
+    let drive: DriveModel
+    let wsId: String?
 }
 
 /// A link inside a note, as the URL a tap on it carries. A web address is
 /// itself; anything else — a path to another note, a `#heading`, the words a
-/// comment is on, a link that opens nothing here — rides in a URL of the
+/// comment is on, a link that opens nothing here, a link to a Drive file,
+/// which opens in the app and never in a browser — rides in a URL of the
 /// app's own, read back by `tap`.
 enum NoteLink {
     private static let scheme = "doklin-note"
@@ -45,9 +57,12 @@ enum NoteLink {
         case href(String)
         case thread(String)
         case closed
+        /// A Copy link of a Drive file, as the note wrote it.
+        case drive(String)
     }
 
     static func url(href: String) -> URL? {
+        if DocLinks.driveLink(href) != nil { return make("drive", href) }
         if let url = URL(string: href), let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
             return url
         }
@@ -75,6 +90,7 @@ enum NoteLink {
         switch parts.host {
         case "thread": return .thread(value)
         case "closed": return .closed
+        case "drive": return .drive(value)
         default: return .href(value)
         }
     }
@@ -116,6 +132,7 @@ struct MarkdownView: View {
         // Over the note, and held here: a row is dropped when the note moves
         // on, and what it presents goes with it.
         .modifier(TableScreens(document: document, actions: actions))
+        .environment(\.driveChips, DriveChips(drive: workspace.drive, wsId: workspace.status?.wsId))
     }
 
     private func block(_ node: BlockNode, at index: Int) -> some View {
@@ -380,11 +397,18 @@ private extension CalloutKind {
 /// the rest reach the document view through `openURL`. What the reader's
 /// marks say of its container — a word found, a word written since it was
 /// read — is drawn over it.
+///
+/// A link to a Drive file is a chip (docs/drive-plan.md, *What the apps
+/// show*): the file's icon, its name as the note says it, and "v1" when the
+/// link is pinned. The icon is the file's kind, which is the worker's to
+/// say (rule 8): the file is asked for once when its chip first shows, and
+/// until then, and for a file this person can't open, it is a plain file's.
 struct InlineText: View {
     let content: [Inline]
     var container: String?
 
     @Environment(\.readerMarks) private var marks
+    @Environment(\.driveChips) private var chips
 
     init(_ content: [Inline], container: String? = nil) {
         self.content = content
@@ -392,18 +416,57 @@ struct InlineText: View {
     }
 
     var body: some View {
-        Text(InlineText.attributed(content.runs, marks: container.map(marks.marks) ?? [], removals: container.map(marks.removals) ?? []))
+        let runs = content.runs
+        let text = InlineText.attributed(runs, marks: container.map(marks.marks) ?? [], removals: container.map(marks.removals) ?? [])
+        let refs = chips.map { InlineText.driveRefs(runs, of: $0.wsId) } ?? []
+        let drive = chips?.drive
+        return shown(text)
             .foregroundStyle(Theme.text1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+            .task(id: refs) {
+                if !refs.isEmpty { await drive?.know(refs) }
+            }
+    }
+
+    /// The Drive files of this workspace the runs link to.
+    private static func driveRefs(_ runs: [InlineRun], of wsId: String?) -> [DriveDestination] {
+        var refs: [DriveDestination] = []
+        for run in runs {
+            guard let href = run.link, let ref = DocLinks.driveLink(href), ref.workspace == wsId, !refs.contains(ref) else { continue }
+            refs.append(ref)
+        }
+        return refs
+    }
+
+    /// The text, with its file's icon before each Drive link.
+    private func shown(_ text: AttributedString) -> Text {
+        guard let chips else { return Text(text) }
+        var out: Text?
+        var from = text.startIndex
+        var last: URL?
+        for run in text.runs {
+            let url = run.link
+            defer { last = url }
+            guard let url, url != last, case .drive(let href)? = NoteLink.tap(url), let ref = DocLinks.driveLink(href) else { continue }
+            let symbol = DriveLook.symbol(chips.drive.linked[ref.file]?.kind ?? .file)
+            let before = Text(AttributedString(text[from..<run.range.lowerBound]))
+            let icon = Text(Image(systemName: symbol)).foregroundColor(Theme.link) + Text(verbatim: "\u{00A0}")
+            out = (out.map { $0 + before } ?? before) + icon
+            from = run.range.lowerBound
+        }
+        guard let chipped = out else { return Text(text) }
+        return chipped + Text(AttributedString(text[from...]))
     }
 
     static func attributed(
         _ runs: [InlineRun], marks: [(range: Range<Int>, mark: RunMark)] = [], removals: [Removal] = []
     ) -> AttributedString {
         var out = AttributedString()
-        for marked in RunMarks.apply(runs, marks: marks, removals: removals) {
+        let all = RunMarks.apply(runs, marks: marks, removals: removals)
+        for (at, marked) in all.enumerated() {
             let run = marked.run
+            let drive = run.link.flatMap { DocLinks.driveLink($0) }
             var piece = AttributedString(run.text)
             var intent: InlinePresentationIntent = []
             if run.bold { intent.insert(.stronglyEmphasized) }
@@ -414,6 +477,11 @@ struct InlineText: View {
             if run.code { piece.backgroundColor = Theme.codeInlineBg }
             if let href = run.link, let url = NoteLink.url(href: href) {
                 piece.link = url
+            }
+            if drive != nil {
+                // A link to a Drive file: a chip, as a mention is a pill.
+                piece.backgroundColor = Theme.accentWash
+                piece.foregroundColor = Theme.link
             }
             if run.closed {
                 // A link to a document this person can't open: its words,
@@ -451,6 +519,16 @@ struct InlineText: View {
                 break
             }
             out.append(piece)
+            // A pinned link says its version after the name, once: where
+            // the link's words end.
+            if let drive, let version = drive.version, at + 1 == all.count || all[at + 1].run.link != run.link {
+                var pinned = AttributedString(" \(DriveWords.pinnedMark(version))")
+                pinned.link = piece.link
+                pinned.backgroundColor = Theme.accentWash
+                pinned.foregroundColor = Theme.text2
+                pinned.font = Font.footnote.weight(.semibold)
+                out.append(pinned)
+            }
         }
         return out
     }

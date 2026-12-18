@@ -171,6 +171,8 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_drive_make_current" => json(cloud::cloud_drive_make_current(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("ifRev")?).await?),
         "cloud_drive_seen" => json(cloud::cloud_drive_seen(core, a.get("root")?, a.get("space")?, a.get("file")?, a.get("version")?).await?),
         "cloud_drive_link_new" => json(cloud::cloud_drive_link_new(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("kind")?, a.get("version")?, a.get("hours")?).await?),
+        "cloud_drive_copy_link" => json(cloud::cloud_drive_copy_link(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?)?),
+        "cloud_drive_links_words" => json(cloud::cloud_drive_links_words(core, a.get("root")?, a.get("space")?, a.get("file")?, a.get("from")?, a.get("to")?, a.get("after")?).await?),
         "cloud_drive_link_revoke" => json(cloud::cloud_drive_link_revoke(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
         "cloud_drive_storage" => json(cloud::cloud_drive_storage(core, a.get("root")?).await?),
         "cloud_drive_set_limits" => json(cloud::cloud_drive_set_limits(core, a.get("root")?, a.get("maxFileBytes")?, a.get("capBytes")?).await?),

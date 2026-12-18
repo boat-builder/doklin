@@ -3,7 +3,10 @@
 //! from the ids a document's info names, so an agent can hand one back. The
 //! format is written down in engine/src/cloud/link.rs (`PAGE`, `SCHEME`, the
 //! keys): change both. A link names ids, never a path; the domain says where
-//! they lead (`GET find`), so nothing here knows what a section is.
+//! they lead (`GET find`), so nothing here knows what a section is — but a
+//! file's id says whose it is: a Drive file's is `d-` and 12 hex, a
+//! document's is not (`isDriveId`, cloud-worker/src/layout.ts ⇄ link.rs ⇄
+//! src/pageLink.ts: change all). `v` pins a Drive file's version.
 
 /// The address a link is sent as, before its `#`.
 const PAGE: &str = "https://doklin.cc/open";
@@ -22,8 +25,26 @@ pub struct PageLink {
     /// The space the file is in; empty for Library, the shared section.
     pub space: String,
     pub file: String,
+    /// The version a Drive file's link pins (`v`); None for none.
+    pub version: Option<u64>,
     /// Everything after the `#`, as it came.
     fragment: String,
+}
+
+/// Whether a file's id is a Drive file's: `d-` and 12 hex.
+pub fn is_drive_id(id: &str) -> bool {
+    id.len() == 14 && id.starts_with("d-") && id[2..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A version's number as `v` says it: 1 and up, in digits, no leading zero,
+/// at most nine of them (`versionOf`, src/pageLink.ts ⇄ link.rs: change all).
+fn version_of(v: &str) -> Option<u64> {
+    let ok = !v.is_empty() && v.len() <= 9 && v.bytes().all(|b| b.is_ascii_digit()) && !v.starts_with('0');
+    if ok {
+        v.parse().ok()
+    } else {
+        None
+    }
 }
 
 impl PageLink {
@@ -37,7 +58,12 @@ impl PageLink {
         }
         pairs.push(("f", file));
         let fragment = pairs.iter().map(|(k, v)| format!("{}={}", k, crate::http::encode(v))).collect::<Vec<_>>().join("&");
-        PageLink { domain, ws_id: ws_id.to_string(), space: space.to_string(), file: file.to_string(), fragment }
+        PageLink { domain, ws_id: ws_id.to_string(), space: space.to_string(), file: file.to_string(), version: None, fragment }
+    }
+
+    /// Whether it is a Drive file's link: it opens in the Drive, never as a document.
+    pub fn is_drive(&self) -> bool {
+        is_drive_id(&self.file)
     }
 
     /// The link as it is sent.
@@ -56,7 +82,7 @@ impl PageLink {
         if !HEADS.contains(&head) {
             return None;
         }
-        let (mut domain, mut ws_id, mut space, mut file) = (None, None, String::new(), None);
+        let (mut domain, mut ws_id, mut space, mut file, mut version) = (None, None, String::new(), None, None);
         for pair in fragment.split('&') {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
             let value = crate::http::decode(&value.replace('+', " ")).trim().to_string();
@@ -65,6 +91,7 @@ impl PageLink {
                 "w" => ws_id = Some(value),
                 "s" => space = value,
                 "f" => file = Some(value),
+                "v" => version = version_of(&value),
                 _ => {}
             }
         }
@@ -73,6 +100,7 @@ impl PageLink {
             ws_id: ws_id.filter(|w| !w.is_empty())?,
             space,
             file: file.filter(|f| !f.is_empty())?,
+            version,
             fragment: fragment.to_string(),
         };
         Some(link)
@@ -116,6 +144,22 @@ mod tests {
         assert_eq!(port.url(), "https://doklin.cc/open#d=127.0.0.1%3A8787&w=w-0a1b2c3d4e5f&s=p-1a2b3c4d&f=f-9c8b7a6d5e4f");
         for link in [shared, port] {
             assert_eq!(PageLink::parse(&link.url()), Some(link));
+        }
+    }
+
+    #[test]
+    fn a_drive_file_s_link_says_so_and_pins_its_version() {
+        let drive = PageLink::parse("https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=t-1a2b3c4d&f=d-0123456789ab&v=5").unwrap();
+        assert_eq!((drive.file.as_str(), drive.version, drive.is_drive()), ("d-0123456789ab", Some(5), true));
+        let newest = PageLink::parse("https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0123456789ab").unwrap();
+        assert_eq!((newest.space.as_str(), newest.version, newest.is_drive()), ("", None, true));
+        assert!(!PageLink::parse(SENT).unwrap().is_drive(), "a document's");
+        for v in ["0", "05", "x", "", "1234567890", "-1"] {
+            let link = PageLink::parse(&format!("https://doklin.cc/open#d=a.b&w=w-1&f=d-0123456789ab&v={}", v)).unwrap();
+            assert_eq!(link.version, None, "v={}", v);
+        }
+        for id in ["d-0123456789AB", "d-0123456789a", "f-0123456789ab", "d-0123456789abc"] {
+            assert!(!is_drive_id(id), "{}", id);
         }
     }
 

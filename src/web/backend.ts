@@ -547,6 +547,6 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     bannerAsk: bannerAsk(),
     leaving,
     browserHistory: browserHistory(),
-    drive: driveOf(() => ws.driveLimits()),
+    drive: driveOf(() => ws.driveLimits(), () => ws.wsId),
   };
 }

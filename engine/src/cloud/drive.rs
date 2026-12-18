@@ -298,6 +298,29 @@ pub struct DriveFileAnswer {
     pub links: Option<Value>,
 }
 
+/// A Drive file's *Copy link* (`cloud_drive_copy_link`): the link a note,
+/// a chat or a mail takes, which opens the file in the Drive for anybody
+/// who can open its section (engine/src/cloud/link.rs).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DriveCopyLink {
+    pub url: String,
+}
+
+/// A round of the notes a rename writes the words of (`LinksAnswer`,
+/// cloud-worker/src/wire.ts): how many were written, how many are `left`
+/// (null: not counted), and `next`, the `after` of the round that goes on,
+/// absent when none is left. Mirrored by `LinksAnswer` (src/drive.ts takes
+/// it from wire.ts) and the iPhone's: change all.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LinksAnswer {
+    pub rewritten: u64,
+    pub left: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<u64>,
+}
+
 /// `POST D/files/<id>/links`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DriveLinkAnswer {
@@ -1384,6 +1407,54 @@ pub async fn cloud_drive_link_new(
         body["hours"] = json!(hours);
     }
     drive_of(core, &root)?.change("POST", &format!("{}/files/{}/links", d(&space), seg(&id)), Some(body)).await
+}
+
+/// A Drive file's *Copy link*: `https://doklin.cc/open#d=…&w=…&s=…&f=d-…`,
+/// with `&v=<n>` when `version` pins one. Made from what this device knows
+/// of the workspace, asking nobody: the link is an address, never access.
+pub fn cloud_drive_copy_link(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+) -> Result<Told<DriveCopyLink>, String> {
+    if !super::link::is_drive_file(&id) {
+        return Err("that isn't a file in the Drive".into());
+    }
+    if version == Some(0) {
+        return Err("a file's versions are numbered from 1".into());
+    }
+    let (domain, ws_id) = super::link_ids(core, &root)?;
+    let space = (!space.is_empty()).then_some(space);
+    let url = super::link::PageLink { domain, ws_id, space, file: id, version }.url();
+    Ok(Told::Done(DriveCopyLink { url }))
+}
+
+/// The next round of a rename's links: the notes whose named links showed
+/// the file's old name (`from`) are written with its new one (`to`), from
+/// where the round before stopped (`after`, its `next`). The worker writes
+/// them; this asks it to go on.
+pub async fn cloud_drive_links_words(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    file: String,
+    from: String,
+    to: String,
+    after: Option<String>,
+) -> Asked<LinksAnswer> {
+    let (path, body) = links_words_ask(&space, &file, &from, &to, after);
+    drive_of(core, &root)?.change("POST", &path, Some(body)).await
+}
+
+/// The route and the body of a round of a rename's links.
+pub(crate) fn links_words_ask(space: &str, file: &str, from: &str, to: &str, after: Option<String>) -> (String, Value) {
+    let mut body = json!({ "file": file, "from": from, "to": to });
+    if let Some(after) = after {
+        body["after"] = json!(after);
+    }
+    (format!("{}/links/words", d(space)), body)
 }
 
 /// Revoke a link for another tool.

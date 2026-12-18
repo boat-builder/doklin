@@ -9,9 +9,10 @@
 // in its words, with its record in the same sidecar; and the `@` list of a
 // comment's field offers documents as the note's does.
 //
-// A port of src/docLinks.ts: its resolving (`linkKey`, `resolveLink`,
-// `shownWords`), the destination a path is written as (`hrefOf`), the links
-// in a comment's words (`linksInWords`, `wordsLink`, `wordsRecord`,
+// A port of src/docLinks.ts: its resolving (`linkKey`, `keyTarget`,
+// `resolveLink`, `shownWords`), a Drive file's link as a note's
+// destination writes it (`driveDestinationOf`, src/pageLink.ts), the
+// destination a path is written as (`hrefOf`), the links in a comment's words (`linksInWords`, `wordsLink`, `wordsRecord`,
 // `linksForSidecar`) and the `@` list's
 // documents (`documentsFor`, `sectionName`, `whoCanOpen`, `opensForReaders`,
 // `pickNotice`): change both; verify-harness/links-fixture.json holds them
@@ -68,6 +69,169 @@ public enum ResolvedLink: Equatable, Sendable {
     }
 }
 
+/// A Drive file's *Copy link* in a note: what it names (`DriveDestination`,
+/// src/pageLink.ts ⇄ `DriveLink`, engine/src/links/rule.rs).
+public struct DriveDestination: Equatable, Sendable {
+    /// Lower-cased.
+    public let domain: String
+    public let workspace: String
+    /// "" for Library.
+    public let space: String
+    public let file: String
+    /// The version it pins; nil opens the newest.
+    public let version: Int?
+
+    /// The link as Copy link writes it: the key a note's sidecar files it
+    /// under (`driveDestinationUrl`).
+    public var key: String {
+        var out = "https://doklin.cc/open#d=\(domain.replacingOccurrences(of: ":", with: "%3A"))&w=\(workspace)"
+        if !space.isEmpty { out += "&s=\(space)" }
+        out += "&f=\(file)"
+        if let version { out += "&v=\(version)" }
+        return out
+    }
+}
+
+/// Where a Drive link's key leads (`keyTarget`'s `drive`): the file's section
+/// as the link says it ("" for Library; the file is looked for in every
+/// section, this one first), its id, and the version it pins (nil: the
+/// newest). Never a path. Also what `cloud_link_target` says of a Drive
+/// file's link (`PageLinkTarget.drive`).
+public struct DriveTarget: Decodable, Equatable, Hashable, Sendable {
+    public let space: String
+    public let file: String
+    public let version: Int?
+
+    public init(space: String, file: String, version: Int?) {
+        self.space = space
+        self.file = file
+        self.version = version
+    }
+}
+
+/* ---------- A Drive file's link ---------- */
+
+public extension DocLinks {
+    /// What a Drive file's id starts with, and nothing else's (link.rs
+    /// `DRIVE_PREFIX`).
+    static let drivePrefix = "d-"
+
+    /// The addresses a link has before its `#`: as it is sent, and as the
+    /// page hands it to the app (link.rs `PAGE`, `SCHEME`).
+    private static let driveHeads: Set<String> = ["https://doklin.cc/open", "http://doklin.cc/open", "doklin://open"]
+
+    /// ASCII letters lower-cased, nothing else.
+    private static func asciiLower(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            out.append((65...90).contains(scalar.value) ? Unicode.Scalar(scalar.value + 32)! : scalar)
+        }
+        return String(out)
+    }
+
+    private static func all(_ text: String, _ allowed: (UInt8) -> Bool) -> Bool {
+        text.utf8.allSatisfy(allowed)
+    }
+
+    private static func isLowerHex(_ b: UInt8) -> Bool { (0x30...0x39).contains(b) || (0x61...0x66).contains(b) }
+
+    /// A host, with a port when it has one (`is_domain`, link.rs).
+    private static func isDomain(_ s: String) -> Bool {
+        var host = s
+        var port: String?
+        if let colon = s.lastIndex(of: ":") {
+            host = String(s[..<colon])
+            port = String(s[s.index(after: colon)...])
+        }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        let labelsOK = labels.allSatisfy { label in
+            !label.isEmpty && label.utf8.count <= 63 && !label.hasPrefix("-") && !label.hasSuffix("-")
+                && all(label) { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0) || $0 == 0x2D }
+        }
+        let portOK = port.map { !$0.isEmpty && $0.utf8.count <= 5 && all($0) { (0x30...0x39).contains($0) } } ?? true
+        return !host.isEmpty && host.utf8.count <= 253 && labelsOK && portOK
+    }
+
+    /// A workspace's id (`is_id`, link.rs).
+    private static func isId(_ s: String) -> Bool {
+        let bytes = Array(s.utf8)
+        let lowerOrDigit: (UInt8) -> Bool = { (0x30...0x39).contains($0) || (0x61...0x7A).contains($0) }
+        return (3...64).contains(bytes.count) && lowerOrDigit(bytes[0]) && bytes.allSatisfy { lowerOrDigit($0) || $0 == 0x5F || $0 == 0x2D }
+    }
+
+    /// A space's id (`is_space_id`, link.rs).
+    private static func isSpaceId(_ s: String) -> Bool {
+        let bytes = Array(s.utf8)
+        return bytes.count == 10 && (bytes[0] == 0x73 || bytes[0] == 0x70) && bytes[1] == 0x2D && bytes[2...].allSatisfy(isLowerHex)
+    }
+
+    /// A Drive file's id: `d-` and 12 hex (`is_drive_file`, link.rs).
+    static func isDriveFile(_ s: String) -> Bool {
+        guard s.hasPrefix(drivePrefix) else { return false }
+        let hex = Array(s.utf8.dropFirst(2))
+        return hex.count == 12 && hex.allSatisfy(isLowerHex)
+    }
+
+    /// A version's number as `v` says it: 1 and up, in digits, no leading
+    /// zero, at most nine of them (`versionOf`, src/pageLink.ts).
+    private static func version(of s: String) -> Int? {
+        let bytes = Array(s.utf8)
+        guard (1...9).contains(bytes.count), bytes[0] != 0x30, bytes.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+        return Int(s)
+    }
+
+    /// The Drive file's link `href` is, by one grammar so that every port
+    /// files it under one key (`driveDestinationOf`, src/pageLink.ts ⇄
+    /// `drive_link`, engine/src/links/rule.rs: change all three): trimmed;
+    /// before its `#`, in any case, one of the addresses a link has, a `/`
+    /// after it allowed; after it, `&` pairs, the first of each key
+    /// counting, its value with `+` a space and percent-decoded (a malformed
+    /// escape: no link). `d` a domain (lower-cased), `w` an id, `f` a Drive
+    /// file's id, `s` absent or empty (Library) or a space's id, `v` absent
+    /// or a version's number. Nil for anything else.
+    static func driveLink(_ href: String) -> DriveDestination? {
+        let raw = JSText.trim(href)
+        guard let hash = raw.firstIndex(of: "#") else { return nil }
+        var head = asciiLower(String(raw[..<hash]))
+        if head.hasSuffix("/") { head.removeLast() }
+        guard driveHeads.contains(head) else { return nil }
+        var said: [String: String] = [:]
+        for pair in raw[raw.index(after: hash)...].split(separator: "&", omittingEmptySubsequences: true) {
+            let key: String
+            let value: String
+            if let eq = pair.firstIndex(of: "=") {
+                key = String(pair[..<eq])
+                value = String(pair[pair.index(after: eq)...])
+            } else {
+                key = String(pair)
+                value = ""
+            }
+            guard ["d", "w", "s", "f", "v"].contains(key), said[key] == nil else { continue }
+            let spaced = value.replacingOccurrences(of: "+", with: " ")
+            let decoded: String? = spaced.isEmpty ? "" : spaced.removingPercentEncoding
+            guard let decoded else { return nil }
+            said[key] = decoded
+        }
+        let domain = asciiLower(said["d"] ?? "")
+        let workspace = said["w"] ?? ""
+        let file = said["f"] ?? ""
+        let space = said["s"] ?? ""
+        var pinned: Int?
+        if let v = said["v"] {
+            guard let number = version(of: v) else { return nil }
+            pinned = number
+        }
+        guard isDomain(domain), isId(workspace), isDriveFile(file), space.isEmpty || isSpaceId(space) else { return nil }
+        return DriveDestination(domain: domain, workspace: workspace, space: space, file: file, version: pinned)
+    }
+
+    /// The Drive file a key names (`keyTarget`'s `drive`); nil for any
+    /// other key.
+    static func driveTarget(_ key: String) -> DriveTarget? {
+        driveLink(key).map { DriveTarget(space: $0.space, file: $0.file, version: $0.version) }
+    }
+}
+
 public extension DocLinks {
     private static let documentExtensions = [".markdown", ".mdown", ".mkd", ".md", ".html"]
     private static let scheme = try! NSRegularExpression(pattern: "^[a-z][a-z0-9+.-]*:", options: .caseInsensitive)
@@ -105,10 +269,13 @@ public extension DocLinks {
     }
 
     /// The key a link's record is filed under: its destination's path,
-    /// decoded, with `.` and `..` folded. Nil for a link that is not to a
-    /// document of the workspace: one with a scheme, a `#heading`, a path
-    /// from a disk's root, or a file that is not a document.
+    /// decoded, with `.` and `..` folded; for a Drive file's *Copy link*,
+    /// the link as Copy link writes it (`DriveDestination.key`). Nil for a link
+    /// that is not to a document of the workspace or a Drive file: another
+    /// with a scheme, a `#heading`, a path from a disk's root, or a file
+    /// that is not a document.
     static func key(of href: String) -> String? {
+        if let drive = driveLink(href) { return drive.key }
         let raw = href.trimmingCharacters(in: .whitespacesAndNewlines)
         let whole = NSRange(location: 0, length: (raw as NSString).length)
         if raw.hasPrefix("//") || scheme.firstMatch(in: raw, range: whole) != nil { return nil }
@@ -120,8 +287,10 @@ public extension DocLinks {
     }
 
     /// Where a key leads from the note at `file`; nil when it climbs out of
-    /// the workspace.
+    /// the workspace, and for a Drive link's key, which leads to the Drive
+    /// file (`driveTarget`) and never to a path.
     static func keyTarget(_ key: String, from file: String) -> String? {
+        if driveLink(key) != nil { return nil }
         let folder = directory(of: file)
         let path = fold(folder.isEmpty ? key : "\(folder)/\(key)")
         return path.isEmpty || path == ".." || path.hasPrefix("../") ? nil : path
@@ -157,9 +326,10 @@ public extension DocLinks {
     }
 
     /// What the link `href` in the note at `file` opens; nil for a link that
-    /// is not to a document, which goes as it always did.
+    /// is not to a document, which goes as it always did, and for a Drive
+    /// file's link, which the app opens in the Drive.
     static func resolve(_ href: String, from file: String, records: [LinkRecord], in documents: DocumentIndex) -> ResolvedLink? {
-        guard let key = key(of: href) else { return nil }
+        guard let key = key(of: href), driveLink(key) == nil else { return nil }
         if let record = records.first(where: { $0.id.string == key }) {
             return .record(key: key, document: documents.document(id: record.file.string))
         }
@@ -406,7 +576,7 @@ public extension DocLinks {
     /// everyone who reads it: in the document's own section (`section`, nil
     /// for Library) or in Library. A comment keeps the words it was written
     /// with, so its record stays under the destination it says, through a
-    /// rename or a move.
+    /// rename or a move. A Drive file's link files the file it names.
     ///
     /// `note` nil is a write that is not of the text (a comment alone
     /// changed): every record there is stays, since nothing here says which
@@ -429,7 +599,8 @@ public extension DocLinks {
                 guard let key = key(of: link.href) else { continue }
                 let id = JSString(key)
                 if kept[id] != nil { continue }
-                var file = filed[id]
+                // A Drive file's link names its file itself.
+                var file = driveTarget(key).map { JSString($0.file) } ?? filed[id]
                 if file == nil, let target = keyTarget(key, from: path), let document = documents?.document(at: target),
                    let fileId = document.fileId, !fileId.isEmpty, opensForReaders(document, from: section) {
                     file = JSString(fileId)

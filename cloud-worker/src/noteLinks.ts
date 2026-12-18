@@ -13,7 +13,10 @@
 // not links to documents and are left as written.
 
 import { Lexer, Parser, TextRenderer, type Token, type Tokens } from "marked";
+import { DRIVE_FILE_ID_RE } from "./layout";
 import { decodeEntities } from "./render";
+import { keyTarget } from "../../src/docLinks";
+import { pageLinkOf } from "../../src/pageLink";
 
 /** One inline link of a note. */
 export type WrittenLink = {
@@ -219,4 +222,27 @@ export function replaced(md: string, edits: readonly { at: readonly [number, num
   let out = md;
   for (const e of [...edits].sort((a, b) => b.at[0] - a.at[0])) out = out.slice(0, e.at[0]) + e.text + out.slice(e.at[1]);
   return out;
+}
+
+/** Where a link's key leads as a document's path, workspace-relative; null
+ *  when it climbs out of the workspace, or when the key is a Drive file's
+ *  (`keyTarget`, src/docLinks.ts, reads a Drive *Copy link* as `{drive}`,
+ *  which no path leads to). */
+export function pathTarget(key: string, from: string): string | null {
+  const target: unknown = keyTarget(key, from);
+  return typeof target === "string" ? target : null;
+}
+
+/** A link to a Drive file: a *Copy link* whose file is a Drive file's id
+ *  (`d-`), what it names, and the version it pins (`v`), null for none. */
+export type DriveLink = { domain: string; workspace: string; space: string; file: string; version: number | null };
+
+/** The Drive file `href` links to, or null for any other address. */
+export function driveLinkOf(href: string): DriveLink | null {
+  const page = pageLinkOf(href);
+  if (!page || !DRIVE_FILE_ID_RE.test(page.file)) return null;
+  const hash = href.trim().indexOf("#");
+  const v = hash < 0 ? null : new URLSearchParams(href.trim().slice(hash + 1)).get("v");
+  const version = v !== null && /^\d{1,9}$/.test(v.trim()) && Number(v) >= 1 ? Number(v) : null;
+  return { domain: page.domain, workspace: page.workspace, space: page.space, file: page.file, version };
 }

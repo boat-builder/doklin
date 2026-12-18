@@ -75,7 +75,9 @@ for (const theme of ["light", "dark"]) {
   step(`${theme}: the panel's sentence`, /^Maya uploaded version 5 12 minutes ago\. You haven’t opened it\.$/.test(await text(page, '[data-testid="drive-details-unseen"]')));
   step(`${theme}: where and who`, (await text(page, '[data-testid="drive-details-where"]')) === "Library / Brand" && (await text(page, '[data-testid="drive-details-access"]')) === "Everyone in Boat Builder");
   step(`${theme}: nothing in Library is shared on its own`, (await page.locator('[data-testid="drive-details-share"]').count()) === 0);
-  step(`${theme}: no Copy link, no Used in`, !/Copy link|Used in|Comments/.test(await text(page, '[data-testid="drive-details"]')));
+  await page.waitForSelector('[data-testid="drive-used-none"]');
+  const panel = await text(page, '[data-testid="drive-details"]');
+  step(`${theme}: Copy link and Used in, no Comments`, panel.includes("Copy link") && panel.includes("Used in") && panel.includes("No document links to this file.") && !panel.includes("Comments"));
   await shot(page, tag("panel"));
 
   /* Files from another app. */
@@ -256,7 +258,7 @@ for (const theme of ["light", "dark"]) {
   await page.click('[data-testid="drive-details-share"]');
   await page.click('[data-testid="drive-share-stop-u-maya"]');
   const stop = await text(page, '[data-testid="drive-share-stop"]');
-  step(`${theme}: stopping asks`, stop.includes("Stop sharing pricing.pdf with Maya?") && stop.includes("Versions she uploaded stay in each file’s history."));
+  step(`${theme}: stopping asks`, stop.includes("Stop sharing pricing.pdf with Maya?") && stop.includes("Versions they uploaded stay in each file’s history."));
   await shot(page, tag("share-stop"));
   await page.click('[data-testid="drive-share-stop"] >> text=Cancel');
   await page.keyboard.press("Escape");

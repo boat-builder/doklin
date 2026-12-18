@@ -14,6 +14,7 @@ import { DriveIcon, DriveThumb, kindIcon } from "./DriveIcons";
 import type { DriveCurrent, DriveFile, DriveUploadJob } from "./drive";
 import {
   CANCEL,
+  DELETE,
   DELETED_BODY,
   EXISTS_BODY,
   KEEP_BOTH,
@@ -21,12 +22,19 @@ import {
   NAME_LABEL,
   OPEN,
   REPLACE,
+  RESTORE,
   RESTORE_WITH_YOURS,
+  SHOW_DOCUMENTS,
   SKIP_THESE,
+  USED_DELETE_BODY,
+  USED_DELETE_SEVERAL_BODY,
+  USED_REPLACE_BODY,
   YOURS,
   deletedTitle,
   doForAll,
   existsTitle,
+  linkDeletedBody,
+  linkDeletedTitle,
   severalBody,
   severalTitle,
   theirsLabel,
@@ -34,6 +42,11 @@ import {
   unseenBody,
   unseenFooter,
   unseenTitle,
+  usedDeleteSeveralTitle,
+  usedDeleteSeveralWarning,
+  usedDeleteTitle,
+  usedDeleteWarning,
+  usedReplaceTitle,
   yoursMeta,
 } from "./driveWords";
 
@@ -266,6 +279,98 @@ export function DeletedQuestion({
       actions={[
         { label: CANCEL, kind: "ghost", run: onCancel },
         { label: RESTORE_WITH_YOURS, kind: "primary", run: onRestore },
+      ]}
+    />
+  );
+}
+
+/** Before a replace of a file documents use: Cancel, Show the documents,
+ *  Replace (*Replacing a file*). */
+export function UsedReplaceQuestion({
+  name,
+  uses,
+  more,
+  onCancel,
+  onShow,
+  onReplace,
+}: {
+  name: string;
+  /** How many documents link to it; `more`: at least that many. */
+  uses: number;
+  more: boolean;
+  onCancel: () => void;
+  onShow: () => void;
+  onReplace: () => void | Promise<void>;
+}) {
+  return (
+    <DriveQuestion
+      title={usedReplaceTitle(name, uses, more)}
+      lines={[USED_REPLACE_BODY]}
+      testid="drive-q-used-replace"
+      actions={[
+        { label: CANCEL, kind: "ghost", run: onCancel },
+        { label: SHOW_DOCUMENTS, run: onShow },
+        { label: REPLACE, kind: "primary", run: onReplace },
+      ]}
+    />
+  );
+}
+
+/** Before a delete of a file documents use: Cancel, Delete. */
+export function UsedDeleteQuestion({
+  name,
+  uses,
+  more,
+  several,
+  onCancel,
+  onDelete,
+}: {
+  name: string;
+  uses: number;
+  more: boolean;
+  /** Several things deleted at once: how many, and the files among them
+   *  that documents use. */
+  several?: { items: number; names: string[] };
+  onCancel: () => void;
+  onDelete: () => void | Promise<void>;
+}) {
+  return (
+    <DriveQuestion
+      title={several ? usedDeleteSeveralTitle(several.items) : usedDeleteTitle(name)}
+      warn={several ? usedDeleteSeveralWarning(several.names) : usedDeleteWarning(name, uses, more)}
+      lines={[several ? USED_DELETE_SEVERAL_BODY : USED_DELETE_BODY]}
+      testid="drive-q-used-delete"
+      actions={[
+        { label: CANCEL, kind: "ghost", run: onCancel },
+        { label: DELETE, kind: "danger", run: onDelete },
+      ]}
+    />
+  );
+}
+
+/** A link's file is in Recently deleted: who deleted it and when, with
+ *  Restore for whoever can open its section (*Links*). */
+export function LinkDeletedQuestion({
+  name,
+  who,
+  at,
+  onCancel,
+  onRestore,
+}: {
+  name: string;
+  who: string;
+  at: number;
+  onCancel: () => void;
+  onRestore: () => void | Promise<void>;
+}) {
+  return (
+    <DriveQuestion
+      title={linkDeletedTitle(name)}
+      lines={[linkDeletedBody(who, at)]}
+      testid="drive-q-link-deleted"
+      actions={[
+        { label: CANCEL, kind: "ghost", run: onCancel },
+        { label: RESTORE, kind: "primary", run: onRestore },
       ]}
     />
   );

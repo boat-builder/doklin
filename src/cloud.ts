@@ -399,6 +399,21 @@ export type CloudDeviceCode = { code: string; blob: string; expiresAt: number };
  *  Payloads.swift): change all three. */
 export type CloudPageLink = { url: string; who: string };
 
+/** `cloud_link_target`: which workspace a link is in, its folder on this
+ *  device (null: not connected), the page's absolute path when it is here,
+ *  and for a Drive file's link (its `f` starts `d-`) the file it names,
+ *  which opens in the Drive and never has a path. Mirrors `LinkTarget`
+ *  (engine/src/cloud/status.rs ⇄ `PageLinkTarget`, Payloads.swift): change
+ *  all three. */
+export type CloudLinkTarget = {
+  domain: string;
+  wsId: string;
+  root: string | null;
+  path: string | null;
+  /** `space` "" is Library; `version` null opens the newest. */
+  drive: { space: string; file: string; version: number | null } | null;
+};
+
 /** `cloudRecent`: a workspace's documents by when their content last
  *  changed, newest first, across its sections, with the directory their
  *  `by`s are read with — what the iPhone's Home lists. Mirrors `RecentFiles`

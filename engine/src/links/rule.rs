@@ -2,7 +2,11 @@
 //! held to it by verify-harness/links-fixture.json: change both.
 //!
 //! - `link_key` (`linkKey`): the key a link's record is filed under;
-//! - `key_target` (`keyTarget`): where a key leads from a note;
+//! - `key_target` (`keyTarget`): where a key leads from a note, and
+//!   `drive_target` the Drive file a Drive link's key names (`keyTarget`
+//!   answers both in TypeScript);
+//! - `drive_link` (`driveDestinationOf`, src/pageLink.ts): a Drive file's *Copy
+//!   link* as a note's destination writes it;
 //! - `relative_path` (`relativePath`): the path from a note to a document,
 //!   and `href_of` (`hrefOf`): the address a note writes for it;
 //! - `links_to_save` (`linksToSave`): what a save writes for a note's
@@ -95,11 +99,101 @@ fn is_document_path(path: &str) -> bool {
     is_markdown(path) || path.to_ascii_lowercase().ends_with(".html")
 }
 
+/* ---------- A Drive file's link ---------- */
+
+/// A Drive file's *Copy link* in a note (`DriveDestination`, src/pageLink.ts): what
+/// it names, read as every port reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriveLink {
+    /// Lower-cased.
+    pub domain: String,
+    pub ws_id: String,
+    /// "" for Library.
+    pub space: String,
+    pub file: String,
+    pub version: Option<u64>,
+}
+
+/// What a Drive link's key leads to: the file, never a path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriveTarget {
+    pub space: String,
+    pub file: String,
+    pub version: Option<u64>,
+}
+
+impl DriveLink {
+    /// The link as Copy link writes it: its key, the destination folded.
+    pub fn key(&self) -> String {
+        let mut out = format!("https://doklin.cc/open#d={}&w={}", self.domain.replace(':', "%3A"), self.ws_id);
+        if !self.space.is_empty() {
+            out.push_str(&format!("&s={}", self.space));
+        }
+        out.push_str(&format!("&f={}", self.file));
+        if let Some(version) = self.version {
+            out.push_str(&format!("&v={version}"));
+        }
+        out
+    }
+}
+
+/// The addresses a link has before its `#`: as it is sent, and as the page
+/// hands it to the app (link.rs `PAGE`, `SCHEME`).
+const DRIVE_HEADS: [&str; 3] = ["https://doklin.cc/open", "http://doklin.cc/open", "doklin://open"];
+
+/// The Drive file's link `href` is (`driveDestinationOf`, src/pageLink.ts ⇄
+/// `DocLinks.driveLink`, Links.swift: change all three), by one grammar so
+/// every port files it under one key: trimmed; before its `#`, in any case,
+/// one of the addresses a link has, a `/` after it allowed; after it, `&`
+/// pairs, the first of each key counting, its value with `+` a space and
+/// percent-decoded (a malformed escape: no link). `d` a domain (lower-cased),
+/// `w` an id, `f` a Drive file's id, `s` absent or empty (Library) or a
+/// space's id, `v` absent or a version's number. Anything else is None.
+pub fn drive_link(href: &str) -> Option<DriveLink> {
+    use crate::cloud::link::{is_domain, is_drive_file, is_id, is_space_id, version_of};
+    let raw = js_trim(href);
+    let (head, fragment) = raw.split_once('#')?;
+    let head = head.to_ascii_lowercase();
+    let head = head.strip_suffix('/').unwrap_or(&head);
+    if !DRIVE_HEADS.contains(&head) {
+        return None;
+    }
+    let mut said: HashMap<&str, String> = HashMap::new();
+    for pair in fragment.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if !matches!(key, "d" | "w" | "s" | "f" | "v") || said.contains_key(key) {
+            continue;
+        }
+        said.insert(key, decode_uri_component(&value.replace('+', " "))?);
+    }
+    let domain = said.get("d")?.to_ascii_lowercase();
+    let ws_id = said.get("w")?.clone();
+    let file = said.get("f")?.clone();
+    let space = said.get("s").cloned().unwrap_or_default();
+    let version = match said.get("v") {
+        Some(v) => Some(version_of(v)?),
+        None => None,
+    };
+    let well_formed = is_domain(&domain) && is_id(&ws_id) && is_drive_file(&file) && (space.is_empty() || is_space_id(&space));
+    well_formed.then_some(DriveLink { domain, ws_id, space, file, version })
+}
+
+/// The Drive file a key names, when it is a Drive link's (`keyTarget`'s
+/// `drive`): a key never leads from it to a path.
+pub fn drive_target(key: &str) -> Option<DriveTarget> {
+    drive_link(key).map(|link| DriveTarget { space: link.space, file: link.file, version: link.version })
+}
+
 /// The key a link's record is filed under: its address's path, decoded, with
-/// `.` and `..` folded. None for a link that is not to a document of the
-/// workspace: an address with a scheme, a `#heading` of the note itself, a
-/// path from a disk's root, a file that is not a document.
+/// `.` and `..` folded; for a Drive file's link, the link as Copy link
+/// writes it (`DriveLink::key`), whose record names the file. None for a
+/// link that is not to a document of the workspace or a Drive file: another
+/// address with a scheme, a `#heading` of the note itself, a path from a
+/// disk's root, a file that is not a document.
 pub fn link_key(href: &str) -> Option<String> {
+    if let Some(link) = drive_link(href) {
+        return Some(link.key());
+    }
     let raw = js_trim(href);
     if has_scheme(raw) || raw.starts_with("//") {
         return None;
@@ -114,8 +208,12 @@ pub fn link_key(href: &str) -> Option<String> {
 }
 
 /// Where a key leads from the note at `from`; None when it climbs out of
-/// what `from` is relative to.
+/// what `from` is relative to, and for a Drive link's key, which leads to
+/// no path (`drive_target`).
 pub fn key_target(key: &str, from: &str) -> Option<String> {
+    if drive_link(key).is_some() {
+        return None;
+    }
     let path = match from.rfind('/').map(|at| &from[..at]).filter(|folder| !folder.is_empty()) {
         Some(folder) => normalize_path(&format!("{folder}/{key}")),
         None => normalize_path(key),
@@ -297,7 +395,7 @@ fn is_named(words: &str, key: &str) -> bool {
 /// its `#…` kept, and as written when it already leads there; a named
 /// link's words the document's name now.
 fn shown_link(from: &str, link: &Link, doc: &Doc) -> Link {
-    let Some(key) = link_key(&link.href) else { return link.clone() };
+    let Some(key) = link_key(&link.href).filter(|key| drive_target(key).is_none()) else { return link.clone() };
     let now = relative_path(from, &doc.path);
     Link {
         href: if now == key { link.href.clone() } else { format!("{}{}", href_of(&now), split_destination(js_trim(&link.href)).1) },
@@ -315,6 +413,9 @@ fn shown_link(from: &str, link: &Link, doc: &Doc) -> Link {
 /// 4. Writing back never reveals: a link whose document is in a section
 ///    other than the note's own and other than Library is written back as
 ///    it was.
+///
+/// A Drive file's link is written back as it was, and its record is the
+/// file its link names: the link itself says that file to whoever reads it.
 pub fn links_to_save(note: Place, links: &[Link], records: &[(String, String)], docs: &Docs) -> Saved {
     let filed: HashMap<&str, &str> = records.iter().map(|(key, file)| (key.as_str(), file.as_str())).collect();
     let mut out = Saved::default();
@@ -330,6 +431,13 @@ pub fn links_to_save(note: Place, links: &[Link], records: &[(String, String)], 
             out.links.push(link.clone());
             continue;
         };
+        // A Drive file's link names its file: written as it is, its record
+        // that file's.
+        if let Some(drive) = drive_target(&key) {
+            out.links.push(link.clone());
+            record(&mut out, key, &drive.file);
+            continue;
+        }
         if let Some(file) = filed.get(key.as_str()) {
             match docs.by_id(file).filter(|doc| opens_for_all(doc)) {
                 Some(doc) => {
@@ -381,6 +489,8 @@ mod tests {
         for case in cases {
             let (key, from) = (case["key"].as_str().unwrap(), case["from"].as_str().unwrap());
             assert_eq!(key_target(key, from).as_deref(), case["path"].as_str(), "{key} from {from}");
+            let drive = drive_target(key).map(|t| serde_json::json!({ "space": t.space, "file": t.file, "version": t.version }));
+            assert_eq!(drive.as_ref(), case.get("drive"), "the Drive file {key} names");
         }
     }
 

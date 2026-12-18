@@ -30,6 +30,11 @@
 //   workspace, each link keeps its file and leads there from the note it
 //   lands in. What other apps are given is src/clipboard.ts's.
 //
+// A link to a Drive file is a named link too, its destination the file's
+// *Copy link*. It carries no `doklin`: the link itself names its file, so
+// its record is read off it when the note is written (`linksToSave`), and
+// what the editor draws of it (a chip, a card) is src/driveLinkChip.ts's.
+//
 // The people a note mentions go the same way: a pill in the editor
 // (src/personNode.ts), read in by the person records of the sidecar, written
 // back as `@` and a name, with their records in the same line. What a pill
@@ -48,6 +53,7 @@ import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/
 import { $ctx, $prose, $remark } from "@milkdown/kit/utils";
 import {
   documentName,
+  driveOfKey,
   fileByPath,
   hrefOf,
   keyTarget,
@@ -65,6 +71,7 @@ import {
 } from "./docLinks";
 import { stripComments } from "./criticMarkup";
 import type { Person } from "./docPeople";
+import { driveChipPlugin, pasteDriveLink } from "./driveLinkChip";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 import { MD_PERSON, goneDecorations, personMarkdown, personSchema, readPeople, renamePeople, writePeople } from "./personNode";
 
@@ -203,8 +210,10 @@ function readNote(tree: MdNode, ctx: Ctx) {
   if (paste) {
     for (const node of linkNodes(tree)) {
       const key = linkKey(node.url!)!;
+      // A Drive file's link leads to its file from anywhere, as it is.
+      if (driveOfKey(key)) continue;
       const target = paste.from === null ? null : keyTarget(key, paste.from);
-      const href = note && target ? hrefOf(relativePath(note.path, target)) + destinationRest(node.url!) : node.url!;
+      const href = note && typeof target === "string" ? hrefOf(relativePath(note.path, target)) + destinationRest(node.url!) : node.url!;
       node.url = href;
       const record = paste.records.find((r) => r.id === key);
       if (record) node.doklin = { file: record.file, made: true, href, words: plainText(node), wrote: null, said: null };
@@ -214,6 +223,7 @@ function readNote(tree: MdNode, ctx: Ctx) {
   const records = (said ?? loading)?.links ?? [];
   for (const node of linkNodes(tree)) {
     const key = linkKey(node.url!)!;
+    if (driveOfKey(key)) continue;
     // One with no record: the document its path leads to.
     const file = records.find((r) => r.id === key)?.file ?? (note && docs ? fileByPath(note, key, docs) : null);
     if (file === null) continue;
@@ -261,7 +271,14 @@ function writeLinks(tree: MdNode, ctx: Ctx): LinkRecord[] {
   if (!note) {
     // No place to write links from: as they are, each with its record.
     nodes.forEach((node, i) => setLink(node, links[i], words[i]));
-    return dedupe([...records, ...links.flatMap((l) => (l.made ? [{ id: linkKey(l.href)!, file: l.made }] : []))]);
+    return dedupe([
+      ...records,
+      ...links.flatMap((l) => {
+        const key = linkKey(l.href)!;
+        const drive = driveOfKey(key);
+        return drive ? [{ id: key, file: drive.file }] : l.made ? [{ id: key, file: l.made }] : [];
+      }),
+    ]);
   }
   const saved = linksToSave(note, links, records, docs ?? EMPTY_INDEX);
   nodes.forEach((node, i) => setLink(node, saved.links[i], words[i]));
@@ -605,6 +622,8 @@ export function configureNotePaste(ctx: Ctx) {
     handlePaste: (view: EditorView, event: ClipboardEvent, slice: Slice) => {
       if (prev.handlePaste?.(view, event, slice)) return true;
       if (!view.editable || view.state.selection.$from.parent.type.spec.code) return false;
+      // A Drive file's Copy link, alone: a named link to the file.
+      if (pasteDriveLink(view, event)) return true;
       const doc = event.clipboardData && pastedNote(ctx, event.clipboardData);
       if (!doc) return false;
       view.dispatch(view.state.tr.replaceSelection(Slice.maxOpen(doc.content)).scrollIntoView());
@@ -631,4 +650,13 @@ export function pastedNote(ctx: Ctx, data: DataTransfer): ProseNode | null {
 
 /** Every piece the editor's links and mentions need, in the order they are
  *  used. */
-export const linkPlugins = [linkContextCtx, loadRecordsCtx, pasteSourceCtx, personSchema, linkRemark, linkClosedPlugin, linkBindPlugin].flat();
+export const linkPlugins = [
+  linkContextCtx,
+  loadRecordsCtx,
+  pasteSourceCtx,
+  personSchema,
+  linkRemark,
+  linkClosedPlugin,
+  linkBindPlugin,
+  driveChipPlugin,
+].flat();

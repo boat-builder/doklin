@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::rule::{js_trim, key_target, link_key, Docs, Place};
+use super::rule::{drive_target, js_trim, key_target, link_key, Docs, Place};
 
 /// A link found in a comment's words (`FoundLink`): where its `[` is and
 /// where it ends, in UTF-16 units as the app counts them, and its words and
@@ -159,7 +159,7 @@ fn link_at(text: &[u16], at: usize) -> Option<Found> {
 /// each document a comment on it links (`bodies`), found by the record
 /// there is (`records`), else by its path where that is the same file for
 /// everyone who reads it (rule 3 of `links_to_save`: in the document's own
-/// section or in Library). A comment keeps the words it was written with,
+/// section or in Library). A Drive file's link files the file it names. A comment keeps the words it was written with,
 /// so its record stays under the destination it says, through a rename or a
 /// move.
 ///
@@ -190,7 +190,9 @@ pub fn links_for_sidecar(
     for body in bodies {
         for link in links_in_words(body) {
             let Some(key) = link_key(&link.href).filter(|key| !held.contains(key)) else { continue };
-            if let Some(file) = filed.get(key.as_str()).map(|file| file.to_string()).or_else(|| by_path(&key)) {
+            // A Drive file's link names its file itself.
+            let named = drive_target(&key).map(|drive| drive.file);
+            if let Some(file) = named.or_else(|| filed.get(key.as_str()).map(|file| file.to_string())).or_else(|| by_path(&key)) {
                 held.insert(key.clone());
                 kept.push((key, file));
             }

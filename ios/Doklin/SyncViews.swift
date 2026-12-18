@@ -34,6 +34,12 @@ final class Shell {
     /// Documents on screen: they hide the tab bar, and with it the bar above
     /// the tabs, so what was just done shows in their own bar instead.
     var documents = 0
+    /// A Drive link from outside, to open over the Drive tab
+    /// (`DriveLinkOpening`).
+    var driveLink: DriveLinkAsk?
+    /// Moves when a document is opened from inside the Drive's viewer: a
+    /// viewer on screen closes, since the document shows under it.
+    private(set) var leftDrive = 0
     /// Where a document on screen is now, by the path its screen was opened
     /// with: a new title renames it, and sync moves it, under that screen.
     private var renamed: [String: String] = [:]
@@ -59,6 +65,14 @@ final class Shell {
     func showDrive(_ spot: DriveSpot? = nil) {
         drive = spot.map { [.drive($0)] } ?? []
         tab = .drive
+    }
+
+    /// Open the document at `path` over Browse, from the Drive: *Used in*,
+    /// *Show the documents*. A viewer over the screen closes first.
+    func openFromDrive(_ path: String) {
+        leftDrive += 1
+        tab = .browse
+        if browse.last != .document(path) { browse.append(.document(path)) }
     }
 
     /// Show `path` in the tree.

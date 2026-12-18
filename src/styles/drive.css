@@ -1344,3 +1344,117 @@ body.is-drive-moving {
 .sidebar-body[hidden] {
   display: none;
 }
+
+/* ---------- Links: a version's own link, Used in ---------- */
+
+/* A version's own link: offered while the pointer or the keys are on its
+   row, where its words make room for it; always where nothing hovers. */
+.drive-version-link {
+  display: none;
+  flex: none;
+}
+
+.drive-version:hover .drive-version-link,
+.drive-version:focus-within .drive-version-link {
+  display: inline-flex;
+}
+
+@media (hover: none) {
+  .drive-version-link {
+    display: inline-flex;
+  }
+}
+
+.drive-used {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+
+.drive-used p {
+  margin: 0;
+}
+
+/* Show the documents: where they are, marked for a moment. */
+.drive-used.is-shown {
+  animation: drive-used-shown 1.6s ease-out;
+}
+
+@keyframes drive-used-shown {
+  0%,
+  35% {
+    background: var(--accent-wash);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-used.is-shown {
+    animation: none;
+  }
+}
+
+.drive-used-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+
+.drive-used-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drive-used-row .drive-ic {
+  color: var(--text-2);
+}
+
+.drive-used-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.drive-used-row:disabled {
+  cursor: default;
+}
+
+.drive-used-row:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+.drive-used-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.drive-used-name,
+.drive-used-words .drive-muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-used-name {
+  font-weight: 500;
+}

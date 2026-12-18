@@ -27,6 +27,7 @@ const PATHS = {
   loop: "M4 6.5V6a2 2 0 012-2h6 M10 2l2 2-2 2 M12 9.5v.5a2 2 0 01-2 2H4 M6 14l-2-2 2-2",
   full: "M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3",
   unfull: "M6 3v3H3 M13 6h-3V3 M10 13v-3h3 M3 10h3v3",
+  link: "M6.6 9.4l2.8-2.8 M7.2 4.6l.9-.9a2.6 2.6 0 013.7 3.7l-.9.9 M8.8 11.4l-.9.9a2.6 2.6 0 01-3.7-3.7l.9-.9",
 } as const;
 
 /** Drawn in one piece, not in lines. */

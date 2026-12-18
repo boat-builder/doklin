@@ -76,6 +76,18 @@ struct DriveRefusal: Equatable {
     var deleted = false
 }
 
+/// A replace of a file documents use, waiting for its answer (*Replacing a
+/// file*): `replace` starts the upload, `cancel` lets go of what was picked.
+struct DriveUsedAsk: Identifiable {
+    let id = UUID()
+    let file: DriveFile
+    let uses: [DriveUse]
+    /// More documents use it than `uses` names.
+    let more: Bool
+    let replace: @MainActor () async -> Void
+    let cancel: @MainActor () async -> Void
+}
+
 /// What the Drive's screens of one workspace share, and what rises over
 /// every tab: the shares seen and where each sits, how much is in Recently
 /// deleted, how fast the uploads go, and the questions waiting for an
@@ -122,6 +134,9 @@ final class DriveDesk {
     var several: Several?
     var clashes: [DriveClash] = []
     var refusal: DriveRefusal?
+    /// Replaces of files documents use, each asked about before its upload
+    /// starts.
+    var used: [DriveUsedAsk] = []
     /// The sheets and covers a Drive screen has up, by name: nothing rises
     /// from under them (`DriveRaised`).
     var covers: Set<String> = []
@@ -254,6 +269,24 @@ final class DriveDesk {
     /// What the upload `id` was aimed at as its folder showed it, once.
     func aimed(_ id: String) -> (folder: String, name: String)? {
         shownAs.removeValue(forKey: id)
+    }
+
+    /* ---------- A file documents use ---------- */
+
+    /// A new version of `file` is about to be uploaded: when documents link
+    /// to it, its person is asked first (*Replacing a file*, before a
+    /// replace of a file documents use). A file nothing uses, and one whose
+    /// uses could not be asked for, is replaced at once: the question is a
+    /// courtesy, never a gate.
+    func replacing(
+        _ file: DriveFile, drive: DriveModel, replace: @escaping @MainActor () async -> Void,
+        cancel: @escaping @MainActor () async -> Void
+    ) async {
+        guard let info = try? await drive.client.file(space: file.space, id: file.id), !info.usedIn.isEmpty else {
+            await replace()
+            return
+        }
+        used.append(DriveUsedAsk(file: info.file, uses: info.usedIn, more: info.usedInMore == true, replace: replace, cancel: cancel))
     }
 
     /* ---------- Refusals ---------- */

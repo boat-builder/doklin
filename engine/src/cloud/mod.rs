@@ -84,11 +84,11 @@ use crate::Core;
 
 pub use bus::EditBus;
 pub use drive::{
-    cloud_drive_cache, cloud_drive_cache_clear, cloud_drive_deleted, cloud_drive_file, cloud_drive_file_change,
-    cloud_drive_file_delete, cloud_drive_file_move, cloud_drive_file_restore, cloud_drive_folder_change,
+    cloud_drive_cache, cloud_drive_cache_clear, cloud_drive_copy_link, cloud_drive_deleted, cloud_drive_file,
+    cloud_drive_file_change, cloud_drive_file_delete, cloud_drive_file_move, cloud_drive_file_restore, cloud_drive_folder_change,
     cloud_drive_folder_delete, cloud_drive_folder_move, cloud_drive_folder_new, cloud_drive_folder_restore,
-    cloud_drive_folders, cloud_drive_link_new, cloud_drive_link_revoke, cloud_drive_list, cloud_drive_make_current,
-    cloud_drive_open, cloud_drive_places, cloud_drive_read, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
+    cloud_drive_folders, cloud_drive_link_new, cloud_drive_link_revoke, cloud_drive_links_words, cloud_drive_list,
+    cloud_drive_make_current, cloud_drive_open, cloud_drive_places, cloud_drive_read, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
     cloud_drive_set_limits, cloud_drive_share, cloud_drive_share_delete, cloud_drive_share_member,
     cloud_drive_share_place, cloud_drive_share_rename, cloud_drive_share_restore,
     cloud_drive_state, cloud_drive_storage, cloud_drive_upload, cloud_drive_upload_answer,
@@ -108,8 +108,8 @@ use remote::{HttpRemote, Remote as _, UnownedLibrary};
 use scan::{rel_path, write_json};
 use tags::{TagDef, TagOp};
 use status::{
-    emit_statuses, list_of, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
-    LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
+    emit_statuses, list_of, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, DriveLinkTarget, HeldWorkspace,
+    Invited, LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
     StatusList, StatusTable, WorkspaceDocument, EV_REMOVED,
 };
 
@@ -1644,7 +1644,7 @@ pub async fn cloud_link(core: &Arc<Core>, path: String) -> Result<PageLinkCopy, 
         Ok((tx, rel, entry.domain.clone(), entry.ws_id.clone()))
     })?;
     let linked = ask(tx, |reply| EngineCmd::LinkTo { rel, reply }).await?;
-    let url = link::PageLink { domain, ws_id, space: linked.space, file: linked.file }.url();
+    let url = link::PageLink { domain, ws_id, space: linked.space, file: linked.file, version: None }.url();
     Ok(PageLinkCopy { url, who: linked.who })
 }
 
@@ -1657,8 +1657,11 @@ pub async fn cloud_link(core: &Arc<Core>, path: String) -> Result<PageLinkCopy, 
 /// down (`located.rs`), whatever the engine is busy with. Only one that is
 /// not here asks the engine, which asks the domain first: a page another
 /// device wrote a moment ago reaches this one on a poll.
+///
+/// A Drive file's link is refused, in words: it opens in the Drive, which
+/// the app goes to with what `cloud_link_target` says of it (`drive`).
 pub async fn cloud_follow_link(core: &Arc<Core>, url: String) -> Result<String, String> {
-    let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    let link = page_link(&url)?;
     let (tx, root, held) = with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let entry = match file.workspaces.iter().find(|w| w.ws_id == link.ws_id) {
@@ -1683,6 +1686,19 @@ pub async fn cloud_follow_link(core: &Arc<Core>, url: String) -> Result<String, 
     Ok(Path::new(&root).join(rel).to_string_lossy().to_string())
 }
 
+/// The link to a page in `url`: never a Drive file's, which opens in the
+/// Drive and not as a page.
+fn page_link(url: &str) -> Result<link::PageLink, String> {
+    let link = link::PageLink::parse(url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    if link.is_drive() {
+        return Err(DRIVE_LINK.to_string());
+    }
+    Ok(link)
+}
+
+/// What a Drive file's link followed as a page's is told.
+pub const DRIVE_LINK: &str = "that link is to a file in the Drive, not a page: open it in the Drive";
+
 /// How long a followed link's page that is not on this device yet is waited
 /// for (`cloud_await_link`), and how long between asking for it.
 const ARRIVAL_WAIT: Duration = Duration::from_secs(30);
@@ -1694,7 +1710,7 @@ const ARRIVAL_ASK: Duration = Duration::from_secs(4);
 /// never came. What waits shows it on its way meanwhile: the Mac's window,
 /// the iPhone's arriving screen.
 pub async fn cloud_await_link(core: &Arc<Core>, url: String) -> Result<String, String> {
-    let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    let link = page_link(&url)?;
     let changed = located_of(core, &link).map(|located| unit::lock(&located).changed());
     let look = || cloud_link_target(core, url.clone()).ok().and_then(|target| target.path);
     await_arrival(changed, || cloud_follow_link(core, url.clone()), look).await
@@ -1756,7 +1772,8 @@ fn located_of(core: &Arc<Core>, link: &link::PageLink) -> Option<Arc<Mutex<locat
 
 /// Which workspace a link to a page is in, that workspace's folder on this
 /// device when it is connected, and the file's absolute path when it is
-/// here. Reads the link, this device's list of workspaces and where its
+/// here. A Drive file's link names the file in `drive` and never a path:
+/// the app opens it in the Drive. Reads the link, this device's list of workspaces and where its
 /// engine last wrote down each file: nothing is asked of a domain, nor of
 /// the engine's task.
 pub fn cloud_link_target(core: &Arc<Core>, url: String) -> Result<LinkTarget, String> {
@@ -1764,8 +1781,12 @@ pub fn cloud_link_target(core: &Arc<Core>, url: String) -> Result<LinkTarget, St
     with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let root = file.workspaces.iter().find(|w| w.ws_id == link.ws_id).map(|w| w.root.clone());
+        if link.is_drive() {
+            let drive = DriveLinkTarget { space: link.space.clone().unwrap_or_default(), file: link.file.clone(), version: link.version };
+            return Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path: None, drive: Some(drive) });
+        }
         let path = root.as_ref().and_then(|root| held_path(inner.engines.get(root)?, root, &link));
-        Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path })
+        Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path, drive: None })
     })
 }
 
@@ -1972,6 +1993,16 @@ fn tell_engines(inner: &ManagerInner, cmd: impl Fn() -> EngineCmd) {
 fn engine_of(core: &Arc<Core>, root: &str) -> Result<mpsc::UnboundedSender<EngineCmd>, String> {
     with_inner(core, |inner| {
         inner.engines.get(root).map(|h| h.tx.clone()).ok_or_else(|| "that workspace isn't connected".to_string())
+    })
+}
+
+/// The domain and the workspace id a link to something of the workspace at
+/// `root` names (cloud.json).
+pub(crate) fn link_ids(core: &Arc<Core>, root: &str) -> Result<(String, String), String> {
+    with_inner(core, |inner| {
+        let file = read_cloud_file(&inner.data_dir, core.secrets());
+        let entry = file.by_root(root).ok_or_else(|| "that workspace isn't connected".to_string())?;
+        Ok((entry.domain.clone(), entry.ws_id.clone()))
     })
 }
 

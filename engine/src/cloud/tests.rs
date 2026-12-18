@@ -11037,6 +11037,46 @@ async fn a_link_to_a_held_page_is_found_while_the_engine_waits_on_its_domain() {
     assert!(tokio::time::timeout(Duration::from_millis(300), super::cloud_follow_link(&core, link("f-not-here"))).await.is_err());
 }
 
+/// A Drive file's link (its `f` starts `d-`) names the file and never a
+/// path, so the app opens it in the Drive; followed as a page's it is
+/// refused at once, in words. Its Copy link is made from what this device
+/// knows, asking nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drive_files_link_names_the_file_and_is_never_followed_as_a_page() {
+    // Takes the connection, never answers.
+    let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", quiet.local_addr().unwrap());
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    let core = mac_holding(data.path(), &root_str, &endpoint);
+    let domain = super::config::domain_of(&endpoint).unwrap();
+
+    let made = super::cloud_drive_copy_link(&core, root_str.clone(), "s-1a2b3c4d".into(), "d-0a1b2c3d4e5f".into(), Some(3)).unwrap();
+    let super::drive::Told::Done(made) = made else { panic!("a link") };
+    let link = super::link::PageLink::parse(&made.url).expect("a link");
+    assert_eq!((link.ws_id.as_str(), link.space.as_deref(), link.file.as_str(), link.version), ("w-1", Some("s-1a2b3c4d"), "d-0a1b2c3d4e5f", Some(3)));
+    assert_eq!(link.domain, domain);
+    let newest = super::cloud_drive_copy_link(&core, root_str.clone(), String::new(), "d-0a1b2c3d4e5f".into(), None).unwrap();
+    let super::drive::Told::Done(newest) = newest else { panic!("a link") };
+    assert_eq!(newest.url, format!("https://doklin.cc/open#d={}&w=w-1&f=d-0a1b2c3d4e5f", domain.replace(':', "%3A")));
+    assert!(super::cloud_drive_copy_link(&core, root_str.clone(), String::new(), "f-q3".into(), None).is_err(), "a document has no Drive link");
+
+    let target = super::cloud_link_target(&core, made.url.clone()).unwrap();
+    assert_eq!((target.root.as_deref(), target.path.as_deref()), (Some(root_str.as_str()), None));
+    let drive = target.drive.expect("the Drive file");
+    assert_eq!((drive.space.as_str(), drive.file.as_str(), drive.version), ("s-1a2b3c4d", "d-0a1b2c3d4e5f", Some(3)));
+    let said = serde_json::to_value(super::cloud_link_target(&core, newest.url.clone()).unwrap()).unwrap();
+    assert_eq!(said["drive"], serde_json::json!({ "space": "", "file": "d-0a1b2c3d4e5f", "version": null }));
+    let followed = tokio::time::timeout(Duration::from_secs(2), super::cloud_follow_link(&core, made.url.clone())).await;
+    assert_eq!(followed.expect("refused at once"), Err(super::DRIVE_LINK.to_string()));
+    let awaited = tokio::time::timeout(Duration::from_secs(2), super::cloud_await_link(&core, made.url.clone())).await;
+    assert_eq!(awaited.expect("refused at once"), Err(super::DRIVE_LINK.to_string()));
+    // A page's link names no Drive file.
+    let page = super::cloud_link_target(&core, format!("https://doklin.cc/open#d={}&w=w-1&f=f-q3", domain)).unwrap();
+    assert_eq!(page.drive, None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_never_trades_a_code_or_a_key_for_a_domain_it_already_holds() {
     let endpoint = refusing_worker();

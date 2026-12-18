@@ -40,6 +40,17 @@ final class DriveActing {
     /// sheet has closed.
     var chosen: Chosen?
     var moveAsk: MoveAsk?
+    /// A delete of a file documents use, waiting for its answer.
+    var deleteAsk: DeleteAsk?
+
+    /// A file documents use, about to be deleted: how many use it, and
+    /// what the screen does once it went.
+    struct DeleteAsk {
+        let item: DriveItem
+        let count: Int
+        let more: Bool
+        let gone: @MainActor () -> Void
+    }
 
     func newFolder() {
         naming = .new
@@ -51,6 +62,22 @@ final class DriveActing {
         naming = .rename(item)
         newName = item.name
         namingShown = true
+    }
+
+    /// Delete a row, asking first when it is a file documents use
+    /// (*Replacing a file*, before a delete of a file documents use). A
+    /// file nothing uses, a folder and a share ask nothing. `gone` runs once
+    /// it went.
+    func askDelete(
+        _ item: DriveItem, in workspace: Workspace, desk: DriveDesk, toaster: Toaster, gone: @escaping @MainActor () -> Void
+    ) async {
+        if case .file(let file, nil) = item, let info = try? await workspace.drive.client.file(space: file.space, id: file.id),
+            !info.usedIn.isEmpty
+        {
+            deleteAsk = DeleteAsk(item: item, count: info.usedIn.count, more: info.usedInMore == true, gone: gone)
+            return
+        }
+        if await delete(item, in: workspace, desk: desk, toaster: toaster) { gone() }
     }
 
     /// Delete a row: a file or a folder goes to Recently deleted, a share
@@ -255,6 +282,20 @@ struct DriveActions: ViewModifier {
             } message: { ask in
                 Text(words(ask).body)
             }
+            .alert(
+                acting.deleteAsk.map { DriveWords.usedDeleteTitle($0.item.name) } ?? "",
+                isPresented: Binding(get: { acting.deleteAsk != nil }, set: { if !$0 { acting.deleteAsk = nil } }),
+                presenting: acting.deleteAsk
+            ) { ask in
+                Button(DriveWords.cancel, role: .cancel) {}
+                Button(DriveWords.delete, role: .destructive) {
+                    Task {
+                        if await acting.delete(ask.item, in: workspace, desk: desk, toaster: toaster) { ask.gone() }
+                    }
+                }
+            } message: { ask in
+                Text("\(DriveWords.usedDeleteWarning(ask.item.name, ask.count, more: ask.more))\n\n\(DriveWords.usedDeleteBody)")
+            }
             .driveCovering("acting", acting.sharing != nil || acting.moving != nil, desk: desk)
     }
 
@@ -292,7 +333,12 @@ struct DriveActions: ViewModifier {
                     case .share(let share):
                         try await client.shareRename(id: share.id, name: name)
                     case .file(let file, _):
-                        _ = try await client.renameFile(space: file.space, id: file.id, name: name)
+                        let renamed = try await client.renameFile(space: file.space, id: file.id, name: name)
+                        // The folder shows the new name while the links
+                        // that said the old one are rewritten, round by
+                        // round (*Links*, a rename).
+                        workspace.drive.touched()
+                        try await client.finishRename(space: file.space, file: file.id, from: file.name, to: name, first: renamed.links)
                     case .folder(let folder, let space):
                         _ = try await client.renameFolder(space: space, id: folder.id, name: name)
                     }

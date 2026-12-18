@@ -4,23 +4,30 @@
 // where it is, who can open it and its SHA-256. The viewer's Details panel
 // is this too, without the thumbnail and Open.
 //
-// Copy link and Used in come with *Links*, comments with theirs: until then
-// they are left out, never stood in for (rule 10).
+// With *Links*: Copy link (the file's, and one pinned to a version from a
+// version's row), Used in — the documents that link to it, each opening the
+// document — and the question before a delete of a file documents use.
+// Comments come with theirs: until then they are left out, never stood in
+// for (rule 10).
 //
 // Versions are read when the panel shows a file and after a change made
 // here; nothing is kept past it.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { backend } from "./backend";
-import { DriveRefused, unseen, type DriveCrumb, type DriveFile, type DriveVersion } from "./drive";
+import { documentName } from "./docLinks";
+import { DriveRefused, unseen, type DriveFile, type DriveFileInfo, type DriveUse, type DriveVersion } from "./drive";
 import { DriveIcon, DriveThumb } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
-import { driveStore, folderTrail, othersIn, sectionOf, trailTo, useDriveStore } from "./driveStore";
+import { driveLinks } from "./driveLinks";
+import { UsedDeleteQuestion } from "./DriveQuestions";
+import { DriveHostContext, driveStore, folderTrail, othersIn, sectionOf, trailTo, useDriveStore } from "./driveStore";
 import { DriveShareDialog, type DriveShareTarget } from "./ShareDialog";
 import {
   ACCESS,
   ACCESS_ONLY_YOU,
   COPIED,
+  COPY_LINK,
   CURRENT,
   DELETE,
   DOWNLOAD_VERSION,
@@ -32,11 +39,15 @@ import {
   SHARE,
   SHARED_WITH_ME,
   SHA_COPY,
+  USED_IN,
+  USED_IN_MORE,
+  USED_IN_NONE,
   VERSIONS,
   VERSIONS_DROP,
   WHERE,
   accessEveryone,
   accessPeople,
+  copyVersionLink,
   kindLine,
   noteShared,
   shaShort,
@@ -74,8 +85,14 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
   const [next, setNext] = useState<string | number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // The way down to it inside a share, which the places' folders do not name.
-  const [within, setWithin] = useState<DriveCrumb[] | null>(null);
+  // What the domain says of the file itself: the documents that link to it,
+  // and the way down to it inside a share, which the places' folders do not
+  // name. Of the file it was read for.
+  const [info, setInfo] = useState<{ file: string; info: DriveFileInfo } | null>(null);
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ uses: number; more: boolean } | null>(null);
+  const host = useContext(DriveHostContext);
+  const usedRef = useRef<HTMLElement>(null);
   const [sharing, setSharing] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -118,18 +135,36 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
   const sharedFile = share?.kind === "file" ? share : null;
   const withMe = held.seats[file.space] === "shared";
 
+  // Read when the panel shows the file, and again when it is renamed or
+  // moved here (rule 9).
   useEffect(() => {
-    setWithin(null);
-    if (!drive || section || file.folder === "") return;
+    if (!drive) return;
     let live = true;
-    void drive
-      .file(root, file.space, file.id)
-      .then((info) => live && setWithin(info.trail))
-      .catch(() => {});
+    setInfoError(null);
+    void drive.file(root, file.space, file.id).then(
+      (got) => live && setInfo({ file: file.id, info: got }),
+      (e) => live && setInfoError(errText(e)),
+    );
     return () => {
       live = false;
     };
-  }, [drive, root, section, file.space, file.id, file.folder]);
+  }, [drive, root, file.space, file.id, file.folder, file.name]);
+  const known = info && info.file === file.id ? info.info : null;
+  const within = known?.trail ?? null;
+  const uses = known?.usedIn ?? null;
+
+  // *Show the documents*: Used in, brought into view once it is read.
+  useEffect(() => {
+    if (held.showUses !== file.id || uses === null) return;
+    const el = usedRef.current;
+    driveStore.showUses(null);
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest" });
+    el.classList.remove("is-shown");
+    // Drawn again, so the mark plays each time it is asked for.
+    void el.offsetWidth;
+    el.classList.add("is-shown");
+  }, [held.showUses, file.id, uses]);
 
   const moreVersions = async () => {
     if (!drive || next === undefined) return;
@@ -180,13 +215,27 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
       }
     });
 
-  const remove = () =>
+  const removeNow = () =>
     act(async () => {
       if (!drive) return;
       if (sharedFile) await drive.shareDelete(root, sharedFile.id);
       else await drive.fileDelete(root, file.space, file.id);
+      driveLinks.forget(file.id);
       onDeleted(file);
     });
+
+  /** Delete: asked first when documents use the file (*Replacing a file*);
+   *  a delete of a file nothing uses asks nothing. */
+  const remove = () =>
+    act(async () => {
+      if (!drive) return;
+      // What the panel read may be from before a link was made: asked now.
+      const now = await drive.file(root, file.space, file.id).catch(() => known);
+      if (now && now.usedIn.length > 0) setAsking({ uses: now.usedIn.length, more: now.usedInMore === true });
+      else await removeNow();
+    });
+
+  const openUse = (use: DriveUse) => (e: React.MouseEvent) => host?.openDocument(use, e.metaKey || e.ctrlKey);
 
   const copySha = () =>
     void navigator.clipboard.writeText(file.sha256).then(
@@ -247,6 +296,10 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
             {OPEN}
           </button>
         )}
+        <button type="button" className="drive-btn" data-testid="drive-details-copy-link" onClick={() => void driveStore.copyLink(file)}>
+          <DriveIcon name="link" />
+          {COPY_LINK}
+        </button>
         {canShare && (
           <button type="button" className="drive-btn" data-testid="drive-details-share" onClick={() => setSharing(true)}>
             {SHARE}
@@ -308,6 +361,18 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
                       </span>
                     </span>
                   </button>
+                  {/* Shown while the pointer or the keys are on the row: the
+                      words make room for it, and nothing else moves. */}
+                  <button
+                    type="button"
+                    className="drive-btn is-ghost is-icon is-compact drive-version-link"
+                    aria-label={copyVersionLink(v.version)}
+                    title={copyVersionLink(v.version)}
+                    data-testid={`drive-version-link-${v.version}`}
+                    onClick={() => void driveStore.copyLink(file, v.version)}
+                  >
+                    <DriveIcon name="link" />
+                  </button>
                   {current ? (
                     <span className="drive-pill">{CURRENT}</span>
                   ) : (
@@ -343,6 +408,39 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
         )}
       </section>
       <hr className="drive-hr" />
+      <section ref={usedRef} className="drive-used" aria-label={USED_IN} data-testid="drive-used-in">
+        <div className="drive-details-head">
+          <strong>{USED_IN}</strong>
+        </div>
+        {uses === null && !infoError && <p className="drive-muted">{DRIVE_LOADING}</p>}
+        {uses === null && infoError && <p className="drive-muted">{infoError}</p>}
+        {uses !== null && uses.length === 0 && (
+          <p className="drive-muted" data-testid="drive-used-none">
+            {USED_IN_NONE}
+          </p>
+        )}
+        {uses !== null && uses.length > 0 && (
+          <ul className="drive-used-list">
+            {uses.map((use) => {
+              const path = host?.documentPath(use) ?? use.path;
+              const cut = path.lastIndexOf("/");
+              return (
+                <li key={`${use.space}/${use.file}`}>
+                  <button type="button" className="drive-used-row" title={path} disabled={!host} data-testid="drive-used-row" onClick={openUse(use)}>
+                    <DriveIcon name="doc" />
+                    <span className="drive-used-words">
+                      <span className="drive-used-name">{documentName(path)}</span>
+                      {cut > 0 && <span className="drive-muted drive-sm">{path.slice(0, cut).split("/").join(" / ")}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {known?.usedInMore && <p className="drive-muted drive-sm">{USED_IN_MORE}</p>}
+      </section>
+      <hr className="drive-hr" />
       <dl className="drive-facts">
         <dt>{WHERE}</dt>
         <dd data-testid="drive-details-where">{where}</dd>
@@ -355,6 +453,18 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
           </button>
         </dd>
       </dl>
+      {asking && (
+        <UsedDeleteQuestion
+          name={file.name}
+          uses={asking.uses}
+          more={asking.more}
+          onCancel={() => setAsking(null)}
+          onDelete={async () => {
+            setAsking(null);
+            await removeNow();
+          }}
+        />
+      )}
       {sharing && (
         <DriveShareDialog
           root={root}

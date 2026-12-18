@@ -9,6 +9,12 @@
 // worker's sentence or, for the few the contract words, in the app's own
 // (driveWords.ts).
 //
+// With *Links*: Copy link, the questions before a replace or a delete of a
+// file documents use, a rename's rounds over the links that showed the old
+// name, a link's file opened in the viewer (`driveStore.openLink`), and a
+// file dragged out of the folder onto a tab and into its note, which writes
+// the file's link there (driveLinkChip.ts).
+//
 // Files dragged in from another app are followed by the backend's `onDrag`
 // (a Mac's window gets no DOM drag events), and a move inside the Drive by
 // the pointer: both find what is under them by the `data-drive-*`
@@ -24,27 +30,45 @@ import {
   type DriveAnswer,
   type DriveCurrent,
   type DriveFile,
+  type DriveFileInfo,
   type DriveListing,
   type DriveShare,
   type DriveSource,
   type DriveUploadJob,
+  type DriveUse,
+  type LinksAnswer,
 } from "./drive";
 import DriveDeleted from "./DriveDeleted";
 import DriveDetails from "./DriveDetails";
 import DriveFolderView, { itemId, type DriveItem } from "./DriveFolderView";
 import { DriveIcon } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
-import { DeletedQuestion, DriveQuestion, ExistsQuestion, NameDialog, SeveralQuestion, UnseenQuestion } from "./DriveQuestions";
+import { driveLinks } from "./driveLinks";
+import { dropFileLink, noteUnder } from "./driveLinkChip";
+import {
+  DeletedQuestion,
+  DriveQuestion,
+  ExistsQuestion,
+  LinkDeletedQuestion,
+  NameDialog,
+  SeveralQuestion,
+  UnseenQuestion,
+  UsedDeleteQuestion,
+  UsedReplaceQuestion,
+} from "./DriveQuestions";
 import { intoAttr } from "./DriveSidebar";
 import {
+  DriveHostContext,
   driveStore,
   folderTrail,
   othersIn,
+  placeOf,
   sectionOf,
   spaceName,
   trailTo,
   useDriveStore,
   type DriveHeld,
+  type DriveHost,
   type DriveSpot,
 } from "./driveStore";
 import DriveUploads, { ASKED_CODES, useDriveUploads } from "./DriveUploads";
@@ -52,6 +76,7 @@ import DriveViewer from "./DriveViewer";
 import { DriveShareDialog, type DriveShareTarget } from "./ShareDialog";
 import {
   CANCEL,
+  COPY_LINK,
   CREATE,
   DELETE,
   DETAILS_LABEL,
@@ -62,6 +87,8 @@ import {
   EMPTY_TITLE,
   FOLDERS_NOT_TAKEN,
   FULL_TITLE,
+  LINK_CANT_OPEN_BODY,
+  LINK_CANT_OPEN_TITLE,
   LOADING_MORE,
   MOVE_TO,
   NEEDS_WORKER,
@@ -88,7 +115,9 @@ import {
   VIEW_LABEL,
   VIEW_LIST,
   dropToFolder,
+  dropToLink,
   itemsWords,
+  linkNoVersion,
   moveButton,
   moveTitle,
   moveToEveryone,
@@ -97,6 +126,7 @@ import {
   noteDeleted,
   noteDeletedSeveral,
   noteKeptBoth,
+  noteRestored,
   noteSameVersion,
   noteShared,
   noteUpdated,
@@ -115,6 +145,12 @@ export type DriveProps = {
   meId: string | null;
   /** The workspace's name. */
   workspace: string;
+  /** Open a document that links to a file (*Used in*). */
+  onOpenDocument?: (use: DriveUse, newTab: boolean) => void;
+  /** Where that document is in the workspace, as the window knows it now. */
+  documentPath?: (use: DriveUse) => string;
+  /** Show the documents in the Drive's place. */
+  onShowDocuments?: () => void;
 };
 
 /** Grid or list, kept per device. */
@@ -155,9 +191,23 @@ type Refusal = { title: string; body: string; deleted?: boolean };
 /** A move to another section, waiting for its answer. */
 type MoveAsk = { items: DriveItem[]; from: string; to: { space: string; folder: string } };
 
-type Viewing = { files: DriveFile[]; index: number; version?: number };
+/** `linked`: opened from a link, with the file alone until its folder's
+ *  listing is here; `key` tells one such open from the next. */
+type Viewing = { files: DriveFile[]; index: number; version?: number; linked?: boolean; key?: number };
 
-export default function Drive({ root, meId, workspace }: DriveProps) {
+/** A replace of a file documents use, waiting for its answer. */
+type ReplaceAsk = { file: DriveFile; uses: number; more: boolean; run: () => void; job?: string };
+
+/** A delete of files documents use, waiting for its answer. */
+type DeleteAsk = { items: DriveItem[]; used: { name: string; uses: number; more: boolean }[] };
+
+/** How many files' links are asked about at once before a delete. */
+const USES_AT_ONCE = 6;
+/** How long a file dragged out of the folder rests on a tab before the tab
+ *  comes to the front. */
+const SPRING_MS = 550;
+
+export default function Drive({ root, meId, workspace, onOpenDocument, documentPath, onShowDocuments }: DriveProps) {
   const drive = backend.drive;
   const held = useDriveStore();
   const names = useDriveNames(root, meId);
@@ -177,6 +227,11 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
   const [naming, setNaming] = useState<{ kind: "new" } | { kind: "rename"; item: DriveItem } | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [moveAsk, setMoveAsk] = useState<MoveAsk | null>(null);
+  // Before a replace or a delete of a file documents use (*Links*).
+  const [replaceAsks, setReplaceAsks] = useState<ReplaceAsk[]>([]);
+  const [deleteAsk, setDeleteAsk] = useState<DeleteAsk | null>(null);
+  // A link's file that is in Recently deleted, and the version it pins.
+  const [linkDeleted, setLinkDeleted] = useState<{ file: DriveFile; version: number | null } | null>(null);
   const [shareFor, setShareFor] = useState<DriveShareTarget | null>(null);
   // Names taken, asked about before their uploads start: several at once,
   // then one at a time.
@@ -188,6 +243,18 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
   const [dropOver, setDropOver] = useState<{ file: string | null } | null>(null);
   // What a move inside the Drive carries, by key.
   const [moving, setMoving] = useState<Set<string> | null>(null);
+
+  // What the window around the Drive does for it, as its panels ask.
+  const hostProps = useRef({ onOpenDocument, documentPath, onShowDocuments });
+  hostProps.current = { onOpenDocument, documentPath, onShowDocuments };
+  const host = useMemo<DriveHost>(
+    () => ({
+      openDocument: (use, newTab) => hostProps.current.onOpenDocument?.(use, newTab),
+      documentPath: (use) => hostProps.current.documentPath?.(use) ?? use.path,
+      showDocuments: () => hostProps.current.onShowDocuments?.(),
+    }),
+    [],
+  );
 
   const uploads = useDriveUploads(root);
   const body = useRef<HTMLDivElement>(null);
@@ -368,6 +435,17 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
     setViewing(index < 0 ? { files: [file], index: 0, version: older } : { files, index, version: older });
   }, []);
 
+  // A file opened from a link stands alone until its folder is listed:
+  // then the files beside it are there for ← and →.
+  useEffect(() => {
+    if (!viewing?.linked) return;
+    const file = viewing.files[viewing.index];
+    if (!file || !byKey.has(`f:${file.id}`)) return;
+    const files = items.flatMap((item) => (item.type === "file" ? [item.file] : []));
+    const index = files.findIndex((f) => f.id === file.id);
+    if (index >= 0) setViewing({ ...viewing, files, index, linked: false });
+  }, [viewing, items, byKey]);
+
   const closeViewer = () => {
     if (!viewing) return;
     const file = viewing.files[viewing.index];
@@ -405,6 +483,90 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
     [reread, spot],
   );
 
+  /* ---------- Links ---------- */
+
+  /** A link's file, found: its folder behind, and the viewer over it at the
+   *  version the link pins. */
+  const openLinked = useCallback((file: DriveFile, version: number | null) => {
+    if (version !== null && version > file.version) driveStore.note(linkNoVersion(file.name, version));
+    const older = version !== null && version < file.version ? version : undefined;
+    driveStore.go(spotOfFile(driveStore.get(), file), file.id);
+    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now() });
+  }, []);
+
+  // A Drive link clicked in a note, or opened from outside the app: read
+  // where its file is now, and show it (*Links*).
+  const openTurn = useRef(0);
+  useEffect(() => {
+    const ask = held.opening;
+    if (!ask || !ready || !drive) return;
+    driveStore.opened();
+    const turn = ++openTurn.current;
+    void driveLinks.read(ask, true).then((got) => {
+      if (turn !== openTurn.current) return;
+      if (got.state === "found" && ask.how === "folder") {
+        setViewing(null);
+        driveStore.go(spotOfFile(driveStore.get(), got.file), got.file.id);
+      } else if (got.state === "found") openLinked(got.file, ask.version);
+      else if (got.state === "deleted") setLinkDeleted({ file: got.file, version: ask.version });
+      else if (got.state === "failed") driveStore.fail(new Error(got.error));
+      else setRefusal({ title: LINK_CANT_OPEN_TITLE, body: LINK_CANT_OPEN_BODY });
+    });
+  }, [held.opening, ready, drive, openLinked]);
+
+  const restoreLinked = async () => {
+    const ask = linkDeleted;
+    if (!drive || !ask) return;
+    setLinkDeleted(null);
+    try {
+      const answer = await drive.fileRestore(root, ask.file.space, ask.file.id);
+      driveLinks.forget(ask.file.id);
+      void driveStore.refreshDeleted();
+      await driveStore.refreshFolders(answer.file.space);
+      driveStore.note(noteRestored(answer.file.name, placeOf(driveStore.get(), answer.file)));
+      openLinked(answer.file, ask.version);
+      driveStore.touch();
+    } catch (e) {
+      driveStore.fail(e);
+    }
+  };
+
+  /** What the domain says of a file now; null when it could not be asked. */
+  const infoOf = useCallback(
+    (file: DriveFile): Promise<DriveFileInfo | null> => (drive ? drive.file(root, file.space, file.id).catch(() => null) : Promise.resolve(null)),
+    [drive, root],
+  );
+
+  /** A replace of `file`: asked first when documents use it (*Replacing a
+   *  file*), else it goes at once. `job`: the upload it answers. */
+  const beforeReplace = useCallback(
+    async (file: DriveFile, run: () => void, job?: string) => {
+      const info = await infoOf(file);
+      if (!info || info.usedIn.length === 0) return run();
+      setReplaceAsks((prev) => [...prev, { file: info.file, uses: info.usedIn.length, more: info.usedInMore === true, run, job }]);
+    },
+    [infoOf],
+  );
+
+  /** A rename's links: the rounds after the first, while there is a next. */
+  const linkRounds = useCallback(
+    async (file: DriveFile, to: string, first: LinksAnswer | undefined) => {
+      driveLinks.forget(file.id);
+      if (!drive) return;
+      try {
+        // Never without end: a round that answers its own `next` is the last.
+        for (let next = first?.next, rounds = 0; next !== undefined && rounds < 500; rounds += 1) {
+          const round = await drive.linksWords(root, file.space, file.id, file.name, to, next);
+          if (round.next === next) break;
+          next = round.next;
+        }
+      } catch (e) {
+        driveStore.fail(e);
+      }
+    },
+    [drive, root],
+  );
+
   /* ---------- Uploading ---------- */
 
   const start = useCallback(
@@ -420,7 +582,10 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
     [drive, root, refused],
   );
 
-  const replace = useCallback((c: Clash) => start(c.source, { space: c.existing.space, file: c.existing.id }, { folder: c.existing.folder, name: c.existing.name }), [start]);
+  const replace = useCallback(
+    (c: Clash) => beforeReplace(c.existing, () => void start(c.source, { space: c.existing.space, file: c.existing.id }, { folder: c.existing.folder, name: c.existing.name })),
+    [start, beforeReplace],
+  );
   const keepBoth = useCallback((c: Clash) => start(c.source, { space: c.space, folder: c.folder, name: c.source.name, keepBoth: true }), [start]);
 
   /** Upload files into the folder shown. A name the listing holds is asked
@@ -523,7 +688,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
         viewing?.files.find((f) => f.id === onFile);
       if (!file) return;
       if (sources.length > 1) return driveStore.note(ONE_FILE_A_VERSION);
-      void start(sources[0], { space: file.space, file: file.id }, { folder: file.folder, name: file.name });
+      void beforeReplace(file, () => void start(sources[0], { space: file.space, file: file.id }, { folder: file.folder, name: file.name }));
       return;
     }
     if (!viewing) uploadHere(sources);
@@ -552,7 +717,24 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
 
   /* ---------- Changes ---------- */
 
+  /** Delete a selection: asked first when documents use a file of it
+   *  (*Replacing a file*); a delete of what nothing uses asks nothing. A
+   *  folder is never asked about: what it takes is not listed here. */
   const removeItems = async (which: DriveItem[]) => {
+    if (!drive || which.length === 0) return;
+    const files = which.flatMap((item) => (item.type === "file" ? [item.file] : []));
+    const used: DeleteAsk["used"] = [];
+    for (let at = 0; at < files.length; at += USES_AT_ONCE) {
+      const infos = await Promise.all(files.slice(at, at + USES_AT_ONCE).map(infoOf));
+      for (const info of infos) {
+        if (info && info.usedIn.length > 0) used.push({ name: info.file.name, uses: info.usedIn.length, more: info.usedInMore === true });
+      }
+    }
+    if (used.length > 0) setDeleteAsk({ items: which, used });
+    else await removeNow(which);
+  };
+
+  const removeNow = async (which: DriveItem[]) => {
     if (!drive || which.length === 0) return;
     const done: DriveItem[] = [];
     let space: string | undefined;
@@ -571,6 +753,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
     }
     if (done.length === 0) return;
     setSelected(new Set());
+    for (const item of done) if (item.type === "file") driveLinks.forget(item.file.id);
     // Gone from the folder at once; the listing read after says the same.
     const went = new Set(done.map((item) => item.key));
     setListing((prev) =>
@@ -595,6 +778,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       } catch (e) {
         driveStore.fail(e);
       }
+      for (const item of done) if (item.type === "file") driveLinks.forget(item.file.id);
       driveStore.touch();
       if (space !== undefined) void driveStore.refreshFolders(space);
       void driveStore.refreshDeleted();
@@ -615,6 +799,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       run: () =>
         void (share ? drive?.shareRestore(root, share.id) : drive?.fileRestore(root, file.space, file.id))?.then(
           () => {
+            driveLinks.forget(file.id);
             driveStore.go(spotOfFile(driveStore.get(), file), file.id);
             driveStore.touch();
             void driveStore.refreshDeleted();
@@ -639,8 +824,11 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
     if (!drive) return;
     try {
       if (item.type === "share") await drive.shareRename(root, item.share.id, name);
-      else if (item.type === "file") await drive.fileChange(root, item.file.space, item.file.id, { name });
-      else await drive.folderChange(root, item.space, item.folder.id, { name });
+      else if (item.type === "file") {
+        const answer = await drive.fileChange(root, item.file.space, item.file.id, { name });
+        // The links that showed the old name say the new one, in rounds.
+        void linkRounds(item.file, answer.file.name, answer.links);
+      } else await drive.folderChange(root, item.space, item.folder.id, { name });
     } catch (e) {
       // Renamed or moved while this was asked: show it as it is now.
       if (e instanceof DriveRefused && e.code === "moved_on") reread({ folders: spot.at === "folder" ? spot.space : undefined });
@@ -682,6 +870,8 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       refused(e, which[at]?.name ?? "");
     }
     setSelected(new Set());
+    // A card says where a file is: read again the next time it shows.
+    for (const item of which) if (item.type === "file") driveLinks.forget(item.file.id);
     reread({ folders: from });
     if (to.space !== from) void driveStore.refreshFolders(to.space);
   };
@@ -801,7 +991,12 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
         one
           ? [
               { label: OPEN, onClick: () => open(item) },
-              ...(item.type === "file" ? [{ label: DOWNLOAD, onClick: () => void download(item.file) }] : []),
+              ...(item.type === "file"
+                ? [
+                    { label: COPY_LINK, onClick: () => void driveStore.copyLink(item.file) },
+                    { label: DOWNLOAD, onClick: () => void download(item.file) },
+                  ]
+                : []),
             ]
           : [],
         [
@@ -934,9 +1129,45 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
     const carried = movable(selected.has(item.key) ? chosen : [item]);
     if (carried.length === 0) return;
     const folders = new Set(carried.flatMap((i) => (i.type === "folder" ? [i.folder.id] : [])));
+    // One file can be carried out of the Drive too: rested on a tab, the
+    // tab comes to the front, and dropped in its note it is linked there.
+    const linkable = carried.length === 1 && carried[0].type === "file" ? carried[0].file : null;
     let started = false;
     let over: HTMLElement | null = null;
     let into: { space: string; folder: string } | null = null;
+    let springTab: HTMLElement | null = null;
+    let springTimer = 0;
+    // The ghost once the Drive has made room for the documents.
+    let outside: HTMLDivElement | null = null;
+    const spring = (tab: HTMLElement | null) => {
+      if (tab === springTab) return;
+      window.clearTimeout(springTimer);
+      springTab = tab;
+      if (!tab) return;
+      springTimer = window.setTimeout(() => {
+        tab.querySelector<HTMLElement>(".tab-main")?.click();
+        host.showDocuments();
+      }, SPRING_MS);
+    };
+    const carry = (ev: PointerEvent, label: string | null) => {
+      const mine = ghost.current?.isConnected ? ghost.current : null;
+      if (!mine && !outside && linkable) {
+        outside = document.createElement("div");
+        outside.className = "tree-drag-ghost";
+        outside.setAttribute("aria-hidden", "true");
+        document.body.appendChild(outside);
+      }
+      const el = mine ?? outside;
+      if (!el) return;
+      el.style.transform = `translate(${ev.clientX + 14}px, ${ev.clientY + 16}px)`;
+      if (el === outside) outside.textContent = label ?? linkable?.name ?? "";
+      else {
+        const words = el.querySelector(".tree-drag-ghost-label");
+        if (words && label !== null) words.textContent = label;
+        else if (words && words.textContent !== carriedName) words.textContent = carriedName;
+      }
+    };
+    const carriedName = carried.length === 1 ? carried[0].name : itemsWords(carried.length);
     const mark = (el: HTMLElement | null) => {
       if (over === el) return;
       over?.removeAttribute("data-drive-over");
@@ -955,14 +1186,18 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
         setMoving(new Set(carried.map((i) => i.key)));
         document.body.classList.add("is-drive-moving");
       }
-      if (ghost.current) ghost.current.style.transform = `translate(${ev.clientX + 14}px, ${ev.clientY + 16}px)`;
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-drive-into]") ?? null;
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      // Over a note: where the link would go is marked, and the ghost says so.
+      const note = linkable ? noteUnder(ev.clientX, ev.clientY, true) : null;
+      if (linkable) spring(under?.closest<HTMLElement>("[data-tab-id]") ?? null);
+      carry(ev, note ? dropToLink(linkable?.name ?? "") : null);
+      const el = under?.closest<HTMLElement>("[data-drive-into]") ?? null;
       const [space, folder] = el?.dataset.driveInto?.split("|") ?? [];
       // Never into itself, and never to where it already is.
       const fine = el !== null && space !== undefined && !folders.has(folder ?? "") && !(space === spot.space && (folder ?? "") === spot.folder);
       into = fine ? { space, folder: folder ?? "" } : null;
       mark(fine ? el : null);
-      ghost.current?.classList.toggle("is-invalid", !fine);
+      ghost.current?.classList.toggle("is-invalid", !fine && !note && !springTab);
     };
     const end = (ev: PointerEvent | KeyboardEvent) => {
       if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
@@ -971,17 +1206,36 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("keydown", end, true);
       mark(null);
+      window.clearTimeout(springTimer);
+      outside?.remove();
+      noteUnder(0, 0, false);
       if (!started) return;
       document.body.classList.remove("is-drive-moving");
       dragEnded.current = Date.now();
       setMoving(null);
       if (ev instanceof KeyboardEvent) ev.preventDefault();
       else if (ev.type === "pointerup" && into) moveTo(carried, into);
+      else if (ev.type === "pointerup" && linkable) {
+        const at = noteUnder((ev as PointerEvent).clientX, (ev as PointerEvent).clientY, false);
+        if (at) void linkInto(linkable, at);
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
     window.addEventListener("keydown", end, true);
+  };
+
+  /** A file dropped in a note: its link there, named by the file. */
+  const linkInto = async (file: DriveFile, at: NonNullable<ReturnType<typeof noteUnder>>) => {
+    if (!drive) return;
+    try {
+      const url = await drive.copyLink(root, file.space, file.id);
+      driveLinks.saw(file, sectionOf(driveStore.get(), file.space) ? placeOf(driveStore.get(), file) : undefined);
+      dropFileLink(at, file.name, url);
+    } catch (e) {
+      driveStore.fail(e);
+    }
   };
 
   /* ---------- Notes ---------- */
@@ -1052,6 +1306,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
   const askCurrent = asking?.question?.body.current as DriveCurrent | undefined;
 
   return (
+    <DriveHostContext.Provider value={host}>
     <section className={`drive${dropOver && dropOver.file === null ? " is-dropping" : ""}`} aria-label="Drive" data-testid="drive">
       <div className="drive-main">
         <header className="drive-head">
@@ -1254,7 +1509,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       )}
 
       {/* What an upload stopped at. Never over the viewer, whose Esc is its own. */}
-      {asking && !viewing && !several && clashes.length === 0 && !refusal && (
+      {asking && !viewing && !several && clashes.length === 0 && !refusal && replaceAsks.length === 0 && (
         <>
           {asking.question?.code === "exists" && (
             <ExistsQuestion
@@ -1262,7 +1517,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
               name={asking.name}
               onCancel={() => answerJob(asking, null)}
               onKeepBoth={() => answerJob(asking, { keepBoth: true })}
-              onReplace={() => (askFile ? answerJob(asking, { file: askFile.id }) : answerJob(asking, {}))}
+              onReplace={() => (askFile ? beforeReplace(askFile, () => answerJob(asking, { file: askFile.id }), asking.id) : answerJob(asking, {}))}
             />
           )}
           {asking.question?.code === "deleted" && (
@@ -1343,6 +1598,55 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
         />
       )}
 
+      {replaceAsks.length > 0 && (
+        <UsedReplaceQuestion
+          key={`${replaceAsks.length}:${replaceAsks[0].file.id}`}
+          name={replaceAsks[0].file.name}
+          uses={replaceAsks[0].uses}
+          more={replaceAsks[0].more}
+          onCancel={() => setReplaceAsks((prev) => prev.slice(1))}
+          onShow={() => {
+            const ask = replaceAsks[0];
+            // Every replace asked about waits no longer: none goes.
+            setReplaceAsks([]);
+            if (ask.job) setSnoozed((prev) => new Set(prev).add(ask.job as string));
+            setViewing(null);
+            driveStore.go(spotOfFile(held, ask.file), ask.file.id);
+            driveStore.showUses(ask.file.id);
+          }}
+          onReplace={() => {
+            const ask = replaceAsks[0];
+            setReplaceAsks((prev) => prev.slice(1));
+            ask.run();
+          }}
+        />
+      )}
+
+      {deleteAsk && (
+        <UsedDeleteQuestion
+          name={deleteAsk.used[0].name}
+          uses={deleteAsk.used[0].uses}
+          more={deleteAsk.used[0].more}
+          several={deleteAsk.items.length > 1 ? { items: deleteAsk.items.length, names: deleteAsk.used.map((u) => u.name) } : undefined}
+          onCancel={() => setDeleteAsk(null)}
+          onDelete={async () => {
+            const ask = deleteAsk;
+            setDeleteAsk(null);
+            await removeNow(ask.items);
+          }}
+        />
+      )}
+
+      {linkDeleted && (
+        <LinkDeletedQuestion
+          name={linkDeleted.file.name}
+          who={linkDeleted.file.deletedBy ? names.name(linkDeleted.file.deletedBy) : ""}
+          at={linkDeleted.file.deletedAt ?? Date.now()}
+          onCancel={() => setLinkDeleted(null)}
+          onRestore={restoreLinked}
+        />
+      )}
+
       {moveAsk && moveSays && (
         <DriveQuestion
           title={moveSays.title}
@@ -1392,6 +1696,7 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       {viewing && (
         // Over the whole window, by its own doing (DriveViewer.tsx).
         <DriveViewer
+          key={viewing.key ?? 0}
           root={root}
           meId={meId}
           files={viewing.files}
@@ -1406,5 +1711,6 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
       )}
       {createPortal(notes, document.body)}
     </section>
+    </DriveHostContext.Provider>
   );
 }

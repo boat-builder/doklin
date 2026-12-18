@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::args::{self, Accepts, Args};
-use crate::commands::{section_words, session, strings, text, Ctx, Session};
+use crate::commands::{follow_drive_links, relink_drive, section_words, session, strings, text, Ctx, Session};
 use crate::creds::{config_dir, write_private};
 use crate::http::{not_a_worker, too_old, Body, Client};
 use crate::text::{ago, at_when, list, plural, size, when};
@@ -150,12 +150,14 @@ pub fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     let Some(command) = COMMANDS.iter().find(|c| c.name.strip_prefix("drive ") == Some(verb.as_str())) else {
         return Err(unknown(verb));
     };
-    let args = args::parse(&raw[1..], &command.accepts)?;
+    let mut args = args::parse(&raw[1..], &command.accepts)?;
     if args.has("help") {
         help::command(command);
         return Ok(());
     }
-    let ctx = Ctx { json, dry_run: args.has("dry-run"), workspace: args.value("workspace").map(String::from) };
+    let mut ctx = Ctx { json, dry_run: args.has("dry-run"), workspace: args.value("workspace").map(String::from) };
+    // A file's link wherever a file is named: the path it leads to.
+    follow_drive_links(&mut args, &mut ctx, verb, command.accepts.values.contains(&"version"))?;
     (command.run)(&args, &ctx)
 }
 
@@ -619,7 +621,10 @@ fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         let n = num(file, "version");
         lines.push(format!("{}{}", label("versions"), if n == 1 { "1".to_string() } else { format!("{} (doklin drive versions)", n) }));
         if let Some(used) = v["usedIn"].as_array() {
-            let paths: Vec<String> = used.iter().map(|u| text(u, "path").to_string()).collect();
+            let mut paths: Vec<String> = used.iter().map(|u| text(u, "path").to_string()).collect();
+            if v["usedInMore"].as_bool() == Some(true) {
+                paths.push("and more".to_string());
+            }
             lines.push(format!("{}{}", label("used in"), if paths.is_empty() { "no document".to_string() } else { paths.join(", ") }));
         }
         if let Some(link) = v.get("link").and_then(Value::as_str) {
@@ -1391,6 +1396,11 @@ fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         },
         Err(e) => return Err(e),
     };
+    // A rename: the words of the links that showed the old name, to the end.
+    let mut v = v;
+    if !ctx.dry_run && v.get("id").is_some() {
+        relink_drive(&s, ctx, &mut v);
+    }
     ctx.answer(&v, || {
         let mut said = String::new();
         if let Some(folders) = v["madeFolders"].as_array().filter(|f| !f.is_empty()) {
@@ -1401,9 +1411,36 @@ fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             said.push(' ');
             said.push_str(&seen);
         }
+        said.push_str(&renamed_links_words(&v["links"], ctx.dry_run));
         said
     });
     Ok(())
+}
+
+/// What a rename did to the links around it: the notes whose links showed
+/// the old name, and now show the new one. Nothing when none did.
+fn renamed_links_words(links: &Value, dry: bool) -> String {
+    let Some(rewritten) = links.get("rewritten").and_then(Value::as_u64) else { return String::new() };
+    let left = links.get("left").and_then(Value::as_u64);
+    let skipped = num(links, "skipped");
+    let notes = |n: u64| plural(n as usize, "note", "notes");
+    let mut out = String::new();
+    if dry {
+        if let Some(n) = left.filter(|n| *n > 0) {
+            out.push_str(&format!(" {} link to it: the words of each link that shows its old name would show the new one.", notes(n)));
+        }
+        return out;
+    }
+    if rewritten > 0 {
+        out.push_str(&format!(" The links that showed its old name now show the new one, in {}.", notes(rewritten)));
+    }
+    if skipped > 0 {
+        out.push_str(&format!(" {} open on somebody's device kept the old name: the links still open the file.", notes(skipped)));
+    }
+    if left != Some(0) {
+        out.push_str(" Some links could not be checked just now: they still open the file, under the name they show.");
+    }
+    out
 }
 
 fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {

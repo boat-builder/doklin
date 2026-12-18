@@ -64,12 +64,12 @@ import { PAGE_ROWS, changedSince, keyOf, type FileList, type Row } from "./files
 import { textOf } from "./htmlText";
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SEARCH_LIMIT_MAX, SHARED_FOLDER, blobKey } from "./layout";
 import { shownPath } from "./mount";
-import { linksIn, mayLinkToDocuments } from "./noteLinks";
+import { linksIn, mayLinkToDocuments, pathTarget } from "./noteLinks";
 import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
-import { keyTarget, linkKey, linksInWords } from "../../src/docLinks";
+import { linkKey, linksInWords } from "../../src/docLinks";
 import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
 import { keyedLines, type TagFilter } from "../../src/tags";
@@ -248,19 +248,23 @@ function namedBy(space: string, top: boolean, path: string, text: string, metaTe
   const mount = linkMount(space, top);
   const out: Named = { fids: [], own: [], library: [] };
   for (const href of hrefs) {
+    const key = linkKey(href);
+    const record = key === null ? undefined : records.find((r) => r.id === key);
+    // A *Copy link* names its file — a document's, or a Drive file's (`d-`),
+    // which is a target as a document is — when it is of this workspace;
+    // one of another is followed by its record alone.
     const page = pageLinkOf(href);
     if (page) {
       if (workspace !== null && page.workspace === workspace && page.file !== "") out.fids.push(page.file);
+      else if (record) out.fids.push(record.file);
       continue;
     }
-    const key = linkKey(href);
     if (key === null) continue;
-    const record = records.find((r) => r.id === key);
     if (record) {
       out.fids.push(record.file);
       continue;
     }
-    const target = keyTarget(key, `${mount}/${path}`)?.toLowerCase();
+    const target = pathTarget(key, `${mount}/${path}`)?.toLowerCase();
     if (target === undefined) continue;
     if (target.startsWith(`${mount.toLowerCase()}/`)) out.own.push(target.slice(mount.length + 1));
     else if (target.startsWith(`${LIBRARY_FOLDER.toLowerCase()}/`)) out.library.push(target.slice(LIBRARY_FOLDER.length + 1));

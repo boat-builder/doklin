@@ -519,6 +519,67 @@ export const cantRead = (name: string, mac: boolean): string =>
 export const cantPreview = (name: string, mac: boolean): string =>
   `There is no preview of ${name} yet. ${orDownload(mac, "Download it to open it.")}`;
 
+/* ---------- Links ---------- */
+// What the Drive says of links (docs/drive-plan.md, *Links*): Copy link,
+// Used in, the questions before replacing or deleting a file documents use,
+// and a Drive link in a note: its chip and its card.
+
+export const COPY_LINK = "Copy link";
+export const NOTE_LINK_COPIED = "Link copied. Paste it into a note.";
+/** A version's own link, in Details and the Versions menu: "Copy a link to version 4". */
+export const copyVersionLink = (version: number): string => `Copy a link to version ${version}`;
+export const USED_IN = "Used in";
+export const USED_IN_NONE = "No document links to this file.";
+/** Under the documents listed, when there are more than the answer names. */
+export const USED_IN_MORE = "More documents link to it than are listed here.";
+/** "4 documents", "1 document"; with more than were counted, "more than 20 documents". */
+export const documentsWords = (n: number, more = false): string =>
+  more ? `more than ${plural(n, "document")}` : plural(n, "document");
+
+/** Before a replace of a file documents use. */
+export const usedReplaceTitle = (name: string, n: number, more = false): string =>
+  `${name} is used in ${documentsWords(n, more)}.`;
+export const USED_REPLACE_BODY = "They will show your version from now on. Links pinned to a version keep theirs.";
+export const SHOW_DOCUMENTS = "Show the documents";
+/** Before a delete of a file documents use. */
+export const usedDeleteTitle = (name: string): string => `Delete ${name}?`;
+export const usedDeleteWarning = (name: string, n: number, more = false): string =>
+  `${name} is used in ${documentsWords(n, more)}. Their links will say it was deleted.`;
+export const USED_DELETE_BODY = `It stays in Recently deleted for ${KEPT_DAYS} days.`;
+/** Several things deleted at once, some of them files documents use: the
+ *  Mac's and the browser's, where more than one can be selected. */
+export const usedDeleteSeveralTitle = (n: number): string => `Delete ${itemsWords(n)}?`;
+export const usedDeleteSeveralWarning = (names: string[]): string =>
+  names.length === 1
+    ? `${names[0]} is used in documents. Their links will say it was deleted.`
+    : `${listed(names)} are used in documents. Their links will say they were deleted.`;
+export const USED_DELETE_SEVERAL_BODY = `They stay in Recently deleted for ${KEPT_DAYS} days.`;
+
+/** A pinned link's chip, after the file's name: "v1". */
+export const pinnedMark = (version: number): string => versionMark(version);
+/** A link's card: "Version 5 · Library / Brand". */
+export const linkCardLine = (version: number, place: string): string => `${versionLabel(version)} · ${place}`;
+export const SHOW_IN_DRIVE = "Show in Drive";
+export const NEWER_EXISTS = "A newer version exists.";
+/** A link whose file is not there for this person: deleted for good, in a
+ *  section they cannot open, or never there. One answer for all three. */
+export const LINK_CANT_OPEN = "This file can’t be opened. It was deleted, or it isn’t shared with you.";
+/** The same sentence where it stands as a question's title and the line
+ *  under it (the Mac and the browser): cut after its first sentence. */
+const CANT_OPEN_CUT = LINK_CANT_OPEN.indexOf(". ") + 1;
+export const LINK_CANT_OPEN_TITLE = LINK_CANT_OPEN.slice(0, CANT_OPEN_CUT);
+export const LINK_CANT_OPEN_BODY = LINK_CANT_OPEN.slice(CANT_OPEN_CUT + 1);
+/** A link whose file is in Recently deleted: "logo.svg was deleted", under
+ *  it who and when, with Restore. */
+export const linkDeletedTitle = (name: string): string => `${name} was deleted`;
+export const linkDeletedBody = (who: string, at: number, now = Date.now()): string =>
+  `${who} deleted it ${timeWords(at, now)}. It is in Recently deleted.`;
+/** A pinned link whose version is not in the file's history. */
+export const linkNoVersion = (name: string, version: number): string => `${name} has no version ${version}.`;
+/** A file dragged from the Drive over a note: "Drop to link logo.svg". The
+ *  Mac's and the browser's. */
+export const dropToLink = (name: string): string => `Drop to link ${name}`;
+
 /* ---------- The Cloud panel ---------- */
 
 // The Drive's part of the Cloud panel, the superadmin's (docs/drive-plan.md,

@@ -282,7 +282,7 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     }
     let mut ctx = Ctx { json, dry_run: args.has("dry-run"), workspace: args.value("workspace").map(String::from) };
     if TAKE_LINKS.contains(&command.name) {
-        commands::follow_links(&mut args, &mut ctx)?;
+        commands::follow_links(&mut args, &mut ctx, command.name)?;
     }
     (command.run)(&args, &ctx)
 }

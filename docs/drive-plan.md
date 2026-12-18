@@ -319,8 +319,8 @@ DELETE D/links/<id>  204: revoked, by anyone who can open the section, however o
        asked while the link's time is not up; 404 for one past its time or not the section's
 GET    D/files/<id>/comments · POST D/files/<id>/comments · POST|DELETE D/comments/<thread>
        (Comments, phase 15)
-POST   D/links/words  {file, was, after?} → {rewritten, left, next?}: the next round of a
-       rename's links (phase 14)
+POST   D/links/words  {file, from, to, after?} → {rewritten, left, next?, skipped?}: the next
+       round of a rename's links (phase 14)
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes, also HEAD (Links for other
        tools)
 GET    /api/drive/places  {sections, shared}: the Drive's places (Sharing a folder or a file)
@@ -368,7 +368,7 @@ GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [fil
      `folders` rides the first page alone; deleted = that section's Recently deleted (`dir` is
      the section alone), each with its id, the path it had and `deletedByName`
 GET  info?path=[&v=<n>][&after=<n>]  {file, versions: [version] (newest 20), next?, usedIn:
-     [{path}], links: [link], link, thumbnail?}: link = its Copy link (pinned with v; `link`
+     [{path}], usedInMore?, links: [link], link, thumbnail?}: link = its Copy link (pinned with v; `link`
      and `v` from phase 14); thumbnail = its small one's data: address (phase 9); `next` =
      the number to pass as `after` for the 20 older versions, absent at the last page; every
      page carries the rest of info
@@ -1284,8 +1284,12 @@ drive: {maxFileBytes, capBytes, partBytes}
 - **In a note** a Drive link is a named link whose destination is the Copy
   link, `[logo.svg](https://doklin.cc/open#…)`, written by a paste or by
   dragging a file from the Drive into the note. The note's sidecar files it
-  as a document's link is filed: `{"t":"link","id":<the destination, folded>,"file":"d-…"}`.
-  A pinned link is another destination, so another record of the same file.
+  as a document's link is filed: `{"t":"link","id":<the destination, folded>,"file":"d-…"}`,
+  folded being the link as Copy link writes it (keys in order, `d`
+  lower-cased; [cloud.md](cloud.md) *Links*), the file always the one the
+  link names. A pinned link is another destination, so another record of
+  the same file. Its key leads to the file, never to a path (`keyTarget`'s
+  `drive`), and a save or a move writes it back as it was.
   Clicking it opens the file in the Drive, never a browser.
 - **Used in** lists the documents that link to a file, by the rule *Linked
   from* goes by ([cloud.md](cloud.md), *Links*): a link whose record names
@@ -1294,11 +1298,22 @@ drive: {maxFileBytes, capBytes, partBytes}
   a document's (`targetsOf`, `linkersOf`, `search.ts` ⇄ the engine's
   `cloud_linkers`: **change both**); `usedIn` reads `links` by target and
   shows what the caller can open.
+- **Used in** costs one look-up of `links` by target (`usedInOf`,
+  `driveUsedIn.ts`), each answer catching the index up a little first in
+  Library, the file's section and the caller's own My files, never waiting
+  on it: a note nobody has searched since a Mac changed it is listed once the
+  index has read it. An agent's `drive item` removal and its commits answer
+  `usedIn` from the index as it is.
 - **A rename** rewrites the words of every named link that showed the old
-  name, and nothing else: the destination holds only ids. It goes in rounds
-  as a document's move does (*The links around a move*): the rename's answer
-  carries `links: {rewritten, left, next?}` (`LinksAnswer`), and `POST
-  D/links/words` (an agent's `POST links`) goes on. A move changes no link.
+  name, and nothing else: the destination holds only ids, so the sidecar,
+  the destination and every comment stay as written, and a link of another
+  workspace is never touched. It goes in rounds as a document's move does
+  (*The links around a move*): the rename's answer carries `links: {rewritten,
+  left, next?, skipped?}` (`LinksAnswer`), and `POST D/links/words {file,
+  from, to, after?}` goes on (an agent's `POST links` with the same body; its
+  `move` answers the file's `id` beside `links`). The notes written are the
+  ones *Used in* lists to the renamer, in every section they can open; one
+  open on another device is left alone (`skipped`). A move changes no link.
 - **Deleted.** While a file is in Recently deleted its link says so to
   anyone who can open its section, with *Restore*. After that, a section the
   reader cannot open, a purged file and a file that never was are **one

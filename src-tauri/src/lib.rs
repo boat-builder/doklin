@@ -2031,6 +2031,8 @@ pub fn run() {
             cloud::cloud_drive_seen,
             cloud::cloud_drive_link_new,
             cloud::cloud_drive_link_revoke,
+            cloud::cloud_drive_copy_link,
+            cloud::cloud_drive_links_words,
             cloud::cloud_drive_storage,
             cloud::cloud_drive_set_limits,
             cloud::cloud_drive_share,

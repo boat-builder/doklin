@@ -73,12 +73,14 @@ import {
 import type { Env } from "./env";
 import { PersonDocs, linksWritten, movedOf, relinker, sectionOfCall, shownNote } from "./agentLinks";
 import { notesOn } from "./agentNotes";
+import { findDrive } from "./agentDrive";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
 import { indexBeforeMove, linksAfterMove, movedAgain } from "./linkRewrite";
 import { moveNotes } from "./moves";
 import {
+  DRIVE_FILE_ID_RE,
   ID_RE,
   MAX_FILE_BYTES,
   SHARED_FOLDER,
@@ -354,6 +356,11 @@ export async function getFind(c: Call): Promise<Response> {
   const bound = await readWorkspace(c.env);
   if (!bound) return notBound();
   if (bound.id !== workspace) return nothing;
+  // A Drive file's id (`d-`): the Drive's, in whichever section holds it now.
+  if (DRIVE_FILE_ID_RE.test(fid)) {
+    const found = await findDrive(c, fid, q.get("v"));
+    return found ? json(found) : nothing;
+  }
   const all = await c.places.all();
   if (all === null) return noDatabase();
   // A file keeps its id when it moves to another section — and something

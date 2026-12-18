@@ -7,9 +7,12 @@
 // asks for, and after a change this client made (docs/drive-plan.md, rule
 // 9): no timer, and nothing in the poll.
 
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import { backend } from "./backend";
-import type { DriveFolder, DriveLimits, DrivePlace, DrivePlaces, DriveShare } from "./drive";
+import type { DriveFile, DriveFolder, DriveLimits, DrivePlace, DrivePlaces, DriveShare, DriveUse } from "./drive";
+import type { DriveTarget } from "./driveLink";
+import { driveLinks } from "./driveLinks";
+import { NOTE_LINK_COPIED, SHARED_WITH_ME } from "./driveWords";
 
 /** Where the Drive view is: a folder of a section (a Drive share is a
  *  section of its own, `space` its id), Shared with me, or Recently deleted
@@ -43,6 +46,13 @@ export type DriveHeld = {
   spot: DriveSpot;
   /** A file to select once its folder is shown (Show versions, Undo). */
   select: string | null;
+  /** A link's file to open in the viewer once the Drive shows: a Drive link
+   *  clicked in a note, or opened from outside the app (*Links*). `seq`
+   *  tells one ask from the next. */
+  opening: (DriveTarget & { seq: number; how: "viewer" | "folder" }) | null;
+  /** The file whose Used in the panel is to bring into view (Show the
+   *  documents). */
+  showUses: string | null;
   /** Counts the changes made away from the folder shown (the panel shared
    *  a file): the folder reads its listing again when it moves. */
   epoch: number;
@@ -72,12 +82,15 @@ const EMPTY: DriveHeld = {
   deleted: null,
   spot: { at: "folder", space: "", folder: "" },
   select: null,
+  opening: null,
+  showUses: null,
   epoch: 0,
   notes: [],
 };
 
 let held: DriveHeld = EMPTY;
 let noteSeq = 0;
+let openSeq = 0;
 const listeners = new Set<() => void>();
 
 const set = (change: Partial<DriveHeld>): void => {
@@ -161,7 +174,8 @@ export const driveStore = {
     const drive = backend.drive;
     if (!drive) return;
     const fresh = held.root !== root;
-    set(fresh ? { ...EMPTY, root, workspace, spot: readSpot(root) } : { workspace });
+    // A link to open was asked for before the Drive showed: it is kept.
+    set(fresh ? { ...EMPTY, root, workspace, spot: readSpot(root), opening: held.opening } : { workspace });
     try {
       const state = await drive.state(root);
       if (held.root !== root) return;
@@ -255,11 +269,61 @@ export const driveStore = {
   selected(): void {
     if (held.select !== null) set({ select: null });
   },
+
+  /** Open a link's file in the viewer, or (`how` "folder": *Show in Drive*)
+   *  select it in its folder, once the Drive shows. */
+  openLink(target: DriveTarget, how: "viewer" | "folder" = "viewer"): void {
+    openSeq += 1;
+    set({ opening: { ...target, seq: openSeq, how } });
+  },
+  /** The link asked for was taken up. */
+  opened(): void {
+    if (held.opening !== null) set({ opening: null });
+  },
+
+  /** Bring a file's Used in into view, once its panel shows. */
+  showUses(file: string | null): void {
+    if (held.showUses !== file) set({ showUses: file });
+  },
+
+  /** *Copy link*: the file's link, or one pinned to `version`, on the
+   *  clipboard, and the note that says so. */
+  async copyLink(file: DriveFile, version?: number): Promise<void> {
+    const drive = backend.drive;
+    const root = held.root;
+    if (!drive || !root) return;
+    try {
+      const url = await drive.copyLink(root, file.space, file.id, version);
+      await navigator.clipboard.writeText(url);
+      // Pasted into a note a moment later, it is named at once.
+      driveLinks.saw(file, sectionOf(held, file.space) ? placeOf(held, file) : undefined);
+      driveStore.note(NOTE_LINK_COPIED);
+    } catch (e) {
+      driveStore.fail(e);
+    }
+  },
 };
 
 export function useDriveStore(): DriveHeld {
   return useSyncExternalStore(subscribe, driveStore.get);
 }
+
+/* ---------- What the app around the Drive does for it ---------- */
+
+/** The window the Drive is in: it opens a document that links to a file
+ *  (*Used in*), and says where that document is. */
+export type DriveHost = {
+  /** Open the document, in the tab in front or (`newTab`) in one of its own. */
+  openDocument: (use: DriveUse, newTab: boolean) => void;
+  /** The document's path in the workspace as this window knows it now
+   *  (`Library/GTM/launch-plan.md`); the answer's own when it does not. */
+  documentPath: (use: DriveUse) => string;
+  /** Show the documents in the Drive's place: a file dragged out of it
+   *  rested on a tab. */
+  showDocuments: () => void;
+};
+
+export const DriveHostContext = createContext<DriveHost | null>(null);
 
 /* ---------- Reading what is held ---------- */
 
@@ -315,4 +379,11 @@ export function othersIn(held: DriveHeld, space: string, me: string | null, plai
   const above = seat && seat !== "shared" ? sectionOf(held, seat.space)?.people ?? [] : [];
   const ids = [...new Set([share.owner, ...above, ...share.people])].filter((p) => p !== "" && p !== me);
   return ids.map(plain);
+}
+
+/** Where a file of a section is, in words: "Library / Brand". */
+export function placeOf(held: DriveHeld, file: Pick<DriveFile, "space" | "folder">): string {
+  return trailTo(held, file.space, folderTrail(held, file.space, file.folder), SHARED_WITH_ME)
+    .map((step) => step.name)
+    .join(" / ");
 }

@@ -188,6 +188,7 @@ struct DriveFolderScreen: View {
             DriveViewer(workspace: workspace, files: viewing.files, start: viewing.start, folderName: viewing.folderName)
                 .modifier(DriveRaised(workspace: workspace, cover: true))
                 .environment(desk)
+                .environment(shell)
         }
         .driveCovering("viewer:\(space)|\(folder)", viewing != nil, desk: desk)
     }
@@ -551,7 +552,7 @@ struct DriveFolderScreen: View {
             open: { open(item, among: items) },
             delete: {
                 Task {
-                    if await acting.delete(item, in: workspace, desk: desk, toaster: toaster) { model.drop(item) }
+                    await acting.askDelete(item, in: workspace, desk: desk, toaster: toaster) { model.drop(item) }
                 }
             }
         )

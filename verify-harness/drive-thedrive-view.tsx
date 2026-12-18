@@ -10,9 +10,16 @@
 //   ?old=1          a worker from before the Drive
 //   ?uploads=0      no uploads under way
 //
+//   ?note=1         starts on Documents, where a note links to Drive files
+//
+// Behind the Drive is a note (the REAL Editor) that links to Drive files, to
+// try *Links* (drive-thedrive-links.mjs): the chips and their cards, a click
+// into the viewer, a paste of a Copy link, and a file dragged from the Drive
+// over the note's tab and into it.
+//
 // `window.__drive` lets a driver make what a person cannot from here: a
 // drag from another app, and an upload stopped at each question.
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../src/App.css";
 import { installBackend, type Backend, type Drive as DriveBackend } from "../src/backend";
@@ -29,6 +36,11 @@ import {
   type DriveVersion,
 } from "../src/drive";
 import Drive from "../src/DriveView";
+import Editor from "../src/Editor";
+import { driveLinkUrl } from "../src/driveLink";
+import { driveLinks } from "../src/driveLinks";
+import { driveStore } from "../src/driveStore";
+import type { DriveUse, LinksAnswer } from "../src/drive";
 import DriveSidebar from "../src/DriveSidebar";
 import { DriveIcon } from "../src/DriveIcons";
 
@@ -86,7 +98,7 @@ function file(space: string, inFolder: string, name: string, kind: DriveFile["ki
     return { id: id("v"), version: n, size: Math.round(size * (1 - i * 0.04)), sha256: `${n}f2c77aa0b${n}e41ab`.padEnd(64, "0"), by: i === 0 ? by : i % 2 ? ME : MAYA, at: at - i * 2 * DAY, thumb: more.thumb ?? { state: "none" } };
   });
   const row: Row = {
-    id: id("f"), space, folder: inFolder, name, size, type, kind, view, version, sha256: versions[0].sha256, by, at,
+    id: `d-${(++seq).toString(16).padStart(12, "0")}`, space, folder: inFolder, name, size, type, kind, view, version, sha256: versions[0].sha256, by, at,
     createdBy: ME, createdAt: at - version * 2 * DAY, description: "", thumb: { state: "none" }, seen: version, ...more, versions,
   };
   files.set(row.id, row);
@@ -105,10 +117,10 @@ folder("", y2026, "Q1");
 folder(GROWTH, "", "Reports");
 
 const logo = file("", brand, "logo.svg", "vector", "svg", 24_000, 5, MAYA, now - 12 * MIN, { thumb: { state: "self" }, seen: 4 });
-file("", brand, "brand-guidelines.pdf", "pdf", "pdf", 8_100_000, 2, ME, now - DAY - 3600_000);
+const guidelines = file("", brand, "brand-guidelines.pdf", "pdf", "pdf", 8_100_000, 2, ME, now - DAY - 3600_000);
 file("", brand, "hero-loop.mp4", "video", "video", 48_000_000, 3, MAYA, now - 3 * DAY, { thumb: { state: "made", small: thumb("#2b2a28", "#ffffff", "M26 14v20l16-10z") } });
-file("", brand, "launch-banner.png", "image", "image", 1_200_000, 1, AGENT, now - 14 * DAY, { thumb: { state: "made", small: thumb("#fbe9df", "#eb6834", "M0 36l16-14 12 10 14-18 22 20v14H0z") }, seen: null });
-file("", brand, "palette.webp", "image", "image", 310_000, 4, ME, now - 19 * DAY, { thumb: { state: "made", small: thumb("#e3f3ec", "#1baf7a", "M6 8h11v32H6z M20 8h11v32H20z M34 8h11v32H34z M48 8h10v32H48z") } });
+const banner = file("", brand, "launch-banner.png", "image", "image", 1_200_000, 1, AGENT, now - 14 * DAY, { thumb: { state: "made", small: thumb("#fbe9df", "#eb6834", "M0 36l16-14 12 10 14-18 22 20v14H0z") }, seen: null });
+const palette = file("", brand, "palette.webp", "image", "image", 310_000, 4, ME, now - 19 * DAY, { thumb: { state: "made", small: thumb("#e3f3ec", "#1baf7a", "M6 8h11v32H6z M20 8h11v32H20z M34 8h11v32H34z M48 8h10v32H48z") } });
 file("", brand, "icon-set.fig", "design", "none", 12_000_000, 7, MAYA, now - 26 * DAY);
 file("", brand, "press-kit.zip", "archive", "none", 96_000_000, 1, ME, now - 30 * DAY);
 file("", brand, "jingle.mp3", "audio", "none", 3_400_000, 2, MAYA, now - 400 * DAY);
@@ -143,6 +155,31 @@ for (const n of ["teaser-cut.mp4", "brief.pdf"]) {
 const teaser = file(MINE, "", "teaser.mp4", "video", "video", 22_000_000, 1, ME, now - 40 * DAY);
 teaser.deletedAt = now - 28 * DAY;
 teaser.deletedBy = ME;
+
+/* ---------- Links ---------- */
+
+const DOMAIN = "boat.example.com";
+const WORKSPACE = "ws-boat01";
+const linkTo = (fileId: string, version: number | null = null) =>
+  driveLinkUrl({ domain: DOMAIN, workspace: WORKSPACE, space: files.get(fileId)?.space ?? "", file: fileId, version });
+
+// The documents that link to a file (*Used in*).
+const uses = new Map<string, DriveUse[]>([
+  [
+    guidelines.id,
+    [
+      { space: "", file: "f-launch", path: "Library/GTM/Launch plan.md" },
+      { space: "", file: "f-brief", path: "Library/Brand/Brand brief.md" },
+      { space: GROWTH, file: "f-q3", path: "Growth team/Q3 review.md" },
+      { space: MINE, file: "f-notes", path: "My files/Notes.md" },
+    ],
+  ],
+  [banner.id, [{ space: "", file: "f-launch", path: "Library/GTM/Launch plan.md" }]],
+]);
+// What a rename's rounds over the links were asked, and what was opened.
+const rounds: { file: string; from: string; to: string; after?: string }[] = [];
+const openedUses: { path: string; newTab: boolean }[] = [];
+const copied: string[] = [];
 
 /* ---------- The Drive, in memory ---------- */
 
@@ -265,7 +302,7 @@ const drive: DriveBackend = {
   file: async (_r, _space, fileId) => {
     const f = files.get(fileId);
     if (!f) throw gone("That file");
-    return { file: plain(f), trail: trailOf(f.folder), usedIn: [], links: [] };
+    return { file: plain(f), trail: trailOf(f.folder), usedIn: uses.get(f.id) ?? [], links: [] };
   },
   versions: async (_r, _space, fileId) => {
     await wait(80);
@@ -307,7 +344,18 @@ const drive: DriveBackend = {
     if (nameTaken(space, change.folder ?? f.folder, change.name ?? f.name, fileId)) throw exists(change.name ?? f.name, change.folder ? (folders.get(change.folder)?.name ?? "") : sectionName(space));
     Object.assign(f, change);
     if (change.name) f.type = change.name.slice(change.name.lastIndexOf(".") + 1);
-    return plain(f);
+    // A rename's first round of its links' words; a file documents use has more.
+    const links: LinksAnswer | undefined = change.name ? (uses.has(fileId) ? { rewritten: 2, left: 2, next: "r1" } : { rewritten: 0, left: 0 }) : undefined;
+    return { file: plain(f), links };
+  },
+  linksWords: async (_r, _space, fileId, from, to, after) => {
+    rounds.push({ file: fileId, from, to, after });
+    return after === "r1" ? { rewritten: 1, left: 1, next: "r2" } : { rewritten: 1, left: 0 };
+  },
+  copyLink: async (_r, _space, fileId, version) => {
+    const url = linkTo(fileId, version ?? null);
+    copied.push(url);
+    return url;
   },
   fileDelete: async (_r, _space, fileId) => {
     const f = files.get(fileId)!;
@@ -459,7 +507,11 @@ Object.assign(window, {
       if (job) job.stalled = "offline";
       tell();
     },
-    ids: { brand, logo: logo.id, pricing: pricing.id, q3: q3.id, MINE, GROWTH },
+    ids: { brand, logo: logo.id, pricing: pricing.id, q3: q3.id, guidelines: guidelines.id, banner: banner.id, palette: palette.id, old: old.id, MINE, GROWTH },
+    linkTo,
+    rounds,
+    openedUses,
+    copied,
     jobs: () => jobs,
   },
 });
@@ -474,12 +526,53 @@ if (params.get("uploads") !== "0") {
 
 /* ---------- The app's frame ---------- */
 
+// A note that links to Drive files: one as it is, one pinned to a version
+// its file has moved on from, one in Recently deleted, and one that is not
+// there for this person.
+const NOTE = `# Launch plan
+
+The rules are in [brand-guidelines.pdf](${linkTo(guidelines.id)}) and the header is [launch-banner.png](${linkTo(banner.id)}).
+
+We signed off on [palette.webp](${linkTo(palette.id, 2)}), and the mark we retired was [old-logo.png](${linkTo(old.id)}).
+
+Somebody else's draft: [secret-plan.pdf](${linkTo("d-00000000beef")}).
+
+A page on the web stays a link: [example](https://example.com/docs).
+
+Drop a file here:
+
+`;
+Object.assign(window, { __followed: [], __md: NOTE });
+driveLinks.setHome({ root: ROOT, domain: DOMAIN, workspace: WORKSPACE, me: ME });
+
 function Frame() {
-  const [mode, setMode] = useState<"documents" | "drive">("drive");
+  const [mode, setMode] = useState<"documents" | "drive">(params.get("note") === "1" ? "documents" : "drive");
   const inDrive = mode === "drive";
+  // As the app does (src/App.tsx): a Drive link followed shows the Drive.
+  useEffect(() => {
+    driveLinks.setShower((target, how) => {
+      setMode("drive");
+      driveStore.openLink(target, how);
+    });
+    return () => driveLinks.setShower(null);
+  }, []);
+  const onOpenLink = useCallback((href: string) => {
+    const target = driveLinks.ours(href);
+    if (target) driveLinks.show(target, "viewer");
+    else (window as unknown as { __followed: string[] }).__followed.push(href);
+  }, []);
+  const onChange = useCallback((md: string) => {
+    (window as unknown as { __md: string }).__md = md;
+  }, []);
   return (
     <div className="app with-sidebar" style={{ "--sidebar-w": "232px" } as React.CSSProperties}>
-      <div className="tab-bar" />
+      <div className="tab-bar">
+        <div className="tab is-active" data-tab-id="t-launch">
+          <button type="button" role="tab" className="tab-main" data-testid="note-tab">
+            <span className="tab-label">Launch plan</span>
+          </button>
+        </div>
+      </div>
       <aside className="sidebar" aria-label="File browser">
         <div className="sidebar-head" style={{ padding: "0 16px 10px", fontWeight: 600 }}>
           Boat Builder
@@ -496,7 +589,21 @@ function Frame() {
         </div>
         {inDrive && <DriveSidebar />}
       </aside>
-      {inDrive ? <Drive root={ROOT} meId={ME} workspace="Boat Builder" /> : <main className="editor-area" />}
+      {inDrive && (
+        <Drive
+          root={ROOT}
+          meId={ME}
+          workspace="Boat Builder"
+          onOpenDocument={(use, newTab) => openedUses.push({ path: use.path, newTab })}
+          documentPath={(use) => use.path}
+          onShowDocuments={() => setMode("documents")}
+        />
+      )}
+      <main className={`editor-area${inDrive ? " is-behind-drive" : ""}`}>
+        <div className="editor-wrap" style={{ height: "100%" }}>
+          <Editor initialMarkdown={NOTE} onChange={onChange} onOpenLink={onOpenLink} />
+        </div>
+      </main>
     </div>
   );
 }

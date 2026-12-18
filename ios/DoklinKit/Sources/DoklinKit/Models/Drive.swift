@@ -375,10 +375,23 @@ public struct DriveFolderAnswer: Codable, Equatable, Sendable {
     public let rest: DriveRest?
 }
 
-/// What a change of one file answers.
+/// What a change of one file answers. `links` rides a rename: the first
+/// round of the rewrite of the links that showed the old name.
 public struct DriveFileAnswer: Codable, Equatable, Sendable {
     public let file: DriveFile
     public let rest: DriveRest?
+    public let links: DriveLinksAnswer?
+}
+
+/// One round of rewriting the words of the links to a renamed file
+/// (`LinksAnswer`, cloud-worker/src/wire.ts: change both): how many notes
+/// this round wrote, how many are left (null: nobody can say), and where the
+/// next round starts while any are.
+public struct DriveLinksAnswer: Codable, Equatable, Sendable {
+    public let rewritten: Int
+    public let left: Int?
+    public let next: String?
+    public let skipped: Int?
 }
 
 /// The version a refusal to replace a file names: the one that is current.
@@ -867,11 +880,44 @@ public struct DriveClient: Sendable {
 
     /* Files. */
 
-    public func renameFile(space: String, id: String, name: String) async throws -> DriveFile {
+    /// Rename a file. The answer's `links` is the first round of the
+    /// rewrite of the links that showed its old name (`linksWords` goes on).
+    public func renameFile(space: String, id: String, name: String) async throws -> DriveFileAnswer {
         try await told(
-            "cloud_drive_file_change", ["space": .string(space), "id": .string(id), "name": .string(name), "folder": .null],
-            as: DriveFileAnswer.self
-        ).file
+            "cloud_drive_file_change", ["space": .string(space), "id": .string(id), "name": .string(name), "folder": .null]
+        )
+    }
+
+    /// The next round of a rename's rewrite (`POST D/links/words`): the
+    /// links to `file` whose words were `from` say `to`. `after` is the
+    /// round before's `next`.
+    public func linksWords(space: String, file: String, from: String, to: String, after: String?) async throws -> DriveLinksAnswer {
+        try await told(
+            "cloud_drive_links_words",
+            ["space": .string(space), "file": .string(file), "from": .string(from), "to": .string(to), "after": .optional(after)]
+        )
+    }
+
+    /// Go on with a rename's rounds while the answer names a next one
+    /// (*Links*, a rename). `first` is the rename's own `links`.
+    public func finishRename(space: String, file: String, from: String, to: String, first: DriveLinksAnswer?) async throws {
+        var next = first?.next
+        // A round that names the place it started at would never end.
+        var seen: Set<String> = []
+        while let after = next, seen.insert(after).inserted {
+            next = try await linksWords(space: space, file: file, from: from, to: to, after: after).next
+        }
+    }
+
+    /// A file's Copy link, as a note links to it (*Links*): to its newest
+    /// version, or `pinned` to the version `at` names.
+    public func copyLink(_ at: DriveAt, pinned: Bool) async throws -> String {
+        struct Made: Decodable { let url: String }
+        return try await told(
+            "cloud_drive_copy_link",
+            ["space": .string(at.space), "id": .string(at.file), "version": pinned ? .int(at.version) : .null],
+            as: Made.self
+        ).url
     }
 
     /// Move a file within its section, or to another (`toSpace`).

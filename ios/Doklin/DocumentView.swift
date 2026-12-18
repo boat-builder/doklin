@@ -46,6 +46,8 @@ struct DocumentView: View {
     @Environment(Toaster.self) private var toaster
     @Environment(Shell.self) private var shell
     @Environment(\.scenePhase) private var scenePhase
+    /// A link to a Drive file, tapped in the note: its viewer rises here.
+    @State private var driveLink: DriveLinkAsk?
 
     init(workspace: Workspace, path: String, route: Binding<[Route]>, find: String? = nil, line: Int? = nil, naming: Bool = false) {
         _route = route
@@ -62,7 +64,7 @@ struct DocumentView: View {
     // In three parts: one chain of every modifier is more than the compiler
     // type-checks in reasonable time.
     var body: some View {
-        following
+        linking
             .alert("Not saved", isPresented: Binding(get: { session?.failure != nil }, set: { if !$0 { session?.failure = nil } })) {
                 Button("OK", role: .cancel) { session?.failure = nil }
             } message: {
@@ -106,6 +108,12 @@ struct DocumentView: View {
                 foundIndex = 0
                 markFound()
             })
+    }
+
+    /// The note, and the viewer a link to a Drive file in it opens.
+    private var linking: some View {
+        following
+            .modifier(DriveLinkOpening(workspace: workspace, ask: $driveLink, back: model.title))
     }
 
     /// The note, its bars and its title.
@@ -308,11 +316,24 @@ struct DocumentView: View {
             switch tap {
             case .thread(let id): commentStart = CommentStart(version: .md, thread: id)
             case .href(let href): follow(href)
+            case .drive(let href): followDrive(href)
             case .closed:
                 model.problem = LinkProblem.closed(in: workspace.name)
             }
             return .handled
         })
+    }
+
+    /// Follow a link to a Drive file (docs/drive-plan.md, *Links*): one of
+    /// this workspace's opens in the viewer over the note, and Back returns
+    /// to the note; any other is followed as a link from outside is.
+    private func followDrive(_ href: String) {
+        guard let ref = DocLinks.driveLink(href) else { return }
+        if ref.workspace == workspace.status?.wsId {
+            driveLink = DriveLinkAsk(ref)
+        } else if let url = URL(string: href) {
+            Task { await device.follow(url) }
+        }
     }
 
     /// What *Share* is offered on: this document, when it is somewhere a

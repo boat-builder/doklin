@@ -81,6 +81,7 @@ import type {
   DriveVersionsPage,
   DriveStorage,
   DriveLimits,
+  LinksAnswer,
 } from "./drive";
 import type { TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
@@ -685,8 +686,15 @@ export interface Drive {
   folderRestore(root: string, space: string, id: string): Promise<DriveFolderAnswer>;
   /** Move a folder to another section (`to.space` "" Library). */
   folderMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFolder>;
-  /** Rename a file, or move it inside its section. */
-  fileChange(root: string, space: string, id: string, change: { name?: string; folder?: string }): Promise<DriveFile>;
+  /** Rename a file, or move it inside its section. A rename answers the
+   *  first round of its links' words too (`links`). */
+  fileChange(root: string, space: string, id: string, change: { name?: string; folder?: string }): Promise<DriveFileAnswer>;
+  /** The next round of a rename's links: the named links that showed
+   *  `from` say `to`. `after` is the round before's `next`. */
+  linksWords(root: string, space: string, file: string, from: string, to: string, after?: string): Promise<LinksAnswer>;
+  /** *Copy link*: the link to a file, as it is copied and pasted into a
+   *  note; `version` pins it to that version (*Links*). */
+  copyLink(root: string, space: string, id: string, version?: number): Promise<string>;
   fileDelete(root: string, space: string, id: string): Promise<DriveFile>;
   fileRestore(root: string, space: string, id: string): Promise<DriveFileAnswer>;
   fileMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFile>;

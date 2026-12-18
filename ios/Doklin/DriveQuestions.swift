@@ -30,6 +30,7 @@ struct DriveRaised: ViewModifier {
     @Environment(Workspaces.self) private var device
 
     enum Sheet: Identifiable, Equatable {
+        case used(UUID)
         case several
         case clash(UUID)
         case asking(String)
@@ -37,6 +38,7 @@ struct DriveRaised: ViewModifier {
 
         var id: String {
             switch self {
+            case .used(let id): "used:\(id.uuidString)"
             case .several: "several"
             case .clash(let id): "clash:\(id.uuidString)"
             case .asking(let id): "asking:\(id)"
@@ -49,6 +51,7 @@ struct DriveRaised: ViewModifier {
     /// was asked for. Nothing from under a sheet or a cover of the Drive's.
     private var raised: Sheet? {
         if !cover, !desk.covers.isEmpty { return nil }
+        if let ask = desk.used.first { return .used(ask.id) }
         if desk.several != nil { return .several }
         if let clash = desk.clashes.first { return .clash(clash.id) }
         if let job = workspace.drive.uploads.first(where: { DriveUploadWords.isAsked($0) && !desk.snoozed.contains($0.id) }) {
@@ -83,6 +86,10 @@ struct DriveRaised: ViewModifier {
 
     @ViewBuilder private func sheet(_ which: Sheet) -> some View {
         switch which {
+        case .used(let id):
+            if let ask = desk.used.first(where: { $0.id == id }) {
+                DriveUsedQuestion(workspace: workspace, ask: ask)
+            }
         case .uploads:
             DriveUploadsSheet(workspace: workspace)
         case .several:
@@ -110,12 +117,29 @@ struct DriveRaised: ViewModifier {
         }
     }
 
+    /// One taken name, answered. *Replace* of a file documents use asks
+    /// once more first (`DriveDesk.replacing`); its Cancel skips the file.
     private func answer(_ clash: DriveClash, _ how: DriveDesk.ClashAnswer) async {
         desk.clashes.removeAll { $0.id == clash.id }
-        do {
-            try await desk.answer(clash, how, drive: workspace.drive, dataDirectory: device.dataDirectory)
-        } catch {
-            desk.refused(error, about: clash.name, toaster: toaster)
+        let desk = desk
+        let toaster = toaster
+        let drive = workspace.drive
+        let data = device.dataDirectory
+        let settle: @MainActor (DriveDesk.ClashAnswer) async -> Void = { how in
+            do {
+                try await desk.answer(clash, how, drive: drive, dataDirectory: data)
+            } catch {
+                desk.refused(error, about: clash.name, toaster: toaster)
+            }
+        }
+        guard how == .replace else {
+            await settle(how)
+            return
+        }
+        await desk.replacing(clash.existing, drive: drive) {
+            await settle(.replace)
+        } cancel: {
+            await settle(.skip)
         }
     }
 
@@ -289,6 +313,66 @@ extension DriveQuestionCard where Middle == EmptyView {
     }
 }
 
+/// Before a replace of a file documents use (*Replacing a file*): how many
+/// use it and what they will show, with **Show the documents**, which lists
+/// them in place. Opening one lets go of the replace.
+struct DriveUsedQuestion: View {
+    let workspace: Workspace
+    let ask: DriveUsedAsk
+
+    @Environment(DriveDesk.self) private var desk
+    @Environment(Shell.self) private var shell
+    @Environment(Toaster.self) private var toaster
+    @State private var listing = false
+
+    var body: some View {
+        DriveQuestionCard(
+            title: DriveWords.usedReplaceTitle(ask.file.name, ask.uses.count, more: ask.more), lines: [DriveWords.usedReplaceBody],
+            actions: actions
+        ) {
+            if listing {
+                DriveUsedList(workspace: workspace, uses: ask.uses, more: ask.more) { path in
+                    Task {
+                        take()
+                        await ask.cancel()
+                        shell.openFromDrive(path)
+                    }
+                } missing: { words in
+                    toaster.show(words, tone: .error)
+                }
+            }
+        }
+        .task {
+            if workspace.knownDocuments == nil { await workspace.loadDocuments() }
+        }
+        .accessibilityIdentifier("drive-q-used")
+    }
+
+    private var actions: [DriveQuestionAction] {
+        var all: [DriveQuestionAction] = [
+            .init(DriveWords.replace, .primary) {
+                take()
+                await ask.replace()
+            }
+        ]
+        if !listing {
+            all.append(.init(DriveWords.showDocuments) { listing = true })
+        }
+        all.append(
+            .init(DriveWords.cancel, .quiet) {
+                take()
+                await ask.cancel()
+            }
+        )
+        return all
+    }
+
+    /// Answered: the next question, if there is one, takes its place.
+    private func take() {
+        desk.used.removeAll { $0.id == ask.id }
+    }
+}
+
 /// Several names are taken. Ticked, the answer is for all of them;
 /// unticked, each is then asked as one file is.
 struct DriveSeveralQuestion: View {
@@ -337,7 +421,7 @@ struct DriveJobQuestion: View {
                 DriveQuestionCard(
                     title: DriveWords.existsTitle(job.name), lines: [DriveWords.existsBody],
                     actions: [
-                        .init(DriveWords.replace, .primary) { await answer(DriveAnswer(file: file?.id)) },
+                        .init(DriveWords.replace, .primary) { await replace(file) },
                         .init(DriveWords.keepBoth) { await answer(DriveAnswer(keepBoth: true)) },
                         .init(DriveWords.cancel, .quiet) { await cancel() },
                     ]
@@ -432,7 +516,29 @@ struct DriveJobQuestion: View {
         }
         .fullScreenCover(item: $opening) { viewing in
             DriveViewer(workspace: workspace, files: viewing.files, start: viewing.start, folderName: viewing.folderName)
+                .environment(desk)
+                .environment(shell)
         }
+    }
+
+    /// *Replace*: the upload becomes a new version of the file that has the
+    /// name. One documents use is asked about once more first; its Cancel
+    /// comes back to this question.
+    private func replace(_ file: DriveFile?) async {
+        guard let file else {
+            await answer(DriveAnswer(file: nil))
+            return
+        }
+        let desk = desk
+        let drive = workspace.drive
+        let job = job
+        await desk.replacing(file, drive: drive) {
+            do {
+                try await drive.answer(job, DriveAnswer(file: file.id))
+            } catch {
+                desk.refusal = DriveRefusal(title: job.name, body: DriveModel.words(error))
+            }
+        } cancel: {}
     }
 
     private func answer(_ answer: DriveAnswer) async {

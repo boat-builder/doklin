@@ -15131,6 +15131,169 @@ await test(
   },
 );
 
+/* ---------- Links to Drive files (phase 14) ---------- */
+
+await test("drive links: a note's link to a Drive file is in the links index as a document's is — Used in lists what the caller can open, a rename writes the words that showed the old name in rounds and nothing else, a move writes none; an agent finds a file by its link and lists a note's links to the Drive", async () => {
+  const ws = JSON.parse(fake.store.get("workspace.json").bytes.toString("utf8")).id;
+  const LINK_BOT = await addAgent("Link bot", ["read", "edit"]);
+  const LEE = await joinAs("lee@example.com", "Lee", "M3MBERQ7DR1VEXYZWW22", "d-lee");
+  const lee = (p, opts = {}) => call(`/api/drive${p}`, { token: LEE.token, device: "d-lee", ...opts });
+  const bot = agentDriveAs(LINK_BOT);
+  const api = as(LINK_BOT);
+  const q = (path) => encodeURIComponent(path);
+  const copyLink = (file, space = "", v) => `https://doklin.cc/open#d=notes.example.com&w=${ws}${space ? `&s=${space}` : ""}&f=${file}${v ? `&v=${v}` : ""}`;
+  const write = async (path, text) => {
+    const put = await api(`/api/agent/doc?path=${q(path)}&force=1`, { method: "PUT", body: text });
+    assert.ok(put.status === 200 || put.status === 201, put.text);
+  };
+  const read = async (path) => (await api(`/api/agent/doc?path=${q(path)}&v=md`)).text;
+
+  // A file, and the notes that link to it: in Library, and in the owner's own My files.
+  const folder = (await owner("/folders", { method: "POST", body: { parent: "", name: "Linked" } })).json.folder;
+  const logo = (await drivePut(owner, { folder: folder.id, name: "mark.svg" }, bytesOf("<svg/>"))).json.file;
+  await drivePut(owner, { file: logo.id }, bytesOf("<svg>2</svg>"));
+  assert.match(logo.id, /^d-[a-f0-9]{12}$/);
+  const link = copyLink(logo.id);
+  await write("Library/Uses/brief", `# Brief\n\nThe [mark.svg](${link}) and [the mark](${link}), [pinned](${copyLink(logo.id, "", 1)}).\n`);
+  await write("Library/Uses/plain", "# Plain\n\nNo link here.\n");
+  await write("My files/Drafts/mine", `# Mine\n\nSee [mark.svg](<${link}>).\n`);
+  const elsewhere = copyLink("d-0123456789ab").replace(ws, "w-000000000000");
+  await write("Library/Uses/elsewhere", `# Elsewhere\n\n[mark.svg](${elsewhere})\n`);
+
+  // Used in: the documents the caller can open, by path.
+  const info = await owner(`/files/${logo.id}`);
+  assert.equal(info.status, 200, info.text);
+  const mine = (await call("/api/spaces/private", { method: "PUT", token: OWNER })).json.space.id;
+  assert.deepEqual(
+    info.json.usedIn.map((u) => [u.space, u.path]).sort(),
+    [["", "Uses/brief.md"], [mine, "Drafts/mine.md"]],
+  );
+  assert.ok(info.json.usedIn.every((u) => /^f-/.test(u.file)));
+  assert.equal(info.json.usedInMore, undefined);
+  const theirs = (await lee(`/files/${logo.id}`)).json;
+  assert.deepEqual(theirs.usedIn.map((u) => u.path), ["Uses/brief.md"], "never somebody else's My files");
+  // An agent's, by the paths `doklin read` takes, and the file's link.
+  const agentInfo = (await bot(`/info?path=${q("Library/Linked/mark.svg")}`)).json;
+  assert.ok(agentInfo.usedIn, JSON.stringify(agentInfo));
+  assert.deepEqual(agentInfo.usedIn.map((u) => u.path).sort(), ["Library/Uses/brief", "My files/Drafts/mine"]);
+  assert.equal(agentInfo.link, link);
+  assert.equal((await bot(`/info?path=${q("Library/Linked/mark.svg")}&v=1`)).json.link, copyLink(logo.id, "", 1));
+  const noSuch = await bot(`/info?path=${q("Library/Linked/mark.svg")}&v=9`);
+  assert.deepEqual([noSuch.status, noSuch.json.error], [404, "Library/Linked/mark.svg has no version 9. Its newest is version 2."]);
+
+  // Both of Used in's look-ups read by an index: none walks `links` or `files`.
+  db.ran = [];
+  await owner(`/files/${logo.id}`);
+  const ran = db.ran;
+  db.ran = null;
+  assert.ok(ran.length <= 50, `${ran.length} queries\n${ran.map((r) => r.sql.replace(/\s+/g, " ").slice(0, 120)).join("\n")}`);
+  const ours = db.plans(ran.filter(({ sql }) => /FROM links l/.test(sql)));
+  assert.ok(ours.length >= 1);
+  for (const { sql, plan } of ours) {
+    assert.ok(plan.some((line) => /SEARCH l USING (COVERING )?INDEX links_by_target \(target=\?\)/.test(line)), `${sql}\n${plan.join("\n")}`);
+    assert.ok(!plan.some((line) => /^SCAN (l|f|links|files)\b/.test(line)), plan.join("\n"));
+  }
+
+  // An agent's links: each to the Drive with its path, a pinned one with its version.
+  const from = (await api(`/api/agent/links?path=${q("Library/Uses/brief")}&from=1`)).json.from;
+  assert.deepEqual(from, [
+    { words: "mark.svg", path: "Library/Linked/mark.svg", drive: true },
+    { words: "the mark", path: "Library/Linked/mark.svg", drive: true },
+    { words: "pinned", path: "Library/Linked/mark.svg", drive: true, version: 1 },
+  ]);
+
+  // An agent follows a link: to the Drive, with the version it pins.
+  const find = (file, v) => api(`/api/agent/find?workspace=${ws}&file=${file}${v ? `&v=${v}` : ""}`);
+  assert.deepEqual((await find(logo.id)).json, { path: "Library/Linked/mark.svg", drive: true });
+  assert.deepEqual((await find(logo.id, 1)).json, { path: "Library/Linked/mark.svg", drive: true, version: 1 });
+  const nowhere = await find("d-000000000000");
+  assert.equal(nowhere.status, 404);
+  assert.deepEqual([(await find(logo.id, 7)).status, (await find(logo.id, 7)).json], [404, nowhere.json], "a version it never had is no file");
+
+  // A rename writes the words that said the old name, and nothing else.
+  const renamed = await owner(`/files/${logo.id}`, { method: "PATCH", body: { name: "logo.svg" } });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.deepEqual(renamed.json.links, { rewritten: 2, left: 0 });
+  assert.equal(await read("Library/Uses/brief"), `# Brief\n\nThe [logo.svg](${link}) and [the mark](${link}), [pinned](${copyLink(logo.id, "", 1)}).\n`);
+  assert.equal(await read("My files/Drafts/mine"), `# Mine\n\nSee [logo.svg](<${link}>).\n`);
+  assert.equal(await read("Library/Uses/elsewhere"), `# Elsewhere\n\n[mark.svg](${elsewhere})\n`, "another workspace's link is never written");
+  // A move changes no link.
+  const moved = await owner(`/files/${logo.id}`, { method: "PATCH", body: { folder: "" } });
+  assert.deepEqual([moved.status, moved.json.links], [200, undefined]);
+  // Somebody who cannot open a My files never writes in it.
+  const byAlice = await lee(`/files/${logo.id}`, { method: "PATCH", body: { name: "brand.svg" } });
+  assert.deepEqual(byAlice.json.links, { rewritten: 1, left: 0 });
+  assert.match(await read("Library/Uses/brief"), /\[brand\.svg\]/);
+  assert.match(await read("My files/Drafts/mine"), /\[logo\.svg\]/);
+
+  // In rounds: as many notes as a request's calls allow, then `next`.
+  for (let i = 0; i < 16; i += 1) await write(`Library/Uses/Many/n${String(i).padStart(2, "0")}`, `# N${i}\n\n[brand.svg](${link})\n`);
+  await owner(`/files/${logo.id}`);
+  db.ran = [];
+  const { res: first, calls: renameCalls } = await countingBucketCalls(() => owner(`/files/${logo.id}`, { method: "PATCH", body: { name: "Brand Mark.svg" } }));
+  const renameQueries = db.ran.length;
+  db.ran = null;
+  assert.equal(first.status, 200);
+  assert.ok(renameQueries <= 50, `the rename and its first round: ${renameQueries} queries`);
+  assert.ok(renameCalls <= 50, `the rename and its first round: ${renameCalls} calls to the bucket`);
+  assert.ok(first.json.links.left > 0 && typeof first.json.links.next === "string", JSON.stringify(first.json.links));
+  let round = first.json.links;
+  let rewritten = round.rewritten;
+  for (let asked = 0; round.left > 0 && asked < 10; asked += 1) {
+    db.ran = [];
+    const { res: more, calls } = await countingBucketCalls(() =>
+      owner("/links/words", { method: "POST", body: { file: logo.id, from: "brand.svg", to: "Brand Mark.svg", after: round.next } }),
+    );
+    assert.ok(calls <= 50, `${calls} calls to the bucket`);
+    const queries = db.ran.length;
+    const said = db.ran.map((r) => r.sql.replace(/\s+/g, " ").slice(0, 100)).join("\n");
+    db.ran = null;
+    assert.equal(more.status, 200, more.text);
+    assert.ok(queries <= 50, `${queries} queries\n${said}`);
+    round = more.json;
+    rewritten += round.rewritten;
+  }
+  assert.equal(round.left, 0);
+  assert.equal(rewritten, 17, "Many's sixteen, and the brief");
+  for (let i = 0; i < 16; i += 1) assert.match(await read(`Library/Uses/Many/n${String(i).padStart(2, "0")}`), /\[Brand Mark\.svg\]/);
+  const words = await owner("/links/words", { method: "POST", body: { file: "d-000000000000", from: "a", to: "b" } });
+  assert.equal(words.status, 404);
+  assert.equal((await owner("/links/words", { method: "POST", body: { file: logo.id } })).status, 400);
+
+  // An agent renames: its move answers the round, and `POST links` goes on with the file's id.
+  const agentMove = await bot("/move", { method: "POST", body: { from: "Library/Brand Mark.svg", to: "Library/Linked/mark.svg" } });
+  assert.equal(agentMove.status, 200, agentMove.text);
+  assert.equal(agentMove.json.id, logo.id);
+  let agentRound = agentMove.json.links;
+  let agentRewritten = agentRound.rewritten;
+  for (let asked = 0; agentRound.left > 0 && asked < 10; asked += 1) {
+    const more = await api("/api/agent/links", { method: "POST", body: { file: logo.id, from: agentMove.json.from, to: agentMove.json.to, after: agentRound.next } });
+    assert.equal(more.status, 200, more.text);
+    agentRound = more.json;
+    agentRewritten += agentRound.rewritten;
+  }
+  assert.equal(agentRewritten, 17);
+  assert.match(await read("Library/Uses/brief"), /The \[mark\.svg\]/);
+  const dry = await bot("/move", { method: "POST", body: { from: "Library/Linked/mark.svg", to: "Library/Linked/other.svg", dryRun: true } });
+  assert.deepEqual([dry.json.dryRun, dry.json.links.rewritten, dry.json.links.left > 0], [true, 0, true], "a dry run counts, and reads none");
+  assert.match(await read("Library/Uses/brief"), /The \[mark\.svg\]/);
+
+  // Deleted: its link says so, with when; purged, it is the answer a file that never was gets.
+  const rm = await bot(`/item?path=${q("Library/Linked/mark.svg")}`, { method: "DELETE" });
+  assert.equal(rm.status, 200, rm.text);
+  assert.ok(rm.json.usedIn.some((u) => u.path === "Library/Uses/brief"), "the documents whose links now say it was deleted");
+  const gone = (await find(logo.id)).json;
+  assert.deepEqual([gone.path, gone.drive, typeof gone.deletedAt], ["Library/Linked/mark.svg", true, "number"]);
+  assert.deepEqual((await api(`/api/agent/links?path=${q("Library/Uses/brief")}&from=1`)).json.from, [
+    { words: "mark.svg", closed: true },
+    { words: "the mark", closed: true },
+    { words: "pinned", closed: true },
+  ].filter((e, i, all) => all.findIndex((o) => JSON.stringify(o) === JSON.stringify(e)) === i));
+  db.run("DELETE FROM drive_files WHERE id = ?", logo.id);
+  const purged = await find(logo.id);
+  assert.deepEqual([purged.status, purged.json], [404, nowhere.json]);
+});
+
 /* ---------- Summary ---------- */
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

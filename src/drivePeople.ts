@@ -18,7 +18,8 @@ export type DriveNames = {
   people: DirectoryPerson[];
 };
 
-const named = (rows: DirectoryPerson[], me: string | null): DriveNames => {
+/** The names, from the directory's rows. */
+export const named = (rows: DirectoryPerson[], me: string | null): DriveNames => {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const plain = (id: string): string => {
     const row = byId.get(id);

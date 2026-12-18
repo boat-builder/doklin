@@ -38,7 +38,9 @@ import {
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
+  type LinksAnswer,
 } from "../drive";
+import { driveLinkUrl } from "../driveLink";
 import type { DriveLimits } from "../../cloud-worker/src/wire";
 import { Refused, ask, askJson, refused, send, sendBytes } from "./http";
 import { shareId } from "./workspace";
@@ -455,7 +457,9 @@ const isFolder = (item: DataTransferItem): boolean => {
 /** Whether a drag carries files from outside the page. */
 const carriesFiles = (e: DragEvent): boolean => e.dataTransfer?.types.includes("Files") === true;
 
-export function driveOf(limits: () => DriveLimits | undefined): Drive {
+/** `limits`: the Drive's, as the workspace last heard them; `workspace`:
+ *  its id, for a file's link. */
+export function driveOf(limits: () => DriveLimits | undefined, workspace: () => string): Drive {
   const uploads = new Map<string, Uploads>();
   const uploadsOf = (root: string): Uploads => {
     let held = uploads.get(root);
@@ -498,8 +502,13 @@ export function driveOf(limits: () => DriveLimits | undefined): Drive {
       json<DriveFolderAnswer>("POST", `${d(space)}/folders/${at(id)}/restore`, undefined, true),
     folderMove: async (_root, space, id, to) =>
       (await json<{ folder: DriveFolder }>("POST", `${d(space)}/folders/${at(id)}/move`, { to }, true)).folder,
-    fileChange: async (_root, space, id, change) =>
-      (await json<DriveFileAnswer>("PATCH", `${d(space)}/files/${at(id)}`, change, true)).file,
+    fileChange: (_root, space, id, change) => json<DriveFileAnswer>("PATCH", `${d(space)}/files/${at(id)}`, change, true),
+    linksWords: (_root, space, file, from, to, after) =>
+      json<LinksAnswer>("POST", `${d(space)}/links/words`, after === undefined ? { file, from, to } : { file, from, to, after }, true),
+    // Made from what this page knows, asking nobody: the link is an
+    // address, never access (`cloud_drive_copy_link`, engine/src/cloud/drive.rs).
+    copyLink: async (_root, space, id, version) =>
+      driveLinkUrl({ domain: location.host, workspace: workspace(), space, file: id, version: version ?? null }),
     fileDelete: async (_root, space, id) =>
       (await json<DriveFileAnswer>("DELETE", `${d(space)}/files/${at(id)}`, undefined, true)).file,
     fileRestore: (_root, space, id) => json<DriveFileAnswer>("POST", `${d(space)}/files/${at(id)}/restore`, undefined, true),

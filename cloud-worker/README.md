@@ -518,16 +518,20 @@ GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -pa
 GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
     links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
     `links`'s from: [{words, path} | {words, closed: true}]
-GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
-    document by its stem; a file that moved to another section is followed there. 404 for every
-    page this agent cannot open, alike
+GET find?workspace=&space=&file=[&v=]  {path}: where a link to a page leads (space "" = Library), the
+    document by its stem; a file that moved to another section is followed there. A Drive file's
+    id (`d-`): {path, drive: true, version?, deletedAt?}, its path as `drive` names it, `version`
+    the one `v` pins (agentDrive.ts). 404 for every page this agent cannot open, alike: a Drive
+    file purged, or a version it never had, too
 GET search?q=&dir=&limit=[&where=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
     moreLines?, inName?, inComments?}], total, truncated?, notSearched?, next?} | 202
     {indexing, pending}; limit ≤ 30; named documents first. where as tree's; q may then be empty:
     every such note, no lines, no limit
 GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words, closed: true}], to?: [{path}],
     next?} | 202 {indexing, pending}; neither flag = both. from: the markdown's links to
-    documents; to: the documents this agent's person can open that link here (D1 `links`)
+    documents, and to Drive files as {words, path, drive: true, version?} (a deleted one
+    closed; past ten files of the Drive, {words, drive: true}); to: the documents this agent's
+    person can open that link here (D1 `links`)
 GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
 GET tags  {tags: [{name, values, desc?}]}: Library's list's
 edit:
@@ -560,7 +564,9 @@ POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a se
        pages re-claimed after, and `unpublished` lists addresses that could not be carried
 POST   links {from, to, kind: "document"|"folder", after?}  the next round of the links around a
        move that was made: `from` and `to` as `move` answered them → {rewritten, left, next?,
-       skipped?} | 202 {indexing, pending}; 404 nothing is at `to`
+       skipped?} | 202 {indexing, pending}; 404 nothing is at `to`. {file: "d-…", from, to,
+       after?}: a Drive file's rename, as `drive/move` answered it (its `id`), the words of the
+       links that showed the old name (driveUsedIn.ts) → the same, never 202
 comment:
 POST   comments {path, on, body, v?} → 201 {path, thread, version, on, line?|tag?}
        {path, thread, body} → 200 {path, thread, version, comments}

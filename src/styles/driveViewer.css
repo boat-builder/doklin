@@ -1119,3 +1119,26 @@
     animation: none;
   }
 }
+
+/* A version's row of the Versions menu, and beside it the link pinned to
+   that version (*Links*). */
+.dv-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dv-menu-item .dv-menu-row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.dv-menu-link {
+  flex: none;
+  color: var(--text-2);
+}
+
+.dv-menu-link:hover:not(:disabled) {
+  color: var(--text-1);
+}

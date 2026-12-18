@@ -123,7 +123,7 @@ struct CommentsView: View {
             switch tap {
             case .href(let href): follow(href)
             case .closed: notice = PickNotice(text: model.closedProblem, share: nil)
-            case .thread: break
+            case .thread, .drive: break
             }
             return .handled
         })

@@ -308,6 +308,8 @@ const drive = {
   seen: async (_root: string, _space: string, file: string, version: number) => {
     said("seen", file, version);
   },
+  copyLink: async (_root: string, space: string, id: string, version?: number) =>
+    `https://doklin.cc/open#d=boat.example.com&w=ws-boat01${space ? `&s=${space}` : ""}&f=${id}${version ? `&v=${version}` : ""}`,
   fileDelete: async (_root: string, _space: string, id: string) => held.get(id)!.file,
   onUploaded: () => () => {},
   show: async (_root: string, a: DriveAt) => {

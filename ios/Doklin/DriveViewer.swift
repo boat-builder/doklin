@@ -4,13 +4,14 @@ import UIKit
 
 /// The Drive's viewer on the iPhone and iPad (docs/drive-plan.md, *The
 /// viewer*): one file of a folder over the whole screen. Back, the name with
-/// "Version 5 · 1 of 6" and the share sheet above; Details and New version
-/// below. A swipe left or right goes to the file beside it, a swipe down
+/// "Version 5 · 1 of 6" and the share sheet above; Details, Copy link and
+/// New version below. A swipe left or right goes to the file beside it, a swipe down
 /// closes, a tap hides the bars. Details is a sheet, half height first; on
 /// an iPad it is the panel beside the stage.
 ///
-/// Comments and Copy link come with their own phases: until then the bars
-/// leave them out, with nothing standing in (rule 10).
+/// Comments come with their own phase: until then the bars leave them out,
+/// with nothing standing in (rule 10). A link pinned to a version opens on
+/// that version (`pinned`), as its row in Details does.
 ///
 /// What a stage shows is `DriveViewerStage`; every byte comes through the
 /// engine (`DriveClient`), but for a video, which the system's player plays
@@ -20,6 +21,11 @@ struct DriveViewer: View {
     @Environment(\.horizontalSizeClass) private var width
     /// The workspace's own toasts: what is said as the viewer closes.
     @Environment(Toaster.self) private var outer: Toaster?
+    /// A document opened from here (*Used in*) shows under the viewer,
+    /// which closes for it.
+    @Environment(Shell.self) private var shell: Shell?
+    /// Where the question before a replace is asked (`DriveRaised`).
+    @Environment(DriveDesk.self) private var desk: DriveDesk?
     @State private var model: DriveViewerModel
     /// The phone's Details sheet.
     @State private var details = false
@@ -32,10 +38,13 @@ struct DriveViewer: View {
     @State private var topHeight: CGFloat = 0
     @State private var bottomHeight: CGFloat = 0
     private let folderName: String
+    /// The version a pinned link names, shown in place as the viewer opens.
+    private let pinned: Int?
 
-    init(workspace: Workspace, files: [DriveFile], start: Int, folderName: String) {
+    init(workspace: Workspace, files: [DriveFile], start: Int, folderName: String, pinned: Int? = nil) {
         _model = State(initialValue: DriveViewerModel(workspace: workspace, files: files, start: start))
         self.folderName = folderName
+        self.pinned = pinned
     }
 
     private var workspace: Workspace { model.workspace }
@@ -75,7 +84,12 @@ struct DriveViewer: View {
             // A folder emptied meanwhile has nothing to show.
             if model.files.isEmpty { dismiss() }
             model.turned()
+            if let pinned { await model.pin(pinned) }
             if workspace.directory.isEmpty { await workspace.loadDirectory() }
+        }
+        .onChange(of: shell?.leftDrive) { _, _ in
+            details = false
+            dismiss()
         }
         .onChange(of: model.current) { _, _ in model.turned() }
         .onChange(of: workspace.drive.landed?.job.id) { _, _ in landed() }
@@ -278,6 +292,14 @@ struct DriveViewer: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("drive-viewer-details")
 
+            Button {
+                model.copyLink()
+            } label: {
+                barLabel(DriveWords.copyLink, "link")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("drive-viewer-copy-link")
+
             Menu {
                 Button {
                     choose(.photos)
@@ -330,7 +352,9 @@ struct DriveViewer: View {
                 model.changed(made)
                 if let from { model.notes.show(DriveWords.noteMadeCurrent(made.name, made.version, from)) }
             },
-            deleted: { deleted($0) }
+            deleted: { deleted($0) },
+            said: { words, tone in model.notes.show(words, tone: tone) },
+            openDocument: { path in shell?.openFromDrive(path) }
         )
         .id(file.id)
     }
@@ -391,13 +415,30 @@ struct DriveViewer: View {
     }
 
     /// A new version, picked: the engine uploads it, and the questions it
-    /// may raise are the Drive's own to ask.
+    /// may raise are the Drive's own to ask. A file documents use is asked
+    /// about before the upload starts (*Replacing a file*), from a copy
+    /// kept at once: iOS takes the picker's file back before an answer.
     private func add(_ urls: [URL]) async {
         guard let file = versionOf.flatMap({ picked in model.files.first { $0.id == picked.id } }), let url = urls.first else { return }
-        do {
-            try await workspace.drive.add(files: [url], aim: .version(of: file))
-        } catch {
-            model.notes.show(DriveViewerModel.words(error, name: file.name), tone: .error)
+        let drive = workspace.drive
+        let notes = model.notes
+        guard let desk, let copy = try? drive.hold(url) else {
+            do {
+                try await drive.add(files: [url], aim: .version(of: file))
+            } catch {
+                notes.show(DriveViewerModel.words(error, name: file.name), tone: .error)
+            }
+            return
+        }
+        await desk.replacing(file, drive: drive) {
+            do {
+                try await drive.add(files: [copy], aim: .version(of: file), move: true)
+            } catch {
+                notes.show(DriveViewerModel.words(error, name: file.name), tone: .error)
+            }
+            drive.release(copy)
+        } cancel: {
+            drive.release(copy)
         }
     }
 
@@ -667,6 +708,45 @@ final class DriveViewerModel {
             } catch {
                 notes.show(Self.words(error, name: file.name), tone: .error)
             }
+        }
+    }
+
+    /* ---------- Links ---------- */
+
+    /// Copy the link of the file on screen, to its newest version: what a
+    /// note is given to link to it (*Links*).
+    func copyLink() {
+        guard let file else { return }
+        let client = client
+        Task {
+            do {
+                UIPasteboard.general.string = try await client.copyLink(file.current, pinned: false)
+                notes.show(DriveWords.noteLinkCopied)
+            } catch {
+                notes.show(DriveModel.words(error), tone: .error)
+            }
+        }
+    }
+
+    /// Show the version a pinned link names, in place, as its row in
+    /// Details would. The versions come newest first, a page at a time.
+    func pin(_ wanted: Int) async {
+        guard let file, wanted != file.version else { return }
+        var after: DriveCursor?
+        do {
+            repeat {
+                let page = try await client.versions(space: file.space, id: file.id, after: after)
+                if let found = page.versions.first(where: { $0.version == wanted }) {
+                    view(found, of: file)
+                    return
+                }
+                // Past where it would be: it is not in the history.
+                if let last = page.versions.last, last.version < wanted { break }
+                after = page.next
+            } while after != nil
+            notes.show(DriveWords.linkNoVersion(file.name, wanted), tone: .error)
+        } catch {
+            notes.show(DriveModel.words(error), tone: .error)
         }
     }
 

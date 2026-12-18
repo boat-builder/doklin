@@ -36,12 +36,14 @@
 </style>
 <!--
   A link to a page: https://doklin.cc/open#d=<domain>&w=<workspace>&s=<space>&f=<file>.
+  A Drive file's link is the same with the file's id, which starts "d-", and
+  may pin a version (&v=<n>); every reader opens it in the Drive.
   Everything is after the "#", which no browser sends to a server, so this
   page is all that doklin.cc ever serves for a link and it learns nothing of
   it. An iPhone with the app never gets here (.well-known/apple-app-site-association);
   anything else hands the link on from here: to the app as doklin://open#…,
   or, on a computer, to the browser version on the link's own domain,
-  https://<domain>/app#w=…&s=…&f=… (takeLink in src/web/address.ts reads it).
+  https://<domain>/app#w=…&s=…&f=…[&v=…] (takeLink in src/web/address.ts reads it).
 
   This page never sends anybody to a domain they have not chosen on a page
   that names it: a link's first visit waits for a click, and only a domain
@@ -187,6 +189,8 @@
     page.set("w", link.get("w"));
     if (link.get("s")) page.set("s", link.get("s"));
     page.set("f", link.get("f"));
+    // A Drive file's link (its f starts d-) may pin a version.
+    if (link.get("v")) page.set("v", link.get("v"));
     var browser = "https://" + domain + "/app#" + page;
     var go = document.getElementById("browser");
     go.href = browser;

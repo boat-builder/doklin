@@ -366,7 +366,8 @@ pub fn documents_of(files: impl IntoIterator<Item = WorkspaceDocument>) -> Vec<W
 /// this device holds it — what an app needs to open the page at once, or
 /// to say "it is on its way" rather than "you are not in that workspace"
 /// before the file is here. Mirrored by `PageLinkTarget`
-/// (ios/DoklinKit/Sources/DoklinKit/Engine/Payloads.swift): change both.
+/// (ios/DoklinKit/Sources/DoklinKit/Engine/Payloads.swift) and
+/// `CloudLinkTarget` (src/cloud.ts): change all three.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkTarget {
@@ -375,8 +376,23 @@ pub struct LinkTarget {
     /// The workspace's folder on this device; null when it isn't connected.
     pub root: Option<String>,
     /// The file's absolute path, when it is on this device; null when it is
-    /// not here yet, or the workspace isn't connected.
+    /// not here yet, the workspace isn't connected, or the link is to a
+    /// Drive file.
     pub path: Option<String>,
+    /// The Drive file a link to one names (its `f` starts `d-`), which the
+    /// app opens in the Drive; null for a link to a page. Mirrored by
+    /// `src/cloud.ts` and `Payloads.swift` too: change all three.
+    pub drive: Option<DriveLinkTarget>,
+}
+
+/// The Drive file a link names: its section as the link says it ("" for
+/// Library; the file is looked for in every section, this one first), its
+/// id, and the version it pins (null: the newest).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DriveLinkTarget {
+    pub space: String,
+    pub file: String,
+    pub version: Option<u64>,
 }
 
 /// One row of the workspace's directory (`GET /api/meta` `people`).

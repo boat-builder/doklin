@@ -20,8 +20,10 @@
 //                                    (driveShares.ts) on the first page. A deleted folder's: what
 //                                    its delete took
 //   GET    D/deleted[?after=]        {folders, files, next?}: Recently deleted, newest first
-//   GET    D/files/<id>              {file, trail, usedIn, links}
-//   PATCH  D/files/<id>              {name?, folder?} → {file}: rename, or move inside the section
+//   GET    D/files/<id>              {file, trail, usedIn, usedInMore?, links}: usedIn = the documents
+//                                    the caller can open that link to it (driveUsedIn.ts)
+//   PATCH  D/files/<id>              {name?, folder?} → {file, links?}: rename, or move inside the
+//                                    section; links = the first round of a rename's links (driveUsedIn.ts)
 //   DELETE D/files/<id>              {file}, in Recently deleted
 //   POST   D/files/<id>/restore      {file, rest?}
 //   POST   D/files/<id>/move         {to: {space, folder}} → {file}: to another section
@@ -31,6 +33,8 @@
 //   POST   D/files/<id>/links        {kind: "download" | "view", version?, hours?} → 201 {link},
 //                                    with its address, told this once (driveLinks.ts)
 //   DELETE D/links/<id>              204: revoked
+//   POST   D/links/words             {file, from, to, after?} → {rewritten, left, next?, skipped?}: the
+//                                    next round of a rename's links (driveUsedIn.ts)
 //   POST   D/seen                    {file, version} → 204: the caller opened that version
 //   POST   D/uploads                 {file} | {folder, name}, size, sha256?, ifRev?, keepBoth?,
 //                                    restore? → 201 {upload} | 200 {unchanged: true, file}
@@ -71,14 +75,20 @@ import {
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { moveFile, moveFolder } from "./driveMoves";
+import { driveWords, personSections, usedInOf, wordsAfterRename } from "./driveUsedIn";
 import { sharesIn } from "./driveShares";
 import { servePreview } from "./driveThumbs";
 import { commitUpload, dropUpload, putPart, readUpload, startUpload, type Asked, type Claim } from "./driveUploads";
 import type { Env } from "./env";
+import type { Relinker } from "./linkRewrite";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE } from "./layout";
 import { HASH_RE } from "./members";
 import { dbOf } from "./workspace";
+
+/** A person, as who has the words of links written: their own device's
+ *  hold on a note does not leave it alone. */
+const relinkerOf = (auth: Auth): Relinker => ({ by: auth.memberId, member: auth.memberId, device: auth.deviceId });
 
 export const refuse = (r: Refusal): Response => json({ error: r.error, ...r.extra }, r.status);
 const methodNotAllowed = (): Response => json({ error: "method not allowed" }, 405);
@@ -163,7 +173,7 @@ export async function handleDrive(
   section: DriveSection,
   open: OpenSection,
 ): Promise<Response> {
-  const answer = await route(request, env, ctx, url, rest, { id: auth.memberId, person: auth.memberId }, section, open);
+  const answer = await route(request, env, ctx, url, rest, { id: auth.memberId, person: auth.memberId }, section, open, auth);
   return answer instanceof Refusal ? refuse(answer) : answer;
 }
 
@@ -176,6 +186,7 @@ async function route(
   caller: DriveCaller,
   section: DriveSection,
   open: OpenSection,
+  auth: Auth,
 ): Promise<Response | Refusal> {
   const method = request.method;
   const [what, id, sub, n] = rest;
@@ -257,6 +268,21 @@ async function route(
     });
   }
 
+  if (what === "links" && id === "words" && rest.length === 2) {
+    if (method !== "POST") return methodNotAllowed();
+    const body = await readJsonObject(request);
+    if (!body) return badBody();
+    const { file, from, to, after } = body;
+    if (typeof file !== "string" || typeof from !== "string" || typeof to !== "string" || (after !== undefined && typeof after !== "string")) {
+      return new Refusal(400, "Say which file was renamed, as the rename answered it: {file, from, to, after?}.");
+    }
+    if (!DRIVE_FILE_ID_RE.test(file) || !(await fileById(db, section, caller, file))) return notFound();
+    const sections = await personSections(env, auth);
+    if (sections === null) return new Refusal(503, "this needs the domain's database, which isn't answering — try again in a moment");
+    const round = await driveWords(relinkerOf(auth), sections, file, section.space, from, to, { after });
+    return round instanceof Refusal ? round : json(round);
+  }
+
   if (what === "links" && rest.length === 2) {
     if (method !== "DELETE") return methodNotAllowed();
     if (!DRIVE_LINK_ID_RE.test(id)) return notFound();
@@ -276,14 +302,27 @@ async function route(
         if (!body) return badBody();
         const folder = body.folder === undefined ? undefined : folderOf(body.folder);
         if (folder instanceof Refusal) return folder;
+        const before = body.name === undefined ? null : await fileById(db, section, caller, id);
         const placed = await placeFile(db, section, caller, id, { name: body.name, folder });
-        return placed instanceof Refusal ? placed : json({ file: toFile(placed, caller) });
+        if (placed instanceof Refusal) return placed;
+        // A rename's first round of the words of the links around it.
+        if (!before || before.name === placed.name) return json({ file: toFile(placed, caller) });
+        const links = await wordsAfterRename(relinkerOf(auth), await personSections(env, auth), id, section.space, before.name, placed.name);
+        return json({ file: toFile(placed, caller), links });
       }
       if (method !== "GET") return methodNotAllowed();
       const file = await fileById(db, section, caller, id);
       if (!file) return notFound();
       const at = await whereIs(db, section, file.folder);
-      return json({ file: toFile(file, caller), trail: at?.trail ?? [], usedIn: [], links: await listLinks(db, section, id) });
+      const sections = await personSections(env, auth);
+      const used = sections === null ? null : await usedInOf(env, sections, id, section.space);
+      return json({
+        file: toFile(file, caller),
+        trail: at?.trail ?? [],
+        usedIn: (used?.usedIn ?? []).map(({ space, file, path }) => ({ space, file, path })),
+        ...(used?.more ? { usedInMore: true } : {}),
+        links: await listLinks(db, section, id),
+      });
     }
 
     if (sub === "restore") {

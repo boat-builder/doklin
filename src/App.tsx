@@ -61,6 +61,10 @@ import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
 import Drive from "./DriveView";
+import type { DriveUse } from "./drive";
+import { driveTargetOf, type DriveTarget } from "./driveLink";
+import { driveLinks, type DriveShowHow } from "./driveLinks";
+import { driveStore } from "./driveStore";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
@@ -1641,6 +1645,32 @@ export default function App() {
   // A workspace has a Drive to show when it is connected to a domain.
   const hasDrive = backend.drive !== undefined && cloudForRoot !== null && workspaceRoot !== null;
   const inDrive = hasDrive && mainMode === "drive";
+  // A Drive file's link (docs/drive-plan.md, *Links*): what the notes' chips
+  // and cards know of a file is read for this window's workspace
+  // (driveLinks.ts), and a link followed — a click in a note, a card's Show
+  // in Drive, an open from outside the app — shows the Drive in the
+  // documents' place with the file in its viewer, or selected in its folder.
+  const driveDomain = hasDrive ? cloudForRoot.domain : null;
+  const driveWsId = hasDrive ? cloudForRoot.wsId : null;
+  const driveMe = hasDrive ? cloudForRoot.meId : null;
+  useEffect(() => {
+    driveLinks.setHome(
+      workspaceRoot && driveDomain !== null && driveWsId !== null
+        ? { root: workspaceRoot, domain: driveDomain, workspace: driveWsId, me: driveMe }
+        : null,
+    );
+  }, [workspaceRoot, driveDomain, driveWsId, driveMe]);
+  const openDriveLink = useCallback(
+    (target: DriveTarget, how: DriveShowHow) => {
+      setMainMode("drive");
+      driveStore.openLink(target, how);
+    },
+    [setMainMode],
+  );
+  useEffect(() => {
+    driveLinks.setShower(openDriveLink);
+    return () => driveLinks.setShower(null);
+  }, [openDriveLink]);
   // Another document comes to the front: the documents are what is wanted.
   const frontBefore = useRef(activeId);
   useEffect(() => {
@@ -2901,7 +2931,10 @@ export default function App() {
         } else if (show.kind === "notification") {
           openNotification(show.item);
         } else if (show.kind === "link") {
-          void awaitPage(show.url);
+          // A Drive file's link names no page: it opens in the Drive.
+          const drive = driveTargetOf(show.url);
+          if (drive) openDriveLink(drive, "viewer");
+          else void awaitPage(show.url);
         } else {
           await openTabRef.current(show.path);
         }
@@ -2913,7 +2946,7 @@ export default function App() {
       live = false;
       un();
     };
-  }, [ready, selectSidebarEntries, pushToast, openNotification, awaitPage]);
+  }, [ready, selectSidebarEntries, pushToast, openNotification, awaitPage, openDriveLink]);
 
   // Something new while this workspace's window is in front: a toast for
   // each, or one line for many, that leaves on its own. The list keeps it.
@@ -3291,6 +3324,34 @@ export default function App() {
     writeStoredSession(next, activeIdRef.current);
   }, []);
 
+  // A document that links to a Drive file (*Used in*, DriveDetails.tsx):
+  // where it is in the workspace as this window lists it, by its file's id;
+  // the answer's own path until the list holds it.
+  const driveUsePath = useCallback((use: DriveUse) => workspaceDocs?.byId.get(use.file)?.path ?? use.path, [workspaceDocs]);
+  // Opened as a link to it is: the documents in the Drive's place and the
+  // document in front, or with ⌘ (`newTab`) in a tab of its own behind.
+  const openDriveUse = useCallback(
+    (use: DriveUse, newTab: boolean) => {
+      if (!workspaceRoot) return;
+      const path = `${workspaceRoot}/${driveUsePath(use)}`;
+      void (async () => {
+        if (!(await backend.documents.exists(path).catch(() => false))) {
+          pushToast("info", "That document isn't on this device yet. It opens once it has synced.");
+          setTreeRefreshToken((t) => t + 1);
+          return;
+        }
+        if (newTab) openBeside(await tabPathOf(path), activeIdRef.current);
+        else {
+          setMainMode("documents");
+          await openTab(path);
+        }
+      })();
+    },
+    [workspaceRoot, driveUsePath, pushToast, openBeside, tabPathOf, openTab, setMainMode],
+  );
+  // A file dragged out of the Drive rested on a tab: the documents show.
+  const showDocuments = useCallback(() => setMainMode("documents"), [setMainMode]);
+
   // The tab the pane on `side` shows, which a link in it is followed from:
   // read as the click lands, before anything is awaited.
   const followFrom = useCallback((side: PaneSide) => {
@@ -3331,6 +3392,18 @@ export default function App() {
         const from = origin.tab;
         let target: string | null;
         if (/^(https?:|mailto:)/i.test(url)) {
+          // A link to a Drive file of this window's workspace opens in the
+          // Drive, never as a page; one of another workspace goes to that
+          // one's window, by the link's own page.
+          const drive = driveLinks.ours(url);
+          if (drive) {
+            openDriveLink(drive, "viewer");
+            return;
+          }
+          if (driveTargetOf(url)) {
+            openExternal(url);
+            return;
+          }
           // A link to a page (*Copy link*) of this window's workspace is
           // followed here; one of another workspace goes to that one's
           // window, and the web to the browser.
@@ -3353,7 +3426,7 @@ export default function App() {
         }
         await followTo(target, origin, side, newTab);
       }),
-    [inTurn, pushToast, workspaceRoot, openExternal, followFrom, followTo],
+    [inTurn, pushToast, workspaceRoot, openExternal, followFrom, followTo, openDriveLink],
   );
 
   // A note picked in *Linked from* under the pane on `side` (LinkedFrom.tsx):
@@ -8401,7 +8474,16 @@ export default function App() {
         />
       )}
       {unsavedPrompt && <UnsavedPrompt title={unsavedPrompt.title} onAnswer={answerUnsaved} />}
-      {inDrive && cloudForRoot && workspaceRoot && <Drive root={workspaceRoot} meId={cloudForRoot.meId} workspace={cloudForRoot.name} />}
+      {inDrive && cloudForRoot && workspaceRoot && (
+        <Drive
+          root={workspaceRoot}
+          meId={cloudForRoot.meId}
+          workspace={cloudForRoot.name}
+          onOpenDocument={openDriveUse}
+          documentPath={driveUsePath}
+          onShowDocuments={showDocuments}
+        />
+      )}
       <main
         className={`editor-area${inDrive ? " is-behind-drive" : ""}`}
         ref={editorAreaRef}

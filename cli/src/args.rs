@@ -40,6 +40,11 @@ impl Args {
         self.values.get(name).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    /// Give a flag a value, as if it had been typed: what a link says.
+    pub fn set_value(&mut self, name: &str, value: &str) {
+        self.values.entry(name.to_string()).or_default().push(value.to_string());
+    }
+
     pub fn has(&self, name: &str) -> bool {
         self.switches.iter().any(|s| s == name)
     }

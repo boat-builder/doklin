@@ -22,6 +22,7 @@ import type {
   DriveShare,
   DriveThumb,
   DriveVersion,
+  LinksAnswer,
 } from "../cloud-worker/src/wire";
 
 export type {
@@ -39,6 +40,7 @@ export type {
   DriveThumb,
   DriveVersion,
   DriveView,
+  LinksAnswer,
 } from "../cloud-worker/src/wire";
 
 /* ---------- Answers ---------- */
@@ -103,7 +105,8 @@ export type DriveDeletedPage = {
   next?: string | number;
 };
 
-/** A document that links to a Drive file (phase 14). */
+/** A document that links to a Drive file: its section ("" Library), its
+ *  file's id and its path (*Links*). */
 export type DriveUse = { space: string; file: string; path: string };
 
 /** `GET D/files/<id>`. */
@@ -121,7 +124,9 @@ export type DriveVersionsPage = { versions: DriveVersion[]; next?: string | numb
 export type DriveCounts = { folders: number; files: number };
 
 export type DriveFolderAnswer = { folder: DriveFolder; restored?: DriveCounts; rest?: DriveRest };
-export type DriveFileAnswer = { file: DriveFile; rest?: DriveRest };
+/** `links`: a rename's first round of the links whose words showed the old
+ *  name (*Links*); `Drive.linksWords` goes on while it has a `next`. */
+export type DriveFileAnswer = { file: DriveFile; rest?: DriveRest; links?: LinksAnswer };
 
 /** A commit's answer: the file as it is now and, unless nothing changed,
  *  the version the upload became. */

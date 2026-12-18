@@ -70,6 +70,7 @@ import {
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
+  type LinksAnswer,
 } from "../drive";
 import { changeOf, filesOfDocument } from "../docFiles";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
@@ -763,16 +764,18 @@ const drive: Drive = {
         toFolder: to.folder,
       })
     ).folder,
-  fileChange: async (root, space, id, change) =>
-    (
-      await told<DriveFileAnswer>("cloud_drive_file_change", {
-        root,
-        space,
-        id,
-        name: change.name ?? null,
-        folder: change.folder ?? null,
-      })
-    ).file,
+  fileChange: (root, space, id, change) =>
+    told<DriveFileAnswer>("cloud_drive_file_change", {
+      root,
+      space,
+      id,
+      name: change.name ?? null,
+      folder: change.folder ?? null,
+    }),
+  linksWords: (root, space, file, from, to, after) =>
+    told<LinksAnswer>("cloud_drive_links_words", { root, space, file, from, to, after: after ?? null }),
+  copyLink: async (root, space, id, version) =>
+    (await told<{ url: string }>("cloud_drive_copy_link", { root, space, id, version: version ?? null })).url,
   fileDelete: async (root, space, id) => (await told<DriveFileAnswer>("cloud_drive_file_delete", { root, space, id })).file,
   fileRestore: (root, space, id) => told<DriveFileAnswer>("cloud_drive_file_restore", { root, space, id }),
   fileMove: async (root, space, id, to) =>

@@ -6,14 +6,16 @@ import UIKit
 /// *What the apps show*, *The viewer*): a sheet on the iPhone, half height
 /// first, and the panel beside the stage on an iPad. What it is, how large
 /// and where; the dot's sentence; its versions, newest first, each with
-/// **View** (the viewer shows it in place) and **Make current**; its
-/// SHA-256; Delete.
+/// **View** (the viewer shows it in place), **Make current** and its own
+/// link, pinned to it; **Used in**, the documents that link to it, each
+/// opening in the app; its SHA-256; Delete, asked first when documents use
+/// the file.
 ///
-/// Used in and Copy link come with *Links*, comments with theirs: until
-/// then they are left out, never stood in for (rule 10).
+/// Comments come with their phase: until then they are left out, never
+/// stood in for (rule 10).
 ///
-/// Versions are read when the sheet shows a file and when its current
-/// version moves; nothing is kept past it.
+/// Versions and what uses the file are read when the sheet shows a file
+/// and when its current version moves; nothing is kept past it.
 struct DriveDetails: View {
     let workspace: Workspace
     let file: DriveFile
@@ -30,6 +32,10 @@ struct DriveDetails: View {
     let changed: (DriveFile, Int?) -> Void
     /// The file was deleted here.
     let deleted: (DriveFile) -> Void
+    /// A note for the viewer to say.
+    let said: (String, Toaster.Toast.Tone) -> Void
+    /// Open a document that uses the file, by its path here.
+    let openDocument: (String) -> Void
 
     @State private var versions: [DriveVersion]?
     @State private var next: DriveCursor?
@@ -38,6 +44,19 @@ struct DriveDetails: View {
     @State private var error: String?
     @State private var busy = false
     @State private var copied = false
+    /// The documents that link to the file, once read, and whether there
+    /// are more than were named.
+    @State private var uses: [DriveUse]?
+    @State private var usesMore = false
+    /// The version whose link was just copied.
+    @State private var linked: Int?
+    /// Delete, waiting for its answer: documents use the file.
+    @State private var deleteAsk: DeleteAsk?
+
+    private struct DeleteAsk {
+        let count: Int
+        let more: Bool
+    }
 
     private var client: DriveClient { workspace.drive.client }
 
@@ -87,6 +106,12 @@ struct DriveDetails: View {
                     .accessibilityAddTraits(.isHeader)
                 versionList
 
+                Text(DriveWords.usedIn)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.text1)
+                    .accessibilityAddTraits(.isHeader)
+                usedIn
+
                 HStack {
                     Text(DriveWords.sha256)
                         .font(.subheadline)
@@ -106,7 +131,7 @@ struct DriveDetails: View {
 
                 if canDelete {
                     Button {
-                        Task { await remove() }
+                        Task { await askRemove() }
                     } label: {
                         Text(DriveWords.delete)
                             .font(.body.weight(.semibold))
@@ -128,6 +153,40 @@ struct DriveDetails: View {
         .background(Theme.canvas)
         .accessibilityIdentifier("drive-details")
         .task(id: file.version) { await read() }
+        .alert(
+            DriveWords.usedDeleteTitle(file.name),
+            isPresented: Binding(get: { deleteAsk != nil }, set: { if !$0 { deleteAsk = nil } }),
+            presenting: deleteAsk
+        ) { _ in
+            Button(DriveWords.cancel, role: .cancel) {}
+            Button(DriveWords.delete, role: .destructive) {
+                Task { await remove() }
+            }
+        } message: { ask in
+            Text("\(DriveWords.usedDeleteWarning(file.name, ask.count, more: ask.more))\n\n\(DriveWords.usedDeleteBody)")
+        }
+    }
+
+    /* ---------- Used in ---------- */
+
+    @ViewBuilder private var usedIn: some View {
+        if let uses {
+            if uses.isEmpty {
+                Text(DriveWords.usedInNone)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("drive-details-unused")
+            } else {
+                DriveUsedList(workspace: workspace, uses: uses, more: usesMore, open: openDocument) { words in
+                    error = words
+                }
+            }
+        } else if error == nil {
+            Text(DriveWords.loading)
+                .font(.subheadline)
+                .foregroundStyle(Theme.text3)
+        }
     }
 
     /* ---------- Versions ---------- */
@@ -238,6 +297,17 @@ struct DriveDetails: View {
             .disabled(busy)
             .accessibilityIdentifier("drive-make-current-\(version.version)")
         }
+        // This version's own link, pinned to it.
+        Button {
+            Task { await copyLink(version) }
+        } label: {
+            Image(systemName: linked == version.version ? "checkmark" : "link")
+                .frame(minWidth: 20, minHeight: 20)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel(DriveWords.copyVersionLink(version.version))
+        .accessibilityIdentifier("drive-copy-link-\(version.version)")
     }
 
     /* ---------- What it reads ---------- */
@@ -278,8 +348,12 @@ struct DriveDetails: View {
         } catch {
             self.error = DriveModel.words(error)
         }
-        if !file.folder.isEmpty, let info = try? await client.file(space: file.space, id: file.id) {
+        if let info = try? await client.file(space: file.space, id: file.id) {
             trail = info.trail
+            uses = info.usedIn
+            usesMore = info.usedInMore == true
+            // The documents are named as they are on this iPhone.
+            if !info.usedIn.isEmpty, workspace.knownDocuments == nil { await workspace.loadDocuments() }
         }
     }
 
@@ -311,6 +385,35 @@ struct DriveDetails: View {
             {
                 changed(info.file, nil)
             }
+            self.error = DriveModel.words(error)
+        }
+    }
+
+    /// Delete: a file documents use is asked about first (*Replacing a
+    /// file*), a file nothing uses asks nothing.
+    private func askRemove() async {
+        var uses = self.uses
+        var more = usesMore
+        if uses == nil, let info = try? await client.file(space: file.space, id: file.id) {
+            uses = info.usedIn
+            more = info.usedInMore == true
+        }
+        if let uses, !uses.isEmpty {
+            deleteAsk = DeleteAsk(count: uses.count, more: more)
+        } else {
+            await remove()
+        }
+    }
+
+    /// Copy a link pinned to `version` (*Links*).
+    private func copyLink(_ version: DriveVersion) async {
+        do {
+            UIPasteboard.general.string = try await client.copyLink(file.at(version: version.version), pinned: true)
+            said(DriveWords.noteLinkCopied, .done)
+            linked = version.version
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            if linked == version.version { linked = nil }
+        } catch {
             self.error = DriveModel.words(error)
         }
     }

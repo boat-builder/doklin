@@ -510,6 +510,52 @@ public enum DriveWords {
         "There is no preview of \(name) yet. \(orDownload(device, web: "Download it to open it."))"
     }
 
+    /* ---------- Links (*Links*, phase 14) ---------- */
+
+    public static let copyLink = "Copy link"
+    public static let noteLinkCopied = "Link copied. Paste it into a note."
+    /// A version's own link, in Details: "Copy a link to version 4".
+    public static func copyVersionLink(_ version: Int) -> String { "Copy a link to version \(version)" }
+    public static let usedIn = "Used in"
+    public static let usedInNone = "No document links to this file."
+    /// Under the documents listed, when there are more than the answer names.
+    public static let usedInMore = "More documents link to it than are listed here."
+    /// "4 documents", "1 document"; with more than were counted, "more than 20 documents".
+    public static func documentsWords(_ n: Int, more: Bool = false) -> String {
+        more ? "more than \(plural(n, "document"))" : plural(n, "document")
+    }
+
+    /// Before a replace of a file documents use.
+    public static func usedReplaceTitle(_ name: String, _ n: Int, more: Bool = false) -> String {
+        "\(name) is used in \(documentsWords(n, more: more))."
+    }
+    public static let usedReplaceBody = "They will show your version from now on. Links pinned to a version keep theirs."
+    public static let showDocuments = "Show the documents"
+    /// Before a delete of a file documents use.
+    public static func usedDeleteTitle(_ name: String) -> String { "Delete \(name)?" }
+    public static func usedDeleteWarning(_ name: String, _ n: Int, more: Bool = false) -> String {
+        "\(name) is used in \(documentsWords(n, more: more)). Their links will say it was deleted."
+    }
+    public static let usedDeleteBody = "It stays in Recently deleted for \(DeletedShare.keptDays) days."
+
+    /// A pinned link's chip, after the file's name: "v1".
+    public static func pinnedMark(_ version: Int) -> String { versionMark(version) }
+    /// A link's card: "Version 5 · Library / Brand".
+    public static func linkCardLine(_ version: Int, _ place: String) -> String { "\(versionLabel(version)) · \(place)" }
+    public static let showInDrive = "Show in Drive"
+    public static let newerExists = "A newer version exists."
+    /// A link whose file is not there for this person: deleted for good, in
+    /// a section they cannot open, or never there. One answer for all three.
+    public static let linkCantOpen = "This file can’t be opened. It was deleted, or it isn’t shared with you."
+    /// A link whose file is in Recently deleted: "logo.svg was deleted",
+    /// under it who and when, with Restore.
+    public static func linkDeletedTitle(_ name: String) -> String { "\(name) was deleted" }
+    public static func linkDeletedBody(_ who: String?, _ at: Int, now: Int = Clock.now) -> String {
+        "\(who.map { "\($0) deleted it" } ?? "It was deleted") \(timeWords(at, now: now)). It is in Recently deleted."
+    }
+    /// A pinned link whose version is not in the file's history.
+    public static func linkNoVersion(_ name: String, _ version: Int) -> String { "\(name) has no version \(version)." }
+
     /* ---------- The limits, in Settings (the superadmin's) ---------- */
 
     public static let limitsTitle = "Drive limits"

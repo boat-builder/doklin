@@ -6,7 +6,8 @@ import SwiftUI
 /// folder's grid), Notifications (what this person was told, its unread
 /// count the tab's badge) and Search — each with its own screens pushed over
 /// it. A followed link's page opens over Browse, whatever tab was showing,
-/// so Back always leads to the tree.
+/// so Back always leads to the tree; a followed link's Drive file opens in
+/// the viewer over the Drive tab, its folder under it.
 /// What sync needs from this person, what was just done, what they were
 /// just told and the Drive's uploads sit in one bar above the tabs; the
 /// Drive's questions and its list of uploads rise over any tab (`DriveRaised`).
@@ -35,6 +36,8 @@ struct WorkspaceView: View {
                     DrivePlacesView(workspace: workspace)
                         .destinations(workspace, path: $shell.drive)
                 }
+                // A followed link's Drive file opens over its folder.
+                .modifier(DriveLinkOpening(workspace: workspace, ask: $shell.driveLink))
             }
             Tab("Notifications", systemImage: "bell", value: Shell.Tab.notifications) {
                 NavigationStack(path: $shell.notifications) {
@@ -73,6 +76,14 @@ struct WorkspaceView: View {
             shell.tab = .browse
             shell.browse.removeAll { $0 == .arriving }
             if shell.browse.last != .document(opening.path) { shell.browse.append(.document(opening.path)) }
+        }
+        // A followed link's Drive file opens in the Drive, whatever tab
+        // was showing.
+        .onChange(of: device.openingDrive, initial: true) { _, asked in
+            guard let asked, asked.root == workspace.root else { return }
+            device.opened(asked)
+            shell.showDrive()
+            shell.driveLink = DriveLinkAsk(space: asked.space, file: asked.file, version: asked.version)
         }
         // …and while it is on its way, its place is held there.
         .onChange(of: device.arrivingPage?.id, initial: true) { _, _ in

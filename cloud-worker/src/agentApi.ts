@@ -32,7 +32,7 @@
 //              GET    /api/agent/doc?path=&v=[&clean=1][&info=1]
 //              GET    /api/agent/comments?path=
 //              GET    /api/agent/search?q=&dir=&limit=[&where=][&after=]
-//              GET    /api/agent/find?workspace=&space=&file=
+//              GET    /api/agent/find?workspace=&space=&file=[&v=]   a Drive file (`d-`) too: agentDrive.ts
 //              GET    /api/agent/links?path=[&from=1][&to=1][&after=]
 //              GET    /api/agent/pages[?after=]
 //              GET    /api/agent/tags

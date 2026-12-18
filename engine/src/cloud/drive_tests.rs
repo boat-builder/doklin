@@ -140,6 +140,17 @@ impl Fake {
                 let bytes = self.versions.last().ok_or(DriveError::Remote(RemoteError::NotFound))?;
                 Ok(json!({ "file": file_json("logo.svg", self.versions.len() as u64, bytes), "trail": [], "usedIn": [], "links": [] }))
             }
+            ("POST", ["spaces", "s-1a2b3c4d", "drive", "links", "words"]) => {
+                let body = body.cloned().unwrap_or_default();
+                assert_eq!((body["file"].as_str(), body["from"].as_str(), body["to"].as_str()), (Some("d-1"), Some("logo.svg"), Some("brand.svg")));
+                Ok(match body["after"].as_str() {
+                    None => json!({ "rewritten": 16, "left": 3, "next": "n-16" }),
+                    Some(after) => {
+                        assert_eq!(after, "n-16", "the round goes on from where the last stopped");
+                        json!({ "rewritten": 3, "left": 0 })
+                    }
+                })
+            }
             _ => Err(DriveError::Remote(RemoteError::NotFound)),
         }
     }
@@ -514,4 +525,33 @@ async fn a_part_is_the_file_s_bytes_from_its_offset() {
     }
     assert_eq!(got, bytes[100_000..600_000]);
     assert_eq!(counted.load(Ordering::Relaxed), 500_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_renames_links_go_on_in_rounds_until_none_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let wire = FakeWire::default();
+    let Bench { drive, .. } = bench(dir.path(), &wire);
+    let mut after = None;
+    let mut rounds = Vec::new();
+    loop {
+        let (path, body) = links_words_ask("s-1a2b3c4d", "d-1", "logo.svg", "brand.svg", after.take());
+        let Ok(Told::Done(round)) = drive.change::<LinksAnswer>("POST", &path, Some(body)).await else { panic!("a round") };
+        after = round.next.clone();
+        rounds.push(round);
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        rounds,
+        vec![
+            LinksAnswer { rewritten: 16, left: Some(3), next: Some("n-16".into()), skipped: None },
+            LinksAnswer { rewritten: 3, left: Some(0), next: None, skipped: None },
+        ]
+    );
+    // As the app is told it: `next` only while there is more.
+    assert_eq!(serde_json::to_value(&rounds[1]).unwrap(), json!({ "rewritten": 3, "left": 0 }));
+    // Library's Drive is `drive`, a section's its own.
+    assert_eq!(links_words_ask("", "d-1", "a", "b", None).0, "drive/links/words");
 }
