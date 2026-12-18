@@ -606,6 +606,10 @@ public enum DriveWords {
     public static func playOrPauseName(_ name: String) -> String { "Play or pause \(name)" }
     /// A PDF block's page, for VoiceOver: "Page 3 of brand.pdf".
     public static func pageOfName(_ page: Int, _ name: String) -> String { "Page \(page) of \(name)" }
+    /// A PDF block's ‹ and ›, and an audio line's bar, for VoiceOver.
+    public static let previousPage = "Previous page"
+    public static let nextPage = "Next page"
+    public static let position = "Position"
 
     /// A file put into a note while it uploads: "Uploading 12 of 48 MB".
     public static func uploadingWords(_ sent: Int, _ size: Int) -> String {
@@ -632,6 +636,33 @@ public enum DriveWords {
     public static let change = "Change"
     public static let uploadTo = "Upload to"
     public static let thisNotesFolder = "This note’s folder"
+
+    /* The iPhone's own: the + above the keyboard, and the Drive's picker
+       as a sheet. */
+
+    /// The + itself, as VoiceOver says it, and its menu.
+    public static let addToNote = "Add a picture or a file"
+    public static let notePhotos = "Photos"
+    public static let noteCamera = "Camera"
+    /// Under Drive in the menu.
+    public static let noteDriveHint = "A file that is already there"
+    /// The sheet's switch: what a tap on a file writes.
+    public static let addAs = "Add as"
+    public static let asBlock = "As a block"
+    public static let asLink = "As a link"
+    public static let pickerFolders = "Folders"
+    public static let pickerFiles = "Files"
+    public static let pickerFolderEmpty = "This folder is empty."
+    public static let noCamera = "This device has no camera Doklin can use."
+    /// What a photo taken for a note is called: "Photo 2026-03-14 09.41.07.jpg".
+    public static func cameraName(_ taken: Date, video: Bool, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: taken)
+        let two = { (n: Int?) -> String in (n ?? 0) < 10 ? "0\(n ?? 0)" : "\(n ?? 0)" }
+        let stamp = "\(c.year ?? 0)-\(two(c.month))-\(two(c.day)) \(two(c.hour)).\(two(c.minute)).\(two(c.second))"
+        return video ? "Video \(stamp).mov" : "Photo \(stamp).jpg"
+    }
+    /// A file put into a note that could not be handed to it.
+    public static let noteCantAdd = "Doklin couldn’t add that to the note. Try again."
 
     /* ---------- Comments (*Comments*, phase 16) ---------- */
 

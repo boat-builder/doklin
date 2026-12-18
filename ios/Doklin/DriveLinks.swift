@@ -229,7 +229,7 @@ struct DriveLinkOpening: ViewModifier {
         let drive = workspace.drive
         if drive.places == nil { await drive.load() }
         if let shared = drive.places?.shared { desk.saw(shared, at: .shared) }
-        if back == nil { shell.drive = way(to: info) }
+        if back == nil { shell.drive = Self.way(to: info, in: drive) }
         viewing = Viewing(file: info.file, folderName: back ?? folderName(of: info), pinned: pinned, comments: comments)
     }
 
@@ -259,8 +259,9 @@ struct DriveLinkOpening: ViewModifier {
 
     /// The Drive tab's screens down to a file's folder: its section (or
     /// Shared with me and what was shared), then each folder of the way.
-    private func way(to info: DriveFileInfo) -> [Route] {
-        let drive = workspace.drive
+    /// Empty when the file's section is none this person has.
+    @MainActor
+    static func way(to info: DriveFileInfo, in drive: DriveModel) -> [Route] {
         let space = info.file.space
         var routes: [Route] = []
         if let place = drive.place(space) {

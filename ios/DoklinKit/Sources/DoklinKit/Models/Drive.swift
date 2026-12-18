@@ -27,10 +27,10 @@ public enum DriveKind: String, Codable, Sendable, CaseIterable {
 }
 
 /// How the viewer shows a Drive file (`DriveView`): `preview` by its larger
-/// thumbnail, `none` by its thumbnail or icon. One this build does not know
-/// is `none`.
+/// thumbnail, `audio` played in place, `none` by its thumbnail or icon. One
+/// this build does not know is `none`.
 public enum DriveViewKind: String, Codable, Sendable {
-    case image, preview, svg, pdf, video, none
+    case image, preview, svg, pdf, video, audio, none
 
     public init(from decoder: Decoder) throws {
         self = DriveViewKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .none
@@ -499,8 +499,8 @@ public struct DriveLimits: Codable, Equatable, Sendable {
 /// `cloud_drive_state`: whether the workspace has a Drive to show.
 /// `needsWorker`: its worker is from before the Drive, and the Drive tab
 /// says to update it (rule 7).
-public struct DriveState: Decodable, Equatable, Sendable {
-    public enum Ready: String, Decodable, Sendable {
+public struct DriveState: Codable, Equatable, Sendable {
+    public enum Ready: String, Codable, Sendable {
         case unknown
         case needsWorker = "needs-worker"
         case ready
@@ -804,7 +804,7 @@ public struct DriveUploadsEvent: Decodable, Sendable {
 
 /// `cloud-drive-uploaded`: an upload landed — the job as it was, and the
 /// commit's answer.
-public struct DriveUploaded: Decodable, Sendable {
+public struct DriveUploaded: Codable, Sendable {
     public let root: String
     public let job: DriveUploadJob
     public let committed: DriveCommitted
@@ -1221,12 +1221,17 @@ public enum DriveStaging {
         return copy
     }
 
+    /// Whether `path` is a copy kept here: a file in a folder of its own,
+    /// directly under the copies' folder.
+    public static func holds(_ path: String, in dataDirectory: URL) -> Bool {
+        let dir = URL(fileURLWithPath: path).standardizedFileURL.deletingLastPathComponent()
+        return dir.deletingLastPathComponent().path == folder(in: dataDirectory).standardizedFileURL.path
+    }
+
     /// Let go of a copy: its upload left the list.
     public static func release(_ path: String, in dataDirectory: URL) {
-        let url = URL(fileURLWithPath: path)
-        let dir = url.deletingLastPathComponent()
-        guard dir.deletingLastPathComponent().standardizedFileURL.path == folder(in: dataDirectory).standardizedFileURL.path else { return }
-        try? FileManager.default.removeItem(at: dir)
+        guard holds(path, in: dataDirectory) else { return }
+        try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).standardizedFileURL.deletingLastPathComponent())
     }
 
     /// Take every copy no upload of any workspace names: `kept` is every

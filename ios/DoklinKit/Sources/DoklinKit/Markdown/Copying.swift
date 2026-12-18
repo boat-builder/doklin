@@ -42,6 +42,8 @@ public extension BlockNode {
             return BlockCopy(text: text, html: BlockCopy.charset + copyHTML)
         case .image, .html:
             return BlockCopy(text: plainText, html: nil)
+        case .driveEmbed:
+            return BlockCopy(text: copyLines.joined(separator: "\n"), html: BlockCopy.charset + copyHTML)
         case .blockquote, .callout, .list, .table, .thematicBreak:
             return BlockCopy(text: copyLines.joined(separator: "\n"), html: BlockCopy.charset + copyHTML)
         }
@@ -120,6 +122,10 @@ private extension BlockNode {
             return [row(table.header), "| " + rule.joined(separator: " | ") + " |"] + table.rows.map { row($0) }
         case .image(let source, let alt):
             return [[Inline.image(source: source, alt: alt)].copyMarkdown]
+        case .driveEmbed(let embed):
+            // The picture it is written as, its ratio along.
+            let title = embed.title.isEmpty ? "" : " \"" + embed.title.replacingOccurrences(of: "\"", with: "\\\"") + "\""
+            return ["![" + embed.name + "](" + embed.href + title + ")"]
         case .html(let text):
             return text.components(separatedBy: "\n")
         case .thematicBreak:
@@ -208,6 +214,9 @@ private extension BlockNode {
             return "<table><thead>" + table.rowTags("th", table.header) + "</thead><tbody>" + body + "</tbody></table>"
         case .image(let source, let alt):
             return "<p>" + [Inline.image(source: source, alt: alt)].copyHTML + "</p>"
+        case .driveEmbed(let embed):
+            // Outside the app it is a link to the file (`toDOM`, src/driveEmbed.ts).
+            return "<p><a href=\"" + embed.href.htmlEscaped + "\">" + (embed.name.isEmpty ? embed.href : embed.name).htmlEscaped + "</a></p>"
         case .html(let text):
             return "<p>" + text.htmlEscaped + "</p>"
         case .thematicBreak:

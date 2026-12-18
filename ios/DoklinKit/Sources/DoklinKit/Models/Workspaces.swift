@@ -505,6 +505,7 @@ public final class Workspaces {
             seen?.forget(wsId)
             TreeModel.forget(wsId, in: remembered)
             RecentSearches.forget(wsId, in: remembered)
+            DriveRecent.forget(wsId, in: remembered)
         }
         open[root] = nil
         if selected == root { selected = nil }

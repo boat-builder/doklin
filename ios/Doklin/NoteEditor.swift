@@ -5,9 +5,11 @@
 //
 // The web view is made once, after the first frame, and kept: Edit hands it
 // a note, it does not start a browser. It is served from a scheme of the
-// app's own (`doklin-editor://app/`), which answers the editor's files and
-// the note's pictures from this iPhone and nothing else; every other load is
-// blocked, so nothing in the page reaches a domain or the workspace's token.
+// app's own (`doklin-editor://app/`), which answers the editor's files, the
+// note's pictures and the Drive files the note shows (`/drive/…`,
+// NoteEditorDrive.swift) from this iPhone and nothing else; every other
+// load is blocked, so nothing in the page reaches a domain or the
+// workspace's token. What the page asks of the Drive it asks the app.
 
 import DoklinKit
 import ObjectiveC
@@ -62,6 +64,8 @@ final class EditorPage: NSObject {
     @ObservationIgnored private let server = EditorFiles()
     /// A table opens as a sheet on an iPad with a keyboard.
     @ObservationIgnored private let keyboard = AttachedKeyboard()
+    /// The Drive, for the page's Drive blocks (NoteEditorDrive.swift).
+    @ObservationIgnored let drive = NoteEditorDrive()
 
     enum Said {
         case loaded(EditorText)
@@ -75,6 +79,9 @@ final class EditorPage: NSObject {
         case failed(String)
         /// A title to make the note's name; `left`: the title was left that way.
         case title(String, left: Bool)
+        /// Show a Drive file: in the viewer, or (`folder`) in its folder
+        /// of the Drive.
+        case driveShow(DriveTarget, folder: Bool)
     }
 
     /// Make the web view and load the editor, ahead of the first Edit.
@@ -87,7 +94,15 @@ final class EditorPage: NSObject {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(server, forURLScheme: Self.scheme)
+        // A video and an audio file of the Drive play in the note, once
+        // Play is pressed there: the page asks the app for the file first,
+        // so the press is over by the time it plays.
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.allowsPictureInPictureMediaPlayback = false
+        configuration.preferences.isElementFullscreenEnabled = true
         relay.page = self
+        drive.run = { [weak self] body, arguments in await self?.run(body, arguments) }
         configuration.userContentController.add(relay, name: "doklin")
         let view = EditorWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
@@ -153,6 +168,13 @@ final class EditorPage: NSObject {
             tablePanel = panel
         case "sheet":
             sheet = EditorSaid.read(SheetShown.self, from: message["sheet"])
+        case "drive":
+            drive.asked(message)
+        case "driveShow":
+            if let space = message["space"] as? String, let file = message["file"] as? String {
+                let target = DriveTarget(space: space, file: file, version: (message["version"] as? NSNumber)?.intValue)
+                heard?(.driveShow(target, folder: message["how"] as? String == "folder"))
+            }
         default:
             break
         }
@@ -173,14 +195,16 @@ final class EditorPage: NSObject {
     /// `shares` names the shares and the private libraries this person can
     /// open, by section, for what is said of who can open a document;
     /// `tags`, the workspace's list, says which lines of its block are the
-    /// tags shown under the title.
+    /// tags shown under the title; `drive` is the workspace whose Drive the
+    /// note's Drive files are in.
     func open(
         _ markdown: String, meta: String?, path: String, name: String, workspace: String, documents: [WorkspaceDocument],
         recent: [String], people: [DirectoryPerson]?, readers: [String]?, shares: [String: DocLinks.ShareNamed],
-        files: WorkspaceFiles, block: Int?, prefix: String?, naming: Bool, tags: [TagDef]
+        files: WorkspaceFiles, block: Int?, prefix: String?, naming: Bool, tags: [TagDef], drive home: Workspace
     ) async {
         await whenReady()
         self.files = files
+        drive.open(home)
         table = nil
         tablePanel = nil
         sheet = nil
@@ -203,8 +227,28 @@ final class EditorPage: NSObject {
             "prefix": prefix.map { $0 as Any } ?? nothing,
             "naming": naming,
             "tags": tags.map(Self.json),
+            "drive": NoteEditorDrive.home(home).map { $0 as Any } ?? nothing,
         ]
         _ = await run("await window.doklin.load(input)", ["input": input])
+    }
+
+    /// Write a Drive file the picker chose into the note at the caret, by
+    /// its Copy link: a block on an empty line, a chip in a sentence, or
+    /// (`link`) always a chip. False when the note took nothing.
+    func insertDrive(url: String, name: String, link: Bool) async -> Bool {
+        let file: [String: Any] = ["url": url, "name": name, "form": link ? "link" : "auto"]
+        return await run("return window.doklin.insertDrive(file)", ["file": file]) as? Bool ?? false
+    }
+
+    /// Upload files into the note at the caret: copies the Drive holds
+    /// (`DriveModel.hold`), which the page hands back to be uploaded once
+    /// it knows where each goes. False when the note took none of them.
+    func uploadFiles(_ copies: [URL]) async -> Bool {
+        let files: [[String: Any]] = copies.map { copy in
+            let size = ((try? FileManager.default.attributesOfItem(atPath: copy.path))?[.size] as? NSNumber)?.intValue ?? 0
+            return ["name": copy.lastPathComponent, "size": size, "path": copy.path]
+        }
+        return await run("return window.doklin.uploadFiles(files)", ["files": files]) as? Bool ?? false
     }
 
     /// The note's block is `head` now, and the list `tags`: what a write
@@ -393,14 +437,32 @@ final class EditorPage: NSObject {
 }
 
 /// `doklin-editor://app/…`: the editor's own files, from the app; the note's
-/// pictures (`/doc/<path>`), from the workspace on this iPhone. Nothing else.
+/// pictures (`/doc/<path>`), from the workspace on this iPhone; and the
+/// Drive files the page was answered an address for (`/drive/…`,
+/// `DriveServed`), from the engine's cache, by ranges where a player asks
+/// for them. Nothing else.
 private final class EditorFiles: NSObject, WKURLSchemeHandler {
     weak var page: EditorPage?
     private let editor = Bundle.main.url(forResource: "Editor", withExtension: nil)
+    /// The asks for a Drive file still wanted: one that was stopped (a
+    /// player that seeks stops the ask before) is never answered again.
+    private var live: Set<ObjectIdentifier> = []
+    /// How much of a file is handed over at a time.
+    private static let chunk = 1 << 20
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else {
             task.didFailWithError(URLError(.badURL))
+            return
+        }
+        // `URL.path` is the path with its escapes read, as a Drive file's
+        // address is read.
+        if url.path.hasPrefix(DriveServed.root) {
+            guard let asked = DriveServed(path: url.path), let file = MainActor.assumeIsolated({ page?.drive.file(asked) }) else {
+                task.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            serve(file, to: task, at: url)
             return
         }
         let path = url.path.removingPercentEncoding ?? url.path
@@ -425,7 +487,73 @@ private final class EditorFiles: NSObject, WKURLSchemeHandler {
         task.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        live.remove(ObjectIdentifier(task))
+    }
+
+    /* A Drive file. */
+
+    private struct Answer {
+        let status: Int
+        let headers: [String: String]
+        let body: Data
+    }
+
+    /// Answer `task` with a Drive file, or the part of it the ask's `Range`
+    /// names: a `<video>` and an `<audio>` read a file by ranges, and play
+    /// nothing that does not answer them. The file is mapped, never read
+    /// whole, and handed over a piece at a time.
+    private func serve(_ file: NoteEditorDrive.Served, to task: any WKURLSchemeTask, at url: URL) {
+        let id = ObjectIdentifier(task)
+        live.insert(id)
+        let range = task.request.value(forHTTPHeaderField: "Range")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = Self.read(file, range: range)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.live.contains(id) else { return }
+                guard let answer,
+                    let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)
+                else {
+                    self.live.remove(id)
+                    task.didFailWithError(URLError(.cannotOpenFile))
+                    return
+                }
+                task.didReceive(response)
+                self.send(answer.body, from: 0, to: task, id: id)
+            }
+        }
+    }
+
+    private func send(_ body: Data, from: Int, to task: any WKURLSchemeTask, id: ObjectIdentifier) {
+        // A stopped ask takes nothing more: WebKit raises on one that does.
+        guard live.contains(id) else { return }
+        let end = min(body.count, from + Self.chunk)
+        if end > from { task.didReceive(body.subdata(in: (body.startIndex + from)..<(body.startIndex + end))) }
+        if end >= body.count {
+            live.remove(id)
+            task.didFinish()
+            return
+        }
+        DispatchQueue.main.async { [weak self] in self?.send(body, from: end, to: task, id: id) }
+    }
+
+    private static func read(_ file: NoteEditorDrive.Served, range: String?) -> Answer? {
+        guard let data = try? Data(contentsOf: file.url, options: .alwaysMapped) else { return nil }
+        var headers = ["Content-Type": file.mime, "Accept-Ranges": "bytes", "Cache-Control": "no-store"]
+        switch ByteRange.parse(range, size: data.count) {
+        case .whole:
+            headers["Content-Length"] = String(data.count)
+            return Answer(status: 200, headers: headers, body: data)
+        case .part(let part):
+            headers["Content-Length"] = String(part.count)
+            headers["Content-Range"] = "bytes \(part.lowerBound)-\(part.upperBound - 1)/\(data.count)"
+            return Answer(status: 206, headers: headers, body: data[(data.startIndex + part.lowerBound)..<(data.startIndex + part.upperBound)])
+        case .none:
+            headers["Content-Range"] = "bytes */\(data.count)"
+            headers["Content-Length"] = "0"
+            return Answer(status: 416, headers: headers, body: Data())
+        }
+    }
 
     private static func type(of path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
@@ -526,6 +654,22 @@ struct EditorText: Equatable {
     }
 }
 
+/// A Drive file the note asked to be shown (*Open in viewer*, a tap on a
+/// picture, *Show in Drive*): in the viewer over the note, or (`folder`)
+/// in its folder of the Drive.
+struct DriveShowing: Identifiable, Equatable {
+    let id = UUID()
+    let target: DriveTarget
+    let folder: Bool
+}
+
+/// What the + above the keyboard adds to the note.
+enum NoteAdd: Identifiable {
+    case photos, camera, files, drive
+
+    var id: Self { self }
+}
+
 /* ---------- One note being edited ---------- */
 
 /// A note being edited here: what the editor holds, what the file holds,
@@ -566,6 +710,8 @@ final class NoteEditing {
     /// Somebody just mentioned who cannot open the note, and the sentence
     /// that says so: the screen offers to share it with them.
     var unshared: Unshared?
+    /// A Drive file the note asked to be shown: the screen shows it.
+    var showing: DriveShowing?
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// The renames a title asked for, one after another.
     @ObservationIgnored private var renaming: Task<Void, Never>?
@@ -599,7 +745,7 @@ final class NoteEditing {
             saved, meta: meta, path: model.path, name: model.title, workspace: workspace.name,
             documents: workspace.documents.documents, recent: workspace.recent?.files.map(\.path) ?? [], people: people,
             readers: readers, shares: Sections.named(in: workspace.status), files: workspace.files, block: block,
-            prefix: prefix, naming: naming, tags: shownTags
+            prefix: prefix, naming: naming, tags: shownTags, drive: workspace
         )
         page.editable(lease == nil && !changedElsewhere)
         // Somebody invited a minute ago can be mentioned: the domain is
@@ -676,6 +822,8 @@ final class NoteEditing {
             phase = .failed(message)
         case .title(let title, let left):
             rename(to: title, left: left)
+        case .driveShow(let target, let folder):
+            showing = DriveShowing(target: target, folder: folder)
         }
     }
 
@@ -855,8 +1003,15 @@ final class NoteEditing {
 /// holds the table's keys instead: the cell before and the cell after, a
 /// line break in the cell, a row under this one and a column right of it,
 /// and *More*, which brings the table's panel up in the keyboard's place.
+///
+/// Before the words' keys is **+** (docs/drive-plan.md, *Files in notes*):
+/// a picture or a file put into the note at the caret, from Photos, the
+/// camera or Files (uploaded to the Drive), or one the Drive already holds.
 struct EditorBar: View {
     @Binding var turning: Bool
+    /// What + asks for; nil where the note's workspace has no Drive to put
+    /// a file in, and there is no +.
+    var add: ((NoteAdd) -> Void)?
 
     private var page: EditorPage { EditorPage.shared }
 
@@ -874,6 +1029,49 @@ struct EditorBar: View {
     }
 
     @ViewBuilder private var textKeys: some View {
+        if let add {
+            Menu {
+                Button {
+                    add(.photos)
+                } label: {
+                    Label(DriveWords.notePhotos, systemImage: "photo.on.rectangle")
+                }
+                .accessibilityIdentifier("note-add-photos")
+                Button {
+                    add(.camera)
+                } label: {
+                    Label(DriveWords.noteCamera, systemImage: "camera")
+                }
+                .accessibilityIdentifier("note-add-camera")
+                Button {
+                    add(.files)
+                } label: {
+                    Label(DriveWords.filesApp, systemImage: "folder")
+                }
+                .accessibilityIdentifier("note-add-files")
+                Divider()
+                Button {
+                    add(.drive)
+                } label: {
+                    Label {
+                        Text(DriveWords.drive)
+                        Text(DriveWords.noteDriveHint)
+                    } icon: {
+                        Image(systemName: "externaldrive")
+                    }
+                }
+                .accessibilityIdentifier("note-add-drive")
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.medium))
+                    .frame(width: 38, height: 34)
+                    .foregroundStyle(Theme.text1)
+                    .contentShape(Rectangle())
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel(DriveWords.addToNote)
+            .accessibilityIdentifier("note-add")
+        }
         tool("textformat", "Turn into", on: turning) {
             turning.toggle()
             if turning { page.blur() }

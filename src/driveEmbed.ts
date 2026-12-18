@@ -17,6 +17,10 @@
 //
 // Everything here is the editor's own document: no DOM, no backend. The
 // iPhone's editor (src/ios-editor/) uses the same module.
+//
+// The iPhone's reader tells a block from a chip by the same rule, and reads
+// the same ratio (`Block.driveEmbed`, `DriveEmbed.ratio`,
+// ios/DoklinKit/Sources/DoklinKit/Markdown/Block.swift: change both).
 
 import type { Mark, Node as ProseNode, NodeType } from "@milkdown/kit/prose/model";
 import { closeHistory } from "@milkdown/kit/prose/history";

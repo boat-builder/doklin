@@ -28,9 +28,9 @@ GlobalWorkerOptions.workerSrc = workerSrc;
 
 const OWN = import.meta.glob<string>(
   [
-    "/node_modules/pdfjs-dist/cmaps/*.bcmap",
-    "/node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}",
-    "/node_modules/pdfjs-dist/wasm/{jbig2,openjpeg,qcms_bg}.wasm",
+    "../node_modules/pdfjs-dist/cmaps/*.bcmap",
+    "../node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}",
+    "../node_modules/pdfjs-dist/wasm/{jbig2,openjpeg,qcms_bg}.wasm",
   ],
   // Never written into the script as `data:`: the browser version's page
   // may load from its own domain alone (cloud-worker/web/_headers).

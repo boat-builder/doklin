@@ -165,9 +165,28 @@ public final class DriveModel {
         return try await enqueue(try DriveStaging.take(data, name: name, in: dataDirectory), aim: aim)
     }
 
-    private func enqueue(_ copy: URL, aim: DriveAim) async throws -> DriveUploadJob {
+    /// Keep bytes handed over whole while they wait for their upload: a
+    /// file pasted into a note (*Files in notes*).
+    public func hold(_ data: Data, name: String) throws -> URL {
+        guard let dataDirectory else { throw DoklinError("The Drive isn’t ready on this iPhone yet.") }
+        return try DriveStaging.take(data, name: name, in: dataDirectory)
+    }
+
+    /// Upload a copy this model holds (`hold`) into a note: the upload is
+    /// started with the domain first (`reserve`), so the answer says the id
+    /// the note links to. `path` is the copy's, as the editor's page hands
+    /// it back: only a copy of the uploads' own folder is taken. A refusal
+    /// of the start is thrown, and the copy let go.
+    public func add(held path: String, aim: DriveAim, reserve: Bool) async throws -> DriveUploadJob {
+        guard let dataDirectory, DriveStaging.holds(path, in: dataDirectory) else {
+            throw DoklinError("Doklin has no copy of that file to upload. Add it again.")
+        }
+        return try await enqueue(URL(fileURLWithPath: path), aim: aim, reserve: reserve)
+    }
+
+    private func enqueue(_ copy: URL, aim: DriveAim, reserve: Bool = false) async throws -> DriveUploadJob {
         do {
-            let job = try await client.upload(path: copy, aim: aim)
+            let job = try await client.upload(path: copy, aim: aim, reserve: reserve)
             if !uploads.contains(where: { $0.id == job.id }) { uploads.append(job) }
             return job
         } catch {

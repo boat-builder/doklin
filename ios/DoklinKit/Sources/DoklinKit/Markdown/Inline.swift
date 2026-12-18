@@ -142,6 +142,14 @@ public enum InlineParser {
         return parser.run()
     }
 
+    /// A paragraph's source that is one picture and nothing else
+    /// (`![alt](destination "title")`): its destination, its words and its
+    /// title, "" for none. The title is where a Drive file's block keeps
+    /// the size it was given (`DriveEmbed.ratio`).
+    public static func lonePicture(_ source: String) -> (source: String, alt: String, title: String)? {
+        Scanner(Array(source.trimmingCharacters(in: .whitespacesAndNewlines))).lonePicture()
+    }
+
     /// A node on the way to being an inline: text, something finished, or a
     /// run of `*`, `_` or `~` that may yet open or close emphasis.
     private enum Piece {
@@ -331,8 +339,15 @@ public enum InlineParser {
         }
 
         /// `(destination "title")` starting at `open`; the destination and
-        /// the index after the `)`.
+        /// the index after the `)`. A title is read past: nothing in a
+        /// line of text shows one.
         func destination(from open: Int) -> (String, Int)? {
+            titled(from: open).map { ($0.destination, $0.end) }
+        }
+
+        /// `(destination "title")` starting at `open`: the destination, the
+        /// title ("" for none) and the index after the `)`.
+        func titled(from open: Int) -> (destination: String, title: String, end: Int)? {
             guard at(open) == "(" else { return nil }
             var j = open + 1
             while let c = at(j), c == " " || c == "\n" { j += 1 }
@@ -365,12 +380,17 @@ public enum InlineParser {
                 }
             }
             while let c = at(j), c == " " || c == "\n" { j += 1 }
-            // A title is read past, not kept: nothing here shows one.
+            var title = ""
             if let quote = at(j), quote == "\"" || quote == "'" || quote == "(" {
                 let close: Character = quote == "(" ? ")" : quote
                 var k = j + 1
                 while let c = at(k), c != close {
-                    if c == "\\" { k += 1 }
+                    if c == "\\", let next = at(k + 1) {
+                        title.append(next)
+                        k += 2
+                        continue
+                    }
+                    title.append(c)
                     k += 1
                 }
                 guard at(k) == close else { return nil }
@@ -378,7 +398,16 @@ public enum InlineParser {
                 while let c = at(j), c == " " || c == "\n" { j += 1 }
             }
             guard at(j) == ")" else { return nil }
-            return (dest, j + 1)
+            return (dest, title, j + 1)
+        }
+
+        /// The picture these characters are, when they are one picture and
+        /// nothing else.
+        func lonePicture() -> (source: String, alt: String, title: String)? {
+            guard at(0) == "!", at(1) == "[", let close = closingBracket(from: 1), let read = titled(from: close + 1),
+                  read.end == chars.count
+            else { return nil }
+            return (read.destination, InlineParser.parse(String(chars[2..<close])).plainText, read.title)
         }
 
         mutating func link() {

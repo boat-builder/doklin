@@ -162,7 +162,7 @@ public enum Find {
                         add(container(table: node.id, row: row, column: column), RunMarks.text(cell.runs), top: top)
                     }
                 }
-            case .image, .html, .thematicBreak:
+            case .image, .driveEmbed, .html, .thematicBreak:
                 break
             }
         }

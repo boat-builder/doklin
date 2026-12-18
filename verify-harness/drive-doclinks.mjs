@@ -929,6 +929,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
         block: null,
         prefix: null,
         tags: [],
+        drive: null,
       }),
     meta,
   );
@@ -994,6 +995,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
         prefix: null,
         naming: false,
         tags: [],
+        drive: null,
       }),
     people,
   );
@@ -1049,6 +1051,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
     prefix: null,
     naming: false,
     tags: [],
+    drive: null,
   };
   const loads = await phone.evaluate(() => window.doklinMessages.filter((m) => m.kind === "loaded").length);
   await phone.evaluate((input) => window.doklin.load(input), inLibrary);
@@ -1111,6 +1114,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
         prefix: null,
         naming: false,
         tags,
+        drive: null,
       }),
     list,
   );

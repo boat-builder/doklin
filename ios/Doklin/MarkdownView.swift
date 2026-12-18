@@ -334,6 +334,8 @@ struct BlockView: View {
             )
         case .image(let source, let alt):
             DocImage(source: source, alt: alt, file: file, workspace: workspace)
+        case .driveEmbed(let embed):
+            DriveEmbedView(embed: embed, workspace: workspace)
         case .html(let text):
             Text(text)
                 .font(.docCode)

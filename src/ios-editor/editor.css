@@ -579,3 +579,14 @@ html.is-sheet #editor {
   font: 13px/1.5 var(--font-ui);
   color: var(--text-2);
 }
+
+/* A Drive file's bar (src/styles/driveEmbed.css) is one line on a Mac; on a
+   phone it wraps inside the note's column. */
+.drive-embed .drive-embed-bar {
+  max-width: 100%;
+}
+.drive-embed .drive-embed-bar-in {
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
+}

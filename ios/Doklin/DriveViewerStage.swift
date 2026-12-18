@@ -12,8 +12,9 @@ import UIKit
 /// how it is shown (rule 8): a picture that zooms (`DriveViewerZoom`), an
 /// SVG or a moving picture in a web view (`DriveViewerWebPicture`), a
 /// preview alone, a PDF in Quick Look, a video in Apple's player on a
-/// `view` link (a WebM in a web view on the same link), or the file's card
-/// with Open in… for what cannot be shown here.
+/// `view` link (a WebM in a web view on the same link), an audio file under
+/// Apple's controls on the same kind of link, or the file's card with Open
+/// in… for what cannot be shown here.
 ///
 /// Only the file on screen fetches its file; the ones beside it stop at
 /// their previews.
@@ -33,6 +34,7 @@ struct DriveViewerStage: View {
         case web(URL)
         case pdf(URL)
         case video
+        case audio
         case webm(URL)
     }
 
@@ -92,7 +94,8 @@ struct DriveViewerStage: View {
         .clipped()
         .task(id: Run(active: active, attempt: attempt)) { await load() }
         .onChange(of: active) { _, now in
-            if now { playback?.start() } else { playback?.player.pause() }
+            // A video plays as it opens; an audio file waits for its person.
+            if !now { playback?.player.pause() } else if file.view == .video { playback?.start() }
         }
         .onChange(of: playback?.ready) { _, ready in
             if ready == true, active { model.show(shown) }
@@ -137,6 +140,15 @@ struct DriveViewerStage: View {
                             still(picture)
                                 .allowsHitTesting(false)
                         }
+                    }
+                    .padding(insets)
+                }
+            case .audio:
+                if let playback {
+                    ZStack {
+                        DriveViewerPlayer(player: playback.player)
+                        sounding
+                            .allowsHitTesting(false)
                     }
                     .padding(insets)
                 }
@@ -189,6 +201,35 @@ struct DriveViewerStage: View {
             .frame(maxWidth: most?.width ?? .infinity, maxHeight: most?.height ?? .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityHidden(true)
+    }
+
+    /// An audio file over its player: the kind's tile, its name, its kind
+    /// and size. Apple's controls lie under it.
+    private var sounding: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 4) {
+                Image(systemName: DriveLook.symbol(file.kind))
+                    .font(.system(size: 34, weight: .light))
+                if !file.extLabel.isEmpty {
+                    Text(file.extLabel)
+                        .font(.system(size: 10, weight: .bold))
+                        .kerning(0.4)
+                }
+            }
+            .foregroundStyle(.white.opacity(0.85))
+            .frame(width: 140, height: 105)
+            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+            Text(file.name)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+            Text(DriveWords.kindLine(file.kind, file.type, shown.size))
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(24)
+        .accessibilityElement(children: .combine)
     }
 
     /// The file's card: its thumbnail or icon, its name, kind and size, one
@@ -282,7 +323,7 @@ struct DriveViewerStage: View {
     }
 
     private var cantPlay: String {
-        DriveWords.cantPlay(file.name, .phone, deviceName: UIDevice.current.model)
+        DriveWords.cantPlay(file.name, .phone, deviceName: UIDevice.current.model, sound: file.view == .audio)
     }
 
     /// "Loading 12 of 48 MB", while the version arrives or is asked for.
@@ -347,6 +388,9 @@ struct DriveViewerStage: View {
                 return
             }
             await loadVideo(client)
+        case .audio:
+            guard content == .waiting else { return }
+            await loadVideo(client)
         }
     }
 
@@ -387,13 +431,15 @@ struct DriveViewerStage: View {
 
     /// A video plays from a `view` link, never from a copy: Apple's player
     /// asks the domain for the ranges it wants. A WebM is the web view's.
+    /// An audio file plays the same way, once its person presses Play.
     private func loadVideo(_ client: DriveClient) async {
         loading = true
         defer { loading = false }
         do {
             let link = try await client.viewLink(shown.at)
             guard !Task.isCancelled else { return }
-            if file.type.lowercased() == "webm" {
+            let sound = file.view == .audio
+            if !sound, file.type.lowercased() == "webm" {
                 content = .webm(link)
                 return
             }
@@ -405,8 +451,14 @@ struct DriveViewerStage: View {
             guard !Task.isCancelled else { return }
             let playback = DriveViewerPlayback(asset: asset)
             self.playback = playback
-            content = .video
-            if active { playback.start() }
+            if sound {
+                // Heard with the iPhone's switch on silent, as a video is.
+                try? AVAudioSession.sharedInstance().setCategory(.playback)
+                content = .audio
+            } else {
+                content = .video
+                if active { playback.start() }
+            }
         } catch {
             guard !Task.isCancelled else { return }
             if DriveViewerPlayback.cannotPlay(error) {

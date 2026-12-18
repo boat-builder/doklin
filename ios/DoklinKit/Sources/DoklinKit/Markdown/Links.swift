@@ -385,7 +385,7 @@ public extension DocLinks {
                     ))
                 case .table(let table):
                     block = .table(table.mapping(inline))
-                case .code, .image, .html, .thematicBreak:
+                case .code, .image, .driveEmbed, .html, .thematicBreak:
                     return node
                 }
                 return BlockNode(id: node.id, line: node.line, block: block)
