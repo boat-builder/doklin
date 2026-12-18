@@ -150,7 +150,7 @@ public final class CommentsModel {
     public var shareTarget: ShareTarget { ShareTarget(path: path, isFolder: false) }
 
     /// The record a pick files: the name as the field wrote it, folded.
-    public static func record(of person: MentionPerson) -> PersonRecord {
+    public nonisolated static func record(of person: MentionPerson) -> PersonRecord {
         PersonRecord(id: JSString(Mentions.fold(person.name)), member: JSString(person.id))
     }
 
