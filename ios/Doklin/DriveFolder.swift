@@ -272,19 +272,16 @@ struct DriveFolderScreen: View {
                         } label: {
                             Label(DriveWords.photoLibrary, systemImage: "photo.on.rectangle")
                         }
-                        .accessibilityIdentifier("drive-add-photos")
                         Button {
                             pick = .files
                         } label: {
                             Label(DriveWords.filesApp, systemImage: "folder")
                         }
-                        .accessibilityIdentifier("drive-add-files")
                         Button {
                             acting.newFolder()
                         } label: {
                             Label(DriveWords.newFolder, systemImage: "folder.badge.plus")
                         }
-                        .accessibilityIdentifier("drive-add-folder")
                     }
                 } label: {
                     Image(systemName: "plus")

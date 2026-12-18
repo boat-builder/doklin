@@ -20,7 +20,9 @@ final class DriveUITests: UITestCase {
 
         // A folder, made from +: its name is asked, with one ready.
         expect(marked("drive-add"), "the + of the folder").tap()
-        expect(marked("drive-add-folder"), "New folder under +").tap()
+        // A menu's items keep their words, not their identifiers, as the
+        // other journeys find them.
+        expect(app.buttons["New folder"], "New folder under +").tap()
         let alert = expect(app.alerts.firstMatch, "the new folder's name")
         record("a folder, being named")
         alert.buttons["Create"].tap()
