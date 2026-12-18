@@ -1,0 +1,292 @@
+/* ---------- The Drive's part of the Cloud panel (DriveCloud.tsx) ----------
+   It sits in the panel's own cards (.cloud-card, App.css). Rules here consume
+   tokens (tokens.css); a theme-specific literal is a bug. The bar's three
+   parts are told apart by lightness: the accent, a tint of it, a grey. */
+
+.drive-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  --drive-cloud-current: var(--accent);
+  --drive-cloud-older: color-mix(in srgb, var(--accent) 42%, var(--sheet));
+  --drive-cloud-deleted: var(--text-3);
+  --drive-cloud-hidden: var(--border-strong);
+}
+
+/* On the dark sheet a tint toward the sheet would sink into the bar's
+   track: there the older versions' part is lifted toward the text instead. */
+[data-theme="dark"] .drive-cloud {
+  --drive-cloud-older: color-mix(in srgb, var(--accent) 50%, var(--text-1));
+}
+
+.drive-cloud .cloud-card {
+  padding: 12px 14px;
+}
+
+.drive-cloud-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.drive-cloud-big {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-cloud-of {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+
+.drive-cloud-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin-top: 10px;
+  border-radius: 6px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.drive-cloud-bar i {
+  display: block;
+  flex: none;
+  min-width: 2px;
+  height: 100%;
+}
+
+.drive-cloud-bar .is-current,
+.drive-cloud-dot.is-current {
+  background: var(--drive-cloud-current);
+}
+
+.drive-cloud-bar .is-older,
+.drive-cloud-dot.is-older {
+  background: var(--drive-cloud-older);
+}
+
+.drive-cloud-bar .is-deleted,
+.drive-cloud-dot.is-deleted {
+  background: var(--drive-cloud-deleted);
+}
+
+.drive-cloud-bar .is-hidden,
+.drive-cloud-dot.is-hidden {
+  background: var(--drive-cloud-hidden);
+}
+
+.drive-cloud-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 10px 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.drive-cloud-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.drive-cloud-legend strong,
+.drive-cloud-row-size {
+  font-weight: 600;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-cloud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.drive-cloud-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.drive-cloud-pair .cloud-card {
+  min-width: 0;
+}
+
+.drive-cloud-cap {
+  margin-bottom: 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.drive-cloud-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drive-cloud-row-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  font-size: var(--fs-md);
+  color: var(--text-1);
+}
+
+.drive-cloud-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-cloud-row-files {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.drive-cloud-row-size {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.drive-cloud-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--sunken);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.drive-cloud-thin {
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.drive-cloud-thin i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.drive-cloud-note {
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.drive-cloud-limits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 16px;
+}
+
+.drive-cloud-limit-words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.drive-cloud-limit-label {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text-1);
+}
+
+.drive-cloud-limit-hint {
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.drive-cloud-limit-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drive-cloud-limit-box .modal-field-input {
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-cloud-limit-unit {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+
+.drive-cloud .drive-cloud-save {
+  align-items: center;
+  margin-top: 12px;
+}
+
+.drive-cloud .drive-cloud-save .cloud-hint {
+  margin-top: 0;
+}
+
+.drive-cloud-error {
+  margin-top: 0;
+}
+
+.drive-cloud-lock {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.drive-cloud-lock-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.drive-cloud-lock .modal-btn {
+  flex: none;
+}
+
+.drive-cloud-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-wash);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--link);
+  white-space: nowrap;
+  vertical-align: 1px;
+}
