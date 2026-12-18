@@ -42,7 +42,9 @@
 // BoardUITests: a folder shown as a board, cards moved and made, shown as a
 // folder again; TablesUITests: a table read, with its header row and first
 // column held, on a screen of its own, and a cell's copies, then a table
-// made, filled from the bar over the keyboard and changed from its panel),
+// made, filled from the bar over the keyboard and changed from its panel;
+// DriveUITests: the Drive's places, an empty Library, a folder made from +
+// and listed by the domain, then opened),
 // each then checked against what it left on the domain. A journey asks this script, at an address it
 // serves, for what only the domain's side can do: its line, another device
 // editing a document, another person sharing a folder with this one, and
