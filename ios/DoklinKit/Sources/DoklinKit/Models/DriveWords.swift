@@ -66,6 +66,7 @@ public enum DriveWords {
 
     static let typeNames: [String: String] = [
         "pdf": "PDF", "fig": "Figma file", "key": "Keynote", "sketch": "Sketch file", "psd": "Photoshop file", "ai": "Illustrator file",
+        "doc": "Word document", "docx": "Word document", "pages": "Pages document",
     ]
     static let typeCase: [String: String] = ["webp": "WebP", "jpg": "JPEG", "jpeg": "JPEG"]
 
@@ -79,7 +80,7 @@ public enum DriveWords {
         case .video: return "Video"
         case .audio: return "Audio"
         case .design: return ext.isEmpty ? "Design file" : "\(ext) design file"
-        case .text: return ext.isEmpty ? "Text" : "\(ext) text"
+        case .text: return ext.isEmpty ? "Document" : "\(ext) file"
         case .sheet: return "Spreadsheet"
         case .slides: return "Presentation"
         case .archive: return ext.isEmpty ? "Archive" : "\(ext) archive"
@@ -469,9 +470,9 @@ public enum DriveWords {
     /// A kind of file as many of it: "Figma files", "MKV videos".
     public static func kindsWords(_ kind: DriveKind, _ type: String) -> String {
         let one = kindWords(kind, type)
-        let fileish = ["file", "image", "archive"].contains { one.lowercased().hasSuffix($0) }
+        let fileish = ["file", "image", "archive", "document"].contains { one.lowercased().hasSuffix($0) }
         if type.isEmpty { return one == "File" ? "this kind of file" : "\(one.lowercased())\(fileish ? "s" : " files")" }
-        if [" file", " image", " archive"].contains(where: { one.hasSuffix($0) }) { return "\(one)s" }
+        if [" file", " image", " archive", " document"].contains(where: { one.hasSuffix($0) }) { return "\(one)s" }
         let ext = type.uppercased()
         switch one {
         case "Video": return "\(ext) videos"
@@ -479,7 +480,6 @@ public enum DriveWords {
         case "Spreadsheet": return "\(ext) spreadsheets"
         case "Presentation": return "\(ext) presentations"
         case "Font": return "\(ext) fonts"
-        case "Text": return "text files"
         default: return "\(one) files"
         }
     }

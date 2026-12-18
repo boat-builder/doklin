@@ -72,7 +72,7 @@ const emptyLine = async (page) => {
   await page.keyboard.press("Enter");
 };
 const picker = '[data-testid="drive-picker"]';
-const undo = (page) => page.keyboard.press("Control+z");
+const undo = (page) => page.keyboard.press("ControlOrMeta+z");
 
 for (const theme of ["light", "dark"]) {
   const tag = (n) => `${n}-${theme}`;
