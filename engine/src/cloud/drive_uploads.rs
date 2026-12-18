@@ -126,12 +126,18 @@ impl Queue {
         let mut jobs: Vec<UploadJob> = read_json(&path).unwrap_or_default();
         for job in &mut jobs {
             job.stalled = None;
+            job.path = crate::paths::resolved(&job.path);
         }
         Queue { path, jobs, flying: Arc::new(AtomicU64::new(0)) }
     }
 
+    /// Written down with each file's path relative to the app's folder,
+    /// which iOS moves on an update (engine/src/paths.rs): an iPhone's
+    /// upload waiting through one goes on from where its file is now.
     fn save(&self) {
-        let _ = write_json(&self.path, &self.jobs);
+        let kept: Vec<UploadJob> =
+            self.jobs.iter().cloned().map(|job| UploadJob { path: crate::paths::stored(&job.path), ..job }).collect();
+        let _ = write_json(&self.path, &kept);
     }
 
     fn job(&mut self, id: &str) -> Option<&mut UploadJob> {

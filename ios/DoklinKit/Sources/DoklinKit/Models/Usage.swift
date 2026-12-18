@@ -89,7 +89,7 @@ public enum UsageWords {
     public static func full(_ n: Int) -> String { LimitWords.count(n, locale: english) }
 
     /// To one decimal place, without a trailing ".0": 62, 11.3.
-    private static func tenth(_ v: Double) -> String {
+    static func tenth(_ v: Double) -> String {
         let r = (v * 10).rounded() / 10
         return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
     }

@@ -93,6 +93,9 @@ public final class Workspaces {
     /// What a person calls this device in a sentence: `iPhone`, `iPad`
     /// (`EngineSetup.deviceKind`).
     public private(set) var kind = "iPhone"
+    /// Where the engine keeps its own files (`EngineSetup.dataDirectory`):
+    /// the Drive's uploads are copied in beside them (`DriveStaging`).
+    @ObservationIgnored public private(set) var dataDirectory: URL?
     /// The first worker a new private library is offered on: the worker's
     /// `LIBRARIES_FROM` (cloud-worker/src/version.ts), which the engine
     /// carries (`libraries_from`). Nil until it has said, and none is
@@ -179,6 +182,7 @@ public final class Workspaces {
         guard !starting else { return }
         starting = true
         kind = setup.deviceKind
+        dataDirectory = setup.dataDirectory
         if seen == nil { seen = SeenStore(file: setup.dataDirectory.appendingPathComponent("seen.json")) }
         shared?.forget(before: Date().addingTimeInterval(-Self.saidFor))
         let events = Engine.shared.events()
@@ -202,7 +206,20 @@ public final class Workspaces {
             try? await Engine.shared.run("versions_reconcile")
             isReady()
             await focus()
+            await sweepDriveCopies()
         }
+    }
+
+    /// Let go of every Drive upload's copy that no workspace's uploads name
+    /// any more: one left by an upload that ended while the app was closed.
+    private func sweepDriveCopies() async {
+        guard let dataDirectory else { return }
+        var kept: [String] = []
+        for status in statuses {
+            guard let jobs = try? await DriveClient(root: status.root).uploads() else { return }
+            kept += jobs.map(\.path)
+        }
+        DriveStaging.sweep(keeping: kept, in: dataDirectory)
     }
 
     /// The engine has answered, or could not start: whoever waited goes on.
@@ -560,6 +577,8 @@ public final class Workspaces {
             if let asked = event.decode(CloudPendingAdds.self) { adds[asked.root] = asked }
         case "cloud-notified":
             if let told = event.decode(CloudNotified.self) { notified(told.root, told.items) }
+        case "cloud-drive-uploads", "cloud-drive-uploaded", "cloud-drive-loading":
+            if let told = DriveEvent(event) { open[told.root]?.drive.heard(told) }
         case "cloud-removed":
             if let gone = event.decode(Removed.self) {
                 removed = gone
@@ -800,6 +819,8 @@ public final class Workspace: Identifiable {
     public internal(set) var directory: [DirectoryPerson] = []
     /// Moves whenever something is marked read here, so the dots follow.
     public private(set) var reads = 0
+    /// Its Drive (docs/drive-plan.md): the Drive tab's and the viewer's.
+    public let drive: DriveModel
 
     public nonisolated var id: String { root }
 
@@ -807,6 +828,7 @@ public final class Workspace: Identifiable {
         self.root = root
         files = WorkspaceFiles(root: URL(fileURLWithPath: root))
         self.device = device
+        drive = DriveModel(root: root) { [weak device] in device?.dataDirectory }
     }
 
     public var status: CloudStatus? { device?.status(root) }

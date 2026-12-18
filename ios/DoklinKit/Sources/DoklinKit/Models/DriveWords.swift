@@ -1,0 +1,494 @@
+// The Drive's words, the same on the Mac, in a browser and on the iPhone
+// (docs/drive-plan.md, *Replacing a file*, *What the apps show*, *The
+// viewer*): this file ⇄ src/driveWords.ts, change both. A refusal the
+// worker words is said in the worker's sentence (rule 8); these are the
+// app's own: questions, notes, labels. A time is said as the app says
+// times; a size as `sizeWords` says it. Where the Mac and a browser differ
+// (`mac` in src/driveWords.ts), the iPhone has words of its own
+// (`DriveDevice.phone`), as the contract gives them.
+
+import Foundation
+
+/// Which app is speaking, where the words differ.
+public enum DriveDevice: Sendable {
+    case mac
+    case browser
+    case phone
+}
+
+public enum DriveWords {
+    /* ---------- Sizes and times ---------- */
+
+    /// A size as the Drive says it: "24 KB", "1.4 GB".
+    public static func sizeWords(_ n: Int) -> String { UsageWords.bytes(n) }
+
+    static func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {
+        "\(n) \(n == 1 ? one : (many ?? one + "s"))"
+    }
+
+    /// A time as a sentence of the Drive says it: "just now", "12 minutes
+    /// ago", "3 hours ago", "yesterday", "12 days ago". Never a capital.
+    public static func timeWords(_ ms: Int, now: Int = Clock.now) -> String {
+        let secs = max(0, Int((Double(now - ms) / 1000).rounded()))
+        if secs < 45 { return "just now" }
+        let mins = Int((Double(secs) / 60).rounded())
+        if mins < 60 { return "\(plural(mins, "minute")) ago" }
+        let hours = Int((Double(mins) / 60).rounded())
+        if hours < 24 { return "\(plural(hours, "hour")) ago" }
+        let days = Int((Double(hours) / 24).rounded())
+        if days == 1 { return "yesterday" }
+        if days < 60 { return "\(days) days ago" }
+        if days < 365 { return "\(Int((Double(days) / 30).rounded())) months ago" }
+        return "\(plural(Int((Double(days) / 365).rounded()), "year")) ago"
+    }
+
+    static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    /// A time as a column of the list says it: "Just now", "12 min ago",
+    /// "Today", "Yesterday", "Monday", "3 Dec", "3 Dec 2025".
+    public static func whenWords(_ ms: Int, now: Int = Clock.now, calendar: Calendar = .current) -> String {
+        let secs = max(0, Int((Double(now - ms) / 1000).rounded()))
+        if secs < 45 { return "Just now" }
+        if secs < 3570 { return "\(Int((Double(secs) / 60).rounded())) min ago" }
+        let at = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let today = Date(timeIntervalSince1970: Double(now) / 1000)
+        let midnight = calendar.startOfDay(for: today)
+        if at >= midnight { return "Today" }
+        if at >= midnight.addingTimeInterval(-86_400) { return "Yesterday" }
+        if at >= midnight.addingTimeInterval(-6 * 86_400) { return weekdays[calendar.component(.weekday, from: at) - 1] }
+        let day = "\(calendar.component(.day, from: at)) \(months[calendar.component(.month, from: at) - 1])"
+        let year = calendar.component(.year, from: at)
+        return year == calendar.component(.year, from: today) ? day : "\(day) \(year)"
+    }
+
+    /* ---------- What a file is ---------- */
+
+    static let typeNames: [String: String] = [
+        "pdf": "PDF", "fig": "Figma file", "key": "Keynote", "sketch": "Sketch file", "psd": "Photoshop file", "ai": "Illustrator file",
+    ]
+    static let typeCase: [String: String] = ["webp": "WebP", "jpg": "JPEG", "jpeg": "JPEG"]
+
+    /// What a file is, in words: "SVG image", "PDF", "Figma file", "Video".
+    public static func kindWords(_ kind: DriveKind, _ type: String) -> String {
+        if let named = typeNames[type.lowercased()] { return named }
+        let ext = typeCase[type.lowercased()] ?? type.uppercased()
+        switch kind {
+        case .image, .vector: return ext.isEmpty ? "Image" : "\(ext) image"
+        case .pdf: return "PDF"
+        case .video: return "Video"
+        case .audio: return "Audio"
+        case .design: return ext.isEmpty ? "Design file" : "\(ext) design file"
+        case .text: return ext.isEmpty ? "Text" : "\(ext) text"
+        case .sheet: return "Spreadsheet"
+        case .slides: return "Presentation"
+        case .archive: return ext.isEmpty ? "Archive" : "\(ext) archive"
+        case .font: return "Font"
+        case .file: return ext.isEmpty ? "File" : "\(ext) file"
+        }
+    }
+
+    /// "Maya", "Maya and Arjun", "Maya, Arjun and Lea".
+    public static func listed(_ names: [String]) -> String {
+        if names.count <= 1 { return names.joined() }
+        return "\(names.dropLast().joined(separator: ", ")) and \(names.last!)"
+    }
+
+    /// "Maya’s", "Luis’s", and "Yours" for the person reading.
+    public static func whose(_ name: String) -> String { name == "You" ? "Yours" : "\(name)’s" }
+
+    /* ---------- The places ---------- */
+
+    public static let drive = "Drive"
+    public static let sharedWithMe = "Shared with me"
+    public static let recentlyDeleted = "Recently deleted"
+    /// Rule 7: said in place of asking a route that is not there.
+    public static let needsWorker = "Update this workspace's worker to use the Drive."
+    public static let loading = "Loading…"
+    /// Under the places on the iPhone.
+    public static let onlineOnly = "Files stay in the cloud and download when you open them."
+
+    /* ---------- A folder ---------- */
+
+    public static let newFolder = "New folder"
+    public static let upload = "Upload"
+    public static let refresh = "Refresh"
+    public static let viewLabel = "View"
+    public static let viewGrid = "Grid"
+    public static let viewList = "List"
+    public static let columnName = "Name"
+    public static let columnVersion = "Version"
+    public static let columnSize = "Size"
+    public static let columnUpdated = "Updated"
+    public static let columnBy = "By"
+    public static let emptyTitle = "Nothing here yet"
+    /// The Mac's and a browser's say to drop files; the iPhone's points at +.
+    public static func emptyLine(_ device: DriveDevice) -> String {
+        device == .phone ? "Choose + to add photos or files." : "Drop files anywhere in this window, or choose Upload."
+    }
+    public static let folderKind = "Folder"
+    public static let sharedMark = "Shared"
+    public static let unseenMark = "New version you haven’t opened"
+    public static let loadingMore = "Loading more…"
+    public static let showMore = "Show more"
+
+    /// Under a tile's name: "v5 · 24 KB".
+    public static func fileMeta(_ version: Int, _ size: Int) -> String { "v\(version) · \(sizeWords(size))" }
+    /// A list row's Version: "v5".
+    public static func versionMark(_ version: Int) -> String { "v\(version)" }
+    /// Under a shared folder's name: "Shared with 2".
+    public static func sharedWith(_ people: Int) -> String { "Shared with \(people)" }
+    /// A tile whose file is on its way: "Uploading · 62%".
+    public static func uploadingMeta(_ fraction: Double) -> String { "Uploading · \(Int((fraction * 100).rounded()))%" }
+    public static func itemsWords(_ n: Int) -> String { plural(n, "item") }
+
+    /* The iPhone's +. */
+
+    /// "Add to Brand".
+    public static func addTo(_ folder: String) -> String { "Add to \(folder)" }
+    public static let photoLibrary = "Photo Library"
+    public static let filesApp = "Files"
+    public static let newVersion = "New version"
+
+    /* ---------- The panel, and the viewer's Details ---------- */
+
+    public static let open = "Open"
+    public static let share = "Share…"
+    public static let delete = "Delete"
+    public static let rename = "Rename"
+    public static let download = "Download"
+    public static let moveTo = "Move to"
+    public static let versions = "Versions"
+    public static let current = "Current"
+    public static let makeCurrent = "Make current"
+    public static let view = "View"
+    public static let downloadVersion = "Download this version"
+    public static let whereLabel = "Where"
+    public static let access = "Access"
+    public static let sha256 = "SHA-256"
+    public static let shaCopy = "Copy the whole SHA-256"
+    public static let copied = "Copied"
+    public static let detailsLabel = "File details"
+    public static let moreVersions = "Show older versions"
+    public static func selectedWords(_ n: Int) -> String { "\(n) selected" }
+
+    /// "SVG image · 24 KB".
+    public static func kindLine(_ kind: DriveKind, _ type: String, _ size: Int) -> String { "\(kindWords(kind, type)) · \(sizeWords(size))" }
+
+    /// The dot's sentence. `who` is a name, never "You".
+    public static func unseenLine(_ who: String, _ version: Int, _ at: Int, now: Int = Clock.now) -> String {
+        "\(who) uploaded version \(version) \(timeWords(at, now: now)). You haven’t opened it."
+    }
+
+    /// A version's row: "Maya · 12 min ago".
+    public static func versionLine(_ who: String, _ at: Int, now: Int = Clock.now) -> String { "\(who) · \(whenWords(at, now: now))" }
+    public static func versionFrom(_ madeFrom: Int) -> String { "from version \(madeFrom)" }
+    public static func versionLabel(_ version: Int) -> String { "Version \(version)" }
+
+    /// A SHA-256 as the panel shows it: "9f2c…41ab".
+    public static func shaShort(_ sha: String) -> String { sha.count > 10 ? "\(sha.prefix(4))…\(sha.suffix(4))" : sha }
+
+    /// Who can open what is in a section.
+    public static func accessEveryone(_ workspace: String) -> String { "Everyone in \(workspace)" }
+    public static let accessOnlyYou = "Only you"
+    public static func accessPeople(_ others: [String]) -> String { others.isEmpty ? accessOnlyYou : "You and \(listed(others))" }
+    /// The iPhone's places list, under a private library: "4 people".
+    public static func peopleCount(_ n: Int) -> String { plural(n, "person", "people") }
+
+    /* ---------- The questions (*Replacing a file*) ---------- */
+
+    public static let cancel = "Cancel"
+    public static let ok = "OK"
+    public static let keepBoth = "Keep both"
+    public static let replace = "Replace"
+    public static let skipThese = "Skip these"
+
+    public static func existsTitle(_ name: String) -> String { "A file named \(name) is already here." }
+    public static let existsBody = "Replacing adds yours as its newest version. Every version is kept."
+    public static func severalTitle(_ taken: Int, _ all: Int) -> String { "\(taken) of these \(all) files are already here." }
+    public static func severalBody(_ names: [String], _ others: Int) -> String {
+        "\(listed(names)).\(others > 0 ? " The other \(others == 1 ? "one is" : "\(others) are") uploading." : "")"
+    }
+    public static func doForAll(_ n: Int) -> String { "Do this for all \(n)" }
+
+    public static func deletedTitle(_ who: String, _ name: String, _ at: Int, now: Int = Clock.now) -> String {
+        "\(who) deleted \(name) \(timeWords(at, now: now))."
+    }
+    public static let deletedBody = "Your upload can bring it back, with yours as its newest version."
+    public static let restoreWithYours = "Restore it with your version"
+
+    public static func unseenTitle(_ who: String, _ name: String) -> String { "\(who) uploaded a newer \(name)" }
+    public static func unseenBody(_ version: Int, _ at: Int, now: Int = Clock.now) -> String {
+        "Version \(version), \(timeWords(at, now: now)). You haven’t opened it."
+    }
+    /// "Maya’s, version 5".
+    public static func theirsLabel(_ who: String, _ version: Int) -> String { "\(whose(who)), version \(version)" }
+    public static let yours = "Yours"
+    public static func theirsMeta(_ size: Int, _ at: Int, now: Int = Clock.now) -> String { "\(sizeWords(size)) · \(timeWords(at, now: now))" }
+    /// "26 KB · from your iPhone".
+    public static func yoursMeta(_ size: Int, _ device: String) -> String {
+        "\(sizeWords(size)) · from \(device == "browser" ? "this browser" : "your \(device)")"
+    }
+    public static let makeYoursNewest = "Make yours the newest"
+    public static func unseenFooter(_ who: String) -> String { "\(whose(who)) version stays in the file’s history either way." }
+
+    public static func tooLargeTitle(_ name: String) -> String { "\(name) is too large" }
+    public static let fullTitle = "The Drive is full"
+    public static let showDeleted = "Show Recently deleted"
+    public static func sharedTitle(_ folder: String) -> String { "\(folder) holds something shared" }
+    public static let sharedBody = "Stop sharing it or move it out first."
+
+    /* ---------- Names ---------- */
+
+    public static let newFolderTitle = "New folder"
+    public static let newFolderName = "Untitled folder"
+    public static let create = "Create"
+    public static func renameTitle(_ name: String) -> String { "Rename \(name)" }
+    public static let nameLabel = "Name"
+
+    /* ---------- Moving to another section ---------- */
+
+    public static func moveTitle(_ what: String, _ to: String) -> String { "Move \(what) to \(to)?" }
+    public static func moveButton(_ to: String) -> String { "Move to \(to)" }
+    public static func moveToEveryone(_ workspace: String, _ what: String) -> String { "Everyone in \(workspace) will see \(what)." }
+    public static func moveToOnlyYou(_ what: String) -> String { "Only you will see \(what)." }
+    public static func moveToPeople(_ others: [String], _ place: String, _ what: String) -> String {
+        if others.isEmpty { return moveToOnlyYou(what) }
+        if others.count <= 3 { return "You and \(listed(others)) will see \(what)." }
+        return "The \(others.count + 1) people in \(place) will see \(what)."
+    }
+    public static func todayEveryone(_ workspace: String) -> String { "Today everyone in \(workspace) can." }
+    public static let todayOnlyYou = "Today only you can."
+    public static func todayPeople(_ others: [String], _ place: String) -> String {
+        if others.isEmpty { return todayOnlyYou }
+        if others.count <= 3 { return "Today only you and \(listed(others)) can." }
+        return "Today only the \(others.count + 1) people in \(place) can."
+    }
+
+    /* ---------- Uploads ---------- */
+
+    public static func uploadingCount(_ nth: Int, _ of: Int) -> String { "Uploading \(nth) of \(of)" }
+    /// The iPhone's one line above the tabs: "Uploading intro.mov".
+    public static func uploadingName(_ name: String) -> String { "Uploading \(name)" }
+    public static let uploadsPaused = "Uploads paused"
+    public static let uploadsStopped = "Uploads need you"
+    public static let hideUploads = "Hide uploads"
+    public static let showUploads = "Show uploads"
+    public static let pause = "Pause"
+    public static let resume = "Resume"
+    public static let cancelUpload = "Cancel upload"
+    public static let tryAgain = "Try again"
+    public static let answer = "Answer"
+    public static let waiting = "Waiting"
+    public static let paused = "Paused"
+    public static let needsAnswer = "Waiting for your answer"
+    public static let stalledOffline = "Waiting for the connection."
+    public static let stalledBulk = "Waiting until 00:00 UTC: today’s requests are used up."
+
+    /// "45 s left", "2 min left", "1 h 20 min left".
+    public static func leftWords(_ secs: Double) -> String {
+        if secs < 60 { return "\(max(1, Int(secs.rounded()))) s left" }
+        let mins = Int((secs / 60).rounded())
+        if mins < 60 { return "\(mins) min left" }
+        let hours = mins / 60
+        let rest = mins % 60
+        return rest == 0 ? "\(hours) h left" : "\(hours) h \(rest) min left"
+    }
+
+    /// "870 MB of 1.4 GB · 2 min left"; without a rate yet, "870 MB of 1.4 GB".
+    public static func progressLine(_ sent: Int, _ size: Int, _ secsLeft: Double?) -> String {
+        "\(sizeWords(sent)) of \(sizeWords(size))\(secsLeft.map { " · \(leftWords($0))" } ?? "")"
+    }
+
+    /// The uploads' last line. The iPhone's go on while Doklin is open, and
+    /// pick up where they stopped when it opens again.
+    public static func uploadsFooter(_ waiting: Int, _ device: DriveDevice) -> String {
+        let first = waiting > 0 ? "\(waiting) waiting. " : ""
+        switch device {
+        case .browser: return "\(first)Keep this tab open until they finish: uploads stop when it closes."
+        case .mac: return "\(first)Uploads carry on if you close this window, and pick up where they stopped."
+        case .phone: return "\(first)Uploads go on while Doklin is open, and pick up where they stopped."
+        }
+    }
+
+    /* ---------- Notes ---------- */
+
+    public static let showVersions = "Show versions"
+    public static let undo = "Undo"
+    public static let dismiss = "Dismiss"
+    public static func noteSameVersion(_ name: String) -> String { "\(name) is already this version." }
+    public static func noteUpdated(_ name: String, _ version: Int, movedTo: String? = nil) -> String {
+        "\(name) updated to version \(version)\(movedTo.map { ", in \($0)." } ?? "")"
+    }
+    public static func noteKeptBoth(_ name: String) -> String { "Saved as \(name)." }
+    public static func noteDeleted(_ name: String) -> String { "\(name) moved to Recently deleted." }
+    public static func noteDeletedSeveral(_ n: Int) -> String { "\(itemsWords(n)) moved to Recently deleted." }
+    public static func noteRestored(_ name: String, _ place: String) -> String { "\(name) restored to \(place)." }
+    public static func noteRestoredRest(_ name: String, _ folder: String) -> String {
+        "Restored \(name). The rest of \(folder) stays in Recently deleted."
+    }
+    public static func noteShared(_ name: String, _ people: [String]) -> String { "Shared \(name) with \(listed(people))." }
+
+    /* ---------- Recently deleted ---------- */
+
+    public static let deletedHead =
+        "Deleted files stay here for \(DeletedShare.keptDays) days and still count toward the Drive’s limit. A folder comes back with everything it took."
+    public static let deletedEmpty = "Nothing was deleted lately."
+    public static let restore = "Restore"
+    public static func deletedBy(_ who: String, _ at: Int, now: Int = Clock.now) -> String { "\(who), \(timeWords(at, now: now))" }
+    public static func daysLeft(_ deletedAt: Int, now: Int = Clock.now) -> Int {
+        max(0, Int((Double(deletedAt + DeletedShare.keptDays * 86_400_000 - now) / 86_400_000).rounded(.up)))
+    }
+    public static func daysLeftWords(_ days: Int) -> String { "\(plural(days, "day")) left" }
+    public static let daysLeftWarn = 3
+
+    /* ---------- Shared with me, and sharing ---------- */
+
+    public static let sharedHead = "Folders and files other people shared with you. They stay where their owner keeps them."
+    public static func sharedBy(_ who: String) -> String { "\(who) shared it" }
+    public static func shareTitle(_ name: String) -> String { "Share \(name)" }
+    public static let shareHint =
+        "It stays where it is. The people you pick find it under Shared with me in their Drive, and can open it, add versions and share it with others."
+    public static let shareWith = "Share with"
+    public static func shareNobody(_ workspace: String) -> String {
+        "Nobody else is in \(workspace) yet. Invite somebody from People, then share this with them."
+    }
+    public static let shareEveryoneOn = "Everyone who could be picked can open it already."
+    public static let shareOwnerYou = "you · owner"
+    public static let shareOwner = "owner"
+    public static let shareYou = "you"
+    public static let shareNew = "new"
+    public static let shareButton = "Share"
+    public static let sharing = "Sharing…"
+    public static let stopSharing = "Stop sharing"
+    public static func stopTitle(_ name: String, _ who: String) -> String { "Stop sharing \(name) with \(who)?" }
+    public static let stopBody = "It leaves their Shared with me. Versions they uploaded stay in each file’s history."
+
+    /* ---------- The viewer ---------- */
+
+    public static func backTo(_ folder: String) -> String { "Back to \(folder)" }
+    /// "1 of 8".
+    public static func positionWords(_ nth: Int, _ of: Int) -> String { "\(nth) of \(of)" }
+    /// The iPhone's bar, under the name: "Version 5 · 1 of 6".
+    public static func phoneSubtitle(_ version: Int, _ nth: Int, _ of: Int) -> String {
+        "\(versionLabel(version)) · \(positionWords(nth, of))"
+    }
+    public static let details = "Details"
+    public static let comments = "Comments"
+    public static let previousFile = "Previous file"
+    public static let nextFile = "Next file"
+
+    static let units: [String: Double] = ["GB": 1e9, "MB": 1e6, "KB": 1e3]
+
+    /// "Loading 12 of 48 MB": both in the whole's unit, said once.
+    public static func loadingWords(_ done: Int, _ total: Int?) -> String {
+        guard let total, total > 0 else { return done > 0 ? "Loading \(sizeWords(done))" : "Loading…" }
+        let whole = sizeWords(total)
+        let unit = whole.split(separator: " ").last.map(String.init) ?? ""
+        let per = units[unit] ?? 1
+        let part = Double(min(done, total)) / per
+        let said = part >= 10 || per == 1 ? String(Int(part.rounded())) : UsageWords.tenth(part)
+        return "Loading \(said) of \(whole)"
+    }
+    public static func couldntShow(_ name: String) -> String { "Doklin couldn’t show \(name)." }
+
+    public static func olderNote(_ version: Int, _ who: String?) -> String {
+        "You’re looking at version \(version)\(who.map { ", from \($0)" } ?? "")."
+    }
+    public static func backToVersion(_ version: Int) -> String { "Back to version \(version)" }
+    public static func noteMadeCurrent(_ name: String, _ version: Int, _ from: Int) -> String {
+        "\(name) updated to version \(version), a copy of version \(from)."
+    }
+
+    public static func noteDownloading(_ name: String) -> String { "Downloading \(name)…" }
+    public static func noteDownloaded(_ name: String) -> String { "\(name) downloaded." }
+    /// The iPhone's Open in…, and saving to Files.
+    public static let openIn = "Open in…"
+    public static let saveToFiles = "Save to Files"
+
+    /* Pictures. */
+
+    public static let fit = "Fit"
+    public static let actualSize = "Actual size"
+    public static func zoomWords(_ scale: Double) -> String { "\(Int((scale * 100).rounded()))%" }
+    public static func pixelsWords(_ w: Double, _ h: Double) -> String { "\(Int(w.rounded())) × \(Int(h.rounded()))" }
+    public static let backdropChecks = "Checks"
+    public static let backdropLight = "Light"
+    public static let backdropDark = "Dark"
+    public static func backdropWords(_ name: String) -> String { "Backdrop: \(name)" }
+    public static func previewNote(_ name: String) -> String { "This is a preview. Download \(name) for the full picture." }
+
+    /* A PDF. */
+
+    public static func pageOf(_ page: Int, _ of: Int) -> String { "Page \(page) of \(of)" }
+
+    /* A video. */
+
+    /// "0:07", "1:02:45".
+    public static func clockWords(_ secs: Double) -> String {
+        let s = max(0, Int(secs.isFinite ? secs : 0))
+        let two = { (n: Int) in n < 10 ? "0\(n)" : "\(n)" }
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        return h > 0 ? "\(h):\(two(m)):\(two(s % 60))" : "\(m):\(two(s % 60))"
+    }
+
+    /* What the viewer cannot show. */
+
+    /// A kind of file as many of it: "Figma files", "MKV videos".
+    public static func kindsWords(_ kind: DriveKind, _ type: String) -> String {
+        let one = kindWords(kind, type)
+        let fileish = ["file", "image", "archive"].contains { one.lowercased().hasSuffix($0) }
+        if type.isEmpty { return one == "File" ? "this kind of file" : "\(one.lowercased())\(fileish ? "s" : " files")" }
+        if [" file", " image", " archive"].contains(where: { one.hasSuffix($0) }) { return "\(one)s" }
+        let ext = type.uppercased()
+        switch one {
+        case "Video": return "\(ext) videos"
+        case "Audio": return "\(ext) audio files"
+        case "Spreadsheet": return "\(ext) spreadsheets"
+        case "Presentation": return "\(ext) presentations"
+        case "Font": return "\(ext) fonts"
+        case "Text": return "text files"
+        default: return "\(one) files"
+        }
+    }
+
+    static func orDownload(_ device: DriveDevice, web: String) -> String {
+        switch device {
+        case .mac: return "Open it in its app, or download it."
+        case .browser: return web
+        case .phone: return "Open it in another app, or save it to Files."
+        }
+    }
+
+    /// "Doklin can’t show Figma files. Open it in another app, or save it to Files."
+    public static func cantShow(_ kind: DriveKind, _ type: String, _ device: DriveDevice) -> String {
+        "Doklin can’t show \(kindsWords(kind, type)). \(orDownload(device, web: "Download it to open it."))"
+    }
+    /// A video the player refused.
+    public static func cantPlay(_ name: String, _ device: DriveDevice, deviceName: String = "iPhone") -> String {
+        let here = switch device {
+        case .mac: "Mac"
+        case .browser: "browser"
+        case .phone: deviceName
+        }
+        return "This \(here) can’t play \(name). \(orDownload(device, web: "Download it to watch it."))"
+    }
+    public static func cantUnlock(_ name: String, _ device: DriveDevice) -> String {
+        "\(name) is locked with a password, so Doklin can’t show it. \(orDownload(device, web: "Download it to open it."))"
+    }
+    public static func cantRead(_ name: String, _ device: DriveDevice) -> String {
+        "Doklin can’t read \(name). It may be damaged. \(orDownload(device, web: "Download it to open it."))"
+    }
+    public static func cantPreview(_ name: String, _ device: DriveDevice) -> String {
+        "There is no preview of \(name) yet. \(orDownload(device, web: "Download it to open it."))"
+    }
+
+    /* ---------- The limits, in Settings (the superadmin's) ---------- */
+
+    public static let limitsTitle = "Drive limits"
+    public static let holdsUpTo = "The Drive holds up to"
+    public static let largestFile = "The largest file it takes"
+    public static let saveLimits = "Save limits"
+    public static func usedOf(_ used: Int, _ cap: Int) -> String { "\(sizeWords(used)) of \(sizeWords(cap)) used" }
+}
