@@ -301,6 +301,19 @@ for (const theme of ["light", "dark"]) {
   await page.close();
 }
 
+/* The place a tab was last in is gone: Library, and why. */
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.addInitScript(() =>
+    sessionStorage.setItem("doklin:drive-spot", JSON.stringify({ "/Boat Builder": { at: "folder", space: "s-gone", folder: "f-gone" } })),
+  );
+  await page.goto(BASE);
+  await page.waitForSelector(item("Brand"));
+  step("a gone place: Library", (await text(page, ".drive-trail")).replace(/\s+/g, " ") === "Library");
+  step("a gone place: says why", (await note(page)).includes("The folder you were in isn't there any more, or you can no longer open it, so here is Library."));
+  await page.close();
+}
+
 /* A Mac's words. */
 {
   const { page } = await open("?mac=1");

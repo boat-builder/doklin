@@ -50,13 +50,9 @@ const listeners = new Set<() => void>();
 const tell = (): void => listeners.forEach((l) => l());
 
 /** Whether a failure says the file is not there for this person: the
- *  worker's `404`, as a browser hears it (its status) and as the engine
- *  says it. */
-function notThere(e: unknown): boolean {
-  if (e instanceof DriveRefused) return e.status === 404;
-  if (e && typeof e === "object" && (e as { status?: unknown }).status === 404) return true;
-  return e instanceof Error && /^not found\.?$/i.test(e.message.trim());
-}
+ *  worker's `404`, which the engine and a browser both hand over as a
+ *  refusal (`gone`). */
+const notThere = (e: unknown): boolean => e instanceof DriveRefused && e.status === 404;
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 

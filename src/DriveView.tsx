@@ -26,6 +26,7 @@ import { backend } from "./backend";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import {
   DriveRefused,
+  refusalCode,
   type DriveAim,
   type DriveAnswer,
   type DriveCurrent,
@@ -98,6 +99,7 @@ import {
   OK,
   ONE_FILE_A_VERSION,
   OPEN,
+  PLACE_GONE,
   RECENTLY_DELETED,
   REFRESH,
   RENAME,
@@ -284,6 +286,13 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
       setListError(null);
     } catch (e) {
       if (turn !== reading.current) return;
+      // The place this tab was in is gone (unshared, deleted, another
+      // workspace): Library, saying why. Library itself is never gone.
+      if (refusalCode(e) === "gone" && (spot.space !== "" || spot.folder !== "")) {
+        driveStore.go({ at: "folder", space: "", folder: "" });
+        driveStore.note(PLACE_GONE);
+        return;
+      }
       setListError(errText(e));
     }
     // `at` names the spot.
