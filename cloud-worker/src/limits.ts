@@ -119,11 +119,11 @@ export function sayBytes(bytes: number): string {
 const maxFileProblem = (n: unknown): string | null =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= DRIVE_PART_BYTES && n <= DRIVE_MOST_PARTS * DRIVE_PART_BYTES
     ? null
-    : `The largest file the Drive takes is set between ${sayBytes(DRIVE_PART_BYTES)} and ${sayBytes(DRIVE_MOST_PARTS * DRIVE_PART_BYTES)}, in bytes.`;
+    : `The largest file the Drive takes is set between ${sayBytes(DRIVE_PART_BYTES)} and ${sayBytes(DRIVE_MOST_PARTS * DRIVE_PART_BYTES)}.`;
 const capProblem = (n: unknown): string | null =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= DRIVE_MIN_CAP_BYTES
     ? null
-    : `The Drive holds at least ${sayBytes(DRIVE_MIN_CAP_BYTES)}: set its limit to that or more, in bytes.`;
+    : `The Drive holds at least ${sayBytes(DRIVE_MIN_CAP_BYTES)}: set its limit to that or more.`;
 
 /** The Drive's limits out of `settings` rows: a value that is not one a
  *  superadmin could have set is the default. */

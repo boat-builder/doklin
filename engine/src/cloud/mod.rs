@@ -44,6 +44,7 @@ pub mod drive_cache;
 pub mod drive_uploads;
 mod engine;
 mod flows;
+pub use flows::Wiped;
 pub mod invite;
 pub mod layout;
 pub mod link;
@@ -2138,8 +2139,8 @@ pub(crate) async fn version_blob(core: &Arc<Core>, path: &str, hash: &str) -> Re
 /// Erase everything on the workspace's domain (owner only) — the step that
 /// frees the domain before the teardown prompt — then forget the workspace
 /// on this Mac, marker included: no engine may re-upload into a domain the
-/// user just emptied. Answers how many objects were purged.
-pub async fn cloud_wipe(core: &Arc<Core>, root: String) -> Result<u64, String> {
+/// user just emptied. Answers what went, and what a bucket lock kept.
+pub async fn cloud_wipe(core: &Arc<Core>, root: String) -> Result<flows::Wiped, String> {
     let (entry, device) = with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let entry = file.by_root(&root).cloned().ok_or_else(|| "that workspace isn't connected".to_string())?;

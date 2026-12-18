@@ -369,13 +369,17 @@ pub struct EveryPages {
     pub pages: Vec<EveryPage>,
 }
 
-/// One round of `POST /api/admin/wipe`; repeat while `remaining`.
-#[derive(Clone, Debug, Deserialize)]
+/// One round of `POST /api/admin/wipe`; repeat while `remaining`. The last
+/// says how many Drive files a bucket lock held (`driveKept`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WipeRound {
     #[serde(default)]
     pub purged: u64,
     #[serde(default)]
     pub remaining: bool,
+    #[serde(default)]
+    pub drive_kept: u64,
 }
 
 /// What a share is made from (`POST /api/spaces`).

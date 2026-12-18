@@ -235,7 +235,15 @@
         // What cloud_usage answers (cloud-worker/src/usage.ts), and what it
         // rejects with instead, when a string. A drive scripts the answer.
         usage_: { answer: null, error: null },
-        wipeResult: 42,
+        // What cloud_wipe answers (`Wiped`): the objects erased and the Drive
+        // files a bucket lock held.
+        wipeResult: { purged: 42, driveKept: 0 },
+        // The Drive as the Cloud panel asks of it (drive-thedrive-cloud.mjs):
+        // null is a workspace with none. `state` is cloud_drive_state's
+        // answer, `storage` cloud_drive_storage's (a string: what it rejects
+        // with), and `limitsRefusal`, when set, the refusal the next
+        // cloud_drive_set_limits answers.
+        drive: null,
         // The invite the redeem door is scripted with. The engine does the
         // real parsing and the real trade (engine/src/cloud/invite.rs);
         // this only answers the way it would for the line pasted below.
@@ -1013,6 +1021,25 @@
                 blob: `doklin-invite ${s?.endpoint ?? ""} ${code}`,
                 expiresAt: Date.now() + 60 * 60 * 1000,
               });
+            }
+            case "cloud_drive_state":
+              return Promise.resolve(window.__cloud.drive ? window.__cloud.drive.state : null);
+            case "cloud_drive_storage": {
+              const d = window.__cloud.drive;
+              if (!d) return Promise.resolve(null);
+              return typeof d.storage === "string" ? Promise.reject(d.storage) : Promise.resolve({ done: d.storage });
+            }
+            case "cloud_drive_set_limits": {
+              const d = window.__cloud.drive;
+              if (d.limitsRefusal) {
+                const refused = d.limitsRefusal;
+                d.limitsRefusal = null;
+                return Promise.resolve({ refused });
+              }
+              const limits = d.state.limits;
+              if (args.maxFileBytes !== null) limits.maxFileBytes = args.maxFileBytes;
+              if (args.capBytes !== null) limits.capBytes = args.capBytes;
+              return Promise.resolve({ done: { ...limits } });
             }
             case "cloud_wipe":
               window.__setStatuses(window.__cloud.statuses.filter((s) => s.root !== args.root));

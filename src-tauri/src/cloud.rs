@@ -388,7 +388,7 @@ pub(crate) async fn cloud_page_take_down(app: AppHandle, root: String, slug: Str
 }
 
 #[tauri::command]
-pub(crate) async fn cloud_wipe(app: AppHandle, root: String) -> Result<u64, String> {
+pub(crate) async fn cloud_wipe(app: AppHandle, root: String) -> Result<cloud::Wiped, String> {
     cloud::cloud_wipe(&core(&app)?, root).await
 }
 

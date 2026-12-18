@@ -518,3 +518,69 @@ export const cantRead = (name: string, mac: boolean): string =>
 /** A picture with no preview to show. */
 export const cantPreview = (name: string, mac: boolean): string =>
   `There is no preview of ${name} yet. ${orDownload(mac, "Download it to open it.")}`;
+
+/* ---------- The Cloud panel ---------- */
+
+// The Drive's part of the Cloud panel, the superadmin's (docs/drive-plan.md,
+// *What the apps show*): the Mac's and the browser's. The iPhone says its
+// own in Settings.
+
+const GB = 1_000_000_000;
+const count = (n: number): string => n.toLocaleString("en-US");
+
+/** A stored size as the panel says it: a tenth of a GB is kept at any size
+ *  ("42.6 GB", "100 GB"), where `sizeWords` rounds from 10 up. */
+export const storedWords = (n: number): string =>
+  n >= GB ? `${count(Math.round(n / (GB / 10)) / 10)} GB` : sizeWords(n);
+
+export const STORAGE_TITLE = "Drive";
+/** Under the big number: "of 100 GB used". */
+export const storageOf = (capBytes: number): string => `of ${storedWords(capBytes)} used`;
+export const STATE_CURRENT = "Current versions";
+export const STATE_OLDER = "Older versions";
+export const STATE_DELETED = "Recently deleted";
+/** What the bar is, for someone who cannot see it: "28.1 GB current
+ *  versions, 11.3 GB older versions, 3.2 GB recently deleted". */
+export const storageBarLabel = (parts: { label: string; bytes: number }[]): string =>
+  parts.map((p) => `${storedWords(p.bytes)} ${p.label.toLowerCase()}`).join(", ");
+export const STORAGE_KEPT = `Every version is kept. Deleted files leave on their own after ${KEPT_DAYS} days.`;
+export const STORAGE_READING = "Reading what the Drive holds…";
+
+export const BY_SECTION = "By section";
+export const BY_PERSON = "By who uploaded";
+/** "1,204 files". */
+export const filesWords = (n: number): string => `${count(n)} file${n === 1 ? "" : "s"}`;
+export const EVERYONES_MY_FILES = "Everyone’s My files";
+export const OTHER_PRIVATE = "Other private libraries";
+export const OTHER_PRIVATE_NOTE = "Private libraries you are not in are one line, with no names.";
+export const NOBODY_UPLOADED = "Nothing is uploaded yet.";
+
+export const LIMITS_TITLE = "Limits";
+export const LIMIT_CAP = "The Drive holds up to";
+export const LIMIT_CAP_HINT = "At least 1 GB. Below what is stored, uploads stop until it is under.";
+export const LIMIT_MAX_FILE = "The largest file it takes";
+export const LIMIT_MAX_FILE_HINT = "Between 50 MB and 500 GB.";
+export const LIMIT_UNIT = "GB";
+export const SAVE_LIMITS = "Save limits";
+export const SAVING_LIMITS = "Saving…";
+export const LIMITS_SAVED = "Limits saved.";
+/** What was typed is not a size. */
+export const LIMIT_NOT_A_NUMBER = "Type each limit as a number of GB, like 100 or 2.5.";
+
+export const LOCK_TITLE = "Lock the bucket";
+export const LOCK_RECOMMENDED = "Recommended";
+export const LOCK_TEXT =
+  "A lock stops anything outside Doklin from deleting stored files. Tearing the workspace down asks you to lift it first.";
+export const LOCK_SHOW = "Show me how";
+export const LOCK_INTRO = `Hand this to your agent, with no secret in it. It adds one rule to the workspace’s bucket on Cloudflare: Drive files younger than ${KEPT_DAYS} days can’t be deleted from outside Doklin. Nothing in Doklin changes.`;
+export const COPY_PROMPT = "Copy prompt";
+export const PROMPT_COPIED = "Copied ✓";
+export const BACK = "Back";
+
+/** *Delete everything…* always says it: the worker cannot see a lock. */
+export const WIPE_LOCK_NOTE = `If the bucket has a lock on Drive files, files younger than ${KEPT_DAYS} days stay in it until the lock lets go.`;
+/** The erase's card when a lock held Drive files: the bucket is not empty. */
+export const wipedKeptTitle = (purged: number, kept: number): string =>
+  `Erased ${count(purged)} object${purged === 1 ? "" : "s"} — ${count(kept)} Drive file${kept === 1 ? "" : "s"} stay${kept === 1 ? "s" : ""} in the bucket`;
+export const wipedKeptWhy = (kept: number): string =>
+  `A bucket lock holds ${kept === 1 ? "it" : "them"}. The prompt below lifts the lock, and the bucket empties itself within two days.`;

@@ -1782,7 +1782,7 @@ impl Remote for FakeRemote {
             b.removed.clear();
             b.superadmin = None;
             b.superadmin_token = None;
-            Ok(WipeRound { purged, remaining: false })
+            Ok(WipeRound { purged, ..Default::default() })
         }
     }
 
@@ -3703,8 +3703,9 @@ async fn bind_refused_when_bound() {
 
     // Wipe frees it — and forgets everybody, the superadmin's devices too:
     // binding it again starts from a fresh key traded on the account.
-    let purged = wipe_all(&alice).await.unwrap();
-    assert!(purged >= 1);
+    let wiped = wipe_all(&alice).await.unwrap();
+    assert!(wiped.purged >= 1);
+    assert_eq!(wiped.drive_kept, 0);
     assert!(be.lock().unwrap().bound.is_none());
     assert!(bind_domain(&bob, "Other", "Bob's Mac").await.is_err());
     trade_key(&be, "traded-for-a-fresh-key", "bob@example.com", "Bob");

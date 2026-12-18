@@ -13105,8 +13105,8 @@ await test("drive: what the Drive takes is the superadmin's to set — `limits.d
   assert.equal((await call("/api/settings/drive", { method: "PUT", token: DRIVE_BOT.token, device: null, body: { capBytes: 2_000_000_000 } })).status, 403);
   assert.equal((await call("/api/settings/drive", { token: OWNER })).status, 405);
   // Within bounds, each said in a sentence.
-  const between = "The largest file the Drive takes is set between 50 MB and 500 GB, in bytes.";
-  const atLeast = "The Drive holds at least 1 GB: set its limit to that or more, in bytes.";
+  const between = "The largest file the Drive takes is set between 50 MB and 500 GB.";
+  const atLeast = "The Drive holds at least 1 GB: set its limit to that or more.";
   for (const [body, error] of [
     [{}, "Say maxFileBytes, capBytes or both, in bytes."],
     [{ maxFileBytes: 49_999_999 }, between],

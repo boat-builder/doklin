@@ -35,6 +35,7 @@ export type {
   DrivePlaces,
   DriveRest,
   DriveShare,
+  DriveStorage,
   DriveThumb,
   DriveVersion,
   DriveView,

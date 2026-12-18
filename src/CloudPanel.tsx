@@ -12,6 +12,8 @@
 // this Mac's own wait), the worker's version against this app's, today's
 // requests and the Cloudflare plan, whether the domain tells phones whose app
 // is closed, adding a device, disconnect, and the
+// Drive for its superadmin (DriveCloud.tsx: what it holds, its limits, the
+// bucket lock and its prompt), and the
 // danger zone: erase everything on the domain (which frees it), then the
 // teardown prompt for the agent. Who is in the workspace, their devices and
 // its agents are the workspace menu's (PeopleDialog.tsx).
@@ -49,7 +51,9 @@ import {
   type CloudStatus,
 } from "./cloud";
 import { useDismiss } from "./dismiss";
-import { buildTeardownPrompt } from "./cloudPrompts";
+import { buildBucketLockPrompt, buildTeardownPrompt } from "./cloudPrompts";
+import DriveCloud from "./DriveCloud";
+import * as driveWords from "./driveWords";
 import { RELEASES_PAGE } from "./updater";
 import { backend } from "./backend";
 
@@ -82,7 +86,7 @@ const PLAN_CONFIRM: Record<CloudPlan, string> = {
   free: "Doklin paces sync to stay inside Cloudflare’s free daily requests: big changes may wait until the next day.",
 };
 
-type View = "main" | "wipe" | "teardown";
+type View = "main" | "wipe" | "teardown" | "lock";
 
 export default function CloudPanel({
   root,
@@ -146,7 +150,7 @@ export default function CloudPanel({
   const [wipeInput, setWipeInput] = useState("");
   const [wiping, setWiping] = useState(false);
   // Captured before the wipe: the status is gone once the domain is empty.
-  const [tornDown, setTornDown] = useState<{ domain: string; endpoint: string; purged: number } | null>(null);
+  const [tornDown, setTornDown] = useState<{ domain: string; endpoint: string; purged: number; driveKept: number } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   // Esc steps back out of a drilled-in view, as its back arrow does; a press
@@ -212,8 +216,8 @@ export default function CloudPanel({
     setWiping(true);
     setError(null);
     try {
-      const purged = await domain.wipe(r);
-      setTornDown({ domain: cloud.domain, endpoint, purged });
+      const { purged, driveKept } = await domain.wipe(r);
+      setTornDown({ domain: cloud.domain, endpoint, purged, driveKept });
       setView("teardown");
     } catch (e) {
       setError(errText(e));
@@ -227,17 +231,28 @@ export default function CloudPanel({
       ? `Delete everything on ${cloud?.domain ?? "the domain"}`
       : view === "teardown"
         ? "Tear down"
-        : "Cloud";
+        : view === "lock"
+          ? driveWords.LOCK_TITLE
+          : "Cloud";
 
   let body: React.ReactNode;
   if (view === "teardown" && tornDown) {
-    const prompt = buildTeardownPrompt({ endpoint: tornDown.endpoint });
+    const prompt = buildTeardownPrompt({ endpoint: tornDown.endpoint, driveKept: tornDown.driveKept });
+    // A lock held Drive files through the erase: the bucket is not empty.
+    const kept = tornDown.driveKept;
     body = (
       <>
-        <div className="cloud-card cloud-card--ok" data-testid="wipe-done">
+        <div className={`cloud-card ${kept > 0 ? "cloud-card--attention" : "cloud-card--ok"}`} data-testid="wipe-done">
           <div className="cloud-card-title">
-            Erased {tornDown.purged} object{tornDown.purged === 1 ? "" : "s"} — {tornDown.domain} is empty
+            {kept > 0
+              ? driveWords.wipedKeptTitle(tornDown.purged, kept)
+              : `Erased ${tornDown.purged.toLocaleString("en-US")} object${tornDown.purged === 1 ? "" : "s"} — ${tornDown.domain} is empty`}
           </div>
+          {kept > 0 && (
+            <p className="cloud-hint" data-testid="wipe-kept">
+              {driveWords.wipedKeptWhy(kept)}
+            </p>
+          )}
           <p className="cloud-hint">
             The domain is free for a new workspace, and this Mac has forgotten it. Your folder is
             untouched; other Macs keep their copies and stop syncing.
@@ -293,6 +308,24 @@ export default function CloudPanel({
         </p>
       </>
     );
+  } else if (view === "lock") {
+    const prompt = buildBucketLockPrompt({ endpoint: cloud.endpoint });
+    body = (
+      <>
+        <p className="cloud-hint">{driveWords.LOCK_INTRO}</p>
+        <pre className="cloud-prompt" data-testid="lock-prompt">
+          {prompt}
+        </pre>
+        <div className="modal-buttons">
+          <button className="modal-btn is-primary" data-testid="lock-copy" onClick={() => void copy("lock", prompt)}>
+            {copied === "lock" ? driveWords.PROMPT_COPIED : driveWords.COPY_PROMPT}
+          </button>
+          <button className="modal-btn" onClick={() => setView("main")}>
+            {driveWords.BACK}
+          </button>
+        </div>
+      </>
+    );
   } else if (view === "wipe") {
     body = (
       <>
@@ -302,6 +335,9 @@ export default function CloudPanel({
           Mac stays exactly as it is; other Macs keep their copies but stop syncing. The domain is
           free for a new workspace afterwards — and the worker, bucket and database can then be
           removed from Cloudflare with a prompt you get next.
+        </p>
+        <p className="cloud-hint" data-testid="wipe-lock-note">
+          {driveWords.WIPE_LOCK_NOTE}
         </p>
         <div className="modal-field">
           <div className="modal-field-label">Type the domain to confirm</div>
@@ -688,6 +724,10 @@ export default function CloudPanel({
               </span>
             )}
           </>
+        )}
+
+        {mayOn(cloud, "workspace.manage") && (
+          <DriveCloud root={cloud.root} meId={cloud.meId} onShowLock={() => setView("lock")} />
         )}
 
         {cloud.push.on !== null && (

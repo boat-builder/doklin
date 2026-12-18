@@ -51,8 +51,13 @@ export type DriveHeld = {
 };
 
 /** A note, never a question: one sentence, and at most one thing to do
- *  about it (Show versions, Undo). */
-export type DriveNote = { id: number; text: string; tone: "info" | "error"; action?: { label: string; run: () => void } };
+ *  about it (Show versions, Undo). It leaves at `until`, set when it is
+ *  said, so a later note never keeps an earlier one (and its Undo) up. */
+export type DriveNote = { id: number; text: string; tone: "info" | "error"; action?: { label: string; run: () => void }; until: number };
+
+/** How long a note stays: longer when it offers something to do. */
+const NOTE_MS = 7000;
+const NOTE_WITH_ACTION_MS = 14000;
 
 const EMPTY: DriveHeld = {
   root: null,
@@ -235,7 +240,8 @@ export const driveStore = {
     // Said twice in a row (the panel and the folder both heard of it), it
     // is one note.
     const before = held.notes.filter((n) => n.text !== text);
-    set({ notes: [...before.slice(-2), { id: noteSeq, text, tone, action }] });
+    const until = Date.now() + (action ? NOTE_WITH_ACTION_MS : NOTE_MS);
+    set({ notes: [...before.slice(-2), { id: noteSeq, text, tone, action, until }] });
   },
   /** A failure, in its own sentence. */
   fail(e: unknown): void {
