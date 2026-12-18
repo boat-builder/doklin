@@ -469,6 +469,11 @@ async fn a_change_cut_off_is_sent_again_marked_and_a_refusal_with_a_code_is_hand
     });
     assert!(matches!(drive.read::<DriveFileInfo>("drive/files/d-1").await, Ok(Told::Done(_))));
     assert_eq!(wire.with(|fake| fake.again.len()), 1);
+    // What is not there is a refusal the apps tell by its code.
+    let told = drive.read::<DriveListing>("spaces/s-gone/drive/list?folder=").await;
+    let Ok(Told::Refused(refusal)) = told else { panic!("{:?}", told) };
+    assert_eq!((refusal.status, refusal.code.as_str()), (404, "gone"));
+    assert!(refusal.error.starts_with("That isn't in the Drive any more"));
 }
 
 #[test]

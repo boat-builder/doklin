@@ -388,6 +388,15 @@ pub struct Refusal {
     pub body: Value,
 }
 
+/// The worker's one `404` for whatever is not there or cannot be opened
+/// (docs/drive-plan.md): the apps tell it by its code, `gone`, and say this.
+/// src/driveWords.ts `GONE` ⇄ this, change both.
+const GONE: &str = "That isn't in the Drive any more: it was moved or deleted, or you can no longer open it.";
+
+fn gone() -> Refusal {
+    Refusal { status: 404, code: "gone".to_string(), error: GONE.to_string(), body: Value::Object(Default::default()) }
+}
+
 /// A command's answer: what was asked for, or the worker's refusal of it.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -804,9 +813,7 @@ impl<W: DriveWire> Drive<W> {
             DriveError::Remote(RemoteError::Offline(_)) => {
                 format!("Couldn't reach {}. Check the connection and try again.", self.domain)
             }
-            DriveError::Remote(RemoteError::NotFound) => {
-                "That isn't in the Drive any more: it was moved or deleted, or you can no longer open it.".to_string()
-            }
+            DriveError::Remote(RemoteError::NotFound) => GONE.to_string(),
             DriveError::Remote(other) => super::flows::describe(&self.domain, other.into()),
         }
     }
@@ -860,6 +867,7 @@ impl<W: DriveWire> Drive<W> {
         match answer {
             Ok(value) => serde_json::from_value(value).map(Told::Done).map_err(|_| not_a_worker(&self.domain)),
             Err(DriveError::Refused(refusal)) => Ok(Told::Refused(refusal)),
+            Err(DriveError::Remote(RemoteError::NotFound)) => Ok(Told::Refused(gone())),
             Err(other) => Err(self.describe(other)),
         }
     }
@@ -939,6 +947,7 @@ impl<W: DriveWire> Drive<W> {
         let (head, sha256) = match self.fetch(&path, &partial, Some((file, n)), true).await {
             Ok(got) => got,
             Err(DriveError::Refused(refusal)) => return Ok(Told::Refused(refusal)),
+            Err(DriveError::Remote(RemoteError::NotFound)) => return Ok(Told::Refused(gone())),
             Err(other) => return Err(self.describe(other)),
         };
         let damaged = || {

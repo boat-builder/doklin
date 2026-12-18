@@ -39,6 +39,7 @@ import {
   type DriveVersionsPage,
 } from "../drive";
 import type { DriveLimits } from "../../cloud-worker/src/wire";
+import { GONE } from "../driveWords";
 import { Refused, ask, askJson, refused, send, sendBytes } from "./http";
 import { shareId } from "./workspace";
 
@@ -69,6 +70,8 @@ const q = (pairs: Record<string, string | number | undefined | null>): string =>
 function drivesOwn(e: unknown): unknown {
   if (e instanceof Refused && e.status >= 400 && e.status < 500) {
     const code = e.body.code;
+    // The worker's one 404 for what is not there or cannot be opened.
+    if (e.status === 404 && code === undefined) return new DriveRefused(404, "gone", GONE, e.body);
     if (typeof code === "string" && code !== "stale" && code !== "id_taken") {
       return new DriveRefused(e.status, code, e.message, e.body);
     }
