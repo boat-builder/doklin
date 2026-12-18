@@ -127,8 +127,8 @@ public final class DriveCommentsModel {
     /// then on, where the file's own `threads` is the folder's last word.
     public var openCount: Int? { threads.map { Self.open($0).count } }
 
-    static func open(_ threads: [DriveThread]) -> [DriveThread] { threads.filter { $0.resolved == nil } }
-    static func resolved(_ threads: [DriveThread]) -> [DriveThread] { threads.filter { $0.resolved != nil } }
+    nonisolated static func open(_ threads: [DriveThread]) -> [DriveThread] { threads.filter { $0.resolved == nil } }
+    nonisolated static func resolved(_ threads: [DriveThread]) -> [DriveThread] { threads.filter { $0.resolved != nil } }
 
     /// Read the threads: when the half shows, and when its person asks.
     public func load() async {
@@ -241,7 +241,7 @@ public final class DriveCommentsModel {
 
     /// `threads` with `comment` at the end of `thread`, or as a new thread
     /// on `version` after the others when no thread has that id.
-    static func adding(_ comment: DriveComment, to thread: String, version: Int, in threads: [DriveThread]) -> [DriveThread] {
+    nonisolated static func adding(_ comment: DriveComment, to thread: String, version: Int, in threads: [DriveThread]) -> [DriveThread] {
         guard let at = threads.firstIndex(where: { $0.id == thread }) else {
             return threads + [DriveThread(id: thread, version: version, resolved: nil, comments: [comment])]
         }
@@ -254,7 +254,7 @@ public final class DriveCommentsModel {
     }
 
     /// `threads` with `thread` as it is now, in its place.
-    static func replacing(_ thread: DriveThread, in threads: [DriveThread]) -> [DriveThread] {
+    nonisolated static func replacing(_ thread: DriveThread, in threads: [DriveThread]) -> [DriveThread] {
         threads.map { $0.id == thread.id ? thread : $0 }
     }
 }
