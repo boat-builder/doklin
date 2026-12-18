@@ -256,7 +256,7 @@ for (const theme of ["light", "dark"]) {
   await page.click('[data-testid="drive-details-share"]');
   await page.click('[data-testid="drive-share-stop-u-maya"]');
   const stop = await text(page, '[data-testid="drive-share-stop"]');
-  step(`${theme}: stopping asks`, stop.includes("Stop sharing pricing.pdf with Maya?") && stop.includes("Versions she uploaded stay in each file’s history."));
+  step(`${theme}: stopping asks`, stop.includes("Stop sharing pricing.pdf with Maya?") && stop.includes("Versions they uploaded stay in each file’s history."));
   await shot(page, tag("share-stop"));
   await page.click('[data-testid="drive-share-stop"] >> text=Cancel');
   await page.keyboard.press("Escape");
@@ -296,6 +296,19 @@ for (const theme of ["light", "dark"]) {
   const { page } = await open("?old=1");
   step("an old worker: the sentence", (await text(page, '[data-testid="drive-needs-worker"]')) === "Update this workspace's worker to use the Drive." && (await page.locator('[data-testid="drive-main-needs-worker"]').count()) === 1);
   await shot(page, "needs-worker");
+  await page.close();
+}
+
+/* The place a tab was last in is gone: Library, and why. */
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.addInitScript(() =>
+    sessionStorage.setItem("doklin:drive-spot", JSON.stringify({ "/Boat Builder": { at: "folder", space: "s-gone", folder: "f-gone" } })),
+  );
+  await page.goto(BASE);
+  await page.waitForSelector(item("Brand"));
+  step("a gone place: Library", (await text(page, ".drive-trail")).replace(/\s+/g, " ") === "Library");
+  step("a gone place: says why", (await note(page)).includes("The folder you were in isn't there any more, or you can no longer open it, so here is Library."));
   await page.close();
 }
 

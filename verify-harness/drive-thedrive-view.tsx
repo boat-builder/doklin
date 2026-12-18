@@ -147,7 +147,8 @@ teaser.deletedBy = ME;
 /* ---------- The Drive, in memory ---------- */
 
 const plain = ({ versions: _v, deletedWith: _w, ...f }: Row): DriveFile => ({ ...f, thumb: f.thumb });
-const gone = (what: string) => new DriveRefused(404, "", `${what} is not there.`, {});
+// The worker's one 404, as both backends hand it over.
+const gone = () => new DriveRefused(404, "gone", "That isn't in the Drive any more: it was moved or deleted, or you can no longer open it.", {});
 const liveFolder = (f: { deletedAt?: number }) => f.deletedAt === undefined;
 const trailOf = (folderId: string) => {
   const trail: { id: string; name: string }[] = [];
@@ -239,7 +240,7 @@ const drive: DriveBackend = {
   list: async (_r, space, inFolder, after) => {
     await wait(60);
     const at = inFolder ? folders.get(inFolder) : null;
-    if (inFolder && !at) throw gone("That folder");
+    if (inFolder && !at) throw gone();
     const deleted = at?.deletedAt !== undefined;
     const all = [...files.values()].filter((f) => f.space === space && f.folder === inFolder && (deleted ? f.deletedWith !== undefined : f.deletedAt === undefined)).sort((a, b) => a.name.localeCompare(b.name));
     const from = typeof after === "number" ? after : 0;
@@ -264,7 +265,7 @@ const drive: DriveBackend = {
   },
   file: async (_r, _space, fileId) => {
     const f = files.get(fileId);
-    if (!f) throw gone("That file");
+    if (!f) throw gone();
     return { file: plain(f), trail: trailOf(f.folder), usedIn: [], links: [] };
   },
   versions: async (_r, _space, fileId) => {

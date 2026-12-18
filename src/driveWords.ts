@@ -11,6 +11,12 @@ import { DELETED_KEPT_MS } from "../cloud-worker/src/layout";
 import type { DriveKind } from "./drive";
 import { bytes } from "./usageWords";
 
+/** The worker's one `404`, refused with the code `gone` (engine/src/cloud/
+ *  drive.rs `GONE` ⇄ this, change both). */
+export const GONE = "That isn't in the Drive any more: it was moved or deleted, or you can no longer open it.";
+/** A Drive tab came back to a place that is gone, and shows Library. */
+export const PLACE_GONE = "The folder you were in isn't there any more, or you can no longer open it, so here is Library.";
+
 /** A size as the Drive says it: "24 KB", "1.4 GB". */
 export const sizeWords = (n: number): string => bytes(n);
 
