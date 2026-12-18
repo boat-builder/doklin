@@ -724,6 +724,9 @@ public struct DriveUploadJob: Codable, Equatable, Hashable, Sendable, Identifiab
     public let ifRev: Int?
     public let keepBoth: Bool
     public let restore: Bool
+    /// The id the new file is to have, once the domain answered the start
+    /// (*Files in notes*): what a note links to while it uploads.
+    public let reserved: String?
     public let state: State
     /// Bytes the domain holds, and those on their way.
     public let sent: Int
@@ -733,7 +736,7 @@ public struct DriveUploadJob: Codable, Equatable, Hashable, Sendable, Identifiab
 
     public static func == (a: Self, b: Self) -> Bool {
         a.id == b.id && a.state == b.state && a.sent == b.sent && a.stalled == b.stalled && a.question == b.question
-            && a.error == b.error && a.name == b.name && a.file == b.file && a.folder == b.folder
+            && a.error == b.error && a.name == b.name && a.file == b.file && a.folder == b.folder && a.reserved == b.reserved
     }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -1112,14 +1115,17 @@ public struct DriveClient: Sendable {
     }
 
     /// Add an upload of the file at `path` (a copy `DriveStaging` made).
-    public func upload(path: URL, aim: DriveAim) async throws -> DriveUploadJob {
-        try await Engine.shared.call(
+    /// `reserve`: a file put into a note, started with the domain before
+    /// the answer, which then says the id the new file will have
+    /// (`reserved`); a refusal of the start is thrown (`DriveRefused`).
+    public func upload(path: URL, aim: DriveAim, reserve: Bool = false) async throws -> DriveUploadJob {
+        try await told(
             "cloud_drive_upload",
             [
-                "root": .string(root), "space": .string(aim.space), "path": .string(path.path),
+                "space": .string(aim.space), "path": .string(path.path),
                 "file": .optional(aim.file), "folder": aim.file == nil ? .string(aim.folder ?? "") : .null,
                 "name": .optional(aim.name), "ifRev": Self.number(aim.ifRev),
-                "keepBoth": Self.flag(aim.keepBoth), "restore": Self.flag(aim.restore),
+                "keepBoth": Self.flag(aim.keepBoth), "restore": Self.flag(aim.restore), "reserve": Self.flag(reserve),
             ]
         )
     }

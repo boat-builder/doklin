@@ -176,7 +176,10 @@ class Uploads {
     for (const cb of this.listeners) cb(list);
   }
 
-  add(source: DriveSource, aim: DriveAim): DriveUploadJob {
+  /** Add an upload. `reserve` (a file put into a note) starts it with the
+   *  domain first, so the job says the id the new file will have; a
+   *  refusal of the start is thrown. */
+  async add(source: DriveSource, aim: DriveAim, reserve = false): Promise<DriveUploadJob> {
     if (!(source.handle instanceof File)) throw new Error("That file isn't in this browser.");
     const file = source.handle;
     const job: Job = {
@@ -201,6 +204,10 @@ class Uploads {
       stop: null,
       waitMs: RETRY_MS,
     };
+    if (reserve) {
+      if (aim.file !== undefined) throw new Error("Only a new file is reserved an id.");
+      await this.start(job);
+    }
     this.jobs.push(job);
     this.tell(true);
     this.go();
@@ -336,6 +343,24 @@ class Uploads {
     }
   }
 
+  /** Start the job's upload with the domain; the file when its bytes are
+   *  its current version's already. A new file's id is the job's from its
+   *  first start (`reserved`): a start over asks for it again. */
+  private async start(job: Job): Promise<DriveFile | null> {
+    const t = job.told;
+    const answer = await json<{ upload?: Started & { received: number[]; file: string }; unchanged?: boolean; file?: DriveFile }>(
+      "POST",
+      `${d(t.space)}/uploads`,
+      { ...this.aim(job), size: t.size, ...(t.file === undefined && t.reserved !== undefined ? { id: t.reserved } : {}) },
+    );
+    if (answer.unchanged && answer.file) return answer.file;
+    if (!answer.upload) throw new Error("The domain answered something a Doklin worker does not send.");
+    job.upload = { id: answer.upload.id, partBytes: answer.upload.partBytes, parts: answer.upload.parts };
+    job.landed = new Map((answer.upload.received ?? []).map((n) => [n, this.partLen(job, n)]));
+    if (t.file === undefined) t.reserved = answer.upload.file;
+    return null;
+  }
+
   /** Start (or find) the upload, send the parts it is missing, commit it. */
   private async through(job: Job, signal: AbortSignal): Promise<DriveCommitted> {
     const t = job.told;
@@ -352,15 +377,8 @@ class Uploads {
       const { upload } = await json<{ upload: { received: number[] } }>("GET", `${D}/uploads/${at(job.upload.id)}`);
       job.landed = new Map(upload.received.map((n) => [n, this.partLen(job, n)]));
     } else {
-      const answer = await json<{ upload?: Started & { received: number[] }; unchanged?: boolean; file?: DriveFile }>(
-        "POST",
-        `${D}/uploads`,
-        { ...this.aim(job), size: t.size },
-      );
-      if (answer.unchanged && answer.file) return { file: answer.file, created: false, unchanged: true, usedIn: [] };
-      if (!answer.upload) throw new Error("The domain answered something a Doklin worker does not send.");
-      job.upload = { id: answer.upload.id, partBytes: answer.upload.partBytes, parts: answer.upload.parts };
-      job.landed = new Map((answer.upload.received ?? []).map((n) => [n, this.partLen(job, n)]));
+      const unchanged = await this.start(job);
+      if (unchanged) return { file: unchanged, created: false, unchanged: true, usedIn: [] };
     }
     for (;;) {
       await this.parts(job, signal);
@@ -573,7 +591,7 @@ export function driveOf(limits: () => DriveLimits | undefined, workspace: () => 
       uploadedListeners.add(cb);
       return () => uploadedListeners.delete(cb);
     },
-    upload: async (root, source, aim) => uploadsOf(root).add(source, aim),
+    upload: (root, source, aim, reserve) => uploadsOf(root).add(source, aim, reserve),
     pause: async (root, id, paused) => uploadsOf(root).pause(id, paused),
     cancel: (root, id) => uploadsOf(root).cancel(id),
     answer: async (root, id, answer) => uploadsOf(root).answer(id, answer),

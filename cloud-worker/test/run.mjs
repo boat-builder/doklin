@@ -11852,6 +11852,34 @@ await test("drive: an upload is a new file — started, its bytes piped to R2 un
   assert.equal((await owner("/uploads", { method: "POST", body: { file: "d-000000000000", size: 5 } })).status, 404);
 });
 
+await test("drive: a new file's id is reserved at the start — a start over that names it keeps it while the person's earlier upload holds it, anybody else's and a held one get a new id, and the commit's file has it", async () => {
+  const bytes = bytesOf("a picture dropped into a note");
+  const first = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "shot.png", size: bytes.length, keepBoth: true } })).json.upload;
+  // Started over (the file changed on the device): the same id, then the first dropped.
+  const again = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "shot.png", size: bytes.length, keepBoth: true, id: first.file } });
+  assert.equal(again.status, 201, again.text);
+  assert.equal(again.json.upload.file, first.file);
+  assert.notEqual(again.json.upload.id, first.id);
+  const hers = (await alice("/uploads", { method: "POST", body: { folder: BRAND.id, name: "x.png", size: bytes.length, id: first.file } })).json.upload;
+  assert.notEqual(hers.file, first.file, "only its own person's upload keeps an id");
+  await alice(`/uploads/${hers.id}`, { method: "DELETE" });
+  assert.equal((await owner(`/uploads/${first.id}`, { method: "DELETE" })).status, 204);
+  await sendParts(owner, again.json.upload, bytes);
+  const done = await driveCommit(owner, again.json.upload.id, bytes);
+  assert.equal(done.status, 201, done.text);
+  assert.equal(done.json.file.id, first.file);
+  const held = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "other.png", size: bytes.length, id: first.file } })).json.upload;
+  assert.notEqual(held.file, first.file, "a file has it");
+  await owner(`/uploads/${held.id}`, { method: "DELETE" });
+  const gone = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "other.png", size: bytes.length, id: "d-0123456789ab" } })).json.upload;
+  assert.notEqual(gone.file, "d-0123456789ab", "an id nobody's upload holds is never taken");
+  await owner(`/uploads/${gone.id}`, { method: "DELETE" });
+  for (const body of [{ file: first.file, size: 5, id: first.file }, { folder: BRAND.id, name: "x.png", size: 5, id: "f-nope" }]) {
+    assert.equal((await owner("/uploads", { method: "POST", body })).status, 400, JSON.stringify(body));
+  }
+  await owner(`/files/${first.file}`, { method: "DELETE" });
+});
+
 await test("drive: files and folders of one folder share its names — an upload under a folder's name and a folder under a file's are 409, and “Keep both” takes the first number that is free", async () => {
   const bytes = bytesOf("a file called as a folder is");
   const onFolder = await owner("/uploads", { method: "POST", body: { folder: "", name: "BRAND", size: bytes.length } });
@@ -12236,7 +12264,7 @@ await test("drive: bytes are served with ranges, by the worker's own type for th
     ["scan.heic", "image/heic", "inline", "sandbox; default-src 'none'"],
     ["page.html", "text/plain; charset=utf-8", "attachment", "sandbox; default-src 'none'"],
     ["notes.md", "text/markdown; charset=utf-8", "attachment", "sandbox; default-src 'none'"],
-    ["song.mp3", "audio/mpeg", "attachment", "sandbox; default-src 'none'"],
+    ["song.mp3", "audio/mpeg", "inline", "sandbox; default-src 'none'"],
     ["mock.fig", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
     ["data.xyz", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
     ["README", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
@@ -12249,7 +12277,7 @@ await test("drive: bytes are served with ranges, by the worker's own type for th
   const shown = Object.fromEntries((await owner("/list?folder=")).json.files.map((f) => [f.name, [f.type, f.kind, f.view]]));
   assert.deepEqual(
     [shown["photo.JPG"], shown["paper.pdf"], shown["clip.mp4"], shown["scan.heic"], shown["page.html"], shown["song.mp3"], shown["mock.fig"], shown["data.xyz"], shown.README],
-    [["jpg", "image", "image"], ["pdf", "pdf", "pdf"], ["mp4", "video", "video"], ["heic", "image", "preview"], ["html", "text", "none"], ["mp3", "audio", "none"], ["fig", "design", "none"], ["xyz", "file", "none"], ["", "file", "none"]],
+    [["jpg", "image", "image"], ["pdf", "pdf", "pdf"], ["mp4", "video", "video"], ["heic", "image", "preview"], ["html", "text", "none"], ["mp3", "audio", "audio"], ["fig", "design", "none"], ["xyz", "file", "none"], ["", "file", "none"]],
   );
   // A name that is not ASCII is said both ways.
   const named = await bytesAt(await put("Entwürfe “final”.png", one));

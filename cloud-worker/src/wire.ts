@@ -455,7 +455,7 @@ export type DriveKind =
 
 /** How the viewer shows a Drive file: `preview` by its larger thumbnail,
  *  `none` by its thumbnail or icon, with Download. */
-export type DriveView = "image" | "preview" | "svg" | "pdf" | "video" | "none";
+export type DriveView = "image" | "preview" | "svg" | "pdf" | "video" | "audio" | "none";
 
 /** A version's thumbnail: `none` its type has none, or it is past the size;
  *  `self` an SVG the apps draw themselves; `pending` not made yet; `made`;

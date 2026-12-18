@@ -191,6 +191,10 @@ export type DriveUploadJob = {
   ifRev?: number;
   keepBoth: boolean;
   restore: boolean;
+  /** The id the new file is to have, once the domain answered the start
+   *  of an upload aimed by name (*Files in notes*): what a note links to
+   *  while it uploads. A start over may be answered another, said here. */
+  reserved?: string;
   state: "waiting" | "uploading" | "paused" | "asking" | "failed";
   /** Bytes the domain holds, and those on their way. */
   sent: number;

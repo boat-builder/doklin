@@ -621,7 +621,7 @@ arrived damaged and was not saved.
 ## Uploading
 
 ```
-POST D/uploads  {file} | {folder, name}, size, sha256?, ifRev?, force?, keepBoth?, restore? →
+POST D/uploads  {file} | {folder, name, id?}, size, sha256?, ifRev?, force?, keepBoth?, restore? →
      201 {upload} | 200 {unchanged: true, file} | a refusal (Replacing a file)
 PUT  D/uploads/<id>/parts/<n>  bytes, Content-Length → {n, received}
 GET  D/uploads/<id>  {upload}: `received` is what to skip when resuming
@@ -679,6 +679,15 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   says the same.
 - The first upload to a My files makes its space as `PUT /api/spaces/private`
   does.
+- **A new file's id is reserved at the start**: `upload.file` is the id the
+  file has once its upload commits as a new file, so a note can link to it
+  while it uploads (*Files in notes*). A start over (the file changed on the
+  device, or the upload is gone) sends `id`, the id an earlier start
+  answered; it is kept while an upload of the same person in the section
+  holds it and no file has it, else a new one is minted and the answer says
+  which. The device starts the new upload before it drops the old one. A
+  commit that becomes a version of another file (*Replace*) answers that
+  file's id.
 
 ## Downloads
 
@@ -1032,7 +1041,7 @@ client holds one icon per `kind` and one viewer per `view`.
 | `pdf` | `pdf` | none | `pdf`: drawn by the app, never framed |
 | `mp4` `mov` `webm` | `video` | Media Transformations, one frame | `video` |
 | `m4v` `avi` `mkv` | `video` | none | `none` |
-| `mp3` `wav` `m4a` `aac` `flac` `ogg` | `audio` | none | `none` |
+| `mp3` `wav` `m4a` `aac` `flac` `ogg` | `audio` | none | `audio`: played in place |
 | `fig` `sketch` `psd` `ai` `eps` `xd` `indd` | `design` | none | `none` |
 | `doc` `docx` `pages` `rtf` `txt` `md` `html` | `text` | none | `none` |
 | `xls` `xlsx` `numbers` `csv` | `sheet` | none | `none` |
@@ -1181,6 +1190,10 @@ client holds one icon per `kind` and one viewer per `view`.
   each browser, has no page rail or find of ours, and cannot sit under the
   viewer's bar and beside the comments. So no Drive bytes are ever framed.
   The iPhone keeps Quick Look for PDF.
+- **`audio`**: the kind's tile, the name, and a player under it: play and
+  pause (Space, K), the position, back and on 10 seconds (J, L), mute (M),
+  speed. A file the player cannot play is `none`'s card, with "This Mac
+  can't play song.flac." On the iPhone Apple's own controls.
 - **`video`**: its preview as the poster, playing as it opens, with the
   sound as it was last left. Play and pause (Space, K), the position, back
   and on 10 seconds (J, L), mute (M), speed (1, 1.5, 2, 0.5), loop, full
@@ -1335,9 +1348,9 @@ drive: {maxFileBytes, capBytes, partBytes}
   `doklin` takes a Drive link wherever a `doklin drive` command names a
   file; one given to a document's command, and a document's link given to a
   Drive command, are exit `2` with a sentence naming the other command.
-- Pictures in notes (`![logo](link)`, phase 18) and what a published page may
-  fetch (phase 19) get their own design passes; nothing here serves Drive
-  bytes without a sign-in or a link somebody made.
+- A Drive file put into a note (`![logo](link)`) is *Files in notes*; what a
+  published page may fetch (phase 19) gets its own design pass. Nothing
+  here serves Drive bytes without a sign-in or a link somebody made.
 
 ## Comments (phase 15)
 
@@ -1419,6 +1432,91 @@ DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every commen
   document's removed comment does.
 - `POST /api/notifications/mentions` passes over a `d-` id: a Drive file's
   mentions are the worker's to tell.
+
+## Files in notes (phase 18)
+
+A Drive file shows in a note in one of two forms, and the markdown says
+which, so a person, the iPhone, `doklin` and an agent all read the same
+text. Nobody has to write markdown: every way in below writes it.
+
+- **Link**: `[logo.svg](<Copy link>)`, the chip of *Links*, inside a
+  sentence.
+- **Embed**: `![logo.svg](<Copy link>)` alone in its paragraph: a block in
+  the note. What it shows is the file's `view` (the table below). A `!`
+  link inside a sentence shows as a chip: an embed is always a block. An
+  agent switches the form by adding or removing the `!`.
+- The words are the file's name; a rename rewrites them as a link's are
+  (*Links*). An embed is a link for every rule of *Links*: its record in the
+  sidecar, *Used in* (`linksIn` ⇄ the engine's `links_in` take a picture
+  whose address is a Drive link, and no other picture; `links-fixture.json`
+  `written`), Following it opens the viewer. `&v=<n>` pins it.
+- Resizing an embed by its corner keeps Crepe's ratio, written in the
+  link's title as Crepe writes a picture's. Nothing else is written.
+
+| `view` | In the note | Click |
+| --- | --- | --- |
+| `image` | The picture at its own size, never wider than the column. Animated GIF and WebP move; under Reduce motion a still, moving on hover | Viewer |
+| `preview` (HEIC, TIFF) | The larger thumbnail, tagged "Preview" on hover | Viewer |
+| `svg` | Drawn as an `<img>`, never inline and never framed | Viewer |
+| `video` | A player in place: the preview as its poster with a play mark, the length once known; play, scrub, time, mute, speed, full screen. Never plays by itself, one plays at a time. ⤢ opens the viewer | Plays |
+| `audio` | One line: play, the name, a scrub bar, the time, speed | Plays |
+| `pdf` | One page at the column's width, "Page 1 of 24" and ‹ › to turn pages in place (pdf.js on the Mac and the web, PDFKit on the iPhone); never a scrolling frame | Viewer at that page |
+| `none`, a video this device cannot play | **The file card**: the kind's tile (its icon, its colour, the extension), the name, "Figma file · 24 MB · v5 · Maya, 2 h ago", **Open** (the Mac, in its app) and **Download** | Viewer |
+
+- Icons are Doklin's own line icons per kind, one colour per kind, the
+  extension on the tile; never another company's logo. A kind is named by
+  its words ("Figma file" is the kind's name and the extension).
+- **The hover bar** over an embed: **Link | Preview** (**Link | Card** where
+  the view has no preview), which writes or removes the `!`; Open in viewer,
+  Copy link, Show in Drive.
+- **Versions.** An embed without `v` shows the newest version: a new
+  version shows in every note with no edit. One whose newest version the
+  reader has not opened has the Drive's dot, and the hover bar says "Maya
+  uploaded version 6". A pinned embed shows its version with a "v1" tag,
+  and "A newer version exists".
+- **States.** Loading: the small thumbnail at once, then the larger, then
+  the file. Offline: the Mac's cached copy, else the thumbnail, else the
+  card with "Offline". In Recently deleted: the card with "Maya deleted
+  this file 2 days ago" and **Restore**. Not there for this reader: the
+  card with "This file can't be opened. It was deleted, or it isn't shared
+  with you." Uploading: below.
+- Size: a picture, a video and a PDF page fill up to the column at their own
+  ratio; the card and the audio line have one size each.
+
+**Getting a file in** (each writes an embed on an empty line, a chip in a
+sentence):
+
+- **Dragged from the Drive** onto the note.
+- **A Copy link pasted.** ⌘Z right after turns the embed into a chip (the
+  paste is two steps of the history).
+- **A file dropped or pasted from another app**, a screenshot among them:
+  uploaded to the Drive and embedded. It goes to the note's section, in the
+  Drive folder at the path of the note's folder there (`Library/Marketing/
+  plan.md` → Library's Drive, `Marketing`), each folder made when missing;
+  a name taken there is kept beside it as *Keep both* does (`keepBoth`), so
+  a note never makes a version of another file. The upload starts before
+  the embed is written, so the note links to the reserved id at once
+  (*Uploading*); the block shows the local copy and "Uploading 12 of 48
+  MB", with Pause and Cancel as the tray has. A refused start (a limit)
+  writes nothing and says the worker's sentence. Cancel removes the block.
+  A start over answered another id rewrites the open note's link.
+- **Without dragging**: the slash menu's "Image, video or file" (found by
+  image, video, file, pdf, drive too), the block handle's + and ⌘⇧U open a
+  picker at the caret. **Drive**: a search box, Recent, then the sections
+  and their folders, with thumbnails; Enter or a click embeds, ⌥ or
+  "Insert as link" writes a chip. **Upload**: "Choose files…" or a drop,
+  "Uploads to Library / Marketing" (the note's place, as a drop) with
+  **Change**.
+- **The iPhone and iPad**: a **+** in the bar above the keyboard offers
+  Photos, Camera, Files and Drive; the first three upload as a drop does,
+  Drive opens the picker as a sheet.
+
+- The iPhone reads an embed natively in its reader (`Block.driveEmbed`),
+  and its editor (`src/ios-editor/`) draws the Mac's blocks, its
+  `backend.drive` answered by the app over the editor's bridge, the bytes
+  from the app's own scheme as a note's pictures are.
+- These words are the apps' own (`src/driveWords.ts` ⇄ `DriveWords.swift`:
+  **change both**).
 
 ## The sweep, erasing and the wipe
 
@@ -1558,7 +1656,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 15 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
 | 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list; the engine's comment commands | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/`; `engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs` |
 | 17 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
-| 18 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
+| 18 | Files in notes | *Files in notes*; `view: audio` and the viewers' audio; the reserved id (*Uploading*) | `driveTypes.ts`, `driveUploads.ts`, `noteLinks.ts` ⇄ `engine/src/links/written.rs`; `engine/src/cloud/drive_uploads.rs`, `src/web/drive.ts`; the editor (`src/driveEmbed*.ts`), the viewer; `ios/Doklin/`, `Markdown/Block.swift`, `src/ios-editor/` |
 | 19 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
 | 20 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |
 

@@ -854,7 +854,7 @@ pub(crate) async fn cloud_drive_share_restore(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn cloud_drive_upload(
+pub(crate) async fn cloud_drive_upload(
     app: AppHandle,
     root: String,
     space: String,
@@ -865,8 +865,9 @@ pub(crate) fn cloud_drive_upload(
     if_rev: Option<u64>,
     keep_both: Option<bool>,
     restore: Option<bool>,
-) -> Result<UploadJob, String> {
-    cloud::cloud_drive_upload(&core(&app)?, root, space, path, file, folder, name, if_rev, keep_both, restore)
+    reserve: Option<bool>,
+) -> Result<Told<UploadJob>, String> {
+    cloud::cloud_drive_upload(&core(&app)?, root, space, path, file, folder, name, if_rev, keep_both, restore, reserve).await
 }
 
 #[tauri::command]

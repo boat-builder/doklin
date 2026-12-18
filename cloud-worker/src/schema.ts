@@ -747,6 +747,8 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS drive_uploads_touched ON drive_uploads(touched_at)`,
       // A section's uploads, for when it is erased.
       `CREATE INDEX IF NOT EXISTS drive_uploads_space ON drive_uploads(space_id)`,
+      // The file id a new file's upload reserved, asked again by a start over.
+      `CREATE INDEX IF NOT EXISTS drive_uploads_file ON drive_uploads(file)`,
       `CREATE TABLE IF NOT EXISTS drive_parts (
          upload TEXT NOT NULL,
          n      INTEGER NOT NULL,

@@ -39,7 +39,8 @@ const TYPES: ReadonlyMap<string, Type> = new Map([
   ...of("pdf", "pdf", null, { pdf: "application/pdf" }),
   ...of("video", "video", "media", { mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm" }),
   ...of("video", "none", null, { m4v: "video/x-m4v", avi: "video/x-msvideo", mkv: "video/x-matroska" }),
-  ...of("audio", "none", null, {
+  // Played in place: the viewer's player, and a note's one-line player.
+  ...of("audio", "audio", null, {
     mp3: "audio/mpeg",
     wav: "audio/wav",
     m4a: "audio/mp4",

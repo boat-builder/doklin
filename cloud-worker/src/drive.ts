@@ -41,7 +41,7 @@
 //   POST   D/links/words             {file, from, to, after?} → {rewritten, left, next?, skipped?}: the
 //                                    next round of a rename's links (driveUsedIn.ts)
 //   POST   D/seen                    {file, version} → 204: the caller opened that version
-//   POST   D/uploads                 {file} | {folder, name}, size, sha256?, ifRev?, keepBoth?,
+//   POST   D/uploads                 {file} | {folder, name, id?}, size, sha256?, ifRev?, keepBoth?,
 //                                    restore? → 201 {upload} | 200 {unchanged: true, file}
 //   GET    D/uploads/<id>            {upload}: `received` is what a resume skips
 //   PUT    D/uploads/<id>/parts/<n>  bytes, Content-Length → {n, received}
@@ -449,7 +449,12 @@ async function route(
       if (size instanceof Refusal) return size;
       const asked = askedOf(body, false);
       if (asked instanceof Refusal) return asked;
-      const started = await startUpload(env, db, section, caller, claim, size, asked);
+      // The id an earlier start of the same upload was answered (*Files in
+      // notes*): a note links to it already.
+      if (body.id !== undefined && ("file" in claim || typeof body.id !== "string" || !DRIVE_FILE_ID_RE.test(body.id))) {
+        return new Refusal(400, "id is the file id an earlier start of this upload was answered, for a new file.");
+      }
+      const started = await startUpload(env, db, section, caller, claim, size, asked, Date.now(), body.id as string | undefined);
       if (started instanceof Refusal) return started;
       return "upload" in started ? json(started, 201) : json({ unchanged: true, file: toFile(started.unchanged, caller) });
     }

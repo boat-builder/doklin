@@ -332,14 +332,24 @@ export async function startUpload(
   size: number,
   asked: Asked,
   now = Date.now(),
+  reserved?: string,
 ): Promise<{ upload: DriveUpload } | { unchanged: FileRow } | Refusal> {
   const decided = await ready(env, db, section, caller, claim, size, asked, now);
   if (decided instanceof Refusal) return decided;
   if (decided.kind === "unchanged") return { unchanged: decided.file };
 
   // The key is fixed here: the file the upload is aimed at, and its own id.
+  // A new file's id is reserved by it from now (*Files in notes*): a start
+  // over keeps it while an earlier upload of the same person holds it.
   const aimed = "file" in claim;
-  const file = decided.kind === "version" ? decided.file.id : aimed ? claim.file : newDriveFileId();
+  const file =
+    decided.kind === "version"
+      ? decided.file.id
+      : aimed
+        ? claim.file
+        : reserved !== undefined && (await stillReserved(db, section, caller, reserved))
+          ? reserved
+          : newDriveFileId();
   const id = newVersionId();
   const multipart = await bucketOf(env).createMultipartUpload(driveKey(`${file}/${id}`));
   await db
@@ -350,6 +360,20 @@ export async function startUpload(
     .bind(id, section.space, file, aimed ? "" : claim.folder, aimed ? "" : claim.name, size, asked.sha256 ?? null, multipart.uploadId, caller.id, now)
     .run();
   return { upload: toUpload({ id, file, size, state: "open" }, []) };
+}
+
+/** Whether `file` is an id one of the caller's uploads in this section
+ *  holds for a new file, and no file has it. */
+async function stillReserved(db: D1Database, section: DriveSection, caller: DriveCaller, file: string): Promise<boolean> {
+  const held = await db
+    .prepare(
+      `SELECT 1 AS held FROM drive_uploads
+       WHERE file = ?1 AND space_id = ?2 AND by_id = ?3 AND name <> ''
+         AND NOT EXISTS (SELECT 1 FROM drive_files WHERE id = ?1)`,
+    )
+    .bind(file, section.space, caller.id)
+    .first();
+  return held !== null;
 }
 
 /** An upload as it stands: `received` is what a resume skips. */

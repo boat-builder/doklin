@@ -16,7 +16,7 @@ import { Lexer, Parser, TextRenderer, type Token, type Tokens } from "marked";
 import { DRIVE_FILE_ID_RE } from "./layout";
 import { decodeEntities } from "./render";
 import { keyTarget } from "../../src/docLinks";
-import { pageLinkOf } from "../../src/pageLink";
+import { driveDestinationOf, pageLinkOf } from "../../src/pageLink";
 
 /** One inline link of a note. */
 export type WrittenLink = {
@@ -105,15 +105,20 @@ function read(md: string): WrittenLink[] {
   const { blocks, unread } = lexed(md);
   const visit = (tokens: readonly Token[]): void => {
     for (const t of tokens) {
-      if (t.type === "link") {
-        const link = t as Tokens.Link;
+      // A Drive file put into a note (`![name](its Copy link)`, *Files in
+      // notes*) links to it as a chip does; any other picture links nothing.
+      const embed = t.type === "image" && driveDestinationOf((t as Tokens.Image).href) !== null;
+      if (t.type === "link" || embed) {
+        const link = t as Tokens.Link | Tokens.Image;
         const i = find(link.raw);
-        const parts = inlineParts(link.raw);
+        const parts = inlineParts(embed ? link.raw.slice(1) : link.raw);
         if (!parts) continue;
+        const words = embed ? (link as Tokens.Image).text : decodeEntities(wordsParser.parseInline((link as Tokens.Link).tokens, wordsRenderer));
+        const by = embed ? i + 1 : i;
         out.push({
           href: link.href,
-          words: decodeEntities(wordsParser.parseInline(link.tokens, wordsRenderer)),
-          at: i < 0 ? null : { label: shift(parts.label, i), dest: shift(parts.dest, i) },
+          words,
+          at: i < 0 ? null : { label: shift(parts.label, by), dest: shift(parts.dest, by) },
         });
         continue;
       }

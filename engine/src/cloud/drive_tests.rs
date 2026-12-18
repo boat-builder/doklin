@@ -53,6 +53,8 @@ struct Fake {
     cut_at: Option<usize>,
     /// The next download says another SHA-256 than its bytes have.
     damaged: bool,
+    /// The bodies uploads were started with.
+    starts: Vec<Value>,
     /// What the next asks of a JSON route are answered, first to last,
     /// before the Drive itself answers.
     scripted: Vec<DriveError>,
@@ -104,6 +106,7 @@ impl Fake {
             ("POST", ["drive", "uploads"]) => {
                 let id = format!("v-{:016x}", self.uploads.len() + 1);
                 let size = body.and_then(|b| b["size"].as_u64()).unwrap_or(0);
+                self.starts.push(body.cloned().unwrap_or(Value::Null));
                 self.uploads.insert(id.clone(), FakeUpload { size, parts: BTreeMap::new(), state: "open" });
                 self.upload_json(&id)
             }
@@ -299,6 +302,20 @@ async fn until(what: &str, mut ready: impl FnMut() -> bool) {
     panic!("never happened: {}", what);
 }
 
+/// What a command answered, where it was no refusal.
+trait Done<T> {
+    fn done(self) -> T;
+}
+
+impl<T> Done<T> for crate::cloud::drive::Told<T> {
+    fn done(self) -> T {
+        match self {
+            crate::cloud::drive::Told::Done(t) => t,
+            crate::cloud::drive::Told::Refused(r) => panic!("refused: {:?}", r),
+        }
+    }
+}
+
 fn local(dir: &Path, name: &str, bytes: &[u8]) -> String {
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
@@ -313,7 +330,7 @@ async fn an_upload_goes_in_parts_and_becomes_a_version() {
     let Bench { drive, heard, .. } = bench(dir.path(), &wire);
     tokio::spawn(drive.clone().run_uploads());
     let path = local(dir.path(), "logo.svg", b"0123456789");
-    let job = drive.enqueue(String::new(), path, None, None, None, None, false, false).unwrap();
+    let job = drive.add(String::new(), path, None, None, None, None, false, false, false).await.unwrap().done();
     assert_eq!((job.name.as_str(), job.folder.as_deref(), job.state), ("logo.svg", Some(""), JobState::Waiting));
     until("the upload is committed", || heard.last(EV_DRIVE_UPLOADED).is_some()).await;
     let told = heard.last(EV_DRIVE_UPLOADED).unwrap();
@@ -323,6 +340,39 @@ async fn an_upload_goes_in_parts_and_becomes_a_version() {
     assert_eq!(wire.with(|fake| fake.versions.clone()), vec![b"0123456789".to_vec()]);
     assert_eq!(wire.asked("PUT "), 3, "ten bytes in parts of four");
     assert!(drive.jobs().is_empty(), "a committed upload leaves the list");
+    drive.stop();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_put_into_a_note_is_started_at_once_and_keeps_its_id_through_a_start_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let wire = FakeWire::default();
+    wire.with(|fake| {
+        fake.part_bytes = 4;
+        fake.failing_parts.insert(2, u32::MAX);
+    });
+    let Bench { drive, heard, .. } = bench(dir.path(), &wire);
+    let path = local(dir.path(), "shot.png", b"0123456789");
+    // Started before the answer, so the note has the id before any part goes.
+    let job =
+        drive.add(String::new(), path.clone(), None, Some(String::new()), None, None, true, false, true).await.unwrap().done();
+    assert_eq!((job.reserved.as_deref(), job.upload.is_some(), wire.started()), (Some("d-1"), true, 1));
+    assert_eq!(wire.with(|fake| fake.starts[0]["keepBoth"].clone()), json!(true));
+    tokio::spawn(drive.clone().run_uploads());
+    until("the upload stalls", || drive.jobs().first().is_some_and(|job| job.stalled.is_some())).await;
+    assert_eq!(wire.started(), 1, "the runner goes on with the upload the note started");
+    // The file changes on the device: a new upload asks for the same id,
+    // and the old one is dropped only once the new one has started.
+    std::fs::write(&path, b"another picture").unwrap();
+    wire.with(|fake| fake.failing_parts.clear());
+    drive.pause(&job.id, true).unwrap();
+    drive.pause(&job.id, false).unwrap();
+    until("the upload is committed", || heard.last(EV_DRIVE_UPLOADED).is_some()).await;
+    assert_eq!(wire.with(|fake| fake.starts[1]["id"].clone()), json!("d-1"));
+    let order: Vec<String> = wire.with(|fake| {
+        fake.log.iter().filter(|line| *line == "POST drive/uploads" || line.starts_with("DELETE drive/uploads")).cloned().collect()
+    });
+    assert_eq!(order, vec!["POST drive/uploads", "POST drive/uploads", "DELETE drive/uploads/v-0000000000000001"]);
     drive.stop();
 }
 
@@ -337,7 +387,7 @@ async fn an_upload_goes_on_after_a_restart_with_only_the_parts_that_are_missing(
     let path = local(dir.path(), "logo.svg", b"0123456789");
     let first = bench(dir.path(), &wire);
     tokio::spawn(first.drive.clone().run_uploads());
-    first.drive.enqueue(String::new(), path, None, Some("g-1".into()), Some("mark.svg".into()), None, false, false).unwrap();
+    first.drive.add(String::new(), path, None, Some("g-1".into()), Some("mark.svg".into()), None, false, false, false).await.unwrap().done();
     until("the upload stalls", || first.drive.jobs().first().is_some_and(|job| job.stalled == Some(Stall::Offline))).await;
     let job = first.drive.jobs().remove(0);
     assert_eq!((job.state, job.sent, job.name.as_str()), (JobState::Uploading, 6, "mark.svg"));
@@ -372,7 +422,7 @@ async fn a_question_at_the_commit_keeps_the_bytes_and_its_answer_sends_the_uploa
     let Bench { drive, heard, .. } = bench(dir.path(), &wire);
     tokio::spawn(drive.clone().run_uploads());
     let path = local(dir.path(), "logo.svg", b"0123456789");
-    let job = drive.enqueue(String::new(), path, Some("d-1".into()), None, None, None, false, false).unwrap();
+    let job = drive.add(String::new(), path, Some("d-1".into()), None, None, None, false, false, false).await.unwrap().done();
     until("the upload asks", || drive.jobs().first().is_some_and(|job| job.state == JobState::Asking)).await;
     let asking = drive.jobs().remove(0);
     let question = asking.question.unwrap();
@@ -399,8 +449,8 @@ async fn a_paused_upload_waits_and_a_cancelled_one_is_dropped_on_the_domain() {
     });
     let Bench { drive, heard, .. } = bench(dir.path(), &wire);
     tokio::spawn(drive.clone().run_uploads());
-    let first = drive.enqueue(String::new(), local(dir.path(), "a.bin", b"0123456789"), None, None, None, None, false, false).unwrap();
-    let second = drive.enqueue(String::new(), local(dir.path(), "b.bin", b"abc"), None, None, None, None, false, false).unwrap();
+    let first = drive.add(String::new(), local(dir.path(), "a.bin", b"0123456789"), None, None, None, None, false, false, false).await.unwrap().done();
+    let second = drive.add(String::new(), local(dir.path(), "b.bin", b"abc"), None, None, None, None, false, false, false).await.unwrap().done();
     until("the first stalls", || drive.jobs()[0].stalled.is_some()).await;
     assert_eq!(drive.jobs()[1].state, JobState::Waiting, "one file at a time");
     // Paused, it gives its turn to the next.

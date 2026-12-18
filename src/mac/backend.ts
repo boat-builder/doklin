@@ -840,8 +840,8 @@ const drive: Drive = {
   onUploads: (cb) =>
     on<{ root: string; uploads: DriveUploadJob[] }>("cloud-drive-uploads", (e) => cb(e.root, listOf(e.uploads))),
   onUploaded: (cb) => on<DriveUploaded>("cloud-drive-uploaded", cb),
-  upload: (root, source, aim) =>
-    invoke<DriveUploadJob>("cloud_drive_upload", {
+  upload: (root, source, aim, reserve) =>
+    told<DriveUploadJob>("cloud_drive_upload", {
       root,
       space: aim.space,
       path: pathOf(source),
@@ -851,6 +851,7 @@ const drive: Drive = {
       ifRev: aim.ifRev ?? null,
       keepBoth: aim.keepBoth ?? null,
       restore: aim.restore ?? null,
+      reserve: reserve ?? null,
     }),
   pause: (root, id, paused) => invoke<void>("cloud_drive_upload_pause", { root, id, paused }),
   cancel: (root, id) => invoke<void>("cloud_drive_upload_cancel", { root, id }),

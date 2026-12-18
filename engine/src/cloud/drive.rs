@@ -1722,9 +1722,11 @@ pub async fn cloud_drive_share_restore(core: &Arc<Core>, root: String, id: Strin
 /// none is said) in `folder` ("" the top). `if_rev`, `keep_both` and
 /// `restore` are the answers its person already gave (*Replacing a file*).
 /// It joins the uploads' list and goes when its turn comes; what happens to
-/// it is told in `cloud-drive-uploads` and `cloud-drive-uploaded`.
+/// it is told in `cloud-drive-uploads` and `cloud-drive-uploaded`. `reserve`
+/// (a file put into a note) starts it with the domain first, so the answer
+/// says the id the new file will have (`reserved`), or the refusal.
 #[allow(clippy::too_many_arguments)]
-pub fn cloud_drive_upload(
+pub async fn cloud_drive_upload(
     core: &Arc<Core>,
     root: String,
     space: String,
@@ -1735,8 +1737,11 @@ pub fn cloud_drive_upload(
     if_rev: Option<u64>,
     keep_both: Option<bool>,
     restore: Option<bool>,
-) -> Result<UploadJob, String> {
-    drive_of(core, &root)?.enqueue(space, path, file, folder, name, if_rev, keep_both.unwrap_or(false), restore.unwrap_or(false))
+    reserve: Option<bool>,
+) -> Asked<UploadJob> {
+    let drive = drive_of(core, &root)?;
+    let (keep_both, restore, reserve) = (keep_both.unwrap_or(false), restore.unwrap_or(false), reserve.unwrap_or(false));
+    drive.add(space, path, file, folder, name, if_rev, keep_both, restore, reserve).await
 }
 
 /// The uploads on this device: under way, waiting, paused, asking, failed.

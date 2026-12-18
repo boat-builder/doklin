@@ -812,7 +812,7 @@
       "placed": "`[a](a.md)`\n\n```\n[b](b.md)\n```\n\n    [c](c.md)\n\n~~~md\n[d](d.md)\n~~~\n"
     },
     {
-      "about": "a picture is not a link, and a link around a picture is",
+      "about": "a picture by its path is not a link, and a link around a picture is",
       "md": "![chart](chart.png) [![chart](chart.png)](report.md)\n",
       "hrefs": [
         "report.md"
@@ -915,6 +915,19 @@
         "the logo"
       ],
       "placed": "See [L0](D0) and [L1](D1).\n"
+    },
+    {
+      "about": "a Drive file put into a note is a link to it, its name its words; any other picture is none",
+      "md": "![logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f)\n\nA sentence with ![the logo](<https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=2>) inside, and ![chart](chart.png).\n",
+      "hrefs": [
+        "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+        "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=2"
+      ],
+      "words": [
+        "logo.svg",
+        "the logo"
+      ],
+      "placed": "![L0](D0)\n\nA sentence with ![L1](D1) inside, and ![chart](chart.png).\n"
     }
   ],
   "moved": [

@@ -22,7 +22,9 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::drive::{d, hash_file, hex, seg, Drive, DriveCommitted, DriveError, DriveUpload, DriveWire, Part, Refusal, Stall, TOLD_EVERY_MS};
+use super::drive::{
+    d, hash_file, hex, seg, Drive, DriveCommitted, DriveError, DriveUpload, DriveWire, Part, Refusal, Stall, Told, TOLD_EVERY_MS,
+};
 use super::remote::RemoteError;
 use super::scan::{now_ms, random_id, read_json, stat_pair, write_json};
 use super::status::{EV_DRIVE_UPLOADED, EV_DRIVE_UPLOADS};
@@ -95,6 +97,16 @@ pub struct UploadJob {
     pub restore: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload: Option<Started>,
+    /// The id the new file is to have, as the domain answered the start of a
+    /// job aimed by name (docs/drive-plan.md, *Files in notes*): a note links
+    /// to it before the upload lands, and a start over asks for it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved: Option<String>,
+    /// An upload of this job's the domain still holds after a start over,
+    /// dropped once the new one is started: while it is there the domain
+    /// keeps `reserved` for the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale: Option<String>,
     /// The file's SHA-256, once it has been read through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
@@ -225,8 +237,54 @@ impl<W: DriveWire> Drive<W> {
         lock(&self.queue).job(id).map(|job| job.clone())
     }
 
+    /// Add an upload to the list. `reserve`: a file put into a note, whose
+    /// link the note writes at once: the upload is started with the domain
+    /// before it is added, so its job says the id the new file will have
+    /// (`reserved`), and a refusal of the start (a limit) is the answer.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn enqueue(
+    pub(crate) async fn add(
+        &self,
+        space: String,
+        path: String,
+        file: Option<String>,
+        folder: Option<String>,
+        name: Option<String>,
+        if_rev: Option<u64>,
+        keep_both: bool,
+        restore: bool,
+        reserve: bool,
+    ) -> Result<Told<UploadJob>, String> {
+        let mut job = self.job_for(space, path, file, folder, name, if_rev, keep_both, restore)?;
+        if reserve {
+            if job.file.is_some() {
+                return Err("Only a new file is reserved an id.".to_string());
+            }
+            let mut body = Self::aim_of(&job);
+            body["size"] = json!(job.size);
+            let answer = match self.asked("POST", &format!("{}/uploads", d(&job.space)), Some(&body)).await {
+                Ok(answer) => answer,
+                Err(DriveError::Refused(refusal)) => return Ok(Told::Refused(refusal)),
+                Err(e) => return Err(self.describe(e)),
+            };
+            let upload = self.upload_of(&answer).map_err(|_| {
+                format!("{} couldn't be uploaded: the domain's answer was not what a Doklin worker sends.", job.name)
+            })?;
+            job.reserved = Some(upload.file.clone());
+            job.upload = Some(Started { id: upload.id, part_bytes: upload.part_bytes, parts: upload.parts });
+        }
+        {
+            let mut queue = lock(&self.queue);
+            queue.jobs.push(job.clone());
+            queue.save();
+        }
+        self.tell();
+        self.wake.notify_one();
+        Ok(Told::Done(job))
+    }
+
+    /// A job for the file at `path`, not in the list yet.
+    #[allow(clippy::too_many_arguments)]
+    fn job_for(
         &self,
         space: String,
         path: String,
@@ -256,6 +314,8 @@ impl<W: DriveWire> Drive<W> {
             keep_both,
             restore,
             upload: None,
+            reserved: None,
+            stale: None,
             sha256: None,
             state: JobState::Waiting,
             sent: 0,
@@ -263,14 +323,26 @@ impl<W: DriveWire> Drive<W> {
             question: None,
             error: None,
         };
-        {
-            let mut queue = lock(&self.queue);
-            queue.jobs.push(job.clone());
-            queue.save();
-        }
-        self.tell();
-        self.wake.notify_one();
         Ok(job)
+    }
+
+    /// What says where a job's upload is aimed, and what its person
+    /// answered.
+    fn aim_of(job: &UploadJob) -> Value {
+        let mut aim = match (&job.file, &job.folder) {
+            (Some(file), _) => json!({ "file": file }),
+            (None, folder) => json!({ "folder": folder.clone().unwrap_or_default(), "name": job.name }),
+        };
+        if let Some(n) = job.if_rev {
+            aim["ifRev"] = json!(n);
+        }
+        if job.keep_both {
+            aim["keepBoth"] = json!(true);
+        }
+        if job.restore {
+            aim["restore"] = json!(true);
+        }
+        aim
     }
 
     pub(crate) fn pause(&self, id: &str, paused: bool) -> Result<(), String> {
@@ -298,8 +370,10 @@ impl<W: DriveWire> Drive<W> {
         self.wake.notify_one();
         // The domain drops its parts now; one it does not hear of is dropped
         // by its sweep.
-        if let Some((job, upload)) = job.and_then(|job| job.upload.clone().map(|upload| (job, upload))) {
-            self.drop_upload(&job.space, &upload.id).await;
+        if let Some(job) = job {
+            for upload in job.upload.iter().map(|u| u.id.clone()).chain(job.stale.clone()) {
+                self.drop_upload(&job.space, &upload).await;
+            }
         }
         Ok(())
     }
@@ -459,11 +533,16 @@ impl<W: DriveWire> Drive<W> {
     /// Forget the job's upload, so the next run starts one: the domain no
     /// longer holds it, or the file is no longer what it was sent from.
     async fn start_over(&self, job: &UploadJob, drop_it: bool) -> Halt {
-        if let (true, Some(upload)) = (drop_it, &job.upload) {
+        // The id a new file was given stays the job's while the domain holds
+        // an upload of it: the old one goes once the new one has started.
+        let keep = job.reserved.is_some() && job.stale.is_none();
+        if let (true, false, Some(upload)) = (drop_it, keep, &job.upload) {
             self.drop_upload(&job.space, &upload.id).await;
         }
+        let stale = if drop_it && keep { job.upload.as_ref().map(|u| u.id.clone()) } else { job.stale.clone() };
         let (size, mtime) = stat_pair(Path::new(&job.path));
         self.change_job(&job.id, |job| {
+            job.stale = stale;
             job.upload = None;
             job.sha256 = None;
             job.sent = 0;
@@ -488,19 +567,7 @@ impl<W: DriveWire> Drive<W> {
         }
         let uploads = format!("{}/uploads", d(&job.space));
         // What says where the upload is aimed, and what its person answered.
-        let mut aim = match (&job.file, &job.folder) {
-            (Some(file), _) => json!({ "file": file }),
-            (None, folder) => json!({ "folder": folder.clone().unwrap_or_default(), "name": job.name }),
-        };
-        if let Some(n) = job.if_rev {
-            aim["ifRev"] = json!(n);
-        }
-        if job.keep_both {
-            aim["keepBoth"] = json!(true);
-        }
-        if job.restore {
-            aim["restore"] = json!(true);
-        }
+        let aim = Self::aim_of(&job);
 
         let upload: DriveUpload = match &job.upload {
             Some(started) => match self.asked("GET", &format!("{}/{}", uploads, seg(&started.id)), None).await {
@@ -516,13 +583,29 @@ impl<W: DriveWire> Drive<W> {
                 if let Some(sha256) = &job.sha256 {
                     body["sha256"] = json!(sha256);
                 }
+                // A start over of a new file asks for the id it was given.
+                if let (None, Some(reserved)) = (&job.file, &job.reserved) {
+                    body["id"] = json!(reserved);
+                }
                 let answer = self.asked("POST", &uploads, Some(&body)).await.map_err(|e| self.halt(e))?;
                 if answer.get("unchanged").and_then(Value::as_bool) == Some(true) {
                     return self.committed(answer);
                 }
                 let upload = self.upload_of(&answer)?;
                 let started = Started { id: upload.id.clone(), part_bytes: upload.part_bytes, parts: upload.parts };
-                self.change_job(&job.id, |job| job.upload = Some(started));
+                let named = job.file.is_none().then(|| upload.file.clone());
+                self.change_job(&job.id, |job| {
+                    job.upload = Some(started);
+                    // The domain's word: a reserved id it no longer keeps is
+                    // another now, and a note that links to it is told.
+                    if named.is_some() {
+                        job.reserved = named;
+                    }
+                    job.stale = None;
+                });
+                if let Some(stale) = &job.stale {
+                    self.drop_upload(&job.space, stale).await;
+                }
                 upload
             }
         };

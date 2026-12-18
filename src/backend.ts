@@ -744,8 +744,12 @@ export interface Drive {
   onUploads(cb: (root: string, uploads: DriveUploadJob[]) => void): Unsubscribe;
   /** An upload landed. */
   onUploaded(cb: (e: DriveUploaded) => void): Unsubscribe;
-  /** Add an upload to this device's list; it goes when its turn comes. */
-  upload(root: string, source: DriveSource, aim: DriveAim): Promise<DriveUploadJob>;
+  /** Add an upload to this device's list; it goes when its turn comes.
+   *  `reserve` (a file put into a note, aimed by name): the upload is
+   *  started with the domain before the answer, which then says the id the
+   *  new file will have (`reserved`); a refusal of the start (a limit) is
+   *  thrown as `DriveRefused`. */
+  upload(root: string, source: DriveSource, aim: DriveAim, reserve?: boolean): Promise<DriveUploadJob>;
   pause(root: string, id: string, paused: boolean): Promise<void>;
   cancel(root: string, id: string): Promise<void>;
   /** Answer the question an upload stopped at, and send it on. */
