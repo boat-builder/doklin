@@ -187,6 +187,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_drive_share_delete" => json(cloud::cloud_drive_share_delete(core, a.get("root")?, a.get("id")?).await?),
         "cloud_drive_share_restore" => json(cloud::cloud_drive_share_restore(core, a.get("root")?, a.get("id")?).await?),
         "cloud_drive_upload" => json(cloud::cloud_drive_upload(core, a.get("root")?, a.get("space")?, a.get("path")?, a.get("file")?, a.get("folder")?, a.get("name")?, a.get("ifRev")?, a.get("keepBoth")?, a.get("restore")?, a.get("reserve")?).await?),
+        "cloud_drive_hold" => json(cloud::cloud_drive_hold(core, a.get("root")?, a.get("name")?, &a.get::<Vec<u8>>("bytes")?)?),
         "cloud_drive_uploads" => json(cloud::cloud_drive_uploads(core, a.get("root")?)?),
         "cloud_drive_upload_pause" => json(cloud::cloud_drive_upload_pause(core, a.get("root")?, a.get("id")?, a.get("paused")?)?),
         "cloud_drive_upload_cancel" => json(cloud::cloud_drive_upload_cancel(core, a.get("root")?, a.get("id")?).await?),
