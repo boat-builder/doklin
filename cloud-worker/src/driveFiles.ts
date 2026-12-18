@@ -143,7 +143,7 @@ export const fileReadBy = (index: "drive_files_deleted" | "drive_files_gone"): s
   FILE_READ.replace("FROM drive_files f", `FROM drive_files f INDEXED BY ${index}`);
 
 /** A version's row with its thumbnail's, from `drive_versions v`. */
-const VERSION_READ = `SELECT v.id, v.n, v.size, v.sha256, v.stored, v.by_id, v.at, v.made_from, ${THUMB_COLS}
+export const VERSION_READ = `SELECT v.id, v.n, v.size, v.sha256, v.stored, v.by_id, v.at, v.made_from, ${THUMB_COLS}
      FROM drive_versions v LEFT JOIN drive_thumbs t ON t.space_id = v.space_id AND t.version = v.id`;
 
 export const toFolder = (r: FolderRow): DriveFolder => ({

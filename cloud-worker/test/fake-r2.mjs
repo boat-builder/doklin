@@ -213,8 +213,9 @@ export class FakeCache {
     this.hits = 0;
   }
 
+  // A key is a string or a Request, by its URL, as the Workers cache takes either.
   async match(key) {
-    const rec = this.store.get(key);
+    const rec = this.store.get(typeof key === "string" ? key : key.url);
     if (!rec) return undefined;
     this.hits += 1;
     return new Response(rec.body, { status: rec.status, headers: rec.headers });

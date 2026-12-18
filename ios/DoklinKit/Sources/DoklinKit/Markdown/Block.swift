@@ -79,7 +79,7 @@ public struct DriveEmbed: Equatable, Sendable {
     public static let ratioMin = 0.2
 
     /// The part of its own size the block is shown at: 1 for no title, and
-    /// for a title that is not a ratio (`ratioOf`).
+    /// for a title that is not a ratio (`ratioOf`, src/driveEmbedRatio.ts: change both).
     public var ratio: Double {
         let said = title.trimmingCharacters(in: .whitespaces)
         var dots = 0

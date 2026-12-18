@@ -796,6 +796,9 @@ in a shared folder, whose top is a folder where it sits.
 /                       root page if mapped and its file exists, else landing page
 /<slug>                 note: <stem>.html framed when present, else markdown; ?v=md markdown
 /<slug>/raw             html rendition verbatim, CSP sandbox
+/<slug>/f/<id>/<n>/<name> a Drive file the page's note names, version n as the page shows it;
+                        ?download; ranges; public, immutable (src/pageFiles.ts; /f/… for the root page)
+/<slug>/p/<id>/<n>      its larger thumbnail
                         a slug is looked up in `pages` and served from the section that holds it
                         (cache key carries that section's number and id); held by nobody → 404,
                         uncached

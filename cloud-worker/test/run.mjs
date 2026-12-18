@@ -15566,6 +15566,135 @@ await test("drive links: a note's link to a Drive file is in the links index as 
   assert.deepEqual([purged.status, purged.json], [404, nowhere.json]);
 });
 
+/* ---------- Drive files on published pages (phase 19) ---------- */
+
+await test("drive pages: a published page shows the Drive files its note names, as embeds and chips, and serves exactly those, at the versions it shows; another file, another version, an unpublished page or a deleted file is a 404; a cached page follows the files", async () => {
+  const PAGE_BOT = await addAgent("Page bot", ["read", "edit", "publish"]);
+  // Pages are asked of an isolate of their own: this one's has kept the
+  // workspace an earlier test's wipe replaced, as a real isolate would.
+  const isolate = await anotherIsolate("drive-pages");
+  const pub = async (p, { method = "GET", headers = {} } = {}) => {
+    const res = await isolate.fetch(new Request(`${ORIGIN}${p}`, { method, headers }), env);
+    return { status: res.status, headers: res.headers, text: await res.text() };
+  };
+  const api = as(PAGE_BOT);
+  const q = (path) => encodeURIComponent(path);
+  const copyLink = (file, space = "", v) => `https://doklin.cc/open#d=notes.example.com&w=${ws}${space ? `&s=${space}` : ""}&f=${file}${v ? `&v=${v}` : ""}`;
+  const write = async (path, text) => {
+    const put = await api(`/api/agent/doc?path=${q(path)}&force=1`, { method: "PUT", body: text });
+    assert.ok(put.status === 200 || put.status === 201, put.text);
+  };
+
+  const folder = (await owner("/folders", { method: "POST", body: { parent: "", name: "Shown" } })).json.folder;
+  const put = async (name, text) => (await drivePut(owner, { folder: folder.id, name }, bytesOf(text))).json.file;
+  const pic = await put("pic.png", "png one");
+  const song = await put("song.mp3", "mp3 bytes");
+  const deck = await put("deck.pdf", "%PDF-1.4 deck");
+  const kit = await put("kit.zip", "zip bytes");
+  const unnamed = await put("unnamed.png", "never on the page");
+  const mine = (await call("/api/spaces/private", { method: "PUT", token: OWNER })).json.space.id;
+  const myDrive = (p, opts = {}) => call(`/api/spaces/${mine}/drive${p}`, { token: OWNER, ...opts });
+  // The workspace's id as its links carry it: the link an agent is given.
+  const ws = new URLSearchParams((await agentDriveAs(PAGE_BOT)(`/info?path=${q("Library/Shown/pic.png")}`)).json.link.split("#")[1]).get("w");
+  const secret = (await drivePut(myDrive, { folder: "", name: "secret.png" }, bytesOf("my own"))).json.file;
+  assert.match(secret.id, /^d-[a-f0-9]{12}$/);
+  await drivePut(owner, { file: pic.id }, bytesOf("png two"));
+
+  await write(
+    "Library/Shown/page",
+    `# Shown\n\n![pic.png](${copyLink(pic.id)} "0.50")\n\n![song.mp3](${copyLink(song.id)})\n\n![deck.pdf](${copyLink(deck.id)})\n\n![kit.zip](${copyLink(kit.id)})\n\n` +
+      `> ![pic.png](${copyLink(pic.id, "", 1)})\n\nSee [the kit](${copyLink(kit.id)}) and ![pic.png](${copyLink(pic.id)}) inline.\n\n- ![kit.zip](${copyLink(kit.id)})\n\n` +
+      `![secret.png](${copyLink(secret.id, mine)})\n\n[gone](${copyLink("d-0123456789ab")})\n`,
+  );
+  const published = await api("/api/agent/pages", { method: "PUT", body: { path: "Library/Shown/page", slug: "shown-files" } });
+  assert.equal(published.status, 201, published.text);
+
+  const page = await pub("/shown-files");
+  assert.equal(page.status, 200, page.text);
+  const html = page.text;
+  assert.equal(page.headers.get("x-doklin-drive"), null, "the stamp is the cache's, never a visitor's");
+  // An embed by what it is: the newest version, at the size the note gave it.
+  assert.ok(html.includes(`<figure class="dk-drive dk-drive-picture"><a href="/shown-files/f/${pic.id}/2/pic.png"><img src="/shown-files/f/${pic.id}/2/pic.png" alt="pic.png" style="zoom:0.50" loading="lazy"></a></figure>`), html);
+  assert.ok(html.includes(`<audio controls preload="none" src="/shown-files/f/${song.id}/1/song.mp3"`), "audio plays in place, loading nothing first");
+  assert.match(html, new RegExp(`dk-drive-card k-pdf.*<a class="dk-drive-btn" href="/shown-files/f/${deck.id}/1/deck.pdf" target="_blank" rel="noopener">Open</a><a class="dk-drive-btn" href="/shown-files/f/${deck.id}/1/deck.pdf\\?download" download>Download</a>`));
+  assert.match(html, /dk-drive-card k-archive.*<span class="dk-drive-name">kit\.zip<\/span><span class="dk-drive-line">ZIP archive · 9 bytes<\/span>/);
+  assert.ok(!html.includes(SHERIN.name), "no person is named on a page");
+  // In a quote too; pinned, with its tag.
+  assert.match(html, new RegExp(`<blockquote>\\s*<figure class="dk-drive dk-drive-picture"><a href="/shown-files/f/${pic.id}/1/pic.png">.*<span class="dk-drive-v is-on">v1</span></figure>`));
+  // In a sentence and in a list item, a chip; a file the page can't show is its words.
+  assert.match(html, new RegExp(`See <a class="dk-drive-chip k-archive" href="/shown-files/f/${kit.id}/1/kit.zip\\?download"><svg[^>]*><path[^>]*/></svg>the kit</a> and <a class="dk-drive-chip k-image" href="/shown-files/f/${pic.id}/2/pic.png">`));
+  assert.match(html, /<li><a class="dk-drive-chip k-archive"/);
+  assert.ok(html.includes("<p>secret.png</p>") && !html.includes(secret.id), "My files is no place a page takes from");
+  assert.ok(html.includes("<p>gone</p>"));
+
+  // The bytes: exactly the files and versions the page shows.
+  const got = await pub(`/shown-files/f/${pic.id}/2/pic.png`);
+  assert.equal(got.status, 200, got.text);
+  assert.equal(got.text, "png two");
+  assert.equal(got.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(got.headers.get("content-security-policy"), "sandbox; default-src 'none'", "the Drive's own sandbox, not the page's policy");
+  assert.equal(got.headers.get("x-robots-tag"), "noindex");
+  assert.equal(got.headers.get("vary"), null);
+  assert.equal((await pub(`/shown-files/f/${pic.id}/1/pic.png`)).text, "png one", "the version a pinned embed names");
+  const part = await pub(`/shown-files/f/${song.id}/1/song.mp3`, { headers: { range: "bytes=0-2" } });
+  assert.deepEqual([part.status, part.text, part.headers.get("content-range")], [206, "mp3", "bytes 0-2/9"]);
+  const saved = await pub(`/shown-files/f/${kit.id}/1/kit.zip?download`);
+  assert.match(saved.headers.get("content-disposition"), /^attachment;/);
+  assert.equal((await pub(`/shown-files/f/${deck.id}/1/deck.pdf`, { method: "HEAD" })).status, 200);
+  for (const p of [
+    `/shown-files/f/${unnamed.id}/1/unnamed.png`, // a real file the note does not name
+    `/shown-files/f/${secret.id}/1/secret.png`, // named, but in My files
+    `/shown-files/f/${song.id}/2/song.mp3`, // no such version
+    `/shown-files/f/${kit.id}/9/kit.zip`,
+    `/shown-files/f/nope/1/x`,
+    `/shown-files/p/${pic.id}/2`, // no preview made
+    `/sizes/f/${pic.id}/2/pic.png`, // another page
+    `/f/${pic.id}/2/pic.png`, // no root page
+  ]) {
+    assert.equal((await pub(p)).status, 404, p);
+  }
+
+  // A cached page is served while its files read as they did, and drawn
+  // again the moment one changes.
+  const cache = new FakeCache();
+  globalThis.caches = { default: cache };
+  try {
+    const ask = (p) => isolate.fetch(new Request(`${ORIGIN}${p}`), env);
+    await ask("/shown-files");
+    db.ran = [];
+    const kept = await ask("/shown-files");
+    const ran = db.ran;
+    db.ran = null;
+    assert.equal(cache.hits, 1);
+    assert.equal(kept.headers.get("x-doklin-drive"), null);
+    const ours = db.plans(ran.filter(({ sql }) => /drive_/.test(sql)));
+    assert.ok(ours.length >= 1 && ran.length <= 50, `${ran.length} queries`);
+    for (const { sql, plan } of ours) assert.ok(!plan.some((line) => /^SCAN (f|v|drive_files|drive_versions)\b/.test(line)), `${sql}\n${plan.join("\n")}`);
+
+    await drivePut(owner, { file: pic.id }, bytesOf("png three"));
+    const fresh = await ask("/shown-files");
+    assert.ok((await fresh.text()).includes(`/shown-files/f/${pic.id}/3/pic.png`), "a new version reaches the page at once");
+    assert.equal((await pub(`/shown-files/f/${pic.id}/2/pic.png`)).status, 404, "the page shows version 3 now");
+    // The bytes are kept at the edge by version, once the page is checked.
+    const first = await ask(`/shown-files/f/${pic.id}/3/pic.png`);
+    assert.equal(await first.text(), "png three");
+    const again = await ask(`/shown-files/f/${pic.id}/3/pic.png`);
+    assert.equal(await again.text(), "png three");
+    assert.ok(cache.puts.some((k) => String(k).startsWith("https://cache.doklin/drive/")));
+
+    assert.equal((await owner(`/files/${kit.id}`, { method: "DELETE" })).status, 200);
+    const after = await (await ask("/shown-files")).text();
+    assert.ok(!after.includes(kit.id) && after.includes("the kit"), "a deleted file is its words");
+    assert.equal((await ask(`/shown-files/f/${kit.id}/1/kit.zip`)).status, 404, "and never served, kept or not");
+  } finally {
+    delete globalThis.caches;
+  }
+
+  // Unpublished, nothing of it is served.
+  assert.equal((await api("/api/agent/pages?slug=shown-files", { method: "DELETE" })).status, 200);
+  assert.equal((await pub(`/shown-files/f/${song.id}/1/song.mp3`)).status, 404);
+});
+
 /* ---------- Summary ---------- */
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -1349,8 +1349,8 @@ drive: {maxFileBytes, capBytes, partBytes}
   file; one given to a document's command, and a document's link given to a
   Drive command, are exit `2` with a sentence naming the other command.
 - A Drive file put into a note (`![logo](link)`) is *Files in notes*; what a
-  published page may fetch (phase 19) gets its own design pass. Nothing
-  here serves Drive bytes without a sign-in or a link somebody made.
+  published page shows of it is *Published pages*. Nothing else serves Drive
+  bytes without a sign-in or a link somebody made.
 
 ## Comments (phase 15)
 
@@ -1518,6 +1518,57 @@ sentence):
 - These words are the apps' own (`src/driveWords.ts` ⇄ `DriveWords.swift`:
   **change both**).
 
+## Published pages (phase 19)
+
+A published note shows its Drive files to anyone who opens the page, as the
+note shows them in the app, drawn by the worker with no script of its own
+(`cloud-worker/src/pageFiles.ts`; addresses and rendering in
+[cloud-publishing.md](cloud-publishing.md)).
+
+- **The one rule: a visitor gets a Drive file only when the published note
+  itself puts it there**: an embed or a link in the note's text now, to a
+  file of this workspace on this domain that is live in the page's own
+  section or in Library, the two places a page takes its links from. A file
+  in another private library, in My files or in a Drive share is the link's
+  words, as an unpublished note is; so is one in Recently deleted. An id the
+  note does not name is the page's 404, real or not. Unpublishing the page,
+  removing the link or deleting the file stops it at once: every request
+  checks the page's note and the file before any byte, kept at the edge or
+  not.
+- **Which version**: the newest, as the app shows it; a pinned link
+  (`&v=<n>`) its own. A new version shows on every page with no re-publish.
+- **Its address names the version**: `/<slug>/f/<file id>/<n>/<name>` and
+  `/<slug>/p/<file id>/<n>` (the larger thumbnail); `/f/…` and `/p/…` under
+  the root page. Any `n` but the one the page shows is a 404, so an address
+  is bytes that never change: `Cache-Control: public, max-age=31536000,
+  immutable`, kept in Cloudflare's cache under the version's id (whole
+  versions up to 100 MB) once the page and the file are checked. Ranges,
+  `?download` (`attachment`), `noindex`, no cookie read, the Drive's own
+  `sandbox` and `nosniff`.
+- **How each shows**, the embed's classes and kind colours the app's
+  (`src/styles/driveEmbed.css`, read when the worker is built, as theme.ts
+  reads tokens.css): a picture or an SVG at its own size, never wider than
+  the column, at the embed's ratio (CSS `zoom`), and its larger thumbnail
+  when the picture is over 2 MB (`PAGE_PICTURE_BYTES`), a click opening the
+  whole one; HEIC and TIFF their larger thumbnail; a video a player with the
+  thumbnail as its poster; audio one line; both `preload="none"`. A PDF and
+  everything else is the file card: the kind's tile, the name, "PDF · 2 MB",
+  **Open** (a PDF, in the browser's own viewer) and **Download**. A pinned
+  one is tagged "v1". A page never names a person: a visitor is not in the
+  workspace.
+- In a sentence, a list item or a table's cell, a chip that opens the file
+  (downloads one the browser can't show). Block or chip by the rule of
+  *Files in notes* (`markEmbeds`, render.ts ⇄ src/driveEmbed.ts).
+- **The page's cache**: a page is kept under its section's number, which a
+  Drive change does not move, so a page that shows Drive files is kept with
+  what it asked for and showed (`x-doklin-drive`, never sent out) and served
+  from the cache only while the same files read the same: one batch of D1 a
+  view. A page shows at most 40 Drive files (`PAGE_FILES_MAX`); the rest are
+  their words.
+- **Cost**: one request a file a visitor loads, and one a range a player
+  asks for. Nothing preloads. There is no new limit; the Cloud panel's usage
+  shows the day's requests.
+
 ## The sweep, erasing and the wipe
 
 **The daily sweep** (`sweep.ts` calls `driveSweep.ts`) keeps its one cron
@@ -1657,7 +1708,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list; the engine's comment commands | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/`; `engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs` |
 | 17 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
 | 18 | Files in notes | *Files in notes*; `view: audio` and the viewers' audio; the reserved id (*Uploading*) | `driveTypes.ts`, `driveUploads.ts`, `noteLinks.ts` ⇄ `engine/src/links/written.rs`; `engine/src/cloud/drive_uploads.rs`, `src/web/drive.ts`; the editor (`src/driveEmbed*.ts`), the viewer; `ios/Doklin/`, `Markdown/Block.swift`, `src/ios-editor/` |
-| 19 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
+| 19 | Published pages with Drive files | *Published pages* | `pageFiles.ts`, `public.ts`, `pages.ts`, `render.ts` |
 | 20 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |
 
 The order keeps rule 10: thumbnails and the viewer's design come before

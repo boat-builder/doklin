@@ -16,7 +16,7 @@
 //   Pause, Cancel, which removes the block), in Recently deleted (Restore),
 //   not there for this reader, offline.
 // - **Its corner** resizes a picture, a video and a PDF page; the ratio is
-//   the title's (`ratioTitle`, driveEmbed.ts).
+//   the title's (`ratioTitle`, driveEmbedRatio.ts).
 // - **The same `!` link inside a sentence** is a chip (`inlineView`), which
 //   the chips' card and a link's click take as any chip (driveLinkChip.ts).
 // - **Files from another app** dropped on a note or pasted into it are
@@ -41,11 +41,10 @@ import {
   driveEmbedSchema,
   embedAsLink,
   fileOf,
-  ratioOf,
-  ratioTitle,
   removeFileId,
   watchNote,
 } from "./driveEmbed";
+import { ratioOf, ratioTitle } from "./driveEmbedRatio";
 import { audioRow, button, el, mark, pdfPage, videoPlayer, type EmbedPart } from "./driveEmbedMedia";
 import { noteKindIcon } from "./driveIconPaths";
 import type { DriveTarget } from "./driveLink";

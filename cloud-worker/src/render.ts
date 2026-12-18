@@ -32,7 +32,8 @@ import {
 import { isDrawingLanguage, sanitizeDrawing } from "../../src/drawingSvg";
 import { CALLOUTS, calloutIconSvg, parseCalloutMarker, type CalloutKind } from "../../src/calloutTypes";
 import { isFlowchart } from "../../src/flowchart/kind";
-import { FONT_PRELOAD, PAGE_THEME } from "./theme";
+import { FONT_PRELOAD, KIND_COLOURS, PAGE_THEME } from "./theme";
+import type { PageDriveLink } from "./pageFiles";
 
 /* ---------- Words ---------- */
 
@@ -173,7 +174,33 @@ export type MarkdownInputs = {
   /** Called once with every link and picture's address before any is
    *  drawn: what `links` answers from is looked up here. */
   prepare?: (hrefs: readonly string[]) => Promise<void>;
+  /** A Drive file of this workspace the address names, as the page draws
+   *  it (pageFiles.ts); asked before `links`. */
+  drive?: (href: string) => PageDriveLink | null;
 };
+
+/* ---------- Drive files ----------
+
+   A Drive link in a sentence is a chip; the same link as a picture alone in
+   its paragraph is an embed, at the top level, in a quote or in a callout,
+   and a chip in a list item or a table's cell (src/driveEmbed.ts: change
+   both). Paragraphs that may hold an embed are marked before rendering: a
+   renderer can't tell where a paragraph is. */
+
+type EmbeddableParagraph = Tokens.Paragraph & { embed?: Tokens.Image };
+
+function markEmbeds(tokens: Token[]): void {
+  for (const token of tokens) {
+    if (token.type === "blockquote") {
+      markEmbeds((token as Tokens.Blockquote).tokens);
+      const callout = (token as CalloutToken).callout;
+      if (callout) markEmbeds(callout.body);
+    }
+    if (token.type !== "paragraph") continue;
+    const parts = (token as Tokens.Paragraph).tokens.filter((t) => !(t.type === "text" && t.raw.trim() === ""));
+    if (parts.length === 1 && parts[0].type === "image") (token as EmbeddableParagraph).embed = parts[0] as Tokens.Image;
+  }
+}
 
 /* ---------- Callouts ----------
 
@@ -269,6 +296,9 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
       link(this: Renderer, token: Tokens.Link): string {
         borrow(this);
         const words = decodeEntities(this.parser.parseInline(token.tokens, this.parser.textRenderer));
+        const drive = inputs.drive?.(token.href) ?? null;
+        if (drive === "words") return this.parser.parseInline(token.tokens);
+        if (drive) return drive.chip(words);
         const outcome = inputs.links(token.href, words);
         if (outcome.kind === "keep") return base.link(token);
         if (outcome.kind === "text") return this.parser.parseInline(token.tokens);
@@ -282,8 +312,18 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         if (!callout) return base.blockquote(token);
         return calloutHtml(callout.kind, this.parser.parse(callout.body));
       },
+      paragraph(this: Renderer, token: Tokens.Paragraph): string {
+        borrow(this);
+        const lone = (token as EmbeddableParagraph).embed;
+        const drive = lone ? (inputs.drive?.(lone.href) ?? null) : null;
+        if (lone && drive && drive !== "words") return drive.embed(lone.text, lone.title ?? "");
+        return base.paragraph(token);
+      },
       image(this: Renderer, token: Tokens.Image): string {
         borrow(this);
+        const drive = inputs.drive?.(token.href) ?? null;
+        if (drive === "words") return escapeHtml(token.text);
+        if (drive) return drive.chip(token.text);
         // A picture on the web is shown. One in the workspace is its alt
         // text: pictures stay on the device that has them (`syncs`,
         // layout.ts), so there is none to serve.
@@ -294,6 +334,7 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
   });
   const tokens = instance.lexer(md);
   markCallouts(tokens, (body) => instance.lexer(body));
+  markEmbeds(tokens);
   if (inputs.prepare) {
     // Every link and picture the note has, so their documents are looked
     // up in one go before any is drawn.
@@ -589,6 +630,90 @@ main.doc {
    words are the UI face, as in the app. */
 .doc .dk-drawing, .doc .dk-flowchart { margin: 0.6em 0; }
 .doc .dk-drawing > svg, .doc .dk-flowchart > svg { display: block; width: 100%; height: auto; font-family: var(--font-ui); }
+/* Drive files (pageFiles.ts), drawn as the app's embeds and chips are
+   (src/styles/driveEmbed.css), each in its kind's colour (--k). A picture,
+   a video and a preview fill up to the column at their own ratio; the card
+   and the audio line have one size each. */
+${KIND_COLOURS}
+.doc .dk-drive { position: relative; margin: 0.8em 0; }
+.doc .dk-drive-picture a { display: inline-block; max-width: 100%; }
+.doc .dk-drive-picture img { display: block; max-width: 100%; height: auto; }
+.doc .dk-drive-video video { display: block; width: 100%; height: auto; border-radius: 6px; background: #000; }
+.doc .dk-drive-ic { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.doc .dk-drive-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0 0.35em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--k) 9%, transparent);
+  color: var(--text-1);
+  vertical-align: baseline;
+}
+.doc .dk-drive-chip .dk-drive-ic { width: 0.95em; height: 0.95em; color: var(--k); }
+.doc .dk-drive-chip:hover { background: color-mix(in srgb, var(--k) 16%, transparent); text-decoration: none; }
+.doc .dk-drive-v {
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.doc .dk-drive-v.is-on {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.doc .dk-drive-card, .doc .dk-drive-audio {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  font-family: var(--font-ui);
+}
+.doc .dk-drive-audio { flex-wrap: wrap; }
+.doc .dk-drive-audio audio { width: 100%; height: 36px; }
+.doc .dk-drive-row { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--k); }
+.doc .dk-drive-audio .dk-drive-ic { width: 16px; height: 16px; }
+.doc .dk-drive-tile {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 40px;
+  height: 48px;
+  border: 1px solid color-mix(in srgb, var(--k) 24%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--k) 11%, transparent);
+  color: var(--k);
+}
+.doc .dk-drive-tile .dk-drive-ic { width: 18px; height: 18px; }
+.doc .dk-drive-ext { max-width: 100%; overflow: hidden; font-size: 9px; font-weight: 600; line-height: 1; letter-spacing: 0.02em; }
+.doc .dk-drive-words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.doc .dk-drive-name { overflow: hidden; color: var(--text-1); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.doc .dk-drive-line { color: var(--text-3); font-size: var(--fs-sm); }
+.doc .dk-drive-acts { display: flex; flex: none; gap: 6px; }
+.doc .dk-drive-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+}
+.doc .dk-drive-btn:hover { background: var(--hover); text-decoration: none; }
+@media (max-width: 520px) {
+  .doc .dk-drive-card { flex-wrap: wrap; }
+  .doc .dk-drive-acts { width: 100%; justify-content: flex-end; }
+}
 /* Tables: as wide as their content, a step smaller than the text, warm
    hairlines and a tinted header row in the body weight; a cell wraps past
    42ch. A table too wide for the column is squeezed, its cells wrapping

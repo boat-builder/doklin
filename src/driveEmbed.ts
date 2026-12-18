@@ -18,9 +18,10 @@
 // Everything here is the editor's own document: no DOM, no backend. The
 // iPhone's editor (src/ios-editor/) uses the same module.
 //
-// The iPhone's reader tells a block from a chip by the same rule, and reads
-// the same ratio (`Block.driveEmbed`, `DriveEmbed.ratio`,
-// ios/DoklinKit/Sources/DoklinKit/Markdown/Block.swift: change both).
+// The iPhone's reader tells a block from a chip by the same rule
+// (`Block.driveEmbed`, ios/DoklinKit/Sources/DoklinKit/Markdown/Block.swift:
+// change both), and so does a published page (cloud-worker/src/render.ts).
+// The block's size is driveEmbedRatio.ts.
 
 import type { Mark, Node as ProseNode, NodeType } from "@milkdown/kit/prose/model";
 import { closeHistory } from "@milkdown/kit/prose/history";
@@ -43,24 +44,6 @@ const isDriveUrl = (url: unknown): url is string => typeof url === "string" && d
 
 export const fileOf = (linked: DriveLinked | undefined): DriveFile | null =>
   linked && (linked.state === "found" || linked.state === "deleted") ? linked.file : null;
-
-/* ---------- The ratio ---------- */
-
-/** How small and how large a block is resized: a part of the size it has
- *  by itself (its own, never wider than the column). */
-export const RATIO_MIN = 0.2;
-
-/** The ratio a block's title says: 1 for none, and for a title that is not
- *  a ratio (a picture's title written by hand), which is kept as written. */
-export function ratioOf(title: string): number {
-  if (!/^\d+(\.\d+)?$/.test(title.trim())) return 1;
-  const ratio = Number.parseFloat(title);
-  return Number.isFinite(ratio) && ratio > 0 ? Math.min(1, Math.max(RATIO_MIN, ratio)) : 1;
-}
-
-/** A ratio as the title holds it, as Crepe writes a picture's: "0.60". A
- *  block at its own size has no title. */
-export const ratioTitle = (ratio: number): string => (ratio >= 0.995 ? "" : Math.max(RATIO_MIN, ratio).toFixed(2));
 
 /* ---------- Markdown ---------- */
 

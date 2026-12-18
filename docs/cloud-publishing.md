@@ -18,7 +18,8 @@ worker renders synced blobs on request. See also [cloud.md](cloud.md).
 
 ## Addresses
 
-- `/<slug>`, and nothing under it but `/<slug>/raw`. A document has at most the addresses of its own pages; `PublicMap.urlFor` is its first.
+- `/<slug>`, and nothing under it but `/<slug>/raw` and the Drive files the page shows: `/<slug>/f/<file id>/<n>/<name>[?download]` and `/<slug>/p/<file id>/<n>` (`/f/…`, `/p/…` for the root page; `f` and `p` can never be slugs). A document has at most the addresses of its own pages; `PublicMap.urlFor` is its first.
+- A Drive file's address answers only while the page's note names the file, the file is live in the page's section or Library, and `n` is the version the page shows ([drive-plan.md](drive-plan.md) *Published pages*). It is checked before the page cache and never kept under a page's key.
 - `<stem>.html` beside a note is its rendition: framed by default, `?v=md` the markdown, `/raw` verbatim. html serves under `Content-Security-Policy: sandbox allow-scripts allow-popups`.
 
 ## Rendering (`cloud-worker/src/`)
@@ -34,6 +35,7 @@ The files pages ask for — fonts, icons, `og.png`, `robots.txt`, the page's two
 - ```` ```svg ```` drawings are drawn by the worker through the app's `sanitizeDrawing` (ids namespaced `dg<n>-` per page), so they show with scripts off; one that doesn't parse stays a code block. A ```` ```mermaid ```` flowchart stays a code block (`<pre data-dk-flowchart>`) until the flowchart module (`cloud-worker/web/flowchart-entry.ts`) draws it with the app's renderer (`src/flowchart/`); only a page with a flowchart names the module in a script tag. It is drawn in the reader's browser, never by the worker: one layout costs more processor time than the Free plan gives a request, so the worker imports `src/flowchart/kind.ts` and nothing else of the renderer. Any other kind of Mermaid diagram is a code block.
 - Callouts (`> [!NOTE]`): a top-level quote whose first line is a marker alone is found before rendering (`markCallouts`: a renderer can't tell a quote's depth) and drawn as the app draws it, from `src/calloutTypes.ts`; its body is lexed again without the marker line, so a reference link defined outside a callout doesn't resolve inside one. The marker is left out of the description.
 - Links (`linkResolver`, `pages.ts`): a link with a record goes by its file id, in the page's own section or Library, to that document's URL (`urlFor` order), a named one with its name now; a *Copy link* to a page of this workspace goes by its ids the same way (`src/pageLink.ts`). A document in any other section, like an unpublished one, is the link's words: a page is drawn from those two trees only, and cached under both. A link without a record goes by its path: relative targets resolve against the note's folder (`..` can't escape the section). Public target → its URL; unpublished → plain text; a relative image → its alt text (pictures stay on their device); other schemes, anchors, absolute paths — images on the web included — untouched.
+- Drive links of this workspace (`pageFiles.ts`), asked before `linkResolver`: a picture alone in a paragraph at the top level, in a quote or in a callout is an embed (`markEmbeds`), any other a chip; a file the page can't show is the link's words (a picture's alt text). Every file the note names is read in one batch before drawing.
 - A note over 4 MB is refused. Unknown fields never break a page.
 - Every page: `<meta name="robots" content="noindex">` + `x-robots-tag`. No access codes, web editor or web comments. OG image is one static PNG.
 
@@ -50,3 +52,4 @@ HTML written into a note's markdown is drawn as written, on the origin the works
 ## Cache
 
 - `caches.default`, key `https://cache.doklin/<webTag>/<seq><pathname><search>`, the section's number; a space's page `<seq>@<space>+<Library's seq>` since its links lead into Library too; 200s and 404s kept a day; browser gets `no-cache`. The web tag is in the key because a page names its modules by it: a deploy that changes one serves no cached page asking for one that is gone. A change to the list gives every URL a new key, so a page is never stale past one read of the section's row (steady state: one D1 read, one hit).
+- A page that shows Drive files is kept with its stamp (`x-doklin-drive`: the files it asked for, and the version and name of each it showed), taken off on the way out; a hit is served only while `stampHolds` (one D1 batch), else drawn again. Drive bytes are kept under `https://cache.doklin/drive/<version id>[?download]`, after the page is checked.

@@ -15,6 +15,7 @@
 
 import tokensCss from "../../src/styles/tokens.css?raw";
 import fontsCss from "../../src/styles/fonts.css?raw";
+import driveEmbedCss from "../../src/styles/driveEmbed.css?raw";
 
 /* ---------- The fonts ---------- */
 
@@ -66,3 +67,21 @@ function pageTokens(css: string): string {
 
 /** Every public page's first stylesheet: the app's fonts and tokens. */
 export const PAGE_THEME = `${FONT_FACES}\n${pageTokens(tokensCss)}\n`;
+
+/* ---------- The Drive's kinds ---------- */
+
+/**
+ * The colour of each kind of Drive file (`.k-<kind> { --k }`), as the app's
+ * embeds have them (src/styles/driveEmbed.css): light as they are, dark
+ * under prefers-color-scheme. A file on a page is drawn in its kind's colour
+ * (pageFiles.ts).
+ */
+function kindColours(css: string): string {
+  const flat = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const light = [...flat.matchAll(/^\.k-[a-z]+ \{ --k: #[0-9a-f]+; \}$/gm)].map((m) => m[0]);
+  const dark = [...flat.matchAll(/^\[data-theme="dark"\] (\.k-[a-z]+ \{ --k: #[0-9a-f]+; \})$/gm)].map((m) => m[1]);
+  if (light.length === 0 || light.length !== dark.length) throw new Error("driveEmbed.css has no kind colours for light and dark");
+  return `${light.join("\n")}\n@media (prefers-color-scheme: dark) {\n${dark.join("\n")}\n}`;
+}
+
+export const KIND_COLOURS = kindColours(driveEmbedCss);

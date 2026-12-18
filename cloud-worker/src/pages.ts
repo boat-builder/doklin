@@ -8,6 +8,7 @@
 import { WEB_TAG } from "./assets";
 import { fileOf } from "./files";
 import { notFoundPage } from "./static";
+import { STAMP, driveTargetsIn, pageDrive, readPageFiles, stampOf, type PageFile } from "./pageFiles";
 import type { PublicMap } from "./publicMap";
 import { deriveDescription, framedPageHtml, leadTitle, markdownHtml, notePageHtml, type LinkOutcome, type PageMeta } from "./render";
 import { basename, dirOf, htmlSiblingOf, isHtmlPath, isMarkdownPath, stemOf, type Located, type Workspace } from "./workspace";
@@ -38,7 +39,13 @@ export type Linked = {
    *  of its pages is followed like a link with a record. */
   workspace: string | null;
   host: string;
+  /** Where the Drive files a page shows are read (pageFiles.ts). */
+  db: () => Promise<D1Database>;
 };
+
+/** The Drive sections a page shows files from: its own, then Library, the
+ *  two places it takes its links from. */
+export const driveSpacesOf = (ws: Workspace): string[] => (ws.space === "" ? [""] : [ws.space, ""]);
 
 export type NoteOptions = {
   url: URL;
@@ -75,15 +82,14 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
   }
   if (!isMarkdownPath(path)) return notFoundPage();
 
-  const text = await ws.text(loc);
-  if (text === null) return notFoundPage();
-  const sibling = await ws.fileAt(htmlSiblingOf(path));
-  const hasHtml = sibling !== null;
-
   // The frontmatter is the business of agents and other tools, not of a
   // reader: a page leaves it off. Comments never leave the sidecar: only
   // their markers are in the file, and those go too.
-  const body = stripComments(splitFrontmatter(text).body);
+  const body = await noteBody(ws, loc);
+  if (body === null) return notFoundPage();
+  const sibling = await ws.fileAt(htmlSiblingOf(path));
+  const hasHtml = sibling !== null;
+
   const lead = leadTitle(body);
   const title = o.title?.trim() || lead || stemName;
   const description = o.desc?.trim() || deriveDescription(body) || `${title} on ${o.url.hostname}`;
@@ -95,12 +101,26 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
 
   const sidecar = await ws.meta(stemOf(path));
   const { links, prepare } = linkResolver(linked, dirOf(path), sidecar?.links ?? []);
-  const bodyHtml = await markdownHtml(body, { tcols: sidecar?.tcols ?? [], links, prepare });
+  const targets = driveTargetsIn(body, linked.host, linked.workspace);
+  const files = targets.length === 0 ? new Map<string, PageFile>() : await readPageFiles(await linked.db(), driveSpacesOf(ws), targets);
+  const drive = pageDrive(files, linked.host, linked.workspace, o.pagePath);
+  const bodyHtml = await markdownHtml(body, { tcols: sidecar?.tcols ?? [], links, prepare, drive });
   // The name above a note in the app is its file's, so a note seldom opens
   // with a heading of its own: the page draws its title there instead. One
   // that does keeps its own, so the page never says it twice.
   const heading = lead ? null : title;
-  return html(notePageHtml({ meta, hasHtml, heading, bodyHtml, webTag: WEB_TAG }));
+  const res = html(notePageHtml({ meta, hasHtml, heading, bodyHtml, webTag: WEB_TAG }));
+  const stamp = stampOf(targets, files);
+  if (stamp !== null) res.headers.set(STAMP, stamp);
+  return res;
+}
+
+/** The text a published note's page draws: its body, frontmatter and
+ *  comment markers left off. Null for no note. */
+export async function noteBody(ws: Workspace, loc: Located): Promise<string | null> {
+  if (!isMarkdownPath(loc.file.path)) return null;
+  const text = await ws.text(loc);
+  return text === null ? null : stripComments(splitFrontmatter(text).body);
 }
 
 /** Resolve a link written inside a note (`./plan.md`, `../x/y.md`) to a workspace path, or null when it isn't one. */
