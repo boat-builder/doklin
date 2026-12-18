@@ -41,8 +41,10 @@ ships as one release (*Phases*, at the end).
    and the Drive is unavailable while D1 is down.
 2. **Every Drive route sits behind the documents' gate** (`openSpace`,
    `OPEN_CTE`, `spaces.ts`): a section the caller cannot open, a file that is
-   not there and an id that never was are one `404 {"error":"not found"}`. An
-   agent reaches what its person reaches; a workspace agent Library and the
+   not there and an id that never was are one `404 {"error":"not found"}`. The
+   apps hand it to the UI as a refusal with the code `gone` and one sentence
+   (engine `GONE` ⇄ `src/driveWords.ts`); a Drive tab whose place is gone
+   opens Library and says so. An agent reaches what its person reaches; a workspace agent Library and the
    private libraries it is on.
 3. **Bytes go through the Worker**, never on a signed R2 link: no domain holds
    an R2 key. Every route streams, never reads a body whole, makes ≤ 50 bucket
