@@ -141,4 +141,8 @@ enum Route: Hashable {
     case worker
     /// Cloudflare usage (`UsageView`), the superadmin's and the owners'.
     case usage
+    /// The Drive's limits (`DriveLimitsView`), the superadmin's.
+    case driveLimits
+    /// A screen of the Drive: a folder, Shared with me, Recently deleted.
+    case drive(DriveSpot)
 }

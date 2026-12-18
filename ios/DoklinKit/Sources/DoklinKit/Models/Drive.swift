@@ -244,7 +244,8 @@ public struct DriveShare: Codable, Equatable, Hashable, Sendable, Identifiable {
 }
 
 /// A section with a Drive, as the Drive lists its places: `kind` `library`
-/// (Library), `private` (a private library), `team` (My files).
+/// (Library), `team` (a private library, with its `people`), `private`
+/// (this person's My files).
 public struct DrivePlace: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let space: String
     public let kind: String

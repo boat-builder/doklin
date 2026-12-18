@@ -57,6 +57,12 @@ public final class DriveModel {
         }
     }
 
+    /// The uploads this iPhone holds, from the engine's own list (no
+    /// request to the domain): ones from an earlier launch show at once.
+    public func loadUploads() async {
+        if let jobs = try? await client.uploads() { uploads = jobs }
+    }
+
     /// Something was changed here: the screens on show read again.
     public func touched() {
         changes += 1

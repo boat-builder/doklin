@@ -7,12 +7,13 @@ import SwiftUI
 @Observable
 final class Shell {
     enum Tab: Hashable {
-        case browse, recent, notifications, search
+        case browse, recent, drive, notifications, search
     }
 
     var tab: Tab = .browse
     var browse: [Route] = []
     var recent: [Route] = []
+    var drive: [Route] = []
     var notifications: [Route] = []
     var search: [Route] = []
     /// The workspace switcher.
@@ -42,6 +43,7 @@ final class Shell {
         switch tab {
         case .browse: browse.append(route)
         case .recent: recent.append(route)
+        case .drive: drive.append(route)
         case .notifications: notifications.append(route)
         case .search: search.append(route)
         }
@@ -51,6 +53,12 @@ final class Shell {
     func showNotifications() {
         notifications = []
         tab = .notifications
+    }
+
+    /// Show the Drive: a screen of it, or (nil) its places.
+    func showDrive(_ spot: DriveSpot? = nil) {
+        drive = spot.map { [.drive($0)] } ?? []
+        tab = .drive
     }
 
     /// Show `path` in the tree.
@@ -64,6 +72,7 @@ final class Shell {
     func close(where gone: (Route) -> Bool) {
         browse.removeAll(where: gone)
         recent.removeAll(where: gone)
+        drive.removeAll(where: gone)
         notifications.removeAll(where: gone)
         search.removeAll(where: gone)
     }
@@ -72,6 +81,7 @@ final class Shell {
     func rewrite(_ moved: (Route) -> Route?) {
         browse = browse.map { moved($0) ?? $0 }
         recent = recent.map { moved($0) ?? $0 }
+        drive = drive.map { moved($0) ?? $0 }
         notifications = notifications.map { moved($0) ?? $0 }
         search = search.map { moved($0) ?? $0 }
     }
@@ -167,8 +177,10 @@ struct SyncQuietLine: View {
     }
 }
 
-/// The one bar above the tabs: what was just done, what sync said, and what
-/// sync needs from this person — the first of those there is.
+/// The one bar above the tabs: what was just done, what sync said, what sync
+/// needs from this person, and the Drive's uploads — the first of those
+/// there is. While another line has the bar, the uploads are a mark at its
+/// end (`DriveUploadsChip`); either opens the list of them.
 struct NeedsYouBar: View {
     let workspace: Workspace
 
@@ -181,6 +193,7 @@ struct NeedsYouBar: View {
         (toaster.shown != nil && shell.documents == 0)
             || device.notices.contains { $0.root == workspace.root }
             || workspace.status.map(SyncWords.needsYou) == true
+            || !workspace.drive.uploads.isEmpty
     }
 
     var body: some View {
@@ -207,6 +220,10 @@ struct NeedsYouBar: View {
                     }
                     dismiss { device.dismiss(notice) }
                 }
+            } else if let status = workspace.status, SyncWords.needsYou(status) {
+                sync(status)
+            } else if !workspace.drive.uploads.isEmpty {
+                DriveUploadsLine(workspace: workspace)
             } else if let status = workspace.status {
                 sync(status)
             }
@@ -256,6 +273,7 @@ struct NeedsYouBar: View {
                 .onTapGesture { shell.reading = text }
                 .accessibilityIdentifier(id)
             actions()
+            DriveUploadsChip(workspace: workspace)
         }
     }
 

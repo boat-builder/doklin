@@ -1,19 +1,22 @@
 import DoklinKit
 import SwiftUI
 
-/// One workspace, in four tabs: Browse (its tree, the first), Recent (what
-/// changed), Notifications (what this person was told, its unread count the
-/// tab's badge) and Search — each with its own screens pushed over it. A
-/// followed link's page opens over Browse, whatever tab was showing, so Back
-/// always leads to the tree.
-/// What sync needs from this person, what was just done and what they were
-/// just told sit in one bar above the tabs.
+/// One workspace, in five tabs: Browse (its tree, the first), Recent (what
+/// changed), Drive (the files that are not documents: its places, then a
+/// folder's grid), Notifications (what this person was told, its unread
+/// count the tab's badge) and Search — each with its own screens pushed over
+/// it. A followed link's page opens over Browse, whatever tab was showing,
+/// so Back always leads to the tree.
+/// What sync needs from this person, what was just done, what they were
+/// just told and the Drive's uploads sit in one bar above the tabs; the
+/// Drive's questions and its list of uploads rise over any tab (`DriveRaised`).
 struct WorkspaceView: View {
     let workspace: Workspace
 
     @Environment(Workspaces.self) private var device
     @State private var shell = Shell()
     @State private var toaster = Toaster()
+    @State private var desk = DriveDesk()
 
     var body: some View {
         @Bindable var shell = shell
@@ -25,6 +28,12 @@ struct WorkspaceView: View {
                 NavigationStack(path: $shell.recent) {
                     RecentView(workspace: workspace)
                         .destinations(workspace, path: $shell.recent)
+                }
+            }
+            Tab(DriveWords.drive, systemImage: "externaldrive", value: Shell.Tab.drive) {
+                NavigationStack(path: $shell.drive) {
+                    DrivePlacesView(workspace: workspace)
+                        .destinations(workspace, path: $shell.drive)
                 }
             }
             Tab("Notifications", systemImage: "bell", value: Shell.Tab.notifications) {
@@ -48,6 +57,9 @@ struct WorkspaceView: View {
         }
         .animation(.default, value: toaster.shown?.id)
         .modifier(SyncQuestions(workspace: workspace))
+        .modifier(DriveRaised(workspace: workspace))
+        // Uploads left from an earlier launch show above the tabs at once.
+        .task(id: workspace.root) { await workspace.drive.loadUploads() }
         .onChange(of: workspace.left) { _, left in
             if let left { close(left) }
         }
@@ -106,6 +118,7 @@ struct WorkspaceView: View {
         // questions, the sheets — finds them.
         .environment(toaster)
         .environment(shell)
+        .environment(desk)
     }
 
     /// Say what is new. One notification is its own sentence, with the way
@@ -245,6 +258,10 @@ struct RouteView: View {
             WorkerUpdateView(workspace: workspace)
         case .usage:
             UsageView(workspace: workspace)
+        case .driveLimits:
+            DriveLimitsView(workspace: workspace)
+        case .drive(let spot):
+            DriveSpotView(spot: spot, workspace: workspace)
         }
     }
 }

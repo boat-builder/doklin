@@ -149,6 +149,15 @@ public enum DriveWords {
     public static let photoLibrary = "Photo Library"
     public static let filesApp = "Files"
     public static let newVersion = "New version"
+    /// The + itself, and the button that changes the view, as VoiceOver
+    /// says them.
+    public static let add = "Add"
+    public static let showAsList = "Show as a list"
+    public static let showAsGrid = "Show as a grid"
+    /// The iPhone's Move to is a list of places and their folders: the
+    /// button that moves it to the one shown.
+    public static let moveHere = "Move here"
+    public static let done = "Done"
 
     /* ---------- The panel, and the viewer's Details ---------- */
 
@@ -405,6 +414,23 @@ public enum DriveWords {
     /// The iPhone's Open in…, and saving to Files.
     public static let openIn = "Open in…"
     public static let saveToFiles = "Save to Files"
+
+    /* The iPhone's viewer alone: its bars and its Details sheet. */
+
+    /// What the share button is for, read aloud.
+    public static let shareFile = "Open in another app, or save to Files"
+    /// The name in the bar, read aloud: it opens Details.
+    public static func titleLabel(_ name: String, _ version: Int) -> String { "\(name), version \(version). Show details" }
+    public static let backdrop = "Backdrop"
+    /// Details' first line: "SVG image · 24 KB · 512 × 512 · Library / Brand".
+    public static func detailsLine(_ kind: DriveKind, _ type: String, _ size: Int, pixels: (w: Double, h: Double)?, place: String?) -> String {
+        ([kindLine(kind, type, size)] + (pixels.map { [pixelsWords($0.w, $0.h)] } ?? []) + (place.map { [$0] } ?? []))
+            .joined(separator: " · ")
+    }
+    /// Under a version's maker: "12 min ago · 24 KB", "Yesterday · 22 KB · from version 3".
+    public static func versionMeta(_ at: Int, _ size: Int, madeFrom: Int? = nil, now: Int = Clock.now) -> String {
+        "\(whenWords(at, now: now)) · \(sizeWords(size))\(madeFrom.map { " · \(versionFrom($0))" } ?? "")"
+    }
 
     /* Pictures. */
 

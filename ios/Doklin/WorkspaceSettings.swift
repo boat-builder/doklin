@@ -207,6 +207,7 @@ struct SettingsView: View {
                 plan
                 cutOffs
                 usage
+                driveLimits
                 tellsPhones
                 updatesWorker
             } header: {
@@ -369,6 +370,16 @@ struct SettingsView: View {
                 Label(UsageWords.title, systemImage: "chart.bar.xaxis")
             }
             .accessibilityIdentifier("settings-usage")
+        }
+    }
+
+    /// The Drive's limits, for the superadmin.
+    @ViewBuilder private var driveLimits: some View {
+        if manages {
+            NavigationLink(value: Route.driveLimits) {
+                Label(DriveWords.limitsTitle, systemImage: "externaldrive")
+            }
+            .accessibilityIdentifier("settings-drive-limits")
         }
     }
 
