@@ -4,7 +4,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "./backend";
-import type { DirectoryPerson } from "./cloud";
+import { peopleOf, type DirectoryPerson } from "./cloud";
+import type { Person } from "./docPeople";
 
 export type DriveNames = {
   /** This person's own id: what "You" is said for. Null until the domain said. */
@@ -16,6 +17,9 @@ export type DriveNames = {
   plain: (id: string) => string;
   /** The people of the workspace (no agent), for sharing. */
   people: DirectoryPerson[];
+  /** Everybody a comment's mention can mean, somebody removed among them
+   *  (their name stays on what was written): never an agent. */
+  mentioned: Person[];
 };
 
 /** The names, from the directory's rows. */
@@ -35,6 +39,7 @@ export const named = (rows: DirectoryPerson[], me: string | null): DriveNames =>
     plain,
     name: (id) => (id === me ? "You" : plain(id)),
     people: rows.filter((row) => row.person === null && !row.workspaceAgent && !row.gone),
+    mentioned: peopleOf(rows),
   };
 };
 

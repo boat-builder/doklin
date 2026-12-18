@@ -2,8 +2,8 @@
 // version words its list with this (src/web/workspace.ts), and the worker a
 // phone's banner (push.ts). The engine words the apps' the same way (`named`,
 // engine/src/cloud/engine.rs): change both. A mention on a Drive file
-// ("Sherin mentioned you on logo.svg") is worded here and in the push; the
-// apps' lists word it from phase 16 of the Drive (docs/drive-plan.md).
+// ("Sherin mentioned you on logo.svg") is worded here, in the push, by the
+// engine and by the browser's list (`onFile`): change all.
 
 import type { NotificationKind } from "./wire";
 

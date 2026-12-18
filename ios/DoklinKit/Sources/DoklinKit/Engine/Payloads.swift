@@ -525,10 +525,21 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     /// It is about a private library itself: this person was added to one,
     /// or one was left with nobody in it.
     public let library: Bool
+    /// A mention in a comment on a Drive file ("Maya mentioned you on
+    /// logo.svg"): the file to open in the Drive's viewer, with its
+    /// comments. Nil for every other row, whose `path` says where it is.
+    public let drive: NotificationDrive?
     public let at: Int
     /// Read by this person, here or on another device of theirs. The list
     /// marks a row read as it is opened, before the domain has answered.
     public internal(set) var read: Bool
+}
+
+/// The Drive file a mention is on: `space` the section it is in now (""
+/// Library), `file` its `d-` id. Mirrored with `CloudNotification`.
+public struct NotificationDrive: Decodable, Equatable, Hashable, Sendable {
+    public let space: String
+    public let file: String
 }
 
 /// `cloud_notifications`: one page, newest first. Mirrors `Notifications`

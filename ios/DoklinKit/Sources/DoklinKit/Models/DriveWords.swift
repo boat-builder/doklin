@@ -556,6 +556,27 @@ public enum DriveWords {
     /// A pinned link whose version is not in the file's history.
     public static func linkNoVersion(_ name: String, _ version: Int) -> String { "\(name) has no version \(version)." }
 
+    /* ---------- Comments (*Comments*, phase 16) ---------- */
+
+    /// The composer, fixed at the sheet's bottom.
+    public static let commentPlaceholder = "Comment, or @ to mention"
+    /// A thread begun on an older version than the file's current one: "on version 4".
+    public static func onVersion(_ version: Int) -> String { "on version \(version)" }
+    /// Above the list, the threads resolved and left out of it: "1 resolved", "3 resolved".
+    public static func resolvedCount(_ n: Int) -> String { "\(n) resolved" }
+    public static let showResolved = "Show resolved"
+    public static let hideResolved = "Hide resolved"
+    public static let reply = "Reply"
+    public static let resolve = "Resolve"
+    public static let reopen = "Reopen"
+    public static let deleteThread = "Delete thread"
+    /// Before a thread is deleted.
+    public static let deleteThreadTitle = "Delete this thread?"
+    public static let deleteThreadBody = "It and its replies are removed for everyone who can open the file."
+    public static let noComments = "No comments yet."
+    /// The sheet while its threads are read.
+    public static let commentsReading = "Reading comments…"
+
     /* ---------- The limits, in Settings (the superadmin's) ---------- */
 
     public static let limitsTitle = "Drive limits"

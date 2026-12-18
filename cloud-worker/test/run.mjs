@@ -14112,6 +14112,12 @@ await test("drive comments: a mention is the documents' notification — a `ment
     { name: "maya chen", id: maya },
     { name: "alice", id: ALICE.id },
   ]), "whom its names mean is the comment's own");
+  const [withPeople] = (await alice(`/files/${file.id}/comments`)).json.threads;
+  assert.deepEqual(withPeople.comments[0].people, [
+    { name: "sherin", id: sherin },
+    { name: "maya chen", id: maya },
+    { name: "alice", id: ALICE.id },
+  ], "the apps read whom its names mean");
 
   // Again while unread: the row's time moves, and no second one is made.
   const was = told.at;

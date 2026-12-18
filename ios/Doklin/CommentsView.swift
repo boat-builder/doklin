@@ -14,8 +14,9 @@ struct CommentStart: Identifiable {
     var composing = false
 }
 
-/// What one comment field holds: its text, and what it picked.
-private struct Draft {
+/// What one comment field holds: its text, and what it picked. A document's
+/// comments and a Drive file's write in one.
+struct CommentDraft {
     /// Text cut back into what was picked takes `settled` back with it, so
     /// an `@` typed where it now ends opens the list.
     var text = "" {
@@ -30,6 +31,25 @@ private struct Draft {
     var settled = 0
 
     var isBlank: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Write `words` where the field's `@` is, at UTF-16 offset `at`, in
+    /// place of it and what was typed after it. False when the text moved
+    /// on since the list was drawn: nothing to write into.
+    mutating func write(_ words: String, at: Int) -> Bool {
+        let units = Array(text.utf16)
+        guard at <= units.count else { return false }
+        text = String(decoding: units[0..<at], as: UTF16.self) + words
+        settled = text.utf16.count
+        return true
+    }
+
+    /// A person picked: `@Name`, and whom the name means.
+    mutating func write(_ person: MentionPerson, at: Int) -> Bool {
+        guard write("@\(person.name) ", at: at) else { return false }
+        let record = CommentsModel.record(of: person)
+        if !picked.contains(where: { $0.id == record.id }) { picked.append(record) }
+        return true
+    }
 }
 
 /// The field being written in: the list an `@` opens is that field's.
@@ -55,7 +75,8 @@ private struct PickNotice: Identifiable {
 /// is the note's own: the list it opens sits above the keyboard and
 /// narrows as more is typed, and a pick writes a date as words, a mention,
 /// or a link to a document. A comment shows its links as a note does, and
-/// a tap opens the document.
+/// a tap opens the document; a link to a Drive file is a chip, and a tap
+/// opens the file in the viewer over the comments, Back returning to them.
 struct CommentsView: View {
     let model: CommentsModel
     let start: CommentStart
@@ -67,11 +88,14 @@ struct CommentsView: View {
     let openDocument: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(Workspaces.self) private var device
+    /// A Drive file a comment's link asked to see (`DriveLinkOpening`).
+    @State private var driveLink: DriveLinkAsk?
     @State private var composing: Bool
     @State private var words: String
-    @State private var comment = Draft()
+    @State private var comment = CommentDraft()
     @State private var replyingTo: String?
-    @State private var reply = Draft()
+    @State private var reply = CommentDraft()
     @State private var removing: CommentThread?
     @State private var failure: String?
     @State private var notice: PickNotice?
@@ -123,10 +147,34 @@ struct CommentsView: View {
             switch tap {
             case .href(let href): follow(href)
             case .closed: notice = PickNotice(text: model.closedProblem, share: nil)
-            case .thread, .drive: break
+            case .drive(let href): followDrive(href)
+            case .thread: break
             }
             return .handled
         })
+        .modifier(DriveLinkOpening(workspace: model.workspace, ask: $driveLink, back: "Comments"))
+        // A chip is named by its file, which is asked for once.
+        .task(id: driveRefs) { await model.workspace.drive.know(driveRefs) }
+    }
+
+    /// The Drive files of this workspace the comments link to.
+    private var driveRefs: [DriveDestination] {
+        CommentRuns.driveRefs(
+            in: model.threads(on: start.version).flatMap { $0.comments.map(\.body.string) }, of: model.workspace.status?.wsId
+        )
+    }
+
+    /// Follow a link to a Drive file (docs/drive-plan.md, *Links*): one of
+    /// this workspace's opens in the viewer over the comments; any other is
+    /// followed as a link from outside is, the comments put away.
+    private func followDrive(_ href: String) {
+        guard let ref = DocLinks.driveLink(href) else { return }
+        if ref.workspace == model.workspace.status?.wsId {
+            driveLink = DriveLinkAsk(ref)
+        } else if let url = URL(string: href) {
+            dismiss()
+            Task { await device.follow(url) }
+        }
     }
 
     var body: some View {
@@ -236,33 +284,25 @@ struct CommentsView: View {
     /// nobody), a person as `@Name`, a document as a link to it. Whom the
     /// name means, and the file the link means, are kept for the comment's
     /// write.
-    private func pick(_ row: AtRow, at: Int, in draft: Binding<Draft>) {
+    private func pick(_ row: AtRow, at: Int, in draft: Binding<CommentDraft>) {
         var next = draft.wrappedValue
-        let units = Array(next.text.utf16)
-        // The text moved on since the list was drawn: nothing to write into.
-        guard at <= units.count else { return }
-        let before = String(decoding: units[0..<at], as: UTF16.self)
         var told: PickNotice?
         switch row {
         case .date(let offer):
-            next.text = before + "\(offer.words) "
+            guard next.write("\(offer.words) ", at: at) else { return }
         case .person(let person, _):
-            if let said = model.notice(onPicking: person, picked: next.picked) {
-                told = PickNotice(text: said.text, share: said.share ? person : nil)
-            }
-            next.text = before + "@\(person.name) "
-            let record = CommentsModel.record(of: person)
-            if !next.picked.contains(where: { $0.id == record.id }) { next.picked.append(record) }
+            let said = model.notice(onPicking: person, picked: next.picked)
+            guard next.write(person, at: at) else { return }
+            if let said { told = PickNotice(text: said.text, share: said.share ? person : nil) }
         case .document(let document):
             let made = model.link(to: document)
-            next.text = before + "\(made.words) "
+            guard next.write("\(made.words) ", at: at) else { return }
             if let record = made.record {
                 next.links.removeAll { $0.id == record.id }
                 next.links.append(record)
             }
             if let said = model.notice(onPicking: document) { told = PickNotice(text: said, share: nil) }
         }
-        next.settled = next.text.utf16.count
         draft.wrappedValue = next
         if let told { notice = told }
     }
@@ -287,10 +327,10 @@ struct CommentsView: View {
         Section {
             ForEach(Array(thread.comments.enumerated()), id: \.offset) { index, entry in
                 let said = model.parts(of: entry)
-                CommentRow(entry: entry, said: said, from: model.path)
+                CommentRow(entry: entry, said: said, from: model.path, files: model.workspace.drive.linked)
                     // One thing to read, unless it links a document: then
                     // its words are apart, and the link in them is reached.
-                    .accessibilityElement(children: CommentRow.links(said) ? .contain : .combine)
+                    .accessibilityElement(children: CommentRuns.links(said) ? .contain : .combine)
                     .accessibilityIdentifier(index == 0 ? "thread-\(thread.id)" : "reply-\(thread.id)-\(index)")
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if mayComment {
@@ -321,7 +361,7 @@ struct CommentsView: View {
                         .accessibilityIdentifier("send-reply")
                 } else {
                     Button("Reply") {
-                        reply = Draft()
+                        reply = CommentDraft()
                         replyingTo = thread.id
                     }
                     .accessibilityIdentifier("reply-to-\(thread.id)")
@@ -364,7 +404,7 @@ struct CommentsView: View {
         run({ try await model.start(on: on, saying: said.text, picked: said.picked, links: said.links) }) {
             composing = false
             words = ""
-            comment = Draft()
+            comment = CommentDraft()
         }
     }
 
@@ -372,7 +412,7 @@ struct CommentsView: View {
         let said = reply
         run({ try await model.reply(to: thread.id, saying: said.text, picked: said.picked, links: said.links) }) {
             replyingTo = nil
-            reply = Draft()
+            reply = CommentDraft()
         }
     }
 
@@ -387,41 +427,121 @@ struct CommentsView: View {
     }
 }
 
+/// A comment's words as the runs its line of text is drawn from, for a
+/// document's comments and a Drive file's alike: each mention a pill, each
+/// link to a document its words, and each link to a Drive file a chip, as a
+/// note draws one (`InlineText.attributed`), which a tap opens in the app.
+///
+/// A Drive file's link is found where the words write it as a link,
+/// `[logo.svg](https://doklin.cc/open#…)`, and where they hold it bare, as
+/// *Copy link* pasted leaves it: that one is called by its file's name once
+/// the file is known (`files`, `DriveModel.linked`).
+enum CommentRuns {
+    static func runs(_ said: [WordsPart], from: String, files: [String: DriveFile] = [:]) -> [InlineRun] {
+        said.flatMap { part -> [InlineRun] in
+            switch part {
+            case .text(let text):
+                return driveLinks(in: text, files: files)
+            case .person(_, let name, let gone):
+                var run = InlineRun("@" + name)
+                run.person = true
+                run.gone = gone
+                return [run]
+            case .link(let link):
+                var run = InlineRun(link.words)
+                if link.closed { run.closed = true } else { run.link = Words.follow(link, from: from) }
+                return [run]
+            }
+        }
+    }
+
+    /// Whether what a comment says links something a tap opens: a
+    /// document, or a Drive file.
+    static func links(_ said: [WordsPart]) -> Bool {
+        said.contains { part in
+            switch part {
+            case .link: return true
+            case .text(let text): return driveLinks(in: text, files: [:]).contains { $0.link != nil }
+            case .person: return false
+            }
+        }
+    }
+
+    /// The Drive files of the workspace `wsId` that `bodies` link to.
+    static func driveRefs(in bodies: [String], of wsId: String?) -> [DriveDestination] {
+        var refs: [DriveDestination] = []
+        for body in bodies where body.contains("open") {
+            for run in driveLinks(in: body, files: [:]) {
+                guard let href = run.link, let ref = DocLinks.driveLink(href), ref.workspace == wsId, !refs.contains(ref) else { continue }
+                refs.append(ref)
+            }
+        }
+        return refs
+    }
+
+    /// `text` with each Drive file's link in it a run of its own.
+    private static func driveLinks(in text: String, files: [String: DriveFile]) -> [InlineRun] {
+        let units = Array(text.utf16)
+        var runs: [InlineRun] = []
+        func plain(_ from: Int, _ to: Int) {
+            guard to > from else { return }
+            runs.append(contentsOf: bare(String(decoding: units[from..<to], as: UTF16.self), files: files))
+        }
+        var from = 0
+        for found in DocLinks.links(inWords: text) where found.at >= from && DocLinks.driveLink(found.href) != nil {
+            plain(from, found.at)
+            var run = InlineRun(found.words)
+            run.link = found.href
+            runs.append(run)
+            from = found.end
+        }
+        plain(from, units.count)
+        return runs
+    }
+
+    /// How a Drive file's link starts (`DocLinks.driveLink` reads the rest).
+    private static let heads = ["https://doklin.cc/open", "http://doklin.cc/open", "doklin://open"]
+
+    /// `text` with each Drive link written bare a run of its own: from its
+    /// start to the next space, without the punctuation of the sentence
+    /// around it.
+    private static func bare(_ text: String, files: [String: DriveFile]) -> [InlineRun] {
+        var runs: [InlineRun] = []
+        var plain = ""
+        var rest = Substring(text)
+        while let start = heads.compactMap({ rest.range(of: $0)?.lowerBound }).min() {
+            var end = rest[start...].firstIndex(where: { $0.isWhitespace }) ?? rest.endIndex
+            while end > start, let last = rest[start..<end].last, ".,;:!?)".contains(last) { end = rest.index(before: end) }
+            let href = String(rest[start..<end])
+            plain.append(contentsOf: rest[..<start])
+            if let ref = DocLinks.driveLink(href) {
+                if !plain.isEmpty { runs.append(InlineRun(plain)) }
+                plain = ""
+                var run = InlineRun(files[ref.file]?.name ?? href)
+                run.link = href
+                runs.append(run)
+            } else {
+                plain.append(contentsOf: href)
+            }
+            rest = rest[end...]
+        }
+        plain.append(contentsOf: rest)
+        if !plain.isEmpty { runs.append(InlineRun(plain)) }
+        return runs
+    }
+}
+
 /// One comment of a thread: who, when, what — each mention in it a pill
 /// with its person's name now, each link to a document its words, a named
 /// one's its document's name now; one whose file this person can't open is
-/// grey.
+/// grey. A link to a Drive file is a chip.
 private struct CommentRow: View {
     let entry: CommentEntry
     let said: [WordsPart]
     /// The document the comment is on: where its links lead from.
     let from: String
-
-    /// Whether what a comment says links a document.
-    static func links(_ said: [WordsPart]) -> Bool {
-        said.contains { part in
-            if case .link = part { return true }
-            return false
-        }
-    }
-
-    private var runs: [InlineRun] {
-        said.map { part in
-            switch part {
-            case .text(let text):
-                return InlineRun(text)
-            case .person(_, let name, let gone):
-                var run = InlineRun("@" + name)
-                run.person = true
-                run.gone = gone
-                return run
-            case .link(let link):
-                var run = InlineRun(link.words)
-                if link.closed { run.closed = true } else { run.link = Words.follow(link, from: from) }
-                return run
-            }
-        }
-    }
+    /// The Drive files known here, by id: what a bare link is called by.
+    let files: [String: DriveFile]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -435,7 +555,7 @@ private struct CommentRow: View {
                         .foregroundStyle(Theme.text3)
                 }
             }
-            Text(InlineText.attributed(runs))
+            Text(InlineText.attributed(CommentRuns.runs(said, from: from, files: files)))
                 .foregroundStyle(Theme.text1)
         }
         .padding(.vertical, 2)
@@ -446,8 +566,9 @@ private struct CommentRow: View {
 /// src/atListView.ts: change both): what it offers under the names of its
 /// groups, the people who can open the document above a line and the rest
 /// below it, a document with where it is; or one line when it offers
-/// nothing. It grows with its rows, and scrolls past a few.
-private struct AtRows: View {
+/// nothing. It grows with its rows, and scrolls past a few. A Drive file's
+/// comments open the same list over their own composer (`DriveComments`).
+struct AtRows: View {
     let asking: AtList.Asking
     /// The section of the document the field is on (nil: Library), and the
     /// workspace's name: what a document's row says of where it is goes by

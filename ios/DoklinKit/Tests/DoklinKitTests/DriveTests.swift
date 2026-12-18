@@ -92,6 +92,48 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(DriveWords.phoneSubtitle(5, 1, 6), "Version 5 · 1 of 6")
     }
 
+    func testAFilesCommentsRead() throws {
+        let threads = """
+            {"done":{"threads":[
+              {"id":"c-000000000001","version":3,"comments":[
+                {"id":"c-000000000001","by":"m1","at":1,"body":"@Sherin is this right?","people":[{"name":"sherin","id":"m2"}]},
+                {"id":"c-000000000002","by":"m2","at":2,"body":"Yes."}]},
+              {"id":"c-000000000003","version":4,"resolved":{"by":"m2","at":4},"comments":[
+                {"id":"c-000000000003","by":"m1","at":3,"body":"Thicker?"}]}]}}
+            """
+        struct Threads: Decodable { let threads: [DriveThread] }
+        guard case .done(let read) = try JSONDecoder().decode(DriveTold<Threads>.self, from: Data(threads.utf8)) else {
+            return XCTFail("threads read as a refusal")
+        }
+        XCTAssertEqual(read.threads.count, 2)
+        XCTAssertEqual(read.threads[0].comments[0].people, [DrivePerson(name: "sherin", id: "m2")])
+        XCTAssertNil(read.threads[0].comments[1].people)
+        XCTAssertNil(read.threads[0].resolved)
+        XCTAssertEqual(read.threads[1].resolved, DriveResolved(by: "m2", at: 4))
+
+        let said = """
+            {"thread":"c-000000000001","comment":"c-000000000009","version":5,"mentions":["Sherin"],"newMentions":["Sherin"],
+             "notMentions":[{"name":"Drive bot","why":"Drive bot is an agent, and only a person is mentioned."}]}
+            """
+        let written = try JSONDecoder().decode(DriveCommented.self, from: Data(said.utf8))
+        XCTAssertEqual(written.newMentions, ["Sherin"])
+        XCTAssertEqual(written.notMentions?.first?.name, "Drive bot")
+        XCTAssertNil(try JSONDecoder().decode(DriveCommented.self, from: Data(#"{"thread":"c-1","comment":"c-1","version":1}"#.utf8)).mentions)
+
+        // A file's open threads, absent when none is.
+        XCTAssertNil(try JSONDecoder().decode(DriveFile.self, from: Data(fileJSON.utf8)).threads)
+        let counted = fileJSON.replacingOccurrences(of: "\"seen\":3", with: "\"seen\":3,\"threads\":2")
+        XCTAssertEqual(try JSONDecoder().decode(DriveFile.self, from: Data(counted.utf8)).threads, 2)
+    }
+
+    func testCommentWords() {
+        XCTAssertEqual(DriveWords.onVersion(4), "on version 4")
+        XCTAssertEqual(DriveWords.resolvedCount(1), "1 resolved")
+        XCTAssertEqual(DriveWords.resolvedCount(3), "3 resolved")
+        XCTAssertEqual(DriveWords.commentPlaceholder, "Comment, or @ to mention")
+        XCTAssertEqual(DriveWords.noComments, "No comments yet.")
+    }
+
     func testACopyGoesWhenNoUploadNamesIt() throws {
         let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: data) }

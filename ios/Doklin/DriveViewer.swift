@@ -4,14 +4,16 @@ import UIKit
 
 /// The Drive's viewer on the iPhone and iPad (docs/drive-plan.md, *The
 /// viewer*): one file of a folder over the whole screen. Back, the name with
-/// "Version 5 · 1 of 6" and the share sheet above; Details, Copy link and
-/// New version below. A swipe left or right goes to the file beside it, a swipe down
-/// closes, a tap hides the bars. Details is a sheet, half height first; on
-/// an iPad it is the panel beside the stage.
+/// "Version 5 · 1 of 6" and the share sheet above; Comments, Details, Copy
+/// link and New version below. A swipe left or right goes to the file
+/// beside it, a swipe down closes, a tap hides the bars. Comments and
+/// Details are one sheet with a switch, half height first; on an iPad it is
+/// the panel beside the stage. The bar's Comments button carries the file's
+/// open threads as its count.
 ///
-/// Comments come with their own phase: until then the bars leave them out,
-/// with nothing standing in (rule 10). A link pinned to a version opens on
-/// that version (`pinned`), as its row in Details does.
+/// A link pinned to a version opens on that version (`pinned`), as its row
+/// in Details does; a mention in a comment on the file opens with the
+/// Comments half showing (`comments`).
 ///
 /// What a stage shows is `DriveViewerStage`; every byte comes through the
 /// engine (`DriveClient`), but for a video, which the system's player plays
@@ -26,9 +28,14 @@ struct DriveViewer: View {
     @Environment(Shell.self) private var shell: Shell?
     /// Where the question before a replace is asked (`DriveRaised`).
     @Environment(DriveDesk.self) private var desk: DriveDesk?
+    /// Where a link to another workspace's file is followed.
+    @Environment(Workspaces.self) private var device: Workspaces?
     @State private var model: DriveViewerModel
-    /// The phone's Details sheet.
-    @State private var details = false
+    /// The phone's sheet, Comments or Details, and how tall it stands.
+    @State private var sheetUp = false
+    @State private var detent: PresentationDetent = .medium
+    /// Which half the sheet, and the iPad's panel, shows.
+    @State private var side: DriveSide
     /// The iPad's panel, kept per device.
     @AppStorage(DriveViewerKept.panel) private var panel = true
     @AppStorage(DriveViewerKept.backdrop) private var backdropKept = DriveViewerBackdrop.checks.rawValue
@@ -40,11 +47,15 @@ struct DriveViewer: View {
     private let folderName: String
     /// The version a pinned link names, shown in place as the viewer opens.
     private let pinned: Int?
+    /// Open with the Comments half showing: what a Drive mention asks.
+    private let comments: Bool
 
-    init(workspace: Workspace, files: [DriveFile], start: Int, folderName: String, pinned: Int? = nil) {
+    init(workspace: Workspace, files: [DriveFile], start: Int, folderName: String, pinned: Int? = nil, comments: Bool = false) {
         _model = State(initialValue: DriveViewerModel(workspace: workspace, files: files, start: start))
+        _side = State(initialValue: comments ? .comments : .details)
         self.folderName = folderName
         self.pinned = pinned
+        self.comments = comments
     }
 
     private var workspace: Workspace { model.workspace }
@@ -56,39 +67,47 @@ struct DriveViewer: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            // The keyboard a comment is written with lies over the stage:
+            // its bars stay where they are.
             stage
+                .ignoresSafeArea(.keyboard)
             if regular, panel, let file = model.file {
                 Rectangle()
                     .fill(Theme.border)
                     .frame(width: 0.5)
                     .ignoresSafeArea()
-                detailsOf(file)
+                sideOf(file)
                     .frame(width: 320)
-                    .background(Theme.sheet.ignoresSafeArea())
+                    .background(Theme.canvas.ignoresSafeArea())
                     .transition(.move(edge: .trailing))
             }
         }
         .background((model.bars ? Theme.sunken : Color.black).opacity(1 - pulled).ignoresSafeArea())
         .presentationBackground(.clear)
         .statusBarHidden(!model.bars)
-        .sheet(isPresented: Binding(get: { details && !regular }, set: { details = $0 })) {
+        .sheet(isPresented: Binding(get: { sheetUp && !regular }, set: { sheetUp = $0 })) {
             if let file = model.file {
-                detailsOf(file)
-                    .presentationDetents([.medium, .large])
+                sideOf(file)
+                    .presentationDetents([.medium, .large], selection: $detent)
                     .presentationDragIndicator(.visible)
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
+        }
+        // Put away, the sheet comes back at half height.
+        .onChange(of: sheetUp) { _, up in
+            if !up { detent = .medium }
         }
         .drivePickers($pick, multiple: false, picked: { urls in await add(urls) }, failed: { model.notes.show($0, tone: .error) })
         .task {
             // A folder emptied meanwhile has nothing to show.
             if model.files.isEmpty { dismiss() }
             model.turned()
+            if comments { raise(.comments) }
             if let pinned { await model.pin(pinned) }
             if workspace.directory.isEmpty { await workspace.loadDirectory() }
         }
         .onChange(of: shell?.leftDrive) { _, _ in
-            details = false
+            sheetUp = false
             dismiss()
         }
         .onChange(of: model.current) { _, _ in model.turned() }
@@ -162,7 +181,7 @@ struct DriveViewer: View {
                 .accessibilityIdentifier("drive-viewer-back")
 
                 Button {
-                    showDetails()
+                    show(.details)
                 } label: {
                     VStack(spacing: 1) {
                         Text(file.name)
@@ -284,8 +303,20 @@ struct DriveViewer: View {
 
     private var bottomBar: some View {
         HStack(spacing: 0) {
+            if let file = model.file {
+                let open = model.openThreads(of: file)
+                Button {
+                    show(.comments)
+                } label: {
+                    barLabel(DriveWords.comments, "bubble.left", count: open)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(DriveWords.commentsOpen(open))
+                .accessibilityIdentifier("drive-viewer-comments")
+            }
+
             Button {
-                showDetails()
+                show(.details)
             } label: {
                 barLabel(DriveWords.details, "info.circle")
             }
@@ -323,10 +354,28 @@ struct DriveViewer: View {
         .overlay(alignment: .top) { hairline }
     }
 
-    private func barLabel(_ title: String, _ symbol: String) -> some View {
+    /// One of the bar's buttons. `count`, past none, is a badge on its
+    /// symbol: the file's open threads on Comments.
+    private func barLabel(_ title: String, _ symbol: String, count: Int = 0) -> some View {
         VStack(spacing: 2) {
             Image(systemName: symbol)
                 .font(.system(size: 20))
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 {
+                        Text(verbatim: "\(count)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 17, minHeight: 17)
+                            .background(Theme.accent, in: Capsule())
+                            .fixedSize()
+                            .offset(x: 12, y: -6)
+                            .transition(.scale.combined(with: .opacity))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .animation(.spring(duration: 0.25), value: count)
             Text(title)
                 .font(.caption2.weight(.medium))
                 .lineLimit(1)
@@ -336,7 +385,62 @@ struct DriveViewer: View {
         .contentShape(Rectangle())
     }
 
-    /* ---------- Details ---------- */
+    /* ---------- Comments and Details ---------- */
+
+    /// What the viewer says of a file beside its stage: Comments or
+    /// Details, under the switch between them. The phone's sheet, and the
+    /// iPad's panel.
+    private func sideOf(_ file: DriveFile) -> some View {
+        let open = model.openThreads(of: file)
+        return VStack(spacing: 0) {
+            Picker(DriveWords.detailsLabel, selection: $side) {
+                Text(DriveWords.commentsCount(open))
+                    .accessibilityLabel(DriveWords.commentsOpen(open))
+                    .tag(DriveSide.comments)
+                Text(DriveWords.details)
+                    .tag(DriveSide.details)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.top, regular ? 12 : 18)
+            .padding(.bottom, 10)
+            .accessibilityIdentifier("drive-viewer-side")
+            Rectangle().fill(Theme.border).frame(height: 0.5)
+            switch side {
+            case .comments: commentsOf(file)
+            case .details: detailsOf(file)
+            }
+        }
+        .background(Theme.canvas)
+        // What a link in a comment opens is raised from here, over the
+        // sheet: it asks for these as every viewer's cover is given them.
+        .environment(desk)
+        .environment(shell)
+        .environment(device)
+        .environment(model.notes)
+    }
+
+    private func commentsOf(_ file: DriveFile) -> some View {
+        DriveComments(
+            state: model.commenting(on: file), file: file,
+            writing: { writing in
+                // The keyboard takes half the screen: the sheet stands tall
+                // while a comment is written.
+                if writing, !regular { detent = .large }
+            },
+            showVersion: { version in
+                Task { await model.pin(version) }
+                if !regular { sheetUp = false }
+            },
+            follow: { url in
+                sheetUp = false
+                dismiss()
+                Task { await device?.follow(url) }
+            }
+        )
+        .id(file.id)
+    }
 
     private func detailsOf(_ file: DriveFile) -> some View {
         let shown = model.shown(file)
@@ -346,7 +450,7 @@ struct DriveViewer: View {
             view: { version in
                 model.view(version, of: file)
                 // The version chosen is what its person wants to look at.
-                if !regular { details = false }
+                if !regular { sheetUp = false }
             },
             changed: { made, from in
                 model.changed(made)
@@ -359,11 +463,28 @@ struct DriveViewer: View {
         .id(file.id)
     }
 
-    private func showDetails() {
-        if regular {
-            withAnimation(.easeInOut(duration: 0.25)) { panel.toggle() }
+    /// A button of the bar: its half shows, or is put away when it is the
+    /// one showing.
+    private func show(_ half: DriveSide) {
+        let showing = regular ? panel : sheetUp
+        if showing, side == half {
+            if regular {
+                withAnimation(.easeInOut(duration: 0.25)) { panel = false }
+            } else {
+                sheetUp = false
+            }
         } else {
-            details.toggle()
+            raise(half)
+        }
+    }
+
+    /// Show a half: in the sheet on a phone, in the panel on an iPad.
+    private func raise(_ half: DriveSide) {
+        side = half
+        if regular {
+            withAnimation(.easeInOut(duration: 0.25)) { panel = true }
+        } else {
+            sheetUp = true
         }
     }
 
@@ -402,10 +523,10 @@ struct DriveViewer: View {
         }
         toasts.show(DriveWords.noteDeleted(file.name), action: undo, fades: true)
         if last {
-            details = false
+            sheetUp = false
             dismiss()
         } else if !regular {
-            details = false
+            sheetUp = false
         }
     }
 
@@ -463,6 +584,11 @@ enum DriveViewerKept {
     static let backdrop = "doklin.drive-viewer-backdrop"
     static let muted = "doklin.drive-viewer-muted"
     static let panel = "doklin.drive-viewer-panel"
+}
+
+/// The halves of what the viewer says of a file beside its stage.
+enum DriveSide: Hashable {
+    case comments, details
 }
 
 /// What lies behind a picture that can be see-through.
@@ -536,6 +662,10 @@ final class DriveViewerModel {
     private(set) var sharingFor: String?
     /// Make current is on its way.
     private(set) var busy = false
+    /// What each file's Comments half holds, by file id, kept while the
+    /// viewer is open: a look at Details, or at the file beside it, loses
+    /// nothing that was being written.
+    @ObservationIgnored private var commentings: [String: DriveCommenting] = [:]
 
     init(workspace: Workspace, files: [DriveFile], start: Int) {
         self.workspace = workspace
@@ -562,6 +692,21 @@ final class DriveViewerModel {
             )
         }
         return DriveViewerShown(file: file, at: file.current, thumb: file.thumb, size: file.size, by: file.by, isOlder: false)
+    }
+
+    /// The Comments half of `file`: made when first asked for, which reads
+    /// nothing.
+    func commenting(on file: DriveFile) -> DriveCommenting {
+        if let held = commentings[file.id] { return held }
+        let made = DriveCommenting(workspace: workspace, file: file)
+        commentings[file.id] = made
+        return made
+    }
+
+    /// How many of a file's threads are open: what its Comments half read,
+    /// once it has; until then the folder's word for it (`threads`).
+    func openThreads(of file: DriveFile) -> Int {
+        commenting(on: file).model.openCount ?? file.threads ?? 0
     }
 
     /// A member id in words, as the documents say who.

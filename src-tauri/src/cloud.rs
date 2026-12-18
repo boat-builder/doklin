@@ -6,8 +6,9 @@
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::drive::{
-    DriveCopyLink, DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted, DriveFolders,
-    DriveLinkAnswer, DriveListing, DriveOpened, DriveState, DriveStorage, DriveVersions, LinksAnswer, Told,
+    DriveCommented, DriveCopyLink, DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted,
+    DriveFolders, DriveLinkAnswer, DriveListing, DriveOpened, DrivePerson, DriveState, DriveStorage, DriveThreadAnswer,
+    DriveThreadRemoved, DriveThreads, DriveVersions, LinksAnswer, Told,
 };
 use doklin_engine::cloud::drive_cache::CacheUsage;
 use doklin_engine::cloud::drive_uploads::UploadJob;
@@ -725,6 +726,50 @@ pub(crate) async fn cloud_drive_link_revoke(
     id: String,
 ) -> Result<Told<()>, String> {
     cloud::cloud_drive_link_revoke(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_comments(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+) -> Result<Told<DriveThreads>, String> {
+    cloud::cloud_drive_comments(&core(&app)?, root, space, file).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_comment(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+    body: String,
+    thread: Option<String>,
+    people: Option<Vec<DrivePerson>>,
+) -> Result<Told<DriveCommented>, String> {
+    cloud::cloud_drive_comment(&core(&app)?, root, space, file, body, thread, people).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_resolve(
+    app: AppHandle,
+    root: String,
+    space: String,
+    thread: String,
+    resolved: bool,
+) -> Result<Told<DriveThreadAnswer>, String> {
+    cloud::cloud_drive_resolve(&core(&app)?, root, space, thread, resolved).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_remove_thread(
+    app: AppHandle,
+    root: String,
+    space: String,
+    thread: String,
+) -> Result<Told<DriveThreadRemoved>, String> {
+    cloud::cloud_drive_remove_thread(&core(&app)?, root, space, thread).await
 }
 
 #[tauri::command]

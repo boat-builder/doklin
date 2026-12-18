@@ -1159,9 +1159,7 @@ client holds one icon per `kind` and one viewer per `view`.
   folder's name, the file's name, a Versions menu, "1 of 8", **Copy
   link**, download, on the Mac **Open**, and the side panel's switch), the
   stage, and a side panel 320 px wide that is **Comments** or **Details**:
-  what the grid's panel holds, without its thumbnail. **Copy link** comes
-  with *Links* (phase 14) and **Comments** with phase 16: until then the bar
-  and the panel leave them out (rule 10).
+  what the grid's panel holds, without its thumbnail.
 - **Beside it.** ← and → and the two round buttons go to the previous and
   next file of the folder, in the order the folder shows. They never seek.
   The neighbours' previews are fetched ahead.
@@ -1207,7 +1205,10 @@ client holds one icon per `kind` and one viewer per `view`.
   what the grid's panel holds (Versions with **View** and **Make current**,
   Used in, Delete).
 - **Keys.** While the viewer is open it handles its keys, so they never
-  reach the editor's or the grid's.
+  reach the editor's or the grid's. A box being typed in keeps its own (a
+  comment's composer): none of the viewer's keys act there, and Esc puts
+  the box away, never the viewer. **I** shows Details, **C** writes a
+  comment.
 - The viewer needs no new route and no new field. These words are the apps'
   own (`src/driveWords.ts` ⇄ `DriveWords.swift`: **change both**).
 
@@ -1342,8 +1343,9 @@ drive: {maxFileBytes, capBytes, partBytes}
 
 ```
 GET    D/files/<id>/comments  {threads: [{id, version, resolved?: {by, at},
-       comments: [{id, by, at, body}]}]}: oldest thread first, each one's comments oldest
-       first; a thread's `version` is its first comment's
+       comments: [{id, by, at, body, people?: [{name, id}]}]}]}: oldest thread first, each
+       one's comments oldest first; a thread's `version` is its first comment's; a
+       comment's `people` whom its @ names mean (the name folded), absent when none
 POST   D/files/<id>/comments  {body, thread?, people?: [{name, id}]} → 201 {thread, comment,
        version, mentions?, newMentions?, notMentions?}
 POST   D/comments/<thread>  {resolved: boolean} → {thread}: the thread as it is now
@@ -1395,6 +1397,13 @@ DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every commen
   **Resolve**; resolved ones leave the list and are counted above it ("1
   resolved"). The composer is fixed at the bottom: "Comment, or @ to
   mention". The viewer's Comments switch carries `threads` as its count.
+  On the Mac and the web: **Reply** opens a box in the thread's card; Enter
+  is a new line and ⌘Enter (Ctrl elsewhere) sends; "on version 4" shows
+  that version; **Delete thread** is in the card's menu and asks first; a
+  thread that is resolved offers only **Reopen**; after a comment is written
+  the panel says whom it told (`newMentions`) and which names mention nobody
+  (`notMentions`, with the Worker's sentence), and a pick who cannot open
+  the file is said before it is sent.
   The answer of `GET /api/notifications` needs no new field: the id's prefix
   says it, `space` is the section the file is in now (a row keeps the one it
   was written in) and `name` is the file's name, which no app's list holds.

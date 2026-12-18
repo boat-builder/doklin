@@ -3,7 +3,8 @@
 // (`drive_comments`) and nowhere else. Anyone who can open the file reads,
 // writes, resolves and removes one, as with a document's.
 //
-//   GET    D/files/<id>/comments  {threads: [thread]}: oldest thread first
+//   GET    D/files/<id>/comments  {threads: [thread]}: oldest thread first, each comment
+//                                 with `people`, whom its @ names mean, absent when none
 //   POST   D/files/<id>/comments  {body, thread?, people?: [{name, id}]} → 201 {thread, comment,
 //                                 version, mentions?, newMentions?, notMentions?}
 //   POST   D/comments/<thread>    {resolved: boolean} → {thread}
@@ -56,6 +57,16 @@ const COLS = "id, file, thread, n, by_id, at, body, people, resolved_at, resolve
 /** A file's comments, by its section and id, as ?1 and ?2. */
 const FILE_ROWS = `SELECT ${COLS} FROM drive_comments INDEXED BY drive_comments_thread WHERE space_id = ?1 AND file = ?2`;
 
+/** Whom a comment's names mean, as kept with it: `[{name, id}]`, the name
+ *  folded as `@` lists fold it. What is not that is passed over. */
+function peopleRead(raw: string | null): MeantName[] {
+  try {
+    return pickedOf(JSON.parse(raw ?? "[]"));
+  } catch {
+    return [];
+  }
+}
+
 /** The comments of the threads in `rows`, as threads: oldest first, each with
  *  its comments oldest first. */
 function threadsOf(rows: readonly CommentRow[]): DriveThread[] {
@@ -74,7 +85,10 @@ function threadsOf(rows: readonly CommentRow[]): DriveThread[] {
         id,
         version: Number(head.n),
         ...(head.resolved_at === null ? {} : { resolved: { by: head.resolved_by ?? "", at: Number(head.resolved_at) } }),
-        comments: comments.map((c) => ({ id: c.id, by: c.by_id, at: Number(c.at), body: c.body })),
+        comments: comments.map((c) => {
+          const people = peopleRead(c.people);
+          return { id: c.id, by: c.by_id, at: Number(c.at), body: c.body, ...(people.length > 0 ? { people } : {}) };
+        }),
       },
     });
   }

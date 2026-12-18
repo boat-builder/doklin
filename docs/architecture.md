@@ -739,7 +739,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   *Mark all as read*.
 - **`openNotification` (`src/App.tsx`) is the one way a notification
   opens**, from a row, a toast or a banner: a document in its tab, a shared
-  folder or a private library shown in the tree, and a sentence for what
+  folder or a private library shown in the tree, a mention on a Drive file
+  (`drive`) in the Drive's viewer with its Comments
+  (`driveStore.openMention`; a file gone since says the Drive's `GONE`),
+  and a sentence for what
   has nowhere to open: something not here yet (`notificationNotHere`,
   `src/cloud.ts` ⇄ `NotificationWords.notHere`: **change both**). A private
   library left with nobody opens Library's *Recently deleted*, where

@@ -167,11 +167,12 @@ struct WorkspaceView: View {
     /// is about: the list shows meanwhile, the domain has just been asked
     /// (`Workspaces.chose`), and it opens once it is here, unless the
     /// person has gone somewhere else by then. A private library left with
-    /// nobody never comes, so nothing is waited for. What is further back
+    /// nobody never comes, and a Drive file is never on this iPhone, so
+    /// nothing is waited for. What is further back
     /// than the list's newest pages stays a row in the list.
     private func open(notification id: String) async {
         var item = await workspace.notification(id)
-        if let found = item, found.path == nil, found.kind != .unowned {
+        if let found = item, found.path == nil, found.kind != .unowned, found.drive == nil {
             _ = await device.synced(workspace.root, within: Workspaces.arrivalWait)
             item = await workspace.notification(id) ?? found
         }

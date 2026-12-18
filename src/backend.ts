@@ -62,6 +62,7 @@ import type {
   DriveAim,
   DriveAnswer,
   DriveAt,
+  DriveCommented,
   DriveCounts,
   DriveDeletedPage,
   DriveDrag,
@@ -72,6 +73,7 @@ import type {
   DriveFolderAnswer,
   DriveListing,
   DriveLoading,
+  DrivePerson,
   DrivePlaces,
   DriveShown,
   DriveSource,
@@ -81,6 +83,7 @@ import type {
   DriveVersionsPage,
   DriveStorage,
   DriveLimits,
+  DriveThread,
   LinksAnswer,
 } from "./drive";
 import type { TagDef, TagFilter } from "./tags";
@@ -703,6 +706,22 @@ export interface Drive {
   makeCurrent(root: string, space: string, id: string, version: number, ifRev: number): Promise<DriveFile>;
   /** The person opened that version of the file. */
   seen(root: string, space: string, file: string, version: number): Promise<void>;
+  /** A file's comment threads, oldest first, each one's comments oldest
+   *  first (*Comments*). */
+  comments(root: string, space: string, file: string): Promise<DriveThread[]>;
+  /** Write a comment on a file: a new thread, or a reply to `thread`.
+   *  `people` is whom the `@` list picked, by the name written for each. */
+  comment(
+    root: string,
+    space: string,
+    file: string,
+    body: string,
+    opts?: { thread?: string; people?: DrivePerson[] },
+  ): Promise<DriveCommented>;
+  /** Mark a thread resolved, or open it again; answers it as it is now. */
+  resolveThread(root: string, space: string, thread: string, resolved: boolean): Promise<DriveThread>;
+  /** Remove a thread and every comment of it. */
+  removeThread(root: string, space: string, thread: string): Promise<void>;
 
   /** What the Drive holds, by state, by section and by who uploaded: the
    *  superadmin's (`workspace.manage`), for the Cloud panel. */

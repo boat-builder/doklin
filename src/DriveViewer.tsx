@@ -2,7 +2,7 @@
 // viewer*): one file of a folder over the whole window. A bar (Back with
 // the folder's name, the file's name, its versions, "1 of 8", download, on
 // the Mac Open, the side panel's switch), the stage, and a side panel that
-// is the file's Details. ← and → go to the file before and after in the
+// is the file's Comments or its Details. ← and → go to the file before and after in the
 // folder's own order, and never seek.
 //
 // The stage is one of four by the file's `view`, the worker's word for how
@@ -11,9 +11,9 @@
 // with Download and Open for what cannot be shown here.
 //
 // Copy link is the file's link (*Links*); a version's row in the Versions
-// menu copies one pinned to it. Comments come with theirs: until then the
-// bar and the panel leave them out, with nothing standing in (rule 10). The
-// panel is named by what it shows, so Comments joins as a second name.
+// menu copies one pinned to it. The side panel is Comments
+// (DriveComments.tsx) or Details, by the bar's switch, which carries the
+// file's count of open threads; C writes a comment, I shows Details.
 //
 // Every byte comes through `backend.drive`: nothing here fetches, and
 // nothing of the Drive is ever framed (*Downloads*, the trap).
@@ -23,11 +23,13 @@ import { createPortal } from "react-dom";
 import { backend, type Drive } from "./backend";
 import { useDismiss } from "./dismiss";
 import { unseen, type DriveAt, type DriveFile, type DriveVersion } from "./drive";
+import DriveComments from "./DriveComments";
 import DriveDetails from "./DriveDetails";
 import { DriveThumb } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
 import { driveStore } from "./driveStore";
 import {
+  COMMENTS,
   COPY_LINK,
   CURRENT,
   DETAILS,
@@ -47,6 +49,7 @@ import {
   cantRead,
   cantShow,
   cantUnlock,
+  commentsOpen,
   copyVersionLink,
   kindLine,
   noteDownloaded,
@@ -77,6 +80,9 @@ export type DriveViewerProps = {
   index: number;
   /** An older version to show first. */
   version?: number;
+  /** Opened from a mention: the panel shows the file's Comments, with the
+   *  thread that mentions this person in view. */
+  comments?: boolean;
   /** Back's label. */
   folderName: string;
   onIndex: (index: number) => void;
@@ -86,8 +92,8 @@ export type DriveViewerProps = {
   onDeleted: (file: DriveFile) => void;
 };
 
-/** What the side panel shows. Comments joins here. */
-type Panel = "details" | "none";
+/** What the side panel shows. */
+type Panel = "comments" | "details" | "none";
 
 /** Something the viewer just did, said over the stage for a moment. */
 type Note = { text: string; tone: "plain" | "busy" | "error" };
@@ -107,6 +113,7 @@ function Viewer({
   files,
   index,
   version,
+  comments,
   folderName,
   onIndex,
   onClose,
@@ -126,7 +133,15 @@ function Viewer({
   const showing = older && older.file === file.id && older.version !== file.version ? older.version : file.version;
   const isOlder = showing !== file.version;
 
-  const [panel, setPanel] = useState<Panel>(() => (kept("panel") === "none" ? "none" : "details"));
+  const [panel, setPanel] = useState<Panel>(() => {
+    if (comments) return "comments";
+    const was = kept("panel");
+    return was === "none" || was === "comments" ? was : "details";
+  });
+  // The file a mention opened the viewer on: its thread is brought into view.
+  const [mentioned] = useState(() => (comments ? file.id : null));
+  // An ask to write a comment (C), on the file it was asked for.
+  const [write, setWrite] = useState({ file: "", n: 0 });
   const [menu, setMenu] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const [busy, setBusy] = useState(false);
@@ -271,11 +286,18 @@ function Viewer({
   };
 
   const togglePanel = useCallback((which: Exclude<Panel, "none">) => {
+    setWrite({ file: "", n: 0 });
     setPanel((was) => {
       const next = was === which ? "none" : which;
       keep("panel", next);
       return next;
     });
+  }, []);
+  /** C: the Comments panel, with the caret in its composer. */
+  const writeComment = useCallback(() => {
+    keep("panel", "comments");
+    setPanel("comments");
+    setWrite((was) => ({ file: fileRef.current.id, n: was.n + 1 }));
   }, []);
 
   // The files beside this one: their previews are fetched ahead.
@@ -311,8 +333,8 @@ function Viewer({
     return () => before?.focus?.({ preventScroll: true });
   }, []);
 
-  const keyState = useRef({ go, togglePanel });
-  keyState.current = { go, togglePanel };
+  const keyState = useRef({ go, togglePanel, writeComment });
+  keyState.current = { go, togglePanel, writeComment };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = rootRef.current;
@@ -363,6 +385,7 @@ function Viewer({
       if (e.key === "ArrowRight") keyState.current.go(1);
       else if (e.key === "ArrowLeft") keyState.current.go(-1);
       else if (e.key.toLowerCase() === "i") keyState.current.togglePanel("details");
+      else if (e.key.toLowerCase() === "c") keyState.current.writeComment();
       else {
         // Not the viewer's, and nobody else's while it is open. Enter and
         // Space still press the button they are on.
@@ -527,6 +550,22 @@ function Viewer({
           </button>
         )}
         <div className="dv-seg" role="group" aria-label={SIDE_PANEL}>
+          <button
+            type="button"
+            className={panel === "comments" ? "is-on" : ""}
+            aria-pressed={panel === "comments"}
+            aria-label={commentsOpen(file.threads ?? 0)}
+            data-testid="dv-comments"
+            onClick={() => togglePanel("comments")}
+          >
+            <Ic name="comments" />
+            {COMMENTS}
+            {file.threads !== undefined && file.threads > 0 && (
+              <span className="dv-seg-count" data-testid="dv-comments-count">
+                {file.threads}
+              </span>
+            )}
+          </button>
           <button type="button" className={panel === "details" ? "is-on" : ""} aria-pressed={panel === "details"} onClick={() => togglePanel("details")}>
             <Ic name="details" />
             {DETAILS}
@@ -556,6 +595,20 @@ function Viewer({
           )}
         </section>
 
+        {panel === "comments" && (
+          <aside className="dv-panel is-comments" aria-label={COMMENTS}>
+            <DriveComments
+              root={root}
+              file={file}
+              meId={meId}
+              names={names}
+              write={write.file === file.id ? write.n : 0}
+              mention={mentioned === file.id}
+              onViewVersion={view}
+              onChanged={onChanged}
+            />
+          </aside>
+        )}
         {panel === "details" && (
           <aside className="dv-panel" aria-label={DETAILS}>
             <DriveDetails

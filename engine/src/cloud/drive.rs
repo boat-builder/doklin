@@ -327,6 +327,87 @@ pub struct DriveLinkAnswer {
     pub link: DriveLink,
 }
 
+/// Whom a comment's `@` name means: `name` as the `@` list folds it, `id`
+/// a member's (docs/drive-plan.md, *Comments*).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrivePerson {
+    pub name: String,
+    pub id: String,
+}
+
+/// One comment on a Drive file (`DriveComment`, cloud-worker/src/wire.ts;
+/// src/drive.ts and Models/Drive.swift mirror it: change all). `people` is
+/// whom its `@` names mean, absent when none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveComment {
+    pub id: String,
+    pub by: String,
+    pub at: u64,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<Vec<DrivePerson>>,
+}
+
+/// Who marked a thread done, and when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveResolved {
+    pub by: String,
+    pub at: u64,
+}
+
+/// A thread of comments on a Drive file, by the id of the comment that
+/// began it: `version` the file's version then, its comments oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveThread {
+    pub id: String,
+    pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<DriveResolved>,
+    #[serde(default)]
+    pub comments: Vec<DriveComment>,
+}
+
+/// `GET D/files/<id>/comments`: oldest thread first.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DriveThreads {
+    pub threads: Vec<DriveThread>,
+}
+
+/// A name a comment said that mentions nobody, and why.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DriveNotMention {
+    pub name: String,
+    pub why: String,
+}
+
+/// `POST D/files/<id>/comments` (`DriveCommented`): its thread, its id, the
+/// version it is on, and whom it mentions and told.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveCommented {
+    pub thread: String,
+    pub comment: String,
+    pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_mentions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_mentions: Option<Vec<DriveNotMention>>,
+}
+
+/// `POST D/comments/<thread>`: the thread as it is now.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DriveThreadAnswer {
+    pub thread: DriveThread,
+}
+
+/// `DELETE D/comments/<thread>`: the thread removed, with its comments.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DriveThreadRemoved {
+    pub removed: String,
+}
+
 /// One line of the storage view.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DriveStorageSection {
@@ -1469,6 +1550,66 @@ pub(crate) fn links_words_ask(space: &str, file: &str, from: &str, to: &str, aft
 /// Revoke a link for another tool.
 pub async fn cloud_drive_link_revoke(core: &Arc<Core>, root: String, space: String, id: String) -> Asked<()> {
     drive_of(core, &root)?.change("DELETE", &format!("{}/links/{}", d(&space), seg(&id)), None).await
+}
+
+/// A file's comment threads, oldest first.
+pub async fn cloud_drive_comments(core: &Arc<Core>, root: String, space: String, file: String) -> Asked<DriveThreads> {
+    drive_of(core, &root)?.read(&format!("{}/files/{}/comments", d(&space), seg(&file))).await
+}
+
+/// Write a comment on a file: a new thread, or a reply to `thread`.
+/// `people` is whom the app's `@` list picked, `[{name, id}]`.
+pub async fn cloud_drive_comment(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    file: String,
+    body: String,
+    thread: Option<String>,
+    people: Option<Vec<DrivePerson>>,
+) -> Asked<DriveCommented> {
+    let (path, body) = comment_ask(&space, &file, &body, thread, people);
+    drive_of(core, &root)?.change("POST", &path, Some(body)).await
+}
+
+/// The route and the body of a comment.
+pub(crate) fn comment_ask(
+    space: &str,
+    file: &str,
+    body: &str,
+    thread: Option<String>,
+    people: Option<Vec<DrivePerson>>,
+) -> (String, Value) {
+    let mut ask = json!({ "body": body });
+    if let Some(thread) = thread.filter(|t| !t.is_empty()) {
+        ask["thread"] = json!(thread);
+    }
+    if let Some(people) = people.filter(|p| !p.is_empty()) {
+        ask["people"] = json!(people);
+    }
+    (format!("{}/files/{}/comments", d(space), seg(file)), ask)
+}
+
+/// Mark a thread resolved, or open again. Answers the thread as it is now.
+pub async fn cloud_drive_resolve(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    thread: String,
+    resolved: bool,
+) -> Asked<DriveThreadAnswer> {
+    let body = json!({ "resolved": resolved });
+    drive_of(core, &root)?.change("POST", &format!("{}/comments/{}", d(&space), seg(&thread)), Some(body)).await
+}
+
+/// Remove a thread and every comment of it.
+pub async fn cloud_drive_remove_thread(
+    core: &Arc<Core>,
+    root: String,
+    space: String,
+    thread: String,
+) -> Asked<DriveThreadRemoved> {
+    drive_of(core, &root)?.change("DELETE", &format!("{}/comments/{}", d(&space), seg(&thread)), None).await
 }
 
 /// The storage view: the superadmin's.

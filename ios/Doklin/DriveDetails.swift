@@ -3,16 +3,16 @@ import SwiftUI
 import UIKit
 
 /// What the Drive says of one file, in the viewer (docs/drive-plan.md,
-/// *What the apps show*, *The viewer*): a sheet on the iPhone, half height
-/// first, and the panel beside the stage on an iPad. What it is, how large
+/// *What the apps show*, *The viewer*): the Details half of the sheet on
+/// the iPhone and of the panel beside the stage on an iPad, under the
+/// switch that names it (`DriveViewer`). What it is, how large
 /// and where; the dot's sentence; its versions, newest first, each with
 /// **View** (the viewer shows it in place), **Make current** and its own
 /// link, pinned to it; **Used in**, the documents that link to it, each
 /// opening in the app; its SHA-256; Delete, asked first when documents use
 /// the file.
 ///
-/// Comments come with their phase: until then they are left out, never
-/// stood in for (rule 10).
+/// The other half is the file's comments (`DriveComments`).
 ///
 /// Versions and what uses the file are read when the sheet shows a file
 /// and when its current version moves; nothing is kept past it.
@@ -63,11 +63,6 @@ struct DriveDetails: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(DriveWords.details)
-                    .font(.headline)
-                    .foregroundStyle(Theme.text1)
-                    .accessibilityAddTraits(.isHeader)
-
                 Text(
                     DriveWords.detailsLine(
                         file.kind, file.type, file.size, pixels: pixels.map { (w: Double($0.width), h: Double($0.height)) }, place: place
@@ -146,7 +141,7 @@ struct DriveDetails: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 18)
+            .padding(.top, 14)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }

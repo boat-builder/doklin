@@ -586,6 +586,65 @@ export const linkNoVersion = (name: string, version: number): string => `${name}
  *  Mac's and the browser's. */
 export const dropToLink = (name: string): string => `Drop to link ${name}`;
 
+/* ---------- Comments ---------- */
+// What the Drive says of comments on a file (docs/drive-plan.md, *Comments*,
+// phase 16): the viewer's Comments panel, the iPhone's Comments sheet.
+
+export const COMMENTS = "Comments";
+/** The composer, fixed at the panel's bottom. */
+export const COMMENT_PLACEHOLDER = "Comment, or @ to mention";
+/** A thread begun on an older version than the file's current one: "on version 4". */
+export const onVersion = (version: number): string => `on version ${version}`;
+/** Above the list, the threads resolved and left out of it: "1 resolved", "3 resolved". */
+export const resolvedCount = (n: number): string => `${n} resolved`;
+export const SHOW_RESOLVED = "Show resolved";
+export const HIDE_RESOLVED = "Hide resolved";
+export const REPLY = "Reply";
+export const RESOLVE = "Resolve";
+export const REOPEN = "Reopen";
+export const DELETE_THREAD = "Delete thread";
+/** Before a thread is deleted. */
+export const DELETE_THREAD_TITLE = "Delete this thread?";
+export const DELETE_THREAD_BODY = "It and its replies are removed for everyone who can open the file.";
+export const NO_COMMENTS = "No comments yet.";
+/** The panel while its threads are read. */
+export const COMMENTS_READING = "Reading comments…";
+
+/* The panel beside the viewer (src/DriveComments.tsx). The iPhone's sheet
+   says these too: `commentsOpen`, `NO_COMMENTS_HINT`, `ALL_RESOLVED`,
+   `resolvedBy`, `THREAD_MENU`, `COMMENT_SEND`, `mentionsTold`, `notMention`
+   (DoklinKit Models/DriveComments.swift: change both). The rest are the
+   Mac's and the browser's own. */
+
+/** The composer of a reply, in its thread's card. */
+export const REPLY_PLACEHOLDER = "Reply, or @ to mention";
+/** The composer's button for a new thread. */
+export const COMMENT_SEND = "Comment";
+/** What the button says of the keys that press it. */
+export const sendHint = (label: string, mac: boolean): string => `${label} (${mac ? "⌘" : "Ctrl "}Enter)`;
+/** The Comments switch for someone who cannot see its count: "Comments, 2 open". */
+export const commentsOpen = (n: number): string => (n > 0 ? `${COMMENTS}, ${n} open` : COMMENTS);
+/** Under "No comments yet." */
+export const NO_COMMENTS_HINT = "Say what you think of this file below. @ and a name tells that person.";
+/** Nothing open, some resolved. */
+export const ALL_RESOLVED = "Every thread here is resolved.";
+/** A resolved thread's line: "Resolved by Maya", "Resolved by you". */
+export const resolvedBy = (name: string): string => `Resolved by ${name === "You" ? "you" : name}`;
+/** A thread's menu. */
+export const THREAD_MENU = "More";
+/** The "on version 4" of a thread shows that version: what it says it does. */
+export const showVersion = (version: number): string => `Show version ${version}`;
+
+/** After a comment is written, whom it told (the worker's `newMentions`):
+ *  "Maya is told." */
+export const mentionsTold = (names: string[]): string => `${listed(names)} ${names.length === 1 ? "is" : "are"} told.`;
+/** And a name that mentions nobody, with the worker's own sentence of why
+ *  (`notMentions`): "@Sam is not a mention: 2 people here are called Sam, …". */
+export const notMention = (name: string, why: string): string =>
+  why === "" ? `@${name} is not a mention.` : `@${name} is not a mention: ${why}`;
+/** Somebody picked in the `@` list who cannot open the file. */
+export const cantOpenFile = (name: string): string => `${name} can't open this file, so the mention won't reach them.`;
+
 /* ---------- The Cloud panel ---------- */
 
 // The Drive's part of the Cloud panel, the superadmin's (docs/drive-plan.md,

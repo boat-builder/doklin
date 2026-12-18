@@ -90,12 +90,14 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let thumb: DriveThumb
     /// Whether the answer said `seen` at all, and what: an agent's has none.
     public let seen: Int??
+    /// Its comment threads that are not resolved; nil when none is.
+    public let threads: Int?
     public let deletedAt: Int?
     public let deletedBy: String?
 
     enum CodingKeys: String, CodingKey {
         case id, space, folder, name, size, type, kind, view, version, sha256, by, at, createdBy, createdAt, description, thumb, seen,
-            deletedAt, deletedBy
+            threads, deletedAt, deletedBy
     }
 
     public init(from decoder: Decoder) throws {
@@ -117,6 +119,7 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         thumb = try c.decode(DriveThumb.self, forKey: .thumb)
         seen = c.contains(.seen) ? .some(try c.decodeIfPresent(Int.self, forKey: .seen)) : .none
+        threads = try c.decodeIfPresent(Int.self, forKey: .threads)
         deletedAt = try c.decodeIfPresent(Int.self, forKey: .deletedAt)
         deletedBy = try c.decodeIfPresent(String.self, forKey: .deletedBy)
     }
@@ -140,6 +143,7 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
         try c.encode(description, forKey: .description)
         try c.encode(thumb, forKey: .thumb)
         if case .some(let seen) = seen { try c.encode(seen, forKey: .seen) }
+        try c.encodeIfPresent(threads, forKey: .threads)
         try c.encodeIfPresent(deletedAt, forKey: .deletedAt)
         try c.encodeIfPresent(deletedBy, forKey: .deletedBy)
     }
@@ -392,6 +396,64 @@ public struct DriveLinksAnswer: Codable, Equatable, Sendable {
     public let left: Int?
     public let next: String?
     public let skipped: Int?
+}
+
+/* ---------- Comments (*Comments*) ---------- */
+
+/// Whom a comment's `@` name means: `name` as the `@` list folds it, `id` a
+/// member's. A comment written says whom the `@` list picked, by the name
+/// written for each.
+public struct DrivePerson: Codable, Equatable, Hashable, Sendable {
+    public let name: String
+    public let id: String
+
+    public init(name: String, id: String) {
+        self.name = name
+        self.id = id
+    }
+}
+
+/// One comment on a Drive file (`DriveComment`, cloud-worker/src/wire.ts:
+/// change all): `by` a person's id or an agent's, `body` as written, with
+/// mentions as `@` and a name, `people` whom those names mean (nil: none).
+public struct DriveComment: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let by: String
+    public let at: Int
+    public let body: String
+    public let people: [DrivePerson]?
+}
+
+/// Who marked a thread done, and when.
+public struct DriveResolved: Codable, Equatable, Hashable, Sendable {
+    public let by: String
+    public let at: Int
+}
+
+/// A thread of comments on a Drive file, by the id of the comment that
+/// began it: `version` the file's version then, its comments oldest first.
+public struct DriveThread: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let version: Int
+    public let resolved: DriveResolved?
+    public let comments: [DriveComment]
+}
+
+/// A name a comment said that mentions nobody, and why.
+public struct DriveNotMention: Codable, Equatable, Sendable {
+    public let name: String
+    public let why: String
+}
+
+/// A comment written (`DriveCommented`): its thread, its id, the version it
+/// is on, and whom it mentions and newly told.
+public struct DriveCommented: Codable, Equatable, Sendable {
+    public let thread: String
+    public let comment: String
+    public let version: Int
+    public let mentions: [String]?
+    public let newMentions: [String]?
+    public let notMentions: [DriveNotMention]?
 }
 
 /// The version a refusal to replace a file names: the one that is current.
@@ -954,6 +1016,40 @@ public struct DriveClient: Sendable {
     /// This person opened `version`: the dot goes.
     public func seen(space: String, file: String, version: Int) async throws {
         _ = try await told("cloud_drive_seen", ["space": .string(space), "file": .string(file), "version": .int(version)], as: DriveNothing.self)
+    }
+
+    /* Comments (*Comments*). */
+
+    /// A file's comment threads, oldest first.
+    public func comments(space: String, file: String) async throws -> [DriveThread] {
+        struct Threads: Decodable { let threads: [DriveThread] }
+        return try await told("cloud_drive_comments", ["space": .string(space), "file": .string(file)], as: Threads.self).threads
+    }
+
+    /// Write a comment on a file: a new thread, or a reply to `thread`.
+    /// `people` is whom the `@` list picked, by the name written for each.
+    public func comment(space: String, file: String, body: String, thread: String? = nil, people: [DrivePerson] = []) async throws
+        -> DriveCommented
+    {
+        let picked: JSONValue =
+            people.isEmpty ? .null : .array(people.map { JSONValue.object(["name": .string($0.name), "id": .string($0.id)]) })
+        return try await told(
+            "cloud_drive_comment",
+            ["space": .string(space), "file": .string(file), "body": .string(body), "thread": .optional(thread), "people": picked]
+        )
+    }
+
+    /// Mark a thread resolved, or open it again. Answers it as it is now.
+    public func resolve(space: String, thread: String, resolved: Bool) async throws -> DriveThread {
+        struct Answer: Decodable { let thread: DriveThread }
+        return try await told(
+            "cloud_drive_resolve", ["space": .string(space), "thread": .string(thread), "resolved": .bool(resolved)], as: Answer.self
+        ).thread
+    }
+
+    /// Remove a thread and every comment of it.
+    public func removeThread(space: String, thread: String) async throws {
+        _ = try await told("cloud_drive_remove_thread", ["space": .string(space), "thread": .string(thread)], as: DriveNothing.self)
     }
 
     /// A link for the app's own player (`kind: "view"`, *Links for other

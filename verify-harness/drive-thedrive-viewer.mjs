@@ -107,7 +107,8 @@ await attempt("the bar names the folder, the file, its version and its place", a
   expect((await count(page)) === "1 of 7", await count(page));
   expect((await page.getByRole("button", { name: "Open", exact: true }).count()) === 0, "a browser has no Open");
   expect((await page.locator(".dv-panel [data-testid='drive-details']").count()) === 1, "Details is the panel");
-  expect((await page.locator('[data-testid="dv-copy-link"]').count()) === 1 && (await page.getByText("Comments").count()) === 0, "Copy link is in the bar, and nothing of a later phase");
+  expect((await page.locator('[data-testid="dv-copy-link"]').count()) === 1, "Copy link is in the bar");
+  expect((await text(page, '[data-testid="dv-comments"]')).replace(/\s+/g, " ").trim() === "Comments 1", "the Comments switch carries the open threads");
 });
 
 await attempt("an SVG fits the stage on its backdrop, with its size read from it", async () => {

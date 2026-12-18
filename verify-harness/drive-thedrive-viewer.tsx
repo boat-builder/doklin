@@ -13,13 +13,17 @@
 //              arrive before they show ("Loading 12 of 48 MB")
 //   ?file=3    which file is open first
 //   ?v=4       an older version to show first
+//   ?comments=1  opened from a mention: the panel is the file's Comments
 //   ?theme=dark
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../src/App.css";
+// The questions' card (Delete this thread?), which the Drive's view brings in the app.
+import "../src/styles/drive.css";
 import { installBackend, type Backend, type Drive } from "../src/backend";
 import { DriveRefused, type DriveAt, type DriveFile, type DriveLoading, type DriveVersion } from "../src/drive";
 import DriveViewer from "../src/DriveViewer";
+import { commentsStub } from "./drive-comments-stub";
 
 const params = new URLSearchParams(location.search);
 const MAC = params.get("mac") === "1";
@@ -221,6 +225,7 @@ function add(
     description: "",
     thumb,
     seen: more.seen === undefined ? count : more.seen,
+    ...(more.threads ? { threads: more.threads } : {}),
   };
   const all = new Map<number, Blob>(more.older ?? []);
   for (let n = 1; n <= count; n++) if (!all.has(n)) all.set(n, bytes);
@@ -230,7 +235,7 @@ function add(
 
 async function fill() {
   const svg = (y: number) => new Blob([logoSvg(y)], { type: "image/svg+xml" });
-  add("logo", "logo.svg", "vector", "svg", 5, svg(20), { state: "self" }, { older: new Map([[4, svg(23)]]), seen: 4 });
+  add("logo", "logo.svg", "vector", "svg", 5, svg(20), { state: "self" }, { older: new Map([[4, svg(23)]]), seen: 4, threads: 1 });
 
   add("guide", "brand-guidelines.pdf", "pdf", "pdf", 2, new Blob([makePdf(24)], { type: "application/pdf" }), { state: "none" });
 
@@ -287,7 +292,35 @@ const urlOf = (key: string, blob: Blob): string => {
   return url;
 };
 
+// logo.svg has a thread from version 3 with a reply and a mention, and one
+// resolved; the others have none.
+const comments = commentsStub({
+  me: ME,
+  seed: {
+    logo: [
+      {
+        id: "c-000000000001",
+        version: 3,
+        comments: [
+          { id: "c-000000000001", by: MAYA, at: now - 3 * DAY, body: "@Sherin is the stroke too thin at small sizes?", people: [{ name: "sherin", id: ME }] },
+          { id: "c-000000000002", by: ME, at: now - 3 * DAY + 3600_000, body: "A little. Version 4 makes it thicker." },
+        ],
+      },
+      { id: "c-000000000003", version: 4, resolved: { by: MAYA, at: now - DAY }, comments: [{ id: "c-000000000003", by: MAYA, at: now - 2 * DAY, body: "The colour is off in dark mode." }] },
+    ],
+  },
+  current: (id) => held.get(id)?.file.version ?? null,
+  counted: (id, open) => {
+    const h = held.get(id);
+    if (h) h.file = { ...h.file, threads: open || undefined };
+  },
+});
+
 const drive = {
+  comments: comments.comments,
+  comment: comments.comment,
+  resolveThread: comments.resolveThread,
+  removeThread: comments.removeThread,
   versions: async (_root: string, _space: string, id: string) => {
     said("versions", id);
     await wait(60);
@@ -364,6 +397,8 @@ installBackend({
     directory: async () => [
       { id: ME, name: "Sherin", person: null, workspaceAgent: false, gone: false },
       { id: MAYA, name: "Maya", person: null, workspaceAgent: false, gone: false },
+      { id: "u-arjun", name: "Arjun Rao", person: null, workspaceAgent: false, gone: false },
+      { id: "a-claude", name: "Claude", person: MAYA, workspaceAgent: false, gone: false },
     ],
   },
   // A Mac's window has buttons of its own over the bar's start.
@@ -394,6 +429,7 @@ function Page() {
           files={files}
           index={index}
           version={first ? Number(first) : undefined}
+          comments={params.get("comments") === "1"}
           folderName="Brand"
           onIndex={setIndex}
           onClose={() => {
@@ -413,10 +449,10 @@ function Page() {
 
 declare global {
   interface Window {
-    __viewer: { calls: typeof calls; failNext: (what: string) => void; ready: boolean };
+    __viewer: { calls: typeof calls; failNext: (what: string) => void; ready: boolean; comments: typeof comments };
   }
 }
-window.__viewer = { calls, failNext: (what) => (failNext = what), ready: false };
+window.__viewer = { calls, failNext: (what) => (failNext = what), ready: false, comments };
 
 void fill().then(() => {
   ReactDOM.createRoot(document.getElementById("root")!).render(<Page />);

@@ -48,8 +48,9 @@ export type DriveHeld = {
   select: string | null;
   /** A link's file to open in the viewer once the Drive shows: a Drive link
    *  clicked in a note, or opened from outside the app (*Links*). `seq`
-   *  tells one ask from the next. */
-  opening: (DriveTarget & { seq: number; how: "viewer" | "folder" }) | null;
+   *  tells one ask from the next. `comments`: a mention's file, opened with
+   *  its Comments showing (*Comments*). */
+  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean }) | null;
   /** The file whose Used in the panel is to bring into view (Show the
    *  documents). */
   showUses: string | null;
@@ -276,6 +277,12 @@ export const driveStore = {
     openSeq += 1;
     set({ opening: { ...target, seq: openSeq, how } });
   },
+  /** Open the file a mention is on in the viewer, with its Comments
+   *  showing, once the Drive shows. */
+  openMention(space: string, file: string): void {
+    openSeq += 1;
+    set({ opening: { space, file, version: null, seq: openSeq, how: "viewer", comments: true } });
+  },
   /** The link asked for was taken up. */
   opened(): void {
     if (held.opening !== null) set({ opening: null });
@@ -379,6 +386,28 @@ export function othersIn(held: DriveHeld, space: string, me: string | null, plai
   const above = seat && seat !== "shared" ? sectionOf(held, seat.space)?.people ?? [] : [];
   const ids = [...new Set([share.owner, ...above, ...share.people])].filter((p) => p !== "" && p !== me);
   return ids.map(plain);
+}
+
+/** Who can open what is in a space, by member id: null when everyone in the
+ *  workspace can (Library), and when this window cannot say (a share it
+ *  has not seen, places not read yet). What a comment's `@` list puts
+ *  first, and what says a mention would reach nobody. */
+export function readersOf(held: DriveHeld, space: string, me: string | null): ReadonlySet<string> | null {
+  const section = sectionOf(held, space);
+  if (section) {
+    if (section.kind === "library") return null;
+    return new Set(section.kind === "team" ? section.people : me ? [me] : section.people);
+  }
+  const share = held.shares[space];
+  if (!share) return null;
+  const seat = held.seats[space];
+  if (seat && seat !== "shared") {
+    const above = sectionOf(held, seat.space);
+    // It sits in Library: everyone can open it.
+    if (above?.kind === "library") return null;
+    return new Set([share.owner, ...(above?.people ?? []), ...share.people].filter((p) => p !== ""));
+  }
+  return new Set([share.owner, ...share.people].filter((p) => p !== ""));
 }
 
 /** Where a file of a section is, in words: "Library / Brand". */

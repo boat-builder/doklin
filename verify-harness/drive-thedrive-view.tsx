@@ -42,6 +42,7 @@ import { driveLinks } from "../src/driveLinks";
 import { driveStore } from "../src/driveStore";
 import type { DriveUse, LinksAnswer } from "../src/drive";
 import DriveSidebar from "../src/DriveSidebar";
+import { commentsStub } from "./drive-comments-stub";
 import { DriveIcon } from "../src/DriveIcons";
 
 const params = new URLSearchParams(location.search);
@@ -124,7 +125,7 @@ const palette = file("", brand, "palette.webp", "image", "image", 310_000, 4, ME
 file("", brand, "icon-set.fig", "design", "none", 12_000_000, 7, MAYA, now - 26 * DAY);
 file("", brand, "press-kit.zip", "archive", "none", 96_000_000, 1, ME, now - 30 * DAY);
 file("", brand, "jingle.mp3", "audio", "none", 3_400_000, 2, MAYA, now - 400 * DAY);
-file(MINE, "", "pitch-deck.key", "slides", "none", 86_000_000, 9, ME, now - 4 * DAY);
+const pitch = file(MINE, "", "pitch-deck.key", "slides", "none", 86_000_000, 9, ME, now - 4 * DAY);
 file(GROWTH, "", "q3-numbers.xlsx", "sheet", "none", 420_000, 3, ARJUN, now - 2 * DAY, { seen: 2 });
 
 // Shared by this person, where they keep them: a folder and one file.
@@ -263,7 +264,42 @@ setInterval(() => {
   tell();
 }, 300);
 
+/* ---------- Comments ---------- */
+
+// logo.svg has two threads open, the first from version 3 with a reply and
+// a mention of Sherin, and one resolved; the others have none.
+const comments = commentsStub({
+  me: ME,
+  seed: {
+    [logo.id]: [
+      {
+        id: "c-000000000001",
+        version: 3,
+        comments: [
+          { id: "c-000000000001", by: MAYA, at: now - 3 * DAY, body: "@Sherin is the stroke too thin at small sizes?", people: [{ name: "sherin", id: ME }] },
+          { id: "c-000000000002", by: ME, at: now - 3 * DAY + 3600_000, body: "A little. Version 4 makes it thicker." },
+        ],
+      },
+      { id: "c-000000000003", version: 4, resolved: { by: MAYA, at: now - DAY }, comments: [{ id: "c-000000000003", by: ARJUN, at: now - 2 * DAY, body: "The colour is off in dark mode." }] },
+      { id: "c-000000000004", version: 5, comments: [{ id: "c-000000000004", by: AGENT, at: now - 20 * MIN, body: "Exported a 512 px PNG of this version for the store." }] },
+    ],
+  },
+  current: (fileId) => {
+    const f = files.get(fileId);
+    return f && f.deletedAt === undefined ? f.version : null;
+  },
+  counted: (fileId, open) => {
+    const f = files.get(fileId);
+    if (f) f.threads = open || undefined;
+  },
+});
+logo.threads = 2;
+
 const drive: DriveBackend = {
+  comments: comments.comments,
+  comment: comments.comment,
+  resolveThread: comments.resolveThread,
+  removeThread: comments.removeThread,
   state: async () => (params.get("old") === "1" ? { state: "needs-worker" } : { state: "ready", limits: { maxFileBytes: 10e9, capBytes: 100e9, partBytes: 50e6 } }),
   places: async () => ({
     sections: [
@@ -508,12 +544,18 @@ Object.assign(window, {
       if (job) job.stalled = "offline";
       tell();
     },
-    ids: { brand, logo: logo.id, pricing: pricing.id, q3: q3.id, guidelines: guidelines.id, banner: banner.id, palette: palette.id, old: old.id, MINE, GROWTH },
+    ids: { brand, logo: logo.id, pricing: pricing.id, q3: q3.id, guidelines: guidelines.id, banner: banner.id, palette: palette.id, old: old.id, pitch: pitch.id, MINE, GROWTH },
     linkTo,
     rounds,
     openedUses,
     copied,
     jobs: () => jobs,
+    /** The comments' calls and threads, and a refusal for the next one. */
+    comments,
+    /** A mention's row chosen in the Notifications list, as the app opens
+     *  it (src/App.tsx `openNotification`): the Drive, the file's viewer,
+     *  its Comments. */
+    openMention: (file: string, space = "") => driveStore.openMention(space, file),
   },
 });
 

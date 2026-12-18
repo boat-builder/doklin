@@ -21,6 +21,7 @@ import {
   DriveRefused,
   type DriveAim,
   type DriveAt,
+  type DriveCommented,
   type DriveCommitted,
   type DriveCounts,
   type DriveDeletedPage,
@@ -35,6 +36,7 @@ import {
   type DriveQuestion,
   type DriveSource,
   type DriveStorage,
+  type DriveThread,
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
@@ -520,6 +522,22 @@ export function driveOf(limits: () => DriveLimits | undefined, workspace: () => 
     makeCurrent: async (_root, space, id, version, ifRev) =>
       (await json<DriveFileAnswer>("POST", `${d(space)}/files/${at(id)}/current`, { version, ifRev }, true)).file,
     seen: (_root, space, file, version) => done("POST", `${d(space)}/seen`, { file, version }, true),
+    comments: async (_root, space, file) =>
+      (await json<{ threads: DriveThread[] }>("GET", `${d(space)}/files/${at(file)}/comments`)).threads,
+    comment: (_root, space, file, body, opts) =>
+      json<DriveCommented>(
+        "POST",
+        `${d(space)}/files/${at(file)}/comments`,
+        {
+          body,
+          ...(opts?.thread ? { thread: opts.thread } : {}),
+          ...(opts?.people?.length ? { people: opts.people } : {}),
+        },
+        true,
+      ),
+    resolveThread: async (_root, space, thread, resolved) =>
+      (await json<{ thread: DriveThread }>("POST", `${d(space)}/comments/${at(thread)}`, { resolved }, true)).thread,
+    removeThread: (_root, space, thread) => done("DELETE", `${d(space)}/comments/${at(thread)}`, undefined, true),
     storage: () => json<DriveStorage>("GET", "/api/drive/storage"),
     setLimits: async (_root, limits) =>
       (await json<{ limits: { drive: DriveLimits } }>("PUT", "/api/settings/drive", limits, true)).limits.drive,

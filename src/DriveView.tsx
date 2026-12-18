@@ -99,6 +99,7 @@ import {
   OK,
   ONE_FILE_A_VERSION,
   OPEN,
+  GONE,
   PLACE_GONE,
   RECENTLY_DELETED,
   REFRESH,
@@ -194,8 +195,9 @@ type Refusal = { title: string; body: string; deleted?: boolean };
 type MoveAsk = { items: DriveItem[]; from: string; to: { space: string; folder: string } };
 
 /** `linked`: opened from a link, with the file alone until its folder's
- *  listing is here; `key` tells one such open from the next. */
-type Viewing = { files: DriveFile[]; index: number; version?: number; linked?: boolean; key?: number };
+ *  listing is here; `key` tells one such open from the next; `comments`:
+ *  opened from a mention, with the file's Comments showing. */
+type Viewing = { files: DriveFile[]; index: number; version?: number; linked?: boolean; key?: number; comments?: boolean };
 
 /** A replace of a file documents use, waiting for its answer. */
 type ReplaceAsk = { file: DriveFile; uses: number; more: boolean; run: () => void; job?: string };
@@ -496,15 +498,16 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
 
   /** A link's file, found: its folder behind, and the viewer over it at the
    *  version the link pins. */
-  const openLinked = useCallback((file: DriveFile, version: number | null) => {
+  const openLinked = useCallback((file: DriveFile, version: number | null, comments = false) => {
     if (version !== null && version > file.version) driveStore.note(linkNoVersion(file.name, version));
     const older = version !== null && version < file.version ? version : undefined;
     driveStore.go(spotOfFile(driveStore.get(), file), file.id);
-    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now() });
+    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now(), comments });
   }, []);
 
   // A Drive link clicked in a note, or opened from outside the app: read
-  // where its file is now, and show it (*Links*).
+  // where its file is now, and show it (*Links*). A mention's file is
+  // found the same way, and opens with its Comments (*Comments*).
   const openTurn = useRef(0);
   useEffect(() => {
     const ask = held.opening;
@@ -516,9 +519,12 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
       if (got.state === "found" && ask.how === "folder") {
         setViewing(null);
         driveStore.go(spotOfFile(driveStore.get(), got.file), got.file.id);
-      } else if (got.state === "found") openLinked(got.file, ask.version);
-      else if (got.state === "deleted") setLinkDeleted({ file: got.file, version: ask.version });
+      } else if (got.state === "found") openLinked(got.file, ask.version, ask.comments === true);
       else if (got.state === "failed") driveStore.fail(new Error(got.error));
+      // A mention's file that is gone, deleted or closed to this person
+      // since: one sentence, and nothing to restore it for.
+      else if (ask.comments) driveStore.note(GONE);
+      else if (got.state === "deleted") setLinkDeleted({ file: got.file, version: ask.version });
       else setRefusal({ title: LINK_CANT_OPEN_TITLE, body: LINK_CANT_OPEN_BODY });
     });
   }, [held.opening, ready, drive, openLinked]);
@@ -1711,6 +1717,7 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
           files={viewing.files}
           index={viewing.index}
           version={viewing.version}
+          comments={viewing.comments}
           folderName={hereName}
           onIndex={(index) => setViewing((prev) => (prev ? { ...prev, index, version: undefined } : prev))}
           onClose={closeViewer}

@@ -73,4 +73,16 @@ final class NotificationsTests: XCTestCase {
             "That private library has nobody in it now. It is kept for 30 days, then erased."
         )
     }
+
+    func testADriveMentionSaysWhichFileToOpen() throws {
+        let row = """
+            {"id":"n-1","kind":"mention","actor":"m-maya","by":"Maya","text":"Maya mentioned you on logo.svg","name":"logo.svg",
+             "path":null,"dir":false,"section":"Library","library":false,"drive":{"space":"","file":"d-0a1b2c3d4e5f"},"at":1,"read":false}
+            """
+        let item = try JSONDecoder().decode(CloudNotification.self, from: Data(row.utf8))
+        XCTAssertEqual(item.drive, NotificationDrive(space: "", file: "d-0a1b2c3d4e5f"))
+        XCTAssertNil(item.path)
+        XCTAssertEqual(NotificationWords.banner([item]), "Maya mentioned you on logo.svg")
+        XCTAssertNil(try notification(.mention).drive, "a document's mention names no Drive file")
+    }
 }

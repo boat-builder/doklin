@@ -460,8 +460,19 @@ pub struct Notification {
     /// or one left with nobody. A row says so where it would say `Shared
     /// with me` of something shared.
     pub library: bool,
+    /// A mention in a comment on a Drive file: the file to open in the
+    /// Drive's viewer, with its comments. Null for every other row.
+    pub drive: Option<NotificationDrive>,
     pub at: u64,
     pub read: bool,
+}
+
+/// The Drive file a mention is on: `space` the section it is in now ("" the
+/// shared workspace), `file` its `d-` id. Mirrored with `Notification`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NotificationDrive {
+    pub space: String,
+    pub file: String,
 }
 
 /// Another Mac here now. Resolved by the engine like every other `by`: the

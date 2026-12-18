@@ -52,7 +52,7 @@ use super::layout;
 use super::located::Located;
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
-    documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, Notifications, Phase,
+    documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, NotificationDrive, Notifications, Phase,
     PresenceDevice, PublicPage, PushStatus, RecentFiles, SectionAt, SectionTable, SpaceStatus, StatusTable,
     UsageStatus, VersionsMirror, WorkspaceDocument, EV_APPLIED, EV_CONFLICT, EV_NOTIFIED, EV_PENDING_ADDS, EV_SPACE_LEFT,
     EV_SPACE_MOVED,
@@ -1163,8 +1163,10 @@ impl<R: Remote> Engine<R> {
     /// no path, and a document no name: the row says its section until a
     /// pass has brought it. A private library left with nobody is not here
     /// at all, and is named by the row itself. None for a kind this app
-    /// does not know. A browser names one the same way (`named`,
-    /// src/web/workspace.ts): change both.
+    /// does not know. A mention on a Drive file is named by the row: "Sherin
+    /// mentioned you on logo.svg" (`notificationText`, `onFile`,
+    /// cloud-worker/src/notificationWords.ts). A browser names one the same
+    /// way (`named`, src/web/workspace.ts): change both.
     pub(crate) fn named(&self, row: &NotificationRecord) -> Option<Notification> {
         let kind = row.kind()?;
         let library = self
@@ -1175,7 +1177,16 @@ impl<R: Remote> Engine<R> {
             .map(|s| s.kind)
             .or_else(|| self.units.get(&row.space).map(|unit| unit.kind()))
             == Some(SpaceKind::Team);
+        // A mention in a comment on a Drive file: its `file` a `d-` id, its
+        // name the worker's (docs/drive-plan.md, *Comments*).
+        let drive = match (kind, row.file.as_deref()) {
+            (NotificationKind::Mention, Some(file)) if super::link::is_drive_file(file) => {
+                Some(NotificationDrive { space: row.space.clone(), file: file.to_string() })
+            }
+            _ => None,
+        };
         let (name, path, dir) = match kind {
+            _ if drive.is_some() => (row.name.clone(), None, false),
             NotificationKind::Unowned => (row.name.clone(), None, false),
             NotificationKind::Shared => {
                 let at = self.units.get(&row.space).and_then(|unit| match unit.is_document() {
@@ -1194,6 +1205,9 @@ impl<R: Remote> Engine<R> {
         let by = self.name_of(&row.actor);
         let section = self.section_name(&row.space);
         let text = match (kind, &name, &section) {
+            (_, Some(name), _) if drive.is_some() => format!("{by} mentioned you on {name}"),
+            (_, None, Some(section)) if drive.is_some() => format!("{by} mentioned you on a file in {section}"),
+            (_, None, None) if drive.is_some() => format!("{by} mentioned you on a file"),
             (NotificationKind::Shared, Some(name), _) if library => format!("{by} added you to “{name}”"),
             (NotificationKind::Shared, Some(name), _) => format!("{by} shared “{name}” with you"),
             (NotificationKind::Unowned, Some(name), _) => format!("“{name}” has nobody in it now: {by} was removed"),
@@ -1214,6 +1228,7 @@ impl<R: Remote> Engine<R> {
             dir,
             section,
             library: library || kind == NotificationKind::Unowned,
+            drive,
             at: row.at,
             read: row.read,
         })

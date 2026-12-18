@@ -28,7 +28,7 @@
 // name it wears there. A path in none of those is in no section. What is
 // sent to the worker is the section's id and the path inside the section.
 
-import { LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
+import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { ManifestFile, Mount, PublicEntry } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
 import { notificationText } from "../../cloud-worker/src/notificationWords";
@@ -1209,6 +1209,9 @@ export class Workspace {
     let path: string | null = null;
     let dir = false;
     const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
+    // A mention in a comment on a Drive file: its `file` a `d-` id, its name
+    // the worker's (docs/drive-plan.md, *Comments*).
+    const drive = row.kind === "mention" && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file) ? { space: row.space, file: row.file } : null;
     if (row.kind === "unowned") {
       name = row.name ?? null;
     } else if (row.kind === "shared") {
@@ -1223,6 +1226,8 @@ export class Workspace {
         const file = files.find((p) => MD_EXT_RE.test(p)) ?? files[0];
         path = file === undefined ? null : shownPath(section.at, file);
       }
+    } else if (drive !== null) {
+      name = row.name ?? null;
     } else {
       const abs = row.file === undefined ? null : this.pathOfFile(row.space, row.file);
       path = abs === null ? null : this.relOf(abs);
@@ -1230,8 +1235,8 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text = notificationText(row.kind, by, name, section, library);
-    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, at: row.at, read: row.read };
+    const text = notificationText(row.kind, by, name, section, library, drive !== null);
+    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, drive, at: row.at, read: row.read };
   }
 
   /** When the newest notification this browser has shown was written; null

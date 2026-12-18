@@ -569,8 +569,10 @@ export type DriveLink = {
 };
 
 /** One comment on a Drive file: `by` a person's id or an agent's, `body` as
- *  it was written, mentions as `@` and a name. */
-export type DriveComment = { id: string; by: string; at: number; body: string };
+ *  it was written, mentions as `@` and a name; `people` whom those names
+ *  mean (`name` folded, `id` a member's), absent when none. Change both:
+ *  src/drive.ts and DoklinKit's Drive.swift. */
+export type DriveComment = { id: string; by: string; at: number; body: string; people?: { name: string; id: string }[] };
 
 /** A thread of comments on a Drive file, by the id of the comment that began
  *  it: `version` the number of the file's current version when it began,

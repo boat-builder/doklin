@@ -26,6 +26,8 @@ import type {
 } from "../cloud-worker/src/wire";
 
 export type {
+  DriveComment,
+  DriveCommented,
   DriveCurrent,
   DriveFile,
   DriveFolder,
@@ -37,11 +39,16 @@ export type {
   DriveRest,
   DriveShare,
   DriveStorage,
+  DriveThread,
   DriveThumb,
   DriveVersion,
   DriveView,
   LinksAnswer,
 } from "../cloud-worker/src/wire";
+
+/** Whom a comment's `@` name means, as an app's `@` list picked it
+ *  (`people` of a comment written, and of one read). */
+export type DrivePerson = { name: string; id: string };
 
 /* ---------- Answers ---------- */
 

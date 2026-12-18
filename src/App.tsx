@@ -2864,6 +2864,16 @@ export default function App() {
         setUnownedToken((t) => t + 1);
         return;
       }
+      // A mention in a comment on a Drive file: the Drive in the documents'
+      // place, the file in its viewer with its Comments showing. A file
+      // that is gone says so there. The iPhone opens one the same way
+      // (`Shell.open`, ios/Doklin/NotificationsView.swift) — change both.
+      if (item.drive) {
+        if (backend.drive === undefined) return;
+        setMainMode("drive");
+        driveStore.openMention(item.drive.space, item.drive.file);
+        return;
+      }
       if (item.path === null) {
         pushToast("info", notificationNotHere(item, backend.device));
         return;
@@ -2878,7 +2888,7 @@ export default function App() {
         void openTabRef.current(at);
       }
     },
-    [pushToast, selectSidebarEntries],
+    [pushToast, selectSidebarEntries, setMainMode],
   );
   // A followed link's page that isn't on this device yet (a `link` show,
   // src-tauri/src/links.rs): a notice says it is on its way while sync

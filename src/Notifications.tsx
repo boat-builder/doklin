@@ -1,7 +1,8 @@
 // The Notifications list: what was shared with this person, the private
 // libraries they were added to and where they were mentioned, newest first, in the sidebar's own column, behind the bell
 // beside the workspace's name. A row opens what it is about and is read from
-// then on; *Mark all as read* reads the lot. Read is the person's: a row read
+// then on (a mention on a Drive file opens the file in the Drive's viewer,
+// with its comments: `drive`, src/cloud.ts); *Mark all as read* reads the lot. Read is the person's: a row read
 // on a phone is read here at the next poll. The iPhone lists the same
 // (`NotificationsModel`, ios/DoklinKit/Sources/DoklinKit/Models/Notifications.swift:
 // change both).
@@ -168,6 +169,7 @@ export default function Notifications({
                   data-testid="notification"
                   data-kind={item.kind}
                   data-read={item.read}
+                  data-drive={item.drive ? item.drive.file : undefined}
                   onClick={() => open(item)}
                 >
                   <Avatar name={item.by} size={22} />

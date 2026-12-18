@@ -54,6 +54,7 @@ import { BOARDS_FILE } from "../boards";
 import type { CloudProgressEvent, CloudRemovedEvent, CloudStatus } from "../cloud";
 import {
   DriveRefused,
+  type DriveCommented,
   type DriveCounts,
   type DriveDeletedPage,
   type DriveFileAnswer,
@@ -67,6 +68,7 @@ import {
   type DriveLimits,
   type DriveState,
   type DriveStorage,
+  type DriveThread,
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
@@ -786,6 +788,22 @@ const drive: Drive = {
     (await told<DriveFileAnswer>("cloud_drive_make_current", { root, space, id, version, ifRev })).file,
   seen: async (root, space, file, version) => {
     await told<unknown>("cloud_drive_seen", { root, space, file, version });
+  },
+  comments: async (root, space, file) =>
+    (await told<{ threads: DriveThread[] }>("cloud_drive_comments", { root, space, file })).threads,
+  comment: (root, space, file, body, opts) =>
+    told<DriveCommented>("cloud_drive_comment", {
+      root,
+      space,
+      file,
+      body,
+      thread: opts?.thread ?? null,
+      people: opts?.people?.length ? opts.people : null,
+    }),
+  resolveThread: async (root, space, thread, resolved) =>
+    (await told<{ thread: DriveThread }>("cloud_drive_resolve", { root, space, thread, resolved })).thread,
+  removeThread: async (root, space, thread) => {
+    await told<unknown>("cloud_drive_remove_thread", { root, space, thread });
   },
   storage: (root) => told<DriveStorage>("cloud_drive_storage", { root }),
   setLimits: (root, limits) =>

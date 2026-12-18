@@ -47,6 +47,8 @@ use crate::versions::store::{
 #[derive(Default)]
 struct FakeWorker {
     bound: Option<WorkspaceRecord>,
+    /// The names of the Drive files a mention is on, by their `d-` id.
+    drive_names: HashMap<String, String>,
     /// The shared workspace. `FakeWorker` derefs to it, so `be.manifest` is
     /// the shared manifest, as it was when there was no other.
     shared: Section,
@@ -1022,9 +1024,11 @@ impl Remote for FakeRemote {
                         actor: t.actor.clone(),
                         space: t.space.clone(),
                         file: t.file.clone(),
-                        name: (t.kind == NotificationKind::Unowned)
-                            .then(|| b.spaces.get(&t.space).map(|sp| sp.name.clone()))
-                            .flatten(),
+                        name: match t.kind {
+                            NotificationKind::Unowned => b.spaces.get(&t.space).map(|sp| sp.name.clone()),
+                            // A Drive mention's file, by the name the worker reads from drive_files.
+                            _ => t.file.as_ref().and_then(|f| b.drive_names.get(f).cloned()),
+                        },
                         at: t.at,
                         read: t.read,
                     })
@@ -9592,6 +9596,34 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
         (new[0]["kind"].as_str(), new[0]["name"].as_str(), new[0]["path"].as_str()),
         (Some("mention"), Some("Plan"), Some("Library/Plan.md"))
     );
+}
+
+/// A mention in a comment on a Drive file is named by the row: the file's
+/// name the worker read, "on" it, and the file to open in the Drive's viewer.
+#[tokio::test]
+async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
+    let be = fake_worker();
+    let alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let writer = member_of(&alice);
+    be.lock().unwrap().drive_names.insert("d-0a1b2c3d4e5f".into(), "logo.svg".into());
+    mention(&be, &writer, "", "d-0a1b2c3d4e5f", ADA);
+    mention(&be, &writer, "", "d-00000000000f", ADA);
+    let page = ada.engine.notifications(None).await.unwrap();
+    let (gone, logo) = (&page.items[0], &page.items[1]);
+    assert_eq!(logo.text, "Alice mentioned you on logo.svg");
+    assert_eq!((logo.name.as_deref(), logo.path.as_deref(), logo.dir), (Some("logo.svg"), None, false));
+    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: "d-0a1b2c3d4e5f".into() }));
+    assert_eq!(gone.text, "Alice mentioned you on a file in Library", "a row the worker named nothing says where");
+    // As the apps are told it.
+    let told = serde_json::to_value(logo).unwrap();
+    assert_eq!(told["drive"], serde_json::json!({ "space": "", "file": "d-0a1b2c3d4e5f" }));
+    let fid = "f-0a1b2c3d4e5f";
+    mention(&be, &writer, "", fid, ADA);
+    let page = ada.engine.notifications(None).await.unwrap();
+    assert_eq!((page.items[0].drive.as_ref(), serde_json::to_value(&page.items[0]).unwrap()["drive"].is_null()), (None, true));
+    assert_eq!(page.items[0].text, "Alice mentioned you in a document in Library", "a document's is as it was");
 }
 
 /// The count rides the poll, and nothing else asks for it. A database that

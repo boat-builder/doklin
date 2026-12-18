@@ -151,6 +151,30 @@ impl Fake {
                     }
                 })
             }
+            ("GET", ["spaces", "s-1a2b3c4d", "drive", "files", "d-1", "comments"]) => Ok(json!({ "threads": [
+                { "id": "c-000000000001", "version": 2, "comments": [
+                    { "id": "c-000000000001", "by": "m-1", "at": 1, "body": "@Sherin is this right?",
+                      "people": [{ "name": "sherin", "id": "m-2" }] },
+                    { "id": "c-000000000002", "by": "m-2", "at": 2, "body": "Yes." },
+                ]},
+                { "id": "c-000000000003", "version": 3, "resolved": { "by": "m-2", "at": 4 }, "comments": [
+                    { "id": "c-000000000003", "by": "m-1", "at": 3, "body": "Thicker?" },
+                ]},
+            ]})),
+            ("POST", ["drive", "files", "d-1", "comments"]) => {
+                let body = body.cloned().unwrap_or_default();
+                Ok(json!({ "thread": body["thread"].as_str().unwrap_or("c-000000000009"), "comment": "c-000000000009", "version": 3,
+                           "mentions": ["Sherin"], "newMentions": ["Sherin"], "notMentions": [{ "name": "Drive bot", "why": "An agent." }] }))
+            }
+            ("POST", ["drive", "comments", "c-000000000003"]) => {
+                let resolved = body.and_then(|b| b["resolved"].as_bool()).unwrap_or(false);
+                let mut thread = json!({ "id": "c-000000000003", "version": 3, "comments": [] });
+                if resolved {
+                    thread["resolved"] = json!({ "by": "m-1", "at": 5 });
+                }
+                Ok(json!({ "thread": thread }))
+            }
+            ("DELETE", ["drive", "comments", "c-000000000003"]) => Ok(json!({ "removed": "c-000000000003" })),
             _ => Err(DriveError::Remote(RemoteError::NotFound)),
         }
     }
@@ -559,4 +583,46 @@ async fn a_renames_links_go_on_in_rounds_until_none_is_left() {
     assert_eq!(serde_json::to_value(&rounds[1]).unwrap(), json!({ "rewritten": 3, "left": 0 }));
     // Library's Drive is `drive`, a section's its own.
     assert_eq!(links_words_ask("", "d-1", "a", "b", None).0, "drive/links/words");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_files_comments_are_read_written_resolved_and_removed_and_a_comment_keeps_whom_its_names_mean() {
+    let dir = tempfile::tempdir().unwrap();
+    let wire = FakeWire::default();
+    let Bench { drive, .. } = bench(dir.path(), &wire);
+    let Ok(Told::Done(read)) = drive.read::<DriveThreads>("spaces/s-1a2b3c4d/drive/files/d-1/comments").await else {
+        panic!("the threads")
+    };
+    assert_eq!(read.threads.len(), 2);
+    let first = &read.threads[0];
+    assert_eq!(first.comments[0].people, Some(vec![DrivePerson { name: "sherin".into(), id: "m-2".into() }]));
+    assert_eq!(first.comments[1].people, None);
+    assert_eq!(read.threads[1].resolved, Some(DriveResolved { by: "m-2".into(), at: 4 }));
+    // As the app is told it: `people` and `resolved` only when there are.
+    let told = serde_json::to_value(&read).unwrap();
+    assert_eq!(told["threads"][0]["comments"][1], json!({ "id": "c-000000000002", "by": "m-2", "at": 2, "body": "Yes." }));
+    assert!(told["threads"][0].get("resolved").is_none());
+
+    // A new thread says no thread, and no people when the @ list picked nobody.
+    let (path, body) = comment_ask("", "d-1", "Thicker?", None, Some(vec![]));
+    assert_eq!((path.as_str(), &body), ("drive/files/d-1/comments", &json!({ "body": "Thicker?" })));
+    let picked = vec![DrivePerson { name: "Sherin".into(), id: "m-2".into() }];
+    let (path, body) = comment_ask("", "d-1", "@Sherin yes", Some("c-000000000001".into()), Some(picked));
+    assert_eq!(body, json!({ "body": "@Sherin yes", "thread": "c-000000000001", "people": [{ "name": "Sherin", "id": "m-2" }] }));
+    let Ok(Told::Done(said)) = drive.change::<DriveCommented>("POST", &path, Some(body)).await else { panic!("written") };
+    assert_eq!((said.thread.as_str(), said.version), ("c-000000000001", 3));
+    assert_eq!(
+        serde_json::to_value(&said).unwrap(),
+        json!({ "thread": "c-000000000001", "comment": "c-000000000009", "version": 3, "mentions": ["Sherin"],
+                "newMentions": ["Sherin"], "notMentions": [{ "name": "Drive bot", "why": "An agent." }] })
+    );
+
+    let done = drive.change::<DriveThreadAnswer>("POST", "drive/comments/c-000000000003", Some(json!({ "resolved": true }))).await;
+    let Ok(Told::Done(done)) = done else { panic!("resolved") };
+    assert_eq!(done.thread.resolved.map(|r| r.by), Some("m-1".into()));
+    let removed = drive.change::<DriveThreadRemoved>("DELETE", "drive/comments/c-000000000003", None).await;
+    assert!(matches!(removed, Ok(Told::Done(DriveThreadRemoved { removed })) if removed == "c-000000000003"));
+    // A thread that is not there is the one refusal the apps tell by its code.
+    let gone = drive.change::<DriveThreadRemoved>("DELETE", "drive/comments/c-00000000000f", None).await;
+    assert!(matches!(gone, Ok(Told::Refused(r)) if r.code == "gone"));
 }

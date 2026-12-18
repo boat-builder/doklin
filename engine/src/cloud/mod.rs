@@ -84,11 +84,11 @@ use crate::Core;
 
 pub use bus::EditBus;
 pub use drive::{
-    cloud_drive_cache, cloud_drive_cache_clear, cloud_drive_copy_link, cloud_drive_deleted, cloud_drive_file,
+    cloud_drive_cache, cloud_drive_cache_clear, cloud_drive_comment, cloud_drive_comments, cloud_drive_copy_link, cloud_drive_deleted, cloud_drive_file,
     cloud_drive_file_change, cloud_drive_file_delete, cloud_drive_file_move, cloud_drive_file_restore, cloud_drive_folder_change,
     cloud_drive_folder_delete, cloud_drive_folder_move, cloud_drive_folder_new, cloud_drive_folder_restore,
     cloud_drive_folders, cloud_drive_link_new, cloud_drive_link_revoke, cloud_drive_links_words, cloud_drive_list,
-    cloud_drive_make_current, cloud_drive_open, cloud_drive_places, cloud_drive_read, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
+    cloud_drive_make_current, cloud_drive_open, cloud_drive_remove_thread, cloud_drive_resolve, cloud_drive_places, cloud_drive_read, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
     cloud_drive_set_limits, cloud_drive_share, cloud_drive_share_delete, cloud_drive_share_member,
     cloud_drive_share_place, cloud_drive_share_rename, cloud_drive_share_restore,
     cloud_drive_state, cloud_drive_storage, cloud_drive_upload, cloud_drive_upload_answer,

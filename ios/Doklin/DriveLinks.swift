@@ -101,17 +101,21 @@ struct DriveUsedList: View {
 /* ---------- A link, opened ---------- */
 
 /// A Drive file a link asks to see: its id, the section the link says it is
-/// in, and the version a pinned link names.
+/// in, and the version a pinned link names. A mention in a comment on the
+/// file asks the same, with its comments showing (`comments`).
 struct DriveLinkAsk: Identifiable, Equatable {
     let id = UUID()
     let space: String
     let file: String
     let version: Int?
+    /// Open with the Comments half up: what a Drive mention leads to.
+    let comments: Bool
 
-    init(space: String, file: String, version: Int?) {
+    init(space: String, file: String, version: Int?, comments: Bool = false) {
         self.space = space
         self.file = file
         self.version = version
+        self.comments = comments
     }
 
     init(_ ref: DriveDestination) {
@@ -129,7 +133,9 @@ struct DriveLinkAsk: Identifiable, Equatable {
 ///
 /// A file in Recently deleted says so, with **Restore** for whoever may
 /// work here. A section this person cannot open, a file deleted for good
-/// and one that never was are one sentence (`DriveWords.linkCantOpen`).
+/// and one that never was are one sentence (`DriveWords.linkCantOpen`); a
+/// mention's file that is gone says the Drive's own sentence for what is
+/// gone (rule 2), the engine's.
 struct DriveLinkOpening: ViewModifier {
     let workspace: Workspace
     @Binding var ask: DriveLinkAsk?
@@ -150,12 +156,14 @@ struct DriveLinkOpening: ViewModifier {
         let file: DriveFile
         let folderName: String
         let pinned: Int?
+        let comments: Bool
     }
 
     /// A linked file that is in Recently deleted.
     struct Gone {
         let file: DriveFile
         let pinned: Int?
+        let comments: Bool
     }
 
     func body(content: Content) -> some View {
@@ -167,7 +175,8 @@ struct DriveLinkOpening: ViewModifier {
             }
             .fullScreenCover(item: $viewing) { viewing in
                 DriveViewer(
-                    workspace: workspace, files: [viewing.file], start: 0, folderName: viewing.folderName, pinned: viewing.pinned
+                    workspace: workspace, files: [viewing.file], start: 0, folderName: viewing.folderName, pinned: viewing.pinned,
+                    comments: viewing.comments
                 )
                 .modifier(DriveRaised(workspace: workspace, cover: true))
                 .environment(desk)
@@ -205,23 +214,23 @@ struct DriveLinkOpening: ViewModifier {
             let info = try await drive.find(asked.file, in: asked.space)
             if info.file.deletedAt != nil {
                 if workspace.directory.isEmpty { await workspace.loadDirectory() }
-                gone = Gone(file: info.file, pinned: asked.version)
+                gone = Gone(file: info.file, pinned: asked.version, comments: asked.comments)
             } else {
-                await show(info, pinned: asked.version)
+                await show(info, pinned: asked.version, comments: asked.comments)
             }
         } catch let refused as DriveRefused where [403, 404, 410].contains(refused.status) {
-            problem = DriveWords.linkCantOpen
+            problem = asked.comments ? refused.message : DriveWords.linkCantOpen
         } catch {
             problem = DriveModel.words(error)
         }
     }
 
-    private func show(_ info: DriveFileInfo, pinned: Int?) async {
+    private func show(_ info: DriveFileInfo, pinned: Int?, comments: Bool = false) async {
         let drive = workspace.drive
         if drive.places == nil { await drive.load() }
         if let shared = drive.places?.shared { desk.saw(shared, at: .shared) }
         if back == nil { shell.drive = way(to: info) }
-        viewing = Viewing(file: info.file, folderName: back ?? folderName(of: info), pinned: pinned)
+        viewing = Viewing(file: info.file, folderName: back ?? folderName(of: info), pinned: pinned, comments: comments)
     }
 
     /// Bring a deleted file back, and open it.
@@ -234,7 +243,7 @@ struct DriveLinkOpening: ViewModifier {
             // Read again: the folders above it may have been made anew.
             let info = try await drive.find(restored.file.id, in: restored.file.space)
             toaster.show(DriveWords.noteRestored(info.file.name, folderName(of: info)))
-            await show(info, pinned: gone.pinned)
+            await show(info, pinned: gone.pinned, comments: gone.comments)
         } catch {
             problem = DriveModel.words(error)
         }
