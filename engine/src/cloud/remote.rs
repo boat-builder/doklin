@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind};
+use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind, Stored};
 use super::pace::{Limits, Report, Usage};
 use super::push::SignUp;
 use super::versions::VersionsIndex;
@@ -120,6 +120,8 @@ pub enum NotificationKind {
     Shared,
     /// They were mentioned in a document.
     Mention,
+    /// They were put in a document's person tag (`tag`).
+    Tagged,
     /// A private library was left with nobody: said to the superadmin, who
     /// can take it over.
     Unowned,
@@ -127,7 +129,7 @@ pub enum NotificationKind {
 
 /// One notification as the worker tells it: ids, and no name of anything
 /// (`Notification`, cloud-worker/src/wire.ts). The engine names the thing as
-/// this device has it (`Engine::named`).
+/// this device has it (`notices::named`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct NotificationRecord {
     pub id: String,
@@ -147,6 +149,9 @@ pub struct NotificationRecord {
     /// nothing this device holds names it.
     #[serde(default)]
     pub name: Option<String>,
+    /// A `tagged` one's tag, by the name it had then.
+    #[serde(default)]
+    pub tag: Option<String>,
     pub at: u64,
     #[serde(default)]
     pub read: bool,
@@ -171,15 +176,26 @@ pub struct NotificationsPage {
     pub next: Option<String>,
 }
 
-/// A document a push of this device newly mentions people in, as
-/// `POST /api/notifications/mentions` is told of it (`Mentioned`,
-/// cloud-worker/src/notifications.ts): its section (`""` the shared
-/// workspace), the file people open, and the member ids.
+/// A document a push of this device newly mentions people in, or puts
+/// people in a person tag of, as `POST /api/notifications/mentions` is told
+/// of it (`Mentioned`, cloud-worker/src/notifications.ts): its section
+/// (`""` the shared workspace), the file people open, the member ids it
+/// mentions, and each person tag with whom it now names.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Mentioned {
     pub space: String,
     pub file: String,
     pub people: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tagged: Vec<Tagged>,
+}
+
+/// A person tag that now names somebody (`Tagged`,
+/// cloud-worker/src/notifications.ts).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Tagged {
+    pub tag: String,
+    pub person: String,
 }
 
 /// What a won bind answers with.
@@ -446,7 +462,7 @@ pub struct UnownedLibrary {
 
 /* ---------- Errors ---------- */
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum RemoteError {
     /// Transport-level failure — the domain is unreachable, not wrong.
     Offline(String),
@@ -667,10 +683,10 @@ pub trait Remote: Send + Sync + 'static {
     /// changed since `since`, after the page `after` names (`super::list`).
     fn list_page(&self, since: u64, after: Option<&str>) -> impl std::future::Future<Output = RemoteResult<ListPage>> + Send;
     /// `POST /api/files`: store a change of this section's file list,
-    /// answering its number. `Conflict` when a row it was made over, or a
-    /// part it replaces, changed since; `Taken` when an address it names is
-    /// another section's.
-    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send;
+    /// answering its number and the making of the files it left live.
+    /// `Conflict` when a row it was made over, or a part it replaces,
+    /// changed since; `Taken` when an address it names is another section's.
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<Stored>> + Send;
     fn get_blob(
         &self,
         file_id: &str,
@@ -1673,7 +1689,7 @@ impl Remote for HttpRemote {
         }
     }
 
-    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send {
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<Stored>> + Send {
         let body = serde_json::to_vec(change).unwrap_or_default();
         async move {
             let res = self
@@ -1684,10 +1700,9 @@ impl Remote for HttpRemote {
                 .await
                 .map_err(transport_err)?;
             let res = self.expect_status(res).await?;
-            let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
-            v.get("seq")
-                .and_then(|n| n.as_u64())
-                .ok_or_else(|| RemoteError::Other("the domain stored the change without its number".into()))
+            res.json::<Stored>()
+                .await
+                .map_err(|e| RemoteError::Other(format!("the domain's answer to a stored change is unreadable: {}", e)))
         }
     }
 

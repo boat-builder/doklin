@@ -28,6 +28,17 @@ public enum Clock {
         return "\(Int((Double(hours) / 24).rounded())) d ago"
     }
 
+    /// Within a week, how long ago (`ago`); before, the day, its year only
+    /// when it isn't this one's: "Nov 6", "Nov 6, 2025". The Mac's
+    /// `agoOrDay` (src/cloud.ts): change both.
+    public static func agoOrDay(_ ms: Int, now: Int = Clock.now, calendar: Calendar = .current) -> String {
+        if now - ms < 7 * 24 * 3600 * 1000 { return ago(ms, now: now) }
+        let at = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let sameYear = calendar.component(.year, from: at) == calendar.component(.year, from: Date(timeIntervalSince1970: Double(now) / 1000))
+        let style = Date.FormatStyle(date: .omitted, time: .omitted, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+        return at.formatted(sameYear ? style : style.year())
+    }
+
     /// "6 days", "3 h", "12 min", "any moment now".
     public static func left(_ ms: Int, now: Int = Clock.now) -> String {
         let secs = Int((Double(ms - now) / 1000).rounded())

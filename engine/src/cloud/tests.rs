@@ -177,6 +177,8 @@ struct Told {
     actor: String,
     space: String,
     file: Option<String>,
+    /// A `tagged` one's tag.
+    tag: Option<String>,
     at: u64,
     read: bool,
 }
@@ -202,6 +204,10 @@ struct Section {
     versions_racer: Option<VersionsIndex>,
     /// Snapshot ids whose download fails, the way a network blip would.
     unreachable_snapshots: BTreeSet<String>,
+    /// What each gone row keeps of the file it was, by id: its path lower-
+    /// cased, its hash, when it went and its making (`made_at`, `made_by`
+    /// of a gone row, cloud-worker/src/files.ts).
+    gone_made: BTreeMap<String, (String, String, u64, Making)>,
 }
 
 impl Default for Section {
@@ -218,6 +224,7 @@ impl Default for Section {
             version_blobs: HashMap::new(),
             versions_racer: None,
             unreachable_snapshots: BTreeSet::new(),
+            gone_made: BTreeMap::new(),
         }
     }
 }
@@ -293,8 +300,11 @@ impl Section {
     /// read at, and each row as it was read — a file read live still live at
     /// that revision, one read gone or never seen not live — else nothing is
     /// stored; then every row written, the pages of a file removed gone with
-    /// it, and the number moved on.
-    fn apply(&mut self, change: &Change) -> RemoteResult<u64> {
+    /// it, and the number moved on. Each file's making is the worker's
+    /// (files.ts, `made`): a row's own once it has one; for a new one, the
+    /// same id's in another section (`elsewhere`), else the latest gone
+    /// row's at its path with its bytes, else this write's.
+    fn apply(&mut self, change: &Change, elsewhere: &BTreeMap<String, Making>) -> RemoteResult<Stored> {
         self.note();
         let then = self.history.get(&change.seen);
         let now = &self.manifest;
@@ -320,11 +330,46 @@ impl Section {
         }
         let mut next = self.manifest.clone();
         let mut went: Vec<String> = Vec::new();
+        let mut gone_made = self.gone_made.clone();
+        let mut making: BTreeMap<String, Making> = BTreeMap::new();
         for r in &change.files {
             let (id, entry) = r.row.clone().entry();
-            if matches!(entry, Entry::Gone(_)) && next.files.contains_key(&id) {
-                went.push(id.clone());
-            }
+            let entry = match entry {
+                Entry::Gone(t) => {
+                    if let Some(f) = next.files.get(&id) {
+                        went.push(id.clone());
+                        if let (Some(made), Some(made_by)) = (f.made, f.made_by.clone()) {
+                            gone_made.insert(id.clone(), (f.path.to_lowercase(), f.hash.clone(), t.ts, Making { made, made_by }));
+                        }
+                    }
+                    Entry::Gone(t)
+                }
+                Entry::File(mut f) => {
+                    let own = |f: &ManifestFile| f.made.zip(f.made_by.clone()).map(|(made, made_by)| Making { made, made_by });
+                    let key = f.path.to_lowercase();
+                    let m = match next.files.get(&id) {
+                        Some(was) => own(was),
+                        None => gone_made
+                            .get(&id)
+                            .map(|g| g.3.clone())
+                            .or_else(|| elsewhere.get(&id).cloned())
+                            .or_else(|| {
+                                gone_made
+                                    .values()
+                                    .filter(|g| g.0 == key && g.1 == f.hash && !f.hash.is_empty())
+                                    .max_by_key(|g| g.2)
+                                    .map(|g| g.3.clone())
+                            })
+                            .or_else(|| Some(Making { made: f.mtime, made_by: f.by.clone() })),
+                    };
+                    f.made = m.as_ref().map(|m| m.made);
+                    f.made_by = m.as_ref().map(|m| m.made_by.clone());
+                    if let Some(m) = m {
+                        making.insert(id.clone(), m);
+                    }
+                    Entry::File(f)
+                }
+            };
             next.set(id, entry);
         }
         let mut paths = HashSet::new();
@@ -343,9 +388,10 @@ impl Section {
             next.tags = tags.clone();
         }
         self.manifest = next;
+        self.gone_made = gone_made;
         self.seq += 1;
         self.note();
-        Ok(self.seq)
+        Ok(Stored { seq: self.seq, making })
     }
 }
 
@@ -440,6 +486,7 @@ impl FakeWorker {
             actor: actor.to_string(),
             space: space.to_string(),
             file: file.map(String::from),
+            tag: None,
             at,
             read: false,
         });
@@ -1029,6 +1076,7 @@ impl Remote for FakeRemote {
                             // A Drive mention's file, by the name the worker reads from drive_files.
                             _ => t.file.as_ref().and_then(|f| b.drive_names.get(f).cloned()),
                         },
+                        tag: t.tag.clone(),
                         at: t.at,
                         read: t.read,
                     })
@@ -1099,6 +1147,31 @@ impl Remote for FakeRemote {
                     match same {
                         Some(row) => row.at = now,
                         None => b.tell(person, NotificationKind::Mention, &me, &item.space, Some(&item.file)),
+                    }
+                }
+                // A person put in a tag: a row of its own per tag, the same
+                // rules for who is told.
+                for Tagged { tag, person } in &item.tagged {
+                    let here = b.members.values().any(|m| m.id == *person) && !b.gone.contains_key(person);
+                    if *person == me || !here || !(item.space.is_empty() || b.opens(&item.space, person)) {
+                        continue;
+                    }
+                    let now = now_ms().max(b.told.iter().map(|t| t.at + 1).max().unwrap_or(0));
+                    let same = b.told.iter_mut().find(|t| {
+                        !t.read
+                            && t.kind == NotificationKind::Tagged
+                            && t.actor == me
+                            && t.member == *person
+                            && t.space == item.space
+                            && t.file.as_deref() == Some(item.file.as_str())
+                            && t.tag.as_deref() == Some(tag.as_str())
+                    });
+                    match same {
+                        Some(row) => row.at = now,
+                        None => {
+                            b.tell(person, NotificationKind::Tagged, &me, &item.space, Some(&item.file));
+                            b.told.last_mut().expect("the row told").tag = Some(tag.clone());
+                        }
                     }
                 }
             }
@@ -1527,7 +1600,7 @@ impl Remote for FakeRemote {
         }
     }
 
-    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<u64>> + Send {
+    fn post_change(&self, change: &Change) -> impl std::future::Future<Output = RemoteResult<Stored>> + Send {
         let this = self.clone();
         let change = change.clone();
         async move {
@@ -1568,6 +1641,18 @@ impl Remote for FakeRemote {
                     .collect(),
                 None => Vec::new(),
             };
+            // Each file's making in every other section, by its id: the
+            // earliest, as the worker's `made` takes it.
+            let mut elsewhere: BTreeMap<String, Making> = BTreeMap::new();
+            let others = std::iter::once((None, &b.shared)).chain(b.spaces.iter().map(|(id, s)| (Some(id), &s.section)));
+            for (_, sec) in others.filter(|(id, _)| *id != this.space.as_ref()) {
+                let live = sec.manifest.files.iter().filter_map(|(fid, f)| Some((fid, Making { made: f.made?, made_by: f.made_by.clone()? })));
+                for (fid, m) in live.chain(sec.gone_made.iter().map(|(fid, g)| (fid, g.3.clone()))) {
+                    if elsewhere.get(fid).is_none_or(|had| m.made < had.made) {
+                        elsewhere.insert(fid.clone(), m);
+                    }
+                }
+            }
             let sec = this.section(&mut b, caller)?;
             if !taken.is_empty() {
                 return Err(RemoteError::Taken(taken));
@@ -1578,7 +1663,7 @@ impl Remote for FakeRemote {
                 sec.seq += 1;
                 sec.note();
             }
-            sec.apply(&change)
+            sec.apply(&change, &elsewhere)
         }
     }
 
@@ -2325,6 +2410,16 @@ impl Device {
     fn phase(&self) -> Phase {
         self.status().phase
     }
+    /// A page of the Notifications list as the app reads it: beside the
+    /// task, from what the task wrote down at the end of its last turn.
+    async fn notifications(&self, before: Option<&str>) -> Result<Notifications, String> {
+        self.engine.write_down();
+        self.engine.notices_list(None).page(before).await
+    }
+    /// Notifications marked read as the app marks them: beside the task.
+    async fn read_notifications(&self, ids: Option<&[String]>) -> Result<u32, String> {
+        self.engine.notices_list(None).read(ids).await
+    }
     fn pages(&self) -> Vec<PublicPage> {
         self.status().public
     }
@@ -2510,8 +2605,16 @@ async fn edit_propagates_and_the_manifest_keeps_no_revisions() {
     let json = serde_json::to_value(f).unwrap();
     assert_eq!(
         json.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
-        vec!["by", "hash", "mtime", "path", "rev", "size"],
+        vec!["by", "hash", "made", "madeBy", "mtime", "path", "rev", "size"],
     );
+    // Made by its first write, which no edit changes — and each device
+    // holds that: the one that made it from its change's answer.
+    let first = f.made.expect("made");
+    assert!(first < f.mtime, "made at the first write, edited at the last");
+    for (who, d) in [("the device that made it", &a), ("another", &b)] {
+        let held = d.engine.recent(10).files.into_iter().find(|r| r.path == "Library/doc.md").unwrap();
+        assert_eq!((held.made, held.made_by.as_deref()), (Some(first), Some(ADA)), "{}", who);
+    }
 }
 
 /// A save that lands while the one before it is on its way up is an edit of
@@ -2596,6 +2699,8 @@ async fn concurrent_distinct_files_converge_via_cas_retry() {
                 size: bytes.len() as u64,
                 mtime: now_ms(),
                 by: "Racer".into(),
+                made: Some(now_ms()),
+                made_by: Some("Racer".into()),
             },
         );
         be2.racer = Some(m);
@@ -3558,7 +3663,7 @@ async fn custom_slug_race_suffixes_the_loser() {
 /* ---------- The tag list ---------- */
 
 fn tag(name: &str, values: &[&str]) -> TagDef {
-    TagDef { name: name.into(), values: values.iter().map(|v| v.to_string()).collect(), desc: None }
+    TagDef { name: name.into(), values: values.iter().map(|v| v.to_string()).collect(), desc: None, kind: None }
 }
 
 fn set_tag(at: &str, def: &TagDef) -> TagOp {
@@ -5716,7 +5821,7 @@ fn dedupe_suffixes_the_younger_id() {
     for (fid, path) in [("f-bbb", "Notes/plan.md"), ("f-aaa", "notes/Plan.md")] {
         m.files.insert(
             fid.into(),
-            ManifestFile { path: path.into(), rev: 1, hash: "0".repeat(16), size: 1, mtime: 0, by: "".into() },
+            ManifestFile { path: path.into(), rev: 1, hash: "0".repeat(16), size: 1, mtime: 0, by: "".into(), made: None, made_by: None },
         );
     }
     dedupe_paths(&mut m);
@@ -5755,7 +5860,7 @@ fn the_file_list_wire_matches_the_worker() {
     // part only when it changed.
     let mut next = m.clone();
     next.files.get_mut("f-1").unwrap().rev = 3;
-    next.files.insert("f-3".into(), ManifestFile { path: "c.md".into(), rev: 1, hash: "fedcba9876543210".into(), size: 1, mtime: 2, by: "m-1".into() });
+    next.files.insert("f-3".into(), ManifestFile { path: "c.md".into(), rev: 1, hash: "fedcba9876543210".into(), size: 1, mtime: 2, by: "m-1".into(), made: None, made_by: None });
     let change = serde_json::to_value(m.change_to(5, &next)).unwrap();
     assert_eq!(
         change,
@@ -6395,6 +6500,9 @@ impl WorkerTx {
             size: bytes.len() as u64,
             mtime: self.now,
             by: self.by.clone(),
+            // An edit keeps its making; a new file's is this write's.
+            made: Some(prev.as_ref().and_then(|p| p.made).unwrap_or(self.now)),
+            made_by: Some(prev.as_ref().and_then(|p| p.made_by.clone()).unwrap_or_else(|| self.by.clone())),
         };
         self.staged.push(((fid.to_string(), hash), bytes));
         self.m.tombstones.remove(fid);
@@ -8222,7 +8330,7 @@ async fn a_private_library_is_a_folder_at_the_top_that_only_its_people_receive()
     assert_eq!(got(&bob, "Founders/Deals/terms.md").as_deref(), Some("the terms\n"));
     let his = space_of(&bob, &founders);
     assert_eq!((his.path.as_str(), his.parent.clone(), his.placed), ("Founders", None, true));
-    let page = bob.engine.notifications(None).await.unwrap();
+    let page = bob.notifications(None).await.unwrap();
     assert_eq!(page.items[0].text, "Alice added you to “Founders”");
     assert_eq!((page.items[0].path.as_deref(), page.items[0].dir, page.items[0].library), (Some("Founders"), true, true));
     put(&bob, "Founders/Deals/terms.md", "the terms, by Bob\n");
@@ -8543,7 +8651,7 @@ async fn the_superadmin_is_told_of_a_private_library_left_with_nobody() {
 
     FakeRemote::new(&be, "d-owner").delete_member(&member_of(&alice)).await.unwrap();
     ada.engine.probe_worker().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let row = &page.items[0];
     assert_eq!(row.kind, NotificationKind::Unowned);
     assert_eq!(row.text, "“Founders” has nobody in it now: Alice was removed");
@@ -8602,7 +8710,7 @@ async fn the_superadmin_takes_over_a_private_library_left_with_nobody() {
     // It is nobody's to take over twice, and the list and the row are gone.
     assert!(ada.engine.unowned_libraries().await.unwrap().is_empty());
     ada.engine.adopt_library(&founders).await.unwrap();
-    assert!(ada.engine.notifications(None).await.unwrap().items.iter().all(|row| row.kind != NotificationKind::Unowned));
+    assert!(ada.notifications(None).await.unwrap().items.iter().all(|row| row.kind != NotificationKind::Unowned));
     assert_eq!(
         ada.engine.adopt_library("s-0000dead").await.unwrap_err(),
         "That library can't be taken over any more: somebody is in it again, or its thirty days are up."
@@ -9323,6 +9431,7 @@ async fn a_link_opens_only_for_the_people_who_can_see_its_page() {
 /// before the move — which names the section it was in — opens it where it
 /// went, for whoever can open it there. Moved back, it has the same id again
 /// where it started, and the tombstone its first move left there is gone.
+/// Its making goes with it: a move is not a new document.
 #[tokio::test]
 async fn a_file_keeps_its_id_and_its_links_when_it_moves_between_sections() {
     let be = fake_worker();
@@ -9338,11 +9447,20 @@ async fn a_file_keeps_its_id_and_its_links_when_it_moves_between_sections() {
     carol.sync().await;
     let link = alice.engine.linked("Library/Docs/budget.md").expect("a link");
     assert_eq!(link.space, None);
+    let made = manifest_of(&be).files[&link.file].made.expect("made");
+    let maker = manifest_of(&be).files[&link.file].made_by.clone().expect("by her");
+    let making = |d: &Device, path: &str| {
+        let f = d.engine.recent(50).files.into_iter().find(|f| f.path == path).expect(path);
+        (f.made, f.made_by)
+    };
 
+    std::thread::sleep(std::time::Duration::from_millis(5));
     alice.rename("Docs/budget.md", "My files/Finance/budget.md");
     alice.sync().await;
     let there = manifest_in(&be, &finance);
     assert_eq!(there.files.get(&link.file).map(|f| f.path.as_str()), Some("budget.md"), "under the id it had");
+    assert_eq!(there.files[&link.file].made, Some(made), "made when it was, in the section it left");
+    assert_eq!(making(&alice, "My files/Finance/budget.md"), (Some(made), Some(maker.clone())), "which the move's answer said");
     assert_eq!(manifest_of(&be).tombstones[&link.file].to.as_deref(), Some(finance.as_str()));
     let now = alice.engine.linked("My files/Finance/budget.md").expect("a link");
     assert_eq!((now.space.as_deref(), now.file.as_str()), (Some(finance.as_str()), link.file.as_str()));
@@ -9352,6 +9470,7 @@ async fn a_file_keeps_its_id_and_its_links_when_it_moves_between_sections() {
     bob.sync().await;
     assert_eq!(be.lock().unwrap().blob_gets, fetched, "his copy moved with it");
     assert_eq!(bob.engine.follow(None, &link.file).as_deref(), Some("Shared with me/Finance/budget.md"), "the old link");
+    assert_eq!(making(&bob, "Shared with me/Finance/budget.md"), (Some(made), Some(maker.clone())));
     carol.sync().await;
     assert!(!carol.abs("Docs/budget.md").exists());
     assert_eq!(carol.engine.follow(None, &link.file), None, "Finance isn't shared with her: the one answer");
@@ -9362,6 +9481,7 @@ async fn a_file_keeps_its_id_and_its_links_when_it_moves_between_sections() {
     let shared = manifest_of(&be);
     assert_eq!(shared.files.get(&link.file).map(|f| f.path.as_str()), Some("Docs/budget.md"));
     assert!(!shared.tombstones.contains_key(&link.file), "it came back past its own tombstone");
+    assert_eq!(shared.files[&link.file].made, Some(made), "as made as ever");
     assert_eq!(manifest_in(&be, &finance).tombstones[&link.file].to.as_deref(), Some(""), "the shared section");
     bob.sync().await;
     carol.sync().await;
@@ -9477,12 +9597,12 @@ async fn the_first_poll_shows_nothing_and_what_comes_after_is_shown_once() {
     // Seen in the list before a poll heard of it: the list showed it.
     alice.engine.change_share_member(&plans, ADA, false).await.unwrap();
     alice.engine.change_share_member(&plans, ADA, true).await.unwrap();
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!((page.unread, page.items[0].read, page.items[0].name.as_deref()), (1, false, Some("Plans")));
     assert_eq!(ada.status().notifications.unread, 1, "the status has the page's count at once");
     ada.engine.poll_for_test().await;
     assert!(ada.events.of(EV_NOTIFIED).is_empty());
-    let folder = &ada.engine.notifications(None).await.unwrap().items[0];
+    let folder = &ada.notifications(None).await.unwrap().items[0];
     assert_eq!((folder.path.as_deref(), folder.dir), (Some("Shared with me/Plans"), true), "a folder, once it is here");
 }
 
@@ -9510,16 +9630,16 @@ async fn a_notification_from_somebody_new_asks_who_they_are() {
     assert_eq!(told[0]["text"].as_str(), Some("Cy shared “Budget” with you"), "what is said once names who");
     assert_eq!(be.lock().unwrap().meta_calls, before + 1, "the stranger is what asked");
     assert!(ada.engine.directory(false).await.iter().any(|p| p.name == "Cy"), "and whom a mention can mean has them");
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(page.items[0].by, "Cy");
     assert_eq!(be.lock().unwrap().meta_calls, before + 1, "named now: nobody is asked again");
 
     // An id nobody can name stays an id, and is asked about once.
     be.lock().unwrap().tell(ADA, NotificationKind::Mention, "m-nobody", &budget, Some("f-none"));
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(page.items[0].by, "m-nobody");
     assert_eq!(be.lock().unwrap().meta_calls, before + 2);
-    ada.engine.notifications(None).await.unwrap();
+    ada.notifications(None).await.unwrap();
     ada.engine.poll_for_test().await;
     assert_eq!(be.lock().unwrap().meta_calls, before + 2, "once for an id, not once a page or a poll");
 }
@@ -9546,7 +9666,7 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
     mention(&be, &writer, &finance, &q1, ADA);
 
     // Her device has heard of neither document, nor yet of the share.
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(page.unread, 3, "the share, and the two mentions");
     let told = |page: &Notifications, kind: NotificationKind| -> Vec<Notification> {
         page.items.iter().filter(|n| n.kind == kind).cloned().collect()
@@ -9564,7 +9684,7 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
 
     // A poll lists the share and its pass brings both documents.
     ada.sync().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let mentions = told(&page, NotificationKind::Mention);
     assert_eq!(
         (mentions[0].name.as_deref(), mentions[0].path.as_deref(), mentions[0].section.as_deref()),
@@ -9582,7 +9702,7 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
     alice.rename("Launch notes.md", "My files/Finance/Launch notes.md");
     alice.sync().await;
     ada.sync().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!(told(&page, NotificationKind::Mention)[1].path.as_deref(), Some("Shared with me/Finance/Launch notes.md"));
 
     // A mention a poll is the first to hear of is shown named: the pass comes first.
@@ -9610,7 +9730,7 @@ async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
     be.lock().unwrap().drive_names.insert("d-0a1b2c3d4e5f".into(), "logo.svg".into());
     mention(&be, &writer, "", "d-0a1b2c3d4e5f", ADA);
     mention(&be, &writer, "", "d-00000000000f", ADA);
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let (gone, logo) = (&page.items[0], &page.items[1]);
     assert_eq!(logo.text, "Alice mentioned you on logo.svg");
     assert_eq!((logo.name.as_deref(), logo.path.as_deref(), logo.dir), (Some("logo.svg"), None, false));
@@ -9621,7 +9741,7 @@ async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
     assert_eq!(told["drive"], serde_json::json!({ "space": "", "file": "d-0a1b2c3d4e5f" }));
     let fid = "f-0a1b2c3d4e5f";
     mention(&be, &writer, "", fid, ADA);
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     assert_eq!((page.items[0].drive.as_ref(), serde_json::to_value(&page.items[0]).unwrap()["drive"].is_null()), (None, true));
     assert_eq!(page.items[0].text, "Alice mentioned you in a document in Library", "a document's is as it was");
 }
@@ -9648,9 +9768,9 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     assert_eq!(notified(&ada).len(), 50, "so many at once: the newest page's worth is shown as new, and no more");
 
     // Fifty a page, and the page after is asked for with what the first ended on.
-    let first = ada.engine.notifications(None).await.unwrap();
+    let first = ada.notifications(None).await.unwrap();
     assert_eq!((first.items.len(), first.unread), (50, 60));
-    let second = ada.engine.notifications(first.next.as_deref()).await.unwrap();
+    let second = ada.notifications(first.next.as_deref()).await.unwrap();
     assert_eq!((second.items.len(), second.next.as_deref()), (10, None));
     assert_eq!(second.items.last().map(|n| n.kind), Some(NotificationKind::Shared), "the oldest, last");
     assert!(first.items.iter().all(|a| second.items.iter().all(|b| a.id != b.id)));
@@ -9659,14 +9779,14 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     be.lock().unwrap().d1_down = true;
     ada.engine.poll_for_test().await;
     assert_eq!(ada.status().notifications.unread, 60);
-    assert!(ada.engine.notifications(None).await.unwrap_err().contains("database"), "the list says why in a sentence");
+    assert!(ada.notifications(None).await.unwrap_err().contains("database"), "the list says why in a sentence");
     be.lock().unwrap().d1_down = false;
 
     // One read here: the status has it without a poll.
     let polls = be.lock().unwrap().polls.len();
-    assert_eq!(ada.engine.read_notifications(Some(&[first.items[0].id.clone()])).await.unwrap(), 59);
+    assert_eq!(ada.read_notifications(Some(&[first.items[0].id.clone()])).await.unwrap(), 59);
     assert_eq!(ada.status().notifications.unread, 59);
-    assert_eq!(ada.engine.read_notifications(Some(&[])).await.unwrap(), 59, "none named is nothing to send");
+    assert_eq!(ada.read_notifications(Some(&[])).await.unwrap(), 59, "none named is nothing to send");
     assert_eq!(be.lock().unwrap().polls.len(), polls);
 
     // Taken off the share: its row is out of the count. (The worker deletes
@@ -9676,9 +9796,9 @@ async fn the_unread_count_rides_the_poll_and_a_mark_made_here_shows_at_once() {
     assert_eq!(ada.status().notifications.unread, 58);
 
     // All of them.
-    assert_eq!(ada.engine.read_notifications(None).await.unwrap(), 0);
+    assert_eq!(ada.read_notifications(None).await.unwrap(), 0);
     assert_eq!(ada.status().notifications, Unread::default());
-    assert!(ada.engine.notifications(None).await.unwrap().items.iter().all(|n| n.read));
+    assert!(ada.notifications(None).await.unwrap().items.iter().all(|n| n.read));
     ada.engine.poll_for_test().await;
     assert_eq!(ada.events.of(EV_NOTIFIED).len(), 1, "and nothing read is ever shown as new");
 }
@@ -10067,6 +10187,71 @@ fn mentions_told(be: &SharedWorker, person: &str) -> usize {
     be.lock().unwrap().told.iter().filter(|t| t.kind == NotificationKind::Mention && t.member == person).count()
 }
 
+/// A push that puts somebody in a person tag tells them, once a tag: by
+/// the record the note's sidecar files the line's name under. Taken out,
+/// nobody is told, and the same person in the same tag again is nothing
+/// new; neither is a line of a tag that is not a person tag.
+#[tokio::test]
+async fn a_person_put_in_a_person_tag_is_told() {
+    let be = fake_worker();
+    let mut ada = device("Ada", &be);
+    let mut alice = person(&be, "Alice").await;
+    let alice_id = member_of(&alice);
+    let owner = TagDef { kind: Some("person".into()), ..tag("Owner", &[]) };
+    ada.engine.queue_tag(set_tag("Owner", &owner)).unwrap();
+    ada.engine.queue_tag(set_tag("status", &tag("status", &["Alice"]))).unwrap();
+    ada.write("Plan.md", "The plan\n");
+    ada.sync().await;
+    alice.sync().await;
+
+    // Put in the tag: the line says her name, the sidecar whom it means.
+    ada.write("Plan.md", "---\nowner: Alice\nstatus: Alice\n---\nThe plan\n");
+    ada.write("Plan.meta.jsonl", &sidecar(&[("alice", &alice_id)], &[]));
+    ada.cycle().await;
+    let plan = fid_at(&be, "Plan.md");
+    assert_eq!(
+        mention_requests(&be),
+        vec![vec![Mentioned {
+            space: String::new(),
+            file: plan.clone(),
+            people: vec![],
+            tagged: vec![Tagged { tag: "Owner".into(), person: alice_id.clone() }],
+        }]],
+        "the person tag, as the list spells it, and not the choice tag"
+    );
+    alice.engine.poll_for_test().await;
+    let told = notified(&alice);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["kind"].as_str(), Some("tagged"));
+    assert_eq!(told[0]["text"].as_str(), Some("Ada made you Owner of “Plan”"));
+    assert_eq!(told[0]["path"].as_str(), Some("Library/Plan.md"));
+
+    // The text changes around it, the line stays: nothing new.
+    ada.write("Plan.md", "---\nowner: Alice\nstatus: Alice\n---\nThe plan, grown\n");
+    ada.cycle().await;
+    assert_eq!(mention_requests(&be).len(), 1);
+
+    // Taken out, then put back: only the putting back tells.
+    ada.write("Plan.md", "---\nstatus: Alice\n---\nThe plan, grown\n");
+    ada.cycle().await;
+    assert_eq!(mention_requests(&be).len(), 1, "taken out tells nobody");
+    ada.write("Plan.md", "---\nowner: Alice\n---\nThe plan, grown\n");
+    ada.cycle().await;
+    assert_eq!(mention_requests(&be).len(), 2);
+    assert_eq!(
+        be.lock().unwrap().told.iter().filter(|t| t.kind == NotificationKind::Tagged && t.member == alice_id).count(),
+        1,
+        "told again while unread is one row, moved to now"
+    );
+
+    // Her own name in a tag of hers tells nobody.
+    alice.sync().await;
+    alice.write("Mine.md", "---\nowner: Alice\n---\n");
+    alice.write("Mine.meta.jsonl", &sidecar(&[("alice", &alice_id)], &[]));
+    alice.sync().await;
+    assert_eq!(mention_requests(&be).len(), 2);
+}
+
 /// A push that leaves a document mentioning somebody more often than this
 /// device last synced it tells them: one request after the pass. A mention
 /// moved, or typed around, tells nobody; nor is the writer told of their own
@@ -10091,7 +10276,7 @@ async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     let plan = fid_at(&be, "Plan.md");
     assert_eq!(
         mention_requests(&be),
-        vec![vec![Mentioned { space: String::new(), file: plan.clone(), people: vec![alice_id.clone()] }]],
+        vec![vec![Mentioned { space: String::new(), file: plan.clone(), people: vec![alice_id.clone()], tagged: vec![] }]],
         "one request, of the document's file, and never the writer"
     );
     alice.engine.poll_for_test().await;
@@ -10124,7 +10309,7 @@ async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     // A page has no text to mention in: its comments do, under its own file.
     ada.write("Page.meta.jsonl", &sidecar(&[("alice", &alice_id)], &["cc @Alice"]));
     ada.cycle().await;
-    assert_eq!(mention_requests(&be)[3], vec![Mentioned { space: String::new(), file: fid_at(&be, "Page.html"), people: vec![alice_id.clone()] }]);
+    assert_eq!(mention_requests(&be)[3], vec![Mentioned { space: String::new(), file: fid_at(&be, "Page.html"), people: vec![alice_id.clone()], tagged: vec![] }]);
     assert_eq!(mentions_told(&be, &alice_id), 2);
 
     // A pass that pushes nothing new says nothing, and neither does a poll.
@@ -10193,7 +10378,7 @@ async fn a_bulk_change_tells_of_twenty_documents_a_pass_and_no_more() {
     assert!(sent[0].iter().all(|item| item.file != left));
     ada.write("n24.md", "a note for @Alice, and @Alice again\n");
     ada.cycle().await;
-    assert_eq!(mention_requests(&be)[1], vec![Mentioned { space: String::new(), file: left, people: vec![alice_id.clone()] }]);
+    assert_eq!(mention_requests(&be)[1], vec![Mentioned { space: String::new(), file: left, people: vec![alice_id.clone()], tagged: vec![] }]);
 }
 
 /// Nothing is told of what was already there: a device that joins downloads,
@@ -10267,10 +10452,10 @@ async fn a_private_note_and_a_note_moved_in_tell_nobody() {
     alice.write("My files/Team/Draft.md", "a draft for @Ada. @Ada?\n");
     alice.sync().await;
     let draft = manifest_in(&be, &team).files.iter().find(|(_, f)| f.path == "Draft.md").map(|(fid, _)| fid.clone()).unwrap();
-    assert_eq!(mention_requests(&be), vec![vec![Mentioned { space: team.clone(), file: draft, people: vec![ADA.to_string()] }]]);
+    assert_eq!(mention_requests(&be), vec![vec![Mentioned { space: team.clone(), file: draft, people: vec![ADA.to_string()], tagged: vec![] }]]);
     ada.sync().await;
     ada.engine.poll_for_test().await;
-    let page = ada.engine.notifications(None).await.unwrap();
+    let page = ada.notifications(None).await.unwrap();
     let row = page.items.iter().find(|n| n.kind == NotificationKind::Mention).expect("the mention");
     assert_eq!(row.text, "Alice mentioned you in “Draft”");
     assert_eq!(row.path.as_deref(), Some("Shared with me/Team/Draft.md"));
@@ -10814,6 +10999,8 @@ async fn what_changed_lately_is_every_document_newest_first_with_who_changed_it(
     let top = &recent.files[0];
     assert_eq!((top.by.as_str(), top.rev, top.file_id.as_deref()), (AGENT, 2, Some(plan.as_str())));
     assert_eq!(top.hash.as_deref(), Some(hash16(b"# Plan\n\nThe agent's words.\n").as_str()));
+    assert_eq!(top.made_by.as_deref(), Some(ADA), "made by its first write's person, whoever changed it last");
+    assert!(top.made.is_some_and(|made| made < top.mtime));
     assert_eq!(recent.files[1].rev, 1, "made and never changed");
     assert_eq!(recent.me.as_deref(), Some(ADA));
     let bot = recent.people.iter().find(|p| p.id == AGENT).expect("the agent is in the directory");
@@ -10829,15 +11016,30 @@ async fn what_changed_lately_is_every_document_newest_first_with_who_changed_it(
         recent.files.iter().take(2).map(|f| (f.path.as_str(), f.by.as_str(), f.hash.as_deref(), f.rev)).collect();
     assert!(mine.contains(&("Library/new.md", ADA, None, 0)), "a new file no manifest carries: {:?}", mine);
     assert!(mine.contains(&("Library/old.md", ADA, None, 1)), "an edit not synced yet: {:?}", mine);
+    let new = recent.files.iter().find(|f| f.path == "Library/new.md").unwrap();
+    assert_eq!((new.made, new.made_by.as_deref()), (Some(new.mtime), Some(ADA)), "made here: its time on disk, this device's person");
     assert_eq!(a.engine.recent(1).files.len(), 1, "at most the limit");
 
     // A rename moves it, and changes nothing about when it last changed.
     a.cycle().await;
-    let before = a.engine.recent(50).files.into_iter().find(|f| f.path == "Library/plan.md").unwrap().mtime;
+    let before = a.engine.recent(50).files.into_iter().find(|f| f.path == "Library/plan.md").unwrap();
     a.rename("plan.md", "Plans/plan.md");
     a.cycle().await;
     let moved = a.engine.recent(50).files.into_iter().find(|f| f.path == "Library/Plans/plan.md").expect("moved");
-    assert_eq!(moved.mtime, before, "a move is not an edit");
+    assert_eq!((moved.mtime, moved.by.as_str()), (before.mtime, AGENT), "a move is not an edit: when and who stay");
+    assert_eq!((moved.made, moved.made_by), (before.made, before.made_by), "nor a making");
+
+    // A document's automatic tags: its markdown's and its html's, under each.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    a.write("Plans/plan.html", "<h1>Plan</h1>");
+    a.cycle().await;
+    let facts = a.engine.facts();
+    let note = &facts["Library/Plans/plan.md"];
+    assert_eq!(facts["Library/Plans/plan.html"], *note, "one document");
+    assert_eq!((note.created, note.created_by.as_deref()), (moved.made, Some(ADA)), "made when its first file was");
+    let html = a.engine.recent(50).files.into_iter().find(|f| f.path == "Library/Plans/plan.html").unwrap();
+    assert_eq!((note.edited, note.edited_by.as_deref()), (Some(html.mtime), Some(ADA)), "changed when its last was");
+    assert!(!facts.contains_key("Library/old.meta.jsonl"), "comments are no document");
 }
 
 /// `cloud_documents`: every document on this device, in every section, by
@@ -11107,6 +11309,122 @@ async fn a_drive_files_link_names_the_file_and_is_never_followed_as_a_page() {
     // A page's link names no Drive file.
     let page = super::cloud_link_target(&core, format!("https://doklin.cc/open#d={}&w=w-1&f=f-q3", domain)).unwrap();
     assert_eq!(page.drive, None);
+}
+
+/// A domain that answers who is here (`/api/meta`) and the Notifications
+/// list at once, and takes every other request without ever answering, as
+/// a slow one does for seconds: an engine's first pass there never ends.
+/// Counts the requests it holds.
+fn domain_answering_only_notifications(held: Arc<std::sync::atomic::AtomicUsize>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let meta = format!(
+        r#"{{"version":{MINIMUM_WORKER},"you":{{"role":"member","can":[],"tokenId":"t-1","memberId":"m-ada","name":"Ada"}},"people":[{{"id":"m-ada","name":"Ada"}},{{"id":"m-cy","name":"Cy"}}]}}"#
+    );
+    let page = r#"{"notifications":[{"id":"n-0123456789abcdef","kind":"mention","actor":"m-cy","space":"","file":"f-q3","at":1700000000000,"read":false}],"unread":1}"#;
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            // The head, and whatever body it says follows.
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            let head_end = loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break None;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(at + 4);
+                }
+            };
+            let Some(head_end) = head_end else { continue };
+            let head = String::from_utf8_lossy(&got[..head_end]).to_string();
+            let length: usize = head
+                .lines()
+                .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse().unwrap_or(0)))
+                .unwrap_or(0);
+            while got.len() < head_end + length {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+            }
+            let line = head.lines().next().unwrap_or_default().to_string();
+            let body = if line.starts_with("GET /api/meta ") {
+                meta.clone()
+            } else if line.starts_with("GET /api/notifications ") {
+                page.to_string()
+            } else if line.starts_with("POST /api/notifications/read ") {
+                r#"{"unread":0}"#.to_string()
+            } else {
+                held.fetch_add(1, Ordering::SeqCst);
+                kept.push(stream);
+                continue;
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+        }
+    });
+    endpoint
+}
+
+/// The Notifications list is read, named and marked at once, whatever the
+/// workspace's engine is busy with: here its first pass, with a domain that
+/// takes the pass's requests and never answers, as a slow one does for
+/// seconds. A list that asked the engine's task waited out the whole pass
+/// before its own request went.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notifications_list_never_waits_on_the_engines_pass() {
+    let held = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let endpoint = domain_answering_only_notifications(held.clone());
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    // What this Mac synced when it last ran: Library/Plans/q3.md.
+    std::fs::create_dir_all(root.path().join("Library/Plans")).unwrap();
+    std::fs::write(root.path().join("Library/Plans/q3.md"), "the plan\n").unwrap();
+    let mut state = super::unit::WorkspaceState::default();
+    let synced = super::unit::FileState { path: "Plans/q3.md".into(), rev: 1, hash: hash16(b"the plan\n"), size: 9, mtime_ms: 0 };
+    state.files.insert("f-q3".into(), synced);
+    let state_dir = super::config::state_dir(data.path(), "w-1");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    super::scan::write_json(&state_dir.join("state.json"), &state).unwrap();
+    let core = mac_holding(data.path(), &root_str, &endpoint);
+
+    // The engine has heard who is here, and is in its pass, waiting.
+    for _ in 0..200 {
+        if held.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(held.load(Ordering::SeqCst) > 0, "the engine's pass is waiting on its domain");
+
+    let page = tokio::time::timeout(Duration::from_secs(2), super::cloud_notifications(&core, root_str.clone(), None))
+        .await
+        .expect("the list answers without waiting on the pass")
+        .unwrap();
+    assert_eq!(page.unread, 1);
+    let row = &page.items[0];
+    assert_eq!(row.text, "Cy mentioned you in “q3”", "named from what the engine last wrote down");
+    assert_eq!(row.path.as_deref(), Some("Library/Plans/q3.md"));
+    let unread = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.notifications.unread);
+    assert_eq!(unread(), Some(1), "the status has the page's count at once");
+
+    let left = tokio::time::timeout(Duration::from_secs(2), super::cloud_notifications_read(&core, root_str.clone(), None))
+        .await
+        .expect("marking read doesn't wait on the pass either")
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(unread(), Some(0), "and the status says so at once");
 }
 
 #[tokio::test(flavor = "multi_thread")]

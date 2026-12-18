@@ -479,6 +479,14 @@ async function check(name, fn) {
 const canon = (v) =>
   Array.isArray(v) ? v.map(canon) : v !== null && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v;
 const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+
+/** What a row or a result says of when its document was made and last
+ *  changed, and by whom: the four automatic tags. */
+const FACTS = ["created", "createdBy", "createdByName", "edited", "editedBy", "editedByName"];
+/** A row or a result without those. */
+const unfacted = (row) => Object.fromEntries(Object.entries(row ?? {}).filter(([key]) => !FACTS.includes(key)));
+/** Whether a row or a result says when its document was made and changed, and by whom. */
+const hasFacts = (row) => typeof row?.created === "number" && typeof row?.edited === "number" && typeof row?.createdBy === "string" && typeof row?.editedBy === "string";
 const ALL_SCOPES = ["read", "comment", "edit", "publish"];
 
 /* ====================================================================== */
@@ -794,7 +802,8 @@ await check("ls: the sections at the top; in a folder, its folders, and document
     "Library's folders": same(root.folders, ["Library/Projects"]) && root.dir === "Library",
     "Library's documents": same(root.documents.map((d) => d.path), ["Library/Colours", "Library/Comments", "Library/Diagram", "Library/Home", "Library/Ideas", "Library/Scratch", "Library/Sizes"]),
     "a listing is folders and documents, nothing else": same(Object.keys(root).sort(), ["dir", "documents", "folders"]),
-    "a row says no address, public or link: info does": same(Object.keys(home).sort(), ["md", "path"]) && same(Object.keys(plan).sort(), ["html", "md", "path"]),
+    "a row says no address, public or link: info does": same(Object.keys(unfacted(home)).sort(), ["md", "path"]) && same(Object.keys(unfacted(plan)).sort(), ["html", "md", "path"]),
+    "a row says when its document was made and changed, and by whom": hasFacts(home) && hasFacts(plan),
     "a version's facts": home.md.file === "Home.md" && home.md.rev === 1 && home.md.size === Buffer.byteLength(SEED_FILES["Home.md"]) && home.html === undefined,
     "Projects' folders": same(projects.folders, ["Library/Projects/Roadmap"]) && projects.dir === "Library/Projects",
     "plan has both versions, in step": plan.md.file === "plan.md" && plan.html.file === "plan.html" && plan.htmlBehind === undefined,
@@ -813,7 +822,7 @@ await check("ls: a folder that is not there is exit 3; a hidden or an ignored on
   ignored: refused(await doklin(editorBox, ["ls", "Library/node_modules"]), 2, /does not sync/),
 }));
 
-await check("info: a document's versions, comment threads, link and public addresses — by its name or either file's; a plain file is refused", async () => {
+await check("info: a document's versions, when it was made and changed and by whom, comment threads, link and public addresses — by its name or either file's; a plain file is refused", async () => {
   const plan = (await doklin(editorBox, ["info", "Library/Projects/plan"])).json;
   const byHtml = (await doklin(editorBox, ["info", "Library/Projects/plan.html"])).json;
   const byMd = (await doklin(editorBox, ["info", "Library/Projects/plan.md", "--json"])).json;
@@ -831,6 +840,7 @@ await check("info: a document's versions, comment threads, link and public addre
     "its link, as the app copies it: the markdown's": plan.link === `https://doklin.cc/open#d=${encodeURIComponent(DOMAIN)}&w=${ws}&f=${fidOf("Projects/plan.md")}`,
     "only the link, not the ids it is written from": plan.linkTo === undefined,
     "a person reads it beside the addresses": /\n  link {6}https:\/\/doklin\.cc\/open#\S+\n  public {4}no\n/.test(words),
+    "when it was made and changed, and by whom": hasFacts(plan) && /\n  created {3}\d{4}-\d\d-\d\d \d\d:\d\d \([^)]+\) by \S[^\n]*\n  edited {4}\d{4}-\d\d-\d\d \d\d:\d\d \([^)]+\) by \S/.test(words),
     "the same document by either file's name": same(byHtml, plan) && same(byMd, plan),
     "its comment threads are counted": comments.comments === 1,
     "a plain file is bad usage that names what syncs": refused(await doklin(editorBox, ["info", "Library/Projects/assets/pic.png"]), 2, /^Doklin syncs markdown and html documents only — "pic\.png" is neither/),
@@ -1508,7 +1518,8 @@ await check("search: the first search waits while the domain reads the workspace
     "…and asked nothing else": wire.every((w) => w.startsWith("GET search")),
     "the whole answer, once": first.code === 0 && first.out.trim().split("\n").length === 1 && first.err === "",
     "documents, a total, and that there are more": j.query === "zebrafish" && j.total === 60 && j.results.length === 20 && j.truncated === true,
-    "each with its lines": same(j.results[0], { path: "Library/Herd/doc-01", version: "md", matches: [{ line: 3, text: "A zebrafish swims here." }] }),
+    "each with its lines": same(unfacted(j.results[0]), { path: "Library/Herd/doc-01", version: "md", matches: [{ line: 3, text: "A zebrafish swims here." }] }),
+    "…and when it was made and changed, and by whom": hasFacts(j.results[0]) && typeof j.results[0].editedByName === "string",
   };
 });
 
@@ -1533,12 +1544,13 @@ await check("search: whatever its case; a phrase, quoted or not; --in a folder; 
     "five lines are shown and the rest counted": inDrive.results[0].matches.length === 5 && inDrive.results[0].moreLines === 2 && same(inDrive.results[0].matches[0], { line: 1, text: "Line 1: the Zebrafish again." }),
     "--limit shows that many": inHerd.total === 60 && inHerd.results.length === 30 && inHerd.truncated === true,
     "--limit is capped at 30": capped.total === 61 && capped.results.length === 30,
-    "words not in quotes are a phrase": same(phrase.results, [{ path: "Library/Ideas", version: "md", matches: [{ line: 3, text: "A teleporter, or a jetpack." }] }]) && same(quoted.results, phrase.results),
+    "words not in quotes are a phrase": same(phrase.results.map(unfacted), [{ path: "Library/Ideas", version: "md", matches: [{ line: 3, text: "A teleporter, or a jetpack." }] }]) && same(quoted.results, phrase.results),
     "what was said in a comment": comment.total === 1 && comment.results[0].path === "Library/Review" && comment.results[0].inComments === true && same(comment.results[0].matches, []),
     "an html-only document, by the text of its page": poster.version === "html" && poster.matches[0].text === "Regatta poster" && poster.matches[0].line === undefined,
-    "what a Mac just changed": fromMac.total === 1 && same(fromMac.results[0], { path: "Library/Scratch", version: "md", matches: [{ line: 3, text: "The halyard needs splicing." }] }),
+    "what a Mac just changed": fromMac.total === 1 && same(unfacted(fromMac.results[0]), { path: "Library/Scratch", version: "md", matches: [{ line: 3, text: "The halyard needs splicing." }] }),
+    "…edited after it was made": hasFacts(fromMac.results[0]) && fromMac.results[0].edited > fromMac.results[0].created,
     "nothing found is an answer, not a refusal": nothing.code === 0 && nothing.json.total === 0 && same(nothing.json.results, []),
-    "a document by its name": same(byName.results, [{ path: "Library/Drive/zebra-note", version: "md", matches: [], inName: true }]),
+    "a document by its name": same(byName.results.map(unfacted), [{ path: "Library/Drive/zebra-note", version: "md", matches: [], inName: true }]),
     "a removed document is not found": afterRm.total === 0,
   };
 });
@@ -1669,9 +1681,9 @@ await check("tags: a person's list, and tags add adds a tag or a value to it; ta
     "ls shows each note's tags": same(ls.documents.find((d) => d.path === "Library/Board/one")?.tags, [doingTag, { name: "priority", value: "p1", known: true }]) && ls.tagsBehind === undefined,
     "info too": same(info.tags, [doingTag, { name: "priority", value: "p1", known: true }]),
     "search with text and a tag": same(search.results.map((r) => r.path), ["Library/Board/one"]) && same(search.where, [{ name: "status", value: "Doing" }]),
-    "search with a tag alone, any value": same(anyPriority.results, [{ path: "Library/Board/one", version: "md", matches: [] }]),
+    "search with a tag alone, any value": same(anyPriority.results.map(unfacted), [{ path: "Library/Board/one", version: "md", matches: [] }]),
     "tag priority= removes it": same(removed.tags, [doingTag]),
-    "a person reads ls with the tags": /^Library\/Board\/one  \[md\]  status: Doing\r?$/m.test(lsWords),
+    "a person reads ls with the tags, and when it changed and by whom": /^Library\/Board\/one  \[md\]  status: Doing  · edited .+ by .+\r?$/m.test(lsWords),
     "…and the list": /The tags:\r?\n  status    Todo · Doing · Done\r?\n            Where a card stands\.\r?\n            Done is shipped\.\r?\n  priority  p1 · p2/.test(tagsWords),
     "…and what tag did": setWords.includes("Library/Board/two now has status: Done — revision 2."),
     "…and that nothing has it": noneWords.includes("No document here has status: Todo."),
@@ -1846,7 +1858,7 @@ if (!canTty) {
         whoami.out.includes("It may read, comment, edit and publish.") &&
         whoami.out.includes("It sees Library/ and My files/.") &&
         /Worker version \d+\./.test(whoami.out),
-      ls: ls.out.includes("Library/Projects/Roadmap/\n") && ls.out.includes("Library/Projects/plan  [md · html]\n") && ls.out.includes("Library/Projects/status  [md]") && !ls.out.includes("http"),
+      ls: ls.out.includes("Library/Projects/Roadmap/\n") && /Library\/Projects\/plan  \[md · html\]  · edited [^\n]+ by [^\n]+\n/.test(ls.out) && ls.out.includes("Library/Projects/status  [md]  · edited ") && !ls.out.includes("http"),
       info: info.out.includes("Library/Projects/plan — a document") && /markdown\s+plan\.md  revision 2 · \d+ B · changed .* by Editor bot/.test(info.out) && /comments\s+none/.test(info.out) && /link\s+https:\/\/doklin\.cc\/open#/.test(info.out) && /public\s+http/.test(info.out),
       read: read.out.includes("The halyard needs splicing.") && /Library\/Scratch · markdown · revision \d+/.test(read.out),
       write: write.code === 0 && write.out.includes("Created the markdown version of Library/Drive/typed — revision 1."),
@@ -1857,7 +1869,7 @@ if (!canTty) {
       "mv --dry-run": mv.out.includes("Would move the document Library/Drive/typed to Library/Drive/typed-2 (2 files)."),
       "publish --dry-run": /^Would publish Library\/Drive\/typed at http:\S+\n$/.test(publish.out),
       published: /\/home  Library\/Home  \(the home page; published by /.test(pages.out) && /\/status  Library\/Projects\/status  \(published by /.test(pages.out),
-      search: search.out.includes("Library/Drive/typed\n  3: By machine.") && search.out.includes("1 document."),
+      search: /Library\/Drive\/typed  · edited [^\n]+ by [^\n]+\n  3: By machine\./.test(search.out) && search.out.includes("1 document."),
       "rm --dry-run": rmDry.out.includes("Would remove the document Library/Drive/typed (markdown), and its comments.\nRemoving it cannot be undone from here: only a person can restore it, in the Doklin app (doklin help rm).") && !rmDry.out.includes("Trash"),
       rm: rm.out.includes("Removed the document Library/Drive/typed (markdown), and its comments.") && rm.out.includes("keeps a copy in its Trash"),
       "--json on a terminal is JSON": json.code === 0 && JSON.parse(json.out.slice(json.out.indexOf("{"))).agent.name === "Terminal bot",
@@ -1904,13 +1916,13 @@ if (!canTty) {
     const waited = await t(["search", "zebrafish"]);
     const byName = await t(["search", "bird-07"]);
     return {
-      "ls, in step": /^Library\/Pair  \[md · html\]$/m.test(inStep.out),
+      "ls, in step": /^Library\/Pair  \[md · html\]  · edited [^\n]+ by [^\n]+$/m.test(inStep.out),
       reply: reply.out.includes("Answered thread #m4st01 in Library/Pair — it has 2 comments now."),
       "a thread on html": /Started thread #\S+ on the <p> that begins "The mast is too tall\." in Library\/Pair\./.test(onHtml.out),
       "the same text again": unchanged.out.includes("The html version of Library/Pair already says exactly that — nothing was written."),
       "a write that would drop a comment": dropping.code === 2 && dropping.out.includes('doklin: this write would remove the marker of comment #m4st01 (on "too tall")') && dropping.out.includes("`doklin comment rm Library/Pair m4st01`"),
       "an edit that leaves the html behind": edit.out.includes("Changed 1 place in the markdown version of Library/Pair — revision 2.") && edit.out.includes("Its html version is now behind"),
-      "ls, behind": /^Library\/Pair  \[md · html, html is behind\]$/m.test(behind.out),
+      "ls, behind": /^Library\/Pair  \[md · html, html is behind\]  · edited [^\n]+$/m.test(behind.out),
       "info, behind": info.out.includes("(made from an older text than the markdown)") && /comments\s+2 threads/.test(info.out) && /public\s+no/.test(info.out),
       "read, behind": read.out.includes("The mast is just right.") && read.out.includes("Library/Pair · markdown · revision 3 · its html version is behind this text"),
       "comments, with an orphan": comments.out.includes("#m4st01  markdown   (orphaned: the text it was on is gone)") && /#\S+  html, <p> — on "The mast is too tall\."/.test(comments.out) && comments.out.includes("Ada · 2025-09-04 15:33 UTC: How tall?"),
@@ -1924,7 +1936,7 @@ if (!canTty) {
       "a plain file, refused in a sentence": file.code === 2 && file.out.includes('doklin: Doklin syncs markdown and html documents only — "pic.png" is neither. Name a document: plan, plan.md or plan.html.'),
       "nothing found": nothing.code === 0 && nothing.out.includes('Nothing has "qqzzxxqq" in its name or its text.'),
       "a search that waits says why, then answers": waited.out.includes("Reading the workspace into its search index") && waited.out.includes("60 documents match; 20 of them are shown — narrow it with --in <folder>, or raise --limit."),
-      "found by its name": byName.out.includes("Library/Flock/bird-07 — in its name\n1 document."),
+      "found by its name": /Library\/Flock\/bird-07 — in its name  · edited [^\n]+\n1 document\./.test(byName.out),
     };
   });
 
@@ -2098,8 +2110,8 @@ await check("many sections: everything shared is a section, and a request opens 
   if (canTty) {
     const row = (await doklin(editorBox, ["ls", "My files/many"], { tty: true })).out;
     const words = (await doklin(editorBox, ["search", "tide table", "--in", "My files/many"], { tty: true })).out;
-    facts["a person reads which are shared"] = row.includes("My files/many/n00  (shared)\n") && row.includes("My files/many/n13  [md]\n");
-    facts["…and one count for the whole search"] = words.includes("My files/many/n13\n  3: The tide table.") && /\n14 documents\.\s*$/.test(words);
+    facts["a person reads which are shared"] = row.includes("My files/many/n00  (shared)\n") && /My files\/many\/n13  \[md\]  · edited [^\n]+\n/.test(row);
+    facts["…and one count for the whole search"] = /My files\/many\/n13  · edited [^\n]+\n  3: The tide table\./.test(words) && /\n14 documents\.\s*$/.test(words);
   }
   return facts;
 });

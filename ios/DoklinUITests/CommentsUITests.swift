@@ -67,12 +67,13 @@ final class CommentsUITests: UITestCase {
         let tomorrow = expect(marked("date-Tomorrow"), "Tomorrow, once what is typed says so")
         XCTAssertFalse(marked("date-Today").exists, "Today is still offered for “tom”")
         record("the list, narrowed")
-        tomorrow.tap()
         let words = DateFormatter()
         words.locale = Locale(identifier: "en_US_POSIX")
         words.dateFormat = "MMMM d, yyyy"
         let next = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
         let said = "And a reply \(words.string(from: next))"
+        let written = app.textFields.matching(NSPredicate(format: "identifier == %@ AND value BEGINSWITH %@", "reply-field", said)).firstMatch
+        tap(tomorrow, "Tomorrow in the list", for: written, "the date, written where the @ was")
         XCTAssertEqual((answer.value as? String)?.trimmingCharacters(in: .whitespaces), said, "the date, written as words where the @ was")
         XCTAssertFalse(marked("date-Tomorrow").exists, "the list is still up after a pick")
         marked("send-reply").tap()

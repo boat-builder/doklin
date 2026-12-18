@@ -226,16 +226,18 @@ export const same = (a, b) => canonical(a) === canonical(b);
  * A section's whole list as the worker has it — `GET <at>/files` from
  * nothing, every page — in a manifest's shape: `files` and `tombstones` by
  * id (a row's own number left off), `public`, `mounts`, `tags`, and the
- * number it is all current at as `seq`. `get(path)` answers the parsed body
- * of a 200 and throws on anything else. `at` is "/api", or
- * "/api/spaces/<id>" for a space.
+ * number it is all current at as `seq`. A file's making is the domain's and
+ * no change sends it: it is kept aside, in `made` by id (`{at, by}`).
+ * `get(path)` answers the parsed body of a 200 and throws on anything else.
+ * `at` is "/api", or "/api/spaces/<id>" for a space.
  */
 export async function readList(get, at = "/api") {
-  const list = { seq: 0, name: null, files: {}, tombstones: {}, public: {}, mounts: {}, tags: undefined };
+  const list = { seq: 0, name: null, files: {}, tombstones: {}, public: {}, mounts: {}, tags: undefined, made: {} };
   let after = null;
   for (;;) {
     const page = await get(`${at}/files?since=0${after ? `&after=${encodeURIComponent(after)}` : ""}`);
-    for (const { id, seq: _seq, gone, to, hash, size, mtime, ...row } of page.files) {
+    for (const { id, seq: _seq, gone, to, hash, size, mtime, made, madeBy, ...row } of page.files) {
+      if (made !== undefined) list.made[id] = { at: made, by: madeBy };
       if (gone === undefined) list.files[id] = { ...row, hash, size, ...(mtime === undefined ? {} : { mtime }) };
       else list.tombstones[id] = { path: row.path, rev: row.rev, ts: gone, by: row.by, ...(to === undefined ? {} : { to }) };
     }

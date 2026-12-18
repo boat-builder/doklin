@@ -28,8 +28,8 @@ mod untitled;
 mod external_open;
 // A link to a page (engine/src/cloud/link.rs), followed on this Mac.
 mod links;
-// A note's tags, read for the search (src/tags.ts has the rules).
-mod tags;
+// A note's tags, read for the search: the engine's (engine/src/cloud/tags.rs).
+use doklin_engine::cloud::tags;
 // Files copied in Finder, or dragged in from it, brought into a workspace.
 mod bring_in;
 // A folder's boards.json, and what its board shows of each note.
@@ -1187,6 +1187,9 @@ struct FileMatches {
     /// tree shows it — holds the query.
     named: bool,
     matches: Vec<SearchMatchInfo>,
+    /// When the document was made and last changed, and by whom, as the
+    /// engine holds it (`cloud_facts`); None in a folder that doesn't sync.
+    facts: Option<tags::DocFacts>,
 }
 
 /// Collects the documents under `dir` (depth-first) as the file tree lists
@@ -1331,14 +1334,37 @@ fn lines_matching(
 /// unless `case_sensitive`. Results are bounded by the MAX_* caps so a broad
 /// query stays responsive.
 ///
-/// `tags` narrows it to the notes that have every one (tags.rs). With tags
-/// and no query, those notes are the results, with no lines.
+/// `tags` narrows it to the notes that have every one (`matches_tags`,
+/// engine/src/cloud/tags.rs), and an automatic tag's to the documents whose
+/// facts hold it — an html page's too, which has no other tags. With tags
+/// and no query, those notes are the results, with no lines. Each result
+/// says its document's facts, which the engine holds for a folder that
+/// syncs (`cloud_facts`).
 #[tauri::command]
-fn search_workspace(
+async fn search_workspace(
+    app: AppHandle,
     root: String,
     query: String,
     case_sensitive: bool,
     tags: Vec<tags::TagFilter>,
+) -> Result<Vec<FileMatches>, String> {
+    let facts = match engine::try_core(&app) {
+        Some(core) => doklin_engine::cloud::cloud_facts(&core, root.clone()).await?,
+        None => Default::default(),
+    };
+    tauri::async_runtime::spawn_blocking(move || search_documents(root, query, case_sensitive, tags, &facts))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// `search_workspace` over the folder, with each document's facts by its
+/// workspace-relative path.
+fn search_documents(
+    root: String,
+    query: String,
+    case_sensitive: bool,
+    tags: Vec<tags::TagFilter>,
+    facts: &std::collections::BTreeMap<String, tags::DocFacts>,
 ) -> Result<Vec<FileMatches>, String> {
     let root_path = PathBuf::from(&root);
     if !root_path.is_dir() {
@@ -1368,11 +1394,31 @@ fn search_workspace(
     let mut budget = MAX_TREE_ENTRIES;
     collect_documents(&root_path, 0, &mut budget, &mut files);
     files.sort();
-    // Only a markdown note has a frontmatter block, and so tags.
+    let facts_of = |f: &Path| {
+        f.strip_prefix(&root_path).ok().and_then(|rel| facts.get(&rel.to_string_lossy().replace('\\', "/")))
+    };
+    // Only a markdown note has a frontmatter block, and so tags: an html
+    // page has the automatic ones alone. A filter of a person reads whom a
+    // line names from the note's sidecar.
     if !tags.is_empty() {
+        let people = tags.iter().any(|f| f.person.is_some());
         files.retain(|f| {
-            is_markdown(f)
-                && std::fs::read_to_string(f).is_ok_and(|text| tags::matches_tags(&text, &tags))
+            let text = if is_markdown(f) {
+                match std::fs::read_to_string(f) {
+                    Ok(text) => text,
+                    Err(_) => return false,
+                }
+            } else {
+                String::new()
+            };
+            let records = if people && is_markdown(f) {
+                std::fs::read_to_string(meta_file_of(&f.to_string_lossy()))
+                    .map(|raw| doklin_engine::sidecar::people_of(&raw))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            tags::matches_tags(&text, &tags, &records, facts_of(f))
         });
     }
     let mut docs: Vec<(PathBuf, bool)> = files
@@ -1408,6 +1454,7 @@ fn search_workspace(
                     .unwrap_or_default(),
                 named,
                 matches,
+                facts: facts_of(&file).cloned(),
             });
         }
     }
@@ -2005,6 +2052,7 @@ pub fn run() {
             cloud::cloud_follow_link,
             cloud::cloud_await_link,
             cloud::cloud_recent,
+            cloud::cloud_facts,
             cloud::cloud_directory,
             cloud::cloud_documents,
             cloud::cloud_linkers,
@@ -2385,9 +2433,9 @@ mod search_tests {
     ) -> Vec<(String, bool, Vec<usize>)> {
         let tags = tags
             .iter()
-            .map(|(name, value)| tags::TagFilter { name: name.to_string(), value: value.map(str::to_string) })
+            .map(|(name, value)| tags::TagFilter { name: name.to_string(), value: value.map(str::to_string), ..Default::default() })
             .collect();
-        search_workspace(root.to_string_lossy().to_string(), query.to_string(), case_sensitive, tags)
+        search_documents(root.to_string_lossy().to_string(), query.to_string(), case_sensitive, tags, &Default::default())
             .unwrap()
             .into_iter()
             .map(|f| {
@@ -2435,6 +2483,52 @@ mod search_tests {
         assert!(found(&dir, ".md", false).is_empty());
         assert!(found(&dir, ".html", false).is_empty());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The automatic tags narrow a search by each document's facts, an html
+    /// page's too; every result says its document's.
+    #[test]
+    fn the_automatic_tags_narrow_a_search_by_each_documents_facts() {
+        let dir = std::env::temp_dir().join(format!("doklin-search-facts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [("old.md", "---\nstatus: Done\n---\nOld.\n"), ("new.md", "New.\n"), ("page.html", "<p>Page</p>\n")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let facts = |created: u64, by: &str| tags::DocFacts {
+            created: Some(created),
+            created_by: Some(by.into()),
+            edited: Some(created + 10),
+            edited_by: Some(by.into()),
+        };
+        let known: std::collections::BTreeMap<String, tags::DocFacts> = [
+            ("old.md".to_string(), facts(1000, "m-1")),
+            ("new.md".to_string(), facts(5000, "m-2")),
+            ("page.html".to_string(), facts(5000, "a-3")),
+        ]
+        .into();
+        let search = |filters: Vec<tags::TagFilter>| -> Vec<(String, Option<tags::DocFacts>)> {
+            search_documents(dir.to_string_lossy().to_string(), String::new(), false, filters, &known)
+                .unwrap()
+                .into_iter()
+                .map(|f| (Path::new(&f.path).strip_prefix(&dir).unwrap().to_string_lossy().to_string(), f.facts))
+                .collect()
+        };
+        let created = |op: Option<tags::TagCompare>| tags::TagFilter {
+            name: "Created".into(),
+            value: Some("2026-12-16".into()),
+            op,
+            span: Some([4000, 6000]),
+            ..Default::default()
+        };
+        let paths = |found: Vec<(String, Option<tags::DocFacts>)>| found.into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+        assert_eq!(paths(search(vec![created(None)])), ["new.md", "page.html"], "made that day, a page too");
+        assert_eq!(paths(search(vec![created(Some(tags::TagCompare::Before))])), ["old.md"]);
+        let by = tags::TagFilter { name: "edited by".into(), value: Some("Scout".into()), person: Some("a-3".into()), ..Default::default() };
+        assert_eq!(search(vec![by]), [("page.html".to_string(), Some(facts(5000, "a-3")))], "with its facts");
+        let done = tags::TagFilter { name: "status".into(), value: Some("Done".into()), ..Default::default() };
+        assert_eq!(paths(search(vec![done, created(Some(tags::TagCompare::Other))])), ["old.md"], "lines and facts at once");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

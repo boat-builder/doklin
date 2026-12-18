@@ -485,10 +485,34 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   takes and what they mean. The rules (what a pair is, how a line is written
   and quoted, names and values, how the list changes, the search's tokens)
   are `src/tags.ts`'s, ported for the iPhone (`Markdown/Tags.swift`, but for
-  how the list changes, which the engine does there), read in
-  Rust for the Mac's search (`src-tauri/src/tags.rs`) and checked by the sync
-  engine (`engine/src/cloud/tags.rs`), all held to
-  `verify-harness/tags-fixture.json`: **change all four**.
+  how the list changes, which the engine does there) and to the sync engine
+  (`engine/src/cloud/tags.rs`), which checks the list, counts who is put in
+  a person tag, and reads a note's lines for the Mac's search, all held to
+  `verify-harness/tags-fixture.json`: **change all three**.
+- **A tag takes values, a day or a person** (`kind`: none, `date`,
+  `person`), and its kind is never changed: every note's line would turn
+  marked. A date tag's line holds a day, `2026-12-20`, shown as "Dec 20". A
+  person tag's line holds a person's name, `owner: Maya Chen`, and whom it
+  means is the note's person record for that name, the one a mention of
+  them has (*Mentions*): a save keeps it as it keeps a mention's
+  (`personTagMentions` beside the comments' bodies), and a person picked
+  for a tag is filed as a comment's pick is. A line keeps the words it was
+  written with through a rename, as a comment does; its chip shows the
+  person's name now, grey once removed, and a search goes by whom it
+  means. `me` and a name one person has are the person (`personFilters`);
+  any other name is held to its words. Being put in one tells the person
+  once, as a new mention does; being taken out tells nobody.
+- **Four tags are automatic**: *Created*, *Created by*, *Edited* and
+  *Edited by* (`AUTO_NAMES`, names no other tag takes) are a document's
+  facts (`DocFacts`, `factsOf` over its files' rows: the first made, the
+  last changed), never a line. The domain keeps them ([cloud.md](cloud.md));
+  an edit not synced yet is this device's person at the disk's time.
+  `Documents.facts` has them by path (the engine's `cloud_facts`, a
+  browser's own lists). A search filters, says and orders by them whether or
+  not the list has them; the list holding one (Settings' *Automatic*) only
+  shows it as a chip nobody sets. *Info…* (the tab's and the tree's menu)
+  always shows them. A day compared with a time is that whole day here
+  (`withSpans`, `localSpan`); a browser's search sends its zone.
 - **A tag's line is the first line keyed by its name**, whatever the case. A
   later line for the same name is plain frontmatter. A line that isn't a pair
   (a list, a map, an empty value, a line with an indented run) gives the note
@@ -520,7 +544,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   (`name:value`, or a name with any value), asked again until it finds none
   it hasn't tried. Removing a value or a tag rewrites nothing.
 - **Search splits its tokens off** (`searchQuery`) and sends them beside the
-  text, spelled as the list spells them; the backends never read the list.
+  text, spelled as the list spells them, a person tag's with whom it means;
+  the backends never read the list.
   With tokens and no text, every note that has the tags is a result, with no
   lines. In a browser the worker answers them from its index
   ([cloud-people-agents.md](cloud-people-agents.md) *Search*).

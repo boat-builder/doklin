@@ -7,7 +7,7 @@
 
 import type { Mount, PublicEntry } from "./manifest";
 import type { Action, PersonRole } from "./roles";
-import type { TagDef } from "../../src/tags";
+import type { DocFacts, TagDef } from "../../src/tags";
 
 /** A row of a section's file list as a device reads it (`GET /api/files`,
  *  syncFiles.ts) and sends it in a change, without `seq`: a file, or — with
@@ -21,6 +21,10 @@ export type WireRow = {
   size?: number;
   mtime?: number;
   by: string;
+  /** When a live file was made and by whom, as the domain keeps it: never
+   *  sent back, which a change ignores. None from before it kept them. */
+  made?: number;
+  madeBy?: string;
   gone?: number;
   to?: string;
 };
@@ -38,6 +42,16 @@ export type FilesAnswer = {
   pages?: Record<string, PublicEntry>;
   mounts?: Record<string, Mount>;
   tags?: TagDef[] | null;
+};
+
+/** `POST /api/files`, stored: the change's own number, and when each file
+ *  it left live was made and by whom — which a device that holds the list
+ *  with its own change cannot know of a file it added. One kept from before
+ *  the making was recorded is not named. A change of nothing answers the
+ *  number alone. */
+export type FilesStored = {
+  seq: number;
+  making?: Record<string, { made: number; madeBy: string }>;
 };
 
 /** The binding: one domain, one workspace (`workspace.json`). */
@@ -172,9 +186,10 @@ export type LeaseEntry = {
 /* ---------- What somebody is told ---------- */
 
 /** `shared`: something was shared with them, or they were added to a private
- *  library. `mention`: they were mentioned in a document. `unowned`: a
- *  private library was left with nobody, said to the superadmin. */
-export type NotificationKind = "shared" | "mention" | "unowned";
+ *  library. `mention`: they were mentioned in a document. `tagged`: they
+ *  were put in a document's person tag. `unowned`: a private library was
+ *  left with nobody, said to the superadmin. */
+export type NotificationKind = "shared" | "mention" | "tagged" | "unowned";
 
 /**
  * One notification, as its reader is told it: ids, and no name of anything.
@@ -186,8 +201,8 @@ export type Notification = {
   /** Who did it: a person's id, or an agent's. */
   actor: string;
   /** What it is about: for `shared` the share or the private library, for
-   *  `mention` the section the document is in ("" the shared workspace), for
-   *  `unowned` the private library. */
+   *  `mention` and `tagged` the section the document is in ("" the shared
+   *  workspace), for `unowned` the private library. */
   space: string;
   /** An `unowned` one's library, by name: its reader cannot open it, so no
    *  list of theirs names it. And a Drive share's, which the poll never
@@ -195,8 +210,10 @@ export type Notification = {
   name?: string;
   /** A `shared` one about a Drive share: what it shares. */
   drive?: DriveShareKind;
-  /** A `mention`'s document, by its file's id. */
+  /** A `mention`'s or a `tagged` one's document, by its file's id. */
   file?: string;
+  /** A `tagged` one's tag, by the name it had then. */
+  tag?: string;
   at: number;
   read: boolean;
 };
@@ -231,6 +248,8 @@ export type SearchHit = {
   inName?: true;
   /** Its text does not, on any line: the text was said in a comment. */
   inComments?: true;
+  /** When it was made and last changed, and by whom (src/tags.ts). */
+  facts: DocFacts;
 };
 
 /** `GET /api/web/search`, answered `200`. */

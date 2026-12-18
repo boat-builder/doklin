@@ -32,7 +32,9 @@ import { listDirectory } from "./members";
 import { tellAfter } from "./notifications";
 import { mirrorAfter } from "./search";
 import { spaceOf } from "./spaces";
+import { readTagList } from "./tagList";
 import type { DirectoryEntry } from "./wire";
+import { keyedLines, type TagDef } from "../../src/tags";
 import {
   CRITIC_BLOCK_RE,
   newThreadId,
@@ -337,6 +339,8 @@ export async function postComment(c: Call): Promise<Response> {
   // Read once for every attempt, and only for a comment with an `@` in it.
   let everyone: Promise<DirectoryEntry[] | null> | undefined;
   const directory = (): Promise<DirectoryEntry[] | null> => (everyone ??= listDirectory(c.env));
+  let listed: Promise<TagDef[]> | undefined;
+  const tagList = (): Promise<TagDef[]> => (listed ??= readTagList(c.env));
   // The documents its person can open, for a comment that links one: read
   // once for every attempt too, but for the comment's own section.
   const person = new PersonDocs(c);
@@ -345,7 +349,9 @@ export async function postComment(c: Call): Promise<Response> {
     if (doc instanceof Refusal) return doc;
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;
-    const before = mentionsBefore(open);
+    // Its person tags keep their records through a comment's write.
+    const list = open.md !== null && keyedLines(open.md).length > 0 ? await tagList() : [];
+    const before = mentionsBefore(open, list);
     // To the second: the markdown form of a thread keeps no finer time
     // (criticMarkup.ts, `formatEntry`), so a record stamped more finely would
     // differ from its own round trip — and the app's next save of the
@@ -357,7 +363,7 @@ export async function postComment(c: Call): Promise<Response> {
     const value = thread ? reply(doc, open, thread, entry) : await start(tx, doc, open, on, asked, entry);
     if (value instanceof Refusal) return value;
     // The people the comment mentions (agentPeople.ts), told of its document.
-    const people = await peopleWritten(directory, before, { md: value.md, meta: open.meta }, said);
+    const people = await peopleWritten(directory, before, { md: value.md, meta: open.meta }, said, list);
     open.meta.people = people.records;
     // The documents it links (agentLinks.ts).
     const linked = await commentLinksWritten(person.own(tx.index), { path: placeOfDoc(doc), section: sectionOfCall(c) }, open.meta, said);
@@ -366,7 +372,7 @@ export async function postComment(c: Call): Promise<Response> {
     const file = doc.md?.fid ?? doc.html?.fid;
     return {
       answer: { ...value.answer, ...people.answer, ...(linked.links.length > 0 ? { links: linked.links } : {}) },
-      told: file !== undefined && people.told.length > 0 ? { file, people: people.told } : null,
+      told: file !== undefined && people.told.length > 0 ? { file, people: people.told, tagged: people.tagged } : null,
     };
   }, body.dryRun === true);
   if (done instanceof Refusal) return refuse(done);

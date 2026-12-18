@@ -130,7 +130,7 @@ pub(crate) fn board_cards(dir: String) -> Result<HashMap<String, Vec<Pair>>, Str
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let pairs = crate::tags::keyed_lines(&text)
+        let pairs = doklin_engine::cloud::tags::keyed_lines(&text)
             .into_iter()
             .filter_map(|l| Some(Pair { name: l.key, value: l.value? }))
             .collect();

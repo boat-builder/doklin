@@ -56,7 +56,7 @@ struct SearchView: View {
                     Section("With \(TagWords.filters(model.tags)) · \(model.tagged.count)") {
                         ForEach(model.tagged) { result in
                             row(result, opens: .document(result.path)) {
-                                NameResult(result: result, workspace: workspace)
+                                NameResult(result: result, workspace: workspace, created: model.order.byCreated)
                             }
                         }
                     }
@@ -65,7 +65,7 @@ struct SearchView: View {
                     Section("Names · \(model.named.count)") {
                         ForEach(model.named) { result in
                             row(result, opens: .document(result.path)) {
-                                NameResult(result: result, workspace: workspace)
+                                NameResult(result: result, workspace: workspace, created: model.order.byCreated)
                             }
                         }
                     }
@@ -74,7 +74,7 @@ struct SearchView: View {
                     Section("In the text of notes · \(model.inText.count)") {
                         ForEach(model.inText) { result in
                             row(result, opens: .match(result.path, query: model.query, line: result.hits.first?.line)) {
-                                TextResult(result: result, query: model.query)
+                                TextResult(result: result, query: model.query, workspace: workspace, created: model.order.byCreated)
                             }
                         }
                     }
@@ -150,6 +150,21 @@ struct SearchView: View {
                     }
                 }
                 .accessibilityIdentifier("scope-folder")
+                // Only what says when it was made or changed can be put in
+                // that order.
+                if model.hasFacts {
+                    Menu {
+                        Picker("Order", selection: $model.order) {
+                            ForEach(SearchOrder.allCases, id: \.self) { order in
+                                Text(order.label).tag(order)
+                            }
+                        }
+                    } label: {
+                        chipLabel(model.order.label, on: model.order != .found, chevron: true)
+                    }
+                    .accessibilityLabel("Order results, \(model.order.label)")
+                    .accessibilityIdentifier("search-order")
+                }
             }
             .padding(.horizontal, 16)
         }
@@ -199,6 +214,8 @@ struct SearchView: View {
 private struct NameResult: View {
     let result: SearchResult
     let workspace: Workspace
+    /// Whether the list goes by when documents were made: its line says that.
+    let created: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -231,11 +248,10 @@ private struct NameResult: View {
     }
 
     private var place: String {
-        let folder = DocLinks.directory(of: result.path)
-        let where_ = folder.replacingOccurrences(of: "/", with: " › ")
-        guard let changed = workspace.recentItem(result.path)?.changed else { return where_ }
-        let when = Date(timeIntervalSince1970: Double(changed) / 1000).formatted(.relative(presentation: .named))
-        return "\(where_) · edited \(when)"
+        let folder = DocLinks.directory(of: result.path).replacingOccurrences(of: "/", with: " › ")
+        return ([folder] + [FactWords.line(result.facts, created: created, workspace: workspace)].compactMap { $0 })
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 }
 
@@ -243,6 +259,9 @@ private struct NameResult: View {
 private struct TextResult: View {
     let result: SearchResult
     let query: String
+    let workspace: Workspace
+    /// Whether the list goes by when documents were made: its line says that.
+    let created: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -254,9 +273,12 @@ private struct TextResult: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.text3)
             }
-            let folder = DocLinks.directory(of: result.path)
-            if !folder.isEmpty {
-                Text(folder.replacingOccurrences(of: "/", with: " › "))
+            let folder = DocLinks.directory(of: result.path).replacingOccurrences(of: "/", with: " › ")
+            let place = ([folder] + [FactWords.line(result.facts, created: created, workspace: workspace)].compactMap { $0 })
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            if !place.isEmpty {
+                Text(place)
                     .font(.caption)
                     .foregroundStyle(Theme.text3)
             }
@@ -302,14 +324,15 @@ struct DocumentPeek: View {
 
 /// Tags in the search's words.
 enum TagWords {
-    /// What a search's tags are, as a heading says them: "status: Doing".
+    /// What a search's tags are, as a heading says them: "status: Doing",
+    /// "due: <2026-12-20".
     static func filters(_ tags: [TagFilter]) -> String {
-        tags.map { tag in tag.value.map { "\(tag.name): \($0)" } ?? tag.name }.joined(separator: ", ")
+        tags.map { tag in tag.value.map { "\(tag.name): \(tag.op?.rawValue ?? "")\($0)" } ?? tag.name }.joined(separator: ", ")
     }
 
     /// What can be searched for, with a tag the workspace has to show how.
     static func searchHint(_ list: [TagDef]) -> String {
-        guard let def = list.first, let value = def.values.first else {
+        guard let def = list.first(where: { !$0.values.isEmpty }), let value = def.values.first else {
             return "Type part of a name, or a few words that are in a note."
         }
         let quote = { (s: String) in s.contains(" ") ? "\"\(s)\"" : s }

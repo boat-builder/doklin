@@ -423,12 +423,13 @@ async function tagsOnTheDomain() {
 }
 
 /** Whether the domain holds the tags `want` — `among` others, when another
- *  journey made some too — and Ideas with `line` above the seed's text. */
-async function tagsAre(want, line, { among = false } = {}) {
+ *  journey made some too — and Ideas with `lines` (or one of them, when
+ *  given several) above the seed's text. */
+async function tagsAre(want, lines, { among = false } = {}) {
   const tags = await tagsOnTheDomain();
   const ideas = await textOnTheDomain("Ideas.md");
   const held = among ? want.every((tag) => tags.some((t) => isDeepStrictEqual(t, tag))) : isDeepStrictEqual(tags, want);
-  if (!held || ideas !== `---\n${line}\n---\n${SEED_FILES["Ideas.md"]}`) {
+  if (!held || ![lines].flat().some((line) => ideas === `---\n${line}\n---\n${SEED_FILES["Ideas.md"]}`)) {
     console.error(`the tags the app made are not on the domain as a Mac would make them:\n${JSON.stringify(tags)}\n${ideas}`);
     return false;
   }
@@ -495,12 +496,35 @@ const ON_THE_DOMAIN = {
     console.log("the board's notes, its tag and its folder are on the domain");
     return true;
   },
-  // The tag the app made, with the value renamed, and the note that has it
-  // renamed to match — its own text untouched under its block. Beside
-  // whatever tag another journey made.
+  // The tags the app made, beside whatever tag another journey made:
+  // Status, with the value renamed, and the note that has it renamed to
+  // match, its own text untouched under its block; Due, a day, set to
+  // tomorrow; Lead, a person, set to the person at the iPhone, whose record
+  // the note's comments file keeps; and Edited by, switched on.
   TagsUITests: async () => {
-    const status = { name: "Status", values: ["Todo", "Underway", "Done"], desc: "Where a piece of work is." };
-    if (!(await tagsAre([status], "Status: Underway", { among: true }))) return false;
+    const want = [
+      { name: "Status", values: ["Todo", "Underway", "Done"], desc: "Where a piece of work is." },
+      { name: "Due", values: [], kind: "date" },
+      { name: "Lead", values: [], kind: "person" },
+      { name: "Edited by", values: [], kind: "editedBy" },
+    ];
+    // Tomorrow in the simulator's zone, which is this Mac's: from now, or
+    // from before a midnight that passed since the journey picked it.
+    const tomorrow = (ago) => {
+      const day = new Date(Date.now() - ago);
+      day.setDate(day.getDate() + 1);
+      return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    };
+    const lines = [0, 30 * 60_000].map((ago) => `Status: Underway\nDue: ${tomorrow(ago)}\nLead: Sherin`);
+    if (!(await tagsAre(want, lines, { among: true }))) return false;
+    const members = await (await fetch(`${WORKER}/api/auth/members`, { headers: asOwner })).json();
+    const sherin = members.members.find((m) => m.email === "sherin@example.com");
+    const sidecar = (await textOnTheDomain("Ideas.meta.jsonl")) ?? "";
+    const records = sidecar.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line));
+    if (!sherin || !records.some((r) => r.t === "person" && r.member === sherin.id)) {
+      console.error(`Ideas' comments file keeps no record of the person its Lead names:\n${sidecar}`);
+      return false;
+    }
     console.log("the tags the app made are on the domain");
     return true;
   },

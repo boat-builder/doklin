@@ -42,6 +42,52 @@ fn local_clock(ms: u64) -> Option<String> {
     (!filled.is_null()).then(|| format!("{:02}:{:02}", tm.tm_hour, tm.tm_min))
 }
 
+/// `2026-11-06 12:11`: the day and wall clock here at `ms`, in the system's
+/// time zone.
+pub fn local_stamp(ms: u64) -> Option<String> {
+    let secs = libc::time_t::try_from(ms / 1000).ok()?;
+    // SAFETY: as in `local_clock`.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let filled = unsafe { libc::localtime_r(&secs, &mut tm) };
+    (!filled.is_null()).then(|| {
+        format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+    })
+}
+
+/// This machine's time zone, as its IANA name (`Asia/Kolkata`): `TZ` when it
+/// names one, else what /etc/localtime leads to, else /etc/timezone. None
+/// when nothing says, or `TZ` is a rule rather than a name: the domain then
+/// takes a day against a time as UTC's.
+pub fn local_zone() -> Option<String> {
+    let named = |s: &str| -> Option<String> {
+        let s = s.trim().trim_start_matches(':');
+        let s = s.rsplit_once("zoneinfo/").map(|(_, zone)| zone).unwrap_or(s);
+        let name = !s.is_empty()
+            && !s.starts_with('/')
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))
+            && (s.contains('/') || s == "UTC" || s == "GMT");
+        name.then(|| s.to_string())
+    };
+    // A TZ that is set is what localtime_r follows: nothing else is asked.
+    if let Some(tz) = std::env::var_os("TZ").filter(|tz| !tz.is_empty()) {
+        return named(&tz.to_string_lossy());
+    }
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|link| named(&link.to_string_lossy()))
+        .or_else(|| std::fs::read_to_string("/etc/timezone").ok().and_then(|zone| named(&zone)))
+}
+
+/// Today on this machine's calendar, written as a day is (`2026-12-16`):
+/// the day the domain reads `today`, `friday` or `dec 20` on.
+pub fn local_day(ms: u64) -> Option<String> {
+    let secs = libc::time_t::try_from(ms / 1000).ok()?;
+    // SAFETY: as in `local_clock`.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let filled = unsafe { libc::localtime_r(&secs, &mut tm) };
+    (!filled.is_null()).then(|| format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday))
+}
+
 pub fn size(bytes: u64) -> String {
     match bytes {
         b if b < 1024 => format!("{} B", b),
@@ -218,5 +264,12 @@ mod tests {
         assert!(said == "00:00 UTC" || (said.ends_with(" (00:00 UTC)") && !said.starts_with("00:00")), "{}", said);
         let clock = local_clock(1_763_251_200_000).expect("a local clock");
         assert!(clock.len() == 5 && clock.as_bytes()[2] == b':', "{}", clock);
+    }
+
+    #[test]
+    fn today_is_a_day_on_this_machines_calendar() {
+        // 2025-11-16 12:00 UTC is the 16th in every zone but the farthest.
+        let day = local_day(1_763_294_400_000).expect("a local day");
+        assert!(["2025-11-15", "2025-11-16", "2025-11-17"].contains(&day.as_str()), "{}", day);
     }
 }

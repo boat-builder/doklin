@@ -30,7 +30,8 @@
 // it reads, as it does for a write it lost a race with. Rows nobody touched
 // stop nothing: another device's write to another file is no lost race. The
 // answer is the change's own number — the device holds the list at it when
-// it held it at the number before.
+// it held it at the number before — and the making of each file it left
+// live, which only the domain can say (files.ts, `made`).
 //
 // The wire is the engine's (engine/src/cloud/remote.rs) and the browser's
 // (src/web/workspace.ts): change all three.
@@ -46,7 +47,7 @@ import {
   overPages,
   readHead,
   readPages,
-  storedSeq,
+  storedAnswer,
   wireRow,
   type ChangeSet,
   type RowChange,
@@ -55,7 +56,7 @@ import { json } from "./http";
 import { ID_RE, MAX_CHANGE_BYTES } from "./layout";
 import { rowProblem, type ManifestFile, type Tombstone } from "./manifest";
 import { documentNameOf, kindOf, spaceOf } from "./spaces";
-import type { FilesAnswer } from "./wire";
+import type { FilesAnswer, FilesStored } from "./wire";
 import { dbOf } from "./workspace";
 
 const notBound = (): Response => json({ error: "not bound" }, 404);
@@ -210,8 +211,9 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
     if (name !== null) set.documentName = name;
   }
   try {
-    const results = await db.batch(changeStatements(db, head, set, now));
-    return json({ seq: storedSeq(results) });
+    const { seq, making } = storedAnswer(await db.batch(changeStatements(db, head, set, now)), set);
+    const answer: FilesStored = { seq, making: Object.fromEntries(making) };
+    return json(answer);
   } catch (e) {
     switch (failedOn(e)) {
       case "stale":

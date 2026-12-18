@@ -114,9 +114,9 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "ls",
-        usage: "doklin ls [folder] [--deep] [--where <tag>=<value>]…",
-        about: "What a folder holds: its folders and its documents, with their versions and tags. A document that is shared with people right there says only that it is: --deep, or `doklin info`, shows its versions. --deep lists everything beneath the folder; --where only the documents with that tag. With no folder, the sections this agent can see.",
-        accepts: Accepts { values: &["where"], switches: &["deep"] },
+        usage: "doklin ls [folder] [--deep] [--where <tag>=<value>]… [--sort [-]<tag>]",
+        about: "What a folder holds: its folders and its documents, with their versions and tags. A document that is shared with people right there says only that it is: --deep, or `doklin info`, shows its versions. --deep lists everything beneath the folder; --where only the documents with that tag — or with another value (status!=Done), or a day before or after one (due<=friday, edited>=2026-12-01). --sort lists them in the order of a tag's value, -<tag> the other way. With no folder, the sections this agent can see.",
+        accepts: Accepts { values: &["where", "sort"], switches: &["deep"] },
         run: commands::ls,
     },
     Command {
@@ -136,15 +136,15 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "search",
         usage: "doklin search <text> [--in <folder>] [--limit <n>] [--where <tag>=<value>]…",
-        about: "Documents whose name or text holds the text, whatever its case — named ones first, with the matching lines. --where only those with that tag; with no text, every one that has it. With no --in, everywhere this agent can see.",
+        about: "Documents whose name or text holds the text, whatever its case — named ones first, with the matching lines. --where only those with that tag, as in ls (status!=Done, due<today); with no text, every one that has it. With no --in, everywhere this agent can see.",
         accepts: Accepts { values: &["in", "limit", "where"], switches: &[] },
         run: commands::search,
     },
     Command {
         name: "tags",
-        usage: "doklin tags [add <tag> <value>…]",
-        about: "The workspace's tags, the values each takes and what they mean. `add` adds a tag, or values at the end of one; renaming and removing are for people, in the app.",
-        accepts: Accepts { values: &[], switches: &[] },
+        usage: "doklin tags [add <tag> <value>… | add <tag> --date | add <tag> --person]",
+        about: "The workspace's tags, what each takes and what it means. `add` adds a tag, or values at the end of one; --date makes one that takes a day, --person one that takes a person. Renaming and removing are for people, in the app.",
+        accepts: Accepts { values: &[], switches: &["date", "person"] },
         run: commands::tags,
     },
     Command {
@@ -192,7 +192,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "tag",
         usage: "doklin tag <doc> <tag>=<value> [<tag>=<value> …]",
-        about: "Set a document's tags to values the tag list has, whatever their case; <tag>= removes one. `doklin tags` lists them.",
+        about: "Set a document's tags to values the tag list has, whatever their case; a date tag to a day (2026-12-20, today, friday, \"dec 20\"), written as 2026-12-20; <tag>= removes one. `doklin tags` lists them.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::tag,
     },

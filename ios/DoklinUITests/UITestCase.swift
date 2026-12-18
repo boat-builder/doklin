@@ -99,9 +99,10 @@ class UITestCase: XCTestCase {
     /// Tap a row of a list for what it opens, or a button for what it does,
     /// and wait for that. The bar over the tabs holds a list up while it has
     /// something to say, and a list at its end slides down when the bar
-    /// leaves: a tap that lands while it slides opens nothing. A button in a
-    /// sheet can take a tap and do nothing too, as Add on a library's
-    /// people once did. A person taps again, and so does this: only on
+    /// leaves: a tap that lands while it slides opens nothing. A button can
+    /// take a tap and do nothing too, as Add on a library's people, Restore
+    /// under Recently deleted and a day in an @ list once did. A person taps
+    /// again, and so does this: only on
     /// something that is gone, or disabled while it works, once it has
     /// taken a tap.
     @discardableResult
@@ -195,11 +196,13 @@ class UITestCase: XCTestCase {
         return true
     }
 
-    /// A tab, by its name: Browse, Recent, Notifications, Search. A document hides the tab
-    /// bar, so it is backed out of first. A list scrolled down shrinks the
+    /// A tab, by its name: Browse, Recent, Notifications, Search. A search
+    /// being typed is ended, and a document, which hides the tab bar, backed
+    /// out of first. A list scrolled down shrinks the
     /// bar to the tab in front, which a tap opens out again, as scrolling
     /// back up does.
     func tab(_ name: String) {
+        closeSearch()
         let button = app.tabBars.buttons[name]
         backTo(button)
         if !button.exists {
@@ -208,6 +211,21 @@ class UITestCase: XCTestCase {
             if !button.waitForExistence(timeout: 3) { app.swipeDown() }
         }
         expect(button, "the \(name) tab").tap()
+    }
+
+    /// A search being typed ended, by the button beside its field (Search's
+    /// Close, a drawer's Cancel): its keyboard lies over the tab bar, which
+    /// has shrunk to the tab it came from, so a tap on that tab lands on
+    /// the keyboard.
+    private func closeSearch() {
+        guard app.keyboards.count > 0,
+              let field = app.searchFields.allElementsBoundByIndex.first(where: { $0.isHittable }) else { return }
+        let row = field.frame
+        let beside = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).allElementsBoundByIndex
+            .first { $0.frame.minX >= row.maxX && $0.frame.midY >= row.minY && $0.frame.midY <= row.maxY }
+        guard let beside else { return }
+        beside.tap()
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
     }
 
     /// Back until `root` shows: the top of a tab.
@@ -271,6 +289,12 @@ class UITestCase: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.25)
             }
         }
+    }
+
+    /// Tick a switch in a form: its knob, not its words.
+    func tick(_ toggle: XCUIElement) {
+        let knob = toggle.switches.firstMatch
+        if knob.exists { knob.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
     }
 
     func type(_ words: String, into field: XCUIElement) {

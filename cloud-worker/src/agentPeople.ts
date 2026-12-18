@@ -7,9 +7,11 @@
 //
 //   · a name exactly one person here has gets its record, filed under the
 //     words the text says, and a name that has a record keeps it;
-//   · a record neither the text nor a comment uses any more is dropped;
+//   · a record neither the text, a comment nor a person tag's line uses any
+//     more is dropped;
 //   · whoever the write leaves mentioned more often than they were is told
-//     (notifications.ts), the agent's own person among them.
+//     (notifications.ts), the agent's own person among them, and so is
+//     whoever it puts in a person tag (src/tags.ts, `newlyTagged`).
 //
 // The text is stored as the agent wrote it: a mention's words follow a
 // rename when somebody next saves the note in the app.
@@ -31,6 +33,8 @@ import {
   type Person,
 } from "../../src/docPeople";
 import type { EntityMeta, PersonRecord } from "../../src/metaFile";
+import { newlyTagged, personTagMentions, taggedPeople, type TagDef } from "../../src/tags";
+import type { Tagged } from "./notifications";
 
 /** A document as its mentions are read: its markdown (null: it has none)
  *  and its sidecar. */
@@ -49,15 +53,22 @@ export type PeopleWritten = {
   records: PersonRecord[];
   /** Whom the write newly mentions, by member id: who is to be told. */
   told: string[];
+  /** Whom it newly puts in a person tag, and which. */
+  tagged: Tagged[];
   answer: MentionsAnswer;
 };
 
 const bodiesOf = (meta: EntityMeta): string[] => [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
 
-/** A document's count before a write changes it, and the records it had. */
-export const mentionsBefore = (was: Said): { counts: Map<string, number>; records: PersonRecord[] } => ({
+/** What a document said of people before a write changes it: its count of
+ *  mentions, the records it had, and whom its person tags (of `list`, the
+ *  workspace's tags) named. */
+export type Before = { counts: Map<string, number>; records: PersonRecord[]; tagged: Map<string, string> };
+
+export const mentionsBefore = (was: Said, list: readonly TagDef[]): Before => ({
   counts: countsOf(was.md, was.meta),
   records: [...was.meta.people],
+  tagged: taggedPeople(was.md, list, was.meta.people),
 });
 
 /** A row of the directory that is a person, not an agent of either kind. */
@@ -90,22 +101,31 @@ function whyNot(directory: readonly DirectoryEntry[], meant: ReadonlyMap<string,
  * prose, or a comment's body. `now.meta.people` is not read: the records
  * are what this answers.
  *
- * The directory is read only when something has an `@` in it. When it
- * cannot be, the records stay as they were and nobody is told.
+ * A person tag's name is kept as a mention of it is (`personTagMentions`),
+ * of the tags of `list`.
+ *
+ * The directory is read only when something has an `@` in it, or a person
+ * tag a name. When it cannot be, the records stay as they were and nobody
+ * is told.
  */
 export async function peopleWritten(
   directory: () => Promise<DirectoryEntry[] | null>,
-  before: { counts: ReadonlyMap<string, number>; records: readonly PersonRecord[] },
+  before: Before,
   now: Said,
   written: string,
+  list: readonly TagDef[],
 ): Promise<PeopleWritten> {
-  const texts = [...(now.md === null ? [] : [proseOf(now.md)]), ...bodiesOf(now.meta)];
-  if (!texts.some((text) => text.includes("@"))) return { records: [], told: [], answer: {} };
+  const texts = [
+    ...(now.md === null ? [] : [proseOf(now.md), ...personTagMentions(now.md, list)]),
+    ...bodiesOf(now.meta),
+  ];
+  if (!texts.some((text) => text.includes("@"))) return { records: [], told: [], tagged: [], answer: {} };
   const listed = await directory();
-  if (listed === null) return { records: [...before.records], told: [], answer: {} };
+  if (listed === null) return { records: [...before.records], told: [], tagged: [], answer: {} };
   const people: Person[] = listed.filter(isPerson).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
   const records = peopleForSidecar([], texts, [...before.records], people);
   const told = newlyMentioned(before.counts, countsOf(now.md, { ...now.meta, people: records }));
+  const tagged = newlyTagged(before.tagged, taggedPeople(now.md, list, records));
 
   const meant = new Map(records.map((r) => [r.id, r.member]));
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
@@ -127,6 +147,7 @@ export async function peopleWritten(
   return {
     records,
     told,
+    tagged,
     answer: {
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(newMentions.length > 0 ? { newMentions } : {}),

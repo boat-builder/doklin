@@ -34,6 +34,13 @@ export const peopleOf = (
 ): Person[] =>
   directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
+/** The agents of a directory: whom Created by and Edited by can name
+ *  beside the people (`personFilters`, src/tags.ts). */
+export const agentsOf = (
+  directory: { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean }[],
+): Person[] =>
+  directory.filter((row) => row.person !== null || row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
+
 /**
  * A name as a record is filed under it, and as two names are compared: its
  * ends trimmed, each run of spaces one space, and each character in lower

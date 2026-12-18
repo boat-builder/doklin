@@ -40,6 +40,7 @@ import type { ManifestFile } from "../../cloud-worker/src/manifest";
 import type { LinksAnswer, SearchIndexing, Space } from "../../cloud-worker/src/wire";
 import { documentStem, type CloudSpace } from "../cloud";
 import { countsOf, newlyMentioned } from "../docPeople";
+import { newlyTagged, taggedPeople } from "../tags";
 import {
   SaveConflict,
   type DocumentText,
@@ -487,11 +488,12 @@ export class Saving {
       // A page that is going waits for no request: whom the save mentions
       // is said when the texts to count are in hand, which they are for a
       // document that was opened here.
-      const mentions = leaving ? await inHand(this.newMentions(path, sent), []) : await this.newMentions(path, sent);
+      const told = leaving ? await inHand(this.newMentions(path, sent), { people: [], tagged: [] }) : await this.newMentions(path, sent);
       const body = {
         ...(text && sent.text !== null ? { md: { text: sent.text, ifRev: text.at?.rev ?? null } } : {}),
         ...(meta && sent.meta !== null ? { meta: { text: sent.meta, ifRev: meta.at?.rev ?? null } } : {}),
-        ...(mentions.length > 0 ? { mentions } : {}),
+        ...(told.people.length > 0 ? { mentions: told.people } : {}),
+        ...(told.tagged.length > 0 ? { tagged: told.tagged } : {}),
       };
       const url = `/api/web/doc?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`;
       const size = bytesOf(body);
@@ -548,20 +550,30 @@ export class Saving {
   /**
    * Whom a send newly mentions, by member id: the people the document
    * mentions more often with what is sent than its stored copy does
-   * (`newlyMentioned`, src/docPeople.ts), which is what the engine works out
-   * for a Mac (`Unit::new_mentions`, engine/src/cloud/unit.rs). The save
-   * tells the worker, and the worker tells them. Nobody when the stored
-   * copy cannot be read: nothing then says what is new.
+   * (`newlyMentioned`, src/docPeople.ts); and whom it newly puts in a person
+   * tag (`newlyTagged`, src/tags.ts). What the engine works out for a Mac
+   * (`Unit::new_mentions`, engine/src/cloud/unit.rs). The save tells the
+   * worker, and the worker tells them. Nobody when the stored copy cannot
+   * be read: nothing then says what is new.
    */
-  private async newMentions(path: string, sent: { text: string | null; meta: string | null }): Promise<string[]> {
+  private async newMentions(
+    path: string,
+    sent: { text: string | null; meta: string | null },
+  ): Promise<{ people: string[]; tagged: { tag: string; person: string }[] }> {
     try {
-      // An html page's own text holds no mentions: its comments do.
+      // An html page's own text holds no mentions, and no tags: its comments do.
       const note = MD_EXT_RE.test(path);
       const was = { md: note ? await this.storedText(path) : null, meta: await this.storedText(metaFileOf(path)) };
+      const now = { md: sent.text ?? was.md, meta: sent.meta ?? was.meta };
       const count = (md: string | null, meta: string | null) => countsOf(note ? md : null, parseEntityMeta(meta ?? ""));
-      return newlyMentioned(count(was.md, was.meta), count(sent.text ?? was.md, sent.meta ?? was.meta));
+      const list = this.ws.tagList();
+      const tagged = (md: string | null, meta: string | null) => taggedPeople(note ? md : null, list, parseEntityMeta(meta ?? "").people);
+      return {
+        people: newlyMentioned(count(was.md, was.meta), count(now.md, now.meta)),
+        tagged: newlyTagged(tagged(was.md, was.meta), tagged(now.md, now.meta)),
+      };
     } catch {
-      return [];
+      return { people: [], tagged: [] };
     }
   }
 

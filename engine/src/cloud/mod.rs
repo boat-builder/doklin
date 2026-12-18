@@ -21,6 +21,7 @@
 //! layout.rs     the Library layout, and each device's one move into it
 //! link.rs       a link to a page — the grammar of what *Copy link* copies
 //! located.rs    where each synced file is, by id: links found without the task
+//! notices.rs    what is unread and shown, and the Notifications list beside the task
 //! merge.rs      the three-way merge and conflict copies
 //! mentions.rs   whom a change newly mentions: the count of a document's mentions
 //! pace.rs       the request counter, the daily allowances, the bulk lane
@@ -50,6 +51,7 @@ pub mod layout;
 pub mod link;
 mod list;
 mod located;
+mod notices;
 pub mod manifest;
 mod mentions;
 mod merge;
@@ -70,7 +72,7 @@ mod unit;
 pub mod versions;
 mod worker;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -186,6 +188,9 @@ struct EngineHandle {
     /// The workspace's Drive client (drive.rs): asked by the commands
     /// themselves, never through the engine's task.
     drive: Arc<drive::Drive<HttpRemote>>,
+    /// The workspace's Notifications list, read and marked without asking
+    /// the engine's task.
+    notices: Arc<notices::List<HttpRemote>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -379,6 +384,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
         })
     });
     core.runtime.spawn(drive.clone().run_uploads());
+    let notices = Arc::new(engine.notices_list(Some(cmd_tx.clone())));
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -391,7 +397,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone());
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -1807,6 +1813,17 @@ pub async fn cloud_recent(core: &Arc<Core>, root: String, limit: Option<usize>) 
     ask(tx, |reply| EngineCmd::Recent { limit, reply }).await
 }
 
+/// When each document of the workspace at `root` on this device was made
+/// and last changed, and by whom: its automatic tags (tags.rs, `facts_of`),
+/// under the workspace-relative path of each of its files. Read off the
+/// synced lists and the folders, so it works offline and asks the domain
+/// nothing; what is not synced yet is this device's person's, at its time
+/// on disk. Empty for a folder that doesn't sync.
+pub async fn cloud_facts(core: &Arc<Core>, root: String) -> Result<BTreeMap<String, tags::DocFacts>, String> {
+    let Ok(tx) = engine_of(core, &root) else { return Ok(BTreeMap::new()) };
+    ask(tx, |reply| EngineCmd::Facts { reply }).await
+}
+
 /// Every document of the workspace at `root` on this device, in every
 /// section, with its file id where a list carries one: what links to
 /// documents are resolved against. Read off the synced state and the
@@ -1897,17 +1914,27 @@ pub async fn cloud_directory(core: &Arc<Core>, root: String, fresh: bool) -> Res
 /// page at a time: the newest, or — with `before`, a page's `next` — the one
 /// after it. Something shared with them, a document they were mentioned in:
 /// each named as this device has it, and only what they can open now.
+///
+/// Asked of the domain at once, whatever the workspace's engine is busy
+/// with, and named from what it last wrote down (`notices.rs`): a list that
+/// waited on the engine's task waited out a whole pass first.
 pub async fn cloud_notifications(core: &Arc<Core>, root: String, before: Option<String>) -> Result<Notifications, String> {
-    let tx = engine_of(core, &root)?;
-    ask(tx, |reply| EngineCmd::Notifications { before, reply }).await
+    notices_of(core, &root)?.page(before.as_deref()).await
 }
 
 /// Mark notifications read, by their ids — or, with no `ids`, every one this
 /// person is shown. Read is the person's: it holds on every device of
 /// theirs. Answers how many are unread after, which the status says too.
+/// Like the list, never waits on the engine's task.
 pub async fn cloud_notifications_read(core: &Arc<Core>, root: String, ids: Option<Vec<String>>) -> Result<u32, String> {
-    let tx = engine_of(core, &root)?;
-    ask(tx, |reply| EngineCmd::NotificationsRead { ids, reply }).await
+    notices_of(core, &root)?.read(ids.as_deref()).await
+}
+
+/// The Notifications list of the workspace at `root`.
+fn notices_of(core: &Arc<Core>, root: &str) -> Result<Arc<notices::List<HttpRemote>>, String> {
+    with_inner(core, |inner| {
+        inner.engines.get(root).map(|h| h.notices.clone()).ok_or_else(|| "that workspace isn't connected".to_string())
+    })
 }
 
 /// Whether this device shows banners for what its person is told: a toast
