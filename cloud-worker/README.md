@@ -978,6 +978,7 @@ agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expire
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
 search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md file id, else html;
              signature = what the row (and its links and tags) was read from; folded NULL past 1 MB
+             a Drive file's (`d-`, signature NULL): its name and description, the Drive's to write
 search_at    (space_id PK, seq, walk, walked)  the number the mirror is current at; while a walk
              over every file goes on, the path key it reached and the files it passed
 links        ((space_id, fid, target) PK)  a note's md file id → each file it links to; '' shared; by target
@@ -985,6 +986,9 @@ tags         ((space_id, fid, name) PK, value, folded, member)  a note's md file
              its block; name and folded lower-cased; member = whom the value names, the member
              id the note's person records file its name under (NULL none), which a person tag's
              filter compares; by (space_id, name, folded)
+             a Drive file's (`d-`) rows are its tags, set by the Drive's route alone: the
+             documents' catch-up and search never touch a `d-` row, nor the Drive's a note's
+             (`src/search.ts` ⇄ `src/driveTags.ts`, **change both**; `docs/drive-plan.md`, *D1*)
 superadmin     (id = 1 PK, member_id)   who last traded the key; one row or none
 spent_keys     (hash PK, spent_at)      keys already traded; a wipe keeps it
 removed_tokens (hash PK, removed_at)    credentials an owner took away; emptied by a wipe

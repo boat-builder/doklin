@@ -214,7 +214,7 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
  *  the superadmin's list, and is no banner. */
 const TOLD_SQL = `
 SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.tag, n.at,
-       CASE WHEN n.kind = 'mention' AND substr(n.file_id, 1, 2) = 'd-'
+       CASE WHEN n.kind IN ('mention', 'tagged') AND substr(n.file_id, 1, 2) = 'd-'
             THEN (SELECT f.name FROM drive_files f WHERE f.id = n.file_id) END AS drive_name,
        d.token_id, d.address, d.env, d.key, d.key_id
   FROM notifications n
@@ -232,7 +232,7 @@ type ToldRow = {
   file_id: string;
   tag: string | null;
   at: number;
-  /** A mention on a Drive file: the file's name, from its row. */
+  /** A mention on a Drive file, or a person tag of one: the file's name, from its row. */
   drive_name: string | null;
   token_id: string;
   address: string;
@@ -337,8 +337,9 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
       // A Drive share opens in the Drive: what it shares.
       const item = kind === "shared" ? said.spaces.get(row.space_id)?.item : null;
       const drive = item ? (item.startsWith("d-") ? "file" : "folder") : null;
-      // A mention on a Drive file is named by its row; a document's by its section's file list.
-      const onFile = kind === "mention" && DRIVE_FILE_ID_RE.test(row.file_id);
+      // A mention on a Drive file, or a person tag of one, is named by its row; a document's by its
+      // section's file list.
+      const onFile = kind !== "shared" && DRIVE_FILE_ID_RE.test(row.file_id);
       const name =
         kind === "shared" ? section : onFile ? row.drive_name : row.file_id ? await documentName(row.space_id, row.file_id) : null;
       const sealed = await seal(row.key, {

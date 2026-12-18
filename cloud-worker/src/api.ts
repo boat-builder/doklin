@@ -187,6 +187,9 @@
 //   *      /api/spaces/<id>/drive/…  a private library's Drive, or a My files': the same routes,
 //                                    behind the gate. A document's share has none: 404
 //   GET    /api/drive/open/<secret>/<name>   no bearer: a link's bytes, also HEAD (driveLinks.ts)
+//   GET    /api/drive/search?q=&where=…&kind=&type=&in=&sort=&limit=&after=&today=&zone=
+//                                    {files, more, where}: Drive files found (driveTags.ts)
+//   POST   /api/drive/tags/rename    {name, to?, value?, toValue?} → 204: on every Drive file
 //   GET    /api/drive/storage        superadmin; what the Drive holds, by state, by section and
 //                                    by who uploaded (driveStorage.ts)
 //   PUT    /api/settings/drive       superadmin; {maxFileBytes?, capBytes?} → {limits}: the
@@ -205,7 +208,9 @@ import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, 
 import { randomHex } from "./crypto";
 import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
-import { handleDrive, type OpenSection } from "./drive";
+import { handleDrive, refuse as refuseDrive, type OpenSection } from "./drive";
+import { getDriveSearch, postTagRename } from "./driveTags";
+import { readTagList } from "./tagList";
 import { LIBRARY_DRIVE, ONE_FILE, type DriveSection } from "./driveFiles";
 import { drivePlaces, driveSection, makeDriveShare, placeDriveShare, placedAgain, renameDriveShare } from "./driveShares";
 import { openLink } from "./driveLinks";
@@ -554,7 +559,19 @@ export async function handleApi(
     // Where the Drive is: its sections and Shared with me (driveShares.ts).
     if (parts.length === 3 && parts[2] === "places") {
       if (method !== "GET") return methodNotAllowed();
-      return json(await drivePlaces(await dbOf(env), auth));
+      return json(await drivePlaces(await dbOf(env), auth, await readTagList(env)));
+    }
+    // Drive files by their text, their tags, their kind and type (driveTags.ts).
+    if (parts.length === 3 && parts[2] === "search") {
+      if (method !== "GET") return methodNotAllowed();
+      const found = await getDriveSearch(env, auth, url, driveSections(env, auth));
+      return found instanceof Refusal ? refuseDrive(found) : found;
+    }
+    // A tag or a value renamed on every Drive file, as the app renames it in the notes.
+    if (parts.length === 4 && parts[2] === "tags" && parts[3] === "rename") {
+      if (method !== "POST") return methodNotAllowed();
+      const done = await postTagRename(env, request);
+      return done instanceof Refusal ? refuseDrive(done) : done;
     }
     // Library's Drive: everyone here can open it.
     return handleDrive(request, env, ctx, url, parts.slice(2), auth, LIBRARY_DRIVE, driveSections(env, auth));

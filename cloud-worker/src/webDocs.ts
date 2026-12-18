@@ -41,12 +41,13 @@ import { indexBeforeMove, linksAfterMove, movedAgain, rewriteLinks, type Moved, 
 import { moveNotes } from "./moves";
 import { setMount } from "./mounts";
 import { isTagged, tellAfter } from "./notifications";
-import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
+import { askOf, limitOf, linkersOf, mirrorAfter, searchIn } from "./search";
+import { asksSomething, driveAskOf, foundOf, searchDrive } from "./driveTags";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
 import { filtersOf, readTagList, readyFilters } from "./tagList";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
-import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
-import { openWorkspace } from "./workspace";
+import type { DriveFound, LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
+import { dbOf, openWorkspace } from "./workspace";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /** `commit` in a section, signed with the person at the browser. `before`
@@ -418,10 +419,25 @@ async function sectionsFrom(c: WebCall): Promise<{ after: number; sections: Wher
  *  or `me`: whom it names is found here (`withPersons`); a day of Created
  *  or Edited is the whole day where the browser is (`zone=`). */
 export async function getSearch(c: WebCall): Promise<Response> {
-  const asked = filtersOf(c.url.searchParams, "tag");
+  const q = c.url.searchParams;
+  const asked = filtersOf(q, "tag");
   if (asked instanceof Refusal) return refuse(asked);
-  const tags = asked.length > 0 ? await readyFilters(c.env, c.auth, c.url.searchParams, asked, await readTagList(c.env)) : asked;
-  const ask = askOf(c.url.searchParams, "", tags);
+  const list = await readTagList(c.env);
+  const tags = asked.length > 0 ? await readyFilters(c.env, c.auth, q, asked, list) : asked;
+  // Documents, Drive files or both (driveTags.ts): a kind or a type is the Drive's alone.
+  const only = q.get("kind") || q.get("type") ? "drive" : q.get("only") === "docs" || q.get("only") === "drive" ? q.get("only") : null;
+  let drive: { drive: DriveFound[]; driveMore: number } | null = null;
+  if (only !== "docs" && !q.has("after")) {
+    const driveAsk = driveAskOf(q, tags, list);
+    if (driveAsk instanceof Refusal) return refuse(driveAsk);
+    if (only === "drive" && !asksSomething(driveAsk)) return refuse(new Refusal(400, "say what to search for"));
+    const page = await searchDrive(await dbOf(c.env), { roots: [""], member: c.auth.memberId }, { ...driveAsk, limit: limitOf(q), after: 0 }, c.auth.memberId);
+    const caller = { id: c.auth.memberId, person: c.auth.memberId, tags: list };
+    drive = { drive: page.found.map((f) => foundOf(f, caller)), driveMore: page.more };
+  }
+  // The Drive alone: no document index is caught up, and nothing waits.
+  if (only === "drive") return json({ query: (q.get("q") ?? "").trim(), results: [], total: 0, ...drive! } satisfies SearchAnswer);
+  const ask = askOf(q, "", tags);
   if (ask instanceof Refusal) return refuse(ask);
   const from = await sectionsFrom(c);
   if (from === null) return json({ error: "search needs this domain's database, which isn't answering — try again in a moment" }, 503);
@@ -448,6 +464,8 @@ export async function getSearch(c: WebCall): Promise<Response> {
     ...(found.notSearched.length > 0 ? { notSearched: found.notSearched } : {}),
     // More sections than one request opens: the rest are the next request's.
     ...(found.left.length > 0 ? { next: after + sections.length - found.left.length } : {}),
+    // The Drive's files, on the first page.
+    ...(drive ?? {}),
   } satisfies SearchAnswer);
 }
 

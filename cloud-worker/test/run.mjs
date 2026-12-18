@@ -6013,6 +6013,8 @@ await test("search: nothing is mirrored until somebody searches; the first searc
     dir: "",
     results: [{ path: "Library/Lib/doc-07", version: "md", matches: [{ line: 4, text: "Only this one says needle-07." }] }],
     total: 1,
+    drive: [],
+    driveMore: 0,
   });
   assert.equal(third.reads, 1, "the mirror said which document; one blob was read, to cut the line");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), total, "one row a document");
@@ -6050,12 +6052,12 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   assert.equal((await found("shared", "&dir=Library/lib")).total, 50, "a folder in whatever case");
   const away = await found("shared", "&dir=/Library/Other/");
   assert.deepEqual([away.dir, away.total], ["Library/Other", 1]);
-  assert.deepEqual(await found("shared", "&dir=Library/Nowhere"), { query: "shared", dir: "Library/Nowhere", results: [], total: 0 });
+  assert.deepEqual(await found("shared", "&dir=Library/Nowhere"), { query: "shared", dir: "Library/Nowhere", results: [], total: 0, drive: [], driveMore: 0 });
   assert.equal((await api(searchUrl("shared", "&dir=Library/.git"))).status, 400);
   assert.equal((await api("/api/agent/search")).status, 400, "say what to search for");
   assert.equal((await api(searchUrl("   "))).status, 400);
   assert.equal((await api(searchUrl("two\nlines"))).status, 400);
-  assert.deepEqual(await found("nothing says this"), { query: "nothing says this", dir: "", results: [], total: 0 });
+  assert.deepEqual(await found("nothing says this"), { query: "nothing says this", dir: "", results: [], total: 0, drive: [], driveMore: 0 });
 });
 
 await test("search: an agent's change is mirrored in the request that made it; a Mac's by the next search; comments are searched, a move rewrites nothing, and what cannot be mirrored is said", async () => {
@@ -12110,6 +12112,7 @@ await test("drive: an upload is a new file — started, its bytes piped to R2 un
       createdBy: SHERIN.memberId,
       createdAt: LOGO.at,
       description: "",
+      tags: [],
       thumb: { state: "self" },
       seen: 1,
     },
@@ -14498,6 +14501,171 @@ await test("drive comments: a mention is the documents' notification — a `ment
   assert.deepEqual(rows(), []);
 });
 
+await test("drive tags: a file's tags are rows of the documents' `tags` and its description is its own — set by a route that is not an edit, held to the list as a note's are, a person put in one told once; kept through a delete, a restore and a move, gone with the purge, and never touched by the documents' catch-up", async () => {
+  db.run("DELETE FROM notifications");
+  const was = storedManifest().tags ?? [];
+  await macTags([...TAGS, { name: "Owner", values: [], kind: "person" }]);
+  const dir = await mkdir(owner, "", `Tagged ${Date.now()}`);
+  const mark = await putFile(owner, dir.id, "zebramark.svg", "<svg/>");
+  const shot = await putFile(owner, dir.id, "shot.png", "IMG");
+  const memo = await putFile(owner, dir.id, "memo.txt", "memo");
+  const tagsOf = (id) => db.rows("SELECT space_id, name, value, member FROM tags WHERE fid = ? ORDER BY name", id);
+  const textOf = (id) => db.rows("SELECT space_id, signature, folded FROM search_text WHERE fid = ?", id);
+  const setTags = (set, ask = owner, id = mark.id) => ask(`/files/${id}/tags`, { method: "POST", body: { set } });
+  const maya = MAYA.member.id;
+
+  // Version 1 wrote its words for search: its name.
+  assert.deepEqual(textOf(mark.id), [{ space_id: "", signature: null, folded: "zebramark.svg\n" }]);
+  assert.deepEqual(mark.tags, [], "every file answers its tags");
+
+  // A description: trimmed, its newlines kept, and no edit — the version, who and when stay.
+  const described = await owner(`/files/${mark.id}`, { method: "PATCH", body: { description: "  The Mark\r\nfor print  " } });
+  assert.equal(described.status, 200, described.text);
+  assert.equal(described.json.file.description, "The Mark\nfor print");
+  assert.deepEqual([described.json.file.version, described.json.file.at, described.json.file.by], [mark.version, mark.at, mark.by]);
+  assert.deepEqual(textOf(mark.id), [{ space_id: "", signature: null, folded: "zebramark.svg\nthe mark\nfor print" }]);
+  const long = await owner(`/files/${mark.id}`, { method: "PATCH", body: { description: "x".repeat(1_042) } });
+  assert.equal(long.status, 400);
+  assert.equal(long.json.error, "A description is at most 1,000 characters; this one has 1,042.");
+  assert.equal((await owner(`/files/${mark.id}`)).json.file.description, "The Mark\nfor print", "said wrong, nothing changed");
+
+  // Tags: as the list spells them, held to it, never an automatic one.
+  const set = await setTags([{ name: "STATUS", value: "done" }, { name: "priority", value: "p1" }]);
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(set.json.file.tags, [
+    { name: "status", value: "Done", known: true },
+    { name: "priority", value: "p1", known: true },
+  ]);
+  assert.equal(set.json.told, undefined);
+  assert.deepEqual([set.json.file.version, set.json.file.at], [mark.version, mark.at], "tagging is no edit");
+  for (const [bad, code] of [
+    [[{ name: "nope", value: "x" }], "no_tag"],
+    [[{ name: "status", value: "Maybe" }], "tag_value"],
+    [[{ name: "created", value: "2026-01-01" }], undefined],
+  ]) {
+    const refused = await setTags(bad);
+    assert.equal(refused.status, 400, refused.text);
+    if (code) assert.equal(refused.json.code, code, refused.text);
+  }
+  assert.equal((await setTags("status")).status, 400);
+
+  // A person tag: by name or the app's pick; told once, with the file's name.
+  const put = await setTags([{ name: "owner", value: "maya chen" }]);
+  assert.equal(put.status, 200, put.text);
+  assert.deepEqual(put.json.told, [maya]);
+  assert.deepEqual(put.json.file.tags.at(-1), { name: "Owner", value: "Maya Chen", known: true, person: maya });
+  assert.deepEqual(tagsOf(mark.id).find((t) => t.name === "owner"), { space_id: "", name: "owner", value: "Maya Chen", member: maya });
+  assert.equal((await setTags([{ name: "Owner", value: "Maya Chen", person: maya }])).json.told, undefined, "the same again tells nobody");
+  const told = (await notified(MAYA.token, "d-maya")).notifications.filter((n) => n.file === mark.id);
+  assert.deepEqual(told.map(plain), [{ kind: "tagged", actor: SHERIN.memberId, space: "", file: mark.id, name: "zebramark.svg", tag: "Owner", read: false }]);
+  assert.equal((await setTags([{ name: "owner", value: "Nobody Here" }])).status, 400);
+
+  // Removed with null; the rest stay.
+  const removed = await setTags([{ name: "priority", value: null }]);
+  assert.deepEqual(removed.json.file.tags.map((t) => t.name), ["status", "Owner"]);
+  assert.deepEqual(tagsOf(mark.id).map((t) => t.name), ["owner", "status"]);
+
+  // Search: the whole Drive, or a folder and beneath.
+  const search = (query) => call(`/api/drive/search?${query}`, { token: OWNER });
+  const names = (res) => res.json.files.map((f) => f.name);
+  const byText = await search("q=zebramark");
+  assert.equal(byText.status, 200, byText.text);
+  assert.deepEqual(names(byText), ["zebramark.svg"]);
+  assert.deepEqual(byText.json.files[0].trail, [{ id: dir.id, name: dir.name }]);
+  assert.equal(byText.json.files[0].inName, true);
+  const inWords = (await search("q=print")).json.files[0];
+  assert.deepEqual([inWords.name, inWords.inName, inWords.line], ["zebramark.svg", undefined, "for print"]);
+  assert.deepEqual(names(await search(`where=${encodeURIComponent("status:Done")}`)), ["zebramark.svg"]);
+  assert.deepEqual((await search(`where=${encodeURIComponent("status:Done")}`)).json.where, [{ name: "status", value: "Done" }]);
+  assert.deepEqual(names(await search(`in=:${dir.id}&kind=image`)), ["shot.png"]);
+  assert.deepEqual(names(await search(`in=:${dir.id}&type=TXT`)), ["memo.txt"]);
+  assert.deepEqual(names(await search(`in=:${dir.id}&sort=-name`)), ["zebramark.svg", "shot.png", "memo.txt"]);
+  const page = await search(`in=:${dir.id}&limit=1`);
+  assert.deepEqual([names(page), page.json.more], [["memo.txt"], 2]);
+  assert.deepEqual([names(await search(`in=:${dir.id}&limit=1&after=1`)), (await search(`in=:${dir.id}&limit=1&after=2`)).json.more], [["shot.png"], 0]);
+  const none = await search("q=");
+  assert.equal(none.status, 400);
+  assert.equal(none.json.error, "Say what to search for.");
+  assert.equal((await search("in=:g-000000000000")).status, 404);
+  assert.equal((await search("kind=sculpture")).status, 400);
+  const dana = driveIn(DANA.token, `p-${DANA.member.id.slice(2)}`);
+  await putFile(dana, "", "zebraprivate.txt", "hers");
+  assert.deepEqual(names(await search("q=zebraprivate")), [], "only what the caller can open");
+  assert.deepEqual((await call("/api/drive/search?q=zebraprivate", { token: DANA.token })).json.files.map((f) => f.name), ["zebraprivate.txt"]);
+
+  // A browser's search answers both, or one.
+  const web = await browser(`/api/web/search?q=zebramark`, { cookie: WEB });
+  assert.ok(web.status === 200 || web.status === 202, web.text);
+  if (web.status === 200) assert.deepEqual(web.json.drive.map((f) => f.name), ["zebramark.svg"]);
+  const webDrive = await browser(`/api/web/search?q=zebramark&only=drive`, { cookie: WEB });
+  assert.equal(webDrive.status, 200, webDrive.text);
+  assert.deepEqual([webDrive.json.results, webDrive.json.drive.map((f) => f.name), webDrive.json.driveMore], [[], ["zebramark.svg"], 0]);
+  assert.deepEqual((await browser(`/api/web/search?q=zz&kind=image&space=`, { cookie: WEB })).json.results, []);
+
+  // An agent: ls narrowed, tag, describe and search.
+  const bot = agentDriveAs(DRIVE_BOT);
+  const at = `Library/${dir.name}`;
+  const ls = await bot(`/ls?dir=${encodeURIComponent(at)}${where("status:Done")}`);
+  assert.equal(ls.status, 200, ls.text);
+  assert.deepEqual(ls.json.files.map((f) => f.path), [`${at}/zebramark.svg`]);
+  assert.deepEqual(ls.json.files[0].tags.map((t) => [t.name, t.value]), [["status", "Done"], ["Owner", "Maya Chen"]]);
+  assert.deepEqual((await bot(`/ls?dir=${encodeURIComponent(at)}&kind=image`)).json.files.map((f) => f.name), ["shot.png"]);
+  const dry = await bot("/tag", { method: "POST", body: { path: `${at}/memo.txt`, set: { status: "Doing", owner: "Maya Chen" }, dryRun: true } });
+  assert.equal(dry.status, 200, dry.text);
+  assert.deepEqual([dry.json.dryRun, dry.json.told], [true, ["Maya Chen"]]);
+  assert.deepEqual(tagsOf(memo.id), [], "a dry run sets nothing");
+  const tagged = await bot("/tag", { method: "POST", body: { path: `${at}/memo.txt`, set: { status: "Doing" } } });
+  assert.deepEqual([tagged.json.path, tagged.json.set, tagged.json.removed], [`${at}/memo.txt`, ["status"], []]);
+  const desc = await bot("/describe", { method: "POST", body: { path: `${at}/memo.txt`, description: "Notes from the kickoff" } });
+  assert.deepEqual([desc.status, desc.json.description], [200, "Notes from the kickoff"]);
+  const info = await bot(`/info?path=${encodeURIComponent(`${at}/memo.txt`)}`);
+  assert.deepEqual([info.json.file.description, info.json.file.tags.map((t) => t.value)], ["Notes from the kickoff", ["Doing"]]);
+  const agentSearch = await as(DRIVE_BOT)("/api/agent/search?q=kickoff&only=drive");
+  assert.equal(agentSearch.status, 200, agentSearch.text);
+  assert.deepEqual(agentSearch.json.drive.map((f) => f.path), [`${at}/memo.txt`]);
+
+  // The documents' catch-up never touches a Drive file's rows.
+  const rowsNow = JSON.stringify([tagsOf(mark.id), textOf(mark.id)]);
+  await browser(`/api/web/doc?path=${encodeURIComponent("tagged again/Note.md")}`, { method: "PUT", cookie: WEB, body: { md: { text: "---\nstatus: Done\n---\nzebramark\n", ifRev: null } } });
+  for (let round = 0; round < 40 && (await browser("/api/web/search?q=zebramark&only=docs", { cookie: WEB })).status === 202; round += 1);
+  assert.equal(JSON.stringify([tagsOf(mark.id), textOf(mark.id)]), rowsNow);
+  assert.ok(!(await browser("/api/web/search?q=zebramark&only=docs", { cookie: WEB })).json.results.some((r) => r.fid === mark.id), "nor reads them");
+  await browser("/api/web/folder?path=tagged%20again", { method: "DELETE", cookie: WEB });
+
+  // A renamed tag's value, in every section at once.
+  assert.equal((await call("/api/drive/tags/rename", { method: "POST", token: OWNER, body: { name: "status", value: "Done", toValue: "Finished" } })).status, 204);
+  assert.equal(tagsOf(mark.id).find((t) => t.name === "status").value, "Finished");
+  assert.equal((await call("/api/drive/tags/rename", { method: "POST", token: OWNER, body: { name: "status", value: "Finished", toValue: "Done" } })).status, 204);
+
+  // Kept through a delete and a restore; searched only while live; renamed with the file.
+  assert.equal((await owner(`/files/${mark.id}`, { method: "DELETE" })).status, 200);
+  assert.deepEqual(names(await search("q=zebramark")), []);
+  assert.equal(JSON.stringify([tagsOf(mark.id), textOf(mark.id)]), rowsNow);
+  assert.equal((await owner(`/files/${mark.id}/restore`, { method: "POST" })).status, 200);
+  assert.deepEqual(names(await search("q=zebramark")), ["zebramark.svg"]);
+  assert.equal((await owner(`/files/${mark.id}`, { method: "PATCH", body: { name: "emblem.svg" } })).status, 200);
+  assert.equal(textOf(mark.id)[0].folded, "emblem.svg\nthe mark\nfor print");
+
+  // Moved to another section with the file, and back.
+  assert.equal((await owner(`/files/${mark.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } })).status, 200);
+  assert.deepEqual([...new Set([...tagsOf(mark.id), ...textOf(mark.id)].map((r) => r.space_id))], [BOARD.id]);
+  assert.equal((await owner(`/folders/${dir.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } })).status, 200);
+  assert.deepEqual([...new Set([...tagsOf(memo.id), ...textOf(memo.id)].map((r) => r.space_id))], [BOARD.id], "a folder takes its files' rows");
+  const board = driveIn(OWNER, BOARD.id);
+  assert.equal((await board(`/folders/${dir.id}/move`, { method: "POST", body: { to: { space: "", folder: "" } } })).status, 200);
+  assert.deepEqual([...new Set(textOf(memo.id).map((r) => r.space_id))], [""]);
+
+  // The purge takes them.
+  assert.equal((await board(`/files/${mark.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(BOARD.id, 31 * DAY);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", mark.id), 0);
+  assert.deepEqual([tagsOf(mark.id), textOf(mark.id)], [[], []]);
+  assert.deepEqual(db.rows("SELECT kind FROM notifications WHERE file_id = ?", mark.id), []);
+  await owner(`/folders/${dir.id}`, { method: "DELETE" });
+  await macTags(was);
+});
+
 await test("drive: a request costs what it touches — every query of every route reads by an index: no walk of a drive_ table, only the folder tree by its section alone, and only the storage view over a section's versions", async () => {
   const bot = agentDriveAs(DRIVE_BOT);
   const commenter = agentDriveAs(await addAgent("Plan commenter", ["read", "comment"]));
@@ -14519,6 +14687,8 @@ await test("drive: a request costs what it touches — every query of every rout
   const kitLogos = db.value("SELECT id FROM drive_folders WHERE space_id = ? AND name = 'Logos'", KIT.id);
   const driveShare = (item) => call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item, members: [ELI.member.id] } });
   let n = 0;
+  const tagsWere = storedManifest().tags ?? [];
+  await macTags([...TAGS, { name: "Owner", values: [], kind: "person" }]);
   const routes = {
     "folders": () => owner("/folders"),
     "new folder": () => owner("/folders", { method: "POST", body: { parent: folder.id, name: `f${(n += 1)}` } }),
@@ -14697,6 +14867,22 @@ await test("drive: a request costs what it touches — every query of every rout
       await eliBot(`/item?path=${encodeURIComponent(`Shared with me/${kitName}/Logos`)}`, { method: "DELETE" });
       return eliBot("/restore", { method: "POST", body: { id: kitLogos } });
     },
+    // Tags, descriptions and search.
+    "describe": () => owner(`/files/${LOGO.id}`, { method: "PATCH", body: { description: `The mark ${(n += 1)}` } }),
+    "tags": () => owner(`/files/${LOGO.id}/tags`, { method: "POST", body: { set: [{ name: "status", value: (n += 1) % 2 ? "Done" : "Todo" }] } }),
+    "tags, a person": () => owner(`/files/${LOGO.id}/tags`, { method: "POST", body: { set: [{ name: "Owner", value: (n += 1) % 2 ? "Maya Chen" : null }] } }),
+    "search": () => call(`/api/drive/search?q=logo${where("status:Done")}`, { token: OWNER }),
+    "search, a folder by a tag": () => call(`/api/drive/search?in=${encodeURIComponent(`:${BRAND.id}`)}&sort=-status`, { token: OWNER }),
+    "search, a kind": () => call("/api/drive/search?kind=image&sort=-edited&limit=2&after=1", { token: OWNER }),
+    "search, by who": () => call(`/api/drive/search?type=svg${where("created by:me")}`, { token: OWNER }),
+    "web search, the Drive": () => browser("/api/web/search?q=logo&only=drive", { cookie: WEB }),
+    "agent ls, narrowed": () => bot(`/ls?dir=Library&deep=1${where("status:Done")}&sort=edited`),
+    "agent ls, a kind": () => bot("/ls?dir=Library/Brand&kind=image&type=png"),
+    "agent tag": () => bot("/tag", { method: "POST", body: { path: "Library/Brand/guide.pdf", set: { status: (n += 1) % 2 ? "Doing" : null } } }),
+    "agent describe": () => bot("/describe", { method: "POST", body: { path: "Library/Brand/guide.pdf", description: `Guide ${(n += 1)}` } }),
+    "agent search, the Drive": () => as(DRIVE_BOT)("/api/agent/search?q=guide&only=drive"),
+    "a tag's value renamed": () =>
+      call("/api/drive/tags/rename", { method: "POST", token: OWNER, body: (n += 1) % 2 ? { name: "status", value: "Done", toValue: "Doing" } : { name: "status", value: "Doing", toValue: "Done" } }),
     "storage": () => call("/api/drive/storage", { token: OWNER }),
     // Thumbnails: made after a commit, with what waits beside it; served; taken by the sweep.
     "thumbnails, made after a commit": async () => {
@@ -14778,6 +14964,7 @@ await test("drive: a request costs what it touches — every query of every rout
   } finally {
     db.ran = null;
   }
+  await macTags(tagsWere);
   assert.ok(statements.size >= 40, `every kind of statement the Drive makes was planned: ${statements.size}`);
 });
 

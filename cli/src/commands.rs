@@ -362,7 +362,7 @@ const COMPARE: &[&str] = &["<=", ">=", "!=", "<", ">", "="];
 /// before the value (`due:<=friday`); a tag's name alone for any value. A
 /// tag's name holds none of `<>!=`, so the first of them ends it. Words of a
 /// day are the domain's to read, on this machine's day (`today_query`).
-fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
+pub(crate) fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
     args.values("where")
         .iter()
         .map(|w| {
@@ -387,13 +387,13 @@ fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
 }
 
 /// This machine's day, for a request that may hold words of a day.
-fn today_query() -> String {
+pub(crate) fn today_query() -> String {
     local_day(now_ms()).unwrap_or_default()
 }
 
 /// What a request with `--where` adds: the day its words of a day are read
 /// on, and the zone a day against Created or Edited is that whole day in.
-fn day_query<'a>(query: &mut Vec<(&'a str, &'a str)>, today: &'a str, zone: &'a Option<String>) {
+pub(crate) fn day_query<'a>(query: &mut Vec<(&'a str, &'a str)>, today: &'a str, zone: &'a Option<String>) {
     query.push(("today", today));
     if let Some(zone) = zone {
         query.push(("zone", zone.as_str()));
@@ -429,7 +429,7 @@ fn fact_line(v: &Value, created: bool) -> String {
 
 /// What `--where` asked for, as the worker said it back: "status: Doing,
 /// due on or before 2026-12-18 and a priority".
-fn where_words(v: &Value) -> String {
+pub(crate) fn where_words(v: &Value) -> String {
     let said: Vec<String> = v["where"]
         .as_array()
         .into_iter()
@@ -1465,7 +1465,15 @@ pub fn links(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 
 pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let wheres = wheres(args)?;
-    if args.positionals.is_empty() && wheres.is_empty() {
+    let (kind, ext) = (args.value("kind"), args.value("type").map(|t| t.trim_start_matches('.')));
+    let (docs, drive) = (args.has("docs"), args.has("drive") || kind.is_some() || ext.is_some());
+    if args.has("docs") && args.has("drive") {
+        return Err(Failure::usage("--docs and --drive each keep to one; say neither for both"));
+    }
+    if docs && drive {
+        return Err(Failure::usage("--kind and --type are a Drive file's: they take no --docs"));
+    }
+    if args.positionals.is_empty() && wheres.is_empty() && kind.is_none() && ext.is_none() {
         return Err(Failure::usage("say what to search for — doklin search <text>, or --where <tag>=<value>"));
     }
     // `doklin search boat ships` means the phrase, quoted or not.
@@ -1483,20 +1491,38 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("limit", limit));
     }
     query.extend(wheres.iter().map(|w| ("where", w.as_str())));
+    if docs {
+        query.push(("only", "docs"));
+    } else if drive {
+        query.push(("only", "drive"));
+    }
+    if let Some(kind) = kind {
+        query.push(("kind", kind));
+    }
+    if let Some(ext) = ext {
+        query.push(("type", ext));
+    }
     let (today, zone) = (today_query(), local_zone());
     if !wheres.is_empty() {
         day_query(&mut query, &today, &zone);
     }
     let said = Cell::new(false);
     let v = FOUND.all(&query, |q| indexed(&s, ctx, "search", q, "search index", &said))?;
-    // A worker from before tags searches the text alone, and says nothing of them.
-    if !wheres.is_empty() && v.get("where").is_none() {
+    // A worker from before tags searches the text alone, and says nothing of them;
+    // one from before the Drive's search says nothing of the Drive.
+    if (!wheres.is_empty() && v.get("where").is_none()) || (drive && v.get("drive").is_none()) {
         return Err(too_old(s.ws.domain()));
     }
 
     ctx.answer(&v, || {
         let results = v["results"].as_array().cloned().unwrap_or_default();
+        let files = v["drive"].as_array().cloned().unwrap_or_default();
+        let more = v["driveMore"].as_u64().unwrap_or(0) as usize;
         let mut lines = Vec::new();
+        let both = !results.is_empty() && !files.is_empty();
+        if both {
+            lines.push("Documents".to_string());
+        }
         for r in &results {
             let html = if text(r, "version") == "html" { " (html)" } else { "" };
             // Where it was found, when no line shows it.
@@ -1519,22 +1545,50 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             }
         }
         let total = v["total"].as_u64().unwrap_or(0) as usize;
-        lines.push(if total == 0 && query_text.is_empty() {
-            format!("No document has {}.", where_words(&v))
-        } else if total == 0 && !wheres.is_empty() {
+        let nothing = if query_text.is_empty() && kind.is_none() && ext.is_none() {
+            format!("No document{} has {}.", if docs { "" } else { " or Drive file" }, where_words(&v))
+        } else if query_text.is_empty() {
+            "No Drive file is of that kind or type.".to_string()
+        } else if !wheres.is_empty() {
             format!("Nothing with {} has \"{}\" in its name or its text.", where_words(&v), query_text)
-        } else if total == 0 {
-            format!("Nothing has \"{}\" in its name or its text.", query_text)
-        } else if v.get("truncated").is_some() {
-            // Not "the first": where much is shared, these are the first of each request's.
-            format!(
-                "{} match; {} of them are shown — narrow it with --in <folder>, or raise --limit.",
-                plural(total, "document", "documents"),
-                results.len()
-            )
         } else {
-            format!("{}.", plural(total, "document", "documents"))
-        });
+            format!("Nothing has \"{}\" in its name or its text.", query_text)
+        };
+        if total == 0 && files.is_empty() {
+            lines.push(nothing);
+        } else if total > 0 {
+            lines.push(if v.get("truncated").is_some() {
+                // Not "the first": where much is shared, these are the first of each request's.
+                format!(
+                    "{} match; {} of them are shown — narrow it with --in <folder>, or raise --limit.",
+                    plural(total, "document", "documents"),
+                    results.len()
+                )
+            } else {
+                format!("{}.", plural(total, "document", "documents"))
+            });
+        }
+        if !files.is_empty() {
+            if both {
+                lines.push(String::new());
+                lines.push("Drive".to_string());
+            }
+            for f in &files {
+                lines.push(format!("{} · {}", text(f, "path"), crate::drive::version_row(f, f["version"].as_u64().unwrap_or(0))));
+                if let Some(line) = f.get("line").and_then(Value::as_str) {
+                    lines.push(format!("  {}", line));
+                }
+            }
+            lines.push(if more > 0 {
+                format!(
+                    "{} match; {} of them are shown — narrow it with --in <folder>, --kind or --type, or raise --limit.",
+                    plural(files.len() + more, "Drive file", "Drive files"),
+                    files.len()
+                )
+            } else {
+                format!("{}.", plural(files.len(), "Drive file", "Drive files"))
+            });
+        }
         let skipped = strings(&v["notSearched"]);
         if !skipped.is_empty() {
             lines.push(format!("Too large to search: {}.", skipped.join(", ")));

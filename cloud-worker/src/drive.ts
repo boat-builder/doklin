@@ -22,8 +22,11 @@
 //   GET    D/deleted[?after=]        {folders, files, next?}: Recently deleted, newest first
 //   GET    D/files/<id>              {file, trail, usedIn, usedInMore?, links}: usedIn = the documents
 //                                    the caller can open that link to it (driveUsedIn.ts)
-//   PATCH  D/files/<id>              {name?, folder?} → {file, links?}: rename, or move inside the
-//                                    section; links = the first round of a rename's links (driveUsedIn.ts)
+//   PATCH  D/files/<id>              {name?, folder?, description?} → {file, links?}: rename, or move
+//                                    inside the section; links = the first round of a rename's links
+//                                    (driveUsedIn.ts); description its new one (driveTags.ts)
+//   POST   D/files/<id>/tags         {set: [{name, value | null, person?}], today?} → {file, told?}: its
+//                                    tags set or removed, whom it newly put in a person tag told (driveTags.ts)
 //   DELETE D/files/<id>              {file}, in Recently deleted
 //   POST   D/files/<id>/restore      {file, rest?}
 //   POST   D/files/<id>/move         {to: {space, folder}} → {file}: to another section
@@ -81,6 +84,7 @@ import {
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
 import { listThreads, pickedOf, removeThread, resolveThread, writeComment } from "./driveComments";
 import { moveFile, moveFolder } from "./driveMoves";
+import { describeFile, descriptionOf, setOf, setTags } from "./driveTags";
 import { driveWords, personSections, usedInOf, wordsAfterRename } from "./driveUsedIn";
 import { sharesIn } from "./driveShares";
 import { servePreview } from "./driveThumbs";
@@ -91,6 +95,7 @@ import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE } from "./layout";
 import { HASH_RE } from "./members";
 import { pushAfter } from "./push";
+import { readTagList } from "./tagList";
 import { dbOf } from "./workspace";
 
 /** A person, as who has the words of links written: their own device's
@@ -180,7 +185,10 @@ export async function handleDrive(
   section: DriveSection,
   open: OpenSection,
 ): Promise<Response> {
-  const answer = await route(request, env, ctx, url, rest, { id: auth.memberId, person: auth.memberId }, section, open, auth);
+  // The tag list a file's tags are shown by: read for whatever may answer a file.
+  const bare = (rest[0] === "files" && (rest[2] === "bytes" || rest[2] === "preview")) || (rest[0] === "uploads" && rest[2] === "parts") || rest[0] === "seen";
+  const tags = bare ? [] : await readTagList(env);
+  const answer = await route(request, env, ctx, url, rest, { id: auth.memberId, person: auth.memberId, tags }, section, open, auth);
   return answer instanceof Refusal ? refuse(answer) : answer;
 }
 
@@ -322,9 +330,21 @@ async function route(
         if (!body) return badBody();
         const folder = body.folder === undefined ? undefined : folderOf(body.folder);
         if (folder instanceof Refusal) return folder;
+        // A description alone, or with a rename: said wrong, nothing is changed.
+        const described = body.description === undefined ? undefined : descriptionOf(body.description);
+        if (described instanceof Refusal) return described;
+        if (described !== undefined && body.name === undefined && folder === undefined) {
+          const done = await describeFile(db, section, caller, id, described);
+          return done instanceof Refusal ? done : json({ file: toFile(done, caller) });
+        }
         const before = body.name === undefined ? null : await fileById(db, section, caller, id);
-        const placed = await placeFile(db, section, caller, id, { name: body.name, folder });
+        let placed = await placeFile(db, section, caller, id, { name: body.name, folder });
         if (placed instanceof Refusal) return placed;
+        if (described !== undefined) {
+          const done = await describeFile(db, section, caller, id, described);
+          if (done instanceof Refusal) return done;
+          placed = done;
+        }
         // A rename's first round of the words of the links around it.
         if (!before || before.name === placed.name) return json({ file: toFile(placed, caller) });
         const links = await wordsAfterRename(relinkerOf(auth), await personSections(env, auth), id, section.space, before.name, placed.name);
@@ -343,6 +363,18 @@ async function route(
         ...(used?.more ? { usedInMore: true } : {}),
         links: await listLinks(db, section, id),
       });
+    }
+
+    if (sub === "tags") {
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const set = setOf(body.set);
+      if (set instanceof Refusal) return set;
+      const done = await setTags(env, db, section, caller, id, set, { today: body.today, me: auth.memberId });
+      if (done instanceof Refusal) return done;
+      if (done.toldIds.length > 0) await pushAfter({ env, ctx }, { actor: caller.id, ids: done.toldIds });
+      return json({ file: toFile(done.file, caller), ...(done.told.length > 0 ? { told: done.told } : {}) });
     }
 
     if (sub === "restore") {

@@ -283,8 +283,10 @@ const TOLD_CTE = `WITH RECURSIVE chain(id) AS (
 
 /** A mention on a Drive file: the file's section and id, who wrote it (a
  *  person's id or an agent's), the person writing (null for an agent), and
- *  whom it mentions, by member id. */
-export type FileMention = { space: string; file: string; actor: string; writer: string | null; people: readonly string[] };
+ *  whom it mentions, by member id. Or, with `tag`, whom a change newly put
+ *  in that person tag of the file (driveTags.ts): a `tagged` row each, by
+ *  the same rules. */
+export type FileMention = { space: string; file: string; actor: string; writer: string | null; people: readonly string[]; tag?: string };
 
 const toldBinds = (m: FileMention): unknown[] => [m.space, JSON.stringify([...new Set(m.people)].filter((p) => MEMBER_ID_RE.test(p))), m.writer ?? ""];
 
@@ -294,9 +296,10 @@ const toldBinds = (m: FileMention): unknown[] => [m.space, JSON.stringify([...ne
  *  mentions nobody. */
 export function tellOfFile(db: D1Database, m: FileMention, now: number): D1PreparedStatement[] {
   if (m.people.length === 0) return [];
-  // Both bind the section as ?1, the people as ?2, the writer as ?3, the actor as ?4, the file as ?5 and the clock as ?6.
-  const binds = [...toldBinds(m), m.actor, m.file, now];
-  const SAME = "n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?4 AND n.file_id = ?5";
+  // Both bind the section as ?1, the people as ?2, the writer as ?3, the actor as ?4, the file as ?5, the
+  // clock as ?6, the kind as ?7 and a `tagged` one's tag as ?8 ('' for a mention).
+  const binds = [...toldBinds(m), m.actor, m.file, now, m.tag === undefined ? "mention" : "tagged", m.tag ?? ""];
+  const SAME = "n.read_at IS NULL AND n.kind = ?7 AND n.actor = ?4 AND n.file_id = ?5 AND coalesce(n.tag, '') = ?8";
   return [
     db
       .prepare(
@@ -309,8 +312,8 @@ export function tellOfFile(db: D1Database, m: FileMention, now: number): D1Prepa
     db
       .prepare(
         `${TOLD_CTE}
-         INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
-         SELECT t.id, 'mention', ?4, ?1, ?5, ?6 FROM told t
+         INSERT INTO notifications (member_id, kind, actor, space_id, file_id, tag, at)
+         SELECT t.id, ?7, ?4, ?1, ?5, nullif(?8, ''), ?6 FROM told t
           WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.member_id = t.id AND ${SAME})
          RETURNING id, member_id`,
       )

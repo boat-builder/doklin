@@ -35,7 +35,8 @@ Reading
   ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
   info <doc>                   a document's versions, tags, comments, link and public addresses
   read <doc>                   a document's text              [--md|--html] [--clean] [-o file]
-  search <text>                documents by name or text      [--in folder] [--limit n] [--where tag=value]
+  search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
+                               [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
   links <doc>                  what it links to, and what links to it   [--from|--to]
   comments <doc>               the comment threads on a document
   tags                         the workspace's tags and the values each takes
@@ -292,7 +293,9 @@ In a document, a tag is a line at the top of its markdown, between two --- lines
 `read` shows these lines as they are, and `doklin tag` writes them for you. Any
 other line there is the document's own, never a tag. `ls` and `info` show a
 document's tags. `ls` shows what Doklin's index holds and says when it hasn't read
-the latest changes; --where waits for it."#;
+the latest changes; --where waits for it.
+
+A Drive file takes the same tags: doklin help drive."#;
 
 const PUBLISHING: &str = r#"PUBLISHING
 
@@ -662,7 +665,9 @@ A command that takes a file also takes its link (doklin drive link).
 Looking
   drive ls [folder]             what a folder holds; with no folder, your sections
                                 [--deep] everything beneath   [--deleted] Recently deleted
-  drive info <file>             size, type, who, versions, the documents that use it, links
+                                [--where tag=value] [--kind image] [--type svg] [--sort tag]
+  drive info <file>             size, type, who, versions, tags, description, the documents
+                                that use it, links
   drive versions <file>         every version: number, who, when, size
   drive get <file|folder>       download into the folder you are in   [-o <file|folder/|->]
                                 [--version n] an older one   [--force] replace a local file
@@ -681,6 +686,8 @@ Changing
   drive comment <file> -m "…"   start a thread on a file
   drive reply <file> <thread> -m "…"
   drive resolve <file> <thread> mark a thread done            [--reopen]
+  drive tag <file> <tag>=<value>…   set a file's tags; <tag>= removes one
+  drive describe <file> -m "…"      say what a file is, for people and for search; -m "" clears it
 
 Uploading
   doklin drive put logo.svg Library/Brand/              a new file, version 1
@@ -725,6 +732,31 @@ Links
   tool outside Doklin that has to fetch the file. It is of one version, and is
   shown once: info lists it by its id, never its address again. Make one only
   when asked; `link rm` switches it off.
+
+Tags and descriptions
+  A Drive file takes the workspace's tags as a document does (doklin help tags): the
+  same list, the same values, days and people, the same --where and --sort.
+    doklin drive tag Library/Brand/logo.svg status=Final owner=me
+    doklin drive tag Library/Brand/logo.svg due=friday channel=
+    doklin drive ls Library/Brand --deep --where status=Final --kind image
+    doklin drive ls --deep --where "edited>=monday" --where "edited by=me" --sort -edited
+  A file holds its tags beside it, never inside it: a new version keeps them, and so
+  does a rename or a move. Created and Created by are its first version's, Edited and
+  Edited by its newest's. Tagging or describing a file changes neither, and makes no
+  version.
+  --kind is what a file is: image, vector, pdf, video, audio, design, text, sheet,
+  slides, archive, font or file. --type is its extension. Neither is a tag.
+
+  A description is a sentence or two saying what the file is. People read it under
+  the file's name, and search finds the file by it. Write one when you upload
+  something whose name does not say what it is. Nothing writes it for you.
+    doklin drive describe Library/Brand/logo.svg -m "The primary mark. Blue on light."
+
+  doklin search finds documents and Drive files together: a file by its name, its
+  description and its tags, never by what is inside it.
+    doklin search logo                          both, documents first
+    doklin search logo --drive --kind image     Drive files alone
+    doklin search logo --docs                   documents alone
 
 Who sees it
   A file is seen by whoever sees its section or the shared folder it is in.
@@ -914,7 +946,7 @@ fn options_of(command: &str) -> &'static str {
             "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --md, --html   which version the words are in (default: the markdown, or the one the name's extension picks)"
         }
         "search" => {
-            "  --in <folder>  only under this folder\n  --limit <n>    how many documents to show (default 20, at most 30). Where much is\n                 shared the search takes several requests, and shows that many of each\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's, Created's or Edited's <, <=, > and >= a day\n                 before or after one. Repeat it for several. With no text, every\n                 document that has them"
+            "  --in <folder>  only under this folder\n  --limit <n>    how many documents to show (default 20, at most 30). Where much is\n                 shared the search takes several requests, and shows that many of each\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's, Created's or Edited's <, <=, > and >= a day\n                 before or after one. Repeat it for several. With no text, every\n                 document that has them\n  --docs         documents alone\n  --drive        Drive files alone, by name and description\n  --kind <k>     Drive files of a kind: image, vector, pdf, video, audio, design, text,\n                 sheet, slides, archive, font or file (means --drive)\n  --type <ext>   Drive files with that extension (means --drive)"
         }
         "links" => "  --from         only what the document links to\n  --to           only the documents that link to it",
         "publish" => {
@@ -926,6 +958,11 @@ fn options_of(command: &str) -> &'static str {
         "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags); for a date tag a\n                 day: 2026-12-20, today, friday or \"dec 20\"; for a person tag a\n                 person's name, or me (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
         "tags" => "  --date         add <tag> --date: a tag that takes a day\n  --person       add <tag> --person: a tag that takes a person",
         "drive comment" | "drive reply" => "  -m \"…\"         the comment; @ and a person's name mentions them\n  --dry-run      say what would happen",
+        "drive ls" => {
+            "  --deep         everything beneath the folder; with no folder, the whole Drive\n  --deleted      a section's Recently deleted\n  --where <tag>=<value>\n                 only files with that tag, as doklin ls takes it. Repeat it for several\n  --kind <k>     only files of a kind: image, vector, pdf, video, audio, design, text,\n                 sheet, slides, archive, font or file\n  --type <ext>   only files with that extension\n  --sort <tag>   in the order of the tag's value, or of Created, Edited, name or size;\n                 -<tag> the other way"
+        }
+        "drive tag" => "  <tag>=<value>  a value the tag lists, as doklin tag takes it (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
+        "drive describe" => "  -m \"…\"         what the file is; -m \"\" clears it\n  --dry-run      say what would happen",
         "drive resolve" => "  --reopen       make a resolved thread open again\n  --dry-run      say what would happen",
         "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --dry-run      say what would happen",
         _ => "",

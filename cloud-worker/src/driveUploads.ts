@@ -48,6 +48,7 @@ import {
 import { bucketOf } from "./driveBytes";
 import { removeLetGo } from "./driveSweep";
 import { pendingWrite, thumbAfter } from "./driveThumbs";
+import { textRow } from "./driveTags";
 import { extOf } from "./driveTypes";
 import type { Env } from "./env";
 import { driveKey } from "./layout";
@@ -586,6 +587,8 @@ export async function commitUpload(
       deleted_by: null,
       deleted_with: null,
       seen: caller.person === null ? null : n,
+      // A new version keeps the file's tags.
+      tags: base?.tags ?? null,
       ...thumbCols,
     };
     const answer: Committed = {
@@ -628,6 +631,8 @@ export async function commitUpload(
                       WHERE space_id = ?1 AND id = ?2`,
                   )
                   .bind(section.space, fileId, file.folder, name, file.name_key, file.ext, caller.id, now),
+                // Under a "Keep both" name, perhaps: what search finds it by.
+                textRow(db, section.space, fileId, name, file.description),
               ]
             : []),
         ]
@@ -641,6 +646,8 @@ export async function commitUpload(
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?11, ?10, ?11, '', ?10, ?11)`,
             )
             .bind(section.space, fileId, file.folder, name, file.name_key, file.ext, id, row.size, sha256, caller.id, now),
+          // What search finds it by: its name, and no description yet.
+          textRow(db, section.space, fileId, name, ""),
         ];
     try {
       await db.batch([

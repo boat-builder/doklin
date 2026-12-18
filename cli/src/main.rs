@@ -135,9 +135,9 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "search",
-        usage: "doklin search <text> [--in <folder>] [--limit <n>] [--where <tag>=<value>]…",
-        about: "Documents whose name or text holds the text, whatever its case — named ones first, with the matching lines. --where only those with that tag, as in ls (status!=Done, due<today); with no text, every one that has it. With no --in, everywhere this agent can see.",
-        accepts: Accepts { values: &["in", "limit", "where"], switches: &[] },
+        usage: "doklin search <text> [--in <folder>] [--limit <n>] [--where <tag>=<value>]… [--docs | --drive] [--kind k] [--type ext]",
+        about: "Documents whose name or text holds the text, whatever its case — named ones first, with the matching lines — then Drive files whose name or description holds it. --where only those with that tag, as in ls (status!=Done, due<today); with no text, every one that has it. --docs or --drive keeps to one; --kind and --type are the Drive's. With no --in, everywhere this agent can see.",
+        accepts: Accepts { values: &["in", "limit", "where", "kind", "type"], switches: &["docs", "drive"] },
         run: commands::search,
     },
     Command {

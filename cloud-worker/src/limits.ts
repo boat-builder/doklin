@@ -97,6 +97,8 @@ export const DRIVE_THUMB_SMALL_BYTES = 8000;
 export const DRIVE_SVG_SELF_BYTES = 1_000_000;
 /** The longest comment on a Drive file, in characters. */
 export const DRIVE_COMMENT_CHARS = 10_000;
+/** The longest description of a Drive file, in characters. */
+export const DRIVE_DESC_MAX = 1_000;
 /** Queries to D1 erasing what is over makes, at most: in a run of the daily
  *  sweep, where the shares leave one document's erasing of it for the
  *  documents never filled, and in a `DELETE /api/spaces/<id>` that erases

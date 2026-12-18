@@ -7,7 +7,7 @@
 
 import type { Mount, PublicEntry } from "./manifest";
 import type { Action, PersonRole } from "./roles";
-import type { DocFacts, TagDef } from "../../src/tags";
+import type { DocFacts, TagDef, TagFilter } from "../../src/tags";
 
 /** A row of a section's file list as a device reads it (`GET /api/files`,
  *  syncFiles.ts) and sends it in a change, without `seq`: a file, or — with
@@ -264,6 +264,11 @@ export type SearchAnswer = {
   /** There are sections beyond what one request opens: ask again with
    *  `after` set to this. */
   next?: number;
+  /** The Drive files found, on the first page (no `after`) unless
+   *  `only=docs` (docs/drive-plan.md, *Tags, descriptions and search*), and
+   *  how many matched past them. */
+  drive?: DriveFound[];
+  driveMore?: number;
 };
 
 /** The same, answered `202`: the search's mirror has `pending` documents
@@ -496,10 +501,16 @@ export type DriveFolder = {
   deletedBy?: string;
 };
 
+/** One of a Drive file's tags, in the list's order: named as the list
+ *  spells it, `known` as a note's (`noteTagOf`, src/tags.ts), `person` the
+ *  member id a person tag's row holds. */
+export type DriveTag = { name: string; value: string; known: boolean; person?: string };
+
 /** A Drive file, as its current version is. `space` is "" for Library;
  *  `type` its name's extension; `version` the current version's number;
  *  `seen` the newest version the person asking opened or uploaded (null:
- *  none), absent for an agent. */
+ *  none), absent for an agent. `tags` are its listed tags; the automatic
+ *  four are its own fields (createdAt, createdBy, at, by). */
 export type DriveFile = {
   id: string;
   space: string;
@@ -516,6 +527,7 @@ export type DriveFile = {
   createdBy: string;
   createdAt: number;
   description: string;
+  tags: DriveTag[];
   thumb: DriveThumb;
   seen?: number | null;
   /** Its comment threads that are not resolved; absent when none is. */
@@ -523,6 +535,22 @@ export type DriveFile = {
   deletedAt?: number;
   deletedBy?: string;
 };
+
+/** A Drive file a search found: the folders it is in, in its section;
+ *  `inName` when its name holds the text; `line` the first line of its
+ *  description that holds it. */
+export type DriveFound = DriveFile & { trail: { id: string; name: string }[]; inName?: true; line?: string };
+
+/** `GET /api/drive/search`: a page of what was found, how many matched past
+ *  it, and the filters as they were read. */
+export type DriveSearchAnswer = { files: DriveFound[]; more: number; where: TagFilter[] };
+
+/** One tag a file's `POST D/files/<id>/tags` sets, or removes (`value`
+ *  null): a person tag's person by `person`, the member id the app picked. */
+export type DriveTagSet = { name: string; value: string | null; person?: string };
+
+/** Its answer: the file as it is now, and whom it told, by member id. */
+export type DriveTagged = { file: DriveFile; told?: string[] };
 
 /** What a Drive share shares. */
 export type DriveShareKind = "folder" | "file";

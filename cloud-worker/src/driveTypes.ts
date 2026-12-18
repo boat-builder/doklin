@@ -101,3 +101,14 @@ export function extOf(name: string): string {
 
 /** What the table says of an extension. */
 export const typeOf = (ext: string): Type => TYPES.get(ext) ?? OTHER;
+
+/** Every kind a file can be, in the order the CLI's help says them. */
+export const DRIVE_KINDS: readonly DriveKind[] = ["image", "vector", "pdf", "video", "audio", "design", "text", "sheet", "slides", "archive", "font", "file"];
+
+/** The extensions of a kind, for a search that asks for it (`ext IN …`):
+ *  `file`, which is whatever the table does not name, is every one of the
+ *  table's that is not, with `not`. */
+export function extsOf(kind: DriveKind): { exts: string[]; not: boolean } {
+  if (kind === "file") return { exts: [...TYPES.keys()], not: true };
+  return { exts: [...TYPES].filter(([, t]) => t.kind === kind).map(([ext]) => ext), not: false };
+}

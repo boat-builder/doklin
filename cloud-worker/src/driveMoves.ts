@@ -37,6 +37,7 @@ import {
   type FileRow,
   type FolderRow,
 } from "./driveFiles";
+import { rowsMoved, rowsMovedWith, textRow } from "./driveTags";
 import { extOf } from "./driveTypes";
 import { MAX_PATH_DEPTH } from "./layout";
 import { DRIVE_MAX_FOLDERS } from "./limits";
@@ -119,6 +120,8 @@ export async function moveFile(
         )
         .bind(from.space, id, to.space),
       ...BY_FILE.map((table) => db.prepare(`UPDATE ${table} SET space_id = ?3 WHERE space_id = ?1 AND file = ?2`).bind(from.space, id, to.space)),
+      ...rowsMoved(db, from.space, to.space, JSON.stringify([id])),
+      ...(name === row.name ? [] : [textRow(db, to.space, id, name, row.description)]),
       db
         .prepare(
           `UPDATE drive_files SET space_id = ?3, folder = ?4, name = ?5, name_key = ?6, ext = ?7, placed_by = ?8, placed_at = ?9
@@ -228,6 +231,7 @@ export async function moveFolder(
       ...BY_FILE.map((table) =>
         db.prepare(`${MOVED} UPDATE ${table} SET space_id = ?4 WHERE space_id = ?1 AND file IN (SELECT id FROM moved)`).bind(...sub),
       ),
+      ...rowsMovedWith(db, MOVED, sub),
       db.prepare(`${MOVED} UPDATE drive_files SET space_id = ?4 WHERE space_id = ?1 AND id IN (SELECT id FROM moved)`).bind(...sub),
       db
         .prepare(

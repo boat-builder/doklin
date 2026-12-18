@@ -26,10 +26,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::args::{self, Accepts, Args};
-use crate::commands::{follow_drive_links, mention_words, message, relink_drive, section_words, session, strings, text, Ctx, Session};
+use crate::commands::{
+    day_query, follow_drive_links, mention_words, message, relink_drive, section_words, session, strings, text, today_query, where_words, wheres, Ctx, Session,
+};
 use crate::creds::{config_dir, write_private};
 use crate::http::{not_a_worker, too_old, Body, Client};
-use crate::text::{ago, at_when, list, plural, size, when};
+use crate::text::{ago, at_when, list, local_zone, plural, size, when};
 use crate::{help, Command, Failure};
 
 /// How many parts of one file are sent at once (docs/drive-plan.md,
@@ -42,15 +44,15 @@ const HELD_FILE: &str = "drive-uploads.json";
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "drive ls",
-        usage: "doklin drive ls [folder] [--deep] [--deleted]",
-        about: "What a folder of the Drive holds: its folders, and its files with their versions. With no folder, the sections that have a Drive. --deep lists everything beneath the folder; --deleted a section's Recently deleted, each with its id.",
-        accepts: Accepts { values: &[], switches: &["deep", "deleted"] },
+        usage: "doklin drive ls [folder] [--deep] [--deleted] [--where <tag>=<value>]… [--kind k] [--type ext] [--sort tag]",
+        about: "What a folder of the Drive holds: its folders, and its files with their versions, tags and descriptions. With no folder, the sections that have a Drive. --deep lists everything beneath the folder, and with no folder the whole Drive; --deleted a section's Recently deleted, each with its id. --where, --kind and --type list only the files that have them; --sort orders by a tag, -<tag> the other way.",
+        accepts: Accepts { values: &["where", "kind", "type", "sort"], switches: &["deep", "deleted"] },
         run: ls,
     },
     Command {
         name: "drive info",
         usage: "doklin drive info <file>",
-        about: "A file's size, type, who uploaded it and when, its versions, the documents that use it and its download addresses.",
+        about: "A file's size, type, who uploaded it and when, its versions, tags and description, the documents that use it and its download addresses.",
         accepts: Accepts { values: &[], switches: &[] },
         run: info,
     },
@@ -145,6 +147,20 @@ pub const COMMANDS: &[Command] = &[
         accepts: Accepts { values: &[], switches: &["reopen"] },
         run: resolve,
     },
+    Command {
+        name: "drive tag",
+        usage: "doklin drive tag <file> <tag>=<value>…",
+        about: "Set a file's tags, from the workspace's list as a document's are (doklin help tags); <tag>= removes one. Tagging is no edit: the file's version and who last changed it stay.",
+        accepts: Accepts { values: &[], switches: &[] },
+        run: tag,
+    },
+    Command {
+        name: "drive describe",
+        usage: "doklin drive describe <file> -m \"…\"",
+        about: "Say what a file is, in a sentence or two, for people and for search. -m \"\" clears it. Describing is no edit.",
+        accepts: Accepts { values: &["message"], switches: &[] },
+        run: describe,
+    },
 ];
 
 /// Words people reach for that are another command here.
@@ -165,6 +181,11 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("stat", "info"),
     ("show", "info"),
     ("share", "link"),
+    ("label", "tag"),
+    ("tags", "tag"),
+    ("desc", "describe"),
+    ("description", "describe"),
+    ("note", "describe"),
 ];
 
 /// `doklin drive <verb> …`: everything after `drive`.
@@ -190,6 +211,9 @@ pub fn run(raw: &[String], json: bool) -> Result<(), Failure> {
 }
 
 fn unknown(verb: &str) -> Failure {
+    if matches!(verb, "find" | "search") {
+        return Failure::usage(format!("There is no doklin drive {}. Did you mean doklin search … --drive? (doklin help drive)", verb));
+    }
     match SYNONYMS.iter().find(|(word, _)| *word == verb) {
         Some((word, meant)) => Failure::usage(format!("There is no doklin drive {}. Did you mean doklin drive {}? (doklin help drive)", word, meant)),
         None if verb.starts_with('-') => Failure::usage(format!("Say a command first: doklin drive <command> {}. (doklin help drive)", verb)),
@@ -218,8 +242,22 @@ fn who<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 
 /// A file's or a version's row: `version 5 · 120.0 KB · Maya, 2 h ago`.
-fn version_row(v: &Value, n: u64) -> String {
+pub(crate) fn version_row(v: &Value, n: u64) -> String {
     format!("version {} · {} · {}, {}", n, size(num(v, "size")), who(v, "byName"), ago(num(v, "at")))
+}
+
+/// A file's tags in words, as the list spells them: `status: Final · owner:
+/// Maya Chen`. None when it has none.
+pub(crate) fn tags_line(file: &Value) -> Option<String> {
+    let tags = file["tags"].as_array().filter(|t| !t.is_empty())?;
+    Some(tags.iter().map(|t| format!("{}: {}", text(t, "name"), text(t, "value"))).collect::<Vec<_>>().join(" · "))
+}
+
+/// The lines beneath a file's row: its tags, then its description.
+pub(crate) fn beneath(file: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = tags_line(file).into_iter().map(|t| format!("  {}", t)).collect();
+    lines.extend(text(file, "description").lines().filter(|l| !l.trim().is_empty()).map(|l| format!("  {}", l)));
+    lines
 }
 
 /// The last name of a path.
@@ -559,6 +597,15 @@ fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     args.at_most(1)?;
     let dir = args.positionals.first().map(|d| d.trim_end_matches('/')).unwrap_or("");
     let (deep, deleted) = (args.has("deep"), args.has("deleted"));
+    let wheres = wheres(args)?;
+    let (kind, kind_of, sort) = (args.value("kind"), args.value("type"), args.value("sort"));
+    let narrowed = !wheres.is_empty() || kind.is_some() || kind_of.is_some();
+    if (narrowed || sort.is_some()) && deleted {
+        return Err(Failure::usage("--deleted lists Recently deleted as it is: it takes no --where, --kind, --type or --sort"));
+    }
+    if (narrowed || sort.is_some()) && dir.is_empty() && !deep {
+        return Err(Failure::usage("say which folder, or --deep for the whole Drive: doklin drive ls Library --where status=Final"));
+    }
     if deleted && dir.is_empty() {
         return Err(Failure::usage("say which section's Recently deleted: doklin drive ls --deleted Library"));
     }
@@ -573,7 +620,25 @@ fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if deleted {
         query.push(("deleted", "1"));
     }
+    query.extend(wheres.iter().map(|w| ("where", w.as_str())));
+    if let Some(kind) = kind {
+        query.push(("kind", kind));
+    }
+    if let Some(ext) = kind_of {
+        query.push(("type", ext.trim_start_matches('.')));
+    }
+    if let Some(sort) = sort {
+        query.push(("sort", sort));
+    }
+    let (today, zone) = (today_query(), local_zone());
+    if !wheres.is_empty() {
+        day_query(&mut query, &today, &zone);
+    }
     let v = all_pages(&s, "drive/ls", &query, &["folders", "files", "shares"])?;
+    // A worker from before tags lists the folder as it is, and says nothing of them.
+    if (narrowed || sort.is_some()) && v.get("where").is_none() {
+        return Err(too_old(s.ws.domain()));
+    }
     ctx.answer(&v, || {
         let mut lines = Vec::new();
         if let Some(sections) = v["sections"].as_array() {
@@ -611,7 +676,28 @@ fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
                 ));
             } else {
                 lines.push(format!("{}  {}", text(file, "path"), row));
+                lines.extend(beneath(file));
             }
+        }
+        if narrowed {
+            let files = v["files"].as_array().map_or(0, Vec::len);
+            let place = match text(&v, "dir") {
+                "" => "in the Drive".to_string(),
+                d => format!("under {}", d),
+            };
+            let has = if wheres.is_empty() { String::new() } else { format!(" {} {}", if files == 1 { "has" } else { "have" }, where_words(&v)) };
+            let what = match (kind, kind_of) {
+                (Some(k), Some(t)) => format!(" of the kind {} and the type {}", k, t),
+                (Some(k), None) => format!(" of the kind {}", k),
+                (None, Some(t)) => format!(" of the type {}", t),
+                (None, None) => String::new(),
+            };
+            lines.push(match (files, has.is_empty()) {
+                (0, false) => format!("No file{} {} has {}.", what, place, where_words(&v)),
+                (0, true) => format!("No file{} {}.", what, place),
+                (n, _) => format!("{}{} {}{}.", plural(n, "file", "files"), what, place, has),
+            });
+            return lines.join("\n");
         }
         if lines.is_empty() {
             return if deleted { format!("Nothing is in {}'s Recently deleted.", text(&v, "dir")) } else { "Nothing here yet.".to_string() };
@@ -643,8 +729,11 @@ fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         if let Some(said) = thumbnail_line(&file["thumb"]) {
             lines.push(format!("{}{}", label("thumbnail"), said));
         }
-        if !text(file, "description").is_empty() {
-            lines.push(format!("{}{}", label("about"), text(file, "description")));
+        if let Some(tags) = tags_line(file) {
+            lines.push(format!("{}{}", label("tags"), tags));
+        }
+        for (i, line) in text(file, "description").lines().enumerate() {
+            lines.push(format!("{}{}", label(if i == 0 { "about" } else { "" }), line));
         }
         let n = num(file, "version");
         lines.push(format!("{}{}", label("versions"), if n == 1 { "1".to_string() } else { format!("{} (doklin drive versions)", n) }));
@@ -1833,6 +1922,78 @@ fn resolve_words(v: &Value, path: &str, thread: &str, reopen: bool, dry: bool) -
     format!("{} thread {} on {}.", verb, thread, path)
 }
 
+/* ---------- Tags and a description ---------- */
+
+fn tag(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let usage = "which file and which tags — doklin drive tag <file> status=Final";
+    let path = args.need(0, usage)?;
+    if args.positionals.len() < 2 {
+        return Err(Failure::usage(format!("say {}", usage)));
+    }
+    let mut set = serde_json::Map::new();
+    for word in &args.positionals[1..] {
+        let parsed = word.split_once('=').map(|(name, value)| (name.trim(), value.trim())).filter(|(name, _)| !name.is_empty());
+        let Some((name, value)) = parsed else {
+            return Err(Failure::usage(format!("\"{}\" is not a tag and its value — write status=Final, or status= to remove it", word)));
+        };
+        set.insert(name.to_string(), if value.is_empty() { Value::Null } else { json!(value) });
+    }
+    let s = session(ctx)?;
+    let body = json!({ "path": path, "set": set, "today": today_query(), "dryRun": ctx.dry_run });
+    let v = s.client.send("POST", "drive/tag", &[], &[], Some(Body::Json(&body)))?.json()?;
+    ctx.answer(&v, || tag_words(&v, ctx.dry_run));
+    Ok(())
+}
+
+/// What `drive tag` says: "Library/Brand/logo.svg: status Final, owner
+/// Sherin, channel removed. Sherin is told."
+fn tag_words(v: &Value, dry: bool) -> String {
+    let tags = v["tags"].as_array().cloned().unwrap_or_default();
+    let mut said: Vec<String> = strings(&v["set"])
+        .iter()
+        .map(|name| match tags.iter().find(|t| text(t, "name").eq_ignore_ascii_case(name)) {
+            Some(t) => format!("{} {}", text(t, "name"), text(t, "value")),
+            None => name.clone(),
+        })
+        .collect();
+    said.extend(strings(&v["removed"]).iter().map(|name| format!("{} removed", name)));
+    let what = if said.is_empty() { "nothing changed".to_string() } else { said.join(", ") };
+    let mut out = format!("{}{}: {}.", if dry { "Would set " } else { "" }, text(v, "path"), what);
+    let told = strings(&v["told"]);
+    if !told.is_empty() {
+        let verb = match (dry, told.len()) {
+            (true, _) => "would be told",
+            (false, 1) => "is told",
+            (false, _) => "are told",
+        };
+        out.push_str(&format!(" {} {}.", list(&told), verb));
+    }
+    out
+}
+
+fn describe(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let path = args.need(0, "which file — doklin drive describe <file> -m \"…\"")?;
+    args.at_most(1)?;
+    let Some(said) = args.value("message") else {
+        return Err(Failure::usage("say what the file is with -m \"…\", or -m \"\" to clear it"));
+    };
+    let s = session(ctx)?;
+    let body = json!({ "path": path, "description": said, "dryRun": ctx.dry_run });
+    let v = s.client.send("POST", "drive/describe", &[], &[], Some(Body::Json(&body)))?.json()?;
+    ctx.answer(&v, || describe_words(&v, ctx.dry_run));
+    Ok(())
+}
+
+/// What `drive describe` says.
+fn describe_words(v: &Value, dry: bool) -> String {
+    match (text(v, "description").is_empty(), dry) {
+        (false, false) => format!("{} is described.", text(v, "path")),
+        (true, false) => format!("{} has no description now.", text(v, "path")),
+        (false, true) => format!("{} would be described.", text(v, "path")),
+        (true, true) => format!("{} would have no description.", text(v, "path")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1957,5 +2118,22 @@ mod tests {
         assert_eq!(quoted("My files/Exports"), "\"My files/Exports\"");
         assert_eq!(parent_of("Library/Brand/logo.svg"), Some("Library/Brand"));
         assert_eq!(name_of("Library/Brand/"), "Brand");
+    }
+
+    #[test]
+    fn a_file_s_tags_and_description_are_said_beneath_its_row() {
+        let file = json!({ "tags": [{ "name": "status", "value": "Final", "known": true }, { "name": "owner", "value": "Maya Chen", "known": true }], "description": "The primary mark.\n\nBlue on light." });
+        assert_eq!(beneath(&file), ["  status: Final · owner: Maya Chen", "  The primary mark.", "  Blue on light."]);
+        assert!(beneath(&json!({ "tags": [], "description": "" })).is_empty());
+    }
+
+    #[test]
+    fn drive_tag_says_what_it_set_removed_and_whom_it_told() {
+        let v = json!({ "path": "Library/Brand/logo.svg", "tags": [{ "name": "status", "value": "Final" }, { "name": "owner", "value": "Sherin" }], "set": ["status", "OWNER"], "removed": ["channel"], "told": ["Sherin"] });
+        assert_eq!(tag_words(&v, false), "Library/Brand/logo.svg: status Final, owner Sherin, channel removed. Sherin is told.");
+        let two = json!({ "path": "a.png", "tags": [], "set": [], "removed": ["status"], "told": ["Maya", "Bo"] });
+        assert_eq!(tag_words(&two, false), "a.png: status removed. Maya and Bo are told.");
+        assert_eq!(describe_words(&json!({ "path": "Library/Brand/hero-loop.mp4", "description": "A loop." }), false), "Library/Brand/hero-loop.mp4 is described.");
+        assert_eq!(describe_words(&json!({ "path": "Library/Brand/hero-loop.mp4", "description": "" }), false), "Library/Brand/hero-loop.mp4 has no description now.");
     }
 }

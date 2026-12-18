@@ -47,10 +47,12 @@ import {
   type FileRow,
 } from "./driveFiles";
 import { BY_FILE } from "./driveMoves";
+import { rowsMoved, rowsMovedWith, textRow } from "./driveTags";
 import { extOf } from "./driveTypes";
 import { LIBRARY_FOLDER, MAX_PATH_DEPTH, MEMBER_ID_RE, MY_FILES_FOLDER } from "./layout";
 import { OPEN_CTE, peopleHere, readSpace, tellShared, toldIn, type Shared } from "./spaces";
 import type { AnySpace, DrivePlace, DrivePlaces, DriveShare, Space } from "./wire";
+import type { TagDef } from "../../src/tags";
 
 /** How deep a chain of shares is followed (spaces.ts). */
 const MAX_DEPTH = 32;
@@ -149,7 +151,7 @@ export async function makeDriveShare(
       ...folderMoves(db, from.space, folder.id, ask.id),
     ];
   } else {
-    const file = await fileById(db, from, { id: me, person: me }, ask.item.file);
+    const file = await fileById(db, from, { id: me, person: me, tags: [] }, ask.item.file);
     if (!file || file.deleted_at !== null) return notFound();
     [name, place] = [file.name, file.folder];
     moves = [
@@ -235,6 +237,7 @@ function folderMoves(db: D1Database, from: string, folder: string, share: string
     ...BY_FILE.map((table) =>
       db.prepare(`${moved} UPDATE ${table} SET space_id = ?4 WHERE space_id = ?1 AND file IN (SELECT id FROM moved)`).bind(...sub),
     ),
+    ...rowsMovedWith(db, moved, sub),
     db.prepare(`${LIVE_SUB} UPDATE spaces SET parent = ?4 WHERE id IN (${mounted})`).bind(...sub),
     db
       .prepare(`${LIVE_SUB} UPDATE drive_mounts SET parent = ?4, folder = CASE folder WHEN ?2 THEN '' ELSE folder END WHERE space_id IN (${mounted})`)
@@ -274,11 +277,18 @@ function fileMoves(db: D1Database, from: string, file: string, share: string): D
       )
       .bind(from, file, share),
     ...BY_FILE.map((table) => db.prepare(`UPDATE ${table} SET space_id = ?3 WHERE space_id = ?1 AND file = ?2`).bind(from, file, share)),
+    ...rowsMoved(db, from, share, JSON.stringify([file])),
     db.prepare("UPDATE drive_files SET space_id = ?3, folder = '' WHERE space_id = ?1 AND id = ?2").bind(from, file, share),
   ];
 }
 
 /* ---------- Changing one ---------- */
+
+/** A file's description as it is, for the `search_text` row a rename
+ *  writes. */
+const descriptionHeld = async (db: D1Database, space: string, file: string): Promise<string> =>
+  (await db.prepare("SELECT description FROM drive_files WHERE space_id = ?1 AND id = ?2").bind(space, file).first<{ description: string }>())
+    ?.description ?? "";
 
 /** Rename a Drive share, and a shared file's file with it: its name is held
  *  where it sits. Null when it is so. */
@@ -287,6 +297,7 @@ export async function renameDriveShare(db: D1Database, share: Space<"drive">, na
   const spot = await shareSpot(db, share.id);
   if (!spot) return notFound();
   const file = spot.item.startsWith("d-") ? spot.item : null;
+  const said = file ? await descriptionHeld(db, share.id, file) : "";
   try {
     await db.batch([
       ...shareNamed(db, share.id, name),
@@ -295,6 +306,7 @@ export async function renameDriveShare(db: D1Database, share: Space<"drive">, na
             db
               .prepare("UPDATE drive_files SET name = ?3, name_key = ?4, ext = ?5, placed_by = ?6, placed_at = ?7 WHERE space_id = ?1 AND id = ?2")
               .bind(share.id, file, name, keyOf(name), extOf(name), by, now),
+            textRow(db, share.id, file, name, said),
           ]
         : []),
     ]);
@@ -353,6 +365,7 @@ export async function placedAgain(db: D1Database, share: Space<"drive">, now = D
           db
             .prepare("UPDATE drive_files SET name = ?3, name_key = ?4, ext = ?5, placed_at = ?6 WHERE space_id = ?1 AND id = ?2")
             .bind(share.id, file, name, keyOf(name), extOf(name), now),
+          textRow(db, share.id, file, name, await descriptionHeld(db, share.id, file)),
         ]
       : []),
   ];
@@ -459,9 +472,9 @@ export async function sharedWith(db: D1Database, auth: Auth, caller: DriveCaller
 
 /** The Drive's places for a person: Library, their My files (made or not
  *  yet), their private libraries by name, and their Shared with me. */
-export async function drivePlaces(db: D1Database, auth: Auth): Promise<DrivePlaces> {
+export async function drivePlaces(db: D1Database, auth: Auth, tags: readonly TagDef[]): Promise<DrivePlaces> {
   const me = auth.memberId;
-  const caller: DriveCaller = { id: me, person: me };
+  const caller: DriveCaller = { id: me, person: me, tags };
   const { results } = await db
     .prepare(
       `SELECT s.id, s.name, (SELECT group_concat(x.member_id) FROM space_members x WHERE x.space_id = s.id) AS members
