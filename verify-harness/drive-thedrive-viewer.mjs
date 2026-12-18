@@ -453,6 +453,23 @@ await attempt("a Mac has Open, in the bar and as the card's main button", async 
   await shot(page, "mac-cant-play");
 });
 
+await attempt("a sound file plays in the viewer, under its own controls", async () => {
+  await page.close();
+  page = await open("?audio=1&file=7");
+  await page.waitForSelector('[data-testid="drive-viewer-audio"]');
+  expect((await count(page)) === "8 of 8", await count(page));
+  const words = await text(page, '[data-testid="drive-viewer-audio"]');
+  expect(words.includes("jingle.wav"), words);
+  await page.click(".dv-audio-play");
+  await poll(async () => page.evaluate(() => (document.querySelector(".dv-audio audio")?.currentTime ?? 0) > 0));
+  await page.keyboard.press("k");
+  await poll(async () => page.evaluate(() => document.querySelector(".dv-audio audio").paused));
+  await page.click(".dv-audio-speed");
+  expect((await page.evaluate(() => document.querySelector(".dv-audio audio").playbackRate)) === 1.5, "the speed goes up a step");
+  await shot(page, "audio");
+  return words.replace(/\n/g, " | ");
+});
+
 await attempt("an older version to show first is shown first", async () => {
   await page.close();
   page = await open("?mac=1&file=0&v=3");

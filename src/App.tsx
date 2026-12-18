@@ -1660,9 +1660,9 @@ export default function App() {
     );
   }, [workspaceRoot, driveDomain, driveWsId, driveMe]);
   const openDriveLink = useCallback(
-    (target: DriveTarget, how: DriveShowHow) => {
+    (target: DriveTarget, how: DriveShowHow, page?: number) => {
       setMainMode("drive");
-      driveStore.openLink(target, how);
+      driveStore.openLink(target, how, page);
     },
     [setMainMode],
   );

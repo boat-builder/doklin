@@ -36,6 +36,22 @@ export const DRIVE_ICON_PATHS = {
   check: "M3.5 8.5l3 3 6-7",
   link: "M6.6 9.4l2.8-2.8 M7.2 4.6l.9-.9a2.6 2.6 0 013.7 3.7l-.9.9 M8.8 11.4l-.9.9a2.6 2.6 0 01-3.7-3.7l.9-.9",
   doc: "M4 2h5l3 3v9H4z M9 2v3h3 M6 8.5h4 M6 11h2.5",
+  expand: "M9.5 3H13v3.5 M13 3L9 7 M6.5 13H3V9.5 M3 13l4-4",
+  full: "M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3",
+  sound: "M2.5 6h2.5l3.5-3v10L5 10H2.5z M11 5.5a3.5 3.5 0 010 5",
+  muted: "M2.5 6h2.5l3.5-3v10L5 10H2.5z M11 6l3 4 M14 6l-3 4",
+  back: "M10 4L6 8l4 4",
+  search: "M7 12A5 5 0 107 2a5 5 0 000 10z M10.7 10.7L14 14",
+  // A kind's mark in a note (*Files in notes*): where one differs from the
+  // Drive's own above.
+  noteVector: "M3.5 11C3.5 7 7 3.5 11 3.5 M2 11h3v3H2z M11 2h3v3h-3z",
+  notePdf: "M4 2h5l3 3v9H4z M9 2v3h3 M6 8.5h4 M6 11h4",
+  noteVideo: "M2.5 4h11v8h-11z M6.8 6.2v3.6l3-1.8z",
+  noteAudio: "M3 6.5v3 M5.5 4.5v7 M8 3v10 M10.5 5.5v5 M13 7v2",
+  noteDesign: "M8 2.5l5.5 3-5.5 3-5.5-3z M2.5 8.5l5.5 3 5.5-3 M2.5 11l5.5 3 5.5-3",
+  noteText: "M3 4h10 M3 7h10 M3 10h10 M3 13h6",
+  noteSlides: "M2.5 3.5h11v7h-11z M8 10.5v2.5 M5.5 13.5h5",
+  noteArchive: "M2.5 3.5h11v3h-11z M3.5 6.5v6.5h9V6.5 M6.5 9h3",
 } as const;
 
 export type DriveIconName = keyof typeof DRIVE_ICON_PATHS;
@@ -57,3 +73,22 @@ const KIND_ICON: Record<DriveKind, DriveIconName> = {
 };
 
 export const kindIcon = (kind: DriveKind): DriveIconName => KIND_ICON[kind] ?? "file";
+
+/** The icon a kind is shown by in a note: its chip, its block's tile, the
+ *  picker's rows (docs/drive-plan.md, *Files in notes*). One per kind. */
+const NOTE_KIND_ICON: Record<DriveKind, DriveIconName> = {
+  image: "image",
+  vector: "noteVector",
+  pdf: "notePdf",
+  video: "noteVideo",
+  audio: "noteAudio",
+  design: "noteDesign",
+  text: "noteText",
+  sheet: "sheet",
+  slides: "noteSlides",
+  archive: "noteArchive",
+  font: "font",
+  file: "file",
+};
+
+export const noteKindIcon = (kind: DriveKind): DriveIconName => NOTE_KIND_ICON[kind] ?? "file";

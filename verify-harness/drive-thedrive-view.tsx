@@ -501,6 +501,7 @@ const drive: DriveBackend = {
     dragHeard.add(cb);
     return () => dragHeard.delete(cb);
   },
+  held: async (f) => ({ name: f.name, size: f.size, handle: f }),
   show: async (_r, at) => {
     await wait(120);
     return { url: svgUrl(at.version === logo.version ? "#256abf" : "#1f1e1d"), size: 24_000 };

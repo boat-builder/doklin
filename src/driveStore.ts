@@ -50,7 +50,7 @@ export type DriveHeld = {
    *  clicked in a note, or opened from outside the app (*Links*). `seq`
    *  tells one ask from the next. `comments`: a mention's file, opened with
    *  its Comments showing (*Comments*). */
-  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean }) | null;
+  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean; page?: number }) | null;
   /** The file whose Used in the panel is to bring into view (Show the
    *  documents). */
   showUses: string | null;
@@ -272,10 +272,11 @@ export const driveStore = {
   },
 
   /** Open a link's file in the viewer, or (`how` "folder": *Show in Drive*)
-   *  select it in its folder, once the Drive shows. */
-  openLink(target: DriveTarget, how: "viewer" | "folder" = "viewer"): void {
+   *  select it in its folder, once the Drive shows. `page`: the page of a
+   *  PDF to open at (its block in a note was turned to it). */
+  openLink(target: DriveTarget, how: "viewer" | "folder" = "viewer", page?: number): void {
     openSeq += 1;
-    set({ opening: { ...target, seq: openSeq, how } });
+    set({ opening: { ...target, seq: openSeq, how, page } });
   },
   /** Open the file a mention is on in the viewer, with its Comments
    *  showing, once the Drive shows. */

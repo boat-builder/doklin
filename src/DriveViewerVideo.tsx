@@ -25,19 +25,14 @@ import {
   couldntShow,
   speedWords,
 } from "./driveWords";
+import { SKIP_SECS, nextSpeed, saysCantPlay } from "./driveMedia";
 import { Arriving, Ic, StageSays, keep, kept, sentence, useArriving, useSize, type StageProps } from "./DriveViewerParts";
 
-const SPEEDS = [1, 1.5, 2, 0.5];
-const SKIP_SECS = 10;
 // How long the controls stay over a playing video the pointer has left alone.
 const IDLE_MS = 2500;
 // The box is never wider than this, and keeps this much of the stage free.
 const MAX_W = 1000;
 const MARGIN = { side: 56, top: 24, bottom: 24 };
-
-/** The types a player says outright it cannot play, by extension: asked
- *  before a Mac downloads the whole file to find out. */
-const SAID_TYPES: Record<string, string> = { webm: "video/webm" };
 
 type FullScreenDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
 type FullScreenEl = HTMLElement & { webkitRequestFullscreen?: () => void };
@@ -84,8 +79,7 @@ export default function DriveViewerVideo({ root, file, at, thumb, keys, onShown,
     if (!drive) return;
     let live = true;
     setError(null);
-    const said = SAID_TYPES[file.type.toLowerCase()];
-    if (said && document.createElement("video").canPlayType(said) === "") {
+    if (saysCantPlay("video", file.type)) {
       onCant("play");
       return;
     }
@@ -355,7 +349,7 @@ export default function DriveViewerVideo({ root, file, at, thumb, keys, onShown,
               type="button"
               className="dv-vbtn"
               aria-label={`${SPEED}: ${speedWords(speed)}`}
-              onClick={() => setSpeed((was) => SPEEDS[(SPEEDS.indexOf(was) + 1) % SPEEDS.length])}
+              onClick={() => setSpeed(nextSpeed)}
             >
               {speedWords(speed)}
             </button>

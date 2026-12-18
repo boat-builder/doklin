@@ -141,6 +141,28 @@ function makePdf(count: number): Uint8Array {
   return new TextEncoder().encode(out);
 }
 
+/** Two seconds of a quiet tone, as a WAV. */
+function makeWav(): Blob {
+  const rate = 8000;
+  const n = rate * 2;
+  const buf = new DataView(new ArrayBuffer(44 + n * 2));
+  const put = (at: number, s: string) => [...s].forEach((ch, i) => buf.setUint8(at + i, ch.charCodeAt(0)));
+  put(0, "RIFF");
+  buf.setUint32(4, 36 + n * 2, true);
+  put(8, "WAVEfmt ");
+  buf.setUint32(16, 16, true);
+  buf.setUint16(20, 1, true);
+  buf.setUint16(22, 1, true);
+  buf.setUint32(24, rate, true);
+  buf.setUint32(28, rate * 2, true);
+  buf.setUint16(32, 2, true);
+  buf.setUint16(34, 16, true);
+  put(36, "data");
+  buf.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) buf.setInt16(44 + i * 2, Math.sin((i / rate) * 2 * Math.PI * 330) * 1200, true);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
 /** A few frames off a canvas, when the driver made no video. */
 async function recorded(): Promise<Blob> {
   const canvas = draw(640, 360, () => {});
@@ -270,6 +292,9 @@ async function fill() {
   // Bytes no player reads: the card it gets in place of a stage.
   const cant = new Blob(["no film at all"], { type: "video/quicktime" });
   add("intro", "intro.mov", "video", "video", 1, cant, { state: "failed" }, { size: 1_400_000_000 });
+
+  // ?audio=1: two seconds of a tone, after the rest.
+  if (params.get("audio") === "1") add("jingle", "jingle.wav", "audio", "audio", 2, makeWav(), { state: "none" });
 }
 
 /* ---------- The backend ---------- */

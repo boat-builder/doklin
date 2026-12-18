@@ -42,12 +42,31 @@ const FRESH_MS = 20_000;
 let home: DriveHome | null = null;
 let places: Promise<DrivePlaces | null> | null = null;
 let people: Promise<DirectoryPerson[]> | null = null;
-let shower: ((target: DriveTarget, how: DriveShowHow) => void) | null = null;
+let shower: ((target: DriveTarget, how: DriveShowHow, page?: number) => void) | null = null;
 const known = new Map<string, DriveLinked>();
 const reading = new Map<string, Promise<DriveLinked>>();
 const listeners = new Set<() => void>();
 
 const tell = (): void => listeners.forEach((l) => l());
+
+/* The files this device put into a note, uploaded into one or opened in the
+   viewer lately (*Files in notes*, the picker's Recent): this device's own
+   list, one per workspace, newest first. Only ids are kept; what each file
+   is now is read as any link's is. */
+const RECENT_MOST = 12;
+const recentKey = (at: DriveHome): string => `doklin:drive-recent:${at.domain.trim().toLowerCase()}:${at.workspace}`;
+
+function readRecent(at: DriveHome): { space: string; file: string }[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(recentKey(at)) ?? "[]");
+    if (!Array.isArray(kept)) return [];
+    return kept.filter(
+      (r): r is { space: string; file: string } => !!r && typeof (r as { space?: unknown }).space === "string" && typeof (r as { file?: unknown }).file === "string",
+    );
+  } catch {
+    return [];
+  }
+}
 
 /** Whether a failure says the file is not there for this person: the
  *  worker's `404`, which the engine and a browser both hand over as a
@@ -151,11 +170,13 @@ export const driveLinks = {
   },
 
   /** The window's way to show a link's file, and the asking of it. */
-  setShower(show: ((target: DriveTarget, how: DriveShowHow) => void) | null): void {
+  setShower(show: ((target: DriveTarget, how: DriveShowHow, page?: number) => void) | null): void {
     shower = show;
   },
-  show(target: DriveTarget, how: DriveShowHow): void {
-    shower?.(target, how);
+  /** `page`: the page of a PDF its block in a note was turned to, for the
+   *  viewer to open at. */
+  show(target: DriveTarget, how: DriveShowHow, page?: number): void {
+    shower?.(target, how, page);
   },
 
   /** What is known of a file now, without asking. */
@@ -190,6 +211,23 @@ export const driveLinks = {
     });
     reading.set(target.file, asked);
     return asked;
+  },
+
+  /** This device used a file: put it into a note, or opened it in the
+   *  viewer. It leads the picker's Recent. */
+  used(target: Pick<DriveTarget, "space" | "file">): void {
+    const at = home;
+    if (!at) return;
+    const next = [{ space: target.space, file: target.file }, ...readRecent(at).filter((r) => r.file !== target.file)].slice(0, RECENT_MOST);
+    try {
+      localStorage.setItem(recentKey(at), JSON.stringify(next));
+    } catch {
+      // No storage: nothing is recent.
+    }
+  },
+  /** The files this device used lately in this workspace, newest first. */
+  recent(): DriveTarget[] {
+    return home ? readRecent(home).map((r) => ({ ...r, version: null })) : [];
   },
 
   /** The Drive showed this file: its row as it is now, and where it is

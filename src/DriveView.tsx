@@ -118,6 +118,7 @@ import {
   VIEW_LABEL,
   VIEW_LIST,
   dropToFolder,
+  dropToEmbed,
   dropToLink,
   itemsWords,
   linkNoVersion,
@@ -197,7 +198,7 @@ type MoveAsk = { items: DriveItem[]; from: string; to: { space: string; folder: 
 /** `linked`: opened from a link, with the file alone until its folder's
  *  listing is here; `key` tells one such open from the next; `comments`:
  *  opened from a mention, with the file's Comments showing. */
-type Viewing = { files: DriveFile[]; index: number; version?: number; linked?: boolean; key?: number; comments?: boolean };
+type Viewing = { files: DriveFile[]; index: number; version?: number; linked?: boolean; key?: number; comments?: boolean; page?: number };
 
 /** A replace of a file documents use, waiting for its answer. */
 type ReplaceAsk = { file: DriveFile; uses: number; more: boolean; run: () => void; job?: string };
@@ -498,11 +499,11 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
 
   /** A link's file, found: its folder behind, and the viewer over it at the
    *  version the link pins. */
-  const openLinked = useCallback((file: DriveFile, version: number | null, comments = false) => {
+  const openLinked = useCallback((file: DriveFile, version: number | null, comments = false, page?: number) => {
     if (version !== null && version > file.version) driveStore.note(linkNoVersion(file.name, version));
     const older = version !== null && version < file.version ? version : undefined;
     driveStore.go(spotOfFile(driveStore.get(), file), file.id);
-    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now(), comments });
+    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now(), comments, page });
   }, []);
 
   // A Drive link clicked in a note, or opened from outside the app: read
@@ -519,7 +520,7 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
       if (got.state === "found" && ask.how === "folder") {
         setViewing(null);
         driveStore.go(spotOfFile(driveStore.get(), got.file), got.file.id);
-      } else if (got.state === "found") openLinked(got.file, ask.version, ask.comments === true);
+      } else if (got.state === "found") openLinked(got.file, ask.version, ask.comments === true, ask.page);
       else if (got.state === "failed") driveStore.fail(new Error(got.error));
       // A mention's file that is gone, deleted or closed to this person
       // since: one sentence, and nothing to restore it for.
@@ -718,6 +719,9 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
     return drive?.onDrag((drag) => {
       if (drag.type === "leave") return setDropOver(null);
       const under = document.elementFromPoint(drag.x, drag.y);
+      // Over a note, or the picker a note opened, the files are the
+      // note's (driveEmbedView.ts, DriveEmbedPicker.tsx).
+      if (under?.closest(".ProseMirror, [data-drive-picker]")) return setDropOver(null);
       const file = under?.closest<HTMLElement>("[data-drive-versions]")?.dataset.driveVersions ?? under?.closest<HTMLElement>("[data-drive-file]")?.dataset.driveFile ?? null;
       if (drag.type === "over") {
         // Over the viewer only its Versions take a drop.
@@ -1205,7 +1209,7 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
       // Over a note: where the link would go is marked, and the ghost says so.
       const note = linkable ? noteUnder(ev.clientX, ev.clientY, true) : null;
       if (linkable) spring(under?.closest<HTMLElement>("[data-tab-id]") ?? null);
-      carry(ev, note ? dropToLink(linkable?.name ?? "") : null);
+      carry(ev, note ? (note.empty ? dropToEmbed : dropToLink)(linkable?.name ?? "") : null);
       const el = under?.closest<HTMLElement>("[data-drive-into]") ?? null;
       const [space, folder] = el?.dataset.driveInto?.split("|") ?? [];
       // Never into itself, and never to where it already is.
@@ -1718,8 +1722,9 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
           index={viewing.index}
           version={viewing.version}
           comments={viewing.comments}
+          page={viewing.page}
           folderName={hereName}
-          onIndex={(index) => setViewing((prev) => (prev ? { ...prev, index, version: undefined } : prev))}
+          onIndex={(index) => setViewing((prev) => (prev ? { ...prev, index, version: undefined, page: undefined } : prev))}
           onClose={closeViewer}
           onChanged={(file) => panelChanged(file, viewing.files.find((f) => f.id === file.id))}
           onDeleted={fileDeleted}

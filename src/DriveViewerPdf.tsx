@@ -77,7 +77,10 @@ export default function DriveViewerPdf({
   onShown,
   onCant,
   onInset,
+  startPage,
 }: StageProps & {
+  /** The page to open at; the first when none is said. */
+  startPage?: number;
   /** How much of the stage's left the page rail takes. */
   onInset: (px: number) => void;
 }) {
@@ -237,6 +240,14 @@ export default function DriveViewerPdf({
     },
     [layout, count],
   );
+
+  // Opened at a page: gone to once, when the pages are laid out.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || count === 0 || view.h === 0) return;
+    started.current = true;
+    if (startPage !== undefined && startPage > 1) goTo(startPage);
+  }, [count, view.h, startPage, goTo]);
 
   /* ---------- Zoom ---------- */
 

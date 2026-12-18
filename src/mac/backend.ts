@@ -875,6 +875,17 @@ const drive: Drive = {
     const items = listOf<{ path: string; kind: string }>(await invoke<unknown>("file_entries", { paths }).catch(() => []));
     return items.filter((item) => item.kind === "file").map((item) => sourceAt(item.path));
   },
+  // `cloud_drive_hold` (src-tauri/src/cloud.rs): the bytes kept as a file
+  // of the app's own, whose path it answers, until the upload it is for
+  // has ended.
+  held: async (file) => {
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    try {
+      return sourceAt(await invoke<string>("cloud_drive_hold", { name: file.name, bytes }));
+    } catch (e) {
+      throw new Error(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+    }
+  },
   onDrag(cb) {
     // As `localFiles.onFileDrag`: the window's points are the page's pixels.
     const un = getCurrentWebview().onDragDropEvent(({ payload: drag }) => {

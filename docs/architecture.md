@@ -835,6 +835,28 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   mark's `toDOM` writes no id into the
   page, and nothing on a clipboard holds the records line (*the clipboard*,
   next).
+- Drive files in a note (`src/driveEmbed.ts`, `driveEmbedView.ts`): a
+  picture whose address is a Drive file's *Copy link* is never Crepe's
+  `image-block` or `image`: it is `drive_embed` (alone in its paragraph,
+  under the note, a quote or a callout) or `drive_embed_inline` (anywhere
+  else: a chip), whatever workspace the link is of. Crepe would write a
+  picture's ratio where the name is; ours is in the title, written only once
+  the block was resized, so a note is read and written byte for byte.
+  - A step kept out of the undo history is not written out (Milkdown's
+    listener passes it by): a link rewritten for an upload started over
+    (`renameFileId`) is followed by a step that changes nothing, which is.
+  - A node view is made while `view.isDestroyed` still says true (the view
+    is being made): a view keeps its own word for having been destroyed.
+  - Crepe's slash menu finds an entry by its label alone
+    (`label.toLowerCase()`): the picker's entry is found by more words
+    through its label's own `toLowerCase` (`pickerLabel`, `Editor.tsx`).
+  - Files pasted or dropped are the Drive's, not Crepe's upload of pictures:
+    `configureEmbedPaste` answers in the view's own props, asked before any
+    plugin's. A drop is taken from the window's drag (`Drive.onDrag`), which
+    carries what can be uploaded; the editor's own drop is only refused.
+  - Crepe resets every `button` under `.milkdown`: the block's styles are
+    written under `.drive-embed` to outweigh it (`styles/driveEmbed.css`).
+  - `verify-harness/drive-thedrive-embeds.mjs` holds it.
 - The clipboard (`src/clipboard.ts`): a copy, a cut and a drag out of the
   editor hold one selection in three versions, for the app pasted into to
   pick from. Nothing else decides what a copy holds.

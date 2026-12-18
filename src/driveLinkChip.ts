@@ -16,9 +16,12 @@
 //   sentence there is for that. Crepe's own link tooltip stays away from a
 //   chip.
 // - **A paste** of a Copy link makes a named link, its words the file's
-//   name (read when it is not known yet).
+//   name (read when it is not known yet); on an empty line the file's
+//   block (*Files in notes*; the writing is driveEmbed.ts's).
 // - **A file dragged from the Drive** into the note writes the same
 //   (`noteUnder`, `dropFileLink`; the drag is DriveView.tsx's).
+// - **A link alone on its line** has "Link | Preview" on its card: the
+//   switch to the file's block (driveEmbedView.ts has the same, back).
 //
 // What is known of a link's file is driveLinks.ts's, read when the note
 // shows the link and when its card opens. A click on a chip is a link's
@@ -26,16 +29,21 @@
 // The link's record in the note's sidecar is src/linkMark.ts's to write.
 
 import type { Mark, Node as ProseNode } from "@milkdown/kit/prose/model";
-import { Plugin, PluginKey, TextSelection } from "@milkdown/kit/prose/state";
+import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { backend } from "./backend";
 import { thumbSrc, type DriveFile } from "./drive";
-import { DRIVE_ICON_PATHS, kindIcon, type DriveIconName } from "./driveIconPaths";
+import { fileOf, insertDriveFile, insertDriveLink, linkAsEmbed, loneDriveLink, wouldEmbed } from "./driveEmbed";
+import { DRIVE_ICON_PATHS, noteKindIcon, type DriveIconName } from "./driveIconPaths";
 import type { DriveTarget } from "./driveLink";
-import { driveLinks, type DriveLinked } from "./driveLinks";
+import { driveLinks } from "./driveLinks";
 import {
   DRIVE_LOADING,
+  EMBED_CARD,
+  EMBED_LINK,
+  EMBED_PREVIEW,
+  EMBED_SHOW_AS,
   LINK_CANT_OPEN,
   NEWER_EXISTS,
   RESTORE,
@@ -53,7 +61,7 @@ const chipKey = new PluginKey<DecorationSet>("doklin-drive-chip");
 /** A mark of the Drive as a picture a chip's `mask` takes: the paths
  *  DriveIcons.tsx draws, in its line. */
 const iconUrls = new Map<DriveIconName, string>();
-function iconUrl(name: DriveIconName): string {
+export function iconUrl(name: DriveIconName): string {
   let url = iconUrls.get(name);
   if (!url) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${DRIVE_ICON_PATHS[name]}"/></svg>`;
@@ -62,9 +70,6 @@ function iconUrl(name: DriveIconName): string {
   }
   return url;
 }
-
-const fileOf = (linked: DriveLinked | undefined): DriveFile | null =>
-  linked && (linked.state === "found" || linked.state === "deleted") ? linked.file : null;
 
 /** Each Drive link of this workspace in the document: its pieces of text
  *  (one, unless part of its words is bold or the like), first to last. */
@@ -101,7 +106,7 @@ function chips(doc: ProseNode): DecorationSet {
       decos.push(
         Decoration.inline(part.from, part.to, {
           class: `drive-chip${first ? " is-first" : ""}${last ? " is-last" : ""}${gone ? " is-gone" : ""}`,
-          ...(first ? { style: `--drive-chip-icon:${iconUrl(file ? kindIcon(file.kind) : "file")}` } : {}),
+          ...(first ? { style: `--drive-chip-icon:${iconUrl(file ? noteKindIcon(file.kind) : "file")}` } : {}),
           ...(last && run.target.version !== null ? { "data-version": pinnedMark(run.target.version) } : {}),
         }),
       );
@@ -127,14 +132,14 @@ function chipAt(view: EditorView, node: EventTarget | null): { el: HTMLElement; 
 const CARD_SHOW_MS = 320;
 const CARD_HIDE_MS = 220;
 
-const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+export const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const el = document.createElement(tag);
   el.className = className;
   if (text !== undefined) el.textContent = text;
   return el;
 };
 
-function iconEl(name: DriveIconName, size: number): SVGSVGElement {
+export function iconEl(name: DriveIconName, size: number): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("class", "drive-ic");
@@ -158,7 +163,7 @@ class LinkCard {
   private who: { file: string; name: string } | null = null;
   private readonly unsubscribe: () => void;
 
-  constructor() {
+  constructor(private readonly view: EditorView) {
     this.el.hidden = true;
     this.el.setAttribute("role", "dialog");
     this.el.addEventListener("mouseenter", () => window.clearTimeout(this.hideTimer));
@@ -232,7 +237,7 @@ class LinkCard {
       img.draggable = false;
       thumb.appendChild(img);
       thumb.classList.add("has-picture");
-    } else thumb.appendChild(iconEl(file ? kindIcon(file.kind) : "file", 22));
+    } else thumb.appendChild(iconEl(file ? noteKindIcon(file.kind) : "file", 22));
     head.appendChild(thumb);
 
     const words = make("div", "drive-link-card-words");
@@ -271,10 +276,44 @@ class LinkCard {
       button.disabled = this.busy;
       button.addEventListener("click", () => (linked.state === "found" ? this.showInDrive(shown.target) : void this.restore(shown.target, linked.file)));
       acts.appendChild(button);
+      // A link alone on its line may be the file's block (*Files in
+      // notes*): the switch writes the `!`.
+      const at = linked.state === "found" ? this.loneAt(shown.anchor) : null;
+      if (at !== null) {
+        const seg = make("div", "drive-embed-seg");
+        seg.setAttribute("role", "group");
+        seg.setAttribute("aria-label", EMBED_SHOW_AS);
+        const asLink = make("button", "is-on", EMBED_LINK);
+        asLink.type = "button";
+        asLink.setAttribute("aria-pressed", "true");
+        const asBlock = make("button", "", linked.file.view === "none" ? EMBED_CARD : EMBED_PREVIEW);
+        asBlock.type = "button";
+        asBlock.setAttribute("aria-pressed", "false");
+        asBlock.addEventListener("click", () => {
+          const pos = this.loneAt(shown.anchor);
+          this.hide();
+          if (pos !== null) linkAsEmbed(this.view, pos);
+        });
+        seg.append(asLink, asBlock);
+        acts.prepend(seg);
+      }
       el.appendChild(acts);
     }
     el.hidden = false;
     this.place(shown.anchor);
+  }
+
+  /** Where the chip's link is, when it is alone on its line in a note
+   *  that can be edited. */
+  private loneAt(anchor: HTMLElement): number | null {
+    const view = this.view;
+    if (view.isDestroyed || !view.editable || !view.dom.contains(anchor)) return null;
+    try {
+      const pos = view.posAtDOM(anchor, 0);
+      return loneDriveLink(view.state.doc, pos) ? pos : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Under the chip, or over it when there is no room; inside the window. */
@@ -330,7 +369,7 @@ export const driveChipPlugin = $prose(
       props: { decorations: (state) => chipKey.getState(state) },
       view: (view) => {
         views.set(view.dom, view);
-        const card = new LinkCard();
+        const card = new LinkCard(view);
         // What is known of a file changed, or the window's workspace did:
         // the chips are drawn again.
         const unsubscribe = driveLinks.subscribe(() => {
@@ -378,45 +417,6 @@ export const driveChipPlugin = $prose(
 
 /* ---------- Writing a link ---------- */
 
-/** The link's words where they are still its address: the file's name. Out
- *  of the undo history: undoing an edit never puts the address back. */
-function nameLinks(view: EditorView, url: string, name: string): void {
-  if (view.isDestroyed || name === "" || name === url) return;
-  const { doc, schema } = view.state;
-  const found: { from: number; to: number; marks: readonly Mark[] }[] = [];
-  doc.descendants((node, pos) => {
-    if (node.isText && node.text === url && node.marks.some((m) => m.type.name === "link" && m.attrs.href === url)) {
-      found.push({ from: pos, to: pos + node.nodeSize, marks: node.marks });
-    }
-  });
-  if (found.length === 0) return;
-  const tr = view.state.tr;
-  for (const at of found.reverse()) tr.replaceWith(at.from, at.to, schema.text(name, at.marks));
-  view.dispatch(tr.setMeta("addToHistory", false));
-}
-
-/**
- * Put a named link to a Drive file in place of `from`–`to`, the caret after
- * it. Its words are `name`, or the file's name as far as it is known; until
- * it is, the address, named as soon as the file is read.
- */
-function insertDriveLink(view: EditorView, from: number, to: number, url: string, name?: string): void {
-  const { schema } = view.state;
-  const target = driveLinks.ours(url);
-  const known = target ? fileOf(driveLinks.get(target.file)) : null;
-  const words = name ?? known?.name ?? url;
-  const link = schema.marks.link.create({ href: url, title: null });
-  const around = view.state.doc.resolve(from).marks().filter((m) => m.type !== schema.marks.link);
-  const tr = view.state.tr.replaceWith(from, to, schema.text(words, link.addToSet(around)));
-  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, from + words.length)).setStoredMarks(around).scrollIntoView());
-  if (words === url && target) {
-    void driveLinks.read(target).then((got) => {
-      const file = fileOf(got);
-      if (file) nameLinks(view, url, file.name);
-    });
-  }
-}
-
 /**
  * A paste of a Drive file's Copy link, and nothing else, into a note: a
  * named link to the file. False for any other paste, which is the editor's.
@@ -424,15 +424,19 @@ function insertDriveLink(view: EditorView, from: number, to: number, url: string
 export function pasteDriveLink(view: EditorView, event: ClipboardEvent): boolean {
   const text = event.clipboardData?.getData("text/plain").trim() ?? "";
   if (text === "" || /\s/.test(text) || driveLinks.ours(text) === null) return false;
-  const { from, to } = view.state.selection;
-  insertDriveLink(view, from, to, text);
+  const { from, to, empty } = view.state.selection;
+  // On an empty line the file is a block, in two steps of the history:
+  // undoing right after leaves its chip.
+  if (empty && wouldEmbed(view, from)) insertDriveFile(view, from, { url: text }, "auto", true);
+  else insertDriveLink(view, from, to, text);
   return true;
 }
 
 /* ---------- A file dragged from the Drive ---------- */
 
-/** A place in a note a link can be written at. */
-export type NoteSpot = { view: EditorView; pos: number };
+/** A place in a note a file can be written at; `empty` when the line is
+ *  empty, where it would be a block. */
+export type NoteSpot = { view: EditorView; pos: number; empty: boolean };
 
 let caret: HTMLDivElement | null = null;
 
@@ -467,19 +471,18 @@ export function noteUnder(x: number, y: number, mark: boolean): NoteSpot | null 
     const at = view.posAtCoords({ left: x, top: y });
     if (at) {
       const $pos = view.state.doc.resolve(at.pos);
-      if ($pos.parent.isTextblock && !$pos.parent.type.spec.code) spot = { view, pos: at.pos };
+      if ($pos.parent.isTextblock && !$pos.parent.type.spec.code) spot = { view, pos: at.pos, empty: wouldEmbed(view, at.pos) };
     }
   }
   markSpot(mark ? spot : null);
   return spot;
 }
 
-/** Write the link of a file dropped at `spot`: a named link, its words the
- *  file's name, and the note takes the keys. */
+/** Write a file dropped at `spot`: a block on an empty line, else a named
+ *  link, its words the file's name; and the note takes the keys. */
 export function dropFileLink(spot: NoteSpot, name: string, url: string): void {
   const { view } = spot;
   if (view.isDestroyed || !view.editable) return;
-  const pos = Math.min(spot.pos, view.state.doc.content.size);
-  insertDriveLink(view, pos, pos, url, name);
+  insertDriveFile(view, spot.pos, { url, name });
   view.focus();
 }

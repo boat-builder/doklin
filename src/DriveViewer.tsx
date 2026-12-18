@@ -66,6 +66,8 @@ import {
 } from "./driveWords";
 import DriveViewerImage from "./DriveViewerImage";
 import { Arriving, Ic, StageSays, keep, kept, sentence, type Cant, type StageKeys, type StageProps } from "./DriveViewerParts";
+import DriveViewerAudio from "./DriveViewerAudio";
+import { driveLinks } from "./driveLinks";
 import DriveViewerPdf from "./DriveViewerPdf";
 import DriveViewerVideo from "./DriveViewerVideo";
 import { dragWindowFromGap } from "./windowDrag";
@@ -83,6 +85,8 @@ export type DriveViewerProps = {
   /** Opened from a mention: the panel shows the file's Comments, with the
    *  thread that mentions this person in view. */
   comments?: boolean;
+  /** The page of a PDF to open at (its block in a note was turned to it). */
+  page?: number;
   /** Back's label. */
   folderName: string;
   onIndex: (index: number) => void;
@@ -114,6 +118,7 @@ function Viewer({
   index,
   version,
   comments,
+  page,
   folderName,
   onIndex,
   onClose,
@@ -222,6 +227,11 @@ function Viewer({
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const sent = useRef("");
+  // A file opened here leads the picker's Recent (*Files in notes*).
+  useEffect(() => {
+    driveLinks.used({ space: file.space, file: file.id });
+  }, [file.space, file.id]);
+
   const onShown = useCallback(() => {
     const f = fileRef.current;
     const key = `${f.id}:${f.version}`;
@@ -230,7 +240,11 @@ function Viewer({
     drive.seen(root, f.space, f.id, f.version).then(
       () => {
         const now = fileRef.current;
-        if (now.id === f.id && now.version === f.version) onChangedRef.current({ ...now, seen: f.version });
+        if (now.id === f.id && now.version === f.version) {
+          onChangedRef.current({ ...now, seen: f.version });
+          // Its block in a note loses its dot.
+          driveLinks.saw({ ...now, seen: f.version });
+        }
       },
       () => {
         // Asked again the next time it is opened.
@@ -426,7 +440,7 @@ function Viewer({
         mac={mac}
         words={
           cannot === "play"
-            ? cantPlay(file.name, mac)
+            ? cantPlay(file.name, mac, file.kind === "audio")
             : cannot === "locked"
               ? cantUnlock(file.name, mac)
               : cannot === "damaged"
@@ -440,9 +454,11 @@ function Viewer({
       />
     );
   } else if (file.view === "pdf") {
-    stage = <DriveViewerPdf key={stageKey} {...stageProps} onInset={setInset} />;
+    stage = <DriveViewerPdf key={stageKey} {...stageProps} onInset={setInset} startPage={page} />;
   } else if (file.view === "video") {
     stage = <DriveViewerVideo key={stageKey} {...stageProps} />;
+  } else if (file.view === "audio") {
+    stage = <DriveViewerAudio key={stageKey} {...stageProps} />;
   } else {
     stage = <DriveViewerImage key={stageKey} {...stageProps} previewOnly={file.view === "preview"} />;
   }

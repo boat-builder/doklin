@@ -389,15 +389,20 @@ public enum DriveWords {
 
     static let units: [String: Double] = ["GB": 1e9, "MB": 1e6, "KB": 1e3]
 
-    /// "Loading 12 of 48 MB": both in the whole's unit, said once.
-    public static func loadingWords(_ done: Int, _ total: Int?) -> String {
-        guard let total, total > 0 else { return done > 0 ? "Loading \(sizeWords(done))" : "Loading…" }
+    /// "12 of 48 MB": both in the whole's unit, said once.
+    static func partOf(_ done: Int, _ total: Int) -> String {
         let whole = sizeWords(total)
         let unit = whole.split(separator: " ").last.map(String.init) ?? ""
         let per = units[unit] ?? 1
         let part = Double(min(done, total)) / per
         let said = part >= 10 || per == 1 ? String(Int(part.rounded())) : UsageWords.tenth(part)
-        return "Loading \(said) of \(whole)"
+        return "\(said) of \(whole)"
+    }
+
+    /// "Loading 12 of 48 MB".
+    public static func loadingWords(_ done: Int, _ total: Int?) -> String {
+        guard let total, total > 0 else { return done > 0 ? "Loading \(sizeWords(done))" : "Loading…" }
+        return "Loading \(partOf(done, total))"
     }
     public static func couldntShow(_ name: String) -> String { "Doklin couldn’t show \(name)." }
 
@@ -491,14 +496,14 @@ public enum DriveWords {
     public static func cantShow(_ kind: DriveKind, _ type: String, _ device: DriveDevice) -> String {
         "Doklin can’t show \(kindsWords(kind, type)). \(orDownload(device, web: "Download it to open it."))"
     }
-    /// A video the player refused.
-    public static func cantPlay(_ name: String, _ device: DriveDevice, deviceName: String = "iPhone") -> String {
+    /// A video the player refused, or (`sound`) an audio file.
+    public static func cantPlay(_ name: String, _ device: DriveDevice, deviceName: String = "iPhone", sound: Bool = false) -> String {
         let here = switch device {
         case .mac: "Mac"
         case .browser: "browser"
         case .phone: deviceName
         }
-        return "This \(here) can’t play \(name). \(orDownload(device, web: "Download it to watch it."))"
+        return "This \(here) can’t play \(name). \(orDownload(device, web: sound ? "Download it to listen to it." : "Download it to watch it."))"
     }
     public static func cantUnlock(_ name: String, _ device: DriveDevice) -> String {
         "\(name) is locked with a password, so Doklin can’t show it. \(orDownload(device, web: "Download it to open it."))"
@@ -555,6 +560,78 @@ public enum DriveWords {
     }
     /// A pinned link whose version is not in the file's history.
     public static func linkNoVersion(_ name: String, _ version: Int) -> String { "\(name) has no version \(version)." }
+
+    /* ---------- Files in notes (*Files in notes*, phase 18) ---------- */
+
+    /// The switch between a link and a block.
+    public static let embedShowAs = "Show as"
+    public static let embedLink = "Link"
+    public static let embedPreview = "Preview"
+    /// The block of a file with no preview.
+    public static let embedCard = "Card"
+    public static let openInViewer = "Open in viewer"
+    /// A block's line: "v5 · Library / Brand".
+    public static func embedPlaceLine(_ version: Int, _ place: String) -> String {
+        place.isEmpty ? versionMark(version) : "\(versionMark(version)) · \(place)"
+    }
+    /// A block whose newest version the reader has not opened: "Maya
+    /// uploaded version 6". `who` is a name, never "You".
+    public static func embedUploaded(_ who: String, _ version: Int) -> String { "\(who) uploaded version \(version)" }
+    /// A pinned block whose file has moved on.
+    public static func embedPinnedNewer(_ version: Int) -> String { "\(versionMark(version)) · \(newerExists)" }
+
+    /// When a file card says its file was last changed, after a comma:
+    /// "just now", "12 min ago", "2 h ago", "yesterday", "Monday", "3 Dec".
+    public static func cardWhen(_ ms: Int, now: Int = Clock.now, calendar: Calendar = .current) -> String {
+        let said = whenWords(ms, now: now, calendar: calendar)
+        if said == "Just now" { return "just now" }
+        if said == "Today" { return "\(max(1, Int((Double(now - ms) / 3_600_000).rounded()))) h ago" }
+        return said == "Yesterday" ? "yesterday" : said
+    }
+    /// A file card's line: "Figma file · 24 MB · v5 · Maya, 2 h ago".
+    public static func cardLine(
+        _ kind: DriveKind, _ type: String, _ size: Int, _ version: Int, _ who: String, _ at: Int,
+        now: Int = Clock.now, calendar: Calendar = .current
+    ) -> String {
+        "\(kindLine(kind, type, size)) · \(versionMark(version)) · \(who), \(cardWhen(at, now: now, calendar: calendar))"
+    }
+    /// A block whose file could not be read, with nothing of it kept.
+    public static let offline = "Offline"
+    /// A block whose file is in Recently deleted, beside Restore.
+    public static func embedDeleted(_ who: String, _ at: Int, now: Int = Clock.now) -> String {
+        "\(who) deleted this file \(timeWords(at, now: now))"
+    }
+    public static func downloadName(_ name: String) -> String { "Download \(name)" }
+    public static func playName(_ name: String) -> String { "Play \(name)" }
+    public static func playOrPauseName(_ name: String) -> String { "Play or pause \(name)" }
+    /// A PDF block's page, for VoiceOver: "Page 3 of brand.pdf".
+    public static func pageOfName(_ page: Int, _ name: String) -> String { "Page \(page) of \(name)" }
+
+    /// A file put into a note while it uploads: "Uploading 12 of 48 MB".
+    public static func uploadingWords(_ sent: Int, _ size: Int) -> String {
+        size > 0 ? "Uploading \(partOf(sent, size))" : "Uploading…"
+    }
+    public static func pausedWords(_ sent: Int, _ size: Int) -> String {
+        size > 0 ? "Paused at \(partOf(sent, size))" : paused
+    }
+    public static let waitingToUpload = "Waiting to upload"
+    /// A note with no Drive to put a file in.
+    public static let noteHasNoDrive = "A file can’t be uploaded from this note: where it is has no Drive."
+
+    /// The picker.
+    public static let pickerTitle = "Image, video or file"
+    public static let pickerRecent = "Recent"
+    public static let pickerBrowse = "Browse"
+    public static let insertAsLink = "Insert as link"
+    public static let pickerEmpty = "Nothing here yet."
+    public static let pickerNoDrive = "This workspace has no Drive yet."
+    public static let uploadAFile = "Upload a file"
+    public static let uploadHint = "A picture, a video, a PDF or any other file. Each one becomes a block in the note."
+    public static let uploadsTo = "Uploads to"
+    public static let uploadsToNote = "The Drive folder that matches this note’s folder."
+    public static let change = "Change"
+    public static let uploadTo = "Upload to"
+    public static let thisNotesFolder = "This note’s folder"
 
     /* ---------- Comments (*Comments*, phase 16) ---------- */
 

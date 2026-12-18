@@ -34,6 +34,8 @@
 // *Copy link*. It carries no `doklin`: the link itself names its file, so
 // its record is read off it when the note is written (`linksToSave`), and
 // what the editor draws of it (a chip, a card) is src/driveLinkChip.ts's.
+// The same link written as a picture is the file's block in the note
+// (src/driveEmbed.ts), and files its record as the link does.
 //
 // The people a note mentions go the same way: a pill in the editor
 // (src/personNode.ts), read in by the person records of the sidecar, written
@@ -170,6 +172,21 @@ type MdNode = {
 const plainText = (n: MdNode): string =>
   n.type === "html" ? "" : typeof n.value === "string" ? n.value : n.type === "image" ? (n.alt ?? "") : (n.children ?? []).map(plainText).join("");
 
+/** The records of the Drive files a note shows as pictures (`![name](its
+ *  Copy link)`, *Files in notes*): a picture whose address is a Drive link
+ *  is a link to the file, and no other picture is. */
+function pictureRecords(tree: MdNode): LinkRecord[] {
+  const out: LinkRecord[] = [];
+  const walk = (n: MdNode) => {
+    const key = n.type === "image" && typeof n.url === "string" ? linkKey(n.url) : null;
+    const drive = key === null ? null : driveOfKey(key);
+    if (key !== null && drive) out.push({ id: key, file: drive.file });
+    n.children?.forEach(walk);
+  };
+  walk(tree);
+  return out;
+}
+
 function linkNodes(tree: MdNode): MdNode[] {
   const out: MdNode[] = [];
   const walk = (n: MdNode) => {
@@ -247,6 +264,10 @@ function readNote(tree: MdNode, ctx: Ctx) {
 /** Each link written as a save writes it; the records the sidecar is to
  *  hold. The tree is the serializer's own for this run. */
 function writeLinks(tree: MdNode, ctx: Ctx): LinkRecord[] {
+  return dedupe([...writeNamedLinks(tree, ctx), ...pictureRecords(tree)]);
+}
+
+function writeNamedLinks(tree: MdNode, ctx: Ctx): LinkRecord[] {
   const { note, docs } = ctx.get(linkContextCtx.key);
   const nodes = linkNodes(tree);
   if (nodes.length === 0) return [];

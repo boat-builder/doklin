@@ -391,13 +391,18 @@ export const NEXT_FILE = "Next file";
 
 const UNITS: Record<string, number> = { GB: 1e9, MB: 1e6, KB: 1e3 };
 
-/** "Loading 12 of 48 MB": both in the whole's unit, said once. */
-export function loadingWords(done: number, total: number | null): string {
-  if (!total || total <= 0) return done > 0 ? `Loading ${sizeWords(done)}` : "Loading…";
+/** "12 of 48 MB": both in the whole's unit, said once. */
+function partOf(done: number, total: number): string {
   const whole = sizeWords(total);
   const per = UNITS[whole.slice(whole.lastIndexOf(" ") + 1)] ?? 1;
   const part = Math.min(done, total) / per;
-  return `Loading ${part >= 10 || per === 1 ? Math.round(part) : Math.round(part * 10) / 10} of ${whole}`;
+  return `${part >= 10 || per === 1 ? Math.round(part) : Math.round(part * 10) / 10} of ${whole}`;
+}
+
+/** "Loading 12 of 48 MB". */
+export function loadingWords(done: number, total: number | null): string {
+  if (!total || total <= 0) return done > 0 ? `Loading ${sizeWords(done)}` : "Loading…";
+  return `Loading ${partOf(done, total)}`;
 }
 export const couldntShow = (name: string): string => `Doklin couldn’t show ${name}.`;
 
@@ -512,9 +517,9 @@ const orDownload = (mac: boolean, web: string): string => (mac ? "Open it in its
 /** "Doklin can’t show Figma files. Open it in its app, or download it." */
 export const cantShow = (kind: DriveKind, type: string, mac: boolean): string =>
   `Doklin can’t show ${kindsWords(kind, type)}. ${orDownload(mac, "Download it to open it.")}`;
-/** A video the player refused. */
-export const cantPlay = (name: string, mac: boolean): string =>
-  `This ${mac ? "Mac" : "browser"} can’t play ${name}. ${orDownload(mac, "Download it to watch it.")}`;
+/** A video the player refused, or (`sound`) an audio file. */
+export const cantPlay = (name: string, mac: boolean, sound = false): string =>
+  `This ${mac ? "Mac" : "browser"} can’t play ${name}. ${orDownload(mac, sound ? "Download it to listen to it." : "Download it to watch it.")}`;
 /** A PDF that asks for a password. */
 export const cantUnlock = (name: string, mac: boolean): string =>
   `${name} is locked with a password, so Doklin can’t show it. ${orDownload(mac, "Download it to open it.")}`;
@@ -585,6 +590,86 @@ export const linkNoVersion = (name: string, version: number): string => `${name}
 /** A file dragged from the Drive over a note: "Drop to link logo.svg". The
  *  Mac's and the browser's. */
 export const dropToLink = (name: string): string => `Drop to link ${name}`;
+
+/* ---------- Files in notes ---------- */
+// What a Drive file put into a note says (docs/drive-plan.md, *Files in
+// notes*): the block's hover bar, the file card, its states, an upload into
+// a note, and the picker. The picker's keys are the Mac's and the browser's.
+
+/** The hover bar's switch between a link and a block. */
+export const EMBED_SHOW_AS = "Show as";
+export const EMBED_LINK = "Link";
+export const EMBED_PREVIEW = "Preview";
+/** The block of a file with no preview. */
+export const EMBED_CARD = "Card";
+export const OPEN_IN_VIEWER = "Open in viewer";
+export const RESIZE = "Resize";
+/** The hover bar of a block: "v5 · Library / Brand". */
+export const embedPlaceLine = (version: number, place: string): string =>
+  place === "" ? versionMark(version) : `${versionMark(version)} · ${place}`;
+/** The hover bar of a block whose newest version the reader has not
+ *  opened: "Maya uploaded version 6". `who` is a name, never "You". */
+export const embedUploaded = (who: string, version: number): string => `${who} uploaded version ${version}`;
+/** The hover bar of a pinned block whose file has moved on. */
+export const embedPinnedNewer = (version: number): string => `${versionMark(version)} · ${NEWER_EXISTS}`;
+
+/** When a file card says its file was last changed, after a comma: "just
+ *  now", "12 min ago", "2 h ago", "yesterday", "Monday", "3 Dec". */
+export function cardWhen(ms: number, now = Date.now()): string {
+  const said = whenWords(ms, now);
+  if (said === "Just now") return "just now";
+  if (said === "Today") return `${Math.max(1, Math.round((now - ms) / 3_600_000))} h ago`;
+  return said === "Yesterday" ? "yesterday" : said;
+}
+/** A file card's line: "Figma file · 24 MB · v5 · Maya, 2 h ago". */
+export const cardLine = (kind: DriveKind, type: string, size: number, version: number, who: string, at: number, now = Date.now()): string =>
+  `${kindLine(kind, type, size)} · ${versionMark(version)} · ${who}, ${cardWhen(at, now)}`;
+/** A block whose file could not be read, with nothing of it kept. */
+export const OFFLINE = "Offline";
+/** A block whose file is in Recently deleted, beside Restore. */
+export const embedDeleted = (who: string, at: number, now = Date.now()): string => `${who} deleted this file ${timeWords(at, now)}`;
+export const downloadName = (name: string): string => `Download ${name}`;
+export const playName = (name: string): string => `Play ${name}`;
+export const playOrPauseName = (name: string): string => `Play or pause ${name}`;
+/** A PDF block's page, for a screen reader: "Page 3 of brand.pdf". */
+export const pageOfName = (page: number, name: string): string => `Page ${page} of ${name}`;
+
+/** A file put into a note while it uploads: "Uploading 12 of 48 MB". */
+export const uploadingWords = (sent: number, size: number): string =>
+  size > 0 ? `Uploading ${partOf(sent, size)}` : "Uploading…";
+export const pausedWords = (sent: number, size: number): string => (size > 0 ? `Paused at ${partOf(sent, size)}` : PAUSED);
+export const WAITING_TO_UPLOAD = "Waiting to upload";
+/** A note with no Drive to put a dropped file in. */
+export const NOTE_HAS_NO_DRIVE = "A file can’t be uploaded from this note: where it is has no Drive.";
+/** What was dropped on a note held no file. */
+export const NOTE_TAKES_FILES = "A note takes files, not folders.";
+/** A file carried over a note, from the Drive or from another app: "Drop
+ *  to add logo.svg" on an empty line (inside a sentence it is `dropToLink`). */
+export const dropToEmbed = (name: string): string => `Drop to add ${name}`;
+
+/** The picker, and the slash menu's entry that opens it. */
+export const PICKER_TITLE = "Image, video or file";
+/** What else the slash menu finds the picker by. */
+export const PICKER_ALSO = ["pdf", "drive"];
+export const PICKER_RECENT = "Recent";
+export const PICKER_BROWSE = "Browse";
+export const INSERT_AS_LINK = "Insert as link";
+export const PICKER_EMPTY = "Nothing here yet.";
+export const PICKER_NO_DRIVE = "This workspace has no Drive yet.";
+export const UPLOAD_A_FILE = "Upload a file";
+export const DROP_FILES_OR = "Drop files here, or";
+export const CHOOSE_FILES = "choose files…";
+export const UPLOAD_HINT = "A picture, a video, a PDF or any other file. Each one becomes a block in the note.";
+export const UPLOADS_TO = "Uploads to";
+export const UPLOADS_TO_NOTE = "The Drive folder that matches this note’s folder.";
+export const CHANGE = "Change";
+export const UPLOAD_TO = "Upload to";
+export const THIS_NOTES_FOLDER = "This note’s folder";
+/** The foot of the picker's two halves; `open` is the key that opens it. */
+export const pickerFootDrive = (open: string, alt: string): string =>
+  `↑↓ to move · Enter to insert · ${alt} Enter as link · ${open} opens this anywhere`;
+export const pickerFootUpload = (paste: string, open: string): string =>
+  `${paste} pastes a file or a screenshot · ${open} opens this anywhere`;
 
 /* ---------- Comments ---------- */
 // What the Drive says of comments on a file (docs/drive-plan.md, *Comments*,
