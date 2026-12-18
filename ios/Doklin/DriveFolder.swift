@@ -308,6 +308,9 @@ struct DriveFolderScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 24)
                 .padding(.top, 32)
+                // Its own element holding its button, so the button keeps
+                // its own identifier.
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("drive-found-none")
             } else {
                 DriveFoundFiles(workspace: workspace, found: find.found, isList: isList) { one in
