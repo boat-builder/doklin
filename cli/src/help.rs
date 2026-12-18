@@ -66,6 +66,10 @@ The Drive: files that are not documents (images, video, PDFs, exports)
   drive restore <path|id>      bring back what rm removed
   drive revert <file> --to <n> make an older version the newest   --if-rev <current>
   drive link <file>            its link; --download, an address anyone can fetch
+  drive comments <file>        its comment threads
+  drive comment <file>         start a thread on a file       -m "…"
+  drive reply <file> <thread>  answer a thread                -m "…"
+  drive resolve <file> <thread> mark a thread done            [--reopen]
 
 This Mac
   open [path or link…]         open files, folders or links here in the Doklin app; no login
@@ -870,6 +874,8 @@ fn options_of(command: &str) -> &'static str {
             "  --deep         everything beneath the folder, not only what is directly in it\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value. Repeat it for\n                 several"
         }
         "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
+        "drive comment" | "drive reply" => "  -m \"…\"         the comment; @ and a person's name mentions them\n  --dry-run      say what would happen",
+        "drive resolve" => "  --reopen       make a resolved thread open again\n  --dry-run      say what would happen",
         "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --dry-run      say what would happen",
         _ => "",
     }

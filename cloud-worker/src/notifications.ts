@@ -5,7 +5,10 @@
 // them on it (spaces.ts, driveShares.ts). One about a Drive share carries
 // its name and what it shares (`drive`): the poll never lists a Drive share,
 // so no app could name it. `mention`: they were mentioned in a document, said
-// by whoever wrote the mention (`tellMentioned`). `unowned`: a private
+// by whoever wrote the mention (`tellMentioned`), or in a comment on a Drive
+// file, written in the batch that writes the comment (`tellOfFile`): its
+// `file_id` is the file's `d-` id, and the list answers the section the file
+// is in now and its name, which no app could say. `unowned`: a private
 // library was left with nobody, written for the superadmin in the batch that
 // removed its last person from the workspace (`emptiedBy`, spaces.ts); its
 // actor is that person.
@@ -38,7 +41,8 @@
 //   GET  /api/notifications[?before=<next>]   {notifications: [{id, kind, actor, space, file?,
 //                                             name?, drive?, at, read}], unread, next?}: 50 a page, newest
 //                                             first; `next` is the `before` of the page after;
-//                                             `unread` says 100 at most
+//                                             `unread` says 100 at most. A mention on a Drive file
+//                                             (`file` a `d-` id) says the file's name in `name`
 //   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}; the person's
 //                                             other phones are told what is left (push.ts)
 //   POST /api/notifications/mentions          {items: [{space, file, people: [memberId]}]} → 202:
@@ -52,11 +56,11 @@
 import type { Auth } from "./auth";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
-import { ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
+import { DRIVE_FILE_ID_RE, ID_RE, MEMBER_ID_RE, NOTIFICATION_ID_RE, SPACE_ID_RE } from "./layout";
 import { pushAfter, pushTold, readAfter, type Told } from "./push";
 import { idsOf, withDb } from "./schema";
 import { listOpenSpaces } from "./spaces";
-import { OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
+import { DRIVE_MENTION, OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
 import type { Notification, NotificationsAnswer } from "./wire";
 import { MENTION_DOCS } from "../../src/docPeople";
 
@@ -74,11 +78,13 @@ type Row = {
   id: string;
   kind: string;
   actor: string;
-  space_id: string;
+  /** What it is about: its section, or a Drive file's where the file is now. */
+  place: string;
   file_id: string;
   at: number;
   read_at: number | null;
-  /** An `unowned` one's library, or a Drive share's, by name. */
+  /** An `unowned` one's library, a Drive share's, or a Drive file's a
+   *  mention is on, by name. */
   name: string | null;
   /** A `shared` one's Drive share: what it shares. */
   drive: "folder" | "file" | null;
@@ -88,7 +94,7 @@ const toNotification = (r: Row): Notification => ({
   id: r.id,
   kind: r.kind === "mention" || r.kind === "unowned" ? r.kind : "shared",
   actor: r.actor,
-  space: r.space_id,
+  space: r.place,
   ...(r.file_id ? { file: r.file_id } : {}),
   ...(r.name !== null ? { name: r.name } : {}),
   ...(r.drive !== null ? { drive: r.drive } : {}),
@@ -112,11 +118,14 @@ async function listNotifications(
       db
         .prepare(
           `${OPEN}
-           SELECT id, kind, actor, space_id, file_id, at, read_at,
+           SELECT id, kind, actor, at, read_at, file_id,
+                  CASE WHEN ${DRIVE_MENTION} THEN (SELECT f.space_id FROM drive_files f WHERE f.id = notifications.file_id)
+                       ELSE space_id END AS place,
                   CASE kind WHEN 'shared' THEN (SELECT CASE WHEN m.item LIKE 'd-%' THEN 'file' ELSE 'folder' END
                                                   FROM drive_mounts m WHERE m.space_id = notifications.space_id) END AS drive,
                   CASE WHEN kind = 'unowned' OR (kind = 'shared' AND EXISTS (SELECT 1 FROM drive_mounts m WHERE m.space_id = notifications.space_id))
-                       THEN (SELECT s.name FROM spaces s WHERE s.id = notifications.space_id) END AS name
+                       THEN (SELECT s.name FROM spaces s WHERE s.id = notifications.space_id)
+                       WHEN ${DRIVE_MENTION} THEN (SELECT f.name FROM drive_files f WHERE f.id = notifications.file_id) END AS name
              FROM notifications
             WHERE member_id = ?1 AND ${SHOWN}${before ? " AND (at, id) < (?2, ?3)" : ""}
             ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}`,
@@ -227,6 +236,84 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
   return done === null ? null : { actor, ids: done.flatMap(idsOf) };
 }
 
+/* ---------- Mentions on a Drive file ----------
+   A comment on a Drive file is written by the worker, which tells whom it
+   mentions in the batch that writes it (driveComments.ts): every rule of a
+   document's mention holds. Only a person here is told, never an agent;
+   never the writer, though an agent's own person is told like anybody; only
+   who can open the file's section; nothing in a My files. The same person,
+   writer and file again, while the row that said so is unread, moves that
+   row's `at` (and its section, where the file is now). */
+
+/** Who a mention on a file in the section ?1 tells, of the member ids ?2
+ *  (JSON), the writer ?3 ("" for an agent) never: as the rows `told(id)`.
+ *  A person opens a section when they are on it or on a section above it,
+ *  each one on the way not deleted (`OPEN_CTE`, spaces.ts); Library is
+ *  everyone's; a My files tells nobody. */
+const TOLD_CTE = `WITH RECURSIVE chain(id) AS (
+    SELECT id FROM spaces WHERE id = ?1 AND deleted_at IS NULL AND kind <> 'private'
+    UNION
+    SELECT p.id FROM chain c JOIN spaces s ON s.id = c.id JOIN spaces p ON p.id = s.parent WHERE p.deleted_at IS NULL),
+  told(id) AS (
+    SELECT m.id FROM json_each(?2) j JOIN members m ON m.id = j.value
+     WHERE m.disabled = 0 AND m.id <> ?3
+       AND (?1 = '' OR m.id IN (SELECT x.member_id FROM space_members x WHERE x.space_id IN (SELECT id FROM chain))))`;
+
+/** A mention on a Drive file: the file's section and id, who wrote it (a
+ *  person's id or an agent's), the person writing (null for an agent), and
+ *  whom it mentions, by member id. */
+export type FileMention = { space: string; file: string; actor: string; writer: string | null; people: readonly string[] };
+
+const toldBinds = (m: FileMention): unknown[] => [m.space, JSON.stringify([...new Set(m.people)].filter((p) => MEMBER_ID_RE.test(p))), m.writer ?? ""];
+
+/** The statements that tell the people of a mention on a Drive file, for the
+ *  batch that writes the comment: each answers `id, member_id` of the rows
+ *  it left unread for them, the moved one's like a new one's. None when it
+ *  mentions nobody. */
+export function tellOfFile(db: D1Database, m: FileMention, now: number): D1PreparedStatement[] {
+  if (m.people.length === 0) return [];
+  // Both bind the section as ?1, the people as ?2, the writer as ?3, the actor as ?4, the file as ?5 and the clock as ?6.
+  const binds = [...toldBinds(m), m.actor, m.file, now];
+  const SAME = "n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?4 AND n.file_id = ?5";
+  return [
+    db
+      .prepare(
+        `${TOLD_CTE}
+         UPDATE notifications AS n SET at = ?6, space_id = ?1
+          WHERE ${SAME} AND n.member_id IN (SELECT id FROM told)
+         RETURNING id, member_id`,
+      )
+      .bind(...binds),
+    db
+      .prepare(
+        `${TOLD_CTE}
+         INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
+         SELECT t.id, 'mention', ?4, ?1, ?5, ?6 FROM told t
+          WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.member_id = t.id AND ${SAME})
+         RETURNING id, member_id`,
+      )
+      .bind(...binds),
+  ];
+}
+
+/** Who of a mention on a Drive file would be told, by member id: what a dry
+ *  run answers. */
+export async function wouldTellOfFile(db: D1Database, m: FileMention): Promise<string[]> {
+  if (m.people.length === 0) return [];
+  const { results } = await db.prepare(`${TOLD_CTE} SELECT id FROM told`).bind(...toldBinds(m)).all<{ id: string }>();
+  return results.map((r) => r.id);
+}
+
+/** What `tellOfFile`'s statements answered: the rows' ids, for the phones,
+ *  and whom they are for. */
+export function toldOfFile(results: readonly (D1Result | undefined)[]): { ids: string[]; people: string[] } {
+  const rows = results.flatMap((r) => (r?.results ?? []) as { id?: unknown; member_id?: unknown }[]);
+  return {
+    ids: rows.flatMap((r) => (typeof r.id === "string" ? [r.id] : [])),
+    people: [...new Set(rows.flatMap((r) => (typeof r.member_id === "string" ? [r.member_id] : [])))],
+  };
+}
+
 /**
  * After a write the worker made that newly mentions somebody: tell them.
  * Runs after the response where the runtime allows it, and never fails the
@@ -253,6 +340,8 @@ function mentionedIn(body: Record<string, unknown>): Mentioned[] | null {
     if (typeof space !== "string" || (space !== "" && !SPACE_ID_RE.test(space))) return null;
     if (typeof file !== "string" || !ID_RE.test(file)) return null;
     if (!Array.isArray(people) || !people.every((p): p is string => typeof p === "string")) return null;
+    // A Drive file's mentions are its comments', which the worker writes and tells of itself.
+    if (DRIVE_FILE_ID_RE.test(file)) continue;
     out.push({ space, file, people });
   }
   return out;

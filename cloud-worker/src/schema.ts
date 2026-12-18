@@ -797,6 +797,8 @@ const STEPS: readonly Step[] = [
          PRIMARY KEY (space_id, id)
        ) WITHOUT ROWID`,
       `CREATE INDEX IF NOT EXISTS drive_comments_thread ON drive_comments(space_id, file, thread, at)`,
+      // The mentions on a Drive file (notifications.ts), by its id: what its purge removes.
+      `CREATE INDEX IF NOT EXISTS notifications_file ON notifications(file_id)`,
       `CREATE TABLE IF NOT EXISTS drive_mounts (
          space_id TEXT PRIMARY KEY,             -- a Drive share
          parent   TEXT NOT NULL,                -- the space it sits in

@@ -68,6 +68,9 @@ pub fn follow_links(args: &mut Args, ctx: &mut Ctx, command: &str) -> Result<(),
             "read" => "get",
             "mv" => "mv",
             "rm" => "rm",
+            "comments" => "comments",
+            "comment" => "comment",
+            "reply" => "reply",
             _ => "info",
         };
         return Err(Failure::usage(format!(
@@ -117,6 +120,9 @@ pub(crate) fn follow_drive_links(args: &mut Args, ctx: &mut Ctx, verb: &str, tak
             "get" => "read",
             "mv" => "mv",
             "rm" => "rm",
+            "comments" => "comments",
+            "comment" => "comment",
+            "reply" => "reply",
             _ => "info",
         };
         return Err(Failure::usage(format!(
@@ -739,7 +745,7 @@ fn note_words(v: &Value) -> String {
 /// What a write or a comment says of the people it mentions, each on a line
 /// of its own after the first: who is newly mentioned, and which `@` and
 /// name is nobody's mention, with why.
-fn mention_words(v: &Value, dry: bool) -> String {
+pub(crate) fn mention_words(v: &Value, dry: bool) -> String {
     let mut out = String::new();
     let new: Vec<&str> = v["newMentions"].as_array().map(|names| names.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     if !new.is_empty() {
@@ -1245,7 +1251,7 @@ pub fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 }
 
 /// The body of a comment: `-m`, and nothing else — a comment is a line.
-fn message(args: &Args) -> Result<&str, Failure> {
+pub(crate) fn message(args: &Args) -> Result<&str, Failure> {
     args.value("message").map(str::trim).filter(|m| !m.is_empty()).ok_or_else(|| Failure::usage("say the comment with -m \"…\""))
 }
 

@@ -33,6 +33,11 @@
 //   POST   D/files/<id>/links        {kind: "download" | "view", version?, hours?} → 201 {link},
 //                                    with its address, told this once (driveLinks.ts)
 //   DELETE D/links/<id>              204: revoked
+//   GET    D/files/<id>/comments     {threads}: its comment threads, oldest first (driveComments.ts)
+//   POST   D/files/<id>/comments     {body, thread?, people?: [{name, id}]} → 201 {thread, comment, version,
+//                                    mentions?, newMentions?, notMentions?}
+//   POST   D/comments/<thread>       {resolved: boolean} → {thread}
+//   DELETE D/comments/<thread>       {removed: <thread>}: the thread, every comment of it
 //   POST   D/links/words             {file, from, to, after?} → {rewritten, left, next?, skipped?}: the
 //                                    next round of a rename's links (driveUsedIn.ts)
 //   POST   D/seen                    {file, version} → 204: the caller opened that version
@@ -74,6 +79,7 @@ import {
   type DriveSection,
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
+import { listThreads, pickedOf, removeThread, resolveThread, writeComment } from "./driveComments";
 import { moveFile, moveFolder } from "./driveMoves";
 import { driveWords, personSections, usedInOf, wordsAfterRename } from "./driveUsedIn";
 import { sharesIn } from "./driveShares";
@@ -84,6 +90,7 @@ import type { Relinker } from "./linkRewrite";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE } from "./layout";
 import { HASH_RE } from "./members";
+import { pushAfter } from "./push";
 import { dbOf } from "./workspace";
 
 /** A person, as who has the words of links written: their own device's
@@ -283,6 +290,19 @@ async function route(
     return round instanceof Refusal ? round : json(round);
   }
 
+  if (what === "comments" && rest.length === 2) {
+    if (method === "DELETE") {
+      const gone = await removeThread(db, section, caller, id);
+      return gone instanceof Refusal ? gone : json(gone);
+    }
+    if (method !== "POST") return methodNotAllowed();
+    const body = await readJsonObject(request);
+    if (!body) return badBody();
+    if (typeof body.resolved !== "boolean") return new Refusal(400, "Say {resolved: true} to mark the thread done, or {resolved: false} to open it again.");
+    const done = await resolveThread(db, section, caller, id, body.resolved);
+    return done instanceof Refusal ? done : json({ thread: done.thread });
+  }
+
   if (what === "links" && rest.length === 2) {
     if (method !== "DELETE") return methodNotAllowed();
     if (!DRIVE_LINK_ID_RE.test(id)) return notFound();
@@ -339,6 +359,21 @@ async function route(
       if (to instanceof Refusal) return to;
       const moved = await moveFile(db, section, to.section, caller, id, { folder: to.folder });
       return moved instanceof Refusal ? moved : json({ file: toFile(moved, caller) });
+    }
+
+    if (sub === "comments") {
+      if (method === "GET") {
+        const read = await listThreads(db, section, caller, id);
+        return read instanceof Refusal ? read : json({ threads: read.threads });
+      }
+      if (method !== "POST") return methodNotAllowed();
+      const body = await readJsonObject(request);
+      if (!body) return badBody();
+      const written = await writeComment(env, db, section, caller, id, { body: body.body, thread: body.thread, people: pickedOf(body.people) }, { again });
+      if (written instanceof Refusal) return written;
+      if ("dry" in written) return json(written.answer);
+      if (written.told) await pushAfter({ env, ctx }, written.told);
+      return json(written.answer, 201);
     }
 
     if (sub === "links") {

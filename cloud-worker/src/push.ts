@@ -34,7 +34,7 @@ import type { Auth } from "./auth";
 import { readWorkspace } from "./bucket";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
-import { LIBRARY_FOLDER, MY_FILES_FOLDER } from "./layout";
+import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, MY_FILES_FOLDER } from "./layout";
 import { splitName } from "./mount";
 import { notificationText } from "./notificationWords";
 import { withDb } from "./schema";
@@ -214,6 +214,8 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
  *  is no banner. */
 const TOLD_SQL = `
 SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.at,
+       CASE WHEN n.kind = 'mention' AND substr(n.file_id, 1, 2) = 'd-'
+            THEN (SELECT f.name FROM drive_files f WHERE f.id = n.file_id) END AS drive_name,
        d.token_id, d.address, d.env, d.key, d.key_id
   FROM notifications n
   JOIN push_devices d ON d.member_id = n.member_id
@@ -229,6 +231,8 @@ type ToldRow = {
   space_id: string;
   file_id: string;
   at: number;
+  /** A mention on a Drive file: the file's name, from its row. */
+  drive_name: string | null;
   token_id: string;
   address: string;
   env: string;
@@ -332,7 +336,10 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
       // A Drive share opens in the Drive: what it shares.
       const item = kind === "shared" ? said.spaces.get(row.space_id)?.item : null;
       const drive = item ? (item.startsWith("d-") ? "file" : "folder") : null;
-      const name = kind === "shared" ? section : row.file_id ? await documentName(row.space_id, row.file_id) : null;
+      // A mention on a Drive file is named by its row; a document's by its section's file list.
+      const onFile = kind === "mention" && DRIVE_FILE_ID_RE.test(row.file_id);
+      const name =
+        kind === "shared" ? section : onFile ? row.drive_name : row.file_id ? await documentName(row.space_id, row.file_id) : null;
       const sealed = await seal(row.key, {
         v: 1,
         id: row.id,
@@ -342,7 +349,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
         space: row.space_id,
         ...(row.file_id ? { file: row.file_id } : {}),
         ...(drive ? { drive } : {}),
-        text: clipped(notificationText(kind, said.by, name, section, library)),
+        text: clipped(notificationText(kind, said.by, name, section, library, onFile)),
         at: Number(row.at),
         unread: said.unread.get(row.member_id) ?? 0,
       });

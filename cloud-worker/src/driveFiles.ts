@@ -109,6 +109,8 @@ export type FileRow = {
   deleted_with: string | null;
   /** The newest version the person asking saw; null when none, and for an agent. */
   seen: number | null;
+  /** Its comment threads not resolved, where the row was read with them (`FILE_READ`). */
+  threads?: number;
 } & ThumbCols;
 
 export type VersionRow = {
@@ -128,6 +130,8 @@ export const FOLDER_COLS = "id, parent, name, name_key, by_id, at, placed_by, pl
  *  ('' for an agent, whom no row names). */
 export const FILE_READ = `SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
           f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, s.n AS seen,
+          (SELECT COUNT(*) FROM drive_comments c INDEXED BY drive_comments_thread
+            WHERE c.space_id = f.space_id AND c.file = f.id AND c.id = c.thread AND c.resolved_at IS NULL) AS threads,
           ${THUMB_COLS}
      FROM drive_files f
      LEFT JOIN drive_seen s ON s.member_id = ?2 AND s.space_id = f.space_id AND s.file = f.id
@@ -171,6 +175,7 @@ export function toFile(r: FileRow, caller: DriveCaller): DriveFile {
     description: r.description,
     thumb: thumbOf(r.ext, r.size, r),
     ...(caller.person === null ? {} : { seen: r.seen }),
+    ...(r.threads ? { threads: Number(r.threads) } : {}),
     ...(r.deleted_at === null ? {} : { deletedAt: r.deleted_at, ...(r.deleted_by === null ? {} : { deletedBy: r.deleted_by }) }),
   };
 }

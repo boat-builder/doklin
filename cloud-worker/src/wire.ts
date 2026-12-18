@@ -499,6 +499,8 @@ export type DriveFile = {
   description: string;
   thumb: DriveThumb;
   seen?: number | null;
+  /** Its comment threads that are not resolved; absent when none is. */
+  threads?: number;
   deletedAt?: number;
   deletedBy?: string;
 };
@@ -564,6 +566,32 @@ export type DriveLink = {
   at: number;
   until: number;
   url?: string;
+};
+
+/** One comment on a Drive file: `by` a person's id or an agent's, `body` as
+ *  it was written, mentions as `@` and a name. */
+export type DriveComment = { id: string; by: string; at: number; body: string };
+
+/** A thread of comments on a Drive file, by the id of the comment that began
+ *  it: `version` the number of the file's current version when it began,
+ *  `resolved` who marked it done and when. Its comments oldest first. */
+export type DriveThread = {
+  id: string;
+  version: number;
+  resolved?: { by: string; at: number };
+  comments: DriveComment[];
+};
+
+/** A comment written (`POST D/files/<id>/comments`): its thread, its id and
+ *  the version it is on, and whom it mentions, as an agent's document
+ *  comment is answered (agentPeople.ts). */
+export type DriveCommented = {
+  thread: string;
+  comment: string;
+  version: number;
+  mentions?: string[];
+  newMentions?: string[];
+  notMentions?: { name: string; why: string }[];
 };
 
 /** What a restore left in Recently deleted: the deleted folder the restored

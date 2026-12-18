@@ -70,6 +70,8 @@ export const AGENT_ID_RE = /^a-[a-f0-9]{8}$/;
 export const DRIVE_FILE_ID_RE = /^d-[a-f0-9]{12}$/;
 export const DRIVE_FOLDER_ID_RE = /^g-[a-f0-9]{12}$/;
 export const DRIVE_VERSION_ID_RE = /^v-[a-f0-9]{16}$/;
+/** A comment on a Drive file, and the thread it begins: minted by the worker. */
+export const DRIVE_COMMENT_ID_RE = /^c-[a-f0-9]{12}$/;
 /** A notification, as its table mints one (schema.ts). */
 export const NOTIFICATION_ID_RE = /^n-[a-f0-9]{16}$/;
 /** A content address: a hex prefix (16 characters and up) of the blob's sha256. */

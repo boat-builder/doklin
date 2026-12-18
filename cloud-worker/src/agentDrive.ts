@@ -41,6 +41,14 @@
 //   POST current                     {path, version, ifRev, dryRun?} → {file}; a dry run the file as
 //                                    it would be
 //   DELETE link?path=&id=[&dry=1]    {removed: id, path}: a download link revoked
+//   read:
+//   GET  comments?path=              {path, threads}: its comment threads, oldest first, each `by`
+//                                    with `byName` (driveComments.ts)
+//   comment:
+//   POST comments                    {path, body, thread?, dryRun?} → 201 {thread, comment, version, path,
+//                                    mentions?, newMentions?, notMentions?}: mentions by name alone; a dry
+//                                    run {dryRun, path, thread?, version, mentions…}, nothing written
+//   POST comments/resolve            {path, thread, resolved, dryRun?} → {thread, path}
 //
 // An agent has no *seen*: it replaces a file with `ifRev` or `force`, and
 // is told why not in a sentence (driveUploads.ts). Every file and folder it
@@ -85,6 +93,7 @@ import {
   type FolderRow,
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
+import { listThreads, peopleOf, resolveThread, writeComment } from "./driveComments";
 import { moveFile, moveFolder } from "./driveMoves";
 import { agentUsedIn, driveWords, usedInOf, wordsAfterRename } from "./driveUsedIn";
 import { relinker } from "./agentLinks";
@@ -93,6 +102,7 @@ import { sharesIn } from "./driveShares";
 import { thumbOf } from "./driveThumbs";
 import { commitUpload, dropUpload, pathIn, putPart, readUpload, sayTime, startUpload, unchangedSentence, uploadSpace, wouldUpload } from "./driveUploads";
 import { json, readJsonObject } from "./http";
+import { pushAfter } from "./push";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER, SHARED_FOLDER, SPACE_ID_RE } from "./layout";
 import { openSpace, sharedEnv } from "./spaces";
 import type { DriveCommitted, DriveCurrent, DriveShare } from "./wire";
@@ -898,6 +908,73 @@ async function postCurrent(c: Call): Promise<Response | Refusal> {
   return json({ file: await oneFile(db, at.section, made, caller, found.trail), ...(dry ? { dryRun: true } : {}) });
 }
 
+/* ---------- Comments (driveComments.ts) ---------- */
+
+/** A thread's id as an agent may write it: with a `#` in front. */
+const threadOf = (raw: unknown): unknown => (typeof raw === "string" ? raw.trim().replace(/^#/, "") : raw);
+
+const noThread = (path: string, thread: unknown): Refusal =>
+  new Refusal(404, `${path} has no thread ${String(thread)}. See its threads with doklin drive comments.`);
+
+async function getComments(c: Call): Promise<Response | Refusal> {
+  const at = await typed(c, c.url.searchParams.get("path"));
+  if (at instanceof Refusal) return at;
+  const db = await dbOf(c.env);
+  const caller = callerOf(c);
+  const found = await findFile(db, at, caller);
+  if (found instanceof Refusal) return found;
+  const read = await listThreads(db, at.section, caller, found.file.id);
+  if (read instanceof Refusal) return read;
+  const names = await namesFor(db, peopleOf(read.threads));
+  return json({
+    path: pathIn(at.section, found.trail, found.file.name),
+    threads: read.threads.map((t) => ({
+      ...t,
+      ...(t.resolved ? { resolved: { ...t.resolved, ...named(names, "byName", t.resolved.by) } } : {}),
+      comments: t.comments.map((cm) => ({ ...cm, ...named(names, "byName", cm.by) })),
+    })),
+  });
+}
+
+async function postComment(c: Call): Promise<Response | Refusal> {
+  const body = await readJsonObject(c.request);
+  if (!body) return badBody();
+  const at = await typed(c, body.path);
+  if (at instanceof Refusal) return at;
+  const db = await dbOf(c.env);
+  const caller = callerOf(c);
+  const found = await findFile(db, at, caller);
+  if (found instanceof Refusal) return found;
+  const path = pathIn(at.section, found.trail, found.file.name);
+  const dry = body.dryRun === true;
+  const thread = threadOf(body.thread);
+  // An agent mentions by name alone: it never picks from a list.
+  const written = await writeComment(c.env, db, at.section, caller, found.file.id, { body: body.body, thread, people: [] }, { again: !dry && sentAgain(c.request), dry });
+  if (written instanceof Refusal) return written.status === 404 && thread !== undefined ? noThread(path, thread) : written;
+  if ("dry" in written) return json({ dryRun: true, path, ...written.answer });
+  if (written.told) await pushAfter(c, written.told);
+  return json({ ...written.answer, path }, 201);
+}
+
+async function postResolve(c: Call): Promise<Response | Refusal> {
+  const body = await readJsonObject(c.request);
+  if (!body) return badBody();
+  if (typeof body.resolved !== "boolean") return new Refusal(400, "Say resolved: true to mark the thread done, or false to open it again.");
+  const at = await typed(c, body.path);
+  if (at instanceof Refusal) return at;
+  const db = await dbOf(c.env);
+  const caller = callerOf(c);
+  const found = await findFile(db, at, caller);
+  if (found instanceof Refusal) return found;
+  const path = pathIn(at.section, found.trail, found.file.name);
+  const thread = threadOf(body.thread);
+  if (typeof thread !== "string") return new Refusal(400, `Say which thread of ${path}: its id, as doklin drive comments shows it.`);
+  const dry = body.dryRun === true;
+  const done = await resolveThread(db, at.section, caller, thread, body.resolved, { dry, onFile: found.file.id });
+  if (done instanceof Refusal) return done.status === 404 ? noThread(path, thread) : done;
+  return json({ thread: done.thread, path, ...(dry ? { dryRun: true } : {}) });
+}
+
 /* ---------- The routes ---------- */
 
 type Handler = (c: Call, rest: readonly string[]) => Promise<Response | Refusal>;
@@ -915,7 +992,12 @@ const ROUTES: Record<string, Partial<Record<string, [Scope, Handler]>>> = {
   item: { DELETE: ["edit", deleteItem] },
   restore: { POST: ["edit", postRestore] },
   current: { POST: ["edit", postCurrent] },
+  // Reading comments needs `read`; writing and resolving them, `comment`.
+  comments: { GET: ["read", getComments], POST: ["comment", postComment] },
 };
+
+/** `comments/resolve`. */
+const RESOLVE: Partial<Record<string, [Scope, Handler]>> = { POST: ["comment", postResolve] };
 
 /** An upload's routes, by what follows `uploads`. */
 function uploadRoute(rest: readonly string[]): Partial<Record<string, [Scope, Handler]>> | undefined {
@@ -932,7 +1014,14 @@ function uploadRoute(rest: readonly string[]): Partial<Record<string, [Scope, Ha
  * it does not take.
  */
 export function driveRoute(method: string, rest: readonly string[]): [Scope, (c: Call) => Promise<Response>] | 404 | 405 {
-  const methods = rest[0] === "uploads" ? uploadRoute(rest) : rest.length === 1 ? ROUTES[rest[0]] : undefined;
+  const methods =
+    rest[0] === "uploads"
+      ? uploadRoute(rest)
+      : rest.length === 2 && rest[0] === "comments" && rest[1] === "resolve"
+        ? RESOLVE
+        : rest.length === 1
+          ? ROUTES[rest[0]]
+          : undefined;
   if (!methods) return 404;
   const found = methods[method];
   if (!found) return 405;

@@ -27,6 +27,7 @@ import {
   newlyMentioned,
   peopleForSidecar,
   proseOf,
+  uniqueNames,
   type Person,
 } from "../../src/docPeople";
 import type { EntityMeta, PersonRecord } from "../../src/metaFile";
@@ -130,6 +131,79 @@ export async function peopleWritten(
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(newMentions.length > 0 ? { newMentions } : {}),
       ...(notMentions.length > 0 ? { notMentions } : {}),
+    },
+  };
+}
+
+/* ---------- A comment on a Drive file ----------
+   A Drive file has no sidecar: whom a comment's names mean is the comment's
+   own (`drive_comments.people`, driveComments.ts). What an app's `@` list
+   picked comes with it; a name typed by hand means the one person who has
+   it (`uniqueNames`); an agent types every name. */
+
+/** A name a comment says after an `@` (folded), and the person it means. */
+export type MeantName = { name: string; id: string };
+
+export type CommentPeople = {
+  /** Whom its names mean, in the order it first says them: what is kept with it. */
+  records: MeantName[];
+  /** The people it mentions, by member id: whom it may tell. */
+  mentioned: string[];
+  /** What the write's answer says, once it is known who was told. */
+  answer: (told: readonly string[]) => MentionsAnswer;
+};
+
+const NOBODY: CommentPeople = { records: [], mentioned: [], answer: () => ({}) };
+
+/**
+ * Whom a comment on a Drive file mentions: `picked` are the people an app's
+ * `@` list picked, by the name it wrote for each, and every other name is
+ * a name exactly one person here has. Only a person is mentioned, never an
+ * agent, and never somebody removed. The directory is read only for a
+ * comment with an `@` in it; when it cannot be, the comment mentions nobody.
+ */
+export async function commentPeople(
+  directory: () => Promise<DirectoryEntry[] | null>,
+  body: string,
+  picked: readonly MeantName[],
+): Promise<CommentPeople> {
+  if (!body.includes("@")) return NOBODY;
+  const listed = await directory();
+  if (listed === null) return NOBODY;
+  const people: Person[] = listed.filter(isPerson).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
+  const here = new Map(people.filter((p) => !p.gone).map((p) => [p.id, p]));
+  const meant = new Map<string, string>();
+  for (const p of picked) {
+    const key = foldName(p.name);
+    if (key !== "" && here.has(p.id) && !meant.has(key)) meant.set(key, p.id);
+  }
+  for (const [key, person] of uniqueNames(people)) if (!meant.has(key)) meant.set(key, person.id);
+  const why = whyNot(listed, meant);
+
+  const records: MeantName[] = [];
+  const said: { name: string; member: string }[] = [];
+  const notMentions: { name: string; why: string }[] = [];
+  for (const found of mentionsIn(body, [...meant.keys(), ...why.keys()])) {
+    const words = body.slice(found.at + 1, found.end);
+    const member = meant.get(found.name);
+    if (member === undefined) {
+      if (!notMentions.some((n) => foldName(n.name) === found.name)) notMentions.push({ name: words, why: why.get(found.name) ?? "" });
+      continue;
+    }
+    if (!records.some((r) => r.name === found.name)) records.push({ name: found.name, id: member });
+    if (!said.some((s) => s.member === member)) said.push({ name: here.get(member)?.name || words, member });
+  }
+  return {
+    records,
+    mentioned: said.map((s) => s.member),
+    answer: (told) => {
+      const mentions = said.map((s) => s.name);
+      const newMentions = said.filter((s) => told.includes(s.member)).map((s) => s.name);
+      return {
+        ...(mentions.length > 0 ? { mentions } : {}),
+        ...(newMentions.length > 0 ? { newMentions } : {}),
+        ...(notMentions.length > 0 ? { notMentions } : {}),
+      };
     },
   };
 }

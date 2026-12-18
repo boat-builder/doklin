@@ -295,6 +295,13 @@ async function purge(env: Env, db: D1Database, cutoff: number, calls: Calls, hol
       }),
       // What hangs on a file goes with its last version, and then its own row.
       ...BY_FILE.map((table) => db.prepare(`DELETE ${emptied(table, "file")}`).bind(space, ...files)),
+      // Its mentions: a Drive file's id is the workspace's, whichever section a row says.
+      db
+        .prepare(
+          `DELETE FROM notifications AS t INDEXED BY notifications_file
+            WHERE t.file_id IN (${marks(files.length, 2)}) AND ${none.replace("FILE", "file_id")}`,
+        )
+        .bind(space, ...files),
       db
         .prepare(
           `UPDATE drive_sections SET bytes = bytes - ?${files.length + 2}, files = files - (SELECT COUNT(*) ${emptied("drive_files AS t", "id")})
@@ -494,6 +501,10 @@ export async function eraseDrive(
  *  statement a table, in the batch that deletes the section's own rows. */
 export const driveRowsGo = (db: D1Database, space: string): D1PreparedStatement[] => [
   db.prepare("DELETE FROM drive_parts WHERE upload IN (SELECT id FROM drive_uploads WHERE space_id = ?1)").bind(space),
+  // The mentions on its files, whichever section each row says: before the files' rows.
+  db
+    .prepare("DELETE FROM notifications INDEXED BY notifications_file WHERE file_id IN (SELECT id FROM drive_files WHERE space_id = ?1)")
+    .bind(space),
   ...["uploads", "thumbs", "comments", "seen", "links", "folders", "files", "versions", "mounts", "sections"].map((table) =>
     db.prepare(`DELETE FROM drive_${table} WHERE space_id = ?1`).bind(space),
   ),

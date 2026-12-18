@@ -13954,8 +13954,225 @@ await test("drive: thumbnails are the worker's, made after the commit has answer
   }
 });
 
+/* ---------- The Drive: comments ---------- */
+
+await test("drive comments: threads on a whole file, written, answered, resolved and removed by anyone who can open it; each keeps the version it was on; a deleted file has none to read or write; an agent reads with `read` and writes with `comment`", async () => {
+  const review = await mkdir(owner, "", "Review");
+  const file = await putFile(owner, review.id, "logo.svg", "<svg/>");
+  const comments = (ask, id = file.id) => ask(`/files/${id}/comments`);
+  const say = (ask, body, extra = {}, id = file.id) => ask(`/files/${id}/comments`, { method: "POST", body: { body, ...extra } });
+  assert.deepEqual((await comments(alice)).json, { threads: [] });
+
+  const first = await say(alice, "Is the stroke too thin?");
+  assert.equal(first.status, 201, first.text);
+  assert.match(first.json.comment, /^c-[a-f0-9]{12}$/);
+  assert.deepEqual(first.json, { thread: first.json.comment, comment: first.json.comment, version: 1 }, "a new thread is its first comment's id");
+
+  // A new version, then a reply: the thread keeps the version it began on, the reply the one it was written on.
+  assert.equal((await drivePut(owner, { file: file.id }, bytesOf("<svg>2</svg>"))).status, 200);
+  const reply = await say(owner, "Thicker now.", { thread: first.json.thread });
+  assert.equal(reply.status, 201, reply.text);
+  assert.deepEqual([reply.json.thread, reply.json.version], [first.json.thread, 2]);
+  const read = (await comments(owner)).json.threads;
+  assert.deepEqual(read, [
+    {
+      id: first.json.thread,
+      version: 1,
+      comments: [
+        { id: first.json.comment, by: ALICE.id, at: read[0].comments[0].at, body: "Is the stroke too thin?" },
+        { id: reply.json.comment, by: SHERIN.memberId, at: read[0].comments[1].at, body: "Thicker now." },
+      ],
+    },
+  ]);
+  assert.equal((await owner(`/files/${file.id}`)).json.file.threads, 1, "a file says how many of its threads are not resolved");
+  assert.equal((await owner(`/list?folder=${review.id}`)).json.files[0].threads, 1, "and so does its listing");
+
+  // Sent again: the same words of the same writer, the last of the thread, are the comment said.
+  const again = await owner(`/files/${file.id}/comments`, { method: "POST", body: { body: "Thicker now.", thread: first.json.thread }, headers: sentAgainHeader });
+  assert.deepEqual([again.status, again.json.comment], [201, reply.json.comment]);
+  const second = await say(alice, "And the colour?");
+  const second2 = await alice(`/files/${file.id}/comments`, { method: "POST", body: { body: "And the colour?" }, headers: sentAgainHeader });
+  assert.deepEqual([second2.status, second2.json.thread, second2.json.comment], [201, second.json.thread, second.json.comment], "a new thread's one comment, too");
+  const anew = await say(alice, "And the colour?");
+  assert.notEqual(anew.json.thread, second.json.thread, "asked anew, it is said anew");
+  assert.equal((await comments(owner)).json.threads.length, 3);
+  assert.deepEqual(
+    (await comments(owner)).json.threads.map((t) => t.id),
+    [first.json.thread, second.json.thread, anew.json.thread],
+    "oldest thread first",
+  );
+
+  // Resolving says what is to be so: the same answer every time.
+  const resolved = await owner(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: true } });
+  assert.equal(resolved.status, 200, resolved.text);
+  assert.deepEqual(resolved.json.thread.resolved, { by: SHERIN.memberId, at: resolved.json.thread.resolved.at });
+  const twice = await alice(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: true } });
+  assert.deepEqual(twice.json, resolved.json, "resolved already: who did it and when stay");
+  assert.equal((await owner(`/files/${file.id}`)).json.file.threads, 2);
+  const reopened = await alice(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: false } });
+  assert.equal(reopened.json.thread.resolved, undefined);
+  assert.equal((await owner(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: "yes" } })).status, 400);
+
+  // Removing a thread removes every comment of it.
+  const removed = await alice(`/comments/${first.json.thread}`, { method: "DELETE" });
+  assert.deepEqual([removed.status, removed.json], [200, { removed: first.json.thread }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_comments WHERE thread = ?", first.json.thread), 0);
+  assert.equal((await alice(`/comments/${first.json.thread}`, { method: "DELETE" })).status, 404, "gone is not there");
+
+  // What is refused.
+  for (const [ask, why] of [
+    [say(alice, "   "), 400],
+    [say(alice, "x".repeat(10_001)), 400],
+    [say(alice, 7), 400],
+    [say(alice, "Hi", { thread: reply.json.comment }), 404],
+    [say(alice, "Hi", { thread: "c-000000000000" }), 404],
+    [say(alice, "Hi", { thread: "nonsense" }), 404],
+    [say(alice, "Hi", {}, "d-000000000000"), 404],
+    [alice(`/comments/${reply.json.comment}`, { method: "POST", body: { resolved: true } }), 404],
+    [alice("/comments/c-000000000000", { method: "DELETE" }), 404],
+  ]) {
+    const res = await ask;
+    assert.equal(res.status, why, res.text);
+    assert.equal(typeof res.json.error, "string");
+  }
+  assert.equal((await say(alice, "x".repeat(10_001))).json.error, "A comment is at most 10,000 characters; this one has 10,001.");
+  assert.equal((await say(alice, "x".repeat(10_000))).status, 201, "ten thousand is taken");
+  // Somebody who cannot open the section is told it is not there.
+  assert.deepEqual((await driveIn(DANA.token, BOARD.id)(`/files/${file.id}/comments`, { device: "d-dana" })).status, 404);
+
+  // A deleted file has no comments to read or write, and has them again when restored.
+  assert.equal((await owner(`/files/${file.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await comments(owner)).status, 404);
+  assert.equal((await say(owner, "Hello?")).status, 404);
+  assert.equal((await owner(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: true } })).status, 404);
+  assert.equal((await owner(`/files/${file.id}/restore`, { method: "POST" })).status, 200);
+  assert.equal((await comments(owner)).json.threads.length, 3);
+
+  // An agent: `read` reads them, with names; `comment` writes and resolves them, by path.
+  const reader = agentDriveAs(DRIVE_BOT);
+  const writer = agentDriveAs(await addAgentFor(MEMBER, "Alice's reviewer", ["read", "comment"]));
+  const at = "Library/Review/logo.svg";
+  const listed = await reader(`/comments?path=${encodeURIComponent(at)}`);
+  assert.equal(listed.status, 200, listed.text);
+  assert.equal(listed.json.path, at);
+  assert.deepEqual(listed.json.threads[0].comments[0], { ...(await comments(owner)).json.threads[0].comments[0], byName: "Alice" });
+  const refused = await reader("/comments", { method: "POST", body: { path: at, body: "Hi" } });
+  assert.deepEqual([refused.status, refused.json.need], [403, "comment"]);
+  assert.equal((await reader("/comments/resolve", { method: "POST", body: { path: at, thread: second.json.thread, resolved: true } })).status, 403);
+
+  const before = db.value("SELECT COUNT(*) FROM drive_comments");
+  const dry = await writer("/comments", { method: "POST", body: { path: at, body: "Looks good.", thread: second.json.thread, dryRun: true } });
+  assert.deepEqual([dry.status, dry.json], [200, { dryRun: true, path: at, thread: second.json.thread, version: 2 }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_comments"), before, "a dry run writes nothing");
+  const agentSaid = await writer("/comments", { method: "POST", body: { path: at, body: "Looks good.", thread: `#${second.json.thread}` } });
+  assert.equal(agentSaid.status, 201, agentSaid.text);
+  assert.deepEqual(agentSaid.json, { thread: second.json.thread, comment: agentSaid.json.comment, version: 2, path: at });
+  const noThread = await writer("/comments", { method: "POST", body: { path: at, body: "Hi", thread: "c-000000000000" } });
+  assert.deepEqual([noThread.status, noThread.json.error], [404, `${at} has no thread c-000000000000. See its threads with doklin drive comments.`]);
+  const done = await writer("/comments/resolve", { method: "POST", body: { path: at, thread: second.json.thread, resolved: true } });
+  assert.equal(done.status, 200, done.text);
+  assert.equal(done.json.path, at);
+  assert.equal(done.json.thread.resolved.by, db.value("SELECT by_id FROM drive_comments WHERE id = ?", agentSaid.json.comment));
+  const elsewhere = await putFile(owner, review.id, "other.svg", "<svg/>");
+  const wrongFile = await writer("/comments/resolve", { method: "POST", body: { path: "Library/Review/other.svg", thread: second.json.thread, resolved: false } });
+  assert.equal(wrongFile.status, 404, "a thread is its own file's");
+  assert.equal((await writer("/comments", { method: "POST", body: { path: "Library/Review", body: "Hi" } })).status, 400, "a folder has no comments");
+  assert.equal((await writer("/comments", { method: "POST", body: { path: "Library/Review/nothing.svg", body: "Hi" } })).status, 404);
+  assert.equal(elsewhere.threads, undefined, "a file with no thread says none");
+});
+
+await test("drive comments: a mention is the documents' notification — a `mention` row of the file's section and `d-` id, worded by the file's name and sent to the phone; never the writer, an agent's own person told like anybody, never an agent, only who can open the section, nothing in a My files; shown while the file is not deleted, where the file is now; purged with it", async () => {
+  db.run("DELETE FROM notifications");
+  const review = (await owner("/list?folder=")).json.folders.find((f) => f.name === "Review");
+  const file = await putFile(owner, review.id, "mark.svg", "<svg/>");
+  const say = (ask, body, extra = {}, id = file.id) => ask(`/files/${id}/comments`, { method: "POST", body: { body, ...extra } });
+  const rows = (id = file.id) => db.rows("SELECT member_id, kind, actor, space_id, file_id, read_at FROM notifications WHERE file_id = ? ORDER BY member_id", id);
+  const listOf = async (token) => (await call("/api/notifications", { token })).json.notifications.filter((n) => n.file === file.id);
+  const [sherin, maya] = [SHERIN.memberId, MAYA.member.id];
+
+  // Alice picks Sherin from the @ list and types Maya's name: both are told, and Maya's phone hears it.
+  assert.ok(signedUp().some((d) => d.member_id === maya), "Maya's phone signed up (the push tests)");
+  await withRelay(() => undefined, async (asked) => {
+    const said = await say(alice, "@Sherin is this right? @maya chen too, and @Alice for me", { people: [{ name: "Sherin", id: sherin }] });
+    assert.equal(said.status, 201, said.text);
+    assert.deepEqual([said.json.mentions, said.json.newMentions], [["Sherin", "Maya Chen", "Alice"], ["Sherin", "Maya Chen"]], "the writer is mentioned and never told");
+    const push = asked.flatMap((a) => a.pushes).find((p) => p.to === MAYA_PHONE.address);
+    assert.ok(push, "Maya's phone is told");
+    const opened = unseal(MAYA_PHONE.key, push.sealed);
+    assert.deepEqual([opened.kind, opened.space, opened.file, opened.text], ["mention", "", file.id, "Alice mentioned you on mark.svg"]);
+  });
+  assert.deepEqual(rows(), [
+    { member_id: maya, kind: "mention", actor: ALICE.id, space_id: "", file_id: file.id, read_at: null },
+    { member_id: sherin, kind: "mention", actor: ALICE.id, space_id: "", file_id: file.id, read_at: null },
+  ].sort((a, b) => (a.member_id < b.member_id ? -1 : 1)));
+  const [told] = await listOf(OWNER);
+  assert.deepEqual(told, { id: told.id, kind: "mention", actor: ALICE.id, space: "", file: file.id, name: "mark.svg", at: told.at, read: false }, "the list names the file");
+  assert.equal(db.value("SELECT people FROM drive_comments WHERE file = ? ORDER BY at LIMIT 1", file.id), JSON.stringify([
+    { name: "sherin", id: sherin },
+    { name: "maya chen", id: maya },
+    { name: "alice", id: ALICE.id },
+  ]), "whom its names mean is the comment's own");
+
+  // Again while unread: the row's time moves, and no second one is made.
+  const was = told.at;
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await say(alice, "@Sherin again")).json.newMentions[0], "Sherin");
+  assert.equal(rows().length, 2);
+  assert.ok((await listOf(OWNER))[0].at > was);
+
+  // An agent's own person is told like anybody; an agent is never mentioned; a name two people share means nobody.
+  const bot = agentDriveAs(await addAgentFor(MEMBER, "Alice's mentioner", ["read", "comment"]));
+  const byBot = await bot("/comments", { method: "POST", body: { path: "Library/Review/mark.svg", body: "@Alice done. @Drive bot, see." } });
+  assert.equal(byBot.status, 201, byBot.text);
+  assert.deepEqual(byBot.json.newMentions, ["Alice"]);
+  assert.deepEqual(byBot.json.notMentions, [{ name: "Drive bot", why: "Drive bot is an agent, and only a person is mentioned." }]);
+  assert.ok(rows().some((r) => r.member_id === ALICE.id && r.actor.startsWith("a-")));
+  const dryBot = await bot("/comments", { method: "POST", body: { path: "Library/Review/mark.svg", body: "@Sherin dry", dryRun: true } });
+  assert.deepEqual([dryBot.json.mentions, dryBot.json.newMentions], [["Sherin"], ["Sherin"]], "a dry run says whom it would tell");
+  assert.equal(rows().length, 3, "and tells nobody");
+
+  // A deleted file's mentions are out of the list and the count, and back when it is restored.
+  const unread = async () => (await call("/api/notifications", { token: OWNER })).json.unread;
+  const count = await unread();
+  assert.equal((await owner(`/files/${file.id}`, { method: "DELETE" })).status, 200);
+  assert.deepEqual(await listOf(OWNER), []);
+  assert.equal(await unread(), count - 1, "and the count");
+  assert.equal((await owner(`/files/${file.id}/restore`, { method: "POST" })).status, 200);
+  assert.equal((await listOf(OWNER)).length, 1);
+
+  // Moved to a section Alice cannot open: the comments go with it, Sherin's mention says where it is now, Alice's is not shown.
+  const moved = await owner(`/files/${file.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } });
+  assert.equal(moved.status, 200, moved.text);
+  assert.equal((await driveIn(OWNER, BOARD.id)(`/files/${file.id}/comments`)).json.threads.length, 3);
+  assert.equal((await listOf(OWNER))[0].space, BOARD.id);
+  assert.deepEqual(await listOf(MEMBER), []);
+  assert.equal((await say(alice, "Hi")).status, 404);
+  // Dana is in Board and Maya is not: only who can open the section is told.
+  const inBoard = await driveIn(OWNER, BOARD.id)(`/files/${file.id}/comments`, { method: "POST", body: { body: "@Dana and @Maya Chen" } });
+  assert.deepEqual([inBoard.json.mentions, inBoard.json.newMentions], [["Dana", "Maya Chen"], ["Dana"]]);
+  assert.deepEqual(rows().filter((r) => r.member_id === DANA.member.id).map((r) => r.space_id), [BOARD.id]);
+
+  // A My files tells nobody, its own person by their agent included.
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const dana = driveIn(DANA.token, hers);
+  const mine = await putFile(dana, "", `notes ${Date.now()}.txt`, "mine");
+  const inMine = await dana(`/files/${mine.id}/comments`, { method: "POST", body: { body: "@Eli and @Dana" }, device: "d-dana" });
+  assert.equal(inMine.status, 201, inMine.text);
+  assert.deepEqual([inMine.json.mentions, inMine.json.newMentions], [["Eli", "Dana"], undefined]);
+  assert.deepEqual(rows(mine.id), []);
+
+  // Purged with its file: its comments and its mentions.
+  assert.equal((await driveIn(OWNER, BOARD.id)(`/files/${file.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(BOARD.id, 31 * DAY);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", file.id), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_comments WHERE file = ?", file.id), 0);
+  assert.deepEqual(rows(), []);
+});
+
 await test("drive: a request costs what it touches — every query of every route reads by an index: no walk of a drive_ table, only the folder tree by its section alone, and only the storage view over a section's versions", async () => {
   const bot = agentDriveAs(DRIVE_BOT);
+  const commenter = agentDriveAs(await addAgent("Plan commenter", ["read", "comment"]));
   const text = bytesOf("planned");
   const folder = (await owner("/folders", { method: "POST", body: { parent: BRAND.id, name: "Plans" } })).json.folder;
   const board = driveIn(OWNER, BOARD.id);
@@ -14089,6 +14306,27 @@ await test("drive: a request costs what it touches — every query of every rout
       await bot(`/info?path=${encodeURIComponent("Library/Bin/binned.txt")}`);
       return bot(`/link?path=${encodeURIComponent("Library/Bin/binned.txt")}&id=${made.json.link.id}`, { method: "DELETE" });
     },
+    // Comments: read, written with a mention, answered, sent again, resolved and removed.
+    "comments": () => owner(`/files/${LOGO.id}/comments`),
+    "comments, written and answered": async () => {
+      const said = await alice(`/files/${LOGO.id}/comments`, { method: "POST", body: { body: `@Sherin look ${(n += 1)}`, people: [{ name: "Sherin", id: SHERIN.memberId }] } });
+      await alice(`/files/${LOGO.id}/comments`, { method: "POST", body: { body: `@Sherin look ${n}`, people: [{ name: "Sherin", id: SHERIN.memberId }] }, headers: sentAgainHeader });
+      const reply = { body: `Done ${n}`, thread: said.json.thread };
+      await owner(`/files/${LOGO.id}/comments`, { method: "POST", body: reply });
+      return owner(`/files/${LOGO.id}/comments`, { method: "POST", body: reply, headers: sentAgainHeader });
+    },
+    "comments, resolved and removed": async () => {
+      const said = await owner(`/files/${LOGO.id}/comments`, { method: "POST", body: { body: `Gone ${(n += 1)}` } });
+      await owner(`/comments/${said.json.thread}`, { method: "POST", body: { resolved: true } });
+      return owner(`/comments/${said.json.thread}`, { method: "DELETE" });
+    },
+    "agent comments": () => commenter(`/comments?path=${encodeURIComponent("Library/Bin/binned.txt")}`),
+    "agent comment, and resolve": async () => {
+      const said = await commenter("/comments", { method: "POST", body: { path: "Library/Bin/binned.txt", body: `@Alice see ${(n += 1)}` } });
+      await commenter("/comments", { method: "POST", body: { path: "Library/Bin/binned.txt", body: "dry", thread: said.json.thread, dryRun: true } });
+      return commenter("/comments/resolve", { method: "POST", body: { path: "Library/Bin/binned.txt", thread: said.json.thread, resolved: (n += 1) % 2 === 0 } });
+    },
+    "notifications, of Drive mentions": () => call("/api/notifications", { token: MEMBER }),
     "agent mv, to another section": () =>
       bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Bin/Inner", to: "Board/" } : { from: "Board/Inner", to: "Library/Bin/" } }),
     "agent mv, a file to another section": () =>

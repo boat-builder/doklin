@@ -6,7 +6,9 @@
 // about. Taken off a share, or the share deleted, its rows are out of the
 // list and the count, and back when it is. The one exception is a private
 // library left with nobody (`unowned`), which the superadmin is told of and
-// cannot open: it shows while the library still has nobody.
+// cannot open: it shows while the library still has nobody. A mention on a
+// Drive file shows while its reader can open the section the file is in now
+// and the file is not deleted (`DRIVE_MENTION`).
 
 import { OPEN_CTE, UNOWNED_SQL } from "./spaces";
 import type { Unread } from "./wire";
@@ -15,10 +17,19 @@ import type { Unread } from "./wire";
  *  no more rows than this, however many somebody has left unread. */
 export const UNREAD_MOST = 100;
 
+/** A mention on a Drive file (docs/drive-plan.md, *Comments*): its
+ *  `file_id` is the file's `d-` id, which is the workspace's whichever
+ *  section holds it now. It shows while its reader can open the section the
+ *  file is in now, and the file is not deleted. */
+export const DRIVE_MENTION = `(notifications.kind = 'mention' AND substr(notifications.file_id, 1, 2) = 'd-')`;
+
 /** The rule, for a statement that begins with `OPEN` and binds the reader's
  *  member id as ?1. */
 export const OPEN = `WITH RECURSIVE ${OPEN_CTE}`;
-export const SHOWN = `(CASE kind WHEN 'unowned' THEN ${UNOWNED_SQL} ELSE space_id = '' OR space_id IN (SELECT id FROM open) END)`;
+export const SHOWN = `(CASE WHEN kind = 'unowned' THEN ${UNOWNED_SQL}
+  WHEN ${DRIVE_MENTION} THEN EXISTS (SELECT 1 FROM drive_files f WHERE f.id = notifications.file_id AND f.deleted_at IS NULL
+                                       AND (f.space_id = '' OR f.space_id IN (SELECT id FROM open)))
+  ELSE space_id = '' OR space_id IN (SELECT id FROM open) END)`;
 
 /** A person's unread ones, for a statement that begins with `OPEN`. */
 const UNREAD = `member_id = ?1 AND read_at IS NULL AND ${SHOWN}`;

@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::args::{self, Accepts, Args};
-use crate::commands::{follow_drive_links, relink_drive, section_words, session, strings, text, Ctx, Session};
+use crate::commands::{follow_drive_links, mention_words, message, relink_drive, section_words, session, strings, text, Ctx, Session};
 use crate::creds::{config_dir, write_private};
 use crate::http::{not_a_worker, too_old, Body, Client};
 use crate::text::{ago, at_when, list, plural, size, when};
@@ -116,6 +116,34 @@ pub const COMMANDS: &[Command] = &[
         about: "A file's link, for people in the workspace: it opens the file in Doklin. With --download, instead, an address anyone can fetch the file from, for 24 hours or --hours (up to 72), shown this once. rm switches a download address off.",
         accepts: Accepts { values: &["hours", "version"], switches: &["download"] },
         run: link,
+    },
+    Command {
+        name: "drive comments",
+        usage: "doklin drive comments <file>",
+        about: "A file's comment threads, oldest first: each comment with who wrote it and when, the version of the file it was written on, and whether the thread is resolved. A thread is on the whole file.",
+        accepts: Accepts { values: &[], switches: &[] },
+        run: comments,
+    },
+    Command {
+        name: "drive comment",
+        usage: "doklin drive comment <file> -m \"…\"",
+        about: "Start a comment thread on a file. @ and a person's name mentions them: they are told, if they can open the file.",
+        accepts: Accepts { values: &["message"], switches: &[] },
+        run: comment,
+    },
+    Command {
+        name: "drive reply",
+        usage: "doklin drive reply <file> <thread> -m \"…\"",
+        about: "Answer a thread on a file (doklin drive comments gives the ids). @ and a person's name mentions them.",
+        accepts: Accepts { values: &["message"], switches: &[] },
+        run: reply,
+    },
+    Command {
+        name: "drive resolve",
+        usage: "doklin drive resolve <file> <thread> [--reopen]",
+        about: "Mark a thread on a file done. --reopen makes a resolved thread open again.",
+        accepts: Accepts { values: &[], switches: &["reopen"] },
+        run: resolve,
     },
 ];
 
@@ -1684,6 +1712,127 @@ fn link_rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     Ok(())
 }
 
+/* ---------- Comments ---------- */
+
+fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let path = args.need(0, "which file — doklin drive comments <file>")?;
+    args.at_most(1)?;
+    let s = session(ctx)?;
+    let v = s.client.send("GET", "drive/comments", &[("path", path)], &[], None)?.json()?;
+    ctx.answer(&v, || threads_words(&v, path));
+    Ok(())
+}
+
+/// A file's threads for a person: each thread's id and the version it was
+/// written on, marked when resolved, and its comments beneath it.
+fn threads_words(v: &Value, asked: &str) -> String {
+    let path = match text(v, "path") {
+        "" => asked,
+        p => p,
+    };
+    let threads = v["threads"].as_array().cloned().unwrap_or_default();
+    if threads.is_empty() {
+        return format!("{} has no comments.", path);
+    }
+    let mut lines = vec![path.to_string()];
+    for t in &threads {
+        let resolved = match t.get("resolved").filter(|r| r.is_object()) {
+            Some(r) => format!("   (resolved by {}, {})", who(r, "byName"), when(num(r, "at"))),
+            None => String::new(),
+        };
+        lines.push(format!("{}  on version {}{}", text(t, "id"), num(t, "version"), resolved));
+        for c in t["comments"].as_array().into_iter().flatten() {
+            lines.push(format!("    {} · {}: {}", who(c, "byName"), when(num(c, "at")), text(c, "body")));
+        }
+    }
+    lines.join("\n")
+}
+
+fn comment(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let path = args.need(0, "which file — doklin drive comment <file> -m \"…\"")?;
+    args.at_most(1)?;
+    let said = message(args)?;
+    let s = session(ctx)?;
+    let v = write_comment(&s, ctx, json!({ "path": path, "body": said }))?;
+    ctx.answer(&v, || comment_words(&v, path, false, ctx.dry_run));
+    Ok(())
+}
+
+fn reply(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let usage = "which thread — doklin drive reply <file> <thread> -m \"…\"";
+    let path = args.need(0, usage)?;
+    let thread = args.need(1, usage)?;
+    args.at_most(2)?;
+    let said = message(args)?;
+    let s = session(ctx)?;
+    let v = write_comment(&s, ctx, json!({ "path": path, "thread": thread, "body": said }))?;
+    ctx.answer(&v, || comment_words(&v, path, true, ctx.dry_run));
+    Ok(())
+}
+
+/// `POST drive/comments`: a new thread, or a reply when `body` names one.
+fn write_comment(s: &Session, ctx: &Ctx, mut body: Value) -> Result<Value, Failure> {
+    if ctx.dry_run {
+        body["dryRun"] = json!(true);
+    }
+    s.client.send("POST", "drive/comments", &[], &[], Some(Body::Json(&body)))?.json()
+}
+
+/// What a comment's answer says: the thread it started or answered, and
+/// whom it mentions, as `doklin comment` says it of a document.
+fn comment_words(v: &Value, asked: &str, reply: bool, dry: bool) -> String {
+    let path = match text(v, "path") {
+        "" => asked,
+        p => p,
+    };
+    let thread = text(v, "thread");
+    let did = match (reply, dry) {
+        (false, false) => format!("Started thread {} on {}", thread, path),
+        (false, true) => format!("Would start a thread on {}", path),
+        (true, false) => format!("Answered thread {} on {}", thread, path),
+        (true, true) => format!("Would answer thread {} on {}", thread, path),
+    };
+    let version = match v.get("version").and_then(Value::as_u64) {
+        Some(n) => format!(", version {}", n),
+        None => String::new(),
+    };
+    format!("{}{}.{}", did, version, mention_words(v, dry))
+}
+
+fn resolve(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let usage = "which thread — doklin drive resolve <file> <thread> [--reopen]";
+    let path = args.need(0, usage)?;
+    let thread = args.need(1, usage)?;
+    args.at_most(2)?;
+    let reopen = args.has("reopen");
+    let s = session(ctx)?;
+    let mut body = json!({ "path": path, "thread": thread, "resolved": !reopen });
+    if ctx.dry_run {
+        body["dryRun"] = json!(true);
+    }
+    let v = s.client.send("POST", "drive/comments/resolve", &[], &[], Some(Body::Json(&body)))?.json()?;
+    ctx.answer(&v, || resolve_words(&v, path, thread, reopen, ctx.dry_run));
+    Ok(())
+}
+
+fn resolve_words(v: &Value, path: &str, thread: &str, reopen: bool, dry: bool) -> String {
+    let path = match text(v, "path") {
+        "" => path,
+        p => p,
+    };
+    let thread = match text(v, "thread") {
+        "" => thread,
+        t => t,
+    };
+    let verb = match (reopen, dry) {
+        (false, false) => "Resolved",
+        (false, true) => "Would resolve",
+        (true, false) => "Reopened",
+        (true, true) => "Would reopen",
+    };
+    format!("{} thread {} on {}.", verb, thread, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1758,6 +1907,48 @@ mod tests {
         assert_eq!(one[0].path, "Library/Brand/new.png");
         assert_eq!(gather(&["/no/such/file".to_string()], "Library/", true).err().unwrap().exit, 3);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_s_threads_read_oldest_first_resolved_ones_marked() {
+        let at = crate::text::now_ms();
+        let v = json!({
+            "path": "Library/Brand/logo.svg",
+            "threads": [
+                { "id": "c-0a1b2c3d4e5f", "version": 3, "comments": [
+                    { "id": "c-111111111111", "by": "p-1", "byName": "Maya", "at": at, "body": "Is this the final blue?" },
+                    { "id": "c-222222222222", "by": "p-2", "byName": "Sherin", "at": at, "body": "Yes." }
+                ] },
+                { "id": "c-0a1b2c3d4e60", "version": 4, "resolved": { "by": "p-2", "byName": "Sherin", "at": at }, "comments": [
+                    { "id": "c-333333333333", "by": "p-1", "at": at, "body": "Too dark." }
+                ] }
+            ]
+        });
+        let clock = when(at);
+        assert_eq!(
+            threads_words(&v, "Library/Brand/logo.svg"),
+            format!(
+                "Library/Brand/logo.svg\nc-0a1b2c3d4e5f  on version 3\n    Maya · {c}: Is this the final blue?\n    Sherin · {c}: Yes.\nc-0a1b2c3d4e60  on version 4   (resolved by Sherin, {c})\n    somebody · {c}: Too dark.",
+                c = clock
+            )
+        );
+        assert_eq!(threads_words(&json!({ "path": "Library/a.pdf", "threads": [] }), "Library/a.pdf"), "Library/a.pdf has no comments.");
+    }
+
+    #[test]
+    fn a_comment_says_its_thread_and_whom_it_mentions() {
+        let v = json!({ "path": "Library/a.pdf", "thread": "c-0a1b2c3d4e5f", "comment": "c-0a1b2c3d4e5f", "version": 2, "newMentions": ["Maya"], "notMentions": [{ "name": "Sam", "why": "nobody in this workspace has that name" }] });
+        assert_eq!(
+            comment_words(&v, "Library/a.pdf", false, false),
+            "Started thread c-0a1b2c3d4e5f on Library/a.pdf, version 2.\nMentions Maya, who is told if they can open it.\n@Sam is not a mention: nobody in this workspace has that name"
+        );
+        let dry = json!({ "dryRun": true, "path": "Library/a.pdf", "version": 2, "newMentions": ["Maya", "Sherin"] });
+        assert_eq!(comment_words(&dry, "Library/a.pdf", false, true), "Would start a thread on Library/a.pdf, version 2.\nMentions Maya and Sherin, who would be told if they can open it.");
+        let answered = json!({ "path": "Library/a.pdf", "thread": "c-0a1b2c3d4e5f", "comment": "c-999999999999", "version": 3 });
+        assert_eq!(comment_words(&answered, "Library/a.pdf", true, false), "Answered thread c-0a1b2c3d4e5f on Library/a.pdf, version 3.");
+        let resolved = json!({ "path": "Library/a.pdf", "thread": "c-0a1b2c3d4e5f" });
+        assert_eq!(resolve_words(&resolved, "x", "y", false, false), "Resolved thread c-0a1b2c3d4e5f on Library/a.pdf.");
+        assert_eq!(resolve_words(&json!({}), "Library/a.pdf", "c-0a1b2c3d4e5f", true, true), "Would reopen thread c-0a1b2c3d4e5f on Library/a.pdf.");
     }
 
     #[test]

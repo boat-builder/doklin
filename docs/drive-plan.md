@@ -4,9 +4,9 @@ Not built. This file is the contract every phase of the Drive builds against: a
 change to a route, a shape, a table, a limit or a sentence is made here first,
 in the phase that needs it. Delete it once the Drive is built; its lasting
 rules move to `cloud-worker/README.md`, `cloud.md`, `cloud-people-agents.md`,
-`architecture.md` and `ios.md` (phase 21).
+`architecture.md` and `ios.md` (phase 20).
 
-The Drive is built in 21 phases, stacked and never merged until the last, and
+The Drive is built in 20 phases, stacked and never merged until the last, and
 ships as one release (*Phases*, at the end).
 
 ## What people get
@@ -208,7 +208,11 @@ drive_comments ((space_id, id) PK, file, thread, n, by_id, at, body, people,
                 resolved_at, resolved_by)
     -- thread = the id of the comment that began it (its own for that one); n = the file's
     -- current version when it was written; people = JSON [{name, id}], whom its @names
-    -- mean; resolved_* on the comment that began the thread. by (space_id, file, thread, at)
+    -- mean (name folded, as a sidecar's person record); resolved_* on the comment that
+    -- began the thread. by (space_id, file, thread, at)
+notifications by (file_id)
+    -- the documents' table (step 14), indexed in this step: a Drive file's mentions, which
+    -- its purge and its section's erasing remove
 drive_mounts ((space_id) PK, parent, folder, item, name_key)
     -- a Drive share (spaces.kind 'drive'): the space it sits in, that Drive's folder it shows
     -- in ('' the top), the folder (g-) or file (d-) that was shared, and its name's key there.
@@ -1338,12 +1342,31 @@ drive: {maxFileBytes, capBytes, partBytes}
 
 ```
 GET    D/files/<id>/comments  {threads: [{id, version, resolved?: {by, at},
-       comments: [{id, by, at, body}]}]}: oldest thread first
+       comments: [{id, by, at, body}]}]}: oldest thread first, each one's comments oldest
+       first; a thread's `version` is its first comment's
 POST   D/files/<id>/comments  {body, thread?, people?: [{name, id}]} → 201 {thread, comment,
        version, mentions?, newMentions?, notMentions?}
-POST   D/comments/<thread>  {resolved: boolean} → {thread}
-DELETE D/comments/<thread>  → {removed}
+POST   D/comments/<thread>  {resolved: boolean} → {thread}: the thread as it is now
+DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every comment of it
 ```
+
+- `404 {"error":"not found"}` for a file that is not there, in Recently
+  deleted or not the caller's to open, and for a thread that is not one of
+  the section's (a reply's id is no thread). `400` with a sentence for a body
+  that is empty or only spaces, and for one over `DRIVE_COMMENT_CHARS`:
+  "A comment is at most 10,000 characters; this one has 10,412." A reply to
+  a resolved thread leaves it resolved.
+- Resolving says what is to be so: a thread resolved already keeps who
+  resolved it and when, and `{resolved: false}` clears both.
+- A file's `threads` (*Shapes*) is absent when none is open.
+- The agents' answers (*Agents*): `GET comments` is `{path, threads}`, each
+  comment's `by` and a resolved thread's `by` with `byName`; `POST comments`
+  is the device's answer plus `path`, and a dry run `200 {dryRun: true,
+  path, thread?, version, mentions?, newMentions?, notMentions?}`, whom it
+  would tell, nothing written; `comments/resolve` is `{thread, path}`, a dry
+  run with `dryRun: true` and the thread as it would be. A thread named that
+  is not the file's is `404` "Library/Brand/logo.svg has no thread c-…. See
+  its threads with doklin drive comments."
 
 - A thread is on the whole file, with replies. Anyone who can open the file
   reads, writes, resolves and removes one, as with a document's.
@@ -1373,14 +1396,20 @@ DELETE D/comments/<thread>  → {removed}
   resolved"). The composer is fixed at the bottom: "Comment, or @ to
   mention". The viewer's Comments switch carries `threads` as its count.
   The answer of `GET /api/notifications` needs no new field: the id's prefix
-  says it.
+  says it, `space` is the section the file is in now (a row keeps the one it
+  was written in) and `name` is the file's name, which no app's list holds.
 - **Apps from before the Drive are not sent one**, since they could not open
   it: the release that ships the Drive is a mandatory one (`MINIMUM_APP`,
   `MINIMUM_IOS`, [release.md](release.md)), so the worker answers no such app
   (Sherin's call, 16 Dec). The same holds for Drive shares' `shared` rows.
 - Nothing is sent for an upload, a new version or a delete.
 - Agents: `read` reads comments, `comment` writes and resolves them.
-- A file's comments move with it and are removed when it is purged.
+- A file's comments move with it and are removed when it is purged, with
+  its mentions; erasing a section removes the mentions of its files too. A
+  removed thread takes its comments and leaves the mentions it told, as a
+  document's removed comment does.
+- `POST /api/notifications/mentions` passes over a `d-` id: a Drive file's
+  mentions are the worker's to tell.
 
 ## The sweep, erasing and the wipe
 
@@ -1522,8 +1551,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 17 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
 | 18 | Pictures in notes | after a design pass | the editor, `src/docLinks.ts`, the iPhone's reader |
 | 19 | Published pages with Drive pictures | what a visitor may fetch, and its public route | `public.ts`, `pages.ts`, `render.ts` |
-| 20 | Automatic descriptions (optional) | its own design first | — |
-| 21 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |
+| 20 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |
 
 The order keeps rule 10: thumbnails and the viewer's design come before
 either app's Drive, so a grid, a replace question and **Open** are built
