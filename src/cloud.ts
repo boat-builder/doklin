@@ -6,7 +6,6 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
-import type { Person } from "./docPeople";
 import { HTML_EXT_RE, META_SUFFIX } from "./metaFile";
 import type { TagDef } from "./tags";
 
@@ -444,10 +443,6 @@ export type DirectoryPerson = {
   gone: boolean;
 };
 
-/** The people of a directory, for mentions (src/docPeople.ts): no agent is
- *  one. */
-export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
-  directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
 export type CloudRecentFile = {
   /** Workspace-relative. */

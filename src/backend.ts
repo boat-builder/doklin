@@ -378,7 +378,7 @@ export interface Cloud {
   removeTag(root: string, name: string): Promise<void>;
 
   /** The workspace's people and agents, as this device holds them: whom a
-   *  mention can mean (`peopleOf`, src/cloud.ts). `fresh`: somebody is about
+   *  mention can mean (`peopleOf`, src/docPeople.ts). `fresh`: somebody is about
    *  to pick one (the `@` list opened), so the domain is asked again first
    *  when what is held is a few minutes old; a person invited since is then
    *  in it. */

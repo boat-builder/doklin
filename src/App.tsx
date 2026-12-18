@@ -22,7 +22,6 @@ import {
   mayOn,
   MY_FILES_DIR,
   audienceOf,
-  peopleOf,
   placeOf,
   relPathIn,
   SHARED_DIR,
@@ -182,7 +181,7 @@ import {
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
-import { cannotOpenNotice, canOpen, foldName, peopleForSidecar, sameNameNotice, samePeople, type Person } from "./docPeople";
+import { cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
 import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";

@@ -4,8 +4,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "./backend";
-import { peopleOf, type DirectoryPerson } from "./cloud";
-import type { Person } from "./docPeople";
+import type { DirectoryPerson } from "./cloud";
+import { peopleOf, type Person } from "./docPeople";
 
 export type DriveNames = {
   /** This person's own id: what "You" is said for. Null until the domain said. */

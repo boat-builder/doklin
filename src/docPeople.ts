@@ -19,12 +19,17 @@
 // (engine/src/cloud/mentions.rs, held to the fixture's `find`): change it
 // with them.
 
+import type { DirectoryPerson } from "./cloud";
 import type { EntityMeta, PersonRecord } from "./metaFile";
 
 /** A person of the workspace, as its directory lists them. `gone`: removed,
  *  still the name on what they wrote, offered nowhere. An agent is no
  *  person: nothing here is handed one. */
 export type Person = { id: string; name: string; gone: boolean };
+
+/** The people of a directory, for mentions: no agent is one. */
+export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
+  directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
 /**
  * A name as a record is filed under it, and as two names are compared: its
