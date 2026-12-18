@@ -38,6 +38,7 @@ const {
   WORKER_BUNDLE_URL,
   WORKER_WEB_URL,
   buildAgentLoginPrompt,
+  buildBucketLockPrompt,
   buildRecoverPrompt,
   buildSetupPrompt,
   buildTeardownPrompt,
@@ -261,8 +262,10 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
 
 /* ---------- teardown ---------- */
 {
-  const p = buildTeardownPrompt({ endpoint: "https://notes.example.com" });
-  skeleton(p, { steps: 6, secret: false });
+  const p = buildTeardownPrompt({ endpoint: "https://notes.example.com", driveKept: 0 });
+  skeleton(p, { steps: 7, secret: false });
+  ok(p.includes("r2 bucket lock list doklin-notes-example-com"), "looks for a bucket lock");
+  ok(p.indexOf("lock remove doklin-notes-example-com") < p.indexOf("r2 bucket delete"), "…and lifts it before the bucket goes");
   ok(p.includes("deployments list --name doklin-notes-example-com"), "confirms before deleting");
   ok(p.includes("wrangler@4 delete --name doklin-notes-example-com"), "deletes the worker");
   ok(p.includes("d1 delete doklin-notes-example-com"), "deletes the database");
@@ -270,6 +273,23 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
   ok(/isn't empty, STOP/.test(p), "a non-empty bucket stops the agent");
   ok(p.includes("TORN DOWN: https://notes.example.com"));
   ok(!p.includes("curl -fsSL"), "nothing to download for a teardown");
+}
+{
+  // A lock held Drive files through the erase: the bucket is not empty yet.
+  const p = buildTeardownPrompt({ endpoint: "https://notes.example.com", driveKept: 3 });
+  skeleton(p, { steps: 8, secret: false });
+  ok(p.includes("a lock held 3 Drive files"), "says why the bucket is not empty");
+  ok(p.indexOf("lock remove") < p.indexOf("lifecycle add doklin-notes-example-com"), "lifts the lock before emptying it");
+  ok(p.includes("Do not delete the bucket now"), "…and leaves the bucket until it is empty");
+  ok(p.includes("TORN DOWN: https://notes.example.com"));
+}
+
+/* ---------- the bucket lock on the Drive's files ---------- */
+{
+  const p = buildBucketLockPrompt({ endpoint: "https://notes.example.com" });
+  skeleton(p, { steps: 5, secret: false });
+  ok(p.includes("r2 bucket lock add doklin-notes-example-com doklin-drive drive/ --retention-days 30 -y"), "locks the Drive's files for the days a deleted file is kept");
+  ok(p.includes("LOCKED: doklin-notes-example-com"));
 }
 
 /* ---------- recovery: a fresh key on the worker, and nothing else ---------- */

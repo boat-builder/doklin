@@ -79,6 +79,8 @@ import type {
   DriveUploaded,
   DriveUploadJob,
   DriveVersionsPage,
+  DriveStorage,
+  DriveLimits,
 } from "./drive";
 import type { TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
@@ -479,8 +481,8 @@ export interface CloudDomain {
   /** Say whether the domain tells phones whose app is closed; what it says
    *  now arrives in the next status (`CloudStatus.push`). */
   setWorkspacePush(root: string, on: boolean): Promise<void>;
-  /** Erase everything on the workspace's domain and forget it here; resolves to the purged count. */
-  wipe(root: string): Promise<number>;
+  /** Erase everything on the workspace's domain and forget it here. */
+  wipe(root: string): Promise<Wiped>;
 }
 
 /** The domain's worker updating itself to the latest Doklin release, with a
@@ -694,6 +696,14 @@ export interface Drive {
   /** The person opened that version of the file. */
   seen(root: string, space: string, file: string, version: number): Promise<void>;
 
+  /** What the Drive holds, by state, by section and by who uploaded: the
+   *  superadmin's (`workspace.manage`), for the Cloud panel. */
+  storage(root: string): Promise<DriveStorage>;
+  /** Set the Drive's limits, either or both, in bytes: the superadmin's.
+   *  Answers the limits as they are now; outside their bounds it throws
+   *  the worker's sentence and nothing is set. */
+  setLimits(root: string, limits: { maxFileBytes?: number; capBytes?: number }): Promise<DriveLimits>;
+
   /** Share a Drive folder or file of the section `parent` with `members`:
    *  it becomes a Drive share, shown where it sat (`DriveListing.shares`). */
   share(root: string, parent: string, item: { folder: string } | { file: string }, members: string[]): Promise<void>;
@@ -739,6 +749,11 @@ export interface Drive {
    *  Absent where there is none to hand it to: a browser. */
   readonly openInApp?: (root: string, at: DriveAt) => Promise<void>;
 }
+
+/** What erasing a domain did: how many objects went, and how many Drive
+ *  files a bucket lock held in the bucket, which is not empty while any
+ *  are (`Wiped`, engine/src/cloud/flows.rs: change both). */
+export type Wiped = { purged: number; driveKept: number };
 
 /** What a window opens with. */
 export type WindowInit = {

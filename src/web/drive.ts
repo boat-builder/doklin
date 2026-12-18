@@ -34,6 +34,7 @@ import {
   type DrivePlaces,
   type DriveQuestion,
   type DriveSource,
+  type DriveStorage,
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
@@ -507,6 +508,9 @@ export function driveOf(limits: () => DriveLimits | undefined): Drive {
     makeCurrent: async (_root, space, id, version, ifRev) =>
       (await json<DriveFileAnswer>("POST", `${d(space)}/files/${at(id)}/current`, { version, ifRev }, true)).file,
     seen: (_root, space, file, version) => done("POST", `${d(space)}/seen`, { file, version }, true),
+    storage: () => json<DriveStorage>("GET", "/api/drive/storage"),
+    setLimits: async (_root, limits) =>
+      (await json<{ limits: { drive: DriveLimits } }>("PUT", "/api/settings/drive", limits, true)).limits.drive,
 
     async share(_root, parent, item, members) {
       for (let tries = 0; ; tries += 1) {

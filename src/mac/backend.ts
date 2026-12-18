@@ -64,7 +64,9 @@ import {
   type DriveLoading,
   type DrivePlaces,
   type DriveSource,
+  type DriveLimits,
   type DriveState,
+  type DriveStorage,
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
@@ -782,6 +784,13 @@ const drive: Drive = {
   seen: async (root, space, file, version) => {
     await told<unknown>("cloud_drive_seen", { root, space, file, version });
   },
+  storage: (root) => told<DriveStorage>("cloud_drive_storage", { root }),
+  setLimits: (root, limits) =>
+    told<DriveLimits>("cloud_drive_set_limits", {
+      root,
+      maxFileBytes: limits.maxFileBytes ?? null,
+      capBytes: limits.capBytes ?? null,
+    }),
 
   share: async (root, parent, item, members) => {
     await told<unknown>("cloud_drive_share", {

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use serde::Serialize;
 use serde_json::json;
 
 use super::space::Reach;
@@ -235,16 +236,26 @@ pub async fn seed_download<R: Remote>(
     })
 }
 
+/// What erasing the domain did: how many objects went, and how many Drive
+/// files a bucket lock held in the bucket (docs/drive-plan.md, *The sweep,
+/// erasing and the wipe*): the bucket is not empty while any are. `Wiped` in
+/// src/backend.ts: change both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wiped {
+    pub purged: u64,
+    pub drive_kept: u64,
+}
+
 /// Erase everything on the domain, round after round, until the worker
-/// reports nothing left. Returns how many objects went. The domain is free
-/// for a new binding afterwards.
-pub async fn wipe_all<R: Remote>(remote: &Arc<R>) -> Result<u64, FlowError> {
+/// reports nothing left. The domain is free for a new binding afterwards.
+pub async fn wipe_all<R: Remote>(remote: &Arc<R>) -> Result<Wiped, FlowError> {
     let mut purged = 0u64;
     for _ in 0..MAX_WIPE_ROUNDS {
         let round = remote.wipe().await?;
         purged += round.purged;
         if !round.remaining {
-            return Ok(purged);
+            return Ok(Wiped { purged, drive_kept: round.drive_kept });
         }
     }
     Err(FlowError::Other(format!(
