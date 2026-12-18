@@ -1221,9 +1221,10 @@ drive: {maxFileBytes, capBytes, partBytes}
   `partBytes ≤ maxFileBytes ≤ DRIVE_MOST_PARTS (10,000) × partBytes`,
   `capBytes ≥ DRIVE_MIN_CAP_BYTES` (1,000,000,000); outside them `400` and
   nothing is set: "The largest file the Drive takes is set between 50 MB and
-  500 GB, in bytes.", "The Drive holds at least 1 GB: set its limit to that
-  or more, in bytes.", and with neither "Say maxFileBytes, capBytes or both,
-  in bytes." A cap below what is stored is taken: uploads are refused until
+  500 GB.", "The Drive holds at least 1 GB: set its limit to that or more.",
+  and with neither "Say maxFileBytes, capBytes or both, in bytes." The first
+  two are shown as they are in the Cloud panel, where sizes are typed in GB,
+  so they name no unit to type in. A cap below what is stored is taken: uploads are refused until
   the Drive is under it. A stored value outside the bounds reads as the
   default.
 - Every other number of the Drive is in `limits.ts` too (`DRIVE_MAX_FOLDERS`,

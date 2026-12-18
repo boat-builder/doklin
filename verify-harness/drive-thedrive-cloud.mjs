@@ -223,7 +223,7 @@ step(
 );
 
 /* 6 — a limit outside its bounds: the worker's sentence, nothing changed */
-const REFUSAL = "The largest file the Drive takes is set between 50 MB and 500 GB, in bytes.";
+const REFUSAL = "The largest file the Drive takes is set between 50 MB and 500 GB.";
 await page.evaluate((error) => {
   window.__cloud.drive.limitsRefusal = { status: 400, code: "", error, body: {} };
 }, REFUSAL);

@@ -129,9 +129,6 @@ const readView = (): "grid" | "list" => {
 
 /** How far the pointer travels before a press is a drag. */
 const DRAG_THRESHOLD_PX = 5;
-/** How long a note stays: longer when it offers something to do. */
-const NOTE_MS = 7000;
-const NOTE_WITH_ACTION_MS = 14000;
 /** How long typed letters are one word to jump to. */
 const TYPE_AHEAD_MS = 800;
 
@@ -989,10 +986,11 @@ export default function Drive({ root, meId, workspace }: DriveProps) {
 
   /* ---------- Notes ---------- */
 
-  // A note leaves on its own; the timers are the newest set's.
+  // A note leaves on its own, at the time it was given when it was said.
   useEffect(() => {
     if (held.notes.length === 0) return;
-    const timers = held.notes.map((n) => window.setTimeout(() => driveStore.dismissNote(n.id), n.action ? NOTE_WITH_ACTION_MS : NOTE_MS));
+    const now = Date.now();
+    const timers = held.notes.map((n) => window.setTimeout(() => driveStore.dismissNote(n.id), Math.max(0, n.until - now)));
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [held.notes]);
 
