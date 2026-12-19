@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Island</title>
+    <style>html,body{margin:0;background:transparent;color:var(--text-1);font:13px/1.4 system-ui,sans-serif}</style>
+  </head>
+  <body>
+    <!--
+      SPIKE (custom views): the sealed page an island is drawn in. Served
+      with `sandbox allow-scripts` and a policy that lets it load and send
+      nothing (the harness's server and, in a browser, /app/island). It
+      asks the page around it for the view's markup, style and script, then
+      hears the block's data. It says back only a height, or a place.
+    -->
+    <script>
+      (function () {
+        var listeners = [];
+        var last = null;
+        var send = function (message) {
+          message.doklin = "island";
+          parent.postMessage(message, "*");
+        };
+        window.doklin = {
+          ready: function (fn) {
+            listeners.push(fn);
+            if (last) fn(last);
+          },
+          select: function (place) {
+            send({ type: "select", row: place.row, column: place.column });
+          },
+        };
+        addEventListener("message", function (event) {
+          if (event.source !== parent) return;
+          var said = event.data;
+          if (!said || said.doklin !== "island") return;
+          if (said.type === "start") {
+            var style = document.createElement("style");
+            style.textContent = String(said.style || "");
+            document.head.append(style);
+            var holder = document.createElement("div");
+            holder.innerHTML = String(said.markup || "");
+            document.body.append(holder);
+            var script = document.createElement("script");
+            script.textContent = String(said.script || "");
+            document.body.append(script);
+          } else if (said.type === "data") {
+            last = said.payload;
+            document.documentElement.style.colorScheme = last.scheme || "";
+            for (var name in last.theme) document.documentElement.style.setProperty(name, last.theme[name]);
+            for (var i = 0; i < listeners.length; i++) listeners[i](last);
+          }
+        });
+        new ResizeObserver(function () {
+          send({ type: "height", height: document.documentElement.offsetHeight });
+        }).observe(document.documentElement);
+        send({ type: "ready" });
+      })();
+    </script>
+  </body>
+</html>

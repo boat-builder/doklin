@@ -1,0 +1,168 @@
+<view v="1">
+
+<style>
+/* Launch plan: a summary band, then cards.
+   Colours are Doklin's tokens, so the view follows light and dark. */
+.note {
+  max-width: 920px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  container-type: inline-size;
+}
+
+header {
+  grid-column: 1 / -1;
+  padding: 26px 28px 22px;
+  border-radius: 16px;
+  background: linear-gradient(120deg,
+    color-mix(in srgb, var(--dg-cat-1) 16%, var(--sheet)),
+    color-mix(in srgb, var(--dg-cat-3) 14%, var(--sheet)) 75%);
+}
+header .title { margin: 0 0 6px; }
+header > p { max-width: 58ch; margin: 0; color: var(--text-2); }
+
+/* The figures under the summary: one tile for each item. */
+.stats {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.stats li {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--sheet);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.stats strong {
+  margin-right: 3px;
+  font: 500 28px/1.15 var(--font-heading);
+  color: var(--text-1);
+}
+
+/* Every second-level section is a card. A new one becomes a card too. */
+section.level-2 {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+section.level-2 > h2 {
+  margin: 0 0 10px;
+  font: 600 12px/1.3 var(--font-ui);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.body > :last-child { margin-bottom: 0; }
+section.phases, section.faq { grid-column: 1 / -1; }
+
+/* Tabs. Doklin lays them out; the view dresses the labels. */
+section.phases h3 {
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 8px 8px 0 0;
+  border-bottom: 2px solid transparent;
+  font: 500 14px/1.4 var(--font-ui);
+  color: var(--text-2);
+}
+section.phases [data-active] > h3 {
+  color: var(--link);
+  background: var(--accent-wash);
+  border-bottom-color: var(--accent);
+}
+section.phases section > .body {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  animation: rise 0.22s ease-out;
+}
+
+/* Questions open and close. */
+section.faq section + section { border-top: 1px solid var(--border); }
+section.faq h3 {
+  margin: 0;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  font: 500 15px/1.4 var(--font-ui);
+}
+section.faq section > .body { padding: 0 0 12px 28px; color: var(--text-2); }
+
+/* A bar behind each number, as long as the number is large. */
+.weekly td:last-child {
+  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat
+    left / calc(var(--n) / var(--max) * 100%) 100%;
+  font-variant-numeric: tabular-nums;
+  transition: background-size 0.3s;
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+
+/* In a narrow window the cards stack. */
+@container (max-width: 560px) {
+  section.level-2 { grid-column: 1 / -1; }
+  header { padding: 20px 18px 18px; }
+  .stats { grid-template-columns: 1fr; }
+}
+</style>
+
+<tabs for="section.phases"/>
+<toggle for="section.faq > .body > section" start="closed"/>
+<values for=".weekly"/>
+<expect for=".stats li" max-words="5"/>
+<expect for=".stats li" max-items="4"/>
+
+<!-- A script may run only in an island: a sealed frame with no network.
+     Doklin hands it the table's data and the theme. -->
+<island for=".weekly" place="above">
+  <style>
+    svg { display: block; width: 100%; height: 150px; }
+    .area { fill: var(--accent-wash); }
+    .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+    .dot { fill: var(--raised); stroke: var(--accent); stroke-width: 2; }
+    .hit { fill: transparent; cursor: pointer; }
+    g:hover .dot { fill: var(--accent); }
+    text { font: 11px system-ui, sans-serif; fill: var(--text-2); text-anchor: middle; }
+    .value { fill: var(--text-1); font-weight: 600; }
+  </style>
+  <svg id="chart" role="img" aria-label="Sign-ups by week"></svg>
+  <script>
+    const svg = document.getElementById("chart");
+    const safe = (text) => String(text).replace(/[&<>]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
+    doklin.ready(({ data, width }) => {
+      const points = data.rows
+        .map((row, i) => ({ row: i, label: row[0], n: row[1] }))
+        .filter((p) => typeof p.n === "number");
+      const W = Math.max(240, width), H = 150, pad = 28;
+      const max = Math.max(1, ...points.map((p) => p.n));
+      const x = (k) => pad + (k * (W - 2 * pad)) / Math.max(1, points.length - 1);
+      const y = (n) => H - pad - (n / max) * (H - 2 * pad - 10);
+      const line = points.map((p, k) => x(k) + "," + y(p.n)).join(" ");
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      svg.innerHTML =
+        '<polygon class="area" points="' + pad + "," + (H - pad) + " " + line + " " + (W - pad) + "," + (H - pad) + '"/>' +
+        '<polyline class="line" points="' + line + '"/>' +
+        points.map((p, k) =>
+          '<g data-row="' + p.row + '">' +
+          '<circle class="hit" cx="' + x(k) + '" cy="' + y(p.n) + '" r="14"/>' +
+          '<circle class="dot" cx="' + x(k) + '" cy="' + y(p.n) + '" r="4.5"/>' +
+          '<text class="value" x="' + x(k) + '" y="' + (y(p.n) - 11) + '">' + safe(p.n) + "</text>" +
+          '<text x="' + x(k) + '" y="' + (H - 8) + '">' + safe(p.label) + "</text></g>"
+        ).join("");
+    });
+
+    // A click on a point puts the caret in the number it was drawn from.
+    svg.addEventListener("click", (event) => {
+      const point = event.target.closest("[data-row]");
+      if (point) doklin.select({ row: Number(point.dataset.row), column: 1 });
+    });
+  </script>
+</island>
+
+</view>

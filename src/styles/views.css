@@ -1,0 +1,157 @@
+/* SPIKE (custom views, never merged): what Doklin gives every custom view.
+   The behaviours a view's rules ask for get their layout here; a view's
+   own stylesheet only dresses them. Written under `.milkdown
+   .ProseMirror.dk-viewed`, so they outweigh the editor's own rules
+   (App.css), and a view's rules (scoped by the editor's id) outweigh them.
+   What hides a closed section or a tab not shown is !important: a view
+   dresses it, never shows it. */
+
+/* A name in the markdown is a class on its block: the part's own element
+   takes no room. */
+.ProseMirror .dk-part {
+  display: contents;
+}
+
+/* A note laid out by its view starts at the top: the editor is as tall as
+   its pane, and the rows of a grid would share what is left over. Widgets
+   of the editor's own that stand among the note's blocks (the caret, the
+   block handle's anchor) take no place in the view's layout, and the
+   block handle is not shown: blocks are moved in the plain note. */
+.milkdown .ProseMirror.dk-viewed {
+  align-content: start;
+}
+.milkdown .ProseMirror.dk-viewed > .ProseMirror-widget {
+  position: absolute;
+}
+.milkdown.dk-viewed-host .milkdown-block-handle {
+  display: none;
+}
+
+/* The containers of a folded note take no room of their own until a view
+   styles them. */
+.milkdown .ProseMirror.dk-viewed :is(section, .body, header) {
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+
+/* Sections that open and close: a chevron before the heading. */
+.milkdown .ProseMirror.dk-viewed [data-toggle] > :first-child {
+  position: relative;
+  padding-left: 28px;
+}
+.milkdown .ProseMirror.dk-viewed [data-toggle] > :first-child::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -6px;
+  border-right: 2px solid var(--text-3);
+  border-bottom: 2px solid var(--text-3);
+  transform: rotate(-45deg);
+  transform-origin: 60% 60%;
+  transition: transform 0.16s;
+  cursor: pointer;
+}
+.milkdown .ProseMirror.dk-viewed [data-toggle][data-open] > :first-child::before {
+  transform: rotate(45deg);
+}
+.milkdown .ProseMirror.dk-viewed [data-toggle]:not([data-open]) > .body {
+  display: none !important;
+}
+
+/* Tabs: the sub-sections of a section, their headings in a row as the
+   labels, the active one's body under them. */
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: 4px;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > * {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section {
+  display: contents;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section > :first-child {
+  order: 1;
+  flex: none;
+  cursor: pointer;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section > .body {
+  order: 2;
+  flex: 0 0 100%;
+  min-width: 0;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section:not([data-active]) > .body {
+  display: none !important;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > .dk-add-tab {
+  order: 1;
+  flex: none;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-3);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dk-viewed .dk-add-tab:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+.dk-viewed[contenteditable="false"] .dk-add-tab {
+  display: none;
+}
+
+/* Islands. */
+.dk-viewed .dk-island {
+  margin: 0 0 10px;
+}
+.dk-viewed .dk-island iframe {
+  display: block;
+  width: 100%;
+  height: 150px;
+  border: 0;
+  background: transparent;
+}
+.dk-viewed .dk-island[data-failed]::after {
+  content: attr(data-failed);
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.dk-viewed .dk-island[data-failed] iframe {
+  display: none;
+}
+.dk-viewed [data-island-source] {
+  display: none;
+}
+
+/* A list as the page has it: an item is an li with its marker, which a
+   view may take away (list-style). Crepe draws a bullet or a number of its
+   own beside each item; a to-do's box stays Crepe's. */
+.milkdown .ProseMirror.dk-viewed .milkdown-list-item-block li:not(:has(> .label-wrapper .checked, > .label-wrapper .unchecked)) > .label-wrapper {
+  display: none;
+}
+.milkdown .ProseMirror.dk-viewed .milkdown-list-item-block li {
+  display: list-item;
+}
+.milkdown .ProseMirror.dk-viewed ul {
+  list-style: disc;
+}
+.milkdown .ProseMirror.dk-viewed ol {
+  list-style: decimal;
+}

@@ -71,6 +71,9 @@ import {
 import { mentionPlugin } from "./mentionMenu";
 import { firstBlockPlugin, markHeadings } from "./blockClasses";
 import { leaveTopPlugin } from "./leaveTop";
+import { configureTrailing, viewSectionPlugins } from "./viewSections";
+import { showView, viewDrawPlugin } from "./viewDraw";
+import "./styles/views.css";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 import type { TableCols } from "./tableWidths";
 import { inlineCodeNewlines } from "./inlineCodeNewlines";
@@ -309,6 +312,8 @@ type Props = {
   // The platform's own Paste, at the selection (`Backend.paste`), for a
   // Paste chosen from a menu. Omit where there is none.
   paste?: () => Promise<void>;
+  // SPIKE (custom views): the note's view file, and whether it is shown.
+  customView?: { text: string | null; on: boolean; islandPage: string };
 };
 
 /** The address a note's picture is asked for at. A picture on the web is
@@ -466,6 +471,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onLeaveTop,
     onNotice,
     paste,
+    customView,
   },
   ref,
 ) {
@@ -544,6 +550,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   const visibleRef = useRef(commentsVisible);
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  const customViewRef = useRef(customView);
+  customViewRef.current = customView;
   const onCommentsCountRef = useRef(onCommentsCount);
   onCommentsCountRef.current = onCommentsCount;
   const onRequestShowCommentsRef = useRef(onRequestShowComments);
@@ -853,6 +861,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.use([...inlineCodeNewlines]);
     // Callouts: GitHub's `> [!NOTE]` alerts as a block (callout.ts).
     crepe.editor.use(calloutPlugins);
+    // SPIKE (custom views): sections while a view is drawn, and the view.
+    crepe.editor.use(viewSectionPlugins).config(configureTrailing);
+    crepe.editor.use(viewDrawPlugin({ page: customViewRef.current?.islandPage ?? "" }));
     // Crepe's block handle stays off the blocks inside a callout, as it
     // stays off those inside a quote: the callout is the block it moves.
     crepe.editor.config((ctx) => {
@@ -927,6 +938,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // The host's sheets as they are now, were they changed while the
         // editor was being made.
         askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
+        // SPIKE (custom views): the view as the host has it now.
+        const cv = customViewRef.current;
+        if (cv) showView(view, cv.text, cv.on);
         // Links moved while the editor was being made: shown where they
         // are now before the baseline below, so opening writes nothing.
         if (ctx.get(linkContextCtx.key) !== linksRef.current) {
@@ -1044,6 +1058,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     });
     return crepe;
   }, []);
+
+  // SPIKE (custom views): the view file changed, or the reader chose the
+  // plain note or the view.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view && customView) showView(view, customView.text, customView.on);
+  }, [customView?.text, customView?.on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The editor width (and thus card anchor positions) changes on window resize.
   useEffect(() => {
