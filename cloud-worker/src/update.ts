@@ -60,8 +60,6 @@ export const WORKER_ASSET = "doklin-cloud-worker.js";
 /** How long Cloudflare keeps what an upload session was sent: its tokens
  *  last an hour. An update older than this starts over. */
 const SESSION_MS = 50 * 60 * 1000;
-/** How long the latest release, once looked up, is taken as the latest. */
-const LATEST_MS = 60 * 60 * 1000;
 /** The binding types Cloudflare carries from the running version to the
  *  next: the bucket, the database, the secrets (`OWNER_TOKEN`,
  *  `CLOUDFLARE_TOKEN`) and plain variables. Whatever else the worker binds,
@@ -132,17 +130,40 @@ export function parseRelease(v: unknown): Release | null {
   };
 }
 
-/** The latest release, read off GitHub, or a sentence saying why not. */
-async function latestRelease(): Promise<Release | string> {
+const GITHUB_AWAY = "GitHub, where Doklin's releases are, couldn't be reached — try again in a moment.";
+
+/** The latest release's tag, or a sentence saying why not: GitHub's address
+ *  for the latest release is a redirect to its tag, one short request. */
+async function latestTag(): Promise<{ tag: string } | string> {
   let res: Response;
   try {
-    res = await fetch(`${RELEASES}/latest/download/${DEPLOY_ASSET}`);
+    res = await fetch(`${RELEASES}/latest`, { redirect: "manual" });
   } catch {
-    return "GitHub, where Doklin's releases are, couldn't be reached — try again in a moment.";
+    return GITHUB_AWAY;
+  }
+  await res.body?.cancel();
+  const tag = res.headers.get("location")?.match(/\/releases\/tag\/([^/?#]+)$/)?.[1];
+  return tag && TAG_RE.test(tag) ? { tag } : `GitHub answered ${res.status} for Doklin's latest release — try again in a moment.`;
+}
+
+/** What the release `tag` publishes for this, read off GitHub, or a sentence
+ *  saying why not. */
+async function releaseAt(tag: string): Promise<Release | string> {
+  let res: Response;
+  try {
+    res = await fetch(`${RELEASES}/download/${tag}/${DEPLOY_ASSET}`);
+  } catch {
+    return GITHUB_AWAY;
   }
   if (!res.ok) return `GitHub answered ${res.status} for Doklin's latest release — try again in a moment.`;
   const release = parseRelease(await res.json().catch(() => null));
-  return release ?? "Doklin's latest release doesn't describe its worker in a way this worker reads.";
+  return release?.tag === tag ? release : "Doklin's latest release doesn't describe its worker in a way this worker reads.";
+}
+
+/** The latest release, read off GitHub, or a sentence saying why not. */
+async function latestRelease(): Promise<Release | string> {
+  const latest = await latestTag();
+  return typeof latest === "string" ? latest : releaseAt(latest.tag);
 }
 
 /** What this domain's worker is called on Cloudflare, as far as the domain
@@ -272,30 +293,47 @@ async function readRow(env: Env): Promise<Row | null | undefined> {
 const underWay = (row: Row | null | undefined, now: number): row is Row =>
   row != null && (row.phase === "files" || row.phase === "staged") && now - row.at < SESSION_MS;
 
+/** The worker a release carries, as `release.latest` keeps it for the last
+ *  tag that was the latest; null when the row isn't one. */
+function keptRelease(value: string | null): { worker: number; tag: string } | null {
+  try {
+    const v = value ? JSON.parse(value) : null;
+    return typeof v?.tag === "string" && isCount(v?.worker) ? { worker: v.worker, tag: v.tag } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What the apps show: this worker's version, whether it holds a token, its
- *  name on Cloudflare, the latest release (looked up at most hourly), and
- *  the update under way or the last one. */
+ *  name on Cloudflare, the latest release, and the update under way or the
+ *  last one.
+ *
+ *  The latest release is asked of GitHub every time, so no app is told
+ *  there is nothing newer once a release is out — an app of that release
+ *  says this worker is behind, and its card must offer the update. What a
+ *  tag carries never changes, so only a new tag reads the release's
+ *  description (settings `release.latest`). GitHub out of reach is no
+ *  latest release, never an older one. */
 async function status(env: Env, host: string, now: number): Promise<Response> {
-  const [place, row, cached] = await Promise.all([
+  const [place, row, kept, found] = await Promise.all([
     readPlace(env),
     readRow(env),
     withDb(env, (db) => db.prepare("SELECT value FROM settings WHERE key = 'release.latest'").first<string>("value")),
+    latestTag(),
   ]);
   if (row === null) return noDatabase();
-  let latest: { worker: number; tag: string; at: number } | null = null;
-  try {
-    latest = cached ? JSON.parse(cached) : null;
-  } catch {
-    latest = null;
-  }
-  if (!latest || now - latest.at > LATEST_MS) {
-    const release = await latestRelease();
-    if (typeof release !== "string") {
-      latest = { worker: release.worker, tag: release.tag, at: now };
-      const value = JSON.stringify(latest);
-      await withDb(env, (db) =>
-        db.prepare("INSERT INTO settings (key, value) VALUES ('release.latest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(value).run(),
-      );
+  let latest: { worker: number; tag: string } | null = null;
+  if (typeof found !== "string") {
+    latest = keptRelease(kept ?? null);
+    if (latest?.tag !== found.tag) {
+      const release = await releaseAt(found.tag);
+      latest = typeof release === "string" ? null : { worker: release.worker, tag: release.tag };
+      if (latest) {
+        const value = JSON.stringify(latest);
+        await withDb(env, (db) =>
+          db.prepare("INSERT INTO settings (key, value) VALUES ('release.latest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(value).run(),
+        );
+      }
     }
   }
   let update: WorkerAnswer["update"] = null;
@@ -320,7 +358,7 @@ async function status(env: Env, host: string, now: number): Promise<Response> {
     version: WORKER_VERSION,
     connected: place !== null,
     script: place?.script ?? nameOf(host).name,
-    latest: latest ? { worker: latest.worker, tag: latest.tag } : null,
+    latest,
     update,
   };
   return json(answer);

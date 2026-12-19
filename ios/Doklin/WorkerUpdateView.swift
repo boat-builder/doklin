@@ -157,7 +157,7 @@ struct WorkerUpdateView: View {
                 .fontWeight(.semibold)
                 .accessibilityIdentifier("worker-update")
             } else if waiting {
-                Text(WorkerWords.noReleaseYet)
+                Text(model.answer?.latest == nil ? WorkerWords.noLatest : WorkerWords.noReleaseYet)
                     .font(.footnote)
                     .foregroundStyle(Theme.text2)
             }

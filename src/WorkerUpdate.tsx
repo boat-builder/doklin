@@ -45,6 +45,9 @@ const scopeNote = (script: string | null): string =>
 const PASTE_NOTE =
   "The test command Cloudflare shows beneath the token — it names the account the token is for — or the token alone.";
 
+/** The worker couldn't say which release is the latest. */
+const NO_LATEST = "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while.";
+
 export default function WorkerUpdate({
   worker,
   cloud,
@@ -134,7 +137,7 @@ export default function WorkerUpdate({
   } else if (target) {
     explain = `Doklin ${target.tag} brings a newer worker.`;
   } else if (answer && !answer.latest) {
-    explain = "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while.";
+    explain = NO_LATEST;
   } else if (answer) {
     explain = "Up to date: this is the latest release’s worker.";
   } else {
@@ -275,8 +278,9 @@ export default function WorkerUpdate({
                 <>
                   {behind && (
                     <p className="cloud-hint">
-                      The latest release’s worker is the one this domain runs, so this app is newer than any release:
-                      the update comes with the next one.
+                      {answer.latest
+                        ? "The latest release’s worker is the one this domain runs, so this app is newer than any release: the update comes with the next one."
+                        : NO_LATEST}
                     </p>
                   )}
                   <div className="modal-buttons">

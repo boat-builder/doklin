@@ -15090,10 +15090,15 @@ async function withCloudflare(world, fn) {
     asked.push(seen);
     if (world.offline) throw new TypeError("fetch failed");
     if (url.host === "github.com") {
-      const latest = url.pathname === "/boat-builder/doklin/releases/latest/download/doklin-cloud-deploy.json";
-      if (latest) return Response.json(world.release.deploy);
+      // The latest release is a redirect to its tag, which the worker reads
+      // without following.
+      if (url.pathname === "/boat-builder/doklin/releases/latest") {
+        assert.equal(init.redirect, "manual");
+        return new Response(null, { status: 302, headers: { location: `https://github.com/boat-builder/doklin/releases/tag/${world.release.tag}` } });
+      }
       const m = url.pathname.match(/^\/boat-builder\/doklin\/releases\/download\/([^/]+)\/([^/]+)$/);
       if (!m || m[1] !== world.release.tag) return new Response("Not Found", { status: 404 });
+      if (m[2] === "doklin-cloud-deploy.json") return Response.json(world.release.deploy);
       if (m[2] === "doklin-cloud-worker.js") return new Response(world.release.code);
       if (m[2] === "doklin-cloud-web.b64") {
         const [, from, to] = headers.get("range").match(/^bytes=(\d+)-(\d+)$/).map(Number);
@@ -15238,9 +15243,6 @@ await test("worker update: connecting Cloudflare finds this worker with the past
       latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
       update: null,
     });
-    const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
-    await call("/api/worker", { token: OWNER });
-    assert.equal(asked.filter((a) => a.url.includes("github.com")).length, githubAsks, "the latest release is looked up at most hourly");
 
     for (const paste of ["", "not a token", `${CF_TOKEN} ${CF_TOKEN}x`, 42]) {
       const bad = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste } });
@@ -15400,6 +15402,38 @@ await test("worker update: the latest release goes up beside the running worker 
     const twice = await owner("/api/worker/update/switch", { method: "POST", body: { ok: true } });
     assert.equal(twice.status, 200, "a switch whose answer was lost, asked again, is done");
     assert.deepEqual(world.deployed, [{ version_id: second.id, percentage: 100 }]);
+  });
+});
+
+await test("worker update: the latest release is GitHub's every time it is asked — one out a minute ago is offered at once, a tag's description is read once, and GitHub out of reach is no latest release rather than an older one", async () => {
+  const world = cloudWorld(releaseOf("v1.0.0", THIS_WORKER, { "/app.html": "same" }));
+  await withCloudflare(world, async (asked) => {
+    const ask = async () => {
+      const from = asked.length;
+      const answer = await call("/api/worker", { token: OWNER });
+      assert.equal(answer.status, 200, answer.text);
+      return { latest: answer.json.latest, github: asked.slice(from).filter((a) => a.url.includes("github.com")).map((a) => a.path) };
+    };
+    const first = await ask();
+    assert.deepEqual(first.latest, { worker: THIS_WORKER, tag: "v1.0.0" }, "nothing newer than this worker");
+    assert.deepEqual(await ask(), { latest: first.latest, github: ["/boat-builder/doklin/releases/latest"] }, "the same tag: its description isn't read again");
+
+    // A release out a minute ago, carrying a newer worker: an app of it
+    // already says this worker is behind.
+    world.release = NEXT;
+    assert.deepEqual(
+      await ask(),
+      {
+        latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
+        github: ["/boat-builder/doklin/releases/latest", "/boat-builder/doklin/releases/download/v9.9.9/doklin-cloud-deploy.json"],
+      },
+      "offered at once",
+    );
+
+    world.offline = true;
+    assert.equal((await ask()).latest, null, "GitHub out of reach: no latest release, never the one it said before");
+    world.offline = false;
+    assert.deepEqual((await ask()).github, ["/boat-builder/doklin/releases/latest"], "and back, the tag it knows isn't read again");
   });
 });
 
