@@ -272,9 +272,17 @@ export async function listOpenSpaces(env: Env, auth: Auth): Promise<Space[] | nu
 }
 
 export async function readSpace(db: D1Database, auth: Auth, id: string): Promise<AnySpace | null> {
-  const row = await db.prepare(ONE_SQL).bind(auth.memberId, id).first<SpaceRow>();
+  const row = await spaceStatement(db, auth, id).first<SpaceRow>();
   return row ? toSpace(row) : null;
 }
+
+/** The statement behind `readSpace`: the gate's, for a read that goes to
+ *  the database in the same trip (`opensList`). */
+export const spaceStatement = (db: D1Database, auth: Auth, id: string): D1PreparedStatement =>
+  db.prepare(ONE_SQL).bind(auth.memberId, id);
+
+/** What the gate makes of the space as the caller sees it. */
+const gated = (space: AnySpace | null): AnySpace | "none" => (space && space.deletedAt === undefined ? space : "none");
 
 /**
  * The gate. The space, when the caller can open it; "none" when they cannot —
@@ -282,11 +290,17 @@ export async function readSpace(db: D1Database, auth: Auth, id: string): Promise
  * one, so the three cannot be told apart; null when the database cannot say.
  */
 export async function openSpace(env: Env, auth: Auth, id: string): Promise<AnySpace | "none" | null> {
-  return withDb(env, async (db) => {
-    const space = await readSpace(db, auth, id);
-    return space && space.deletedAt === undefined ? space : ("none" as const);
-  });
+  return withDb(env, async (db) => gated(await readSpace(db, auth, id)));
 }
+
+/** Whether the gate's answer (`spaceStatement`) lets the caller at the
+ *  space's list of documents: one they can open, and never a Drive share,
+ *  which has none. */
+export const opensList = (answer: D1Result): boolean => {
+  const row = answer.results[0] as SpaceRow | undefined;
+  const space = gated(row ? toSpace(row) : null);
+  return space !== "none" && isDocSpace(space);
+};
 
 /**
  * Whether somebody can open a section now, asked of the rows and of nobody's
