@@ -2431,6 +2431,12 @@ impl Device {
         self.engine.write_down();
         self.engine.notices_list(None).page(before).await
     }
+    /// What the list shows the moment it opens: the newest page it last
+    /// read, named from what the task wrote down at the end of its last turn.
+    fn held_notifications(&self) -> Option<Notifications> {
+        self.engine.write_down();
+        self.engine.notices_list(None).held()
+    }
     /// Notifications marked read as the app marks them: beside the task.
     async fn read_notifications(&self, ids: Option<&[String]>) -> Result<u32, String> {
         self.engine.notices_list(None).read(ids).await
@@ -9621,6 +9627,51 @@ async fn the_first_poll_shows_nothing_and_what_comes_after_is_shown_once() {
     assert_eq!((folder.path.as_deref(), folder.dir), (Some("Shared with me/Plans"), true), "a folder, once it is here");
 }
 
+/// The list shows the newest page this device last read the moment it
+/// opens, before the domain is asked again: named as this device has things
+/// now, what was marked read here marked, and a page a poll read to show
+/// what is new is that page. Across a restart too, where who did it is named
+/// as they were called before the directory is heard again.
+#[tokio::test]
+async fn the_list_shows_the_page_it_last_read_at_once() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.cycle().await;
+    alice.write("My files/Budget.md", "numbers\n");
+    alice.write("My files/Plans/q3.md", "the plan\n");
+    alice.sync().await;
+    share(&mut alice, "My files/Budget.md", &[&ada]).await;
+    alice.cycle().await;
+    ada.sync().await;
+    assert_eq!(ada.held_notifications(), None, "nothing read yet: the list waits for its domain");
+
+    let page = ada.notifications(None).await.unwrap();
+    assert_eq!(ada.held_notifications().as_ref(), Some(&page), "the page as it was read");
+    let budget = page.items[0].id.clone();
+    ada.read_notifications(Some(&[budget])).await.unwrap();
+    let held = ada.held_notifications().unwrap();
+    assert!(held.items[0].read, "what was marked read here is marked");
+    assert_eq!(held.unread, 0);
+
+    // What is new, shown by a poll: the list has it at once.
+    share(&mut alice, "My files/Plans", &[&ada]).await;
+    alice.cycle().await;
+    ada.engine.poll_for_test().await;
+    assert_eq!(notified(&ada).len(), 1);
+    let texts = |page: &Notifications| page.items.iter().map(|n| (n.text.clone(), n.read)).collect::<Vec<_>>();
+    let said = vec![("Alice shared “Plans” with you".to_string(), false), ("Alice shared “Budget” with you".to_string(), true)];
+    assert_eq!(texts(&ada.held_notifications().unwrap()), said);
+
+    // Restarted, its domain asked nothing yet.
+    let Device { root, _state, .. } = ada;
+    let ada = device_at("Ada", &be, root, _state);
+    let held = ada.held_notifications().expect("kept across a restart");
+    assert_eq!(texts(&held), said, "Alice is named as she was called");
+    assert_eq!((held.items[0].path.as_deref(), held.items[0].dir), (Some("Shared with me/Plans"), true));
+    assert_eq!(held.items[1].path.as_deref(), Some("Shared with me/Budget.md"), "where each is on this device");
+}
+
 /// Somebody who joined after this device last asked who is here is named in
 /// what they tell its person all the same: a notification from an id it
 /// cannot name asks the domain who that is, without waiting out the gap a
@@ -11516,6 +11567,8 @@ async fn the_notifications_list_never_waits_on_the_engines_pass() {
     let row = &page.items[0];
     assert_eq!(row.text, "Cy mentioned you in “q3”", "named from what the engine last wrote down");
     assert_eq!(row.path.as_deref(), Some("Library/Plans/q3.md"));
+    let held = super::cloud_notifications_held(&core, root_str.clone()).unwrap();
+    assert_eq!(held.as_ref(), Some(&page), "what the list shows the next time it opens");
     let unread = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.notifications.unread);
     assert_eq!(unread(), Some(1), "the status has the page's count at once");
 

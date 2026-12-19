@@ -469,6 +469,7 @@ const cloud: Cloud = {
   removeTag: (root, name) => invoke("cloud_remove_tag", { root, name }),
 
   notifications: (root, before = null) => invoke("cloud_notifications", { root, before }),
+  notificationsHeld: (root) => invoke("cloud_notifications_held", { root }),
   notificationsRead: (root, ids) => invoke("cloud_notifications_read", { root, ids }),
   onNotified: (cb) => on("cloud-notified", cb),
   // A harness that answers nothing leaves them showing, as a new Mac does.

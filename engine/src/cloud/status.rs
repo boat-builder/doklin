@@ -445,7 +445,8 @@ pub struct DirectoryPerson {
 }
 
 /// `cloud_notifications`: one page of what this person was told, newest
-/// first. Mirrored in src/cloud.ts and ios/DoklinKit (`Payloads.swift`), both
+/// first, and `cloud_notifications_held`: the newest page this device last
+/// read, shown the moment the list opens. Mirrored in src/cloud.ts and ios/DoklinKit (`Payloads.swift`), both
 /// `CloudNotifications`: change all three.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

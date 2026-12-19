@@ -141,6 +141,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_links_moved" => json(cloud::cloud_links_moved(core, a.get("root")?, a.get("moves")?).await?),
         "cloud_directory" => json(cloud::cloud_directory(core, a.get("root")?, a.get("fresh")?).await?),
         "cloud_notifications" => json(cloud::cloud_notifications(core, a.get("root")?, a.get("before")?).await?),
+        "cloud_notifications_held" => json(cloud::cloud_notifications_held(core, a.get("root")?)?),
         "cloud_notifications_read" => {
             json(cloud::cloud_notifications_read(core, a.get("root")?, a.get("ids")?).await?)
         }

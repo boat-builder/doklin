@@ -473,10 +473,14 @@
       // `cloud_notifications` pages through and `cloud_notifications_read`
       // marks. `__tell` adds rows the way a poll hears of them — the count
       // in the status, and `cloud-notified` unless this Mac shows no
-      // banners — with `front` as the engine would say it.
+      // banners — with `front` as the engine would say it. `__held` is the
+      // newest page last read, which `cloud_notifications_held` shows at
+      // once; while `__notificationsWait` is a promise, a read waits on it.
       window.__told = [];
       window.__banners = true;
       window.__notificationsError = null;
+      window.__notificationsWait = null;
+      window.__held = null;
       const NOTIFICATIONS_PAGE = 50;
       const unreadOf = () => {
         const unread = window.__told.filter((n) => !n.read);
@@ -485,10 +489,23 @@
       const restateUnread = () => {
         for (const s of window.__cloud.statuses) patchStatus(s.root, { notifications: unreadOf() });
       };
+      const notificationsPage = (before) => {
+        const from = before == null ? 0 : window.__told.findIndex((n) => n.id === before) + 1;
+        const items = window.__told.slice(from, from + NOTIFICATIONS_PAGE);
+        const more = window.__told.length > from + NOTIFICATIONS_PAGE;
+        return {
+          items: items.map((n) => ({ ...n })),
+          unread: unreadOf().unread,
+          next: more ? items[items.length - 1].id : null,
+        };
+      };
+      const copied = (page) => page && { ...page, items: page.items.map((n) => ({ ...n })) };
       window.__tell = (rows, front = true, root = "/docs") => {
         window.__told = [...rows, ...window.__told];
         restateUnread();
-        if (window.__banners) window.__emit("cloud-notified", { root, items: rows, front });
+        if (!window.__banners) return;
+        window.__held = notificationsPage(null);
+        window.__emit("cloud-notified", { root, items: rows, front });
       };
       // What an open from outside the app queued for this window (a banner
       // chosen, `doklin open`): `__show` queues one and pings the window.
@@ -663,21 +680,21 @@
             // The Notifications list: a page of fifty, the page after by
             // what the one before ended on, and the count in the status at
             // once, as the engine has it.
-            case "cloud_notifications": {
-              if (window.__notificationsError) return Promise.reject(window.__notificationsError);
-              const from = args.before == null ? 0 : window.__told.findIndex((n) => n.id === args.before) + 1;
-              const items = window.__told.slice(from, from + NOTIFICATIONS_PAGE);
-              const more = window.__told.length > from + NOTIFICATIONS_PAGE;
-              restateUnread();
-              return Promise.resolve({
-                items: items.map((n) => ({ ...n })),
-                unread: unreadOf().unread,
-                next: more ? items[items.length - 1].id : null,
+            case "cloud_notifications":
+              return Promise.resolve(window.__notificationsWait).then(() => {
+                if (window.__notificationsError) throw window.__notificationsError;
+                const page = notificationsPage(args.before);
+                restateUnread();
+                if (args.before == null) window.__held = copied(page);
+                return page;
               });
-            }
+            case "cloud_notifications_held":
+              return Promise.resolve(copied(window.__held));
             case "cloud_notifications_read": {
-              window.__told = window.__told.map((n) => (args.ids == null || args.ids.includes(n.id) ? { ...n, read: true } : n));
+              const marked = (n) => (args.ids == null || args.ids.includes(n.id) ? { ...n, read: true } : n);
+              window.__told = window.__told.map(marked);
               restateUnread();
+              if (window.__held) window.__held = { ...window.__held, items: window.__held.items.map(marked), unread: unreadOf().unread };
               return Promise.resolve(unreadOf().unread);
             }
             // The workspace's people and agents as the engine holds them:

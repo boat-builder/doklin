@@ -1255,7 +1255,8 @@ impl<R: Remote> Engine<R> {
     /// (`cloud_set_banners`) reads no page and says nothing, and has nothing
     /// kept for when they are shown again. The list read meanwhile beside
     /// the task (`notices::List`) showed what it held. A browser does the
-    /// same (`showNew`, src/web/workspace.ts): change both.
+    /// same (`showNew`, src/web/workspace.ts): change both. The page read is
+    /// the one the list shows the moment it opens (`List::held`).
     async fn show_new(&mut self, heard: Unread) {
         let shown = lock(&self.notices).shown();
         let Some(shown) = shown else {
@@ -1286,7 +1287,12 @@ impl<R: Remote> Engine<R> {
         self.write_down();
         let items = notices::all_named(&self.notices, &self.located, fresh);
         let newest = page.notifications.first().map(|n| n.at).unwrap_or(0);
-        lock(&self.notices).show_up_to(heard.latest.max(newest));
+        {
+            let mut notices = lock(&self.notices);
+            notices.show_up_to(heard.latest.max(newest));
+            // The newest page: what the list shows the moment it opens.
+            notices.hold(&page);
+        }
         self.heard_unread(page.unread, page.notifications.iter().find(|n| !n.read).map(|n| n.at));
         if !items.is_empty() {
             self.events.emit_json(
