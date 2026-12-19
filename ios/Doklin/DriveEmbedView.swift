@@ -251,10 +251,11 @@ struct DriveEmbedCard: View {
                         .lineLimit(1)
                 }
             }
-            .foregroundStyle(Theme.text2)
+            // The kind's one colour, as the Mac's tile has it.
+            .foregroundStyle(Theme.kind(kind))
             .frame(width: 48, height: 48)
-            .background(Theme.sheet, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border, lineWidth: 1))
+            .background(Theme.kind(kind).opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.kind(kind).opacity(0.24), lineWidth: 1))
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name)

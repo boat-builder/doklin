@@ -1695,7 +1695,7 @@ text. Nobody has to write markdown: every way in below writes it.
 | `svg` | Drawn as an `<img>`, never inline and never framed | Viewer |
 | `video` | A player in place: the preview as its poster with a play mark, the length once known; play, scrub, time, mute, speed, full screen. Never plays by itself, one plays at a time. ⤢ opens the viewer | Plays |
 | `audio` | One line: play, the name, a scrub bar, the time, speed | Plays |
-| `pdf` | One page at the column's width, "Page 1 of 24" and ‹ › to turn pages in place (pdf.js on the Mac and the web, PDFKit on the iPhone); never a scrolling frame | Viewer at that page |
+| `pdf` | One page at the column's width, "Page 1 of 24" and ‹ › to turn pages in place (pdf.js on the Mac and the web, PDFKit on the iPhone); never a scrolling frame | Viewer at that page (the iPhone's Quick Look, kept for PDF, opens at its first) |
 | `none`, a video this device cannot play | **The file card**: the kind's tile (its icon, its colour, the extension), the name, "Figma file · 24 MB · v5 · Maya, 2 h ago", **Open** (the Mac, in its app) and **Download** | Viewer |
 
 - Icons are Doklin's own line icons per kind, one colour per kind, the

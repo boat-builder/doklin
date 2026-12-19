@@ -28,6 +28,25 @@ enum Theme {
     static let tableStripe = Color("table-stripe")
     static let mark = Color("mark")
     static let warnInk = Color("warn-ink")
+
+    /// A Drive kind's one colour, the same in both themes: a file's tile in
+    /// a note (src/styles/driveEmbed.css, `.k-<kind>`).
+    static func kind(_ kind: DriveKind) -> Color {
+        switch kind {
+        case .image: Color("kind-image")
+        case .vector: Color("kind-vector")
+        case .pdf: Color("kind-pdf")
+        case .video: Color("kind-video")
+        case .audio: Color("kind-audio")
+        case .design: Color("kind-design")
+        case .text: Color("kind-text")
+        case .sheet: Color("kind-sheet")
+        case .slides: Color("kind-slides")
+        case .archive: Color("kind-archive")
+        case .font: Color("kind-font")
+        case .file: Color("kind-file")
+        }
+    }
     static let errorInk = Color("error-ink")
     static let live = Color("live")
 
