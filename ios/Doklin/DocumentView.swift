@@ -398,7 +398,7 @@ struct DocumentView: View {
         })
     }
 
-    /// Follow a link to a Drive file (docs/drive-plan.md, *Links*): one of
+    /// Follow a link to a Drive file (docs/drive.md, *Links*): one of
     /// this workspace's opens in the viewer over the note, and Back returns
     /// to the note; any other is followed as a link from outside is.
     private func followDrive(_ href: String) {

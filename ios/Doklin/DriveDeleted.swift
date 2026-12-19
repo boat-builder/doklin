@@ -51,7 +51,7 @@ struct DriveGone: Identifiable {
 }
 
 /// Recently deleted, every section's in one list, newest first
-/// (docs/drive-plan.md, *What the apps show*; `DriveDeleted`,
+/// (docs/drive.md, *What the apps show*; `DriveDeleted`,
 /// src/DriveDeleted.tsx): name, where it was, who deleted it and when, how
 /// many days are left (a warning colour at three or fewer), Restore. A
 /// deleted folder opens what its delete took (`inside`), where each thing

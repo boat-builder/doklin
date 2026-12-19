@@ -19,7 +19,7 @@
 // reports wrongly can only make devices slower. Public page views and other
 // Workers on the account are not in it; the fleet thresholds leave that room.
 //
-// `drive` is what the Drive takes (docs/drive-plan.md, *Limits and settings*):
+// `drive` is what the Drive takes (docs/drive.md, *Limits and settings*):
 // the largest file and what every section's Drive may hold together, both the
 // superadmin's to set (`settings`, keys `drive.maxFile` and `drive.cap`), and
 // an upload's part. Every other number of the Drive is below too, the

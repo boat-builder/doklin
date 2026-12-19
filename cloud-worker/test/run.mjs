@@ -11950,7 +11950,7 @@ await test("boards: a browser reads the tags of a whole folder in one request â€
 
 /* ---------- The Drive ---------- */
 
-// The store for files that are not documents (docs/drive-plan.md): Library's
+// The store for files that are not documents (docs/drive.md): Library's
 // Drive, as a person's device, a browser and an agent reach it. "An app" in
 // these tests is what one is to the worker: an upload started, its parts
 // PUT each as a request, and committed with the SHA-256 it computed.
@@ -15923,7 +15923,7 @@ await test(
   },
 );
 
-/* ---------- Links to Drive files (phase 14) ---------- */
+/* ---------- Links to Drive files ---------- */
 
 await test("drive links: a note's link to a Drive file is in the links index as a document's is â€” Used in lists what the caller can open, a rename writes the words that showed the old name in rounds and nothing else, a move writes none; an agent finds a file by its link and lists a note's links to the Drive", async () => {
   const ws = JSON.parse(fake.store.get("workspace.json").bytes.toString("utf8")).id;
@@ -16086,7 +16086,7 @@ await test("drive links: a note's link to a Drive file is in the links index as 
   assert.deepEqual([purged.status, purged.json], [404, nowhere.json]);
 });
 
-/* ---------- Drive files on published pages (phase 19) ---------- */
+/* ---------- Drive files on published pages ---------- */
 
 await test("drive pages: a published page shows the Drive files its note names, as embeds and chips, and serves exactly those, at the versions it shows; another file, another version, an unpublished page or a deleted file is a 404; a cached page follows the files", async () => {
   const PAGE_BOT = await addAgent("Page bot", ["read", "edit", "publish"]);

@@ -3,7 +3,7 @@ import XCTest
 
 @testable import DoklinKit
 
-/// Drive files in notes (docs/drive-plan.md, *Files in notes*): how the
+/// Drive files in notes (docs/drive.md, *Files in notes*): how the
 /// reader tells a block from a chip, and what the editor's page and the app
 /// say to each other.
 final class DriveNotesTests: XCTestCase {

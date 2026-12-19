@@ -1,5 +1,5 @@
 // The Drive's questions and the refusals it says in its own words
-// (docs/drive-plan.md, *Replacing a file*, *Moving, deleting, restoring*):
+// (docs/drive.md, *Replacing a file*, *Moving, deleting, restoring*):
 // one card over the window, a title that is the question, a line or two
 // beneath, and its answers left to right with the default last.
 //

@@ -1,7 +1,7 @@
 import DoklinKit
 import SwiftUI
 
-/// The Drive's limits, the superadmin's to set (docs/drive-plan.md, *Limits
+/// The Drive's limits, the superadmin's to set (docs/drive.md, *Limits
 /// and settings*): what the Drive holds in all, and the largest file it
 /// takes, in GB, over how much it holds now. The Mac sets them in its Cloud
 /// panel, in the same words (`DriveWords` ⇄ src/driveWords.ts). The bounds

@@ -1,4 +1,4 @@
-// A Drive file as a block of a note (docs/drive-plan.md, *Files in notes*):
+// A Drive file as a block of a note (docs/drive.md, *Files in notes*):
 // what the editor draws for `![logo.svg](<Copy link>)` alone in its
 // paragraph, and how files get into a note from outside it.
 //

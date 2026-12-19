@@ -6,7 +6,7 @@ import UIKit
 
 /* ---------- A video ---------- */
 
-/// A video on the viewer's stage (docs/drive-plan.md, *The viewer*): one
+/// A video on the viewer's stage (docs/drive.md, *The viewer*): one
 /// player on the file's `view` link, playing as it opens, with the sound as
 /// it was last left on this device. The controls are Apple's own.
 @MainActor

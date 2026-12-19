@@ -71,7 +71,7 @@ export type SpaceKind = "private" | "team" | "folder" | "document";
 
 /** What a row of `spaces` holds: one of the documents' sections, or `drive`,
  *  a Drive share, which no list of the documents' sections names
- *  (docs/drive-plan.md). Only the worker and the Drive's own answers see it. */
+ *  (docs/drive.md). Only the worker and the Drive's own answers see it. */
 export type AnySpaceKind = SpaceKind | "drive";
 
 /**
@@ -150,7 +150,7 @@ export type Limits = {
   cliDaily: number;
   /** New documents in one pass from which a device asks before syncing them. */
   manyNew: number;
-  /** The Drive's limits (docs/drive-plan.md, *Limits and settings*). */
+  /** The Drive's limits (docs/drive.md, *Limits and settings*). */
   drive: DriveLimits;
   /** Everyone's requests today, as they reported them; null when the database could not say. */
   fleetToday: number | null;
@@ -266,7 +266,7 @@ export type SearchAnswer = {
    *  `after` set to this. */
   next?: number;
   /** The Drive files found, on the first page (no `after`) unless
-   *  `only=docs` (docs/drive-plan.md, *Tags, descriptions and search*), and
+   *  `only=docs` (docs/drive.md, *Tags, descriptions and search*), and
    *  how many matched past them. */
   drive?: DriveFound[];
   driveMore?: number;

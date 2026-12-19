@@ -193,7 +193,7 @@ A cron trigger (`[triggers] crons`, once a day) deletes every `blobs/<fid>/<hash
 shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
 and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
 `engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
-bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive-plan.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation).
+bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation).
 At most `D1_QUERIES_PER_INVOCATION` (50, `src/limits.ts`; Free refuses every D1 query an
 invocation makes past it) D1 queries the whole run, a statement alone or a batch one each: the
 run's database is `metered` (`src/schema.ts`), so every round trip is counted, a new isolate's
@@ -991,7 +991,7 @@ tags         ((space_id, fid, name) PK, value, folded, member)  a note's md file
              filter compares; by (space_id, name, folded)
              a Drive file's (`d-`) rows are its tags, set by the Drive's route alone: the
              documents' catch-up and search never touch a `d-` row, nor the Drive's a note's
-             (`src/search.ts` ⇄ `src/driveTags.ts`, **change both**; `docs/drive-plan.md`, *D1*)
+             (`src/search.ts` ⇄ `src/driveTags.ts`, **change both**; `docs/drive.md`, *D1*)
 superadmin     (id = 1 PK, member_id)   who last traded the key; one row or none
 spent_keys     (hash PK, spent_at)      keys already traded; a wipe keeps it
 removed_tokens (hash PK, removed_at)    credentials an owner took away; emptied by a wipe
@@ -1039,8 +1039,7 @@ worker_update (id = 1 PK, tag, worker, phase, upload, done, release, staged, pre
                         its completion's; previous = the version it was staged beside
 worker_update_files (hash PK, type, at, length, sent)   a file of it: where it is in the
                         release's web file, and whether Cloudflare holds it
-drive_*       the Drive's twelve tables (step 23): `docs/drive-plan.md`, *D1*, until the
-              Drive's wrap-up moves them here
+drive_*       the Drive's twelve tables (step 23): `docs/drive.md`, *D1*
 ```
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in

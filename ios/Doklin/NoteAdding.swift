@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The + above the keyboard (docs/drive-plan.md, *Files in notes*): a
+/// The + above the keyboard (docs/drive.md, *Files in notes*): a
 /// picture or a file put into the note at the caret.
 ///
 /// Photos, Camera and Files hand over a file from outside the Drive. iOS

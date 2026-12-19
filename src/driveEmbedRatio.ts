@@ -1,4 +1,4 @@
-// The size an embed is drawn at (docs/drive-plan.md, *Files in notes*): a
+// The size an embed is drawn at (docs/drive.md, *Files in notes*): a
 // part of the size it has by itself, kept in its link's title as Crepe
 // writes a picture's ("0.60"). Read by the editor (driveEmbed.ts,
 // driveEmbedView.ts) and by a published page (cloud-worker/src/pageFiles.ts);

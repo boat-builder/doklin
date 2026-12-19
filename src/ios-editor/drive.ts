@@ -1,4 +1,4 @@
-// The Drive, for a note edited on the iPhone (docs/drive-plan.md, *Files in
+// The Drive, for a note edited on the iPhone (docs/drive.md, *Files in
 // notes*): what the editor's Drive blocks ask of `backend.drive`
 // (src/backend.ts), asked of the app over the editor's bridge. The app
 // answers through its own Drive client (ios/Doklin/NoteEditorDrive.swift),

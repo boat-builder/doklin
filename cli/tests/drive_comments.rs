@@ -1,4 +1,4 @@
-//! A Drive file's comments, end to end (docs/drive-plan.md, *Comments*):
+//! A Drive file's comments, end to end (docs/drive.md, *Comments*):
 //! `doklin drive comments`, `comment`, `reply` and `resolve` ask the
 //! worker's `drive/comments` routes with the file's path, pass its answer on
 //! as it came, send `dryRun` for `--dry-run`, and say a refusal as one

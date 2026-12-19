@@ -19,7 +19,7 @@ worker renders synced blobs on request. See also [cloud.md](cloud.md).
 ## Addresses
 
 - `/<slug>`, and nothing under it but `/<slug>/raw` and the Drive files the page shows: `/<slug>/f/<file id>/<n>/<name>[?download]` and `/<slug>/p/<file id>/<n>` (`/f/…`, `/p/…` for the root page; `f` and `p` can never be slugs). A document has at most the addresses of its own pages; `PublicMap.urlFor` is its first.
-- A Drive file's address answers only while the page's note names the file, the file is live in the page's section or Library, and `n` is the version the page shows ([drive-plan.md](drive-plan.md) *Published pages*). It is checked before the page cache and never kept under a page's key.
+- A Drive file's address answers only while the page's note names the file, the file is live in the page's section or Library, and `n` is the version the page shows ([drive.md](drive.md) *Published pages*). It is checked before the page cache and never kept under a page's key.
 - `<stem>.html` beside a note is its rendition: framed by default, `?v=md` the markdown, `/raw` verbatim. html serves under `Content-Security-Policy: sandbox allow-scripts allow-popups`.
 
 ## Rendering (`cloud-worker/src/`)

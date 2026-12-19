@@ -96,7 +96,7 @@ async function search(ws: Workspace, query: string, tags: TagFilter[], withDrive
   // A day of Created or Edited is the whole of it where this browser is.
   const zone = `&zone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`;
   // The Drive's files ride the first page, from the same words and filters
-  // (docs/drive-plan.md, *Tags, descriptions and search*), when they are asked for.
+  // (docs/drive.md, *Tags, descriptions and search*), when they are asked for.
   const only = withDrive ? "" : "&only=docs";
   const at = `/api/web/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT_MAX}${tagged}${zone}${only}`;
   const needle = query.toLowerCase();

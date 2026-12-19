@@ -45,7 +45,7 @@ public indirect enum Block: Equatable, Sendable {
     case code(language: String?, text: String)
     case table(TableBlock)
     case image(source: String, alt: String)
-    /// A Drive file as a block of the note (docs/drive-plan.md, *Files in
+    /// A Drive file as a block of the note (docs/drive.md, *Files in
     /// notes*): a picture alone in its paragraph whose address is a Drive
     /// file's link.
     case driveEmbed(DriveEmbed)

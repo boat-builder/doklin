@@ -1,5 +1,5 @@
 // A Drive file's tags, its description and the Drive's search
-// (docs/drive-plan.md, *Tags, descriptions and search*).
+// (docs/drive.md, *Tags, descriptions and search*).
 //
 //   PATCH D/files/<id>  {description}               → {file}            (drive.ts)
 //   POST  D/files/<id>/tags  {set: [{name, value | null, person?}], today?}

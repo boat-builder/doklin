@@ -1,4 +1,4 @@
-// The comments of Drive files (docs/drive-plan.md, *Comments*) as the
+// The comments of Drive files (docs/drive.md, *Comments*) as the
 // harnesses' pretend workspaces hold them: `backend.drive`'s `comments`,
 // `comment`, `resolveThread` and `removeThread` over threads in memory,
 // answered as the worker answers them. Shared by drive-thedrive-view.tsx and

@@ -1,5 +1,5 @@
 // The Drive, in place of the documents while the sidebar's switch is on
-// Drive (docs/drive-plan.md, *What the apps show*): a folder as a grid or a
+// Drive (docs/drive.md, *What the apps show*): a folder as a grid or a
 // list, the panel of the file selected, uploads with their questions,
 // Shared with me and Recently deleted. Its places are in the sidebar
 // (DriveSidebar.tsx); what the two share is in driveStore.ts.

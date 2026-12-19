@@ -400,7 +400,7 @@ private extension CalloutKind {
 /// marks say of its container — a word found, a word written since it was
 /// read — is drawn over it.
 ///
-/// A link to a Drive file is a chip (docs/drive-plan.md, *What the apps
+/// A link to a Drive file is a chip (docs/drive.md, *What the apps
 /// show*): the file's icon, its name as the note says it, and "v1" when the
 /// link is pinned. The icon is the file's kind, which is the worker's to
 /// say (rule 8): the file is asked for once when its chip first shows, and

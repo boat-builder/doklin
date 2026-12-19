@@ -1,5 +1,5 @@
 // The Drive's words, the same on the Mac, in a browser and on the iPhone
-// (docs/drive-plan.md, *Replacing a file*, *What the apps show*, *The
+// (docs/drive.md, *Replacing a file*, *What the apps show*, *The
 // viewer*): this file ⇄ ios/DoklinKit/Sources/DoklinKit/Models/DriveWords.swift,
 // change both. A refusal the worker words is said in the worker's sentence
 // (rule 8); these are the app's own: questions, notes, labels. A time is
@@ -377,7 +377,7 @@ export const stopTitle = (name: string, who: string): string => `Stop sharing ${
 export const STOP_BODY = "It leaves their Shared with me. Versions they uploaded stay in each file’s history.";
 
 /* ---------- The viewer ---------- */
-// What the viewer says (docs/drive-plan.md, *The viewer*). `mac` is whether
+// What the viewer says (docs/drive.md, *The viewer*). `mac` is whether
 // this device can hand a file to the app made for it (*Open*): a browser
 // cannot, and says so in other words.
 
@@ -533,7 +533,7 @@ export const cantPreview = (name: string, mac: boolean): string =>
   `There is no preview of ${name} yet. ${orDownload(mac, "Download it to open it.")}`;
 
 /* ---------- Links ---------- */
-// What the Drive says of links (docs/drive-plan.md, *Links*): Copy link,
+// What the Drive says of links (docs/drive.md, *Links*): Copy link,
 // Used in, the questions before replacing or deleting a file documents use,
 // and a Drive link in a note: its chip and its card.
 
@@ -594,7 +594,7 @@ export const linkNoVersion = (name: string, version: number): string => `${name}
 export const dropToLink = (name: string): string => `Drop to link ${name}`;
 
 /* ---------- Files in notes ---------- */
-// What a Drive file put into a note says (docs/drive-plan.md, *Files in
+// What a Drive file put into a note says (docs/drive.md, *Files in
 // notes*): the block's hover bar, the file card, its states, an upload into
 // a note, and the picker. The picker's keys are the Mac's and the browser's.
 
@@ -678,8 +678,7 @@ export const pickerFootUpload = (paste: string, open: string): string =>
   `${paste} pastes a file or a screenshot · ${open} opens this anywhere`;
 
 /* ---------- Comments ---------- */
-// What the Drive says of comments on a file (docs/drive-plan.md, *Comments*,
-// phase 16): the viewer's Comments panel, the iPhone's Comments sheet.
+// What the Drive says of comments on a file (docs/drive.md, *Comments*): the viewer's Comments panel, the iPhone's Comments sheet.
 
 export const COMMENTS = "Comments";
 /** The composer, fixed at the panel's bottom. */
@@ -736,9 +735,9 @@ export const notMention = (name: string, why: string): string =>
 /** Somebody picked in the `@` list who cannot open the file. */
 export const cantOpenFile = (name: string): string => `${name} can't open this file, so the mention won't reach them.`;
 
-/* ---------- Tags, descriptions and search (phase 17) ----------
+/* ---------- Tags, descriptions and search ----------
    What the Drive says of a file's description and tags, of the filter bar
-   under a folder's header and of the workspace's search (docs/drive-plan.md,
+   under a folder's header and of the workspace's search (docs/drive.md,
    *Tags, descriptions and search*, *What the apps show*). A tag's chips,
    menus and dialogs say the documents' own words (TagsRow.tsx,
    TagDialogs.tsx); these are the Drive's.
@@ -868,7 +867,7 @@ export const SEARCH_OFFLINE = "Drive files can't be searched offline.";
 
 /* ---------- The Cloud panel ---------- */
 
-// The Drive's part of the Cloud panel, the superadmin's (docs/drive-plan.md,
+// The Drive's part of the Cloud panel, the superadmin's (docs/drive.md,
 // *What the apps show*): the Mac's and the browser's. The iPhone says its
 // own in Settings.
 

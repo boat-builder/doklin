@@ -3,7 +3,7 @@
 // request into R2's multipart upload and are never read here, nor hashed:
 // the uploader says the SHA-256, and whoever downloads checks it.
 //
-// *Replacing a file* (docs/drive-plan.md) is decided twice, at the start and
+// *Replacing a file* (docs/drive.md) is decided twice, at the start and
 // again at the commit as things stand then, by the one function (`decide`).
 // A question is answered 409 with nothing dropped: the same commit with the
 // answer in it settles it, no byte sent twice.

@@ -17,7 +17,7 @@ import type { Unread } from "./wire";
  *  no more rows than this, however many somebody has left unread. */
 export const UNREAD_MOST = 100;
 
-/** A mention on a Drive file (docs/drive-plan.md, *Comments*), or a person
+/** A mention on a Drive file (docs/drive.md, *Comments*), or a person
  *  tag of one (*Tags, descriptions and search*): its `file_id` is the file's
  *  `d-` id, which is the workspace's whichever section holds it now. It
  *  shows while its reader can open the section the file is in now, and the

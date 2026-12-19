@@ -1,4 +1,4 @@
-/* Drive files in a note (docs/drive-plan.md, *Files in notes*): the block
+/* Drive files in a note (docs/drive.md, *Files in notes*): the block
    (driveEmbedView.ts, driveEmbedMedia.ts), the Link | Preview switch, and
    the picker (DriveEmbedPicker.tsx). A kind has one colour, here.
    Crepe resets every button in the editor (`.milkdown button`): what is in

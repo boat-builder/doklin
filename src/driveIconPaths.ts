@@ -76,7 +76,7 @@ const KIND_ICON: Record<DriveKind, DriveIconName> = {
 export const kindIcon = (kind: DriveKind): DriveIconName => KIND_ICON[kind] ?? "file";
 
 /** The icon a kind is shown by in a note: its chip, its block's tile, the
- *  picker's rows (docs/drive-plan.md, *Files in notes*). One per kind. */
+ *  picker's rows (docs/drive.md, *Files in notes*). One per kind. */
 const NOTE_KIND_ICON: Record<DriveKind, DriveIconName> = {
   image: "image",
   vector: "noteVector",

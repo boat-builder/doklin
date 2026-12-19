@@ -1,5 +1,5 @@
 // A Drive file's comments as the viewer's Comments half holds them
-// (docs/drive-plan.md, *Comments*): its threads, read when the half shows a
+// (docs/drive.md, *Comments*): its threads, read when the half shows a
 // file and after a change made here, never on a timer (rule 9). A thread is
 // on the whole file; anyone who can open the file reads, writes, resolves
 // and removes one. Every change is the domain's: nothing is written here.

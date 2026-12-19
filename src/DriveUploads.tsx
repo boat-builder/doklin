@@ -1,4 +1,4 @@
-// The uploads of this device, at the foot of the Drive (docs/drive-plan.md,
+// The uploads of this device, at the foot of the Drive (docs/drive.md,
 // *What the apps show*): "Uploading 1 of 3", each file with how far it is
 // and how long is left, Pause and cancel. A Mac's uploads are the engine's
 // and carry on with the window closed; a browser's are the tab's.

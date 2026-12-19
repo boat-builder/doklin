@@ -1,7 +1,7 @@
 import DoklinKit
 import SwiftUI
 
-/// The Drive's links on the iPhone (docs/drive-plan.md, *Links*): the
+/// The Drive's links on the iPhone (docs/drive.md, *Links*): the
 /// documents that use a file, as Details and the question before a replace
 /// list them, and a link to a file, opened — tapped in a note, or followed
 /// from outside the app.

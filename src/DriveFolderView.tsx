@@ -1,4 +1,4 @@
-// What is in a folder, as a grid of tiles or a list (docs/drive-plan.md,
+// What is in a folder, as a grid of tiles or a list (docs/drive.md,
 // *What the apps show*): folders first, then files by name. A tile shows
 // the thumbnail or the icon with the extension, the name and "v5 · 24 KB";
 // a file with a version its reader has not opened a dot before its name; a

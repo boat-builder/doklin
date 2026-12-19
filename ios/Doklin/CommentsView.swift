@@ -164,7 +164,7 @@ struct CommentsView: View {
         )
     }
 
-    /// Follow a link to a Drive file (docs/drive-plan.md, *Links*): one of
+    /// Follow a link to a Drive file (docs/drive.md, *Links*): one of
     /// this workspace's opens in the viewer over the comments; any other is
     /// followed as a link from outside is, the comments put away.
     private func followDrive(_ href: String) {

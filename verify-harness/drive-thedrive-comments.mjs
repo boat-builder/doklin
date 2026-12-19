@@ -1,7 +1,7 @@
 // Drives the REAL Comments panel (src/DriveComments.tsx) beside the viewer,
 // over drive-thedrive-viewer.html and drive-thedrive-view.html (pretend
 // workspaces held in memory, their comments drive-comments-stub.ts's),
-// through what docs/drive-plan.md's *Comments* says of the Mac and the web.
+// through what docs/drive.md's *Comments* says of the Mac and the web.
 //
 // The walk: the switch carries the open threads; the threads show oldest
 // first, with their replies, their mentions as pills and "on version 3",

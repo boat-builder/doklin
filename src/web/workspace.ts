@@ -1237,7 +1237,7 @@ export class Workspace {
     let dir = false;
     const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
     // A mention in a comment on a Drive file, or a person tag of one: its
-    // `file` a `d-` id, its name the worker's (docs/drive-plan.md,
+    // `file` a `d-` id, its name the worker's (docs/drive.md,
     // *Comments* and *Tags, descriptions and search*). A Drive share, which
     // no list held names: the worker's name, and its file when it shares one.
     const onFile = (row.kind === "mention" || row.kind === "tagged") && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file);

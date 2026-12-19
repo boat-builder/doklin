@@ -1,4 +1,4 @@
-// The Drive's part of the Cloud panel (docs/drive-plan.md, *What the apps
+// The Drive's part of the Cloud panel (docs/drive.md, *What the apps
 // show*), the superadmin's: what the Drive holds against its limit, by state,
 // by section and by who uploaded, the two limits, and the bucket lock's
 // recommendation. The storage view is read when the panel opens, never by a

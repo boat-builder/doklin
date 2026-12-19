@@ -1,5 +1,5 @@
 //! The Drive's client: the store for files that are not documents, as the
-//! Mac and the iPhone reach it (docs/drive-plan.md).
+//! Mac and the iPhone reach it (docs/drive.md).
 //!
 //! Commands only, and never part of a pass: a Drive call goes to the domain
 //! from the command that asked, beside the workspace's sync engine and
@@ -191,7 +191,7 @@ pub struct DriveCrumb {
     pub name: String,
 }
 
-/// A document that links to a Drive file (phase 14).
+/// A document that links to a Drive file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DriveUse {
     pub space: String,
@@ -235,7 +235,7 @@ pub struct DriveHere {
 }
 
 /// `GET D/list`: what is directly in a folder, a page of its files.
-/// `shares` is what is shared from it (phase 4), as the worker says it.
+/// `shares` is what is shared from it, as the worker says it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DriveListing {
     pub folder: DriveHere,
@@ -306,7 +306,7 @@ pub struct DriveFolderDeleted {
 }
 
 /// What a change of one file answers. `links` is the first round of a
-/// rename's links (phase 14), as the worker says it.
+/// rename's links, as the worker says it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DriveFileAnswer {
     pub file: DriveFile,
@@ -392,7 +392,7 @@ pub struct DriveLinkAnswer {
 }
 
 /// Whom a comment's `@` name means: `name` as the `@` list folds it, `id`
-/// a member's (docs/drive-plan.md, *Comments*).
+/// a member's (docs/drive.md, *Comments*).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrivePerson {
     pub name: String,
@@ -557,7 +557,7 @@ pub struct Refusal {
 }
 
 /// The worker's one `404` for whatever is not there or cannot be opened
-/// (docs/drive-plan.md): the apps tell it by its code, `gone`, and say this.
+/// (docs/drive.md): the apps tell it by its code, `gone`, and say this.
 /// src/driveWords.ts `GONE` ⇄ this, change both.
 const GONE: &str = "That isn't in the Drive any more: it was moved or deleted, or you can no longer open it.";
 
@@ -1350,7 +1350,7 @@ pub(super) fn hex(hasher: Sha256) -> String {
 
 /* ---------- The commands ---------- */
 
-// Each is one route of docs/drive-plan.md, *Routes for a device and a
+// Each is one route of docs/drive.md, *Routes for a device and a
 // browser*, for the workspace at `root`. `space` is the section whose Drive
 // is meant: "" Library, else a private library's, a My files' or a Drive
 // share's id.
@@ -1367,7 +1367,7 @@ pub fn cloud_drive_state(core: &Arc<Core>, root: String) -> Result<DriveState, S
 }
 
 /// The Drive's places: its sections, and what others shared with this
-/// person (phase 4's shapes, as the worker says them).
+/// person (its shapes, as the worker says them).
 pub async fn cloud_drive_places(core: &Arc<Core>, root: String) -> Asked<Value> {
     drive_of(core, &root)?.read("drive/places").await
 }
@@ -1829,7 +1829,7 @@ pub async fn cloud_drive_set_limits(
 }
 
 /// Share a Drive folder or one Drive file of the section `parent` with
-/// `members` (member ids). Answers the share as the worker says it (phase 4).
+/// `members` (member ids). Answers the share as the worker says it.
 pub async fn cloud_drive_share(
     core: &Arc<Core>,
     root: String,

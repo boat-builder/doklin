@@ -1,5 +1,5 @@
 //! `doklin drive …`: the Drive, the workspace's files that are not
-//! documents (docs/drive-plan.md, *The CLI*). Every command is a request or
+//! documents (docs/drive.md, *The CLI*). Every command is a request or
 //! a few to `/api/agent/drive/` (cloud-worker/src/agentDrive.ts), as the
 //! documents' are to the document API; the rules (what replaces what, where
 //! a name is taken, who sees a section) are the worker's.
@@ -34,7 +34,7 @@ use crate::http::{not_a_worker, too_old, Body, Client};
 use crate::text::{ago, at_when, list, local_zone, plural, size, when};
 use crate::{help, Command, Failure};
 
-/// How many parts of one file are sent at once (docs/drive-plan.md,
+/// How many parts of one file are sent at once (docs/drive.md,
 /// *Uploading*, 2). It is each uploader's own, as the engine's is.
 const DRIVE_PARALLEL: usize = 3;
 
@@ -924,7 +924,7 @@ fn get_folder(s: &Session, ctx: &Ctx, args: &Args, listing: Value, version: Opti
 
 /// A put under way that can go on where it stopped: the upload's id, kept
 /// beside the local file's path, size and modified time, and where it was
-/// going (docs/drive-plan.md, *Uploading*, 3). By domain, in
+/// going (docs/drive.md, *Uploading*, 3). By domain, in
 /// `drive-uploads.json` beside the login.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

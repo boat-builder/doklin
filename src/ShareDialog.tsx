@@ -475,7 +475,7 @@ export type DriveShareTarget = {
   owner: string;
 };
 
-/** *Share…* on a Drive folder or file (docs/drive-plan.md, *Sharing a folder
+/** *Share…* on a Drive folder or file (docs/drive.md, *Sharing a folder
  *  or a file*): the documents' dialog with the Drive's words. It stays where
  *  it is, and the people picked find it under Shared with me in their Drive.
  *  The iPhone's sheet says the same (`ShareSheet.swift`): change both. */

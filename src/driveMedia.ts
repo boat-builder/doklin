@@ -1,4 +1,4 @@
-// What the players of a Drive file share (docs/drive-plan.md, *The viewer*,
+// What the players of a Drive file share (docs/drive.md, *The viewer*,
 // *Files in notes*): the viewer's video and audio stages and a note's
 // players in place. No React, no DOM of its own.
 

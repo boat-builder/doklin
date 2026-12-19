@@ -10,7 +10,7 @@ struct DriveViewing: Identifiable {
     let folderName: String
 }
 
-/// What the Drive raises over whatever is on screen (docs/drive-plan.md,
+/// What the Drive raises over whatever is on screen (docs/drive.md,
 /// *Replacing a file*): the questions an upload stopped at, the names that
 /// were taken before one started, and the list of uploads. One sheet at a
 /// time, a question before the list. A person is asked only when their

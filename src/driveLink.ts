@@ -1,4 +1,4 @@
-// A Drive file's *Copy link* as the app's Drive uses it (docs/drive-plan.md,
+// A Drive file's *Copy link* as the app's Drive uses it (docs/drive.md,
 // *Links*): a document's link with the file's id, and `&v=<n>` when it pins
 // a version. The `d-` prefix is what sends every reader of a link to the
 // Drive. The address, its keys and its one grammar are src/pageLink.ts's

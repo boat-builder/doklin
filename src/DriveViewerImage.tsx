@@ -1,6 +1,6 @@
 // The viewer's stage for a picture (`view` image, svg, preview): what shows
 // first is the small thumbnail, then the larger preview, then the file
-// (docs/drive-plan.md, *The viewer*). It fits the stage; +, −, a pinch and
+// (docs/drive.md, *The viewer*). It fits the stage; +, −, a pinch and
 // ⌘-scroll zoom at the pointer, a drag pans, 0 fits and 1 is actual size.
 //
 // Zooming resizes the picture's layout box and only ever translates it:

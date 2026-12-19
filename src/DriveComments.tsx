@@ -1,5 +1,5 @@
 // The comments on a Drive file, in the viewer's side panel on the Mac and in
-// a browser (docs/drive-plan.md, *Comments*): its threads oldest first, each
+// a browser (docs/drive.md, *Comments*): its threads oldest first, each
 // a card with its replies, "on version 4" once the file has moved on, Reply
 // and Resolve; the resolved ones counted above the list, which opens to show
 // them with Reopen; and the composer fixed at the bottom, "Comment, or @ to

@@ -97,7 +97,7 @@ type TreeDnd = {
 
 type Props = {
   root: string;
-  // Documents or the Drive (docs/drive-plan.md, *What the apps show*): the
+  // Documents or the Drive (docs/drive.md, *What the apps show*): the
   // switch at the top, there while `onMode` is — a workspace with a Drive
   // to show. In Drive the places take the tree's room (DriveSidebar.tsx).
   mode?: SidebarMode;

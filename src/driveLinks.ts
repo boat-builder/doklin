@@ -1,4 +1,4 @@
-// The Drive files this window's notes link to (docs/drive-plan.md, *Links*):
+// The Drive files this window's notes link to (docs/drive.md, *Links*):
 // what a Drive link's chip, its card and a click on it know of the file.
 //
 // A link holds only ids. Its file is read when a note that shows the link is

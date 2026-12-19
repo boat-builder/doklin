@@ -6,7 +6,7 @@
 // searches are kept on the device.
 //
 // The Drive's files are no files of this iPhone: the same words and tags
-// are asked of the domain (`GET /api/drive/search`, docs/drive-plan.md
+// are asked of the domain (`GET /api/drive/search`, docs/drive.md
 // *Tags, descriptions and search*) and listed as a group of their own,
 // after the documents. Offline that group says so, and the documents are
 // found as ever.

@@ -1004,7 +1004,7 @@ final class NoteEditing {
 /// line break in the cell, a row under this one and a column right of it,
 /// and *More*, which brings the table's panel up in the keyboard's place.
 ///
-/// Before the words' keys is **+** (docs/drive-plan.md, *Files in notes*):
+/// Before the words' keys is **+** (docs/drive.md, *Files in notes*):
 /// a picture or a file put into the note at the caret, from Photos, the
 /// camera or Files (uploaded to the Drive), or one the Drive already holds.
 struct EditorBar: View {

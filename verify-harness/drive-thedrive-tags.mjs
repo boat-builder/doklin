@@ -1,5 +1,5 @@
 // Drives a Drive file's tags and description, the filter bar and the
-// workspace's search (docs/drive-plan.md, *Tags, descriptions and search*)
+// workspace's search (docs/drive.md, *Tags, descriptions and search*)
 // over drive-thedrive-view.html: the REAL panel (src/DriveDetails.tsx) with
 // the documents' tags row and New tag dialog, src/DriveFilterBar.tsx, the
 // list's Tags column and src/WorkspaceSearch.tsx with its Drive group, over

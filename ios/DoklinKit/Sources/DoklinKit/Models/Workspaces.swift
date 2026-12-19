@@ -16,7 +16,7 @@ public struct Opening: Identifiable, Equatable, Sendable {
     public let path: String
 }
 
-/// A Drive file a followed link asked to see (docs/drive-plan.md, *Links*):
+/// A Drive file a followed link asked to see (docs/drive.md, *Links*):
 /// the screens of its workspace show the Drive and open it there. `space`
 /// is the section the link says ("" Library), `version` what it pins.
 public struct DriveOpening: Identifiable, Equatable, Sendable {
@@ -850,7 +850,7 @@ public final class Workspace: Identifiable {
     public internal(set) var directory: [DirectoryPerson] = []
     /// Moves whenever something is marked read here, so the dots follow.
     public private(set) var reads = 0
-    /// Its Drive (docs/drive-plan.md): the Drive tab's and the viewer's.
+    /// Its Drive (docs/drive.md): the Drive tab's and the viewer's.
     public let drive: DriveModel
 
     public nonisolated var id: String { root }

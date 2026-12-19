@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// A Drive file as a block of a note, read (docs/drive-plan.md, *Files in
+/// A Drive file as a block of a note, read (docs/drive.md, *Files in
 /// notes*): what the editor's page draws for the same line
 /// (src/driveEmbedView.ts), drawn natively.
 ///

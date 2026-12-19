@@ -1,13 +1,11 @@
-# The Drive — the plan (not built)
+# The Drive
 
-Not built. This file is the contract every phase of the Drive builds against: a
-change to a route, a shape, a table, a limit or a sentence is made here first,
-in the phase that needs it. Delete it once the Drive is built; its lasting
-rules move to `cloud-worker/README.md`, `cloud.md`, `cloud-people-agents.md`,
-`architecture.md` and `ios.md` (phase 20).
-
-The Drive is built in 20 phases, stacked and never merged until the last, and
-ships as one release (*Phases*, at the end).
+The store for files that are not documents: its rules, ids, tables, routes,
+the CLI, uploads, replacing, sharing, file types, what the apps show, the
+viewer, limits, links, comments, tags, files in notes and on published pages,
+and the sweep. A change to a route, a shape, a table, a limit or a sentence of
+the Drive is made here, beside the code. The words quoted here are the ones
+the code says; the CLI's help is tested word for word against *The CLI*.
 
 ## What people get
 
@@ -30,8 +28,8 @@ ships as one release (*Phases*, at the end).
 - **Where it shows**: a switch at the top of the sidebar on the Mac and in a
   browser; a fifth tab, Drive, on the iPhone and iPad; `doklin drive …` in the
   CLI. The Drive is never a row of the document tree.
-- **Thumbnails and a viewer, links, comments, then search and tags** come in
-  that order (*Phases*).
+- **Thumbnails and a viewer, links, comments, search and tags, files in
+  notes and on published pages**, each below.
 
 ## Rules
 
@@ -70,11 +68,10 @@ ships as one release (*Phases*, at the end).
    the person asks for, and after a change this client made. No timer and
    nothing in the poll. Drive transfers count as bulk requests (`pace.rs`):
    while bulk waits, uploads wait, and a download is refused with a sentence.
-10. **No stand-in for a later phase.** The Drive ships as one release, so a
-    screen is built once, in the form its design shows. A phase never builds
-    a temporary version of what a later phase delivers (an icon where a
-    thumbnail will be, a download where the viewer will be); it leaves that
-    part out, or the phases are ordered so it is there.
+10. **No stand-ins.** A screen is built in the form its design shows: never
+    a temporary version of a part that is not built yet (an icon where a
+    thumbnail will be, a download where the viewer will be); leave the part
+    out until it is built.
 
 ## Ids and names
 
@@ -154,9 +151,8 @@ drive-thumbs/<file id>/<version id>   the larger thumbnail (WebP) of drive/<file
 
 ## D1
 
-One step of `STEPS` (`schema.ts`) makes every `drive_` table, the number after
-the one `main` has when the stack lands; each phase adds its tables to that
-one step while the stack is unmerged. `space_id` `''` is Library, as in
+Step 23 of `STEPS` (`schema.ts`) makes every `drive_` table; a change to one
+is a new step, as for any other table. `space_id` `''` is Library, as in
 `files`. All times are ms.
 
 ```sql
@@ -230,7 +226,7 @@ drive_leftovers ((key) PK, made)
   point reads in the batch that would take it, and refused through
   `guard_fail` (`clash`), as a path is.
 - `by_id` is a member's id, or an agent's.
-- **Tags and search** (phase 17; no table and no step of their own). A Drive
+- **Tags and search** (no table and no step of their own). A Drive
   file's tags are rows of the documents' `tags` table, `(space_id, fid = its
   d- id, name lower-cased, value as the list spells it, folded, member)`, and
   they are **the tags themselves**, not a mirror of anything: a note's tags
@@ -282,8 +278,8 @@ share   = {id, kind, name, by, owner, people, file?}   kind "folder" | "file"
   base64 WebP) when one was made.
 - `version` is the current version's number; `seen` the caller's (a person
   only; absent for an agent, `null` when they saw none); `threads` the
-  comment threads not resolved (from phase 15).
-- `tags` is on every answer that carries a file (phase 17), in the list's
+  comment threads not resolved.
+- `tags` is on every answer that carries a file, in the list's
   order: each listed tag the file has a row of, named as the list spells it,
   `known` as a note's (`noteTagOf`, `src/tags.ts`), `person` the member id a
   person tag's row holds. A row whose name the list no longer has is not
@@ -332,16 +328,16 @@ GET    D/deleted[?after=]  {folders: [folder], files: [file], trails, shares?, n
        trails = where each was: its folder's id (`""` the top) → [{id, name}] down to it,
        deleted or not
 GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, links: [link]}:
-       usedIn = the documents the caller can open that link to it (phase 14; ≤ 50, then
+       usedIn = the documents the caller can open that link to it (≤ 50, then
        usedInMore: true); links = its unexpired download links
 GET    D/files/<id>/versions[?after=]  {versions: [version], next?}: newest first, 100 a page
 GET    D/files/<id>/bytes[?v=<n>]  the bytes (Downloads)
-GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none (phase 9)
+GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none
 PATCH  D/files/<id>  {name?, folder?, description?} → {file, links?}: rename, or move inside the
-       section; 409 {code: "exists"}; links = the first round of a rename's links (phase 14);
-       description (phase 17) its new one, "" none
+       section; 409 {code: "exists"}; links = the first round of a rename's links;
+       description its new one, "" none
 POST   D/files/<id>/tags  {set: [{name, value | null, person?}], today?} → {file, told?}
-       (phase 17, Tags, descriptions and search)
+       (Tags, descriptions and search)
 DELETE D/files/<id>  → {file}, in Recently deleted
 POST   D/files/<id>/restore  → {file, rest?}: where it was, under its name or, when that is
        taken, a "Keep both" name; a file that is not deleted is answered as it is
@@ -357,16 +353,16 @@ POST   D/files/<id>/links  {kind: "download"|"view", version?, hours?} → 201 {
 DELETE D/links/<id>  204: revoked, by anyone who can open the section, however often it is
        asked while the link's time is not up; 404 for one past its time or not the section's
 GET    D/files/<id>/comments · POST D/files/<id>/comments · POST|DELETE D/comments/<thread>
-       (Comments, phase 15)
+       (Comments)
 POST   D/links/words  {file, from, to, after?} → {rewritten, left, next?, skipped?}: the next
-       round of a rename's links (phase 14)
+       round of a rename's links
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes, also HEAD (Links for other
        tools)
 GET    /api/drive/places  {sections, shared}: the Drive's places (Sharing a folder or a file)
 GET    /api/drive/search?…  {files: [found], more, where}: Drive files by text, tags, kind and type
-       (phase 17)
+      
 POST   /api/drive/tags/rename  {name, to?, value?, toValue?} → 204: a tag or a value renamed on
-       every Drive file (phase 17)
+       every Drive file
 GET    /api/drive/storage  superadmin (`workspace.manage`): the storage view (Limits)
 PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, capBytes?} →
        {limits}; 400 with a sentence outside the bounds
@@ -411,17 +407,17 @@ GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [fil
      `folders` rides the first page alone; deleted = that section's Recently deleted (`dir` is
      the section alone), each with its id, the path it had and `deletedByName`
 GET  ls?dir=&(where=|kind=|type=|sort=)…[&deep=1][&after=]  {dir, where, folders?, files: [file],
-     next?} (phase 17, Tags, descriptions and search)
+     next?} (Tags, descriptions and search)
 GET  info?path=[&v=<n>][&after=<n>]  {file, versions: [version] (newest 20), next?, usedIn:
      [{path}], usedInMore?, links: [link], link, thumbnail?}: link = its Copy link (pinned with v; `link`
-     and `v` from phase 14); thumbnail = its small one's data: address (phase 9); `next` =
+     and `v`); thumbnail = its small one's data: address; `next` =
      the number to pass as `after` for the 20 older versions, absent at the last page; every
      page carries the rest of info
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name
 POST link  {path, version?, hours?, dryRun?} → 201 {link} with url, `path` and `byName`: a
      download link (it hands bytes outside, and an agent that reads could do the same); a dry
      run → 200 {dryRun: true, link: {version, until, path}}: no url, and no link made
-GET  comments?path=  (phase 15)
+GET  comments?path= 
 edit:
 POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads; a dry run →
        200 {dryRun: true, path, created, version}: what it would make. The path's folders
@@ -430,8 +426,8 @@ POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads;
 GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commit {sha256, ifRev?,
        force?}
 POST   tag  {path, set: {<tag>: <value> | null}, today?, dryRun?} → {path, tags, set, removed,
-       told?} (phase 17)
-POST   describe  {path, description, dryRun?} → {path, description} (phase 17)
+       told?}
+POST   describe  {path, description, dryRun?} → {path, description}
 POST   folder  {path, dryRun?} → 201 {folder}: every folder of the path that is missing;
        409 {code: "exists"} when none is
 POST   move  {from, to, dryRun?} → {kind: "file"|"folder", from, to, links?, nowSeenBy?};
@@ -449,7 +445,7 @@ DELETE link?path=&id=<k-…>[&dry=1]  → {removed: id, path}: revoked, as D/lin
        anyone who can open the section revokes a link, and an agent is no different
 comment:
 POST comments {path, body, thread?} · POST comments/resolve {path, thread, resolved}
-     (phase 15)
+    
 ```
 
 - `read`, `edit` and `comment` are the documents' scopes; there is no `write`
@@ -472,8 +468,7 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
 `drive`, word for word as below (the approved design). `doklin help` gains a
 Drive block listing the commands, and `doklin help agent` three lines: the
 Drive is where files that are not documents go, replace with `--if-rev`, make
-a download address only when asked. Phase 17: `doklin help`'s `search` line
-becomes
+a download address only when asked. `doklin help`'s `search` line is
 
 ```
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
@@ -486,7 +481,7 @@ tags: doklin help drive."
 | Command | Route | Notes |
 | --- | --- | --- |
 | `drive ls [folder] [--deep] [--deleted]` | `ls` | No folder: the sections. It reads every page. `--deleted` needs a section |
-| `drive ls [folder] [--deep] [--where tag=value]… [--kind k] [--type ext] [--sort tag]` | `ls` with `where`, `kind`, `type`, `sort` | Phase 17. No folder with `--deep`: the whole Drive. `--where` and `--sort` as the documents' `ls` |
+| `drive ls [folder] [--deep] [--where tag=value]… [--kind k] [--type ext] [--sort tag]` | `ls` with `where`, `kind`, `type`, `sort` | No folder with `--deep`: the whole Drive. `--where` and `--sort` as the documents' `ls` |
 | `drive info <file>` | `info` | |
 | `drive versions <file>` | `info`'s `versions`, then the pages | |
 | `drive get <file\|folder> [-o <file\|folder/\|->] [--version n] [--force]` | `get`; a folder: `ls?deep=1`, then each | Into the current folder under its name. A folder comes as itself: `-o kit/` makes `kit/Brand/…`. `-o -` writes one file to stdout, its facts to stderr |
@@ -499,10 +494,10 @@ tags: doklin help drive."
 | `drive link <file> [--version n]` | `info`'s `link` | The link alone on stdout |
 | `drive link <file> --download [--hours n] [--version n]` | `link` | The address alone on stdout |
 | `drive link rm <file> <id>` | `DELETE link` | |
-| `drive comments <file>` · `drive comment <file> -m` · `drive reply <file> <thread> -m` · `drive resolve <file> <thread> [--reopen]` | `comments`, `comments/resolve` | Phase 15 |
-| `drive tag <file> <tag>=<value>…` | `tag` | Phase 17. `<tag>=` removes it. `doklin tag` stays the documents': one path may name a folder of each |
-| `drive describe <file> -m "…"` | `describe` | Phase 17. `-m ""` clears it |
-| `search <text> [--docs \| --drive] [--kind k] [--type ext]` | the documents' `search` | Phase 17: documents and Drive files, documents first; `--kind` and `--type` mean `--drive`. Its JSON gains `drive` and `driveMore` and loses nothing |
+| `drive comments <file>` · `drive comment <file> -m` · `drive reply <file> <thread> -m` · `drive resolve <file> <thread> [--reopen]` | `comments`, `comments/resolve` | |
+| `drive tag <file> <tag>=<value>…` | `tag` | `<tag>=` removes it. `doklin tag` stays the documents': one path may name a folder of each |
+| `drive describe <file> -m "…"` | `describe` | `-m ""` clears it |
+| `search <text> [--docs \| --drive] [--kind k] [--type ext]` | the documents' `search` | documents and Drive files, documents first; `--kind` and `--type` mean `--drive`. Its JSON gains `drive` and `driveMore` and loses nothing |
 
 - **A destination's last slash decides.** `to` ending in `/`, or a
   section's own name, is a folder to put into under the local name;
@@ -569,7 +564,7 @@ tags: doklin help drive."
 - **Words for a terminal** (`cli/src/text.rs`): a file's row is `version n
   · size · who, ago`; a time in a sentence is the machine's clock, "today
   10:02", "yesterday 10:02", else the date. `size` gains GB. A file's row
-  gains two lines beneath it when it has them (phase 17): its tags, `status:
+  gains two lines beneath it when it has them: its tags, `status:
   Final · owner: Maya Chen`, then its description. A listing with `--where`
   ends "3 files under Library/Brand have status: Final." or "No file under
   Library/Brand has status: Final."
@@ -759,8 +754,7 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
    `file` for *Replace*) settles it with no byte sent twice. When it passes,
    the Worker completes the multipart upload (`state` `stored`), then writes
    one batch: the version row, the file's row, the section's bytes, the
-   uploader's *seen*, the thumbnail's `pending` row (from phase 9; until
-   then every `thumb` is `{state: "none"}`), the upload's `done` and its
+   uploader's *seen*, the thumbnail's `pending` row, the upload's `done` and its
    answer. A batch that loses a race answers the question it lost to.
    Parts missing → `409 {code: "parts", missing: [n]}`. An object R2 made
    of another size than the upload was started with is dropped with its
@@ -907,8 +901,8 @@ time as the app says times:
 | Row 2, several | Title "3 of these 8 files are already here." Below: their names, and "The other 5 are uploading." A box "Do this for all 3", ticked. **Skip these**, **Keep both**, **Replace**. Unticked, each is asked as one file is. |
 | Row 3 | "Maya deleted logo.svg 5 minutes ago." Below: "Your upload can bring it back, with yours as its newest version." **Restore it with your version** (`restore`), **Cancel** |
 | Rows 7 and 9 | Title "Maya uploaded a newer logo.svg". Below: "Version 4, 12 minutes ago. You haven't opened it." Her version and yours side by side, each with its thumbnail (its icon when the type has none), size and time; yours is drawn from the file being uploaded and is the one outlined; hers has **Open**. **Make yours the newest** (the default; `ifRev` = the version shown), **Keep both**, **Cancel**. Footer: "Maya's version stays in the file's history either way." |
-| Before a replace of a file documents use (phase 14) | Title "logo.svg is used in 4 documents." Below: "They will show your version from now on. Links pinned to a version keep theirs." **Cancel**, **Show the documents**, **Replace** |
-| Before a delete of a file documents use (phase 14) | Title "Delete logo.svg?" Below, as a warning: "logo.svg is used in 4 documents. Their links will say it was deleted." then "It stays in Recently deleted for 30 days." **Cancel**, **Delete**. A delete of a file nothing uses asks nothing. |
+| Before a replace of a file documents use | Title "logo.svg is used in 4 documents." Below: "They will show your version from now on. Links pinned to a version keep theirs." **Cancel**, **Show the documents**, **Replace** |
+| Before a delete of a file documents use | Title "Delete logo.svg?" Below, as a warning: "logo.svg is used in 4 documents. Their links will say it was deleted." then "It stays in Recently deleted for 30 days." **Cancel**, **Delete**. A delete of a file nothing uses asks nothing. |
 | Kept both | Note: "Saved as logo 2.svg." |
 | A delete | Note: "logo.svg moved to Recently deleted.", with **Undo** (`restore`) |
 | A restore | Note: "logo.svg restored to Library/Brand." When a folder's other things stay deleted: "Restored palette.pdf. The rest of Old drafts stays in Recently deleted." |
@@ -1000,7 +994,7 @@ number the history showed.
 - An upload aimed at a deleted file is row 3 above; its restore remakes the
   folders above it the same way.
 
-## Sharing a folder or a file (phase 4)
+## Sharing a folder or a file
 
 A Drive folder or one Drive file in a My files or a private library is
 shared with people as a document's folder or a document is
@@ -1165,10 +1159,8 @@ client holds one icon per `kind` and one viewer per `view`.
 - **Video** plays MP4, MOV and WebM. The iPhone plays WebM in a web view,
   since Quick Look and Apple's player cannot read it; it draws SVG and an
   animated WebP in the same web view, as an `<img>`; everything else it
-  shows through Quick Look, PDF included. Phase 13 checks on a device first
-  that Quick Look is not dependable for SVG and animated WebP, and keeps
-  the web view for them only if so.
-- **Thumbnails** (phase 9; `driveThumbs.ts`). Made after the commit has
+  shows through Quick Look, PDF included.
+- **Thumbnails** (`driveThumbs.ts`). Made after the commit has
   answered (`ctx.waitUntil`), from the stored object, once per version:
   - An image ≤ `DRIVE_IMAGE_THUMB_BYTES` (20 MB) through the Images binding
     (`IMAGES`), its own size read first (`info`, free). A video ≤
@@ -1232,7 +1224,6 @@ client holds one icon per `kind` and one viewer per `view`.
   every other with **Make current** and a download; **Used in**, or "No
   document links to this file."; Where, Access and the SHA-256. On the
   iPhone a tap opens the viewer, and the same is the viewer's Details sheet.
-  **Copy link** and **Used in** come with *Links* (phase 14).
 - **Dropping files** on the window uploads into the folder shown: the pane
   is outlined with "Drop to upload to Brand". Dropping one file on a file's
   tile, its row or its Versions list is a new version of that file: the
@@ -1249,7 +1240,7 @@ client holds one icon per `kind` and one viewer per `view`.
   days left" (a warning colour at 3 or fewer), **Restore**. Above: "Deleted
   files stay here for 30 days and still count toward the Drive's limit. A
   folder comes back with everything it took."
-- **A Drive link in a note** (phase 14) is a chip with the file's icon and
+- **A Drive link in a note** is a chip with the file's icon and
   name; a pinned one adds "v1". Hovering shows a card: thumbnail, name,
   "Version 5 · Library / Brand", **Show in Drive**; a pinned link whose file
   has moved on adds "A newer version exists."
@@ -1263,7 +1254,7 @@ client holds one icon per `kind` and one viewer per `view`.
   Drive holds up to" and "The largest file it takes", in GB, with their
   bounds said beneath and **Save limits**; "Lock the bucket", tagged
   Recommended, with **Show me how**.
-- **Tags and a description** (phase 17) in the panel, the viewer's Details
+- **Tags and a description** in the panel, the viewer's Details
   and the iPhone's Details sheet, under the name and kind: the description
   ("Add a description" when there is none; a click edits it in place, with
   **Save** and **Cancel** and "86 of 1,000"), then the tags row — the
@@ -1273,7 +1264,7 @@ client holds one icon per `kind` and one viewer per `view`.
   are the file's Info; Edited says its version. The automatic four are
   these rows only, never chips.
 - **The list view** gains a Tags column; a tile shows no tags.
-- **The filter bar** (phase 17), under a folder's header: a box "Filter
+- **The filter bar**, under a folder's header: a box "Filter
   Brand" (words, and the search's typed tokens) and four chips, **Type**,
   **Tag**, **Person** (last edited by) and **Edited** (last edited). A filter
   looks in the folder and everything beneath it, as one flat grid or list
@@ -1308,7 +1299,7 @@ client holds one icon per `kind` and one viewer per `view`.
   link**, download, on the Mac **Open**, and the side panel's switch), the
   stage, and a side panel 320 px wide that is **Comments** or **Details**:
   what the grid's panel holds, without its thumbnail — the description,
-  the tags row, Created and Edited among it (phase 17). Opened from
+  the tags row, Created and Edited among it. Opened from
   Workspace search, Back says Search and returns there.
 - **Beside it.** ← and → and the two round buttons go to the previous and
   next file of the folder, in the order the folder shows. They never seek.
@@ -1364,7 +1355,7 @@ client holds one icon per `kind` and one viewer per `view`.
   the box away, never the viewer. **I** shows Details, **C** writes a
   comment.
 - The viewer needs no route of its own: its Details change a file through
-  the panel's (phase 17's `PATCH` and `tags` too). These words are the apps'
+  the panel's (`PATCH` and `tags` too). These words are the apps'
   own (`src/driveWords.ts` ⇄ `DriveWords.swift`: **change both**).
 
 ## Limits and settings (`limits.ts`)
@@ -1391,15 +1382,14 @@ drive: {maxFileBytes, capBytes, partBytes}
   default.
 - Every other number of the Drive is in `limits.ts` too (`DRIVE_MAX_FOLDERS`,
   `DRIVE_PAGE_ROWS`, the uploads' and the links' times, `DRIVE_SWEEP_CALLS`,
-  `DRIVE_SWEEP_QUERIES`; from phase 17 `DRIVE_DESC_MAX`;
-  from phase 9 `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes), the
+  `DRIVE_SWEEP_QUERIES`, `DRIVE_DESC_MAX`,
+  `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes), the
   Worker's to apply; no client reads them (rule 8).
 - They ride the read `limits` already makes of `settings`; D1 down → the
   defaults. `DriveLimits` is `wire.ts`'s and the engine's (`pace.rs`, where
   `drive` is absent from a worker without a Drive): **change both**. The
   browser version imports `wire.ts`'s type, the CLI keeps `limits` as the
-  worker sent them, and the Mac and the iPhone read them through the engine:
-  each shows the Drive's numbers in its own phase.
+  worker sent them, and the Mac and the iPhone read them through the engine.
 - Refusals, at an upload's start and at its commit:
   - `413 {code: "too_large", size, maxFileBytes}` "intro.mov is 12.4 GB. The
     largest file this workspace's Drive takes is 10 GB; its superadmin,
@@ -1428,7 +1418,7 @@ drive: {maxFileBytes, capBytes, partBytes}
   D1's own sums (`GROUP BY`), never rows brought into the Worker; it is read
   when the panel is opened, never by a timer.
 
-## Links (phase 14)
+## Links
 
 - **Copy link** on a Drive file is a document's link with the file's id:
   `https://doklin.cc/open#d=<domain>&w=<wsId>&s=<space id>&f=d-<12 hex>`, `s`
@@ -1494,7 +1484,7 @@ drive: {maxFileBytes, capBytes, partBytes}
   published page shows of it is *Published pages*. Nothing else serves Drive
   bytes without a sign-in or a link somebody made.
 
-## Comments (phase 15)
+## Comments
 
 ```
 GET    D/files/<id>/comments  {threads: [{id, version, resolved?: {by, at},
@@ -1546,8 +1536,8 @@ DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every commen
   person told like anybody, never an agent, nothing in a My files; the row
   shows only while its reader can open the section **and the file is not
   deleted**; the same person, actor and file again while unread moves `at`.
-- A Drive mention opens the file in the viewer with its comments (phase 16).
-- **The panel** (phase 16) lists threads oldest first, each a card with its
+- A Drive mention opens the file in the viewer with its comments.
+- **The panel** lists threads oldest first, each a card with its
   replies, "on version 4" when the file has moved on, **Reply** and
   **Resolve**; resolved ones leave the list and are counted above it ("1
   resolved"). The composer is fixed at the bottom: "Comment, or @ to
@@ -1564,8 +1554,7 @@ DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every commen
   was written in) and `name` is the file's name, which no app's list holds.
 - **Apps from before the Drive are not sent one**, since they could not open
   it: the release that ships the Drive is a mandatory one (`MINIMUM_APP`,
-  `MINIMUM_IOS`, [release.md](release.md)), so the worker answers no such app
-  (Sherin's call, 16 Dec). The same holds for Drive shares' `shared` rows.
+  `MINIMUM_IOS`, [release.md](release.md)), so the worker answers no such app. The same holds for Drive shares' `shared` rows.
 - Nothing is sent for an upload, a new version or a delete.
 - Agents: `read` reads comments, `comment` writes and resolves them.
 - A file's comments move with it and are removed when it is purged, with
@@ -1575,13 +1564,13 @@ DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every commen
 - `POST /api/notifications/mentions` passes over a `d-` id: a Drive file's
   mentions are the worker's to tell.
 
-## Tags, descriptions and search (phase 17)
+## Tags, descriptions and search
 
 **The rule over all of it**: a Drive file takes the workspace's tags exactly
 as a document does — the same list, kinds, values, `where` grammar, chips,
 menus and sentences (`src/tags.ts` and its two ports) — and differs in one
 thing only: a note's tags are lines of its text, a file's are rows (*D1*).
-Not in this phase: saved views or smart folders, tags on folders, tagging
+Left out on purpose: saved views or smart folders, tags on folders, tagging
 several files at once, reading the words inside a file, a generated
 description.
 
@@ -1668,7 +1657,7 @@ POST  /api/drive/tags/rename  {name, to?, value?, toValue?} → 204
   or `only=drive` keeps to one, `kind=` and `type=` mean `only=drive`.
   `GET tags` and `POST tags` do not change: one list.
 
-## Files in notes (phase 18)
+## Files in notes
 
 A Drive file shows in a note in one of two forms, and the markdown says
 which, so a person, the iPhone, `doklin` and an agent all read the same
@@ -1754,7 +1743,7 @@ sentence):
 - These words are the apps' own (`src/driveWords.ts` ⇄ `DriveWords.swift`:
   **change both**).
 
-## Published pages (phase 19)
+## Published pages
 
 A published note shows its Drive files to anyone who opens the page, as the
 note shows them in the app, drawn by the worker with no script of its own
@@ -1820,7 +1809,7 @@ on the next day from where it stopped:
    after: the objects its versions name that no other file's version names,
    its thumbnails, then its versions, thumbnail rows, comments, *seen* rows,
    links, its `tags` and `search_text` rows and its own row, and the section's bytes go down (its
-   notifications from phase 15). One call to the bucket removes up to 500
+   notifications). One call to the bucket removes up to 500
    versions of one section, through `removeStored`, the one function that
    removes the Drive's stored bytes; R2 takes 1,000 keys a delete. A round
    with an object younger than the run has seen go asks for that one on its
@@ -1828,7 +1817,7 @@ on the next day from where it stopped:
 2. **Uploads and links**: abandoned uploads dropped, `done` ones' rows
    removed (*Uploading*, 5); and, in the same batch, links' rows past their
    time deleted, revoked or not.
-3. **Thumbnails** (phase 9): `pending` an hour old, then `later` once the
+3. **Thumbnails**: `pending` an hour old, then `later` once the
    month has turned, ≤ `DRIVE_SWEEP_THUMBS` (4) a run and `THUMB_CALLS`
    each, inside the Drive's calls and queries: read in the uploads' batch,
    written in the leftovers' read, so they cost no query of their own.
@@ -1903,7 +1892,7 @@ between rounds in `settings` (`drive.wipe`), removed with the last round. The Wo
 lock, so the app's words never depend on one: *Delete everything…* always
 says "If the bucket has a lock on Drive files, files younger than 30 days
 stay in it until the lock lets go.", and with `driveKept` the teardown
-prompt says the bucket is not empty yet and why (phase 12).
+prompt says the bucket is not empty yet and why.
 
 **A copy outside Cloudflare**: none ships with the Drive. The scheduled
 export of [backup-hardening-plan.md](backup-hardening-plan.md) (item 3)
@@ -1911,55 +1900,19 @@ copies the Drive files added since its last run when it is built.
 
 ## Versions of the wire
 
-- `WORKER_VERSION` moves once for the whole Drive, to the number after the
-  one `main` has when the stack lands, and `/api/meta`'s `d1` to the Drive's
-  step. Until then each phase leaves both at one above `main`'s.
+- The Drive came with `WORKER_VERSION` 67 and `/api/meta`'s `d1` at its step.
 - `MINIMUM_WORKER` stays: sync says nothing new, and documents keep syncing
   against a worker without the Drive (rule 7).
 - Every later change to a route here moves `WORKER_VERSION` as any wire
   change does.
 
-## Phases
-
-Each phase is one pull request on the stack and updates this file first when
-it changes a route, a shape, a table, a limit or a sentence.
-
-| # | Phase | Builds | Where |
-| --- | --- | --- | --- |
-| 1 | Contract | this file | `docs/drive-plan.md`, `CLAUDE.md` |
-| 2 | Worker: files and versions | the D1 step; Library's Drive: folders, list, info, uploads with resume, bytes with ranges, rename, move; versions, `ifRev`, *seen*, the commit and *Replacing a file*; *Sent again*; plan tests | `cloud-worker/src/drive.ts` (the routes), `driveFiles.ts`, `driveUploads.ts`, `driveBytes.ts`, `driveTypes.ts`, `agentDrive.ts`; `schema.ts`, `wire.ts`, `layout.ts`, `api.ts`, `web.ts`, `agentApi.ts`; `cloud-worker/test/run.mjs` |
-| 3 | Worker: sections, deletes, limits | private libraries' and My files' Drives; delete, restore (folders above remade, an upload's row 3 too), Recently deleted; the sweep's duties; `eraseSpace` and the wipe; `limits.drive`, the settings, the storage view; links for other tools; moves to another section | `driveDeleted.ts`, `driveMoves.ts`, `driveLinks.ts`, `driveSweep.ts`, `driveStorage.ts`; `drive.ts`, `agentDrive.ts`, `agentPlace.ts`, `driveUploads.ts`, `sweep.ts`, `spaces.ts`, `members.ts`, `limits.ts`, `api.ts`, `web.ts`; `engine/src/cloud/pace.rs` |
-| 4 | Worker: Drive shares | *Sharing a folder or a file*; the erase budget of `DELETE /api/spaces/<id>`; `info`'s pages and dry runs of `current` and `link` (asked by phase 6) | `driveShares.ts`; `spaces.ts`, `api.ts`, `drive.ts`, `driveFiles.ts`, `driveMoves.ts`, `driveDeleted.ts`, `driveUploads.ts`, `driveStorage.ts`, `agentDrive.ts`, `agentPlace.ts`, `notifications.ts`, `push.ts`, `sweep.ts`, `schema.ts`, `wire.ts` |
-| 5 | CLI design | done: *The CLI*, above | this file |
-| 6 | CLI | *The CLI*: the commands, the hash check, resumable uploads | `cli/src/drive.rs`; `args.rs`, `commands.rs`, `help.rs`, `link.rs`, `text.rs`; `verify-harness/drive-cli.mjs` |
-| 7 | Engine | the Drive client the Mac and the iPhone share, the cache | `engine/src/cloud/drive.rs`, `drive_cache.rs`, `drive_uploads.rs`, `remote.rs`, `status.rs`, `mod.rs`, `engine.rs`, `pace.rs`; `engine/src/command.rs`; `src-tauri/src/cloud.rs` (`cloud_drive_*`) |
-| 8 | App design | done: *What the apps show*, and the words in *Replacing a file*, *Moving* and *Sharing* | this file |
-| 9 | Thumbnails | a check of both bindings on Sherin's domain first; then *File types*' thumbnails, and `self` for an SVG; `doklin drive info` says it | `driveThumbs.ts`; `driveFiles.ts`, `driveUploads.ts`, `driveSweep.ts`, `drive.ts`, `agentDrive.ts`, `env.ts`, `limits.ts`, `layout.ts`, `wire.ts`, `wrangler.toml.example`, `scripts/bundle-worker.mjs`, `src/cloudPrompts.ts`; `cli/src/drive.rs` |
-| 10 | Viewer design | done: *The viewer*, above | this file |
-| 11 | Mac and web: the Drive, with its viewer | Drive calls on `src/backend.ts`; *What the apps show* but the Cloud panel and *Links*' parts: the switch, folders with thumbnails, the panel, uploads, the questions, history, Recently deleted, sharing; *The viewer*, its Details panel without Comments, PDF drawn by the app, video by ranges | `src/drive.ts`, `src/driveWords.ts`, `src/Drive*.tsx`, `src/DriveViewer*.tsx`, the PDF renderer (pdf.js, a chunk loaded when a PDF is first opened); `src/mac/backend.ts`; `src/web/drive.ts` (through `src/web/http.ts`); `Sidebar.tsx`, `ShareDialog.tsx`; `cloud-worker/web/_headers` (the browser page's policy must let it show a `view` link's media) |
-| 12 | Mac and web: Cloud panel | the limits, the storage view, the lock's recommendation, the teardown's warning | `src/CloudPanel.tsx`, `src/UsageView.tsx`, `src/cloudPrompts.ts`, `src/web/` |
-| 13 | iPhone and iPad: the Drive, with its viewer | the Drive tab and all of phase 11 there: thumbnails, the viewer with its Details sheet, Quick Look, video and WebM through a `view` link, SVG and animated WebP in the web view (checked on a device first); the limits in Settings | `ios/Doklin/Drive*.swift`, `DriveViewer*.swift`, `ShareSheet.swift`; `ios/DoklinKit/Sources/DoklinKit/Models/Drive.swift`, `DriveWords.swift`, `Engine/` |
-| 14 | Links | *Links*, above; in the apps' Drive, Copy link, Used in and the questions before replacing or deleting a file documents use | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts`; its engine commands (`engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs`); the apps' Drive panel |
-| 15 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
-| 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list; the engine's comment commands | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/`; `engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs` |
-| 17 | Search and tags | *Tags, descriptions and search*: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where`, `drive tag`, `drive describe`; the panel's and the viewer's Details, the filter bar, Workspace search's Drive group, the iPhone's | `driveTags.ts` (new), `search.ts`, `tagList.ts`, `agentDrive.ts`, `agentDocs.ts`, `webDocs.ts`, `drive.ts`, `driveFiles.ts`, `driveMoves.ts`, `driveShares.ts`, `driveUploads.ts`, `driveDeleted.ts`, `driveSweep.ts`, `notifications.ts`, `notificationWords.ts`, `push.ts`, `unread.ts`, `limits.ts`, `wire.ts`, `api.ts`; `cli/src/drive.rs`, `commands.rs`, `help.rs`; `engine/src/cloud/drive.rs`, `command.rs`, `src-tauri/src/cloud.rs`; `src/DriveDetails.tsx`, `DriveFilterBar.tsx` (new), `Drive*.tsx`, `WorkspaceSearch.tsx`, `TagsRow.tsx`, `src/drive.ts`, `src/web/drive.ts`, `driveWords.ts`; `ios/Doklin/Drive*.swift`, `SearchView.swift`, `TagsRow.swift`, `Models/Drive.swift`, `Models/Search.swift`, `DriveWords.swift` |
-| 18 | Files in notes | *Files in notes*; `view: audio` and the viewers' audio; the reserved id (*Uploading*) | `driveTypes.ts`, `driveUploads.ts`, `noteLinks.ts` ⇄ `engine/src/links/written.rs`; `engine/src/cloud/drive_uploads.rs`, `src/web/drive.ts`; the editor (`src/driveEmbed*.ts`), the viewer; `ios/Doklin/`, `Markdown/Block.swift`, `src/ios-editor/` |
-| 19 | Published pages with Drive files | *Published pages* | `pageFiles.ts`, `public.ts`, `pages.ts`, `render.ts` |
-| 20 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |
-
-The order keeps rule 10: thumbnails and the viewer's design come before
-either app's Drive, so a grid, a replace question and **Open** are built
-once, in their final form. What a later phase adds to a screen (*Links*'
-Copy link and Used in, comments) is left out until then, never faked.
-
-Traps for whoever builds:
+## Traps
 
 - `verify-harness/drive-*.mjs` are the harness's drivers ("drive" the verb).
   The Drive's own are `drive-thedrive.mjs` and `drive-thedrive-web.mjs`.
 - The engine's Drive client is commands only, asked beside the engine's
   task, never part of a pass (`engine/src/cloud/drive.rs`): a pass must not
-  wait on a 10 GB upload, and an upload must not wait on a pass. Phase 7
-  builds the commands of phases 2–4; those of 14 and 16 come with them.
+  wait on a 10 GB upload, and an upload must not wait on a pass.
 - The apps ask it through `cloud_drive_*` commands, each answering `{done}`
   or `{refused: {status, code, error, body}}`: a refusal an app asks a
   question about is told by its `code`, never by its words. Transfers are

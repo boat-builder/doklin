@@ -1,4 +1,4 @@
-// The Drive as the app holds it (docs/drive-plan.md): the store for files
+// The Drive as the app holds it (docs/drive.md): the store for files
 // that are not documents, beside the documents and never inside them.
 //
 // The shapes are the worker's (`DriveFile`…, cloud-worker/src/wire.ts),

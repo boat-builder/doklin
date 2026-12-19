@@ -4,7 +4,7 @@
 //
 // The reader never gets an address to load: it reads the file by ranges the
 // viewer hands it, which come through `backend.drive.read`, so no Drive
-// bytes are fetched by it, framed or navigated to (docs/drive-plan.md,
+// bytes are fetched by it, framed or navigated to (docs/drive.md,
 // *Downloads*). What it does load by itself are its own files, which ship
 // with the app: its worker, the fonts a PDF may name without carrying
 // them, the character maps of CJK text and the decoders of two image

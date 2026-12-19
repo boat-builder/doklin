@@ -1,4 +1,4 @@
-// The Drive in a browser (docs/drive-plan.md): the worker's Drive routes,
+// The Drive in a browser (docs/drive.md): the worker's Drive routes,
 // asked through http.ts, the one module that fetches. What the Mac's engine
 // does for its app (engine/src/cloud/drive.rs, drive_uploads.rs) is done here
 // for this tab: the same calls, the same refusals by their `code`, and the

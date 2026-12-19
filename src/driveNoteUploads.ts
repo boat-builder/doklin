@@ -1,4 +1,4 @@
-// A file put into a note from outside the Drive (docs/drive-plan.md, *Files
+// A file put into a note from outside the Drive (docs/drive.md, *Files
 // in notes*, *Uploading*): dropped or pasted from another app, a screenshot
 // among them, or chosen in the picker. It is uploaded to the Drive and the
 // note links to it at once.

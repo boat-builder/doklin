@@ -9,7 +9,7 @@
 // sets, from the note's facts. The rest of the block, when there is any, is
 // a closed *Frontmatter* disclosure under the chips, as the file has it.
 //
-// A Drive file takes the same row (`file`, docs/drive-plan.md, *Tags,
+// A Drive file takes the same row (`file`, docs/drive.md, *Tags,
 // descriptions and search*): its tags are rows the worker answers, never
 // lines of a text, so the row is handed them as they are; whom a person
 // tag names is on its row; and the automatic four are the panel's Created

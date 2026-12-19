@@ -550,7 +550,7 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   lines. In a browser the worker answers them from its index
   ([cloud-people-agents.md](cloud-people-agents.md) *Search*).
 - **A Drive file takes the same tags, as rows on the domain, never lines**
-  ([drive-plan.md](drive-plan.md) *Tags, descriptions and search*): its
+  ([drive.md](drive.md) *Tags, descriptions and search*): its
   panel shows the documents' row, menus and dialogs (`TagsRow` with `file`,
   `NewTagDialog` with `forFile`: **never a second set**), each change asked
   of the worker (`Drive.tags`), whose answer is the file from then on. The

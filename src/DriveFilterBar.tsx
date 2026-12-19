@@ -1,4 +1,4 @@
-// The filter bar under a folder's header (docs/drive-plan.md, *What the apps
+// The filter bar under a folder's header (docs/drive.md, *What the apps
 // show*): a box "Filter Brand" — words, and the search's typed tokens
 // (`status:Final`, `due:<friday`, `owner:me`) — and four chips, Type, Tag,
 // Person (who edited it last) and Edited (when). A filter looks in the

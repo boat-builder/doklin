@@ -2,7 +2,7 @@ import DoklinKit
 import SwiftUI
 import UIKit
 
-/// What the Drive says of one file, in the viewer (docs/drive-plan.md,
+/// What the Drive says of one file, in the viewer (docs/drive.md,
 /// *What the apps show*, *The viewer*): the Details half of the sheet on
 /// the iPhone and of the panel beside the stage on an iPad, under the
 /// switch that names it (`DriveViewer`). What it is, how large

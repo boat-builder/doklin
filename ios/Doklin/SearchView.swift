@@ -6,7 +6,7 @@ import SwiftUI
 /// and hold shows the document without leaving.
 ///
 /// Where the workspace has a Drive, what is found is in two groups,
-/// Documents and then Drive (docs/drive-plan.md, *Tags, descriptions and
+/// Documents and then Drive (docs/drive.md, *Tags, descriptions and
 /// search*), with All, Documents and Drive to keep to one. A Drive file is
 /// found by the domain, by its name, its description and its tags; it shows
 /// its thumbnail and its place, and opens in the viewer, whose Back says

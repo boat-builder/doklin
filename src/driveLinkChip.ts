@@ -1,4 +1,4 @@
-// A Drive link in a note (docs/drive-plan.md, *What the apps show*, *Links*).
+// A Drive link in a note (docs/drive.md, *What the apps show*, *Links*).
 //
 // In the note's text it is a named link whose destination is the file's
 // Copy link, `[logo.svg](https://doklin.cc/open#…&f=d-…)`: nothing else is

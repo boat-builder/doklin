@@ -7,7 +7,7 @@
 //! web address are not links to documents, and neither is anything in code,
 //! in an html block or in a picture's words. A picture is no link, except a
 //! Drive file put into a note: `![name](its Copy link)` links to the file as
-//! a chip does (docs/drive-plan.md, *Files in notes*).
+//! a chip does (docs/drive.md, *Files in notes*).
 //!
 //! The two parsers (pulldown-cmark here, marked there) are held to each
 //! other where an editor writes. They differ where none does: an entity in

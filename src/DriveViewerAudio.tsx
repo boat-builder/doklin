@@ -1,4 +1,4 @@
-// The viewer's stage for an audio file (docs/drive-plan.md, *The viewer*):
+// The viewer's stage for an audio file (docs/drive.md, *The viewer*):
 // the kind's tile, the name, and a player under it: play and pause (Space,
 // K), the position, back and on 10 seconds (J, L), mute (M), speed. It does
 // not play as it opens. A file the player cannot play is told to the

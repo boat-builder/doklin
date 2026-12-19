@@ -2,7 +2,7 @@ import DoklinKit
 import Foundation
 import UIKit
 
-/// The Drive, for the note the editor's page holds (docs/drive-plan.md,
+/// The Drive, for the note the editor's page holds (docs/drive.md,
 /// *Files in notes*). The page's Drive blocks ask `backend.drive` there
 /// (src/ios-editor/drive.ts); each call comes over the editor's bridge and
 /// is answered here through the workspace's own `DriveClient`, in the

@@ -188,7 +188,7 @@ struct ShareSheet: View {
 
 /* ---------- The Drive's Share sheet ---------- */
 
-/// *Share…* on a Drive folder or file (docs/drive-plan.md, *Sharing a folder
+/// *Share…* on a Drive folder or file (docs/drive.md, *Sharing a folder
 /// or a file*): the documents' sheet with the Drive's words. It stays where
 /// it is, and the people picked find it under Shared with me in their
 /// Drive. One sheet, whether or not it is shared yet: the people to pick,

@@ -1,6 +1,6 @@
 // The workspace's search, in the sidebar's place: one box, and what it
 // finds in two groups, Documents and Drive, each with its count, the group
-// of the side it was opened from first (docs/drive-plan.md, *What the apps
+// of the side it was opened from first (docs/drive.md, *What the apps
 // show*). A document is found by its name, its text and its tags, on this
 // device where it holds them; a Drive file by its name, its description and
 // its tags, by the worker (`Drive.search`, or the one call that answers both

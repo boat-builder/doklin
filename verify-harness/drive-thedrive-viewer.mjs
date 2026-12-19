@@ -1,5 +1,5 @@
 // Drives the REAL viewer (src/DriveViewer.tsx) over drive-thedrive-viewer.html
-// (a pretend folder held in memory) through what docs/drive-plan.md's *The
+// (a pretend folder held in memory) through what docs/drive.md's *The
 // viewer* says of the Mac and the web.
 //
 // The walk: a see-through SVG fits the stage, zooms by keys and at the

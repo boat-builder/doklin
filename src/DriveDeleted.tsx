@@ -1,5 +1,5 @@
 // Recently deleted, every section's in one list, newest first
-// (docs/drive-plan.md, *What the apps show*): name, where it was, who
+// (docs/drive.md, *What the apps show*): name, where it was, who
 // deleted it and when, how many days are left (a warning colour at three or
 // fewer), Restore. A deleted folder opens what its delete took, where each
 // thing restores on its own. A deleted Drive share is listed by the section

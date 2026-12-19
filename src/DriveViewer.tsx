@@ -1,4 +1,4 @@
-// The Drive's viewer on the Mac and in a browser (docs/drive-plan.md, *The
+// The Drive's viewer on the Mac and in a browser (docs/drive.md, *The
 // viewer*): one file of a folder over the whole window. A bar (Back with
 // the folder's name, the file's name, its versions, "1 of 8", download, on
 // the Mac Open, the side panel's switch), the stage, and a side panel that

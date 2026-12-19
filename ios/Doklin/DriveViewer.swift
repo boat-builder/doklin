@@ -2,7 +2,7 @@ import DoklinKit
 import SwiftUI
 import UIKit
 
-/// The Drive's viewer on the iPhone and iPad (docs/drive-plan.md, *The
+/// The Drive's viewer on the iPhone and iPad (docs/drive.md, *The
 /// viewer*): one file of a folder over the whole screen. Back, the name with
 /// "Version 5 · 1 of 6" and the share sheet above; Comments, Details, Copy
 /// link and New version below. A swipe left or right goes to the file

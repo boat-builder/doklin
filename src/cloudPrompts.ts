@@ -341,7 +341,7 @@ First ask me whether it should be global, for every project, or local, in this p
 Doklin is my knowledge base. Its documents are doks (one dok), named by paths that start with Library/, "My files/" or "Shared with me/". Use the \`doklin\` command for them (run \`doklin help agent\` once to learn it), and search Doklin when I mention a dok or ask about something it may hold.`;
 
 /** The bucket lock's rule as the prompts name it: a lock on the Drive's
- *  stored files (`drive/`, docs/drive-plan.md, *Bucket*), for as long as a
+ *  stored files (`drive/`, docs/drive.md, *Bucket*), for as long as a
  *  deleted file is kept, so nothing outside Doklin removes a file sooner
  *  than the Drive itself would. Its thumbnails are made again, so they are
  *  not locked. */

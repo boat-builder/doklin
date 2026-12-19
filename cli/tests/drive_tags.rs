@@ -1,5 +1,5 @@
 //! A Drive file's tags and description, and search over both kinds
-//! (docs/drive-plan.md, *Tags, descriptions and search*): `doklin drive tag`
+//! (docs/drive.md, *Tags, descriptions and search*): `doklin drive tag`
 //! and `describe` ask the worker's `drive/tag` and `drive/describe` with the
 //! file's path; `drive ls` passes `where`, `kind`, `type` and `sort` on;
 //! `doklin search` asks the documents' `search`, `only` for `--docs` or
@@ -132,7 +132,7 @@ fn help_drive_is_the_design_s_word_for_word() {
     let home = home("drive-tags-help");
     let out = doklin(&home, &["help", "drive"]);
     let said = String::from_utf8_lossy(&out.stdout);
-    let plan = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/drive-plan.md")).unwrap();
+    let plan = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/drive.md")).unwrap();
     let start = plan.find("`doklin help drive`, word for word:").unwrap();
     let body = &plan[start..];
     let open = body.find("```\n").unwrap() + 4;

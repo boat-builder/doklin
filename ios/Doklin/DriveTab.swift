@@ -1,7 +1,7 @@
 import DoklinKit
 import SwiftUI
 
-/// The Drive tab's first screen: its places (docs/drive-plan.md, *What the
+/// The Drive tab's first screen: its places (docs/drive.md, *What the
 /// apps show*). Library, each private library (a lock) and My files, each
 /// saying who can open it; then Shared with me, only while it holds
 /// something, and Recently deleted with how much is in it, every section's

@@ -692,7 +692,7 @@ export interface Versions {
   export(root: string, dest: string): Promise<ExportReport>;
 }
 
-/** The Drive (docs/drive-plan.md, src/drive.ts): the store for files that
+/** The Drive (docs/drive.md, src/drive.ts): the store for files that
  *  are not documents, for the workspace at `root`. `space` is the section
  *  whose Drive is meant: "" Library, else a private library's, a My files'
  *  or a Drive share's id. A refusal the app asks its person about throws

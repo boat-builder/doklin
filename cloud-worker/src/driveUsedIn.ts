@@ -1,5 +1,5 @@
 // The documents around a Drive file: which link to it (*Used in*), and the
-// words of their links after a rename (docs/drive-plan.md, *Links*).
+// words of their links after a rename (docs/drive.md, *Links*).
 //
 // A note links to a Drive file as it links to a document: a named link whose
 // destination is the file's *Copy link*, with a record in the note's sidecar

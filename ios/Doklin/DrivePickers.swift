@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Where a Drive upload is picked from: the iPhone's +, and the viewer's
-/// New version (docs/drive-plan.md, *What the apps show*). Photos hands each
+/// New version (docs/drive.md, *What the apps show*). Photos hands each
 /// item over as the file it is — a HEIC stays a HEIC, a video its movie —
 /// and Files as security-scoped files; either way each is copied into the
 /// uploads' own folder before the engine is told (`DriveModel.add`), since

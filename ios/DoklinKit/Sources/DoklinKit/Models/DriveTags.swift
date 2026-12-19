@@ -1,4 +1,4 @@
-// Tags, descriptions and search on the Drive (docs/drive-plan.md, *Tags,
+// Tags, descriptions and search on the Drive (docs/drive.md, *Tags,
 // descriptions and search*): a Drive file takes the workspace's tags
 // exactly as a document does — the same list, kinds, values and `where`
 // grammar (Markdown/Tags.swift) — and differs in one thing: a note's tags

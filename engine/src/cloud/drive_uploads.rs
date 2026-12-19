@@ -1,7 +1,7 @@
 //! The Drive's uploads on one device: a list that outlives the window and
 //! the app, sent one file at a time, each in parts.
 //!
-//! An upload is the worker's (`POST D/uploads`, docs/drive-plan.md,
+//! An upload is the worker's (`POST D/uploads`, docs/drive.md,
 //! *Uploading*): its id is kept here beside the file's path, size and
 //! modified time, so an upload stopped by a pause, a lost connection or a
 //! quit goes on with the parts that have not landed, and a file that changed
@@ -101,7 +101,7 @@ pub struct UploadJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload: Option<Started>,
     /// The id the new file is to have, as the domain answered the start of a
-    /// job aimed by name (docs/drive-plan.md, *Files in notes*): a note links
+    /// job aimed by name (docs/drive.md, *Files in notes*): a note links
     /// to it before the upload lands, and a start over asks for it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved: Option<String>,

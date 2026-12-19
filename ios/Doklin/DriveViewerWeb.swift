@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// The viewer's web view (docs/drive-plan.md, *File types*): what Apple's
+/// The viewer's web view (docs/drive.md, *File types*): what Apple's
 /// own viewers do not show dependably — an SVG and a picture that moves, as
 /// an `<img>`, and a WebM, as a `<video>` on its `view` link.
 ///

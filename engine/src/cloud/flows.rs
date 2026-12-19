@@ -239,7 +239,7 @@ pub async fn seed_download<R: Remote>(
 }
 
 /// What erasing the domain did: how many objects went, and how many Drive
-/// files a bucket lock held in the bucket (docs/drive-plan.md, *The sweep,
+/// files a bucket lock held in the bucket (docs/drive.md, *The sweep,
 /// erasing and the wipe*): the bucket is not empty while any are. `Wiped` in
 /// src/backend.ts: change both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]

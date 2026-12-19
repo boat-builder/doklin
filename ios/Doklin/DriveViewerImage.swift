@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The viewer's stage for a still picture (docs/drive-plan.md, *The
+/// The viewer's stage for a still picture (docs/drive.md, *The
 /// viewer*): fitted first, then a pinch or a double tap zooms and a drag
 /// pans, as Photos does. It is a scroll view of UIKit's, so at its edge a
 /// drag goes on to the pager, and the file beside it comes.

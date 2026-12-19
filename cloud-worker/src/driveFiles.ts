@@ -137,7 +137,7 @@ export const FOLDER_COLS = "id, parent, name, name_key, by_id, at, placed_by, pl
 
 /** A file's rows of the `tags` table, for `drive_files f`: what `toFile`
  *  shows by the list. A file's tags are these rows themselves
- *  (docs/drive-plan.md, *D1*). */
+ *  (docs/drive.md, *D1*). */
 export const TAGS_COL = `(SELECT json_group_array(json_array(g.name, g.value, g.member)) FROM tags g
             WHERE g.space_id = f.space_id AND g.fid = f.id) AS tags`;
 

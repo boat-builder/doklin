@@ -1637,7 +1637,7 @@ export default function App() {
   // Workspace search (⌘⇧F): the left sidebar toggles between the file tree
   // ("files") and a folder-wide search view ("search").
   const [sidebarMode, setSidebarMode] = useState<"files" | "search" | "deleted" | "notifications">("files");
-  // Documents or the Drive (docs/drive-plan.md, *What the apps show*): what
+  // Documents or the Drive (docs/drive.md, *What the apps show*): what
   // the sidebar's switch chose for this window, per workspace. The Drive
   // takes the documents' room; they stay mounted behind it.
   const [mainMode, setMainModeState] = useState<SidebarMode>(() => readMainMode(workspaceRoot));
@@ -1652,7 +1652,7 @@ export default function App() {
   // A workspace has a Drive to show when it is connected to a domain.
   const hasDrive = backend.drive !== undefined && cloudForRoot !== null && workspaceRoot !== null;
   const inDrive = hasDrive && mainMode === "drive";
-  // A Drive file's link (docs/drive-plan.md, *Links*): what the notes' chips
+  // A Drive file's link (docs/drive.md, *Links*): what the notes' chips
   // and cards know of a file is read for this window's workspace
   // (driveLinks.ts), and a link followed — a click in a note, a card's Show
   // in Drive, an open from outside the app — shows the Drive in the

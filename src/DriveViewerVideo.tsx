@@ -1,4 +1,4 @@
-// The viewer's stage for a video (docs/drive-plan.md, *The viewer*): a
+// The viewer's stage for a video (docs/drive.md, *The viewer*): a
 // `<video>` over its preview, playing as it opens with the sound as it was
 // last left, under controls of the viewer's own. ← and → are the folder's,
 // so they never seek: J and L do.

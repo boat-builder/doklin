@@ -1,4 +1,4 @@
-//! A Drive file's link, end to end (docs/drive-plan.md, *Links*): `doklin
+//! A Drive file's link, end to end (docs/drive.md, *Links*): `doklin
 //! drive` takes one wherever it names a file, and the version it pins where
 //! a version is asked for; a document's command refuses one, and a Drive
 //! command a document's, each naming the command that takes it, before

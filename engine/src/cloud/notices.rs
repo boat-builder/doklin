@@ -189,7 +189,7 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
     let section = naming.sections.get(&row.space);
     let library = section.is_some_and(|section| section.library);
     // A mention in a comment on a Drive file, or a person tag of one: its
-    // `file` a `d-` id, its name the worker's (docs/drive-plan.md,
+    // `file` a `d-` id, its name the worker's (docs/drive.md,
     // *Comments* and *Tags, descriptions and search*).
     let on_file = matches!(kind, NotificationKind::Mention | NotificationKind::Tagged)
         && row.file.as_deref().is_some_and(super::link::is_drive_file);

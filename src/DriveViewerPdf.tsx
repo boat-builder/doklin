@@ -1,4 +1,4 @@
-// The viewer's stage for a PDF (docs/drive-plan.md, *The viewer*): pages
+// The viewer's stage for a PDF (docs/drive.md, *The viewer*): pages
 // down the stage, drawn by the app onto canvases, a rail of page thumbnails
 // that can be hidden, "Page 3 of 24", ↑ and ↓ a page, zoom and Fit, and
 // find (⌘F). Never the web view's own PDF viewer in a frame: no Drive bytes

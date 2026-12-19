@@ -1,4 +1,4 @@
-// Comments on a Drive file (docs/drive-plan.md, *Comments*): threads on the
+// Comments on a Drive file (docs/drive.md, *Comments*): threads on the
 // whole file, each a comment that begins it and the replies to it, in D1
 // (`drive_comments`) and nowhere else. Anyone who can open the file reads,
 // writes, resolves and removes one, as with a document's.

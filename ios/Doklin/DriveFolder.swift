@@ -93,7 +93,7 @@ final class DriveListingModel {
     }
 }
 
-/// A folder of the Drive (docs/drive-plan.md, *What the apps show*): a grid
+/// A folder of the Drive (docs/drive.md, *What the apps show*): a grid
 /// or a list, the choice kept on this device; folders first. A tile shows
 /// the thumbnail or the icon with the extension, the name and "v5 · 24 KB";
 /// a video a play mark; a file with a version its reader has not opened a

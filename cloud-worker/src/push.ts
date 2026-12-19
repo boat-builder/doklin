@@ -81,7 +81,7 @@ export type Sealed = {
   space: string;
   file?: string;
   /** A `shared` one about a Drive share: what it shares. It opens in the
-   *  Drive (docs/drive-plan.md). */
+   *  Drive (docs/drive.md). */
   drive?: "folder" | "file";
   /** The sentence. */
   text: string;

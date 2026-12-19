@@ -1,4 +1,4 @@
-// What the Drive says of one file (docs/drive-plan.md, *What the apps
+// What the Drive says of one file (docs/drive.md, *What the apps
 // show*): in the panel beside the folder — thumbnail, name, kind and size,
 // Open, Share…, delete — the dot's sentence, its versions newest first,
 // where it is, who can open it and its SHA-256. The viewer's Details panel

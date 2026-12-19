@@ -130,7 +130,7 @@ function splitDestination(href: string): { path: string; rest: string } {
 // destination, so another record. No path leads to a Drive file, so a
 // Drive link's key leads to the file (`keyTarget`'s `drive`), never to a
 // path, and opens no document (`resolveLink`): the app opens it in the
-// Drive. docs/drive-plan.md, *Links (phase 14)*.
+// Drive. docs/drive.md, *Links*.
 
 /** Where a Drive link's key leads: the file's section as the link says it
  *  ("" for Library; the file is looked for in every section, this one

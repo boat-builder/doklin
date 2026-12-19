@@ -1,7 +1,7 @@
 // The Drive's places, in the sidebar while the switch is on Drive: Library,
 // each private library (a lock) and My files with their folders, then
 // Shared with me while it holds something, and Recently deleted at the foot
-// with its count (docs/drive-plan.md, *What the apps show*).
+// with its count (docs/drive.md, *What the apps show*).
 //
 // A row is also somewhere to move to: a drag in the folder beside it finds
 // the row under the pointer by `data-drive-into` (DriveView.tsx).

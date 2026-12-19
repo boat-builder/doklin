@@ -1,4 +1,4 @@
-// What plays and turns in a note's block of a Drive file (docs/drive-plan.md,
+// What plays and turns in a note's block of a Drive file (docs/drive.md,
 // *Files in notes*): a video's player in place, an audio file's one line,
 // and one page of a PDF with ‹ › to turn pages.
 //

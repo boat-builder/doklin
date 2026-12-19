@@ -1,4 +1,4 @@
-// Drive files in notes on this iPhone (docs/drive-plan.md, *Files in
+// Drive files in notes on this iPhone (docs/drive.md, *Files in
 // notes*): what the note editor's page and the app say to each other about
 // the Drive, without either reaching a domain.
 //

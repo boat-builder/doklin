@@ -4,7 +4,7 @@
 // window shows.
 //
 // Everything here is read when the Drive is shown, on a refresh the person
-// asks for, and after a change this client made (docs/drive-plan.md, rule
+// asks for, and after a change this client made (docs/drive.md, rule
 // 9): no timer, and nothing in the poll.
 
 import { createContext, useSyncExternalStore } from "react";

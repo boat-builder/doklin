@@ -641,7 +641,7 @@ everywhere, and a colour goes wherever its row goes.
 The answer to a write says when one of these comments draws nothing, and why,
 and when the write left out comments the table had."#;
 
-/// The Drive, word for word as its design has it (docs/drive-plan.md, *The CLI*).
+/// The Drive, word for word as its design has it (docs/drive.md, *The CLI*).
 const DRIVE: &str = r#"DRIVE
 
 The Drive holds the workspace's files that are not documents: images, video,

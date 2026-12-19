@@ -1,7 +1,7 @@
 import DoklinKit
 import SwiftUI
 
-/// The Comments half of what the viewer says of a file (docs/drive-plan.md,
+/// The Comments half of what the viewer says of a file (docs/drive.md,
 /// *Comments*, the panel): its threads oldest first, each a card with its
 /// replies, "on version 4" once the file has moved on, **Reply** and
 /// **Resolve**; resolved threads leave the list and are counted above it

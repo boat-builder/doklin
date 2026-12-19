@@ -1,4 +1,4 @@
-// The Drive on this iPhone (docs/drive-plan.md): the store for files that
+// The Drive on this iPhone (docs/drive.md): the store for files that
 // are not documents, beside the documents and never inside them.
 //
 // The shapes are the worker's (`DriveFile`…, cloud-worker/src/wire.ts), as
@@ -68,7 +68,7 @@ public struct DriveFolder: Codable, Equatable, Hashable, Sendable, Identifiable 
     public let deletedBy: String?
 }
 
-/// One tag of a Drive file (`DriveTag`, phase 17): `name` as the workspace's
+/// One tag of a Drive file (`DriveTag`): `name` as the workspace's
 /// list spells it, `value` as the file's row holds it, `known` whether the
 /// list has that value (a date tag's: whether it is a day), `person` the
 /// member id a person tag's row names. The automatic four are never among
@@ -257,7 +257,7 @@ public struct DriveCrumb: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A document that links to a Drive file (phase 14).
+/// A document that links to a Drive file.
 public struct DriveUse: Codable, Equatable, Hashable, Sendable {
     public let space: String
     public let file: String
@@ -446,7 +446,7 @@ public struct DriveFileAnswer: Codable, Equatable, Sendable {
     public let links: DriveLinksAnswer?
 }
 
-/* ---------- Tags, descriptions and search (phase 17) ---------- */
+/* ---------- Tags, descriptions and search ---------- */
 
 /// One tag to set on a file, or (`value` nil) to remove from it
 /// (`DriveTagSet`): `person` the member id the app's list picked for a
@@ -1170,7 +1170,7 @@ public struct DriveClient: Sendable {
         ).url
     }
 
-    /* Tags, descriptions and search (phase 17). */
+    /* Tags, descriptions and search. */
 
     /// Say what a file is, in its person's words ("" clears it). Past the
     /// worker's limit is its refusal, `too_long`, in its sentence.

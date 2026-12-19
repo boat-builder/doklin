@@ -3,7 +3,7 @@ import XCTest
 
 @testable import DoklinKit
 
-/// Tags, descriptions and search on the Drive (docs/drive-plan.md, phase
+/// Tags, descriptions and search on the Drive (docs/drive.md, phase
 /// 17): the worker's shapes as the engine passes them on, and what a
 /// folder's search asks for.
 final class DriveTagsTests: XCTestCase {

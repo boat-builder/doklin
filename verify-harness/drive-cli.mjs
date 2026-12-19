@@ -2184,9 +2184,9 @@ await check("a private library: a section under its own name for the agents of t
 // The part size is the worker's own number (limits.ts), never retyped.
 const PART_BYTES = Number(/^export const DRIVE_PART_BYTES = ([\d_]+);$/m.exec(readFileSync(join(ROOT, "cloud-worker/src/limits.ts"), "utf8"))?.[1].replaceAll("_", ""));
 if (!(PART_BYTES > 0)) throw new Error("cloud-worker/src/limits.ts does not say DRIVE_PART_BYTES");
-/** The help topic, word for word as the contract has it (docs/drive-plan.md, *The CLI*). */
+/** The help topic, word for word as the contract has it (docs/drive.md, *The CLI*). */
 const DRIVE_HELP = (() => {
-  const doc = readFileSync(join(ROOT, "docs/drive-plan.md"), "utf8");
+  const doc = readFileSync(join(ROOT, "docs/drive.md"), "utf8");
   const from = doc.indexOf("`doklin help drive`, word for word:");
   const block = doc.slice(from).split("```\n")[1];
   return block.slice(0, block.lastIndexOf("\n"));

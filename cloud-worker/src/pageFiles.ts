@@ -1,4 +1,4 @@
-// Drive files on a published page (docs/drive-plan.md, *Published pages*).
+// Drive files on a published page (docs/drive.md, *Published pages*).
 //
 // A visitor gets a Drive file only when the published note itself puts it
 // there: an embed (`![name](Copy link)`) or a link in the note's text now,

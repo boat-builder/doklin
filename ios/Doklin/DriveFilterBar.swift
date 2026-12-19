@@ -1,7 +1,7 @@
 import DoklinKit
 import SwiftUI
 
-/// A folder of the Drive, searched (docs/drive-plan.md, *Tags, descriptions
+/// A folder of the Drive, searched (docs/drive.md, *Tags, descriptions
 /// and search*): the words in the folder's search box and what its chips
 /// picked, asked of the domain — the folder and everything beneath it, or
 /// the whole Drive — and what was found, flat, each file with its place.

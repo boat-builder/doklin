@@ -4,7 +4,7 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// One version on the viewer's stage (docs/drive-plan.md, *The viewer*).
+/// One version on the viewer's stage (docs/drive.md, *The viewer*).
 /// What shows first is the small thumbnail, at once; then the larger
 /// preview; then the file, which arrives saying "Loading 12 of 48 MB".
 ///

@@ -1,5 +1,5 @@
 // The Drive's words, the same on the Mac, in a browser and on the iPhone
-// (docs/drive-plan.md, *Replacing a file*, *What the apps show*, *The
+// (docs/drive.md, *Replacing a file*, *What the apps show*, *The
 // viewer*): this file ⇄ src/driveWords.ts, change both. A refusal the
 // worker words is said in the worker's sentence (rule 8); these are the
 // app's own: questions, notes, labels. A time is said as the app says
@@ -515,7 +515,7 @@ public enum DriveWords {
         "There is no preview of \(name) yet. \(orDownload(device, web: "Download it to open it."))"
     }
 
-    /* ---------- Links (*Links*, phase 14) ---------- */
+    /* ---------- Links (*Links*) ---------- */
 
     public static let copyLink = "Copy link"
     public static let noteLinkCopied = "Link copied. Paste it into a note."
@@ -561,7 +561,7 @@ public enum DriveWords {
     /// A pinned link whose version is not in the file's history.
     public static func linkNoVersion(_ name: String, _ version: Int) -> String { "\(name) has no version \(version)." }
 
-    /* ---------- Files in notes (*Files in notes*, phase 18) ---------- */
+    /* ---------- Files in notes (*Files in notes*) ---------- */
 
     /// The switch between a link and a block.
     public static let embedShowAs = "Show as"
@@ -667,7 +667,7 @@ public enum DriveWords {
     /// A file put into a note that could not be handed to it.
     public static let noteCantAdd = "Doklin couldn’t add that to the note. Try again."
 
-    /* ---------- Comments (*Comments*, phase 16) ---------- */
+    /* ---------- Comments (*Comments*) ---------- */
 
     /// The composer, fixed at the sheet's bottom.
     public static let commentPlaceholder = "Comment, or @ to mention"
@@ -688,9 +688,9 @@ public enum DriveWords {
     /// The sheet while its threads are read.
     public static let commentsReading = "Reading comments…"
 
-    /* ---------- Tags, descriptions and search (phase 17) ----------
+    /* ---------- Tags, descriptions and search ----------
        What the Drive says of a file's description and tags, of the filters
-       of a folder and of the workspace's search (docs/drive-plan.md, *Tags,
+       of a folder and of the workspace's search (docs/drive.md, *Tags,
        descriptions and search*, *What the apps show*). A tag's chips, menus
        and sheets say the documents' own words (TagsRow.swift,
        TagSheets.swift); these are the Drive's.
@@ -832,7 +832,7 @@ public enum DriveWords {
     /// "1,204 files", "1 file" (`filesWords`, src/driveWords.ts: change both).
     public static func filesWords(_ n: Int) -> String { "\(count(n)) file\(n == 1 ? "" : "s")" }
 
-    /* The iPhone's own (phase 17): its Details sheet, its search box, its
+    /* The iPhone's own: its Details sheet, its search box, its
        chips and their sheets, its Search tab. */
 
     /// Over a file's description, in Details.

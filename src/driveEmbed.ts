@@ -1,4 +1,4 @@
-// A Drive file put into a note (docs/drive-plan.md, *Files in notes*): what
+// A Drive file put into a note (docs/drive.md, *Files in notes*): what
 // the note's text says of it, and every way the editor writes it.
 //
 // The text says one of two things, and nothing else is stored:
@@ -263,7 +263,7 @@ export function insertDriveLink(view: EditorView, from: number, to: number, url:
 export type DriveForm = "auto" | "link";
 
 /**
- * Write a Drive file into the note at `pos` (docs/drive-plan.md, *Getting
+ * Write a Drive file into the note at `pos` (docs/drive.md, *Getting
  * a file in*): a block on an empty line, a chip inside a sentence. `url` is
  * the file's Copy link, `name` its name where the caller knows it. `steps`
  * makes a block two steps of the history, the chip first, so that undoing
