@@ -19,6 +19,7 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - `x-doklin-again: 1` — this request is one its client sends again because Cloudflare cut the one before it off (*Sent again*).
 - Loop catchers, right after `authenticate`: `DEVICE_LIMIT` (a person's device) and `AGENT_LIMIT` (an agent's machine), keyed by `tokenId`, numbers in `wrangler.toml`'s `[[ratelimits]]`. Over → `429 {error: "This device is sending too many requests — it will slow down by itself."}` + `Retry-After: 60`, before anything else is done (its `x-doklin-used` included). Approximate, a loop catcher only: the refused request has been counted against the account already. A binding the env lacks is not checked.
 - Bearer kinds (`src/auth.ts`): `OWNER_TOKEN` → **the key**, nobody's sign-in: `GET /api/meta` and `POST /api/auth/recover` only, `403` elsewhere (`handleKey`, `api.ts`). `dka_…` → `agent_tokens` → `agent`; `dkw_…` → a browser's sign-in, `401` as a bearer (*Browser version*); else `tokens` → the person's role, read every request: `superadmin` when the `superadmin` row names them, else `members.role` (`owner` | `member`).
+- **Ahead of the sign-in's read** (`runsAhead`, `src/api.ts`; `signedInAhead`, `src/auth.ts`): `GET /api/meta`, `GET|POST /api/poll`, `GET /api/files` and `GET /api/spaces/<id>/files` run on the caller as the isolate last read their sign-in (by the bearer's hash; never an agent's), while the request reads it again beside the route's own reads; the answer waits for that read and is sent only when it says the same, else the request goes the whole way (`authenticate`, then the route). So revoking, removing and a new role still land on the very next request. Such a route only reads, or writes only what its own batch finds the sign-in standing for (the beat's `guard_fail`, `src/presence.ts`); `x-doklin-used` and `x-doklin-cut` are recorded once the read says it stands.
 - Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`, `usage.see`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
 - Agent bearer off `/api/agent` → `403`; non-agent bearer on `/api/agent/*` → `403`. A browser's sign-in off `/api/web` and its few reads → `403`; anybody else's credential on `/api/web/*` → `403`. A route the role may not use → `403 {error}`, naming who may (`refusal`, `roles.ts`).
 - No bearer, matched on method and path exactly: `POST /api/auth/join`, `POST /api/agent/login`, `POST /api/web/session`. A join (an invite's code, or a device code) or a trade of the key (`recover`) is how a device gets its bearer; a browser's session takes the same codes.
@@ -964,17 +965,19 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   section's rows. The worker's tests check every hot query's plan: two
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
-- **A hot route goes to the database once after the sign-in.** Each trip is
-  a far device's wait: a Worker runs where the request came in, and every
-  statement or batch it sends crosses to the database and back (about
-  0.16 s from Marseille to Singapore). A list read sends the section's row,
-  the rows, and the pages and mounts (read only when their number is past
-  the device's) in one batch (`readList`); a space's sends its gate in it
-  too, and answers nothing read until the gate lets the caller in
-  (`opensList`). Whether a read is whole is guessed from what the device
-  sent and read again when the row says otherwise. The poll's batch carries
-  Library's row, and a beat's writes (`readHere`, `recordBeat`). The
-  worker's tests count the trips.
+- **A hot route waits on the database once.** Each wait is a far device's:
+  a Worker runs where the request came in, and every statement or batch it
+  sends crosses to the database and back (about 0.16 s from Marseille to
+  Singapore), so queries are sent together, never one after another's
+  answer. A list read sends the section's row, the rows, and the pages and
+  mounts (read only when their number is past the device's) in one batch
+  (`readList`); a space's sends its gate in it too, and answers nothing read
+  until the gate lets the caller in (`opensList`). Whether a read is whole
+  is guessed from what the device sent and read again when the row says
+  otherwise. The poll's batch carries Library's row, and a beat's writes
+  (`readHere`, `recordBeat`). The sign-in is read beside them (*Ahead of
+  the sign-in's read*). The worker's tests count the waits (`waits`,
+  `test/fake-d1.mjs`).
 
 ## D1 (`src/schema.ts`, schema 23)
 

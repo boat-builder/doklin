@@ -11,7 +11,10 @@
 // Storing tokens by the sha256 of the token makes resolving a bearer one
 // primary-key lookup and makes revocation — delete the row — take effect on
 // the very next request: there is no session, so there is nothing to expire.
-// A change of role lands the same way, for the same reason.
+// A change of role lands the same way, for the same reason. The few routes a
+// device asks most run ahead of that lookup on what the isolate last read,
+// and are answered only once the request's own lookup says the same
+// (`signedInAhead`): it changes when the lookup is waited on, never whether.
 //
 // A bearer that resolves to nobody is `null` — except one an owner took
 // away, which is "removed": the worker says so in as many words, because a
@@ -47,7 +50,7 @@ import { AGENT_TOKEN_PREFIX, resolveAgentToken, touchAgent, type Scope } from ".
 import { sha256Hex, timingEq } from "./crypto";
 import type { Env } from "./env";
 import { ID_RE } from "./layout";
-import { BROWSER_TOKEN_PREFIX, isRemovedToken, resolveToken } from "./members";
+import { BROWSER_TOKEN_PREFIX, isRemovedToken, resolveToken, type TokenIdentity } from "./members";
 import type { PersonRole } from "./roles";
 
 export type Role = PersonRole | "agent";
@@ -159,16 +162,24 @@ export async function keyHashOf(request: Request, env: Env): Promise<string | nu
   return timingEq(given, key) ? given : null;
 }
 
+/** The credential a request carries — a bearer, or a browser's cookie — or
+ *  null when it carries none, or one that came the other's way: a browser's
+ *  sign-in comes by the cookie and nothing else does. */
+function credentialOf(request: Request): { bearer: string; browser: boolean } | null {
+  const session = sessionOf(request);
+  const bearer = session ?? bearerOf(request);
+  if (!bearer) return null;
+  const browser = session !== null;
+  return bearer.startsWith(BROWSER_TOKEN_PREFIX) === browser ? { bearer, browser } : null;
+}
+
 /** Resolve the credential — a bearer, or a browser's cookie — to an
  *  identity: `null` for nobody, "removed" for one an owner took away,
  *  "unavailable" when the database could not say which. */
 export async function authenticate(request: Request, env: Env): Promise<Auth | "removed" | "unavailable" | null> {
-  const session = sessionOf(request);
-  const bearer = session ?? bearerOf(request);
-  if (!bearer) return null;
-  // A browser's sign-in comes by the cookie and nothing else does.
-  const browser = session !== null;
-  if (bearer.startsWith(BROWSER_TOKEN_PREFIX) !== browser) return null;
+  const credential = credentialOf(request);
+  if (!credential) return null;
+  const { bearer, browser } = credential;
   const deviceId = deviceIdOf(request);
   const bearerHash = await sha256Hex(bearer);
 
@@ -191,15 +202,72 @@ export async function authenticate(request: Request, env: Env): Promise<Auth | "
 
   const identity = await resolveToken(env, bearerHash);
   if (identity === null) return "unavailable";
+  remember(bearerHash, identity);
   if (identity === "nobody") return (await isRemovedToken(env, bearerHash)) ? "removed" : null;
-  return {
-    role: identity.role,
-    tokenId: identity.tokenId,
-    memberId: identity.memberId,
-    email: identity.email,
-    name: identity.name,
-    deviceId,
-    agent: null,
-    browser,
-  };
+  return personOf(identity, deviceId, browser);
+}
+
+const personOf = (identity: TokenIdentity, deviceId: string | null, browser: boolean): Auth => ({
+  role: identity.role,
+  tokenId: identity.tokenId,
+  memberId: identity.memberId,
+  email: identity.email,
+  name: identity.name,
+  deviceId,
+  agent: null,
+  browser,
+});
+
+/* ---------- Ahead of the sign-in ---------- */
+
+/**
+ * The sign-ins this isolate has read, by their bearer's hash — never the
+ * bearer — newest last, at most `KNOWN_MOST`. What one says is never an
+ * answer by itself: it is whom a route that may run ahead (api.ts,
+ * `runsAhead`) takes the caller to be while the request reads the sign-in
+ * again beside the route's own reads, and nothing the route did is answered
+ * until that read says the same (`SignIn.standing`). Revoking a sign-in, a
+ * person's removal and a change of role land on the very next request, as
+ * they do without it.
+ */
+const known = new Map<string, TokenIdentity>();
+const KNOWN_MOST = 1000;
+
+function remember(bearerHash: string, identity: TokenIdentity | "nobody"): void {
+  known.delete(bearerHash);
+  if (identity === "nobody") return;
+  known.set(bearerHash, identity);
+  if (known.size > KNOWN_MOST) known.delete(known.keys().next().value as string);
+}
+
+const same = (a: TokenIdentity, b: TokenIdentity): boolean =>
+  a.tokenId === b.tokenId && a.memberId === b.memberId && a.email === b.email && a.name === b.name && a.role === b.role;
+
+/** A caller taken ahead of their sign-in's read, and whether that read
+ *  says the same; a sign-in read before the route ran always does. */
+export type SignIn = { auth: Auth; standing: Promise<boolean> };
+
+/**
+ * The caller as this isolate last read their sign-in, with the read of it
+ * this request makes, begun now: a far device waits for it and the route's
+ * own reads at once, rather than one after the other. Null when the isolate
+ * has not read it, and for an agent's, which goes the whole way
+ * (`authenticate`). A read that says otherwise, or cannot say, stands for
+ * nothing, and the request goes the whole way.
+ */
+export async function signedInAhead(request: Request, env: Env): Promise<SignIn | null> {
+  const credential = credentialOf(request);
+  if (!credential || credential.bearer.startsWith(AGENT_TOKEN_PREFIX)) return null;
+  const { bearer, browser } = credential;
+  const bearerHash = await sha256Hex(bearer);
+  const taken = known.get(bearerHash);
+  if (!taken) return null;
+  const standing = resolveToken(env, bearerHash).then(
+    (now) => {
+      if (now !== null) remember(bearerHash, now);
+      return now !== null && now !== "nobody" && same(now, taken);
+    },
+    () => false,
+  );
+  return { auth: personOf(taken, deviceIdOf(request), browser), standing };
 }

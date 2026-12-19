@@ -16,7 +16,8 @@
 // counts them against an invocation's limit: a statement run on its own
 // (`first`, `all`, `run`, `raw`) is one, an `exec` is one, and a batch is
 // one, whatever it holds; `trips` says what each was, while a test sets it
-// to a list.
+// to a list. `waits` counts the times the worker waited on the database:
+// queries sent together are one wait, while a test sets it to 0.
 import { DatabaseSync } from "node:sqlite";
 
 /** Whether a statement only reads: a SELECT, or one behind a WITH that
@@ -67,27 +68,35 @@ class FakeD1Statement {
   }
 
   async run() {
-    this.#billed();
-    return this.#run();
+    return this.owner.fly(() => {
+      this.#billed();
+      return this.#run();
+    });
   }
 
   async first(column) {
-    this.#billed();
-    const row = this.#rows()[0];
-    if (row === undefined) return null;
-    return column === undefined ? row : (row[column] ?? null);
+    return this.owner.fly(() => {
+      this.#billed();
+      const row = this.#rows()[0];
+      if (row === undefined) return null;
+      return column === undefined ? row : (row[column] ?? null);
+    });
   }
 
   async all() {
-    this.#billed();
-    return this.#all();
+    return this.owner.fly(() => {
+      this.#billed();
+      return this.#all();
+    });
   }
 
   async raw(options) {
-    this.#billed();
-    const rows = this.#rows();
-    const values = rows.map((r) => Object.values(r));
-    return options?.columnNames ? [rows.length > 0 ? Object.keys(rows[0]) : [], ...values] : values;
+    return this.owner.fly(() => {
+      this.#billed();
+      const rows = this.#rows();
+      const values = rows.map((r) => Object.values(r));
+      return options?.columnNames ? [rows.length > 0 ? Object.keys(rows[0]) : [], ...values] : values;
+    });
   }
 
   /** The statement's answer inside a batch, which is billed as one: its
@@ -122,6 +131,29 @@ export class FakeD1 {
     /** Each query counted in `billed`, while a test sets this to a list: the
      *  statements it ran, one alone or a batch's. */
     this.trips = null;
+    /** How many times the worker waited on the database, while a test sets
+     *  this to 0 (`fly`). */
+    this.waits = null;
+    this.flying = 0;
+  }
+
+  /**
+   * Run a query's `work` the way a far database answers it: a while later.
+   * While a test counts `waits`, a query sent while none is on its way
+   * begins a wait, and one sent while another is joins it — so queries sent
+   * together count once, and one sent after another's answer counts again.
+   */
+  async fly(work) {
+    if (this.waits === null) return work();
+    if (this.flying === 0) this.waits += 1;
+    this.flying += 1;
+    try {
+      const out = await work();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return out;
+    } finally {
+      this.flying -= 1;
+    }
   }
 
   /** Count one query: a statement alone, or a batch. */
@@ -173,7 +205,7 @@ export class FakeD1 {
     };
     const turn = (this.turn ?? Promise.resolve()).then(run, run);
     this.turn = turn.catch(() => {});
-    return turn;
+    return this.fly(() => turn);
   }
 
   /* ---------- what tests look at ---------- */

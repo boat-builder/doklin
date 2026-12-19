@@ -190,7 +190,8 @@ export async function readHere(env: Env, auth: Auth, now = Date.now()): Promise<
  * A beat that names a space the caller cannot open is a beat with no path: the
  * presence row is written without one, so nothing is claimed. A domain that
  * holds no workspace — Library has no list — records nobody as being in it,
- * and so nobody as holding anything: the poll answers it 404.
+ * and so nobody as holding anything: the poll answers it 404. A sign-in that
+ * no longer stands writes nothing: the batch fails whole.
  */
 export async function recordBeat(
   env: Env,
@@ -263,6 +264,16 @@ export async function recordBeat(
           ];
     const asked = reads(db, auth, now);
     const results = await db.batch([
+      // Nothing for a sign-in that no longer stands: a poll may run ahead
+      // of the sign-in's read (api.ts, `runsAhead`), so the beat reads it
+      // again in the batch it writes in, and fails whole without it.
+      db
+        .prepare(
+          `INSERT INTO guard_fail (stale) SELECT 1 WHERE NOT EXISTS (
+             SELECT 1 FROM tokens t JOIN members m ON m.id = t.member_id
+              WHERE t.member_id = ?1 AND t.id = ?2 AND m.disabled = 0)`,
+        )
+        .bind(auth.memberId, auth.tokenId),
       ...write,
       ...leasing,
       db.prepare("DELETE FROM presence WHERE until <= ?").bind(now),

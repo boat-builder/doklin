@@ -204,7 +204,7 @@
 //   *      /api/web/…                a browser's sign-in only: listed in web.ts
 
 import { agentLogin, handleAgent, handleAgentAdmin } from "./agentApi";
-import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, sessionOf, type Auth } from "./auth";
+import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, sessionOf, signedInAhead, type Auth, type SignIn } from "./auth";
 import { randomHex } from "./crypto";
 import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
@@ -361,6 +361,22 @@ export async function handleApi(
   const keyHash = await keyHashOf(request, env);
   if (keyHash) return handleKey(request, env, parts, keyHash);
 
+  // What a device asks most — its lists, the poll, the probe — runs on the
+  // caller as this isolate last read their sign-in while the request reads
+  // it again beside the route's own reads, and is answered only when that
+  // read says the same: a far device waits for one trip, not two. Anything
+  // else, and any caller the isolate has not read, goes the whole way.
+  if (runsAhead(request.method, parts)) {
+    const ahead = await signedInAhead(request, env);
+    if (ahead) {
+      const [answer, stands] = await Promise.all([signedIn(request, env, url, ctx, parts, ahead).catch((e: unknown) => e), ahead.standing]);
+      if (stands) {
+        if (answer instanceof Response) return answer;
+        throw answer;
+      }
+    }
+  }
+
   const auth = await authenticate(request, env);
   // Said only of a credential the database remembers an owner taking away:
   // the Mac that hears `removed` deletes its copy of the workspace. A browser
@@ -373,7 +389,36 @@ export async function handleApi(
   // Never a 401: a database that cannot answer has refused nobody.
   if (auth === "unavailable") return unavailable(env);
   if (!auth) return json({ error: "unauthorized" }, 401, session ? { "set-cookie": NO_SESSION_COOKIE } : {});
+  return signedIn(request, env, url, ctx, parts, { auth, standing: STANDS });
+}
 
+/** A sign-in read before the route ran. */
+const STANDS: Promise<boolean> = Promise.resolve(true);
+
+/**
+ * The routes that may run ahead of the sign-in's read (`signedInAhead`,
+ * auth.ts): they read, and what they write — the poll's beat — is written
+ * only for a sign-in its own batch finds standing (presence.ts). A route
+ * added here must be one of those two kinds.
+ */
+function runsAhead(method: string, parts: string[]): boolean {
+  const [, section, id, rest] = parts;
+  if (section === "poll") return parts.length === 2 && (method === "GET" || method === "POST");
+  if (method !== "GET") return false;
+  if (section === "meta" || section === "files") return parts.length === 2;
+  return section === "spaces" && parts.length === 4 && SPACE_ID_RE.test(id) && rest === "files";
+}
+
+/** Everything past the sign-in, for `auth` — which, run ahead of its read,
+ *  writes nothing of its own until that read says it stands. */
+async function signedIn(
+  request: Request,
+  env: Env,
+  url: URL,
+  ctx: ExecutionContext | undefined,
+  parts: string[],
+  { auth, standing }: SignIn,
+): Promise<Response> {
   // A loop, caught: a person's device past what a person does in a minute,
   // or an agent's machine past what a tool does. Approximate, and only ever
   // a backstop — a request refused here has been counted against the account
@@ -387,13 +432,13 @@ export async function handleApi(
   // the answer: it is nothing the answer waits on.
   const used = usedOf(request);
   if (used !== null) {
-    const report = recordUsage(env, auth.tokenId, used);
+    const report = standing.then((stands) => (stands ? recordUsage(env, auth.tokenId, used) : undefined));
     if (ctx) ctx.waitUntil(report);
     else await report;
   }
   const cut = cutOffsOf(request);
   if (cut !== null) {
-    const report = recordCutOffs(env, auth.tokenId, cut);
+    const report = standing.then((stands) => (stands ? recordCutOffs(env, auth.tokenId, cut) : undefined));
     if (ctx) ctx.waitUntil(report);
     else await report;
   }
