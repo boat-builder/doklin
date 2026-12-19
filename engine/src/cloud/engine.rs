@@ -44,20 +44,21 @@ use super::pace::{next_midnight_ms, Mode, Pacer, MIN_BATCH};
 use super::MINIMUM_WORKER;
 use super::push::{self, SharedPush};
 use super::remote::{
-    Mentioned, NewLibrary, NewShare, NotificationKind, NotificationRecord, Remote, RemoteError, RemoteResult,
+    Mentioned, Meta, NewLibrary, NewShare, NotificationRecord, Remote, RemoteError, RemoteResult, Tagged,
     UnownedLibrary,
 };
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
 use super::layout;
 use super::located::Located;
+use super::notices::{self, Notices};
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
-    documents_of, emit_statuses, CloudStatus, DirectoryPerson, Events, LeaseHolder, Notification, NotificationDrive, Notifications, Phase,
+    documents_of, emit_statuses, facts_by_file, CloudStatus, DirectoryPerson, Events, LeaseHolder, Phase,
     PresenceDevice, PublicPage, PushStatus, RecentFiles, SectionAt, SectionTable, SpaceStatus, StatusTable,
     UsageStatus, VersionsMirror, WorkspaceDocument, EV_APPLIED, EV_CONFLICT, EV_NOTIFIED, EV_PENDING_ADDS, EV_SPACE_LEFT,
     EV_SPACE_MOVED,
 };
-use super::tags::TagOp;
+use super::tags::{DocFacts, TagOp};
 use super::unit::{lock, Ctx, FileState, MovedOut, PendingPublic, PublicOp, Survey, Unit, UnitConfig};
 use super::versions::{VersionsIndex, MIRROR_EVERY};
 use crate::versions::store::Snapshot as VersionSnapshot;
@@ -137,8 +138,6 @@ const DOC_FILE: &str = "doc.json";
 const ENDING_FILE: &str = "ending";
 /// What this device was sharing when it last stopped (`PendingShare`).
 const PENDING_SHARE_FILE: &str = "pending-share.json";
-/// The newest notification this device has shown (`Shown`).
-const NOTIFIED_FILE: &str = "notified.json";
 /// How long a sign-up for notifications the domain would not take waits
 /// before it is said again (`Engine::keep_push`).
 pub(crate) const PUSH_RETRY: Duration = Duration::from_secs(10 * 60);
@@ -302,6 +301,11 @@ pub enum EngineCmd {
     Documents {
         reply: oneshot::Sender<Result<Vec<WorkspaceDocument>, String>>,
     },
+    /// `cloud_facts`: each document's automatic tags, under each of its
+    /// files' workspace-relative paths.
+    Facts {
+        reply: oneshot::Sender<Result<BTreeMap<String, DocFacts>, String>>,
+    },
     /// `cloud_linkers`: what says which notes link to the document at `rel`
     /// (workspace-relative) reads. None for a path in no section.
     Linkers {
@@ -321,18 +325,13 @@ pub enum EngineCmd {
         fresh: bool,
         reply: oneshot::Sender<Result<Vec<DirectoryPerson>, String>>,
     },
-    /// `cloud_notifications`: one page of what this person was told, the
-    /// newest or the one `before` leads to, each row named.
-    Notifications {
-        before: Option<String>,
-        reply: oneshot::Sender<Result<Notifications, String>>,
-    },
-    /// `cloud_notifications_read`: mark these read, or with none named every
-    /// one shown. Answers how many are unread after.
-    NotificationsRead {
-        ids: Option<Vec<String>>,
-        reply: oneshot::Sender<Result<u32, String>>,
-    },
+    /// The Notifications list, read beside the task (`notices::List`), met
+    /// somebody it could not name and asked the domain who is here: the
+    /// directory, and when it was heard.
+    Met(Box<Meta>, Instant),
+    /// A request made beside the task (`notices::List`) heard this of the
+    /// device: the status, as if the task had heard it.
+    Heard(RemoteError),
     Shutdown,
 }
 
@@ -395,15 +394,6 @@ struct PendingShare {
     dir: String,
     was: String,
     members: Vec<String>,
-}
-
-/// The newest notification this device has shown its person, by when it was
-/// written (`notified.json`, beside the shared section's state): a banner is
-/// only ever for one newer. Kept across restarts, so nothing is shown twice;
-/// a device with none has shown nothing yet, and its first poll shows none.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Shown {
-    at: u64,
 }
 
 /// How a section's copy leaves this device.
@@ -608,9 +598,6 @@ pub struct Engine<R: Remote> {
     /// When somebody about to pick a person last had the directory asked
     /// for (`directory`): once a gap, whether or not the domain answered.
     people_asked: Option<Instant>,
-    /// Who did something this person was told of, whom the directory asked
-    /// for then did not name: asked about once a run (`learn_actors`).
-    unnamed: BTreeSet<String>,
     /// How many more documents the pass that is running may tell new
     /// mentions of (`MENTION_DOCS` a pass).
     mention_room: usize,
@@ -628,12 +615,10 @@ pub struct Engine<R: Remote> {
     leases: Option<Vec<LeaseEntry>>,
     /// A *Take over* waiting for the beat that carries it (workspace-relative).
     take_over: Option<String>,
-    /// What is unread of this person's notifications, as the domain last
-    /// said: a poll, a page read here, a mark made here.
-    unread: Unread,
-    /// When the newest notification this device has shown was written
-    /// (`Shown`). None until its first poll that could say.
-    shown: Option<u64>,
+    /// What this device knows of its person's notifications: the count the
+    /// domain last said, the newest shown, and what a row is named with —
+    /// shared with the list, which reads them beside the task.
+    notices: Arc<Mutex<Notices>>,
     /// The request count, the allowances, the bulk lane (pace.rs).
     pacer: Arc<Mutex<Pacer>>,
     /// Workspace-relative paths the app wrote since they last went up: a
@@ -695,7 +680,7 @@ impl<R: Remote> Engine<R> {
             units.entry(id.clone()).or_insert_with(|| Self::document_unit(&cfg, &remote, &id, &place));
         }
         let pacer = Arc::new(Mutex::new(Pacer::new(remote.usage().clone())));
-        let shown = read_json::<Shown>(&cfg.state_dir.join(NOTIFIED_FILE)).map(|shown| shown.at);
+        let notices = Arc::new(Mutex::new(Notices::new(&cfg.state_dir)));
         let push_held = push::Held::read(&cfg.state_dir);
         let located = Arc::new(Mutex::new(Located::new(cfg.root.clone())));
         let mut engine = Engine {
@@ -730,7 +715,6 @@ impl<R: Remote> Engine<R> {
             gone: BTreeSet::new(),
             people_at: None,
             people_asked: None,
-            unnamed: BTreeSet::new(),
             mention_room: 0,
             last_hourly: None,
             activity: None,
@@ -739,8 +723,7 @@ impl<R: Remote> Engine<R> {
             presence: Vec::new(),
             leases: None,
             take_over: None,
-            unread: Unread::default(),
-            shown,
+            notices,
             pacer,
             touched: HashSet::new(),
             app_moves: Vec::new(),
@@ -758,8 +741,9 @@ impl<R: Remote> Engine<R> {
         };
         engine.set_reaches();
         // From what this device held when it last ran: a link that launched
-        // the app is found before the first contact is over.
-        engine.publish_located();
+        // the app is found before the first contact is over, and the
+        // Notifications list names what is here.
+        engine.write_down();
         engine
     }
 
@@ -1083,6 +1067,14 @@ impl<R: Remote> Engine<R> {
         }))
     }
 
+    /// `cloud_facts`: when each document on this device was made and last
+    /// changed, and by whom — as the lists say, and for what is not synced
+    /// yet, as `recent` does.
+    pub(crate) fn facts(&self) -> BTreeMap<String, DocFacts> {
+        let me = self.me.as_deref().unwrap_or("");
+        facts_by_file(self.units.values().flat_map(|unit| unit.recent(me)))
+    }
+
     /// `cloud_linkers`: where every section is on this device, and the
     /// document at `ws_rel` with the ids of its files — what the walk that
     /// says which notes link to it reads (`links::linkers`). The walk is not
@@ -1154,84 +1146,65 @@ impl<R: Remote> Engine<R> {
         Some(if kind == SpaceKind::Private { MY_FILES_DIR.to_string() } else { name.clone() })
     }
 
-    /// A notification as the apps are told it: the domain's row, which holds
-    /// ids alone, with what it is about named as this device has it now —
-    /// off the synced state and the folders, asking the domain nothing, as a
-    /// link is followed (`follow`). Something shared is its share, wherever
-    /// that sits here — a private library its folder; a mention is its
-    /// document, in whichever section it is now. What is not here yet has
-    /// no path, and a document no name: the row says its section until a
-    /// pass has brought it. A private library left with nobody is not here
-    /// at all, and is named by the row itself. None for a kind this app
-    /// does not know. A mention on a Drive file is named by the row: "Sherin
-    /// mentioned you on logo.svg" (`notificationText`, `onFile`,
-    /// cloud-worker/src/notificationWords.ts). A browser names one the same
-    /// way (`named`, src/web/workspace.ts): change both.
-    pub(crate) fn named(&self, row: &NotificationRecord) -> Option<Notification> {
-        let kind = row.kind()?;
-        let library = self
-            .spaces
-            .iter()
-            .flatten()
-            .find(|s| s.id == row.space)
-            .map(|s| s.kind)
-            .or_else(|| self.units.get(&row.space).map(|unit| unit.kind()))
-            == Some(SpaceKind::Team);
-        // A mention in a comment on a Drive file: its `file` a `d-` id, its
-        // name the worker's (docs/drive-plan.md, *Comments*).
-        let drive = match (kind, row.file.as_deref()) {
-            (NotificationKind::Mention, Some(file)) if super::link::is_drive_file(file) => {
-                Some(NotificationDrive { space: row.space.clone(), file: file.to_string() })
-            }
-            _ => None,
-        };
-        let (name, path, dir) = match kind {
-            _ if drive.is_some() => (row.name.clone(), None, false),
-            NotificationKind::Unowned => (row.name.clone(), None, false),
-            NotificationKind::Shared => {
-                let at = self.units.get(&row.space).and_then(|unit| match unit.is_document() {
+    /// Every section this device holds or a poll listed, as a notification
+    /// names it (`notices::named`): in words, whether it is a private
+    /// library, and where its own item is here — a shared document's file,
+    /// else its folder, once that is on this device.
+    fn sections_named(&self) -> BTreeMap<String, notices::Section> {
+        let ids: BTreeSet<&str> = std::iter::once(LIBRARY)
+            .chain(self.spaces.iter().flatten().map(|s| s.id.as_str()))
+            .chain(self.units.keys().map(String::as_str))
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| {
+                let name = self.section_name(id)?;
+                let kind = self
+                    .spaces
+                    .iter()
+                    .flatten()
+                    .find(|s| s.id == id)
+                    .map(|s| s.kind)
+                    .or_else(|| self.units.get(id).map(|unit| unit.kind()));
+                let item = self.units.get(id).and_then(|unit| match unit.is_document() {
                     true => unit.document_file().map(|file| (file, false)),
                     false => unit.root.is_dir().then(|| (unit.item(), true)),
                 });
-                let dir = at.as_ref().is_some_and(|(_, dir)| *dir);
-                (self.section_name(&row.space), at.map(|(path, _)| path), dir)
-            }
-            NotificationKind::Mention => {
-                let path = row.file.as_deref().and_then(|file| self.follow(Some(&row.space), file));
-                let name = path.as_deref().map(|path| split_name(file_name(path)).0.to_string());
-                (name, path, false)
-            }
-        };
-        let by = self.name_of(&row.actor);
-        let section = self.section_name(&row.space);
-        let text = match (kind, &name, &section) {
-            (_, Some(name), _) if drive.is_some() => format!("{by} mentioned you on {name}"),
-            (_, None, Some(section)) if drive.is_some() => format!("{by} mentioned you on a file in {section}"),
-            (_, None, None) if drive.is_some() => format!("{by} mentioned you on a file"),
-            (NotificationKind::Shared, Some(name), _) if library => format!("{by} added you to “{name}”"),
-            (NotificationKind::Shared, Some(name), _) => format!("{by} shared “{name}” with you"),
-            (NotificationKind::Unowned, Some(name), _) => format!("“{name}” has nobody in it now: {by} was removed"),
-            (NotificationKind::Unowned, None, _) => format!("A private library has nobody in it now: {by} was removed"),
-            (NotificationKind::Shared, None, _) => format!("{by} shared something with you"),
-            (NotificationKind::Mention, Some(name), _) => format!("{by} mentioned you in “{name}”"),
-            (NotificationKind::Mention, None, Some(section)) => format!("{by} mentioned you in a document in {section}"),
-            (NotificationKind::Mention, None, None) => format!("{by} mentioned you in a document"),
-        };
-        Some(Notification {
-            id: row.id.clone(),
-            kind,
-            actor: row.actor.clone(),
-            by,
-            text,
-            name,
-            path,
-            dir,
-            section,
-            library: library || kind == NotificationKind::Unowned,
-            drive,
-            at: row.at,
-            read: row.read,
-        })
+                Some((id.to_string(), notices::Section { name, library: kind == Some(SpaceKind::Team), item }))
+            })
+            .collect()
+    }
+
+    /// Write down what a notification is named with (`notices.rs`): the
+    /// sections as they stand. The directory is written down as it is heard
+    /// (`heard_meta`). Between turns of the task, as `publish_located`.
+    fn publish_sections(&self) {
+        let sections = self.sections_named();
+        lock(&self.notices).name_sections(sections);
+    }
+
+    /// Everything the app reads without asking the task, written down:
+    /// where each file is, and what a notification is named with. Between
+    /// turns of the task, and at construction from the state on disk.
+    pub(crate) fn write_down(&self) {
+        self.publish_located();
+        self.publish_sections();
+    }
+
+    /// This workspace's Notifications list, read and marked beside the task
+    /// (`cloud_notifications`): `task` is where it hands what only the task
+    /// can do.
+    pub(crate) fn notices_list(&self, task: Option<mpsc::UnboundedSender<EngineCmd>>) -> notices::List<R> {
+        notices::List {
+            remote: self.remote.clone(),
+            notices: self.notices.clone(),
+            located: self.located.clone(),
+            statuses: self.statuses.clone(),
+            events: self.events.clone(),
+            stopped: self.stopped.clone(),
+            root: self.root_key(),
+            domain: self.cfg.domain.clone(),
+            task,
+        }
     }
 
     /// Ask for the directory again when one of `rows` is from somebody this
@@ -1240,93 +1213,25 @@ impl<R: Remote> Engine<R> {
     /// says it once, so this does not wait out `DIRECTORY_MIN_GAP` as a
     /// stranger in a list does: whoever just did something is here, and
     /// the answer names them. An id it does not name is asked about once a
-    /// run, never once a page. A browser does the same (`learnActors`,
-    /// src/web/workspace.ts): change both.
+    /// run, never once a page. The list does the same beside the task
+    /// (`notices::List`), and a browser too (`learnActors`,
+    /// src/web/workspace.ts): change all three.
     async fn learn_actors(&mut self, rows: &[&NotificationRecord]) {
-        let strangers: BTreeSet<String> = rows
-            .iter()
-            .map(|row| &row.actor)
-            .filter(|actor| !self.people.contains_key(*actor) && !self.unnamed.contains(*actor))
-            .cloned()
-            .collect();
+        let strangers = lock(&self.notices).strangers(rows.iter().map(|row| row.actor.as_str()));
         if strangers.is_empty() || self.probe().await.is_err() {
             return;
         }
-        self.unnamed.extend(strangers.into_iter().filter(|actor| !self.people.contains_key(actor)));
+        lock(&self.notices).asked_about(strangers);
     }
 
-    /// A failed call about notifications, in a sentence. What it says of
-    /// this device is the status as well, whichever request heard it.
-    fn told_failure(&mut self, e: RemoteError) -> String {
-        if e.about_this_device() {
-            self.heard_failure(&e);
-        }
-        match e {
-            // Only a worker from before notifications has no such route.
-            RemoteError::NotFound => {
-                format!("{} has no notifications yet: its worker needs an update first.", self.cfg.domain)
-            }
-            other => super::flows::describe(&self.cfg.domain, other.into()),
-        }
-    }
-
-    /// The domain said how many are unread, outside a poll: a page read, or
-    /// a mark made. `newest` is the newest unread one's time where the answer
+    /// The domain said how many are unread outside a poll: a page read for
+    /// a banner. `newest` is the newest unread one's time where the answer
     /// showed it; with none unread there is none.
-    fn heard_unread(&mut self, unread: u32, newest: Option<u64>) {
-        let latest = if unread == 0 { 0 } else { newest.unwrap_or(self.unread.latest) };
-        let now = Unread { unread, latest };
-        if now != self.unread {
-            self.unread = now;
+    fn heard_unread(&self, unread: u32, newest: Option<u64>) {
+        let moved = lock(&self.notices).hear_unread(unread, newest);
+        if moved {
             self.refresh_status();
         }
-    }
-
-    /// This device has shown its person everything written up to `at`.
-    fn set_shown(&mut self, at: u64) {
-        if self.shown == Some(at) {
-            return;
-        }
-        self.shown = Some(at);
-        let _ = write_json(&self.cfg.state_dir.join(NOTIFIED_FILE), &Shown { at });
-    }
-
-    /// `cloud_notifications`: one page of what this person was told, newest
-    /// first — the newest, or the one a page's `next` leads to — each row
-    /// named. The newest page read is this device showing it: nothing in it
-    /// is then shown as new (`show_new`).
-    pub(crate) async fn notifications(&mut self, before: Option<&str>) -> Result<Notifications, String> {
-        let page = match self.remote.notifications(before).await {
-            Ok(page) => page,
-            Err(e) => return Err(self.told_failure(e)),
-        };
-        let newest_unread = page.notifications.iter().find(|n| !n.read).map(|n| n.at);
-        if before.is_none() {
-            let newest = page.notifications.first().map(|n| n.at).unwrap_or(0);
-            self.set_shown(self.shown.unwrap_or(0).max(newest));
-        }
-        self.heard_unread(page.unread, newest_unread.filter(|_| before.is_none()));
-        self.learn_actors(&page.notifications.iter().collect::<Vec<_>>()).await;
-        Ok(Notifications {
-            items: page.notifications.iter().filter_map(|row| self.named(row)).collect(),
-            unread: page.unread,
-            next: page.next,
-        })
-    }
-
-    /// `cloud_notifications_read`: mark these read — or, with none named,
-    /// every one this person is shown — for this person on every device of
-    /// theirs. The status has the count at once. Answers how many are unread.
-    pub(crate) async fn read_notifications(&mut self, ids: Option<&[String]>) -> Result<u32, String> {
-        if ids.is_some_and(|ids| ids.is_empty()) {
-            return Ok(self.unread.unread);
-        }
-        let unread = match self.remote.read_notifications(ids).await {
-            Ok(unread) => unread,
-            Err(e) => return Err(self.told_failure(e)),
-        };
-        self.heard_unread(unread, None);
-        Ok(unread)
     }
 
     /// Show this person what they were told since this device last showed
@@ -1337,18 +1242,20 @@ impl<R: Remote> Engine<R> {
     /// somewhere else meanwhile is not shown, and a page that cannot be read
     /// is asked for again by the next poll. A device that shows no banners
     /// (`cloud_set_banners`) reads no page and says nothing, and has nothing
-    /// kept for when they are shown again. A browser does the same
-    /// (`showNew`, src/web/workspace.ts): change both.
+    /// kept for when they are shown again. The list read meanwhile beside
+    /// the task (`notices::List`) showed what it held. A browser does the
+    /// same (`showNew`, src/web/workspace.ts): change both.
     async fn show_new(&mut self, heard: Unread) {
-        let Some(shown) = self.shown else {
-            self.set_shown(heard.latest);
+        let shown = lock(&self.notices).shown();
+        let Some(shown) = shown else {
+            lock(&self.notices).show_up_to(heard.latest);
             return;
         };
         if heard.latest <= shown {
             return;
         }
         if self.cfg.quiet.load(Ordering::Relaxed) {
-            self.set_shown(heard.latest);
+            lock(&self.notices).show_up_to(heard.latest);
             return;
         }
         let page = match self.remote.notifications(None).await {
@@ -1360,11 +1267,15 @@ impl<R: Remote> Engine<R> {
                 return;
             }
         };
+        // What the list showed while the page was on its way is not new.
+        let shown = lock(&self.notices).shown().unwrap_or(shown).max(shown);
         let fresh: Vec<&NotificationRecord> = page.notifications.iter().filter(|n| !n.read && n.at > shown).collect();
         self.learn_actors(&fresh).await;
-        let items: Vec<Notification> = fresh.into_iter().filter_map(|row| self.named(row)).collect();
+        // Named as the list names them, from what is written down now.
+        self.write_down();
+        let items = notices::all_named(&self.notices, &self.located, fresh);
         let newest = page.notifications.first().map(|n| n.at).unwrap_or(0);
-        self.set_shown(heard.latest.max(newest));
+        lock(&self.notices).show_up_to(heard.latest.max(newest));
         self.heard_unread(page.unread, page.notifications.iter().find(|n| !n.read).map(|n| n.at));
         if !items.is_empty() {
             self.events.emit_json(
@@ -1526,11 +1437,16 @@ impl<R: Remote> Engine<R> {
             presence: self.presence.clone(),
             leases: self.lease_holders(),
             spaces: self.space_statuses(),
-            notifications: self.unread,
+            // Read under the table's lock below.
+            notifications: Unread::default(),
             push: PushStatus { on: self.push_on, signed_up: self.push_held.is_some() },
         };
         if let Ok(mut table) = self.statuses.lock() {
             if !self.stopped.load(Ordering::SeqCst) {
+                // Under the table's lock, as the list writes it beside the
+                // task (`notices::List`): neither writes over the other with
+                // an older count.
+                let status = CloudStatus { notifications: lock(&self.notices).unread(), ..status };
                 table.insert(self.root_key(), status);
             }
         }
@@ -1633,37 +1549,7 @@ impl<R: Remote> Engine<R> {
     async fn probe(&mut self) -> RemoteResult<()> {
         match self.remote.meta().await {
             Ok(meta) => {
-                self.worker_version = Some(meta.version);
-                self.too_old = false;
-                // Identity rides on the probe because the probe is what happens
-                // before this engine writes anything: `me` is what a change it
-                // sends signs with, `can` is what this Mac's role may do,
-                // and `people` is what the `by` in a row it reads is shown
-                // as.
-                if let Some(you) = meta.you {
-                    self.me = Some(you.member_id);
-                    self.can = you.can;
-                }
-                self.superadmin = meta.superadmin.map(|p| p.name);
-                self.push_on = meta.push;
-                self.owners = meta.people.iter().filter_map(|p| Some((p.id.clone(), p.person.clone()?))).collect();
-                self.workspace_agents = meta.people.iter().filter(|p| p.workspace_agent).map(|p| p.id.clone()).collect();
-                self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
-                self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
-                self.people_at = Some(Instant::now());
-                if let Some(limits) = meta.limits {
-                    lock(&self.pacer).set_limits(limits);
-                }
-                // A worker older than this app syncs with reads nothing this
-                // engine would send it: it waits for the update.
-                let behind = meta.version < MINIMUM_WORKER;
-                if behind && !self.outdated {
-                    self.set_status(
-                        Phase::WorkerOutdated,
-                        Some(format!("this {}'s changes are waiting on a worker update", self.cfg.device_kind)),
-                    );
-                }
-                self.outdated = behind;
+                self.heard_meta(meta, Instant::now());
                 Ok(())
             }
             // Until the domain has answered once, the probe is the only
@@ -1676,6 +1562,48 @@ impl<R: Remote> Engine<R> {
                 Err(e)
             }
         }
+    }
+
+    /// What the domain said of itself and of who is here, heard at `heard`:
+    /// a probe's answer, or one the Notifications list asked for beside the
+    /// task (`EngineCmd::Met`) — unless a newer one was heard first.
+    fn heard_meta(&mut self, meta: Meta, heard: Instant) {
+        if self.people_at.is_some_and(|at| at > heard) {
+            return;
+        }
+        self.worker_version = Some(meta.version);
+        self.too_old = false;
+        // Identity rides on the probe because the probe is what happens
+        // before this engine writes anything: `me` is what a change it
+        // sends signs with, `can` is what this Mac's role may do, and
+        // `people` is what the `by` in a row it reads is shown as — a
+        // notification's too, which is named beside the task, so it is
+        // written down at once (`Notices::met`).
+        if let Some(you) = meta.you {
+            self.me = Some(you.member_id);
+            self.can = you.can;
+        }
+        self.superadmin = meta.superadmin.map(|p| p.name);
+        self.push_on = meta.push;
+        self.owners = meta.people.iter().filter_map(|p| Some((p.id.clone(), p.person.clone()?))).collect();
+        self.workspace_agents = meta.people.iter().filter(|p| p.workspace_agent).map(|p| p.id.clone()).collect();
+        self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
+        self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
+        lock(&self.notices).met(self.people.clone(), heard);
+        self.people_at = Some(heard);
+        if let Some(limits) = meta.limits {
+            lock(&self.pacer).set_limits(limits);
+        }
+        // A worker older than this app syncs with reads nothing this
+        // engine would send it: it waits for the update.
+        let behind = meta.version < MINIMUM_WORKER;
+        if behind && !self.outdated {
+            self.set_status(
+                Phase::WorkerOutdated,
+                Some(format!("this {}'s changes are waiting on a worker update", self.cfg.device_kind)),
+            );
+        }
+        self.outdated = behind;
     }
 
     /// The domain said this Mac's access was removed: the task ends and the
@@ -1923,16 +1851,25 @@ impl<R: Remote> Engine<R> {
     async fn tell_mentioned(&mut self) {
         let mut items: Vec<Mentioned> = Vec::new();
         let mut sent: Vec<(String, Vec<String>)> = Vec::new();
-        for unit in self.units.values().filter(|u| !u.gone && !u.state.mentions.is_empty()) {
+        for unit in self.units.values().filter(|u| !u.gone) {
             let room = MENTION_DOCS - items.len();
             if room == 0 {
                 break;
             }
+            let files: Vec<String> = unit.owed_mentions().into_iter().take(room).collect();
+            if files.is_empty() {
+                continue;
+            }
             let space = if unit.is_library() { String::new() } else { unit.id.clone() };
-            let files: Vec<String> = unit.state.mentions.keys().take(room).cloned().collect();
             for file in &files {
-                let people = unit.state.mentions[file].iter().cloned().collect();
-                items.push(Mentioned { space: space.clone(), file: file.clone(), people });
+                let people = unit.state.mentions.get(file).map(|p| p.iter().cloned().collect()).unwrap_or_default();
+                let tagged = unit
+                    .state
+                    .tagged
+                    .get(file)
+                    .map(|t| t.iter().map(|(tag, person)| Tagged { tag: tag.clone(), person: person.clone() }).collect())
+                    .unwrap_or_default();
+                items.push(Mentioned { space: space.clone(), file: file.clone(), people, tagged });
             }
             sent.push((unit.id.clone(), files));
         }
@@ -2136,8 +2073,15 @@ impl<R: Remote> Engine<R> {
         let unplaced = unit.is_document()
             && !self.spaces.iter().flatten().any(|s| s.id == unit.id && s.parent.is_some());
         let my_files = space::top(&self.cfg.root, MY_FILES_DIR);
+        // The workspace's tags, Library's: which of a note's lines name a
+        // person (`new_mentions`). Library's own cycle has it in hand.
+        let tags = match self.units.get(LIBRARY) {
+            Some(library) => library.effective_tags(),
+            None => unit.effective_tags(),
+        };
         let ctx = Ctx {
             signature: &signature,
+            tags: &tags,
             people: &self.people,
             events: self.events.as_ref(),
             ws_root: &ws_root,
@@ -3931,10 +3875,7 @@ impl<R: Remote> Engine<R> {
         self.leases = poll.leases.clone();
         let leases_changed = self.lease_holders() != holders;
         // None changes nothing: the database could not say.
-        let unread_changed = poll.notifications.is_some_and(|heard| heard != self.unread);
-        if let Some(heard) = poll.notifications {
-            self.unread = heard;
-        }
+        let unread_changed = poll.notifications.is_some_and(|heard| lock(&self.notices).set_unread(heard));
 
         let mut moved: BTreeSet<String> = BTreeSet::new();
         if Some(poll.seq) != self.library().state.seq {
@@ -4111,8 +4052,9 @@ impl<R: Remote> Engine<R> {
         let mut watching = true;
 
         loop {
-            // What the last turn changed, where a followed link finds it.
-            self.publish_located();
+            // What the last turn changed, where a followed link and the
+            // Notifications list find it.
+            self.write_down();
             let wake = self.wake_at(next_poll, fs_dirty_at, touch_dirty_at, bulk_at);
             let mut cycle_now = false;
             let mut everywhere = false;
@@ -4290,6 +4232,9 @@ impl<R: Remote> Engine<R> {
                     Some(EngineCmd::Documents { reply }) => {
                         let _ = reply.send(Ok(self.documents()));
                     }
+                    Some(EngineCmd::Facts { reply }) => {
+                        let _ = reply.send(Ok(self.facts()));
+                    }
                     Some(EngineCmd::Linkers { rel, reply }) => {
                         let _ = reply.send(Ok(self.linkers_ask(&rel)));
                     }
@@ -4299,12 +4244,11 @@ impl<R: Remote> Engine<R> {
                     Some(EngineCmd::Directory { fresh, reply }) => {
                         let _ = reply.send(Ok(self.directory(fresh).await));
                     }
-                    Some(EngineCmd::Notifications { before, reply }) => {
-                        let _ = reply.send(self.notifications(before.as_deref()).await);
+                    Some(EngineCmd::Met(meta, heard)) => {
+                        self.heard_meta(*meta, heard);
+                        self.refresh_status();
                     }
-                    Some(EngineCmd::NotificationsRead { ids, reply }) => {
-                        let _ = reply.send(self.read_notifications(ids.as_deref()).await);
-                    }
+                    Some(EngineCmd::Heard(e)) => self.heard_failure(&e),
                     Some(EngineCmd::Follow { space, file, reply }) => {
                         if self.follow(space.as_deref(), &file).is_none() && self.can_cycle() {
                             let _ = self.poll_and_maybe_cycle().await;

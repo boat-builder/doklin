@@ -131,7 +131,7 @@ for (const theme of ["light", "dark"]) {
   /* The list. */
   await page.click('[aria-label="List"]');
   await page.waitForSelector('[data-testid="drive-list"]');
-  step(`${theme}: the list's columns`, (await text(page, ".drive-lrow.is-head")).replace(/\s+/g, " ") === "Name Version Size Updated By");
+  step(`${theme}: the list's columns`, (await text(page, ".drive-lrow.is-head")).replace(/\s+/g, " ") === "Name Tags Version Size Updated By");
   step(`${theme}: an agent is named with its person`, (await text(page, item("launch-banner.png"))).includes("Claude, Maya’s agent"));
   await shot(page, tag("list"));
   await page.click('[aria-label="Grid"]');

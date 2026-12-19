@@ -72,7 +72,7 @@ struct BoardView: View {
                 filling = fillingNext
                 fillingNext = nil
             } content: {
-                NewTagSheet(list: workspace.tagList, forNote: false) { def, _ in
+                NewTagSheet(list: workspace.tagList, forNote: false, choiceOnly: true) { def, _, _ in
                     if let failed = await workspace.createTag(def, value: nil, on: nil) { return failed }
                     fillingNext = model.fill(by: def)
                     if fillingNext == nil { await model.group(by: def.name) }
@@ -111,14 +111,17 @@ struct BoardView: View {
         case .unreadable:
             said("This folder’s boards.json isn’t one Doklin can read, so it shows as a folder.", symbol: "exclamationmark.triangle")
         case .noTag(let tag):
-            let tags = workspace.tagList
+            // A board's columns are a tag's values: a date tag has none.
+            let tags = workspace.tagList.filter(\.isChoice)
+            let named = workspace.tag(named: tag)
             ContentUnavailableView {
                 Label("No columns", systemImage: "rectangle.split.3x1")
             } description: {
                 Text(
-                    tags.isEmpty
-                        ? "The tag list has no tag called “\(tag)”, so there are no columns. Make a tag to group the notes by."
-                        : "The tag list has no tag called “\(tag)” any more. Pick another to group the notes by."
+                    named.map { "\($0.name) has no values to make columns of. Pick another tag to group the notes by." }
+                        ?? (tags.isEmpty
+                            ? "The tag list has no tag called “\(tag)”, so there are no columns. Make a tag to group the notes by."
+                            : "The tag list has no tag called “\(tag)” any more. Pick another to group the notes by.")
                 )
             } actions: {
                 if model.mayChange {
@@ -209,10 +212,10 @@ struct BoardView: View {
         .accessibilityIdentifier("board-menu")
     }
 
-    /// *Group by ▸*: the list's tags, the board's checked.
+    /// *Group by ▸*: the list's tags of values, the board's checked.
     private var groupBy: some View {
         Menu {
-            ForEach(workspace.tagList, id: \.name) { tag in
+            ForEach(workspace.tagList.filter(\.isChoice), id: \.name) { tag in
                 Button {
                     group(by: tag)
                 } label: {

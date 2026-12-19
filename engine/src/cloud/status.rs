@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::manifest::{SpaceKind, Unread};
 use super::pace::{Cause, Mode, Plan};
 use super::remote::{AgentRecord, DeviceRecord, InviteRecord, MemberRecord, NotificationKind, WorkspaceRecord};
-use super::tags::TagDef;
+use super::tags::{facts_of, DocFacts, FileFacts, TagDef};
 
 /// `StatusList<CloudStatus>` — the whole model, on every change.
 pub const EV_STATUS: &str = "cloud-status";
@@ -316,6 +316,12 @@ pub struct RecentFile {
     pub rev: u64,
     /// The space it is in; null for the shared workspace.
     pub section: Option<String>,
+    /// When it was made and by whom, as the domain keeps them (a move
+    /// between sections keeps them); for one made here that no list carries
+    /// yet, its time on disk and this device's person. Null each for a file
+    /// from before the domain kept them.
+    pub made: Option<u64>,
+    pub made_by: Option<String>,
 }
 
 /// `cloud_documents`: a document of the workspace on this device, in any
@@ -359,6 +365,34 @@ pub fn documents_of(files: impl IntoIterator<Item = WorkspaceDocument>) -> Vec<W
         })
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// `cloud_facts`: each document's automatic tags as this device holds
+/// them (`facts_of`, tags.rs), under the path of every file it is made of
+/// — a note's markdown and its html rendition are one document, made when
+/// the first was and changed when the last was. A browser groups its own
+/// (`facts`, src/web/workspace.ts — change both).
+pub fn facts_by_file(files: impl IntoIterator<Item = RecentFile>) -> BTreeMap<String, DocFacts> {
+    const EXTENSIONS: [&str; 5] = [".md", ".markdown", ".mdown", ".mkd", ".html"];
+    let mut documents: BTreeMap<String, Vec<RecentFile>> = BTreeMap::new();
+    for f in files {
+        let lower = f.path.to_lowercase();
+        let Some(ext) = EXTENSIONS.iter().find(|ext| lower.ends_with(*ext)) else { continue };
+        documents.entry(lower[..lower.len() - ext.len()].to_string()).or_default().push(f);
+    }
+    let mut out = BTreeMap::new();
+    for files in documents.into_values() {
+        let facts = facts_of(
+            &files
+                .iter()
+                .map(|f| FileFacts { made: f.made, made_by: f.made_by.clone(), mtime: Some(f.mtime), by: Some(f.by.clone()) })
+                .collect::<Vec<_>>(),
+        );
+        for f in files {
+            out.insert(f.path, facts.clone());
+        }
+    }
     out
 }
 

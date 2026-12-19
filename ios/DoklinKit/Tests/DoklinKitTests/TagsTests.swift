@@ -31,13 +31,44 @@ final class TagsTests: XCTestCase {
     private func string(_ value: Any?) -> String? { value as? String }
 
     private func def(_ value: [String: Any]) -> TagDef {
-        TagDef(name: value["name"] as! String, values: value["values"] as! [String], desc: value["desc"] as? String)
+        TagDef(
+            name: value["name"] as! String, values: value["values"] as! [String], desc: value["desc"] as? String,
+            kind: (value["kind"] as? String).map(TagKind.init(rawValue:))
+        )
+    }
+
+    /// The fixture's day, which a query's words are read on.
+    private var today: Day {
+        let t = Self.fixture["today"] as! [String: Int]
+        return Day(year: t["year"]!, month: t["month"]!, day: t["day"]!)
     }
 
     private func defs(_ value: Any?) -> [TagDef] { (value as? [[String: Any]] ?? []).map(def) }
 
     private func filters(_ value: Any?) -> [TagFilter] {
-        (value as? [[String: Any]] ?? []).map { TagFilter(name: $0["name"] as! String, value: $0["value"] as? String) }
+        (value as? [[String: Any]] ?? []).map {
+            TagFilter(
+                name: $0["name"] as! String, value: $0["value"] as? String, op: ($0["op"] as? String).map { TagCompare(rawValue: $0)! },
+                person: $0["person"] as? String,
+                span: ($0["span"] as? [NSNumber]).map { DaySpan(start: $0[0].int64Value, next: $0[1].int64Value) }
+            )
+        }
+    }
+
+    private func int(_ value: Any?) -> Int64? { (value as? NSNumber)?.int64Value }
+
+    private func facts(_ value: Any?) -> DocFacts? {
+        guard let f = value as? [String: Any] else { return nil }
+        return DocFacts(created: int(f["created"]), createdBy: f["createdBy"] as? String, edited: int(f["edited"]), editedBy: f["editedBy"] as? String)
+    }
+
+    private func records(_ value: Any?) -> [PersonRecord] {
+        (value as? [[String: Any]] ?? []).map { PersonRecord(id: JSString($0["id"] as! String), member: JSString($0["member"] as! String)) }
+    }
+
+    private func person(_ value: Any?) -> MentionPerson? {
+        guard let p = value as? [String: Any] else { return nil }
+        return MentionPerson(id: p["id"] as! String, name: p["name"] as! String, gone: p["gone"] as! Bool)
     }
 
     func testKeyedLines() {
@@ -51,7 +82,67 @@ final class TagsTests: XCTestCase {
     func testMatches() {
         for c in cases("match") {
             let text = string(c["text"])!
-            XCTAssertEqual(Tags.matches(text, filters(c["filters"])), c["matches"] as? Bool, "match \(c["filters"] ?? "") in \(text.debugDescription)")
+            XCTAssertEqual(
+                Tags.matches(text, filters(c["filters"]), records: records(c["records"]), facts: facts(c["facts"])), c["matches"] as? Bool,
+                "match \(c["filters"] ?? "") in \(text.debugDescription)"
+            )
+        }
+    }
+
+    // A document's four automatic tags from its files' rows, and what a
+    // filter of one finds.
+    func testADocumentsFactsAndTheirFilters() {
+        for c in cases("facts") {
+            let files = (c["files"] as! [[String: Any]]).map {
+                FileFacts(made: int($0["made"]), madeBy: $0["madeBy"] as? String, mtime: int($0["mtime"]), by: $0["by"] as? String)
+            }
+            XCTAssertEqual(Tags.factsOf(files), facts(c["facts"]), "facts of \(c["files"] ?? "")")
+        }
+        for c in cases("auto") {
+            XCTAssertEqual(
+                Tags.factsHold(facts(c["facts"]), filters([c["filter"]!])[0]), c["holds"] as? Bool,
+                "\(c["filter"] ?? "") of \(c["facts"] ?? "nothing")"
+            )
+        }
+        // A day's span here begins at its midnight and ends at the next.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let span = Tags.localSpan(Day(year: 2026, month: 12, day: 16), calendar: calendar)
+        XCTAssertEqual(span, DaySpan(start: 1_797_359_400_000, next: 1_797_445_800_000))
+        let spanned = Tags.withSpans(
+            [TagFilter(name: "edited", value: "2026-12-16", op: .before), TagFilter(name: "Due", value: "2026-12-16"), TagFilter(name: "Created", value: "soon")],
+            spanOf: { Tags.localSpan($0, calendar: calendar) }
+        )
+        XCTAssertEqual(spanned.map(\.span), [span, nil, nil])
+    }
+
+    // Whom a note's person tags name, and the mentions a save keeps their
+    // records by. (Who is newly put in one is the engine's to count.)
+    func testPeopleInTags() {
+        for c in cases("people") {
+            let text = string(c["text"])!
+            let list = defs(c["list"])
+            let lines = Tags.personLines(text, list: list)
+            XCTAssertEqual(lines.map(\.tag), (c["lines"] as! [[String: String]]).map { $0["tag"]! }, "lines of \(text.debugDescription)")
+            XCTAssertEqual(lines.map(\.name), (c["lines"] as! [[String: String]]).map { $0["name"]! }, "names in \(text.debugDescription)")
+            XCTAssertEqual(Tags.personTagMentions(text, list: list), c["mentions"] as! [String], "mentions of \(text.debugDescription)")
+            XCTAssertEqual(
+                Tags.taggedPeople(text, list: list, records: records(c["records"])), c["tagged"] as! [String: String],
+                "tagged in \(text.debugDescription)"
+            )
+        }
+    }
+
+    func testWhomAFilterOfAPersonAsksFor() {
+        for c in cases("who") {
+            let people = (c["people"] as! [Any]).compactMap(person)
+            XCTAssertEqual(
+                Tags.personFilters(
+                    filters(c["filters"]), list: defs(c["list"]), people: people, me: person(c["me"]),
+                    agents: (c["agents"] as? [Any] ?? []).compactMap(person)
+                ), filters(c["out"]),
+                "who \(c["filters"] ?? "") asks for"
+            )
         }
     }
 
@@ -109,6 +200,40 @@ final class TagsTests: XCTestCase {
         }
     }
 
+    /// What a filter asks for that no note can hold, said as the domain says
+    /// it to an agent (cloud-worker/src/tagList.ts reads src/tags.ts's).
+    func testAFilterThatAsksForNothing() {
+        let due = TagDef(name: "due", values: [], kind: .date)
+        let status = TagDef(name: "status", values: ["Done"])
+        XCTAssertNil(Tags.filterProblem(due, TagFilter(name: "due", value: "2026-12-20", op: .before)))
+        XCTAssertEqual(Tags.filterProblem(status, TagFilter(name: "status", value: "Done", op: .before)), "status is not a date: only = and != ask for its values.")
+        XCTAssertNil(Tags.filterProblem(status, TagFilter(name: "status", value: "Done", op: .other)))
+        XCTAssertEqual(
+            Tags.filterProblem(due, TagFilter(name: "due", value: "soon")),
+            "due takes a day, as 2026-12-20, today, tomorrow, friday or \"dec 20\": \"soon\" is none."
+        )
+        XCTAssertEqual(Tags.filterProblem(due, TagFilter(name: "due", value: nil, op: .other)), "due!= needs a value after it.")
+        // An automatic tag is every document's, listed or not.
+        XCTAssertEqual(Tags.tagNamed("edited BY", list: []), TagDef(name: "Edited by", values: [], kind: .editedBy))
+        XCTAssertNil(Tags.tagNamed("updated", list: []))
+        XCTAssertNil(Tags.noteTag(TagDef(name: "Edited", values: [], kind: .edited), value: "yesterday"))
+        // A chip says a day as the Mac's does (dates-fixture's `short`).
+        let today = Day(year: 2026, month: 12, day: 16)
+        XCTAssertEqual(Tags.shown(due, NoteTag(name: "due", value: "2026-12-20", known: true), today: today), "Dec 20")
+        XCTAssertEqual(Tags.shown(due, NoteTag(name: "due", value: "next week", known: false), today: today), "next week")
+        XCTAssertEqual(Tags.shown(status, NoteTag(name: "status", value: "2026-12-20", known: false), today: today), "2026-12-20")
+        XCTAssertEqual(Dates.day(of: Dates.date(of: today)), today)
+    }
+
+    /// A list's kind is kept as the engine keeps it: one this app doesn't
+    /// know reads, and writes back, as it was.
+    func testAKindIsKeptAsWritten() throws {
+        let read = try JSONDecoder().decode([TagDef].self, from: Data(#"[{"name":"due","values":[],"kind":"date"},{"name":"s","values":["a"]},{"name":"x","values":[],"kind":"later"}]"#.utf8))
+        XCTAssertEqual(read.map(\.kind), [.date, nil, TagKind(rawValue: "later")])
+        let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(read)) as! [[String: Any]]
+        XCTAssertEqual(back.map { $0["kind"] as? String }, ["date", nil, "later"])
+    }
+
     /// The limits are src/tags.ts's, which the engine reads too.
     func testTheLimitsAreTheMacs() throws {
         let source = try String(contentsOf: Self.repo.appendingPathComponent("src/tags.ts"), encoding: .utf8)
@@ -123,7 +248,7 @@ final class TagsTests: XCTestCase {
     func testSearchQuery() {
         for c in cases("query") {
             let q = string(c["q"])!
-            let got = Tags.searchQuery(q, list: defs(c["list"]))
+            let got = Tags.searchQuery(q, list: defs(c["list"]), today: today)
             XCTAssertEqual(got.text, string(c["text"]), "query text of \(q.debugDescription)")
             XCTAssertEqual(got.tags, filters(c["tags"]), "query tags of \(q.debugDescription)")
         }
@@ -226,5 +351,60 @@ final class TaggingTests: XCTestCase {
         let search = SearchModel(workspace: workspace)
         await search.run("owner:Ada")
         XCTAssertEqual(search.query, "owner:Ada", "a name the list doesn't have is words")
+    }
+
+    // The automatic tags narrow a search by each document's facts, a page's
+    // too, and the results carry them, to be put in order by them.
+    func testTheAutomaticTagsNarrowASearchAndOrderIt() throws {
+        try put("Library/a.md", "---\nstatus: Doing\n---\nThe heron.\n")
+        try put("Library/b.md", "The heron.\n")
+        try put("Library/heron.html", "<p>A page, found by its name.</p>")
+        try put("Library/old.md", "The heron.\n")
+        let facts: [String: DocFacts] = [
+            "Library/a.md": DocFacts(created: 1000, createdBy: "m-1", edited: 5000, editedBy: "a-2"),
+            "Library/b.md": DocFacts(created: 2000, createdBy: "m-2", edited: 3000, editedBy: "m-2"),
+            "Library/heron.html": DocFacts(created: 1500, createdBy: "m-1", edited: 4000, editedBy: "m-1"),
+        ]
+        let files = workspace.files
+        let byMaya = [TagFilter(name: "Created by", value: "Maya Chen", person: "m-1")]
+        XCTAssertEqual(files.search("", in: ["Library"], tags: byMaya, facts: facts).map(\.path), ["Library/a.md", "Library/heron.html"])
+        let span = DaySpan(start: 2500, next: 4500)
+        let editedThen = [TagFilter(name: "edited", value: "2026-12-16", span: span)]
+        XCTAssertEqual(files.search("", in: ["Library"], tags: editedThen, facts: facts).map(\.path), ["Library/b.md", "Library/heron.html"])
+        let both = byMaya + [TagFilter(name: "status", value: "Doing")]
+        XCTAssertEqual(files.search("", in: ["Library"], tags: both, facts: facts).map(\.path), ["Library/a.md"], "a page has no lines")
+
+        let found = files.search("heron", in: ["Library"], facts: facts)
+        XCTAssertEqual(found.first { $0.path == "Library/a.md" }?.facts, facts["Library/a.md"])
+        XCTAssertNil(found.first { $0.path == "Library/old.md" }?.facts)
+        XCTAssertEqual(SearchOrder.editedNew.sorted(found).map(\.path), ["Library/a.md", "Library/heron.html", "Library/b.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.createdOld.sorted(found).map(\.path), ["Library/a.md", "Library/heron.html", "Library/b.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.createdNew.sorted(found).map(\.path), ["Library/b.md", "Library/heron.html", "Library/a.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.found.sorted(found), found)
+    }
+
+    // What a chip, a result and Info say of a document's facts.
+    func testTheFactsInWords() {
+        workspace.directory = [
+            DirectoryPerson(id: "m-1", name: "Maya Chen", person: nil),
+            DirectoryPerson(id: "a-2", name: "Scout", person: "m-1"),
+        ]
+        let now = 10 * 24 * 3600 * 1000
+        let facts = DocFacts(created: 1000, createdBy: "m-1", edited: Int64(now - 3 * 3600 * 1000), editedBy: "a-2")
+        XCTAssertEqual(FactWords.chip(.edited, facts, workspace: workspace, now: now), "3 h ago")
+        XCTAssertEqual(FactWords.chip(.createdBy, facts, workspace: workspace, now: now), "Maya Chen")
+        XCTAssertEqual(FactWords.chip(.editedBy, facts, workspace: workspace, now: now), "Maya’s Scout")
+        XCTAssertEqual(FactWords.chip(.editedBy, nil, workspace: workspace, now: now), nil)
+        XCTAssertEqual(FactWords.line(facts, created: false, workspace: workspace, now: now), "Edited 3 h ago by Maya’s Scout")
+        XCTAssertEqual(FactWords.info(facts, created: false, workspace: workspace, now: now)?.sub, "3 h ago · by Maya’s Scout")
+        let unknown = DocFacts(created: nil, createdBy: nil, edited: 5, editedBy: nil)
+        XCTAssertNil(FactWords.line(unknown, created: true, workspace: workspace, now: now))
+        XCTAssertEqual(FactWords.line(unknown, created: false, workspace: workspace, now: now)?.hasPrefix("Edited "), true)
+        // Another year's day says its year.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let dec16 = 1_797_379_200_000
+        XCTAssertFalse(Clock.agoOrDay(dec16 - 40 * 24 * 3600 * 1000, now: dec16, calendar: calendar).contains("2026"))
+        XCTAssertTrue(Clock.agoOrDay(dec16 - 400 * 24 * 3600 * 1000, now: dec16, calendar: calendar).contains("2025"))
     }
 }

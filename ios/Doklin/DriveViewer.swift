@@ -13,7 +13,8 @@ import UIKit
 ///
 /// A link pinned to a version opens on that version (`pinned`), as its row
 /// in Details does; a mention in a comment on the file opens with the
-/// Comments half showing (`comments`).
+/// Comments half showing (`comments`), a person tag set on it with the
+/// Details half (`details`).
 ///
 /// What a stage shows is `DriveViewerStage`; every byte comes through the
 /// engine (`DriveClient`), but for a video, which the system's player plays
@@ -49,13 +50,20 @@ struct DriveViewer: View {
     private let pinned: Int?
     /// Open with the Comments half showing: what a Drive mention asks.
     private let comments: Bool
+    /// Open with the Details half showing: what a person tag set on the
+    /// file asks.
+    private let details: Bool
 
-    init(workspace: Workspace, files: [DriveFile], start: Int, folderName: String, pinned: Int? = nil, comments: Bool = false) {
+    init(
+        workspace: Workspace, files: [DriveFile], start: Int, folderName: String, pinned: Int? = nil, comments: Bool = false,
+        details: Bool = false
+    ) {
         _model = State(initialValue: DriveViewerModel(workspace: workspace, files: files, start: start))
         _side = State(initialValue: comments ? .comments : .details)
         self.folderName = folderName
         self.pinned = pinned
         self.comments = comments
+        self.details = details
     }
 
     private var workspace: Workspace { model.workspace }
@@ -102,7 +110,7 @@ struct DriveViewer: View {
             // A folder emptied meanwhile has nothing to show.
             if model.files.isEmpty { dismiss() }
             model.turned()
-            if comments { raise(.comments) }
+            if comments { raise(.comments) } else if details { raise(.details) }
             if let pinned { await model.pin(pinned) }
             if workspace.directory.isEmpty { await workspace.loadDirectory() }
         }
@@ -456,6 +464,12 @@ struct DriveViewer: View {
                 model.changed(made)
                 if let from { model.notes.show(DriveWords.noteMadeCurrent(made.name, made.version, from)) }
             },
+            described: { model.described($0) },
+            writing: { writing in
+                // The keyboard takes half the screen: the sheet stands tall
+                // while the description is written.
+                if writing, !regular { detent = .large }
+            },
             deleted: { deleted($0) },
             said: { words, tone in model.notes.show(words, tone: tone) },
             openDocument: { path in shell?.openFromDrive(path) }
@@ -778,6 +792,15 @@ final class DriveViewerModel {
         files[at] = file
         if older?.file == file.id { older = nil }
         if touch { workspace.drive.touched() }
+    }
+
+    /// The file's row with a new description or new tags: no version moved,
+    /// so an older one looked at stays on screen. The folder under the
+    /// viewer reads itself again.
+    func described(_ file: DriveFile) {
+        guard let at = files.firstIndex(where: { $0.id == file.id }) else { return }
+        files[at] = file
+        workspace.drive.touched()
     }
 
     /// Take a deleted file out. Answers where it was.

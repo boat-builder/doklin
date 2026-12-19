@@ -17,6 +17,7 @@
 import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
 import {
+  NOBODY,
   FOLDER_COLS,
   TOO_MANY_FOLDERS,
   driveFailed,
@@ -45,6 +46,7 @@ import {
   type FolderRow,
   type TrailRow,
 } from "./driveFiles";
+import { textRow } from "./driveTags";
 import { extOf } from "./driveTypes";
 import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, MAX_PATH_DEPTH } from "./layout";
 import { DRIVE_MAX_FOLDERS, DRIVE_PAGE_ROWS } from "./limits";
@@ -295,7 +297,7 @@ export async function remakeAbove(db: D1Database, section: DriveSection, caller:
     let name = above.name;
     if (made === 0) {
       // The first one made goes into a folder that is there: a file may hold its name.
-      if (await fileByName(db, section, { id: "", person: null }, at, name)) name = await keepBothName(db, section, at, name);
+      if (await fileByName(db, section, NOBODY, at, name)) name = await keepBothName(db, section, at, name);
       writes.push(...folderGuard(db, section, at), nameGuard(db, section, at, name));
     }
     const id = newFolderId();
@@ -386,6 +388,7 @@ export async function restoreFile(
               WHERE space_id = ?1 AND id = ?2`,
           )
           .bind(section.space, id, to.folder, name, file.name_key, file.ext, caller.id, now),
+        ...(name === row.name ? [] : [textRow(db, section.space, id, name, row.description)]),
         ...(took === null ? [] : [restRead(db, section, took)]),
       ]);
       return answer(took === null ? 0 : countOf(results.at(-1)));

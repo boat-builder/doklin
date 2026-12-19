@@ -16,6 +16,9 @@
 //                                    path, the Drive shares sitting there never descended into; dir
 //                                    "" is {dir, sections}; `Shared with me` its shares; `deleted` a
 //                                    section's Recently deleted
+//   GET  ls?dir=&where=…&kind=&type=&sort=[&deep=1][&after=]   {dir, where, folders?, files, next?}:
+//                                    the files the Drive's search finds there (driveTags.ts), files only
+//                                    but with `sort` alone; dir "" the whole Drive
 //   GET  info?path=[&v=<n>][&after=<n>]   {file, versions (20, newest first), next?, usedIn,
 //                                    usedInMore?, links, link}: `after` is the page before's `next`;
 //                                    usedIn the documents its person can open that link to it, and
@@ -40,6 +43,9 @@
 //   POST restore                     {path} | {id}, dryRun? → {kind, path, renamedFrom?, rest?}
 //   POST current                     {path, version, ifRev, dryRun?} → {file}; a dry run the file as
 //                                    it would be
+//   POST tag                         {path, set: {<tag>: value | null}, today?, dryRun?} → {path, tags,
+//                                    set, removed, told?}: held to the list as a note's (driveTags.ts)
+//   POST describe                    {path, description, dryRun?} → {path, description}
 //   DELETE link?path=&id=[&dry=1]    {removed: id, path}: a download link revoked
 //   read:
 //   GET  comments?path=              {path, threads}: its comment threads, oldest first, each `by`
@@ -79,6 +85,7 @@ import {
   nameOf,
   namesFor,
   notFound,
+  SOMEBODY,
   shareSpot,
   takenRefusal,
   toFile,
@@ -93,6 +100,20 @@ import {
   type FolderRow,
 } from "./driveFiles";
 import { DRIVE_LINK_ID_RE, listLinks, makeLink, revokeLink } from "./driveLinks";
+import {
+  askFor,
+  asksSomething,
+  describeFile,
+  saidFilter,
+  searchDrive,
+  setTags,
+  type DriveAsk,
+  type DriveFoundFile,
+  type DriveScope,
+} from "./driveTags";
+import { DRIVE_PAGE_ROWS } from "./limits";
+import { readTagList } from "./tagList";
+import type { TagDef } from "../../src/tags";
 import { listThreads, peopleOf, resolveThread, writeComment } from "./driveComments";
 import { moveFile, moveFolder } from "./driveMoves";
 import { agentUsedIn, driveWords, usedInOf, wordsAfterRename } from "./driveUsedIn";
@@ -113,7 +134,14 @@ const badBody = (): Refusal => new Refusal(400, "invalid json body");
 /** How many versions `info` lists. */
 const INFO_VERSIONS = 20;
 
-const callerOf = (c: Call): DriveCaller => ({ id: c.who.id, person: null });
+/** The tag list a request's files are shown by, read once before its
+ *  handler runs (`driveRoute`). */
+const tagLists = new WeakMap<Call, readonly TagDef[]>();
+
+const callerOf = (c: Call): DriveCaller => ({ id: c.who.id, person: null, tags: tagLists.get(c) ?? [] });
+
+/** Whom `me` names for an agent: its person; a workspace agent's is nobody. */
+const meOf = (c: Call): string | null => (c.auth.agent?.workspace ? null : c.auth.memberId);
 
 /** A path as an agent typed it: its section's Drive, the names after it,
  *  and the section at its top, which says who sees what is there — null for
@@ -379,6 +407,8 @@ const nameOfPath = (path: string): string => path.replace(/\/+$/, "").split("/")
 
 async function getLs(c: Call): Promise<Response | Refusal> {
   const dir = (c.url.searchParams.get("dir") ?? "").replace(/^\/+|\/+$/g, "");
+  const q = c.url.searchParams;
+  if (["where", "kind", "type", "sort"].some((k) => q.has(k)) && q.get("deleted") !== "1") return filteredLs(c, dir);
   // The workspace itself: the sections that have a Drive, as the documents'
   // tree names them, and Shared with me while it holds a Drive share.
   if (dir === "") {
@@ -447,6 +477,147 @@ async function getLs(c: Call): Promise<Response | Refusal> {
     ...(shares ? { shares: shares.map((s) => shareAnswer(s, `${base}${s.name}`)) } : {}),
     ...(listing.next === undefined ? {} : { next: listing.next }),
   });
+}
+
+/** Where an agent's search of the Drive looks: `dir` "" every section
+ *  with a Drive it opens, `Shared with me` what is shared with its person,
+ *  else the folder `dir` names (`deep`: and everything beneath it). Null
+ *  for a path that is no folder of the Drive. */
+async function scopeOf(c: Call, dir: string, deep: boolean): Promise<{ scope: DriveScope; at: Typed | null; base: string } | Refusal | null> {
+  if (dir === "" || same(dir, SHARED_FOLDER)) {
+    const shared = (await c.places.driveShared()).map((s) => s.share.id);
+    const drives = dir === "" ? await c.places.drives() : [];
+    if (drives === null) return new Refusal(503, "this domain's database is not answering — try again in a moment");
+    return { scope: { roots: [...drives.map((d) => d.space), ...shared], member: "" }, at: null, base: dir };
+  }
+  const at = await typed(c, dir);
+  if (at instanceof Refusal) return at.status === 404 ? null : at;
+  const db = await dbOf(c.env);
+  const { trail, rest } = await walk(db, at.section, at.names);
+  if (rest.length > 0) return null;
+  return { scope: { space: at.section.space, folder: trail.at(-1)?.id ?? "", deep }, at, base: pathIn(at.section, trail, "").replace(/\/$/, "") };
+}
+
+/** The files a search found, as an agent is answered them: each at its
+ *  path, the section it is in named as the agent names it, with the names
+ *  of who made it and who changed it last. */
+async function foundAnswers(c: Call, db: D1Database, found: readonly DriveFoundFile[], near: DriveSection | null): Promise<Record<string, unknown>[]> {
+  const caller = callerOf(c);
+  const sections = new Map<string, DriveSection | null>(near ? [[near.space, near]] : []);
+  for (const f of found) if (!sections.has(f.row.space_id)) sections.set(f.row.space_id, await sectionOf(c, f.row.space_id));
+  const names = await namesFor(db, found.flatMap((f) => [f.row.by_id, f.row.created_by]));
+  return found.flatMap((f) => {
+    const section = sections.get(f.row.space_id);
+    if (!section) return [];
+    return [
+      {
+        ...fileAnswer(f.row, pathIn(section, f.trail, f.row.name), names, caller),
+        ...(f.inName ? { inName: true } : {}),
+        ...(f.line !== null ? { line: f.line } : {}),
+      },
+    ];
+  });
+}
+
+/** `ls` with `where`, `kind`, `type` or `sort`: the files of `dir` the
+ *  Drive's search finds, `DRIVE_PAGE_ROWS` a page; with `sort` alone the
+ *  folders too, on the first page. */
+async function filteredLs(c: Call, dir: string): Promise<Response | Refusal> {
+  const q = c.url.searchParams;
+  const deep = q.get("deep") === "1";
+  const asked = await askFor(c.env, c.auth, q, "where", callerOf(c).tags);
+  if (asked instanceof Refusal) return asked;
+  const after = cursorOf(c.url);
+  const ask = { ...asked, limit: DRIVE_PAGE_ROWS, after };
+  const at = await scopeOf(c, dir, deep);
+  if (at instanceof Refusal) return at;
+  if (at === null) return new Refusal(404, `${dir} is no folder of the Drive. See what is with doklin drive ls.`);
+  const db = await dbOf(c.env);
+  const page = await searchDrive(db, at.scope, ask, "");
+  const files = await foundAnswers(c, db, page.found, at.at?.section ?? null);
+  // With `sort` alone it is a listing, in an order: its folders too.
+  const sortOnly = !asksSomething(ask);
+  let folders: Record<string, unknown>[] | null = null;
+  if (sortOnly && after === 0 && at.at && "space" in at.scope) {
+    const section = at.at.section;
+    const folder = at.scope.folder;
+    const rows = deep
+      ? (await foldersBeneath(db, section, folder)).map((f) => ({ row: f as FolderRow, path: `${at.base}/${f.path}` }))
+      : ((await listFolder(db, section, callerOf(c), folder, null)) as { folders?: FolderRow[] }).folders?.map((f) => ({ row: f, path: `${at.base}/${f.name}` })) ?? [];
+    const names = await namesFor(db, rows.map((r) => r.row.by_id));
+    folders = rows.map((r) => folderAnswer(r.row, r.path, names));
+  }
+  return json({
+    dir: at.base,
+    where: ask.filters.map(saidFilter),
+    ...(folders ? { folders } : {}),
+    files,
+    ...(page.more > 0 ? { next: after + page.found.length } : {}),
+  });
+}
+
+/**
+ * The Drive's part of the documents' `GET search` (agentDocs.ts): what the
+ * Drive's search finds in `dir` and beneath it, as an agent is answered
+ * it, and how many more there are. A `dir` that is no folder of the Drive
+ * finds nothing.
+ */
+export async function searchForAgent(c: Call, dir: string, ask: DriveAsk): Promise<{ drive: Record<string, unknown>[]; driveMore: number } | Refusal> {
+  tagLists.set(c, await readTagList(c.env));
+  const at = await scopeOf(c, dir, true);
+  if (at instanceof Refusal) return at;
+  if (at === null) return { drive: [], driveMore: 0 };
+  const db = await dbOf(c.env);
+  const page = await searchDrive(db, at.scope, ask, "");
+  return { drive: await foundAnswers(c, db, page.found, at.at?.section ?? null), driveMore: page.more };
+}
+
+/* ---------- Tags and a description (driveTags.ts) ---------- */
+
+async function postTag(c: Call): Promise<Response | Refusal> {
+  const body = await readJsonObject(c.request);
+  if (!body) return badBody();
+  const raw = body.set;
+  const asked = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? Object.entries(raw as Record<string, unknown>) : [];
+  if (asked.length === 0 || asked.some(([, v]) => v !== null && typeof v !== "string")) {
+    return new Refusal(400, "set is {<tag>: value} — a value from the list, or null to remove the tag");
+  }
+  const at = await typed(c, body.path);
+  if (at instanceof Refusal) return at;
+  const db = await dbOf(c.env);
+  const caller = callerOf(c);
+  const found = await findFile(db, at, caller);
+  if (found instanceof Refusal) return found;
+  const dry = body.dryRun === true;
+  const set = asked.map(([name, value]) => ({ name, value: value as string | null }));
+  const done = await setTags(c.env, db, at.section, caller, found.file.id, set, { today: body.today, me: meOf(c), dry });
+  if (done instanceof Refusal) return done;
+  if (done.toldIds.length > 0) await pushAfter(c, { actor: caller.id, ids: done.toldIds });
+  const names = done.told.length > 0 ? await namesFor(db, done.told) : new Map<string, string>();
+  return json({
+    path: pathIn(at.section, found.trail, found.file.name),
+    tags: toFile(done.file, caller).tags,
+    set: done.set,
+    removed: done.removed,
+    ...(done.told.length > 0 ? { told: done.told.map((id) => names.get(id) ?? SOMEBODY) } : {}),
+    ...(dry ? { dryRun: true } : {}),
+  });
+}
+
+async function postDescribe(c: Call): Promise<Response | Refusal> {
+  const body = await readJsonObject(c.request);
+  if (!body) return badBody();
+  if (typeof body.description !== "string") return new Refusal(400, 'Say what the file is: {path, description}, "" to clear it.');
+  const at = await typed(c, body.path);
+  if (at instanceof Refusal) return at;
+  const db = await dbOf(c.env);
+  const caller = callerOf(c);
+  const found = await findFile(db, at, caller);
+  if (found instanceof Refusal) return found;
+  const dry = body.dryRun === true;
+  const done = await describeFile(db, at.section, caller, found.file.id, body.description, dry);
+  if (done instanceof Refusal) return done;
+  return json({ path: pathIn(at.section, found.trail, found.file.name), description: done.description, ...(dry ? { dryRun: true } : {}) });
 }
 
 async function getInfo(c: Call): Promise<Response | Refusal> {
@@ -992,6 +1163,9 @@ const ROUTES: Record<string, Partial<Record<string, [Scope, Handler]>>> = {
   item: { DELETE: ["edit", deleteItem] },
   restore: { POST: ["edit", postRestore] },
   current: { POST: ["edit", postCurrent] },
+  // Tagging and describing a file is no edit of it, but a change all the same.
+  tag: { POST: ["edit", postTag] },
+  describe: { POST: ["edit", postDescribe] },
   // Reading comments needs `read`; writing and resolving them, `comment`.
   comments: { GET: ["read", getComments], POST: ["comment", postComment] },
 };
@@ -1029,6 +1203,8 @@ export function driveRoute(method: string, rest: readonly string[]): [Scope, (c:
   return [
     scope,
     async (c) => {
+      // The list a file's tags are shown by, for whatever may answer a file.
+      if (rest[0] !== "get" && !(rest[0] === "uploads" && rest[2] === "parts")) tagLists.set(c, await readTagList(c.env));
       const answer = await handler(c, rest);
       return answer instanceof Refusal ? refuse(answer) : answer;
     },

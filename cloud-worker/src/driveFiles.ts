@@ -12,11 +12,13 @@ import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
 import { randomHex } from "./crypto";
 import { THUMB_COLS, copyWrite, thumbOf, type ThumbCols } from "./driveThumbs";
+import { textRow } from "./driveTags";
 import { extOf, typeOf } from "./driveTypes";
 import { failedOn } from "./files";
 import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MAX_PATH_DEPTH, MAX_PATH_LEN, MY_FILES_FOLDER, validItemName } from "./layout";
 import { DRIVE_MAX_FOLDERS, DRIVE_PAGE_ROWS } from "./limits";
-import type { DriveCurrent, DriveFile, DriveFolder, DriveVersion } from "./wire";
+import type { DriveCurrent, DriveFile, DriveFolder, DriveTag, DriveVersion } from "./wire";
+import { noteTagOf, type TagDef } from "../../src/tags";
 
 /** A section's Drive: `space` is "" for Library, `name` what its top goes by.
  *  A Drive share's (driveShares.ts) says it is one (`shared`), and a shared
@@ -42,8 +44,12 @@ export const LIBRARY_DRIVE: DriveSection = { space: "", name: LIBRARY_FOLDER };
 
 /** Who is asking: `id` signs what they change (a member's id, or an
  *  agent's); `person` is whose *seen* it is, null for an agent, which has
- *  none. */
-export type DriveCaller = { id: string; person: string | null };
+ *  none; `tags` the workspace's tag list, which a file's rows of `tags` are
+ *  shown by (`toFile`): read once a request, by whatever answers a file. */
+export type DriveCaller = { id: string; person: string | null; tags: readonly TagDef[] };
+
+/** Somebody the worker reads rows for, who is answered no file. */
+export const NOBODY: DriveCaller = { id: "", person: null, tags: [] };
 
 /** A folder on the way from a section's top to something, nearest last. */
 export type Crumb = { id: string; name: string };
@@ -111,6 +117,9 @@ export type FileRow = {
   seen: number | null;
   /** Its comment threads not resolved, where the row was read with them (`FILE_READ`). */
   threads?: number;
+  /** Its rows of `tags`, as JSON [[name, value, member]] (`TAGS_COL`); absent
+   *  where the row was not read with them, as a file just made has none. */
+  tags?: string | null;
 } & ThumbCols;
 
 export type VersionRow = {
@@ -126,13 +135,19 @@ export type VersionRow = {
 
 export const FOLDER_COLS = "id, parent, name, name_key, by_id, at, placed_by, placed_at, deleted_at, deleted_by, deleted_with";
 
+/** A file's rows of the `tags` table, for `drive_files f`: what `toFile`
+ *  shows by the list. A file's tags are these rows themselves
+ *  (docs/drive-plan.md, *D1*). */
+export const TAGS_COL = `(SELECT json_group_array(json_array(g.name, g.value, g.member)) FROM tags g
+            WHERE g.space_id = f.space_id AND g.fid = f.id) AS tags`;
+
 /** A file's row with what its asker saw of it: ?1 the section, ?2 the person
  *  ('' for an agent, whom no row names). */
 export const FILE_READ = `SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
           f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, s.n AS seen,
           (SELECT COUNT(*) FROM drive_comments c INDEXED BY drive_comments_thread
             WHERE c.space_id = f.space_id AND c.file = f.id AND c.id = c.thread AND c.resolved_at IS NULL) AS threads,
-          ${THUMB_COLS}
+          ${TAGS_COL}, ${THUMB_COLS}
      FROM drive_files f
      LEFT JOIN drive_seen s ON s.member_id = ?2 AND s.space_id = f.space_id AND s.file = f.id
      LEFT JOIN drive_thumbs t ON t.space_id = f.space_id AND t.version = f.version_id`;
@@ -155,6 +170,33 @@ export const toFolder = (r: FolderRow): DriveFolder => ({
   ...(r.deleted_at === null ? {} : { deletedAt: r.deleted_at, ...(r.deleted_by === null ? {} : { deletedBy: r.deleted_by }) }),
 });
 
+/** A file's rows of `tags` as its tags: the listed ones, in the list's
+ *  order, named as the list spells them. A row whose name the list no
+ *  longer has is not shown. */
+export function tagsOf(raw: string | null | undefined, list: readonly TagDef[]): DriveTag[] {
+  if (!raw || list.length === 0) return [];
+  let rows: unknown;
+  try {
+    rows = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(rows)) return [];
+  const held = new Map<string, { value: string; member: string | null }>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || typeof row[0] !== "string" || typeof row[1] !== "string") continue;
+    held.set(row[0], { value: row[1], member: typeof row[2] === "string" ? row[2] : null });
+  }
+  const out: DriveTag[] = [];
+  for (const def of list) {
+    const row = held.get(def.name.toLowerCase());
+    const tag = row ? noteTagOf(def, row.value) : null;
+    if (!row || !tag) continue;
+    out.push(def.kind === "person" && row.member ? { ...tag, person: row.member } : tag);
+  }
+  return out;
+}
+
 export function toFile(r: FileRow, caller: DriveCaller): DriveFile {
   const type = typeOf(r.ext);
   return {
@@ -173,6 +215,7 @@ export function toFile(r: FileRow, caller: DriveCaller): DriveFile {
     createdBy: r.created_by,
     createdAt: r.created_at,
     description: r.description,
+    tags: tagsOf(r.tags, caller.tags),
     thumb: thumbOf(r.ext, r.size, r),
     ...(caller.person === null ? {} : { seen: r.seen }),
     ...(r.threads ? { threads: Number(r.threads) } : {}),
@@ -416,7 +459,7 @@ export async function filesBeneath(
        )
        SELECT f.space_id, f.id, f.folder, f.name, f.name_key, f.ext, f.n, f.version_id, f.size, f.sha256, f.by_id, f.at,
               f.created_by, f.created_at, f.description, f.placed_by, f.placed_at, f.deleted_at, f.deleted_by, f.deleted_with, NULL AS seen,
-              ${THUMB_COLS}, tree.path AS under
+              ${TAGS_COL}, ${THUMB_COLS}, tree.path AS under
          FROM tree CROSS JOIN drive_files f INDEXED BY drive_files_name ON f.space_id = ?1 AND f.folder = tree.id AND f.deleted_at IS NULL
               LEFT JOIN drive_thumbs t ON t.space_id = f.space_id AND t.version = f.version_id
         ORDER BY tree.key || f.name_key
@@ -547,7 +590,7 @@ export async function takenRefusal(
   where: string | "here",
 ): Promise<Refusal> {
   const held = await folderByName(db, section, folder, name);
-  const file = held ? null : await fileByName(db, section, { id: "", person: null }, folder, name);
+  const file = held ? null : await fileByName(db, section, NOBODY, folder, name);
   const share = held || file ? null : await shareByName(db, section, folder, name);
   const what = held ? "folder" : file ? "file" : share ? "shared item" : "file";
   const called = held?.name ?? file?.name ?? share?.name ?? name;
@@ -559,7 +602,7 @@ export async function takenRefusal(
 export async function heldByAnother(db: D1Database, section: DriveSection, folder: string, name: string, but: string): Promise<boolean> {
   const held =
     (await folderByName(db, section, folder, name))?.id ??
-    (await fileByName(db, section, { id: "", person: null }, folder, name))?.id ??
+    (await fileByName(db, section, NOBODY, folder, name))?.id ??
     (await shareByName(db, section, folder, name))?.id;
   return held !== undefined && held !== but;
 }
@@ -801,6 +844,7 @@ export async function placeFile(
           "UPDATE drive_files SET folder = ?3, name = ?4, name_key = ?5, ext = ?6, placed_by = ?7, placed_at = ?8 WHERE space_id = ?1 AND id = ?2",
         )
         .bind(section.space, id, folder, name, keyOf(name), extOf(name), caller.id, now),
+      ...(name === row.name ? [] : [textRow(db, section.space, id, name, row.description)]),
       ...(one ? shareNamed(db, section.space, name) : []),
     ]);
   } catch (e) {
@@ -874,7 +918,7 @@ export const seenWrite = (db: D1Database, section: DriveSection, person: string,
 
 /** A person opened a version of a file. */
 export async function markSeen(db: D1Database, section: DriveSection, person: string, file: string, n: number): Promise<Refusal | null> {
-  const row = await fileById(db, section, { id: person, person }, file);
+  const row = await fileById(db, section, { id: person, person, tags: [] }, file);
   if (!row || row.deleted_at !== null || n > row.n) return notFound();
   await seenWrite(db, section, person, file, n).run();
   return null;

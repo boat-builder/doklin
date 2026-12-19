@@ -409,8 +409,16 @@ public struct RecentFile: Decodable, Hashable, Sendable {
     public let rev: Int
     /// The space it is in; null for Library.
     public let section: String?
+    /// When it was made and by whom, as the domain keeps them; for one made
+    /// here that no list carries yet, its time on disk and this device's
+    /// person. Null each for a file from before the domain kept them.
+    public let made: Int?
+    public let madeBy: String?
 
-    public init(path: String, fileId: String?, hash: String?, mtime: Int, by: String, rev: Int, section: String?) {
+    public init(
+        path: String, fileId: String?, hash: String?, mtime: Int, by: String, rev: Int, section: String?,
+        made: Int? = nil, madeBy: String? = nil
+    ) {
         self.path = path
         self.fileId = fileId
         self.hash = hash
@@ -418,6 +426,8 @@ public struct RecentFile: Decodable, Hashable, Sendable {
         self.by = by
         self.rev = rev
         self.section = section
+        self.made = made
+        self.madeBy = madeBy
     }
 }
 
@@ -489,6 +499,8 @@ public enum NotificationKind: String, Decodable, Sendable {
     case shared
     /// They were mentioned in a document.
     case mention
+    /// They were put in a person tag, a document's or a Drive file's.
+    case tagged
     /// A private library was left with nobody in it: said to the
     /// superadmin, who can take it over.
     case unowned
@@ -526,8 +538,10 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     /// or one was left with nobody in it.
     public let library: Bool
     /// A mention in a comment on a Drive file ("Maya mentioned you on
-    /// logo.svg"): the file to open in the Drive's viewer, with its
-    /// comments. Nil for every other row, whose `path` says where it is.
+    /// logo.svg"), or a person tag set on one (`tagged`: "Maya made you
+    /// Owner of “logo.svg”"): the file to open in the Drive's viewer, with
+    /// its comments or its Details. Nil for every other row, whose `path`
+    /// says where it is.
     public let drive: NotificationDrive?
     public let at: Int
     /// Read by this person, here or on another device of theirs. The list

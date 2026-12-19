@@ -309,6 +309,13 @@ pub(crate) fn mentions_of(raw: &str) -> (Vec<(String, String)>, Vec<String>) {
     (meta.people.into_iter().map(|p| (p.id, p.member)).collect(), bodies)
 }
 
+/// A sidecar's person records, as (the name folded, the member): whom a
+/// note's person tags name, which the Mac's search reads (cloud/tags.rs,
+/// `matches_tags`).
+pub fn people_of(raw: &str) -> Vec<(String, String)> {
+    parse(raw).people.into_iter().map(|p| (p.id, p.member)).collect()
+}
+
 /// What a sidecar holds of its document's comments: the words of each. A
 /// comment links a document as a note does, and what a move writes beside a
 /// note keeps the record each such link goes by (links/moved.rs).

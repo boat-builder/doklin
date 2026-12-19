@@ -1,6 +1,6 @@
 // What somebody is told: a row per person told, in D1 (`notifications`).
 //
-// Three kinds. `shared`: something was shared with them, or they were added
+// Four kinds. `shared`: something was shared with them, or they were added
 // to a private library, written by the people routes in the batch that puts
 // them on it (spaces.ts, driveShares.ts). One about a Drive share carries
 // its name and what it shares (`drive`): the poll never lists a Drive share,
@@ -8,14 +8,17 @@
 // by whoever wrote the mention (`tellMentioned`), or in a comment on a Drive
 // file, written in the batch that writes the comment (`tellOfFile`): its
 // `file_id` is the file's `d-` id, and the list answers the section the file
-// is in now and its name, which no app could say. `unowned`: a private
+// is in now and its name, which no app could say. `tagged`: they were put in
+// a document's person tag, said the same way as a document's mention, with
+// the tag's name: the one thing a row holds that is no id, since the tag may
+// be gone or renamed by the time it is read. `unowned`: a private
 // library was left with nobody, written for the superadmin in the batch that
 // removed its last person from the workspace (`emptiedBy`, spaces.ts); its
 // actor is that person.
 //
 // The rule: a notification shows only while its reader can open what it is
-// about. A row holds ids and nothing else (the section, and for a mention
-// the document's file), so nothing here names a document: each app names the
+// about. A row holds ids (the section, and for a mention the document's
+// file) and no document's name: each app names the
 // thing as its person can open it now. Taken off a share, or the share
 // deleted, its rows are out of the list and the count, and back when it is.
 //
@@ -39,19 +42,20 @@
 // is a browser's `mentions`: its save says whom it mentions.
 //
 //   GET  /api/notifications[?before=<next>]   {notifications: [{id, kind, actor, space, file?,
-//                                             name?, drive?, at, read}], unread, next?}: 50 a page, newest
+//                                             name?, drive?, tag?, at, read}], unread, next?}: 50 a page, newest
 //                                             first; `next` is the `before` of the page after;
 //                                             `unread` says 100 at most. A mention on a Drive file
 //                                             (`file` a `d-` id) says the file's name in `name`
 //   POST /api/notifications/read              {ids: [id]} | {all: true} → {unread}; the person's
 //                                             other phones are told what is left (push.ts)
-//   POST /api/notifications/mentions          {items: [{space, file, people: [memberId]}]} → 202:
-//                                             the documents this device just synced a new
-//                                             mention in, and whom each mentions: 20 documents
-//                                             at most (`MENTION_DOCS`), and of each the first 50
-//                                             people. What is no member's id is nobody, and is
-//                                             passed over: the ids come out of sidecars, which
-//                                             any editor can write
+//   POST /api/notifications/mentions          {items: [{space, file, people: [memberId],
+//                                             tagged?: [{tag, person: memberId}]}]} → 202: the
+//                                             documents this device just synced a new mention
+//                                             in, or a person newly put in a person tag of, and
+//                                             whom: 20 documents at most (`MENTION_DOCS`), and of
+//                                             each the first 50 people and 50 tags. What is no
+//                                             member's id is nobody, and is passed over: the ids
+//                                             come out of sidecars, which any editor can write
 
 import type { Auth } from "./auth";
 import type { Env } from "./env";
@@ -63,6 +67,7 @@ import { listOpenSpaces } from "./spaces";
 import { DRIVE_MENTION, OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
 import type { Notification, NotificationsAnswer } from "./wire";
 import { MENTION_DOCS } from "../../src/docPeople";
+import { NAME_MAX } from "../../src/tags";
 
 /** How many one page lists. */
 const PAGE = 50;
@@ -88,16 +93,19 @@ type Row = {
   name: string | null;
   /** A `shared` one's Drive share: what it shares. */
   drive: "folder" | "file" | null;
+  /** A `tagged` one's tag. */
+  tag: string | null;
 };
 
 const toNotification = (r: Row): Notification => ({
   id: r.id,
-  kind: r.kind === "mention" || r.kind === "unowned" ? r.kind : "shared",
+  kind: r.kind === "mention" || r.kind === "tagged" || r.kind === "unowned" ? r.kind : "shared",
   actor: r.actor,
   space: r.place,
   ...(r.file_id ? { file: r.file_id } : {}),
   ...(r.name !== null ? { name: r.name } : {}),
   ...(r.drive !== null ? { drive: r.drive } : {}),
+  ...(r.kind === "tagged" && r.tag !== null ? { tag: r.tag } : {}),
   at: Number(r.at),
   read: r.read_at !== null,
 });
@@ -118,7 +126,7 @@ async function listNotifications(
       db
         .prepare(
           `${OPEN}
-           SELECT id, kind, actor, at, read_at, file_id,
+           SELECT id, kind, actor, at, read_at, file_id, tag,
                   CASE WHEN ${DRIVE_MENTION} THEN (SELECT f.space_id FROM drive_files f WHERE f.id = notifications.file_id)
                        ELSE space_id END AS place,
                   CASE kind WHEN 'shared' THEN (SELECT CASE WHEN m.item LIKE 'd-%' THEN 'file' ELSE 'folder' END
@@ -172,19 +180,26 @@ async function markRead(
 
 /* ---------- Mentions ---------- */
 
-/** A document somebody was newly mentioned in: its section ("" the shared
- *  workspace), its file, and the people. */
-export type Mentioned = { space: string; file: string; people: readonly string[] };
+/** A person tag that now names somebody: the tag, as the list spells its
+ *  name, and the person. */
+export type Tagged = { tag: string; person: string };
+
+/** A document somebody was newly mentioned in, or put in a person tag of:
+ *  its section ("" the shared workspace), its file, the people mentioned,
+ *  and each person tag with whom it now names. */
+export type Mentioned = { space: string; file: string; people: readonly string[]; tagged?: readonly Tagged[] };
 
 /**
- * Tell people they were mentioned. Each person named gets a `mention` row
- * when they can open the document's section. A person is never told of what
- * they wrote themself; an agent's own person is told like anybody, since
- * what an agent writes its person did not. A section the writer cannot open
- * is passed over: it is not theirs to speak of.
+ * Tell people they were mentioned, or put in a person tag. Each person
+ * named gets a `mention` row, and a `tagged` row for each tag, when they can
+ * open the document's section. A person is never told of what they wrote
+ * themself; an agent's own person is told like anybody, since what an agent
+ * writes its person did not. A section the writer cannot open is passed
+ * over: it is not theirs to speak of.
  *
  * One person mentioned by one writer in one document, again, while the row
  * that said so is unread: that row's `at` moves, and no second one is made.
+ * The same of one put in one tag again.
  *
  * Answers which rows that left written — by whom, and their ids, the moved
  * one's like a new one's — for whoever sends them on to a phone
@@ -196,21 +211,27 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
   if (spaces === null) return null;
   const opens = new Map(spaces.map((s) => [s.id, new Set([...s.members, ...s.above])]));
   const writer = auth.agent ? null : auth.memberId;
-  const told = new Map<string, { p: string; s: string; f: string }>();
+  // A row to write: whom (p), the section (s), the file (f), its kind (k),
+  // and a `tagged` one's tag (t, else "").
+  const told = new Map<string, { p: string; s: string; f: string; k: "mention" | "tagged"; t: string }>();
   for (const item of items) {
     // Everyone here can open the shared workspace.
     const can = item.space === "" ? null : opens.get(item.space);
     if (can === undefined) continue;
-    for (const p of item.people.filter((p) => MEMBER_ID_RE.test(p)).slice(0, MAX_MENTIONED)) {
-      if (p === writer || (can && !can.has(p))) continue;
-      told.set(`${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file });
+    const may = (p: string) => MEMBER_ID_RE.test(p) && p !== writer && !(can && !can.has(p));
+    for (const p of item.people.slice(0, MAX_MENTIONED).filter(may)) {
+      told.set(`mention ${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file, k: "mention", t: "" });
+    }
+    for (const { tag, person: p } of (item.tagged ?? []).slice(0, MAX_MENTIONED).filter((t) => may(t.person))) {
+      told.set(`tagged ${p} ${item.space} ${item.file} ${tag}`, { p, s: item.space, f: item.file, k: "tagged", t: tag });
     }
   }
   if (told.size === 0) return { actor, ids: [] };
   const list = JSON.stringify([...told.values()]);
   // Both bind the list as ?1, the writer as ?2 and the clock as ?3.
-  const SAME = `n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?2 AND n.member_id = json_extract(j.value, '$.p')
-                AND n.space_id = json_extract(j.value, '$.s') AND n.file_id = json_extract(j.value, '$.f')`;
+  const SAME = `n.read_at IS NULL AND n.kind = json_extract(j.value, '$.k') AND n.actor = ?2
+                AND n.member_id = json_extract(j.value, '$.p') AND n.space_id = json_extract(j.value, '$.s')
+                AND n.file_id = json_extract(j.value, '$.f') AND coalesce(n.tag, '') = json_extract(j.value, '$.t')`;
   const done = await withDb(env, (db) =>
     db.batch([
       db
@@ -224,8 +245,9 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
       // `members` is the check that they are here: nobody removed is told.
       db
         .prepare(
-          `INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
-           SELECT m.id, 'mention', ?2, json_extract(j.value, '$.s'), json_extract(j.value, '$.f'), ?3
+          `INSERT INTO notifications (member_id, kind, actor, space_id, file_id, tag, at)
+           SELECT m.id, json_extract(j.value, '$.k'), ?2, json_extract(j.value, '$.s'), json_extract(j.value, '$.f'),
+                  nullif(json_extract(j.value, '$.t'), ''), ?3
              FROM json_each(?1) j JOIN members m ON m.id = json_extract(j.value, '$.p')
             WHERE m.disabled = 0 AND NOT EXISTS (SELECT 1 FROM notifications n WHERE ${SAME})
            RETURNING id`,
@@ -261,8 +283,10 @@ const TOLD_CTE = `WITH RECURSIVE chain(id) AS (
 
 /** A mention on a Drive file: the file's section and id, who wrote it (a
  *  person's id or an agent's), the person writing (null for an agent), and
- *  whom it mentions, by member id. */
-export type FileMention = { space: string; file: string; actor: string; writer: string | null; people: readonly string[] };
+ *  whom it mentions, by member id. Or, with `tag`, whom a change newly put
+ *  in that person tag of the file (driveTags.ts): a `tagged` row each, by
+ *  the same rules. */
+export type FileMention = { space: string; file: string; actor: string; writer: string | null; people: readonly string[]; tag?: string };
 
 const toldBinds = (m: FileMention): unknown[] => [m.space, JSON.stringify([...new Set(m.people)].filter((p) => MEMBER_ID_RE.test(p))), m.writer ?? ""];
 
@@ -272,9 +296,10 @@ const toldBinds = (m: FileMention): unknown[] => [m.space, JSON.stringify([...ne
  *  mentions nobody. */
 export function tellOfFile(db: D1Database, m: FileMention, now: number): D1PreparedStatement[] {
   if (m.people.length === 0) return [];
-  // Both bind the section as ?1, the people as ?2, the writer as ?3, the actor as ?4, the file as ?5 and the clock as ?6.
-  const binds = [...toldBinds(m), m.actor, m.file, now];
-  const SAME = "n.read_at IS NULL AND n.kind = 'mention' AND n.actor = ?4 AND n.file_id = ?5";
+  // Both bind the section as ?1, the people as ?2, the writer as ?3, the actor as ?4, the file as ?5, the
+  // clock as ?6, the kind as ?7 and a `tagged` one's tag as ?8 ('' for a mention).
+  const binds = [...toldBinds(m), m.actor, m.file, now, m.tag === undefined ? "mention" : "tagged", m.tag ?? ""];
+  const SAME = "n.read_at IS NULL AND n.kind = ?7 AND n.actor = ?4 AND n.file_id = ?5 AND coalesce(n.tag, '') = ?8";
   return [
     db
       .prepare(
@@ -287,8 +312,8 @@ export function tellOfFile(db: D1Database, m: FileMention, now: number): D1Prepa
     db
       .prepare(
         `${TOLD_CTE}
-         INSERT INTO notifications (member_id, kind, actor, space_id, file_id, at)
-         SELECT t.id, 'mention', ?4, ?1, ?5, ?6 FROM told t
+         INSERT INTO notifications (member_id, kind, actor, space_id, file_id, tag, at)
+         SELECT t.id, ?7, ?4, ?1, ?5, nullif(?8, ''), ?6 FROM told t
           WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.member_id = t.id AND ${SAME})
          RETURNING id, member_id`,
       )
@@ -315,12 +340,12 @@ export function toldOfFile(results: readonly (D1Result | undefined)[]): { ids: s
 }
 
 /**
- * After a write the worker made that newly mentions somebody: tell them.
- * Runs after the response where the runtime allows it, and never fails the
- * write it follows.
+ * After a write the worker made that newly mentions somebody, or puts them
+ * in a person tag: tell them. Runs after the response where the runtime
+ * allows it, and never fails the write it follows.
  */
 export async function tellAfter(c: { env: Env; ctx: ExecutionContext | undefined }, auth: Auth, items: readonly Mentioned[]): Promise<void> {
-  const some = items.filter((item) => item.people.length > 0);
+  const some = items.filter((item) => item.people.length > 0 || (item.tagged?.length ?? 0) > 0);
   if (some.length === 0) return;
   const work = tellMentioned(c.env, auth, some)
     .then((told) => (told ? pushTold(c.env, told) : undefined))
@@ -329,6 +354,14 @@ export async function tellAfter(c: { env: Env; ctx: ExecutionContext | undefined
   else await work;
 }
 
+/** A person tag as a `mentions` request says it: a tag's name, as the rules
+ *  allow one (src/tags.ts), and a person's id. */
+export const isTagged = (t: unknown): t is Tagged => {
+  if (t === null || typeof t !== "object") return false;
+  const { tag, person } = t as Record<string, unknown>;
+  return typeof tag === "string" && tag.length > 0 && [...tag].length <= NAME_MAX && typeof person === "string";
+};
+
 /** `items` as a `mentions` request carries them, or null when it is not that. */
 function mentionedIn(body: Record<string, unknown>): Mentioned[] | null {
   const items: unknown = body.items;
@@ -336,13 +369,14 @@ function mentionedIn(body: Record<string, unknown>): Mentioned[] | null {
   const out: Mentioned[] = [];
   for (const item of items as unknown[]) {
     if (item === null || typeof item !== "object") return null;
-    const { space, file, people } = item as Record<string, unknown>;
+    const { space, file, people, tagged } = item as Record<string, unknown>;
     if (typeof space !== "string" || (space !== "" && !SPACE_ID_RE.test(space))) return null;
     if (typeof file !== "string" || !ID_RE.test(file)) return null;
     if (!Array.isArray(people) || !people.every((p): p is string => typeof p === "string")) return null;
+    if (tagged !== undefined && !(Array.isArray(tagged) && tagged.every(isTagged))) return null;
     // A Drive file's mentions are its comments', which the worker writes and tells of itself.
     if (DRIVE_FILE_ID_RE.test(file)) continue;
-    out.push({ space, file, people });
+    out.push({ space, file, people, ...(tagged === undefined ? {} : { tagged }) });
   }
   return out;
 }
@@ -399,7 +433,7 @@ export async function handleNotifications(
     if (!items) {
       return json(
         {
-          error: `items is at most ${MENTION_DOCS} of {space, file, people}: a section's id ("" the shared workspace), a file's id, and member ids`,
+          error: `items is at most ${MENTION_DOCS} of {space, file, people, tagged?}: a section's id ("" the shared workspace), a file's id, member ids, and {tag, person} for each person tag`,
         },
         400,
       );

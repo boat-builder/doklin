@@ -3,12 +3,14 @@
 //! the engine's command of the same name (engine/src/cloud/mod.rs, where what
 //! it does is written down) with this app's running engine handed in.
 
+use std::collections::BTreeMap;
+
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
 use doklin_engine::cloud::drive::{
     DriveCommented, DriveCopyLink, DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted,
-    DriveFolders, DriveLinkAnswer, DriveListing, DriveOpened, DrivePerson, DriveState, DriveStorage, DriveThreadAnswer,
-    DriveThreadRemoved, DriveThreads, DriveVersions, LinksAnswer, Told,
+    DriveFolders, DriveLinkAnswer, DriveListing, DriveOpened, DrivePerson, DriveSearchAnswer, DriveState, DriveStorage,
+    DriveTagSet, DriveTagged, DriveThreadAnswer, DriveThreadRemoved, DriveThreads, DriveVersions, LinksAnswer, Told,
 };
 use doklin_engine::cloud::drive_cache::CacheUsage;
 use doklin_engine::cloud::drive_uploads::UploadJob;
@@ -19,7 +21,7 @@ use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
 };
-use doklin_engine::cloud::tags::TagDef;
+use doklin_engine::cloud::tags::{DocFacts, TagDef};
 use doklin_engine::links::Rewritten;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -400,6 +402,13 @@ pub(crate) async fn cloud_recent(app: AppHandle, root: String, limit: Option<usi
     cloud::cloud_recent(&core(&app)?, root, limit).await
 }
 
+/// Each document's automatic tags in a workspace, by the workspace-relative
+/// path of each of its files: what a note's Info says, and its tags row.
+#[tauri::command]
+pub(crate) async fn cloud_facts(app: AppHandle, root: String) -> Result<BTreeMap<String, DocFacts>, String> {
+    cloud::cloud_facts(&core(&app)?, root).await
+}
+
 /// The people and agents of a workspace, for a mention; `fresh` asks the
 /// domain again first when what the engine holds is old.
 #[tauri::command]
@@ -622,8 +631,52 @@ pub(crate) async fn cloud_drive_file_change(
     id: String,
     name: Option<String>,
     folder: Option<String>,
+    description: Option<String>,
 ) -> Result<Told<DriveFileAnswer>, String> {
-    cloud::cloud_drive_file_change(&core(&app)?, root, space, id, name, folder).await
+    cloud::cloud_drive_file_change(&core(&app)?, root, space, id, name, folder, description).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_tags(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    set: Vec<DriveTagSet>,
+    today: Option<String>,
+) -> Result<Told<DriveTagged>, String> {
+    cloud::cloud_drive_tags(&core(&app)?, root, space, id, set, today).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn cloud_drive_search(
+    app: AppHandle,
+    root: String,
+    q: Option<String>,
+    r#where: Option<Vec<String>>,
+    kind: Option<String>,
+    r#type: Option<String>,
+    within: Option<String>,
+    sort: Option<String>,
+    limit: Option<u64>,
+    after: Option<Value>,
+    today: Option<String>,
+    zone: Option<String>,
+) -> Result<Told<DriveSearchAnswer>, String> {
+    cloud::cloud_drive_search(&core(&app)?, root, q, r#where, kind, r#type, within, sort, limit, after, today, zone).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_rename_tag(
+    app: AppHandle,
+    root: String,
+    from: String,
+    to: String,
+    value: Option<String>,
+    to_value: Option<String>,
+) -> Result<Told<()>, String> {
+    cloud::cloud_drive_rename_tag(&core(&app)?, root, from, to, value, to_value).await
 }
 
 #[tauri::command]

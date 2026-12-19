@@ -22,6 +22,7 @@ import { shownPath, storedPath, type At } from "./mount";
 import { MD_EXT_RE, basename, dirOf, isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { META_SUFFIX } from "../../src/metaFile";
+import { factsOf, type DocFacts } from "../../src/tags";
 
 export type Version = "md" | "html";
 export const VERSION_WORD: Record<Version, string> = { md: "markdown", html: "html" };
@@ -568,6 +569,10 @@ export type VersionInfo = {
   changed: number | null;
   /** Who changed it: a member or agent id, as the file list carries it. */
   by: string | null;
+  /** When the file was made and by whom; null for one from before the
+   *  domain kept it. */
+  made: number | null;
+  madeBy: string | null;
 };
 
 export type DocRow = {
@@ -576,7 +581,7 @@ export type DocRow = {
   html?: VersionInfo;
   /** The html version is older than the markdown it was made from. */
   htmlBehind?: true;
-};
+} & DocFacts;
 
 export type Listing = { dir: string; folders: string[]; documents: DocRow[] };
 
@@ -586,7 +591,13 @@ const versionInfo = (e: Entry): VersionInfo => ({
   size: e.file.size,
   changed: e.file.mtime ?? null,
   by: e.file.by ?? null,
+  made: e.file.made ?? null,
+  madeBy: e.file.madeBy ?? null,
 });
+
+/** A document's automatic tags, from its versions (src/tags.ts). */
+export const factsOfDoc = (doc: Pick<Doc, "md" | "html">): DocFacts =>
+  factsOf([doc.md, doc.html].flatMap((e) => (e ? [e.file] : [])));
 
 /** Whether the html version is behind the markdown: made before the markdown
  *  last changed. Nothing is stored for it — the two dates say it. */
@@ -618,6 +629,7 @@ export function docRow(doc: Doc): DocRow {
     ...(doc.md ? { md: versionInfo(doc.md) } : {}),
     ...(doc.html ? { html: versionInfo(doc.html) } : {}),
     ...(htmlBehind(doc) ? { htmlBehind: true as const } : {}),
+    ...factsOfDoc(doc),
   };
 }
 

@@ -46,12 +46,6 @@ final class PeopleUITests: UITestCase {
         }
     }
 
-    /// Tick a switch in a form: its knob, not its words.
-    private func tick(_ toggle: XCUIElement) {
-        let knob = toggle.switches.firstMatch
-        if knob.exists { knob.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-    }
-
     /// Wait for something to be on screen, where a finger can reach it: as
     /// long as `expect` waits, since one look at the screen can take a slow
     /// runner most of ten seconds.

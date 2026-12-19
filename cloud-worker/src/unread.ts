@@ -17,11 +17,12 @@ import type { Unread } from "./wire";
  *  no more rows than this, however many somebody has left unread. */
 export const UNREAD_MOST = 100;
 
-/** A mention on a Drive file (docs/drive-plan.md, *Comments*): its
- *  `file_id` is the file's `d-` id, which is the workspace's whichever
- *  section holds it now. It shows while its reader can open the section the
- *  file is in now, and the file is not deleted. */
-export const DRIVE_MENTION = `(notifications.kind = 'mention' AND substr(notifications.file_id, 1, 2) = 'd-')`;
+/** A mention on a Drive file (docs/drive-plan.md, *Comments*), or a person
+ *  tag of one (*Tags, descriptions and search*): its `file_id` is the file's
+ *  `d-` id, which is the workspace's whichever section holds it now. It
+ *  shows while its reader can open the section the file is in now, and the
+ *  file is not deleted. */
+export const DRIVE_MENTION = `(notifications.kind IN ('mention', 'tagged') AND substr(notifications.file_id, 1, 2) = 'd-')`;
 
 /** The rule, for a statement that begins with `OPEN` and binds the reader's
  *  member id as ?1. */

@@ -41,7 +41,8 @@ export const DRIVE_ICON_PATHS = {
   sound: "M2.5 6h2.5l3.5-3v10L5 10H2.5z M11 5.5a3.5 3.5 0 010 5",
   muted: "M2.5 6h2.5l3.5-3v10L5 10H2.5z M11 6l3 4 M14 6l-3 4",
   back: "M10 4L6 8l4 4",
-  search: "M7 12A5 5 0 107 2a5 5 0 000 10z M10.7 10.7L14 14",
+  search: "M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9z M10.5 10.5L14 14",
+  caret: "M4 6l4 4 4-4",
   // A kind's mark in a note (*Files in notes*): where one differs from the
   // Drive's own above.
   noteVector: "M3.5 11C3.5 7 7 3.5 11 3.5 M2 11h3v3H2z M11 2h3v3h-3z",

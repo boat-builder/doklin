@@ -1019,6 +1019,34 @@ final class EngineLiveTests: XCTestCase {
         await tagged.setTag("Size", to: nil)
         XCTAssertNil(tagged.problem)
 
+        // A person tag: its line holds a name, and whom it means is the
+        // note's record of that name, filed as the person is picked. A
+        // search for me finds the note by that record, and a save of the
+        // note keeps it while the line names them.
+        await workspace.loadDirectory(fresh: true)
+        let me = try XCTUnwrap(workspace.mentionable.first { $0.id == workspace.status?.meId }, "\(workspace.directory)")
+        let lead = TagDef(name: "Lead", values: [], kind: .person)
+        let roadmap = "Library/Projects/Roadmap/Ship the boat.md"
+        let led = await workspace.createTag(lead, value: me.name, on: roadmap, person: me)
+        XCTAssertNil(led)
+        let boat = DocumentModel(workspace: workspace, path: roadmap)
+        boat.load()
+        let leadTag = try XCTUnwrap(boat.tags.first { $0.name == "Lead" })
+        XCTAssertEqual(boat.person(of: leadTag).id, me.id)
+        let filed = MetaFile.parse(try workspace.files.text(DocLinks.metaFile(of: roadmap))).people
+        XCTAssertTrue(filed.contains(PersonRecord(id: JSString(Mentions.fold(me.name)), member: JSString(me.id))), "\(filed)")
+        let myLead = SearchModel(workspace: workspace)
+        await myLead.run("lead:me")
+        XCTAssertEqual(myLead.tags, [TagFilter(name: "Lead", value: me.name, person: me.id)])
+        XCTAssertEqual(myLead.tagged.map(\.path), [roadmap])
+        await boat.setTag("Stage", to: "Done")
+        XCTAssertNil(boat.problem)
+        XCTAssertEqual(boat.person(of: leadTag).id, me.id, "a save that is not the editor's keeps the record")
+        // Gone again, so the list is what the harness reads back.
+        await boat.setTag("Lead", to: nil)
+        let unled = await workspace.deleteTag("Lead")
+        XCTAssertNil(unled)
+
         // Synced, the list is the section's: what drive-ios.mjs reads back.
         // Each change to the list began a pass of its own, so one may be
         // under way.

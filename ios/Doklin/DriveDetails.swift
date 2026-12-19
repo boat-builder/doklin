@@ -6,13 +6,23 @@ import UIKit
 /// *What the apps show*, *The viewer*): the Details half of the sheet on
 /// the iPhone and of the panel beside the stage on an iPad, under the
 /// switch that names it (`DriveViewer`). What it is, how large
-/// and where; the dot's sentence; its versions, newest first, each with
+/// and where; the dot's sentence; its description, which a tap opens to
+/// be written ("Add a description" while it has none); its tags, the
+/// documents' own row and sheets (`TagsRow`, `TagSheetView`), with *Add
+/// tag* while it has none; when it was made and last edited, and by whom
+/// (the four automatic tags, shown here alone); its versions, newest first, each with
 /// **View** (the viewer shows it in place), **Make current** and its own
 /// link, pinned to it; **Used in**, the documents that link to it, each
 /// opening in the app; its SHA-256; Delete, asked first when documents use
 /// the file.
 ///
 /// The other half is the file's comments (`DriveComments`).
+///
+/// A description and a tag are no edit of the file: no version, and
+/// Edited stays. Each is asked of the worker, which holds a tag to the
+/// workspace's list and refuses in the documents' own sentences, and a
+/// description to its length; the row it answers is the file from then on
+/// (`described`).
 ///
 /// Versions and what uses the file are read when the sheet shows a file
 /// and when its current version moves; nothing is kept past it.
@@ -30,6 +40,11 @@ struct DriveDetails: View {
     /// The file changed here: its row as it is now and, after Make current,
     /// the version it is a copy of.
     let changed: (DriveFile, Int?) -> Void
+    /// Its description or its tags changed here: its row as it is now, at
+    /// the version it was.
+    let described: (DriveFile) -> Void
+    /// The description is being written: the keyboard is up.
+    let writing: (Bool) -> Void
     /// The file was deleted here.
     let deleted: (DriveFile) -> Void
     /// A note for the viewer to say.
@@ -52,6 +67,19 @@ struct DriveDetails: View {
     @State private var linked: Int?
     /// Delete, waiting for its answer: documents use the file.
     @State private var deleteAsk: DeleteAsk?
+    /// The description, while it is written.
+    @State private var draft: String?
+    /// The longest a description may be, once a refusal said (`too_long`):
+    /// the worker's number, never typed here.
+    @State private var most: Int?
+    @State private var saving = false
+    @FocusState private var writingNow: Bool
+    /// The documents' tag sheets, over this one.
+    @State private var tagSheet: TagSheet?
+    @State private var dayPick: DayPick?
+    @State private var personPick: PersonPick?
+    /// The viewer's toasts: what a tag's rename says as it goes.
+    @Environment(Toaster.self) private var toaster
 
     private struct DeleteAsk {
         let count: Int
@@ -94,6 +122,26 @@ struct DriveDetails: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("drive-details-error")
                 }
+
+                descriptionCard
+
+                if mayChange || !file.tags.isEmpty {
+                    TagsRow(
+                        tags: file.noteTags, list: workspace.tagList, actions: mayChange ? tagActions : nil,
+                        person: { tag in
+                            guard workspace.tag(named: tag.name)?.kind == .person else { return nil }
+                            let shown = file.person(of: tag, people: workspace.mentionable)
+                            return (shown.name, shown.gone)
+                        },
+                        addWhenEmpty: true
+                    )
+                    .disabled(saving)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(DriveWords.tags)
+                    .accessibilityIdentifier("drive-details-tags")
+                }
+
+                facts
 
                 Text(DriveWords.versions)
                     .font(.subheadline.weight(.semibold))
@@ -148,6 +196,20 @@ struct DriveDetails: View {
         .background(Theme.canvas)
         .accessibilityIdentifier("drive-details")
         .task(id: file.version) { await read() }
+        .onChange(of: writingNow) { _, now in writing(now) }
+        .sheet(item: $tagSheet) { TagSheetView(sheet: $0, workspace: workspace, toaster: toaster) }
+        .sheet(item: $dayPick) { pick in
+            DaySheet(name: pick.name, held: pick.held) { day in
+                Task { await setTag(DriveTagSet(name: pick.name, value: day)) }
+            }
+        }
+        .sheet(item: $personPick) { pick in
+            // Whoever can open the file's section is not known here: the
+            // worker tells only those who can.
+            PersonSheet(name: pick.name, current: pick.current, people: workspace.mentionable, readers: nil) { person in
+                Task { await setTag(DriveTagSet(name: pick.name, value: person.name, person: person.id)) }
+            }
+        }
         .alert(
             DriveWords.usedDeleteTitle(file.name),
             isPresented: Binding(get: { deleteAsk != nil }, set: { if !$0 { deleteAsk = nil } }),
@@ -160,6 +222,245 @@ struct DriveDetails: View {
         } message: { ask in
             Text("\(DriveWords.usedDeleteWarning(file.name, ask.count, more: ask.more))\n\n\(DriveWords.usedDeleteBody)")
         }
+    }
+
+    /* ---------- Its description ---------- */
+
+    @ViewBuilder private var descriptionCard: some View {
+        if let draft {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(DriveWords.descriptionTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.text3)
+                    .accessibilityHidden(true)
+                TextField(DriveWords.addDescription, text: Binding(get: { draft }, set: { self.draft = $0 }), axis: .vertical)
+                    .lineLimit(3...10)
+                    .font(.body)
+                    .foregroundStyle(Theme.text1)
+                    .focused($writingNow)
+                    // The keyboard comes with the field.
+                    .onAppear { writingNow = true }
+                    .disabled(saving)
+                    .accessibilityLabel(DriveWords.descriptionTitle)
+                    .accessibilityHint(DriveWords.descriptionLabel)
+                    .accessibilityIdentifier("drive-description-field")
+                Text(DriveWords.descriptionLabel)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    // How long it is, once the worker said how long it may be.
+                    if let most {
+                        let chars = Self.length(draft)
+                        Text(DriveWords.descriptionCount(chars, most: most))
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(chars > most ? Theme.errorInk : Theme.text3)
+                            .accessibilityIdentifier("drive-description-count")
+                    }
+                    Spacer(minLength: 0)
+                    Button(DriveWords.cancel) {
+                        self.draft = nil
+                        error = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(saving)
+                    .accessibilityIdentifier("drive-description-cancel")
+                    Button(DriveWords.save) {
+                        Task { await describe(draft) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving)
+                    .accessibilityIdentifier("drive-description-save")
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.sheet, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1))
+        } else if !file.description.isEmpty {
+            let words = VStack(alignment: .leading, spacing: 4) {
+                Text(DriveWords.descriptionTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.text3)
+                Text(file.description)
+                    .font(.body)
+                    .foregroundStyle(Theme.text1)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.sheet, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+            if mayChange {
+                Button {
+                    write()
+                } label: {
+                    words
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(DriveWords.editDescription)
+                .accessibilityIdentifier("drive-description")
+            } else {
+                words
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("drive-description")
+            }
+        } else if mayChange {
+            Button {
+                write()
+            } label: {
+                Text(DriveWords.addDescription)
+                    .font(.body)
+                    .foregroundStyle(Theme.text3)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(Theme.sheet, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("drive-description-add")
+        }
+    }
+
+    /// Open the description to be written.
+    private func write() {
+        error = nil
+        draft = file.description
+    }
+
+    /// Save the description as written. One the worker refuses (too long:
+    /// its sentence says the limit) stays open to be shortened.
+    private func describe(_ words: String) async {
+        let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != file.description else {
+            draft = nil
+            return
+        }
+        saving = true
+        defer { saving = false }
+        do {
+            let now = try await client.describe(space: file.space, id: file.id, description: trimmed)
+            error = nil
+            draft = nil
+            described(now)
+        } catch {
+            // Too long: the refusal says the most it may be.
+            if let said = (error as? DriveRefused)?.most { most = said }
+            self.error = DriveModel.words(error)
+        }
+    }
+
+    /// A description's length as the worker counts it: what is saved, in
+    /// characters.
+    private static func length(_ words: String) -> Int {
+        words.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+    }
+
+    /* ---------- Its tags ---------- */
+
+    /// What the documents' chips and menus ask for, of a file: each change
+    /// is the worker's to make, and its answer is the file's row.
+    private var tagActions: TagActions {
+        TagActions(
+            set: { name, value in Task { await setTag(DriveTagSet(name: name, value: value)) } },
+            pickDay: { name in dayPick = DayPick(name: name, held: file.tags.first { $0.name == name && $0.known }?.value) },
+            setPerson: { name, person in Task { await setTag(DriveTagSet(name: name, value: person.name, person: person.id)) } },
+            pickPerson: { name in
+                personPick = PersonPick(name: name, current: file.tags.first { $0.name == name }?.person)
+                // Somebody invited a minute ago is among them.
+                Task { await workspace.loadDirectory(fresh: true) }
+            },
+            me: workspace.mentionable.first { $0.id == workspace.status?.meId && !$0.gone },
+            // The tag is made in the list; the file gets it from Add tag.
+            newTag: { tagSheet = .new(note: nil) },
+            edit: { tagSheet = workspace.tag(named: $0).map(TagSheet.edit) }
+        )
+    }
+
+    /// Set a tag on the file, or (a nil value) remove it.
+    private func setTag(_ change: DriveTagSet) async {
+        saving = true
+        defer { saving = false }
+        do {
+            let now = try await tagged(change)
+            error = nil
+            described(now.file)
+            // Whom a person tag newly names is told, once.
+            if let told = now.told, !told.isEmpty {
+                let names = DriveNames(workspace)
+                said(DriveWords.toldOnce(told.map(names.plain)), .info)
+            }
+        } catch {
+            self.error = DriveModel.words(error)
+        }
+    }
+
+    /// Ask the worker for the change. A tag made on this iPhone a moment
+    /// ago may not be on the domain yet (the list goes with the next
+    /// sync): the worker's `no_tag` for a tag the list here holds is asked
+    /// once more, after a sync.
+    private func tagged(_ change: DriveTagSet) async throws -> DriveTagged {
+        do {
+            return try await client.setTags(space: file.space, id: file.id, set: [change])
+        } catch let refused as DriveRefused where refused.code == "no_tag" && workspace.tag(named: change.name) != nil {
+            await workspace.syncNow()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            return try await client.setTags(space: file.space, id: file.id, set: [change])
+        }
+    }
+
+    /* ---------- Created, Edited ---------- */
+
+    /// When it was made and last edited, and by whom: the four automatic
+    /// tags, which a file has as its own row's and shows here alone, always.
+    /// Edited says its version.
+    private var facts: some View {
+        VStack(spacing: 0) {
+            fact(DriveWords.created, at: file.createdAt, by: DriveWords.factBy(who(file.createdBy)))
+                .accessibilityIdentifier("drive-details-created")
+            Rectangle().fill(Theme.border).frame(height: 0.5)
+            fact(DriveWords.edited, at: file.at, by: DriveWords.factByVersion(who(file.by), file.version))
+                .accessibilityIdentifier("drive-details-edited")
+        }
+        .background(Theme.sheet, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func fact(_ label: String, at: Int, by: String) -> some View {
+        let values = VStack(alignment: .leading, spacing: 1) {
+            Text(Date(timeIntervalSince1970: Double(at) / 1000).formatted(date: .abbreviated, time: .shortened))
+                .font(.callout)
+                .foregroundStyle(Theme.text1)
+            Text(by)
+                .font(.caption)
+                .foregroundStyle(Theme.text3)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        let name = Text(label)
+            .font(.subheadline)
+            .foregroundStyle(Theme.text2)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                name.frame(minWidth: 76, alignment: .leading)
+                values
+                Spacer(minLength: 0)
+            }
+            // Large type: the value goes under its name.
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                values
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     /* ---------- Used in ---------- */
@@ -328,6 +629,9 @@ struct DriveDetails: View {
         }
         return steps.isEmpty ? nil : steps.joined(separator: " / ")
     }
+
+    /// Whoever may work here describes and tags a file.
+    private var mayChange: Bool { workspace.may("work") && file.deletedAt == nil }
 
     /// What was shared with this person as a file is its owner's to delete.
     private var canDelete: Bool {

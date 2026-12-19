@@ -69,6 +69,7 @@ Read a doc only when the change is in its area.
 | Building what is left of notifications (not built): Request access, the email digest, a browser's push | `docs/notifications-plan.md` |
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
+| Building agents in mentions and person tags (not built): an agent's inbox, `doklin inbox` | `docs/agent-mentions-plan.md` |
 | Building the Drive (not built): the store for files that are not documents, its tables, routes, uploads, replace rules, file types, links and comments | `docs/drive-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a

@@ -10,10 +10,10 @@
 //
 // What is written is what the person's editor made of the document, markers
 // and sidecar included: nothing here second-guesses it, as nothing
-// second-guesses the files a Mac syncs. Whom the save newly mentions the
-// browser says too (`mentions`): it holds the version it saved over, as a
-// Mac's engine does, and they are told once the save has landed
-// (notifications.ts).
+// second-guesses the files a Mac syncs. Whom the save newly mentions, or
+// puts in a person tag, the browser says too (`mentions`, `tagged`): it
+// holds the version it saved over, as a Mac's engine does, and they are
+// told once the save has landed (notifications.ts).
 //
 // Every change answers `seq`, the number the section's list has once it was
 // made. A browser that held the number before it holds the list still, with
@@ -33,20 +33,21 @@ import {
   versionPath,
   type MoveAsk,
 } from "./changes";
-import { Refusal, commit, contentHash, newFileId, type Committed, type Tx } from "./commit";
+import { Refusal, commit, contentHash, newFileId, storedAs, type Committed, type Tx } from "./commit";
 import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
 import { indexBeforeMove, linksAfterMove, movedAgain, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import { moveNotes } from "./moves";
 import { setMount } from "./mounts";
-import { tellAfter } from "./notifications";
-import { askOf, linkersOf, mirrorAfter, searchIn } from "./search";
+import { isTagged, tellAfter } from "./notifications";
+import { askOf, limitOf, linkersOf, mirrorAfter, searchIn } from "./search";
+import { asksSomething, driveAskOf, foundOf, searchDrive } from "./driveTags";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
-import { filtersOf } from "./tagList";
+import { filtersOf, readTagList, readyFilters } from "./tagList";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
-import type { LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
-import { openWorkspace } from "./workspace";
+import type { DriveFound, LinkersAnswer, SearchAnswer, SearchIndexing } from "./wire";
+import { dbOf, openWorkspace } from "./workspace";
 import { META_SUFFIX } from "../../src/metaFile";
 
 /** `commit` in a section, signed with the person at the browser. `before`
@@ -95,9 +96,6 @@ async function movedOn(part: Part, save: Save, current: Entry | null): Promise<R
   return new Refusal(409, `${it} ${part === "md" ? "was" : "were"} ${how}`, { part, rev });
 }
 
-/** What a saved file is now: its id, and its entry in the file list. */
-const savedAs = ({ fid, file }: Entry): Record<string, unknown> => ({ fid, ...file });
-
 export async function putDoc(c: WebCall): Promise<Response> {
   const q = c.url.searchParams;
   const where = await sectionOf(c, q.get("space"));
@@ -113,6 +111,10 @@ export async function putDoc(c: WebCall): Promise<Response> {
   const mentions: unknown = body.mentions ?? [];
   if (!Array.isArray(mentions) || !mentions.every((m): m is string => typeof m === "string")) {
     return json({ error: "mentions is the member ids of the people this save newly mentions" }, 400);
+  }
+  const tagged: unknown = body.tagged ?? [];
+  if (!Array.isArray(tagged) || !tagged.every(isTagged)) {
+    return json({ error: "tagged is [{tag, person}]: each person tag this save newly puts somebody in, and their member id" }, 400);
   }
   // The file people open, which a mention is told of.
   const opened: { fid?: string } = {};
@@ -150,12 +152,18 @@ export async function putDoc(c: WebCall): Promise<Response> {
       comments = { fid, file: await tx.write(fid, target, meta.bytes, contentTypeOf(target)) };
     }
     opened.fid = (text ?? primaryOf(doc))?.fid;
-    return { ...(text ? { md: savedAs(text) } : {}), ...(comments ? { meta: savedAs(comments) } : {}) };
+    return { text, comments };
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
-  if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions }]);
-  return answered(made);
+  if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions, tagged }]);
+  // Each file saved as the list now holds it.
+  const { text, comments } = made.value;
+  return json({
+    ...(text ? { md: storedAs(made, text.fid, text.file) } : {}),
+    ...(comments ? { meta: storedAs(made, comments.fid, comments.file) } : {}),
+    seq: made.seq,
+  });
 }
 
 /* ---------- Removing ---------- */
@@ -403,14 +411,33 @@ async function sectionsFrom(c: WebCall): Promise<{ after: number; sections: Wher
 }
 
 /** Every section the person can open (`sectionsFrom`). A hit names its
- *  section and its file by their ids: the browser holds the file lists.
- *  `tag=name:value` (repeatable) narrows it to notes with that tag, and
- *  `tag=name` to notes with the tag at all; the browser sends only listed
- *  names, spelled as the list spells them. */
+ *  section and its file by their ids, with its facts: the browser holds the
+ *  file lists. `tag=name:value` (repeatable) narrows it to notes with that
+ *  tag, and `tag=name` to notes with the tag at all; the browser sends only
+ *  listed names, spelled as the list spells them, and the four automatic
+ *  tags'. A person tag's value, or Created by's or Edited by's, is a name,
+ *  or `me`: whom it names is found here (`withPersons`); a day of Created
+ *  or Edited is the whole day where the browser is (`zone=`). */
 export async function getSearch(c: WebCall): Promise<Response> {
-  const tags = filtersOf(c.url.searchParams, "tag");
-  if (tags instanceof Refusal) return refuse(tags);
-  const ask = askOf(c.url.searchParams, "", tags);
+  const q = c.url.searchParams;
+  const asked = filtersOf(q, "tag");
+  if (asked instanceof Refusal) return refuse(asked);
+  const list = await readTagList(c.env);
+  const tags = asked.length > 0 ? await readyFilters(c.env, c.auth, q, asked, list) : asked;
+  // Documents, Drive files or both (driveTags.ts): a kind or a type is the Drive's alone.
+  const only = q.get("kind") || q.get("type") ? "drive" : q.get("only") === "docs" || q.get("only") === "drive" ? q.get("only") : null;
+  let drive: { drive: DriveFound[]; driveMore: number } | null = null;
+  if (only !== "docs" && !q.has("after")) {
+    const driveAsk = driveAskOf(q, tags, list);
+    if (driveAsk instanceof Refusal) return refuse(driveAsk);
+    if (only === "drive" && !asksSomething(driveAsk)) return refuse(new Refusal(400, "say what to search for"));
+    const page = await searchDrive(await dbOf(c.env), { roots: [""], member: c.auth.memberId }, { ...driveAsk, limit: limitOf(q), after: 0 }, c.auth.memberId);
+    const caller = { id: c.auth.memberId, person: c.auth.memberId, tags: list };
+    drive = { drive: page.found.map((f) => foundOf(f, caller)), driveMore: page.more };
+  }
+  // The Drive alone: no document index is caught up, and nothing waits.
+  if (only === "drive") return json({ query: (q.get("q") ?? "").trim(), results: [], total: 0, ...drive! } satisfies SearchAnswer);
+  const ask = askOf(q, "", tags);
   if (ask instanceof Refusal) return refuse(ask);
   const from = await sectionsFrom(c);
   if (from === null) return json({ error: "search needs this domain's database, which isn't answering — try again in a moment" }, 503);
@@ -429,6 +456,7 @@ export async function getSearch(c: WebCall): Promise<Response> {
       ...(hit.moreLines > 0 ? { moreLines: hit.moreLines } : {}),
       ...(hit.inName ? { inName: true } : {}),
       ...(hit.inComments ? { inComments: true } : {}),
+      facts: hit.facts,
     })),
     total: found.total,
     ...(found.total > found.hits.length ? { truncated: true } : {}),
@@ -436,6 +464,8 @@ export async function getSearch(c: WebCall): Promise<Response> {
     ...(found.notSearched.length > 0 ? { notSearched: found.notSearched } : {}),
     // More sections than one request opens: the rest are the next request's.
     ...(found.left.length > 0 ? { next: after + sections.length - found.left.length } : {}),
+    // The Drive's files, on the first page.
+    ...(drive ?? {}),
   } satisfies SearchAnswer);
 }
 

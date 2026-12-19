@@ -178,6 +178,25 @@ impl Fake {
                 Ok(json!({ "thread": thread }))
             }
             ("DELETE", ["drive", "comments", "c-000000000003"]) => Ok(json!({ "removed": "c-000000000003" })),
+            ("POST", ["drive", "files", "d-1", "tags"]) => {
+                let body = body.cloned().unwrap_or_default();
+                let mut file = file_json("logo.svg", 1, b"x");
+                file["tags"] = json!([
+                    { "name": "Status", "value": "Final", "known": true },
+                    { "name": "Owner", "value": "Maya Chen", "known": true, "person": "m-2" },
+                ]);
+                assert_eq!(body["today"].as_str(), Some("2026-12-18"));
+                assert_eq!(body["set"][2], json!({ "name": "Due", "value": null }), "a tag removed is said as null");
+                Ok(json!({ "file": file, "told": ["m-2"] }))
+            }
+            ("GET", ["drive", found]) if found.starts_with("search?") => {
+                let mut file = file_json("logo.svg", 5, b"x");
+                file["description"] = json!("The primary mark.");
+                file["trail"] = json!([{ "id": "g-1", "name": "Brand" }]);
+                file["inName"] = json!(true);
+                Ok(json!({ "files": [file], "more": 2, "where": [{ "name": "Status", "value": "Final" }] }))
+            }
+            ("POST", ["drive", "tags", "rename"]) => Ok(Value::Null),
             _ => Err(DriveError::Remote(RemoteError::NotFound)),
         }
     }
@@ -695,4 +714,62 @@ async fn a_file_handed_over_as_bytes_is_kept_until_its_upload_leaves_the_list() 
     let again = bench(dir.path(), &wire);
     assert!(!Path::new(&left).exists());
     again.drive.stop();
+}
+
+/// A file's tags are set in one change, and a search is asked as the worker
+/// reads it: what was left out is not said, and Library's top is.
+#[tokio::test(start_paused = true)]
+async fn a_files_tags_are_set_and_the_drive_is_searched_as_the_worker_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let wire = FakeWire::default();
+    let Bench { drive, .. } = bench(dir.path(), &wire);
+
+    let set = vec![
+        DriveTagSet { name: "Status".into(), value: Some("Final".into()), person: None },
+        DriveTagSet { name: "Owner".into(), value: Some("Maya Chen".into()), person: Some("m-2".into()) },
+        DriveTagSet { name: "Due".into(), value: None, person: None },
+    ];
+    let (path, body) = tags_ask("", "d-1", &set, Some("2026-12-18".into()));
+    assert_eq!(path, "drive/files/d-1/tags");
+    assert_eq!(body["set"][1], json!({ "name": "Owner", "value": "Maya Chen", "person": "m-2" }));
+    assert_eq!(tags_ask("s-1a2b3c4d", "d-1", &[], None), ("spaces/s-1a2b3c4d/drive/files/d-1/tags".to_string(), json!({ "set": [] })));
+    let Ok(Told::Done(tagged)) = drive.change::<DriveTagged>("POST", &path, Some(body)).await else { panic!("tagged") };
+    assert_eq!(tagged.told, Some(vec!["m-2".to_string()]));
+    assert_eq!(tagged.file.tags[1], DriveTag { name: "Owner".into(), value: "Maya Chen".into(), known: true, person: Some("m-2".into()) });
+    // As the app is told it: `person` only on a person tag's.
+    assert_eq!(serde_json::to_value(&tagged.file.tags[0]).unwrap(), json!({ "name": "Status", "value": "Final", "known": true }));
+
+    let path = search_ask(
+        Some("logo mark".into()),
+        vec!["Status:Final".into(), "Due:<=friday".into()],
+        Some("image".into()),
+        None,
+        Some(":g-1".into()),
+        None,
+        None,
+        Some("50".into()),
+        Some("2026-12-18".into()),
+        Some("Europe/Berlin".into()),
+    );
+    assert_eq!(
+        path,
+        "drive/search?q=logo%20mark&where=Status%3AFinal&where=Due%3A%3C%3Dfriday&kind=image&in=%3Ag-1&after=50&today=2026-12-18&zone=Europe%2FBerlin"
+    );
+    assert_eq!(search_ask(None, vec![], None, Some("svg".into()), Some(String::new()), None, None, None, None, None), "drive/search?type=svg&in=");
+    let Ok(Told::Done(found)) = drive.read::<DriveSearchAnswer>(&path).await else { panic!("found") };
+    assert_eq!((found.files.len(), found.more), (1, 2));
+    assert_eq!((found.files[0].file.name.as_str(), found.files[0].in_name, found.files[0].trail[0].name.as_str()), ("logo.svg", Some(true), "Brand"));
+    // As the app is told it: the file's own fields beside where it is.
+    let told = serde_json::to_value(&found).unwrap();
+    assert_eq!((told["files"][0]["name"].as_str(), told["files"][0]["inName"].as_bool()), (Some("logo.svg"), Some(true)));
+    assert_eq!(told["where"], json!([{ "name": "Status", "value": "Final" }]));
+    assert!(told["files"][0].get("line").is_none());
+
+    // A tag renamed, and one of its values.
+    assert_eq!(rename_tag_ask("Status", "State", None, None), json!({ "name": "Status", "to": "State" }));
+    assert_eq!(
+        rename_tag_ask("Status", "Status", Some("Final".into()), Some("Done".into())),
+        json!({ "name": "Status", "to": "Status", "value": "Final", "toValue": "Done" })
+    );
+    assert!(matches!(drive.change::<()>("POST", "drive/tags/rename", Some(json!({}))).await, Ok(Told::Done(()))));
 }

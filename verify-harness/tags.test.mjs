@@ -48,7 +48,30 @@ for (const c of fx.lines) {
   n += 1;
 }
 for (const c of fx.match) {
-  assert.equal(tags.matchesTags(c.text, c.filters), c.matches, `match ${show(c.filters)} in ${show(c.text)}`);
+  assert.equal(tags.matchesTags(c.text, c.filters, c.records, c.facts ?? null), c.matches, `match ${show(c.filters)} in ${show(c.text)}`);
+  n += 1;
+}
+for (const c of fx.people) {
+  assert.deepStrictEqual(tags.personLines(c.text, c.list), c.lines, `person lines of ${show(c.text)}`);
+  assert.deepStrictEqual(tags.personTagMentions(c.text, c.list), c.mentions, `person tag mentions of ${show(c.text)}`);
+  assert.deepStrictEqual(Object.fromEntries(tags.taggedPeople(c.text, c.list, c.records)), c.tagged, `tagged in ${show(c.text)}`);
+  n += 1;
+}
+for (const c of fx.news) {
+  const map = (o) => new Map(Object.entries(o));
+  assert.deepStrictEqual(tags.newlyTagged(map(c.before), map(c.after)), c.news, `news from ${show(c.before)} to ${show(c.after)}`);
+  n += 1;
+}
+for (const c of fx.who) {
+  assert.deepStrictEqual(tags.personFilters(c.filters, c.list, c.people, c.me, c.agents), c.out, `whom ${show(c.filters)} asks for`);
+  n += 1;
+}
+for (const c of fx.facts) {
+  assert.deepStrictEqual(tags.factsOf(c.files), c.facts, `facts of ${show(c.files)}`);
+  n += 1;
+}
+for (const c of fx.auto) {
+  assert.equal(tags.factsHold(c.facts, c.filter), c.holds, `${show(c.filter)} of ${show(c.facts)}`);
   n += 1;
 }
 for (const c of fx.tags) {
@@ -88,7 +111,7 @@ for (const c of fx.changes) {
   n += 1;
 }
 for (const c of fx.query) {
-  assert.deepStrictEqual(tags.searchQuery(c.q, c.list), { text: c.text, tags: c.tags }, `query ${show(c.q)}`);
+  assert.deepStrictEqual(tags.searchQuery(c.q, c.list, fx.today), { text: c.text, tags: c.tags }, `query ${show(c.q)}`);
   n += 1;
 }
 

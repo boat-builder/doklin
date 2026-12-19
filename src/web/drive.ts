@@ -34,14 +34,19 @@ import {
   type DriveListing,
   type DrivePlaces,
   type DriveQuestion,
+  type DriveSearchAnswer,
   type DriveSource,
   type DriveStorage,
+  type DriveTagged,
   type DriveThread,
   type DriveUploaded,
   type DriveUploadJob,
   type DriveVersionsPage,
   type LinksAnswer,
+  withinOf,
+  zoneHere,
 } from "../drive";
+import { isoDay, todayHere } from "../docDates";
 import { driveLinkUrl } from "../driveLink";
 import type { DriveLimits } from "../../cloud-worker/src/wire";
 import { GONE } from "../driveWords";
@@ -526,6 +531,26 @@ export function driveOf(limits: () => DriveLimits | undefined, workspace: () => 
     folderMove: async (_root, space, id, to) =>
       (await json<{ folder: DriveFolder }>("POST", `${d(space)}/folders/${at(id)}/move`, { to }, true)).folder,
     fileChange: (_root, space, id, change) => json<DriveFileAnswer>("PATCH", `${d(space)}/files/${at(id)}`, change, true),
+    tags: (_root, space, id, set) =>
+      json<DriveTagged>("POST", `${d(space)}/files/${at(id)}/tags`, { set, today: isoDay(todayHere()) }, true),
+    search: (_root, asked) => {
+      const where = (asked.where ?? []).map((w) => `&where=${encodeURIComponent(w)}`).join("");
+      const said = q({
+        q: asked.q,
+        kind: asked.kind,
+        type: asked.type,
+        sort: asked.sort,
+        limit: asked.limit,
+        after: asked.after,
+        today: isoDay(todayHere()),
+        zone: zoneHere(),
+      });
+      // Library's top is `in=`, said even when empty.
+      const within = asked.within ? `&in=${encodeURIComponent(withinOf(asked.within))}` : "";
+      return json<DriveSearchAnswer>("GET", `/api/drive/search${said}${where}${within}`);
+    },
+    renameTag: (_root, from, to, value) =>
+      done("POST", "/api/drive/tags/rename", value ? { name: from, to, value: value[0], toValue: value[1] } : { name: from, to }, true),
     linksWords: (_root, space, file, from, to, after) =>
       json<LinksAnswer>("POST", `${d(space)}/links/words`, after === undefined ? { file, from, to } : { file, from, to, after }, true),
     // Made from what this page knows, asking nobody: the link is an

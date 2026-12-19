@@ -59,6 +59,7 @@ import { splitName } from "./mount";
 import { withDb } from "./schema";
 import { ensurePrivate, listOpenSpaces, sharedEnv, spaceEnv, type Where } from "./spaces";
 import { sharedWith } from "./driveShares";
+import { readTagList } from "./tagList";
 import type { DriveShare, Space } from "./wire";
 import { dbOf, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 
@@ -443,7 +444,9 @@ export class Places {
     this.driveTops ??= (async () => {
       if (this.nobodys) return [];
       const db = await dbOf(this.shared.env);
-      const shares = await sharedWith(db, this.caller, { id: this.caller.agent?.id ?? this.caller.memberId, person: null });
+      // A shared file's row carries its tags, shown by the list.
+      const tags = await readTagList(this.shared.env);
+      const shares = await sharedWith(db, this.caller, { id: this.caller.agent?.id ?? this.caller.memberId, person: null, tags });
       const asShares = shares.map((s) => ({ id: s.id, kind: "folder" as const, name: s.name, owner: s.owner }));
       const empty = (): Taken => ({ folders: new Set(), documents: new Set() });
       let names = shownNames(asShares, empty(), () => "");

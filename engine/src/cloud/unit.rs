@@ -35,7 +35,7 @@ use super::scan::{
 };
 use super::space::{of_document, split_name, Reach, LIBRARY};
 use super::status::{Events, PublicPage, RecentFile, EV_ADDRESS_TAKEN, EV_CONFLICT, EV_PENDING_DELETES};
-use super::tags::{self as tag_list, TagDef, TagOp, TAGS_MAX};
+use super::tags::{self as tag_list, newly_tagged, tagged_people, TagDef, TagOp, TAGS_MAX};
 // The cloud half of versioning. `crate::versions` is the local versioner —
 // this module only mirrors what that one wrote.
 use super::versions as version_store;
@@ -158,6 +158,10 @@ pub struct WorkspaceState {
     /// or a lost connection sends them later.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mentions: BTreeMap<String, BTreeSet<String>>,
+    /// The people a push of this device newly put in a person tag, by the
+    /// document's file: (the tag, the member), owed the same way.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tagged: BTreeMap<String, BTreeSet<(String, String)>>,
 }
 
 /* ---------- What a cycle decides ---------- */
@@ -221,6 +225,8 @@ struct Folded {
 pub(crate) struct Ctx<'a> {
     /// What this Mac signs its work with (`Engine::signature`).
     pub signature: &'a str,
+    /// The workspace's tags: which of a note's lines name a person.
+    pub tags: &'a [TagDef],
     /// id → display name for everyone on the workspace.
     pub people: &'a BTreeMap<String, String>,
     pub events: &'a dyn Events,
@@ -767,7 +773,7 @@ impl<R: Remote> Unit<R> {
             }
             self.persist_state();
 
-            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &next).await {
+            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &mut next).await {
                 Ok(held_at) => {
                     // The ops the list now carries are done; unresolved
                     // ones (a page for a file that hasn't landed yet) stay
@@ -882,6 +888,8 @@ impl<R: Remote> Unit<R> {
                     by: file.by.clone(),
                     rev: file.rev,
                     section: section.clone(),
+                    made: file.made,
+                    made_by: file.made_by.clone(),
                 }
             } else {
                 RecentFile {
@@ -892,6 +900,8 @@ impl<R: Remote> Unit<R> {
                     by: me.to_string(),
                     rev: file.rev,
                     section: section.clone(),
+                    made: file.made,
+                    made_by: file.made_by.clone(),
                 }
             });
         }
@@ -907,6 +917,8 @@ impl<R: Remote> Unit<R> {
                 by: me.to_string(),
                 rev: 0,
                 section: section.clone(),
+                made: Some(here.mtime_ms),
+                made_by: Some(me.to_string()),
             });
         }
         out
@@ -1650,14 +1662,17 @@ impl<R: Remote> Unit<R> {
     /// Fold the staged changes into `next` (a clone of the freshest remote
     /// list).
     ///
-    /// Everything this writes is signed with `ctx.signature` — the member
-    /// id the domain says this device signs in as. Entries it does not touch
-    /// keep the `by` they carry.
+    /// Every edit and removal is signed with `ctx.signature` — the member
+    /// id the domain says this device signs in as. Entries it does not
+    /// touch, and the ones it moves, keep the `by` they carry.
     fn build_manifest(&self, next: &mut Manifest, staged: &Staged, ctx: &Ctx<'_>) {
         for push in &staged.pushes {
             let prev = next.files.get(&push.file_id);
             let tomb_rev = next.tombstones.get(&push.file_id).map(|t| t.rev).unwrap_or(0);
             let rev = prev.map(|p| p.rev).unwrap_or(0).max(tomb_rev) + 1;
+            // An edit keeps the making; a file new to the list learns its
+            // own from the change's answer (`list::write`).
+            let (made, made_by) = prev.map(|p| (p.made, p.made_by.clone())).unwrap_or_default();
             next.tombstones.remove(&push.file_id); // resurrection beats deletion
             next.files.insert(
                 push.file_id.clone(),
@@ -1668,21 +1683,23 @@ impl<R: Remote> Unit<R> {
                     size: push.bytes.len() as u64,
                     mtime: now_ms(),
                     by: ctx.signature.to_string(),
+                    made,
+                    made_by,
                 },
             );
         }
 
         for StagedMove { file_id: fid, to, .. } in &staged.moves {
             if let Some(f) = next.files.get_mut(fid) {
-                // `mtime` stays: it says when the content last changed, and a
-                // move is not an edit. The document API reads it to tell an
-                // html version that has fallen behind its markdown
-                // (cloud-worker/src/documents.ts, `htmlBehind`), and a rename
-                // that restamped both would hide exactly that. The worker's
-                // own move keeps it too (commit.ts). Change both.
+                // `mtime` and `by` stay: they say when the content last
+                // changed and who changed it, and a move is not an edit — a
+                // document's Edited and Edited by. The document API reads
+                // `mtime` to tell an html version that has fallen behind its
+                // markdown (cloud-worker/src/documents.ts, `htmlBehind`), and
+                // a rename that restamped both would hide exactly that. The
+                // worker's own move keeps them too (commit.ts). Change both.
                 f.path = to.clone();
                 f.rev += 1;
-                f.by = ctx.signature.to_string();
             }
         }
 
@@ -1862,17 +1879,19 @@ impl<R: Remote> Unit<R> {
     /* ----- mentions ----- */
 
     /// The documents a push that just landed leaves mentioning somebody
-    /// more often than this device last synced them, each with those people:
-    /// (the file people open, the member ids). A document is its markdown
-    /// and its sidecar together, whichever of them went up; the one that did
-    /// not is read as it was last synced.
+    /// more often than this device last synced them, or naming somebody in
+    /// a person tag it did not name them in, each with those people: the
+    /// file people open, the member ids mentioned, and (the tag, the member)
+    /// of each person tag. A document is its markdown and its sidecar
+    /// together, whichever of them went up; the one that did not is read as
+    /// it was last synced.
     ///
     /// A file that came from another section on this device is a document
     /// moved, not written: it tells nobody. Neither does one whose synced
     /// copy cannot be read, since nothing says what is new in it. This
     /// device's own person is never among them: nobody is told of what they
     /// wrote themself.
-    fn new_mentions(&self, staged: &Staged, next: &Manifest, ctx: &Ctx<'_>) -> Vec<(String, Vec<String>)> {
+    fn new_mentions(&self, staged: &Staged, next: &Manifest, ctx: &Ctx<'_>) -> Vec<(String, Vec<String>, Vec<(String, String)>)> {
         #[derive(Default)]
         struct Doc<'a> {
             md: Option<&'a str>,
@@ -1924,8 +1943,14 @@ impl<R: Remote> Unit<R> {
             let after = counts_of(md_now.as_deref(), sidecar_now.as_deref());
             let mut people = newly_mentioned(&before, &after);
             people.retain(|member| member != ctx.signature);
-            if !people.is_empty() {
-                out.push((opened.to_string(), people));
+            let tagged_in = |md: &Option<Vec<u8>>, sidecar: &Option<Vec<u8>>| {
+                let records = sidecar.as_deref().map(|raw| crate::sidecar::people_of(&String::from_utf8_lossy(raw))).unwrap_or_default();
+                tagged_people(md.as_deref().map(String::from_utf8_lossy).as_deref(), ctx.tags, &records)
+            };
+            let mut tagged = newly_tagged(&tagged_in(&md_was, &sidecar_was), &tagged_in(&md_now, &sidecar_now));
+            tagged.retain(|(_, member)| member != ctx.signature);
+            if !people.is_empty() || !tagged.is_empty() {
+                out.push((opened.to_string(), people, tagged));
             }
         }
         out
@@ -1940,21 +1965,36 @@ impl<R: Remote> Unit<R> {
         if self.kind() == SpaceKind::Private {
             return;
         }
-        for (file, people) in self.new_mentions(staged, next, ctx) {
-            if !self.state.mentions.contains_key(&file) {
+        for (file, people, tagged) in self.new_mentions(staged, next, ctx) {
+            if !self.state.mentions.contains_key(&file) && !self.state.tagged.contains_key(&file) {
                 if self.mention_room == 0 {
                     continue;
                 }
                 self.mention_room -= 1;
             }
-            self.state.mentions.entry(file).or_default().extend(people);
+            if !people.is_empty() {
+                self.state.mentions.entry(file.clone()).or_default().extend(people);
+            }
+            if !tagged.is_empty() {
+                self.state.tagged.entry(file).or_default().extend(tagged);
+            }
         }
     }
 
-    /// The domain has been told of these documents' mentions.
+    /// The documents this device owes the domain word of whom they newly
+    /// mention or put in a person tag, in order.
+    pub(crate) fn owed_mentions(&self) -> Vec<String> {
+        let mut files: Vec<String> = self.state.mentions.keys().chain(self.state.tagged.keys()).cloned().collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// The domain has been told of these documents' mentions and tags.
     pub(crate) fn mentions_told(&mut self, files: &[String]) {
         for file in files {
             self.state.mentions.remove(file);
+            self.state.tagged.remove(file);
         }
         self.persist_state();
     }

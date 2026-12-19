@@ -904,6 +904,27 @@ public final class Workspace: Identifiable {
         directory.filter(\.isPerson).map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
     }
 
+    /// Who `by` (a member id or an agent's) is, in words (`WhoWords.name`);
+    /// inside a sentence, "you" and "your …" as such.
+    public func whoWords(_ by: String, sentence: Bool = true) -> String {
+        let words = WhoWords.name(by, me: status?.meId, people: directory, workspace: name)
+        guard !sentence, words == "You" || words.hasPrefix("Your ") else { return words }
+        return "y" + words.dropFirst()
+    }
+
+    /// The agents of either kind, who make and change documents: what a
+    /// filter of Created by or Edited by can also name.
+    public var agents: [MentionPerson] {
+        directory.filter { !$0.isPerson }.map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
+    }
+
+    /// Each document's four automatic tags as this device holds them
+    /// (`cloud_facts`), under the workspace-relative path of every file it
+    /// is made of. None where the engine has nothing to say.
+    public func facts() async -> [String: DocFacts] {
+        (try? await Engine.shared.call("cloud_facts", ["root": .string(root)])) ?? [:]
+    }
+
     /// Mark notifications read: these, or (nil) every one. Answers how many
     /// are still unread; the status says the same from then on.
     @discardableResult

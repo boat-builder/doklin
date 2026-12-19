@@ -17,6 +17,9 @@ export type DriveNames = {
   plain: (id: string) => string;
   /** The people of the workspace (no agent), for sharing. */
   people: DirectoryPerson[];
+  /** The agents here now, a person's and the workspace's: who else edits a
+   *  file, for the filter bar's Person. */
+  agents: DirectoryPerson[];
   /** Everybody a comment's mention can mean, somebody removed among them
    *  (their name stays on what was written): never an agent. */
   mentioned: Person[];
@@ -39,6 +42,7 @@ export const named = (rows: DirectoryPerson[], me: string | null): DriveNames =>
     plain,
     name: (id) => (id === me ? "You" : plain(id)),
     people: rows.filter((row) => row.person === null && !row.workspaceAgent && !row.gone),
+    agents: rows.filter((row) => (row.person !== null || row.workspaceAgent) && !row.gone),
     mentioned: peopleOf(rows),
   };
 };

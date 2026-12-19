@@ -43,6 +43,7 @@ import {
 } from "./cloud";
 import CloudPanel from "./CloudPanel";
 import type { AccessTab } from "./CloudPeople";
+import InfoDialog from "./InfoDialog";
 import PeopleDialog from "./PeopleDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
@@ -60,10 +61,10 @@ import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
 import Drive from "./DriveView";
-import type { DriveUse } from "./drive";
+import type { DriveFound, DriveUse } from "./drive";
 import { driveTargetOf, type DriveTarget } from "./driveLink";
 import { driveLinks, type DriveShowHow } from "./driveLinks";
-import { driveStore } from "./driveStore";
+import { driveStore, type NewFileTag } from "./driveStore";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
@@ -181,13 +182,13 @@ import {
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
-import { cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
+import { agentsOf, cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
 import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
 import { splitFrontmatter } from "./frontmatter";
-import { TAGS_MAX, keyedLines, writeTag, type TagDef, type TagFilter } from "./tags";
-import { TagsRow } from "./TagsRow";
+import { TAGS_MAX, isAutoTag, keyedLines, personTagMentions, writeTag, type DocFacts, type TagDef, type TagFilter } from "./tags";
+import { TagsRow, type RowPeople } from "./TagsRow";
 import { EditTagDialog, NewTagDialog, ShowAsBoardDialog, type TagEdit } from "./TagDialogs";
 import TagsSettings from "./TagsSettings";
 import Board from "./Board";
@@ -260,6 +261,7 @@ const PART_LABEL: Record<DocumentPart, string> = { rendition: "HTML version", me
 // A sidecar's text as the records it holds; null (the document has none yet)
 // is no records.
 const NO_RECENT: string[] = [];
+const NO_PEOPLE: Person[] = [];
 const NO_STEPS: Steps = { back: [], forward: [] };
 
 // Two lists of records as one, a record's id once: `next`'s where both
@@ -1384,7 +1386,7 @@ export default function App() {
   // read with the documents, as its backend holds them, and asked for anew
   // when an `@` list opens (`fresh`), so somebody invited a minute ago is
   // in it. None in a folder that doesn't sync.
-  const [directory, setDirectory] = useState<{ root: string; people: Person[] } | null>(null);
+  const [directory, setDirectory] = useState<{ root: string; people: Person[]; agents: Person[] } | null>(null);
   const readDirectory = useCallback(
     (fresh: boolean) => {
       if (!workspaceRoot || !syncsHere) return;
@@ -1393,7 +1395,12 @@ export default function App() {
         .directory(root, fresh)
         .then((rows) => {
           const people = peopleOf(rows);
-          setDirectory((prev) => (prev && prev.root === root && samePersons(prev.people, people) ? prev : { root, people }));
+          const agents = agentsOf(rows);
+          setDirectory((prev) =>
+            prev && prev.root === root && samePersons(prev.people, people) && samePersons(prev.agents, agents)
+              ? prev
+              : { root, people, agents },
+          );
         })
         .catch((e) => console.error("reading the people failed", e));
     },
@@ -1402,6 +1409,7 @@ export default function App() {
   useEffect(() => readDirectory(false), [readDirectory, treeRefreshToken]);
   const askForPeople = useCallback(() => readDirectory(true), [readDirectory]);
   const workspacePeople = directory && syncsHere && directory.root === workspaceRoot ? directory.people : null;
+  const workspaceAgents = directory && syncsHere && directory.root === workspaceRoot ? directory.agents : NO_PEOPLE;
   useEffect(() => {
     peopleRef.current = workspacePeople ?? [];
   }, [workspacePeople]);
@@ -1570,8 +1578,8 @@ export default function App() {
   // orphaned bodies whose marker is still missing from the given hybrid
   // markdown. Its text's link records are this save's (`links`, from the
   // editor), and so are its text's person records (`people`), each beside
-  // the ones its comments use. Undefined for a document that has no meta
-  // and needs none.
+  // the ones its comments and its person tags use. Undefined for a document
+  // that has no meta and needs none.
   const metaWithMdThreads = useCallback(
     async (
       target: string,
@@ -1590,7 +1598,7 @@ export default function App() {
         mthreads: kept,
         tcols: base.tcols,
         links: sidecarLinks(links, bodies, base.links, target),
-        people: peopleForSidecar(people, bodies, base.people, peopleRef.current),
+        people: peopleForSidecar(people, [...bodies, ...personTagMentions(hybridMd, tagListRef.current)], base.people, peopleRef.current),
         foreign: base.foreign,
       };
       return metaIsEmpty(out) && !exists ? undefined : serializeEntityMeta(out);
@@ -1778,16 +1786,18 @@ export default function App() {
   // would clobber each other's records.
   // Its link and person records: every one there is while the document has
   // text (which only a save of the text reads), with the ones its comments
-  // use, and for a page with no markdown, the ones its comments use.
+  // and its person tags use, and for a page with no markdown, the ones its
+  // comments use.
   const composeActiveMeta = useCallback((): EntityMeta => {
     const mthreads = [...mdThreadsRef.current, ...mdOrphansRef.current];
     const bodies = bodiesOf(htmlThreadsRef.current, mthreads);
+    const named = pathRef.current ? personTagMentions(frontmatterRef.current, tagListRef.current) : [];
     return {
       hthreads: htmlThreadsRef.current,
       mthreads,
       tcols: tableWidthsRef.current,
       links: sidecarLinks(pathRef.current ? null : [], bodies, metaLinksRef.current, pathRef.current ?? htmlPathRef.current),
-      people: peopleForSidecar(pathRef.current ? null : [], bodies, metaPeopleRef.current, peopleRef.current),
+      people: peopleForSidecar(pathRef.current ? null : [], [...bodies, ...named], metaPeopleRef.current, peopleRef.current),
       foreign: metaForeignRef.current,
     };
   }, [sidecarLinks]);
@@ -1838,7 +1848,7 @@ export default function App() {
         const kept = [...mthreads, ...mdOrphansRef.current.filter(stillOrphan)];
         const bodies = bodiesOf(htmlThreadsRef.current, kept);
         links = sidecarLinks(textLinks, bodies, metaLinksRef.current, target);
-        people = peopleForSidecar(said, bodies, metaPeopleRef.current, peopleRef.current);
+        people = peopleForSidecar(said, [...bodies, ...personTagMentions(head, tagListRef.current)], metaPeopleRef.current, peopleRef.current);
         const next: EntityMeta = { ...composeActiveMeta(), mthreads: kept, links, people };
         if (!metaIsEmpty(next) || htmlSidecarExistsRef.current) meta = serializeEntityMeta(next);
         // Until this save is down, a meta-only write keeps the records of
@@ -2863,14 +2873,15 @@ export default function App() {
         setUnownedToken((t) => t + 1);
         return;
       }
-      // A mention in a comment on a Drive file: the Drive in the documents'
-      // place, the file in its viewer with its Comments showing. A file
-      // that is gone says so there. The iPhone opens one the same way
+      // A mention in a comment on a Drive file, or a person tag of one: the
+      // Drive in the documents' place, the file in its viewer — a mention's
+      // with its Comments showing, a tag's with its Details. A file that is
+      // gone says so there. The iPhone opens one the same way
       // (`Shell.open`, ios/Doklin/NotificationsView.swift) — change both.
       if (item.drive) {
         if (backend.drive === undefined) return;
         setMainMode("drive");
-        driveStore.openMention(item.drive.space, item.drive.file);
+        driveStore.openTold(item.drive.space, item.drive.file, item.kind === "mention");
         return;
       }
       if (item.path === null) {
@@ -3360,6 +3371,25 @@ export default function App() {
   );
   // A file dragged out of the Drive rested on a tab: the documents show.
   const showDocuments = useCallback(() => setMainMode("documents"), [setMainMode]);
+  // A Drive file found by the workspace's search: the Drive shows it in the
+  // viewer, whose Back comes here again — the side the search was made on,
+  // the search's box focused.
+  const foundFromRef = useRef<SidebarMode | null>(null);
+  const openFound = useCallback(
+    (file: DriveFound) => {
+      foundFromRef.current = mainMode;
+      setMainMode("drive");
+      driveStore.openFound(file.space, file.id);
+    },
+    [mainMode, setMainMode],
+  );
+  const backToSearch = useCallback(() => {
+    const from = foundFromRef.current;
+    foundFromRef.current = null;
+    if (from) setMainMode(from);
+    setSidebarMode("search");
+    setWsFocusToken((t) => t + 1);
+  }, [setMainMode]);
 
   // The tab the pane on `side` shows, which a link in it is followed from:
   // read as the click lands, before anything is awaited.
@@ -3541,6 +3571,25 @@ export default function App() {
     loadEntityMeta,
     adoptFrontmatter,
   ]);
+
+  /* ---------- Info ---------- */
+
+  // A document's *Info…*: when it was made and last edited, and by whom, as
+  // this device holds its workspace's lists. Only where the workspace syncs.
+  const [infoFor, setInfoFor] = useState<{ path: string; facts: DocFacts | null } | null>(null);
+  const openInfo = useCallback(
+    async (path: string) => {
+      if (!workspaceRoot) return;
+      try {
+        const facts = (await backend.documents.facts(workspaceRoot)).get(path) ?? null;
+        setInfoFor({ path, facts });
+      } catch (e) {
+        pushToast("error", e instanceof Error ? e.message : String(e));
+      }
+    },
+    [workspaceRoot, pushToast],
+  );
+  const onInfo = syncsHere ? (path: string) => void openInfo(path) : undefined;
 
   /* ---------- Version history ---------- */
 
@@ -6753,6 +6802,7 @@ export default function App() {
       more.push({ label: "Reveal in Finder", onClick: () => void revealInFinder(tab.path) });
     }
     if (doc && onHistory) more.push({ label: "Version history…", onClick: () => onHistory(tab.path) });
+    if (doc && !tab.missing && onInfo) more.push({ label: "Info…", onClick: () => onInfo(tab.path) });
     return [copy, more];
   };
   const activeFilePath = activeTab?.kind === "file" ? activeTab.path : null;
@@ -7145,6 +7195,15 @@ export default function App() {
   // for a private library is called what the library is (`folderWithin`).
   const inSection = useCallback((rel: string) => sections !== null && placeOf(sections, rel).kind !== "nowhere", [sections]);
   const meId = cloudForRoot?.meId ?? null;
+  // Whom a document's facts name: a person's name or an agent's, "you".
+  const nameOfMember = useCallback(
+    (id: string | null): string | null => {
+      if (id === null) return null;
+      if (id === meId) return "you";
+      return [...(workspacePeople ?? NO_PEOPLE), ...workspaceAgents].find((p) => p.id === id)?.name ?? null;
+    },
+    [meId, workspacePeople, workspaceAgents],
+  );
   // The shares and the private libraries this person can open, as a
   // sentence about a document in one names it (`Sections.named`,
   // ios/DoklinKit — change both).
@@ -7282,6 +7341,29 @@ export default function App() {
      note, through the save path when it is open. */
   const tagsSaid = JSON.stringify(cloudForRoot?.tags ?? []);
   const tagList = useMemo((): TagDef[] => JSON.parse(tagsSaid), [tagsSaid]);
+  // Each document's automatic tags, for the tags row of the notes shown:
+  // read only while the list shows one, again as the workspace changes and
+  // once a save lands.
+  const showsAuto = useMemo(() => tagList.some(isAutoTag), [tagList]);
+  const [docFacts, setDocFacts] = useState<{ root: string; facts: Map<string, DocFacts> } | null>(null);
+  useEffect(() => {
+    if (!showsAuto || !workspaceRoot || !syncsHere || dirty) return;
+    let live = true;
+    const root = workspaceRoot;
+    backend.documents
+      .facts(root)
+      .then((facts) => {
+        if (live) setDocFacts({ root, facts });
+      })
+      .catch((e) => console.error("reading the documents' facts failed", e));
+    return () => {
+      live = false;
+    };
+  }, [showsAuto, workspaceRoot, syncsHere, treeRefreshToken, activeFilePath, dirty]);
+  const rowFacts = (path: string) =>
+    showsAuto && docFacts && docFacts.root === workspaceRoot
+      ? { facts: docFacts.facts.get(path) ?? null, nameOf: nameOfMember }
+      : undefined;
   const tagListRef = useRef<TagDef[]>(tagList);
   tagListRef.current = tagList;
   const tagRoot = cloudForRoot?.root ?? null;
@@ -7324,13 +7406,21 @@ export default function App() {
           savingRef.current = writeToDisk(path, currentMarkdownRef.current);
         } else {
           // Nothing typed: the block goes in front of the body as the disk
-          // has it, never the editor's rendering of it.
+          // has it, never the editor's rendering of it. A person tag set or
+          // cleared takes the sidecar with it, its records with the ones the
+          // tags now use, somebody just picked among them.
+          const tagged = personTagMentions(head, tagListRef.current);
+          const touched = tagged.join("\n") !== personTagMentions(diskHeadRef.current, tagListRef.current).join("\n");
+          const next = touched ? composeActiveMeta() : null;
+          const meta = next && (!metaIsEmpty(next) || htmlSidecarExistsRef.current) ? serializeEntityMeta(next) : undefined;
           savingRef.current = (async () => {
             try {
-              const saved = await backend.documents.save(path, { text: head + lastDiskMdRef.current }, snapshotRef.current);
+              const saved = await backend.documents.save(path, { text: head + lastDiskMdRef.current, meta }, snapshotRef.current);
               if (pathRef.current === path && saved.rev) {
                 snapshotRef.current = saved.rev;
                 diskHeadRef.current = head;
+                if (next) adoptPersonRecords(next.people);
+                if (meta !== undefined) htmlSidecarExistsRef.current = true;
               }
             } catch (e) {
               if (pathRef.current !== path) return;
@@ -7370,7 +7460,7 @@ export default function App() {
       }
       return `${name} kept changing while its tags were saved. Try again in a moment.`;
     },
-    [catchUpWithEditor, writeToDisk, setSplitState],
+    [catchUpWithEditor, writeToDisk, setSplitState, composeActiveMeta, adoptPersonRecords],
   );
 
   const setActiveTag = useCallback(
@@ -7386,6 +7476,28 @@ export default function App() {
     [rewriteNote, pushToast],
   );
 
+  // A person picked for one of the active note's person tags: their record
+  // filed as a comment's pick files it, with what that tells the author,
+  // then the tag set to their name, which the write takes the record with.
+  const pickedForTag = useCallback(
+    (tag: string, person: Person) => {
+      pickedInComment(person);
+      setActiveTag(tag, person.name);
+    },
+    [pickedInComment, setActiveTag],
+  );
+  const activeTagPeople = useMemo(
+    (): RowPeople | undefined =>
+      activeLinks.people ? { list: activeLinks.people, readers: activeLinks.readers, records: personRecords, onPick: pickedForTag } : undefined,
+    [activeLinks, personRecords, pickedForTag],
+  );
+  const companionTagPeople = useMemo(
+    (): RowPeople | undefined =>
+      companionLinks.people && companionPeopleSaid
+        ? { list: companionLinks.people, readers: companionLinks.readers, records: companionPeopleSaid }
+        : undefined,
+    [companionLinks, companionPeopleSaid],
+  );
   // A board's card moved to another column (or made by its "+ New", or
   // given the tag's first value as the board was made): the note's tag,
   // written as a tag chip writes it.
@@ -7455,7 +7567,9 @@ export default function App() {
   );
 
   // A note's own *New tag…* and *Edit…*, and Settings' *Tags*.
-  const [tagDialog, setTagDialog] = useState<{ kind: "new"; note: string | null } | { kind: "edit"; def: TagDef } | null>(null);
+  const [tagDialog, setTagDialog] = useState<
+    { kind: "new"; note: string | null; file?: NewFileTag } | { kind: "edit"; def: TagDef } | null
+  >(null);
   const [tagsPageOpen, setTagsPageOpen] = useState(false);
   const editTagNamed = useCallback((name: string) => {
     const def = tagListRef.current.find((d) => d.name === name);
@@ -7475,10 +7589,13 @@ export default function App() {
   );
 
   // A new tag, at the end of the list; from a note, the note gets `value`.
+  // `person`: whom a person tag made from the open note names, filed as a
+  // pick is.
   const createTag = useCallback(
-    async (def: TagDef, value: string | null, note: string | null): Promise<string | null> => {
+    async (def: TagDef, value: string | null, note: string | null, person?: Person): Promise<string | null> => {
       const failed = await changeTagList((root) => backend.cloud.setTag(root, def.name, def));
       if (failed) return failed;
+      if (person && note === pathRef.current) pickedInComment(person);
       if (note && value !== null) {
         const unset = await rewriteNote(note, (text) => writeTag(text, def.name, { name: def.name, value }));
         if (unset) return unset;
@@ -7501,7 +7618,7 @@ export default function App() {
       }
       return null;
     },
-    [changeTagList, rewriteNote, makeBoard, pushToast],
+    [changeTagList, rewriteNote, makeBoard, pushToast, pickedInComment],
   );
 
   // A notice that counts as it goes: its text changes in place.
@@ -7573,11 +7690,23 @@ export default function App() {
       const keepOld = renamedTag && !same(from, def.name) && tagListRef.current.length < TAGS_MAX;
       const failed = await changeTagList(async (root) => {
         await backend.cloud.setTag(root, from, { ...def, values: both });
-        if (keepOld) await backend.cloud.setTag(root, from, { name: from, values: both });
+        if (keepOld) await backend.cloud.setTag(root, from, { ...def, name: from, values: both });
       });
       if (failed) return failed;
       saved();
       const done = await renameInNotes(from, def, renames);
+      // The Drive's files, after the notes and before the old name leaves
+      // the list: the worker changes every file's row at once. Offline it
+      // is refused, and the files keep the old name until it is tried again.
+      const drive = backend.drive;
+      if (drive && workspaceRoot) {
+        try {
+          for (const [old, now] of renames) await drive.renameTag(workspaceRoot, from, from, [old, now]);
+          if (renamedTag) await drive.renameTag(workspaceRoot, from, def.name);
+        } catch (e) {
+          done.failed.push(`The Drive's files still say ${from}: ${errText(e)}`);
+        }
+      }
       // Every board grouped by it, after its notes and before the old name
       // leaves the list.
       if (renamedTag && workspaceRoot) {
@@ -7835,6 +7964,8 @@ export default function App() {
               onNewTag={() => setTagDialog({ kind: "new", note: paneTab.path })}
               onEditTag={editTagNamed}
               addToken={addTagToken}
+              people={focused || isMirror ? activeTagPeople : companionTagPeople}
+              auto={rowFacts(paneTab.path)}
             />
           )}
           {editorHere && (
@@ -8209,6 +8340,10 @@ export default function App() {
           onBackToFiles={() => setSidebarMode("files")}
           focusToken={wsFocusToken}
           tagList={tagList}
+          people={workspacePeople ?? NO_PEOPLE}
+          agents={workspaceAgents}
+          me={workspacePeople?.find((p) => p.id === meId) ?? null}
+          drive={hasDrive && cloudForRoot ? { side: mainMode, workspace: cloudForRoot.name, onOpen: openFound } : undefined}
         />
       )}
       {showSidebar && libraryDir && sidebarMode === "deleted" && (versionStore || sharing) && (
@@ -8327,6 +8462,7 @@ export default function App() {
           onCopyPageLink={cloudForRoot ? (path) => void copyPageLink(path) : undefined}
           onCopyAgentPath={cloudForRoot ? copyAgentPath : undefined}
           onHistory={onHistory}
+          onInfo={onInfo}
           onWorkspaceHistory={versionStore ? (dir) => setHistoryRoot(dir ?? libraryDir) : undefined}
           deletedCount={deletedCount}
           onRecentlyDeleted={
@@ -8348,6 +8484,14 @@ export default function App() {
           onClose={() => setHistoryRoot(null)}
           onRestored={(report, paths) => snapshotRestored(historyRoot, report, paths)}
           onError={(message) => pushToast("error", message)}
+        />
+      )}
+      {infoFor && (
+        <InfoDialog
+          name={infoFor.path.slice(infoFor.path.lastIndexOf("/") + 1).replace(/\.(md|markdown|mdown|mkd|html)$/i, "")}
+          facts={infoFor.facts}
+          nameOf={nameOfMember}
+          onClose={() => setInfoFor(null)}
         />
       )}
       {accessTab && cloudForRoot && access && (
@@ -8399,9 +8543,19 @@ export default function App() {
       {tagDialog?.kind === "new" && (
         <NewTagDialog
           list={tagList}
-          forNote={tagDialog.note !== null}
-          onSubmit={async (def, value) => {
-            const failed = await createTag(def, value, tagDialog.note);
+          forNote={tagDialog.note !== null || tagDialog.file !== undefined}
+          forFile={tagDialog.file !== undefined}
+          people={
+            tagDialog.file
+              ? tagDialog.file.people
+              : tagDialog.note !== null && tagDialog.note === activeFilePath
+                ? activeTagPeople
+                : undefined
+          }
+          onSubmit={async (def, value, person) => {
+            const failed =
+              (await createTag(def, value, tagDialog.note, person)) ??
+              (tagDialog.file && value !== null ? await tagDialog.file.give(def, value, person) : null);
             if (!failed) setTagDialog(null);
             return failed;
           }}
@@ -8491,6 +8645,10 @@ export default function App() {
           onOpenDocument={openDriveUse}
           documentPath={driveUsePath}
           onShowDocuments={showDocuments}
+          tagList={tagList}
+          onNewTag={mayOn(cloudForRoot, "work") ? (file) => setTagDialog({ kind: "new", note: null, file }) : undefined}
+          onEditTag={editTagNamed}
+          onBackToSearch={backToSearch}
         />
       )}
       <main

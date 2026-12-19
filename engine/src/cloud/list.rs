@@ -60,13 +60,14 @@ pub async fn read<R: Remote>(remote: &R, held: &Manifest, seq: Option<u64>) -> R
 /// Make the list `next`, over `base` as this device read it at `seen`: the
 /// number this device holds `next` at once it is stored — the change's own
 /// when it came straight after `seen`, else `seen` still, because another
-/// change came between whose rows are not read yet. A change of nothing
-/// sends nothing.
-pub async fn write<R: Remote>(remote: &R, base: &Manifest, seen: u64, next: &Manifest) -> RemoteResult<u64> {
+/// change came between whose rows are not read yet — with each file's
+/// making as the domain answers it. A change of nothing sends nothing.
+pub async fn write<R: Remote>(remote: &R, base: &Manifest, seen: u64, next: &mut Manifest) -> RemoteResult<u64> {
     let change = base.change_to(seen, next);
     if change.is_empty() {
         return Ok(seen);
     }
     let stored = remote.post_change(&change).await?;
-    Ok(if stored == seen + 1 { stored } else { seen })
+    next.take_making(&stored.making);
+    Ok(if stored.seq == seen + 1 { stored.seq } else { seen })
 }

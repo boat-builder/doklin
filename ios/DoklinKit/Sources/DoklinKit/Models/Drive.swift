@@ -68,9 +68,41 @@ public struct DriveFolder: Codable, Equatable, Hashable, Sendable, Identifiable 
     public let deletedBy: String?
 }
 
+/// One tag of a Drive file (`DriveTag`, phase 17): `name` as the workspace's
+/// list spells it, `value` as the file's row holds it, `known` whether the
+/// list has that value (a date tag's: whether it is a day), `person` the
+/// member id a person tag's row names. The automatic four are never among
+/// them: they are the file's `createdAt`, `createdBy`, `at` and `by`.
+public struct DriveTag: Codable, Equatable, Hashable, Sendable {
+    public let name: String
+    public let value: String
+    public let known: Bool
+    public let person: String?
+
+    public init(name: String, value: String, known: Bool = true, person: String? = nil) {
+        self.name = name
+        self.value = value
+        self.known = known
+        self.person = person
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        value = try c.decode(String.self, forKey: .value)
+        known = try c.decodeIfPresent(Bool.self, forKey: .known) ?? true
+        person = try c.decodeIfPresent(String.self, forKey: .person)
+    }
+
+    /// As the documents' chips take a tag (`TagsRow`).
+    public var note: NoteTag { NoteTag(name: name, value: value, known: known) }
+}
+
 /// A Drive file, as its current version is. `space` is "" for Library;
 /// `type` its name's extension; `seen` the newest version this person
-/// opened or uploaded (null: none; absent for an agent).
+/// opened or uploaded (null: none; absent for an agent); `description` what
+/// people wrote of it ("" none) and `tags` its tags, in the list's order —
+/// neither is an edit: no version, `at` and `by` unchanged.
 public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let id: String
     public let space: String
@@ -87,6 +119,7 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let createdBy: String
     public let createdAt: Int
     public let description: String
+    public let tags: [DriveTag]
     public let thumb: DriveThumb
     /// Whether the answer said `seen` at all, and what: an agent's has none.
     public let seen: Int??
@@ -96,7 +129,7 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let deletedBy: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, space, folder, name, size, type, kind, view, version, sha256, by, at, createdBy, createdAt, description, thumb, seen,
+        case id, space, folder, name, size, type, kind, view, version, sha256, by, at, createdBy, createdAt, description, tags, thumb, seen,
             threads, deletedAt, deletedBy
     }
 
@@ -117,6 +150,7 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
         createdBy = try c.decode(String.self, forKey: .createdBy)
         createdAt = try c.decode(Int.self, forKey: .createdAt)
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        tags = try c.decodeIfPresent([DriveTag].self, forKey: .tags) ?? []
         thumb = try c.decode(DriveThumb.self, forKey: .thumb)
         seen = c.contains(.seen) ? .some(try c.decodeIfPresent(Int.self, forKey: .seen)) : .none
         threads = try c.decodeIfPresent(Int.self, forKey: .threads)
@@ -141,6 +175,7 @@ public struct DriveFile: Codable, Equatable, Hashable, Sendable, Identifiable {
         try c.encode(createdBy, forKey: .createdBy)
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(description, forKey: .description)
+        try c.encode(tags, forKey: .tags)
         try c.encode(thumb, forKey: .thumb)
         if case .some(let seen) = seen { try c.encode(seen, forKey: .seen) }
         try c.encodeIfPresent(threads, forKey: .threads)
@@ -387,6 +422,128 @@ public struct DriveFileAnswer: Codable, Equatable, Sendable {
     public let links: DriveLinksAnswer?
 }
 
+/* ---------- Tags, descriptions and search (phase 17) ---------- */
+
+/// One tag to set on a file, or (`value` nil) to remove from it
+/// (`DriveTagSet`): `person` the member id the app's list picked for a
+/// person tag.
+public struct DriveTagSet: Equatable, Sendable {
+    public let name: String
+    public let value: String?
+    public let person: String?
+
+    public init(name: String, value: String?, person: String? = nil) {
+        self.name = name
+        self.value = value
+        self.person = person
+    }
+
+    var json: JSONValue {
+        var fields: [String: JSONValue] = ["name": .string(name), "value": .optional(value)]
+        if let person { fields["person"] = .string(person) }
+        return .object(fields)
+    }
+}
+
+/// What a change of a file's tags answers (`DriveTagged`): the file as it
+/// is after, and the member ids of whom it newly told.
+public struct DriveTagged: Codable, Equatable, Sendable {
+    public let file: DriveFile
+    public let told: [String]?
+}
+
+/// A file a search found (`DriveFound`): the file, the folders down to it
+/// in its own section (`trail`), whether its name holds the words, and the
+/// first line of its description that does.
+public struct DriveFound: Decodable, Equatable, Hashable, Sendable, Identifiable {
+    public let file: DriveFile
+    public let trail: [DriveCrumb]
+    public let inName: Bool
+    public let line: String?
+
+    public var id: String { file.id }
+
+    enum CodingKeys: String, CodingKey { case trail, inName, line }
+
+    public init(from decoder: Decoder) throws {
+        file = try DriveFile(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trail = try c.decodeIfPresent([DriveCrumb].self, forKey: .trail) ?? []
+        inName = try c.decodeIfPresent(Bool.self, forKey: .inName) ?? false
+        line = try c.decodeIfPresent(String.self, forKey: .line)
+    }
+}
+
+/// `GET /api/drive/search` (`DriveSearchAnswer`): a page of what was found,
+/// in order; `more` how many matched past it; `where` the filters as the
+/// worker read them, spelled as the list spells them.
+public struct DriveSearchAnswer: Decodable, Equatable, Sendable {
+    public let files: [DriveFound]
+    public let more: Int
+    public let filters: [TagFilter]
+
+    enum CodingKeys: String, CodingKey { case files, more, filters = "where" }
+
+    private struct Said: Decodable {
+        let name: String
+        let value: String?
+        let op: String?
+        let person: String?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        files = try c.decodeIfPresent([DriveFound].self, forKey: .files) ?? []
+        more = try c.decodeIfPresent(Int.self, forKey: .more) ?? 0
+        filters = (try c.decodeIfPresent([Said].self, forKey: .filters) ?? []).map {
+            TagFilter(name: $0.name, value: $0.value, op: $0.op.flatMap(TagCompare.init(rawValue:)), person: $0.person)
+        }
+    }
+}
+
+/// What a search of the Drive asks for: words found in a name or a
+/// description, the documents' `where` filters as they are typed
+/// (`status:Final`, `due:<=today`, a name alone), a kind, an extension, and
+/// where to look — a section's folder and everything beneath it, or (nil)
+/// every section this person opens.
+public struct DriveSearchAsk: Equatable, Sendable {
+    /// A folder to look in and beneath: `folder` "" is its section's top.
+    public struct Place: Equatable, Hashable, Sendable {
+        public let space: String
+        public let folder: String
+
+        public init(space: String, folder: String) {
+            self.space = space
+            self.folder = folder
+        }
+
+        /// As the engine's `within` and the route's `in` write it,
+        /// `<space>:<folder>`: never empty, so Library's top (":") is still
+        /// a place said.
+        public var written: String { "\(space):\(folder)" }
+    }
+
+    public var query: String
+    public var filters: [String]
+    public var kind: DriveKind?
+    public var type: String?
+    public var place: Place?
+
+    public init(query: String = "", filters: [String] = [], kind: DriveKind? = nil, type: String? = nil, place: Place? = nil) {
+        self.query = query
+        self.filters = filters
+        self.kind = kind
+        self.type = type
+        self.place = place
+    }
+
+    /// Whether it names anything to look for: the worker refuses a search
+    /// of every section that names nothing ("Say what to search for.").
+    public var asksSomething: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !filters.isEmpty || kind != nil || type != nil
+    }
+}
+
 /// One round of rewriting the words of the links to a renamed file
 /// (`LinksAnswer`, cloud-worker/src/wire.ts: change both): how many notes
 /// this round wrote, how many are left (null: nobody can say), and where the
@@ -601,10 +758,14 @@ public struct DriveRefused: Error, LocalizedError, Equatable, Sendable {
     private struct Named: Decodable {
         let file: DriveFile?
         let current: DriveCurrent?
+        let most: Int?
     }
 
     /// The file a question is about, when the answer names one.
     public var file: DriveFile? { (try? JSONDecoder().decode(Named.self, from: body))?.file }
+    /// The most a refusal says something may be: a description's characters
+    /// (`too_long`). The limit is the worker's, never a number typed here.
+    public var most: Int? { (try? JSONDecoder().decode(Named.self, from: body))?.most }
     /// The version that is current, for `unseen` and `moved_on`.
     public var current: DriveCurrent? { (try? JSONDecoder().decode(Named.self, from: body))?.current }
 }
@@ -983,6 +1144,58 @@ public struct DriveClient: Sendable {
             ["space": .string(at.space), "id": .string(at.file), "version": pinned ? .int(at.version) : .null],
             as: Made.self
         ).url
+    }
+
+    /* Tags, descriptions and search (phase 17). */
+
+    /// Say what a file is, in its person's words ("" clears it). Past the
+    /// worker's limit is its refusal, `too_long`, in its sentence.
+    public func describe(space: String, id: String, description: String) async throws -> DriveFile {
+        try await told(
+            "cloud_drive_file_change",
+            ["space": .string(space), "id": .string(id), "name": .null, "folder": .null, "description": .string(description)],
+            as: DriveFileAnswer.self
+        ).file
+    }
+
+    /// Set tags on a file, or remove them, in one change. `today` is the
+    /// day here, which a date tag's words are read on.
+    public func setTags(space: String, id: String, set: [DriveTagSet], today: Day = Dates.today()) async throws -> DriveTagged {
+        try await told(
+            "cloud_drive_tags",
+            ["space": .string(space), "id": .string(id), "set": .array(set.map(\.json)), "today": .string(Dates.iso(today))]
+        )
+    }
+
+    /// Search the Drive. `after` is how many files the pages before
+    /// carried. Days are read on this device's day, in its time zone.
+    public func search(_ ask: DriveSearchAsk, after: Int = 0, today: Day = Dates.today(), zone: TimeZone = .current) async throws
+        -> DriveSearchAnswer
+    {
+        let query = ask.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await told(
+            "cloud_drive_search",
+            [
+                "q": query.isEmpty ? .null : .string(query),
+                "where": ask.filters.isEmpty ? .null : .strings(ask.filters),
+                "kind": .optional(ask.kind?.rawValue), "type": .optional(ask.type),
+                "within": .optional(ask.place?.written),
+                "after": after > 0 ? .int(after) : .null,
+                "today": .string(Dates.iso(today)), "zone": .string(zone.identifier),
+            ]
+        )
+    }
+
+    /// A tag was renamed in the list (`from` → `to`), or one of its values
+    /// (`value` → `toValue`, with `to` the tag's name as it is): the Drive
+    /// files' rows say the same, in every section (`POST
+    /// /api/drive/tags/rename`).
+    public func renameTag(from: String, to: String, value: String? = nil, toValue: String? = nil) async throws {
+        _ = try await told(
+            "cloud_drive_rename_tag",
+            ["from": .string(from), "to": .string(to), "value": .optional(value), "toValue": .optional(toValue)],
+            as: DriveNothing.self
+        )
     }
 
     /// Move a file within its section, or to another (`toSpace`).

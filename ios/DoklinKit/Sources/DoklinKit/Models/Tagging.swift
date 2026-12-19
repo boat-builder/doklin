@@ -7,8 +7,10 @@
 // A rename puts the new name or value in the list beside the old, rewrites
 // every note on this iPhone that has it — and a tag's rename, every board
 // grouped by it (Board.swift) — and only then takes the old out: one that
-// stops part-way leaves nothing reading as wrong. Removing a value or a tag
-// rewrites nothing.
+// stops part-way leaves nothing reading as wrong. Between the notes and the
+// old name leaving, the Drive is told (`POST /api/drive/tags/rename`): its
+// files hold their tags as rows on the domain, which no write here reaches.
+// Removing a value or a tag rewrites nothing.
 
 import Foundation
 
@@ -47,6 +49,15 @@ public struct TagRenamed: Equatable, Sendable {
     public let failed: [String]
     /// Why the list couldn't take the old name or values out.
     public let listLeft: String?
+    /// Why the Drive's files keep the old name or values, in a sentence.
+    public let driveLeft: String?
+
+    public init(changed: Int, failed: [String], listLeft: String?, driveLeft: String? = nil) {
+        self.changed = changed
+        self.failed = failed
+        self.listLeft = listLeft
+        self.driveLeft = driveLeft
+    }
 
     /// What it did, in a sentence.
     public var words: String {
@@ -115,6 +126,7 @@ extension Workspace {
     private func setTag(at: String, _ def: TagDef) async throws {
         var fields: [String: JSONValue] = ["name": .string(def.name), "values": .strings(def.values)]
         if let desc = def.desc { fields["desc"] = .string(desc) }
+        if let kind = def.kind { fields["kind"] = .string(kind.rawValue) }
         try await Engine.shared.run("cloud_set_tag", ["root": .string(root), "at": .string(at), "def": .object(fields)])
     }
 
@@ -137,11 +149,30 @@ extension Workspace {
     }
 
     /// *New tag*: the tag goes at the end of the list, then, when it was
-    /// made from a note, that note gets `value`.
-    public func createTag(_ def: TagDef, value: String?, on note: String?) async -> String? {
+    /// made from a note, that note gets `value` — a person tag's, the name
+    /// of `person`, whose record the note files.
+    public func createTag(_ def: TagDef, value: String?, on note: String?, person: MentionPerson? = nil) async -> String? {
         if let failed = await changeList({ try await setTag(at: def.name, def) }) { return failed }
         guard let note, let value else { return nil }
+        if let person, let failed = await file(person, on: note) { return failed }
         return await rewrite(note) { Tags.writeTag($0, at: def.name, tag: (name: def.name, value: value)) }
+    }
+
+    /// File `person`'s record in the sidecar of `note`, before a person tag
+    /// of it names them (`MetaFile.withTagged`). Nil when it was, else why
+    /// not.
+    private func file(_ person: MentionPerson, on note: String) async -> String? {
+        let sidecar = DocLinks.metaFile(of: note)
+        let picked = PersonRecord(id: JSString(Mentions.fold(person.name)), member: JSString(person.id))
+        do {
+            // A sidecar that is there but can't be read is never written over.
+            let onDisk = files.exists(sidecar) ? try files.text(sidecar) : nil
+            guard let next = MetaFile.withTagged(onDisk, named: [], picked: [picked], directory: mentionable) else { return nil }
+            await wrote(try files.write(sidecar, Data(next.utf8)))
+            return nil
+        } catch {
+            return (error as? DoklinError)?.message ?? error.localizedDescription
+        }
     }
 
     /// *Delete tag*: it leaves the list, and notes keep their line, which
@@ -164,10 +195,10 @@ extension Workspace {
         }
         let twoNames = edit.renamesTag && !Tags.same(edit.from, edit.def.name)
         return await changeList {
-            try await setTag(at: edit.from, TagDef(name: edit.def.name, values: both, desc: edit.def.desc))
+            try await setTag(at: edit.from, TagDef(name: edit.def.name, values: both, desc: edit.def.desc, kind: edit.def.kind))
             // The engine refuses a tag more than a list holds: then the old
             // name goes now.
-            if twoNames { try? await setTag(at: edit.from, TagDef(name: edit.from, values: both)) }
+            if twoNames { try? await setTag(at: edit.from, TagDef(name: edit.from, values: both, kind: edit.def.kind)) }
         }
     }
 
@@ -214,12 +245,32 @@ extension Workspace {
         // Every board grouped by it, after its notes and before the old name
         // leaves the list.
         if edit.renamesTag { failed += await regroupBoards(from: from, to: def.name) }
+        // The Drive's files, after the notes and before the old name leaves.
+        let driveLeft = await renameOnDrive(edit)
         // The old name, when `saveTagEdit` kept it beside the new.
         let oldKept = edit.renamesTag && !Tags.same(from, def.name) && tag(named: from) != nil
         let left = await changeList {
             if oldKept { try await removeTag(from) }
             try await setTag(at: def.name, def)
         }
-        return TagRenamed(changed: changed, failed: failed, listLeft: left)
+        return TagRenamed(changed: changed, failed: failed, listLeft: left, driveLeft: driveLeft)
+    }
+
+    /// A rename, told to the Drive: the rows of its files that name the tag
+    /// say the new values, then the new name, in every section. Nothing is
+    /// asked where the workspace has no Drive. Nil when it was done, else
+    /// why the files keep the old, in a sentence.
+    private func renameOnDrive(_ edit: TagEdit) async -> String? {
+        guard edit.rewritesNotes, await drive.ready() else { return nil }
+        do {
+            for rename in edit.renames {
+                try await drive.client.renameTag(from: edit.from, to: edit.from, value: rename.from, toValue: rename.to)
+            }
+            if edit.renamesTag { try await drive.client.renameTag(from: edit.from, to: edit.def.name) }
+            drive.touched()
+            return nil
+        } catch {
+            return DriveWords.renameLeft(DriveModel.words(error))
+        }
     }
 }

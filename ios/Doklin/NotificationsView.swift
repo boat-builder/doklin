@@ -169,13 +169,15 @@ extension Shell {
     /// nobody is nowhere to open: it is in Recently deleted, where the
     /// superadmin takes it over, and that is where they are led. A mention
     /// in a comment on a Drive file (`drive`) opens the file in the Drive's
-    /// viewer, its folder under it, with its comments showing; one whose
+    /// viewer, its folder under it, with its comments showing; a person tag
+    /// set on a Drive file (`tagged`, with `drive`) opens the file the same
+    /// way, its Details showing, where its tags are; one whose
     /// file is gone says so there (`DriveLinkOpening`). As a Mac opens one
     /// (`openNotification`, src/App.tsx: change both).
     func open(_ item: CloudNotification, in workspace: Workspace, on device: String, toaster: Toaster) {
         if let drive = item.drive {
             showDrive()
-            driveLink = DriveLinkAsk(space: drive.space, file: drive.file, version: nil, comments: true)
+            driveLink = DriveLinkAsk(space: drive.space, file: drive.file, version: nil, comments: item.kind != .tagged, details: item.kind == .tagged)
             return
         }
         if item.kind == .unowned, workspace.recoversLibraries {

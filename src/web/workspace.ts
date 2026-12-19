@@ -45,7 +45,7 @@ import type {
   WireRow,
 } from "../../cloud-worker/src/wire";
 import type { DocumentChange, TreeNode } from "../backend";
-import type { TagDef } from "../tags";
+import { factsOf, type DocFacts, type TagDef } from "../tags";
 import { isBoardsFile } from "../boards";
 import type {
   CloudAppliedEvent,
@@ -132,6 +132,7 @@ const fileOf = (row: WireRow): ManifestFile => ({
   size: row.size ?? 0,
   ...(row.mtime === undefined ? {} : { mtime: row.mtime }),
   by: row.by,
+  ...(row.made === undefined || row.madeBy === undefined ? {} : { made: row.made, madeBy: row.madeBy }),
 });
 
 /** One section as this browser holds it. */
@@ -590,6 +591,31 @@ export class Workspace {
     return null;
   }
 
+  /** Each document's automatic tags as the lists held here say them
+   *  (`factsOf`, src/tags.ts), under the path of every file it is made of:
+   *  a note's markdown and its html are one document (`facts_by_file`,
+   *  engine/src/cloud/status.rs — change both). A page's writes are sent as
+   *  they are made, so nothing here is unsynced. */
+  facts(): Map<string, DocFacts> {
+    const documents = new Map<string, { path: string; file: ManifestFile }[]>();
+    for (const section of this.sections.values()) {
+      if (!section.placed) continue;
+      for (const { file } of section.files.values()) {
+        const path = `${this.root}/${shownPath(section.at, file.path)}`;
+        const ext = /\.(md|markdown|mdown|mkd|html)$/i.exec(path);
+        if (!ext) continue;
+        const key = path.slice(0, ext.index).toLowerCase();
+        documents.set(key, [...(documents.get(key) ?? []), { path, file }]);
+      }
+    }
+    const out = new Map<string, DocFacts>();
+    for (const files of documents.values()) {
+      const facts = factsOf(files.map((f) => f.file));
+      for (const f of files) out.set(f.path, facts);
+    }
+    return out;
+  }
+
   /* ---------- Reading ---------- */
 
   /** A stored copy's text. A copy never changes under its address, so one
@@ -998,7 +1024,7 @@ export class Workspace {
       presence: this.presence(),
       leases: this.leases(),
       spaces: this.spaces(),
-      tags: this.sections.get("")?.list.tags ?? [],
+      tags: this.tagList(),
       notifications: this.unread,
       // A browser is never told while it is closed, and signs up for nothing.
       push: { on: this.meta.push, signedUp: false },
@@ -1198,20 +1224,25 @@ export class Workspace {
   /** A notification as the UI is told it: the domain's row, which holds ids
    *  alone, with what it is about named from the lists held. Something
    *  shared is its share, where it sits in the tree — a private library its
-   *  folder; a mention is its document, in whichever section it is now.
+   *  folder; a mention, or a person tag, is its document, in whichever
+   *  section it is now.
    *  What is not held has no path, and a document no name: the row says its
    *  section. A private library left with nobody is not held at all, and is
    *  named by the row itself. The engine names one the same way (`named`,
-   *  engine/src/cloud/engine.rs): change both. So does the worker, for a
+   *  engine/src/cloud/notices.rs): change both. So does the worker, for a
    *  phone whose app is closed (`pushTold`, cloud-worker/src/push.ts). */
   private named(row: NotificationRow): CloudNotification {
     let name: string | null = null;
     let path: string | null = null;
     let dir = false;
     const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
-    // A mention in a comment on a Drive file: its `file` a `d-` id, its name
-    // the worker's (docs/drive-plan.md, *Comments*).
-    const drive = row.kind === "mention" && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file) ? { space: row.space, file: row.file } : null;
+    // A mention in a comment on a Drive file, or a person tag of one: its
+    // `file` a `d-` id, its name the worker's (docs/drive-plan.md,
+    // *Comments* and *Tags, descriptions and search*).
+    const drive =
+      (row.kind === "mention" || row.kind === "tagged") && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file)
+        ? { space: row.space, file: row.file }
+        : null;
     if (row.kind === "unowned") {
       name = row.name ?? null;
     } else if (row.kind === "shared") {
@@ -1235,7 +1266,7 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text = notificationText(row.kind, by, name, section, library, drive !== null);
+    const text = notificationText(row.kind, by, name, section, library, row.tag ?? null, drive !== null);
     return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, drive, at: row.at, read: row.read };
   }
 
@@ -1261,14 +1292,14 @@ export class Workspace {
 
   /** The domain said how many are unread, outside a poll: a page read, or a
    *  mark made. `newest` is the newest unread one's time where the answer
-   *  showed it (`heard_unread`, engine.rs). */
+   *  showed it (`Notices::hear_unread`, engine/src/cloud/notices.rs). */
   private heardUnread(unread: number, newest?: number): void {
     this.unread = { unread, latest: unread === 0 ? 0 : (newest ?? this.unread.latest) };
     this.restate();
   }
 
   /** One page of what this person was told, newest first, each row named
-   *  (`Engine::notifications`, engine/src/cloud/engine.rs — change both).
+   *  (`List::page`, engine/src/cloud/notices.rs — change both).
    *  The newest page read is this browser showing it: nothing in it is then
    *  shown as new. */
   async notifications(before: string | null): Promise<CloudNotifications> {
@@ -1285,7 +1316,8 @@ export class Workspace {
    *  A notification is a sentence that says who, and a banner says it once,
    *  so this waits out no gap: whoever just did something is here, and the
    *  answer names them. An id it does not name is asked about once, never
-   *  once a page (`learn_actors`, engine/src/cloud/engine.rs — change both). */
+   *  once a page (`learn_actors`, engine/src/cloud/notices.rs and engine.rs —
+   *  change all three). */
   private async learnActors(rows: NotificationRow[]): Promise<void> {
     const strangers = [...new Set(rows.map((row) => row.actor))].filter((actor) => !this.people.has(actor) && !this.unnamed.has(actor));
     if (strangers.length === 0) return;
@@ -1298,7 +1330,8 @@ export class Workspace {
   }
 
   /** Mark notifications read: the ones named, or — null — every one shown
-   *  (`Engine::read_notifications`). Resolves to how many are unread after. */
+   *  (`List::read`, engine/src/cloud/notices.rs). Resolves to how many are
+   *  unread after. */
   async notificationsRead(ids: string[] | null): Promise<number> {
     if (ids !== null && ids.length === 0) return this.unread.unread;
     const { unread } = await askJson<{ unread: number }>("POST", "/api/notifications/read", {
@@ -1523,6 +1556,11 @@ export class Workspace {
 
   /** The private libraries left with nobody, oldest first: the
    *  superadmin's to ask, and refused to anyone else. */
+  /** The workspace's tags: Library's list's. */
+  tagList(): TagDef[] {
+    return this.sections.get("")?.list.tags ?? [];
+  }
+
   async unownedLibraries(): Promise<Unowned[]> {
     return (await askJson<{ libraries: Unowned[] }>("GET", "/api/spaces/unowned")).libraries;
   }

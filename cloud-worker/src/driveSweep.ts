@@ -295,6 +295,8 @@ async function purge(env: Env, db: D1Database, cutoff: number, calls: Calls, hol
       }),
       // What hangs on a file goes with its last version, and then its own row.
       ...BY_FILE.map((table) => db.prepare(`DELETE ${emptied(table, "file")}`).bind(space, ...files)),
+      // Its tags and its words for search.
+      ...["tags", "search_text"].map((table) => db.prepare(`DELETE ${emptied(`${table} AS t`, "fid")}`).bind(space, ...files)),
       // Its mentions: a Drive file's id is the workspace's, whichever section a row says.
       db
         .prepare(

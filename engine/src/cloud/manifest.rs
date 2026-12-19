@@ -102,10 +102,32 @@ pub struct ManifestFile {
     pub rev: u64,
     pub hash: String,
     pub size: u64,
+    /// When its content last changed: a move is not a change of it.
     #[serde(default)]
     pub mtime: u64,
-    /// Who last changed it: a member id, or an agent's.
+    /// Who last changed it: a member id, or an agent's. A move keeps it.
     pub by: String,
+    /// When it was made and by whom, as the domain keeps them (`made`,
+    /// cloud-worker/src/files.ts): set by its first write there, which a
+    /// change's answer says (`Stored`), and never sent. None from before
+    /// the domain kept them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<u64>,
+    #[serde(default, rename = "madeBy", skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<String>,
+}
+
+impl ManifestFile {
+    /// Whether `other` says what this says of the file, as a writer says
+    /// it: its making is the domain's, so no change of it is one to send.
+    pub fn written_as(&self, other: &ManifestFile) -> bool {
+        self.path == other.path
+            && self.rev == other.rev
+            && self.hash == other.hash
+            && self.size == other.size
+            && self.mtime == other.mtime
+            && self.by == other.by
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,10 +183,35 @@ pub struct WireRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mtime: Option<u64>,
     pub by: String,
+    /// A live file's making: answered, never sent.
+    #[serde(default, skip_serializing)]
+    pub made: Option<u64>,
+    #[serde(default, rename = "madeBy", skip_serializing)]
+    pub made_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+}
+
+/// `POST /api/files`, stored (`FilesStored`, cloud-worker/src/wire.ts):
+/// the change's own number, and the making of each file it left live —
+/// which this device, holding the list with its own change, cannot know of
+/// a file it added: a move between sections and a file put back where it
+/// was deleted from keep theirs.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Stored {
+    pub seq: u64,
+    #[serde(default)]
+    pub making: BTreeMap<String, Making>,
+}
+
+/// When a file was made and by whom.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Making {
+    pub made: u64,
+    #[serde(rename = "madeBy")]
+    pub made_by: String,
 }
 
 /// A row, as the list holds it.
@@ -185,6 +232,8 @@ impl WireRow {
                 size: Some(f.size),
                 mtime: Some(f.mtime),
                 by: f.by.clone(),
+                made: f.made,
+                made_by: f.made_by.clone(),
                 ..Default::default()
             },
             Entry::Gone(t) => WireRow {
@@ -209,6 +258,8 @@ impl WireRow {
                 size: self.size.unwrap_or_default(),
                 mtime: self.mtime.unwrap_or_default(),
                 by: self.by,
+                made: self.made,
+                made_by: self.made_by,
             }),
         };
         (self.id, entry)
@@ -313,6 +364,16 @@ impl Manifest {
         }
     }
 
+    /// Each file's making as a change's answer says it (`Stored`).
+    pub fn take_making(&mut self, making: &BTreeMap<String, Making>) {
+        for (id, m) in making {
+            if let Some(f) = self.files.get_mut(id) {
+                f.made = Some(m.made);
+                f.made_by = Some(m.made_by.clone());
+            }
+        }
+    }
+
     /// The change that makes `self`, read at `seen`, into `next`: each row
     /// `next` writes, over the row as `self` has it, and each whole part
     /// that differs. A removal `next` no longer names is not one: whoever
@@ -325,7 +386,7 @@ impl Manifest {
         };
         let mut files: Vec<ChangeRow> = Vec::new();
         for (id, f) in &next.files {
-            if self.files.get(id) != Some(f) {
+            if !self.files.get(id).is_some_and(|was| was.written_as(f)) {
                 files.push(ChangeRow { row: WireRow::of(id, &Entry::File(f.clone())), base: base(id) });
             }
         }

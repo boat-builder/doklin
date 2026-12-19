@@ -176,7 +176,8 @@ drive_files ((space_id, id) PK, folder, name, name_key, ext, n, version_id, size
              by_id, at, created_by, created_at, description,
              placed_by, placed_at, deleted_at, deleted_by, deleted_with)
     -- n, version_id, size, sha256, by_id, at = the current version's (edited, edited by);
-    -- created_* = version 1's; description '' until phase 17.
+    -- created_* = version 1's; description: plain text, trimmed, newlines kept, at most
+    -- DRIVE_DESC_MAX characters ('' none).
     -- by (space_id, folder, name_key) WHERE deleted_at IS NULL, unique; by (id), unique:
     -- an id is the workspace's, whichever section holds it;
     -- by (space_id, deleted_at) WHERE deleted_with = '';
@@ -229,12 +230,29 @@ drive_leftovers ((key) PK, made)
   point reads in the batch that would take it, and refused through
   `guard_fail` (`clash`), as a path is.
 - `by_id` is a member's id, or an agent's.
-- **For tags** (phase 17): a Drive file's tags are rows of the documents'
-  `tags` table and its name and description a row of `search_text`, under its
-  `d-` id, so one query answers notes and files. Its four automatic
-  properties are `created_at`, `created_by`, `at` and `by_id` of its
-  `drive_files` row. Nothing before phase 17 writes those two tables for a
-  Drive file.
+- **Tags and search** (phase 17; no table and no step of their own). A Drive
+  file's tags are rows of the documents' `tags` table, `(space_id, fid = its
+  d- id, name lower-cased, value as the list spells it, folded, member)`, and
+  they are **the tags themselves**, not a mirror of anything: a note's tags
+  are lines of its text, a file's are these rows. Its name (with its
+  extension), a newline and its description, lower-cased, are its row of
+  `search_text` (`signature` NULL). **Trap:** the documents' catch-up
+  (`mirrorRound`, `pairRows`, and `unlisted`, which drops the rows of files
+  gone from a list) never touches a row whose `fid` is a `d-` id, and the
+  documents' search reads none (`search.ts` ⇄ `cloud-worker/README.md`:
+  **change both**).
+- `search_text` is written in the batch that makes version 1 and in each that
+  renames the file or changes its description (a restore under a "Keep both"
+  name too). Both rows are kept through a delete and a restore: the Drive's
+  search reads live files only, so Recently deleted is never searched. They
+  move with the file to another section (`space_id`, in the move's batch, a
+  Drive share's making too), and go with it: the purge, `eraseSpace` and the
+  wipe remove them.
+- The four automatic properties are columns of the file's row: Created =
+  `created_at`, Created by = `created_by`, Edited = `at`, Edited by =
+  `by_id`. A tag or a description changes none of them and makes no version:
+  it is not an edit, and no row records who made it. No new index: `kind`
+  filters as `ext IN (…)` from `driveTypes.ts`.
 - Removing a person deletes their `drive_seen` rows and revokes the links
   they and their agents made; what they uploaded keeps their id, shown as
   somebody gone.
@@ -248,8 +266,10 @@ drive_leftovers ((key) PK, made)
 ```
 folder  = {id, parent, name, by, at, deletedAt?, deletedBy?}
 file    = {id, space, folder, name, size, type, kind, view, version, sha256, by, at,
-           createdBy, createdAt, description, thumb: {state, small?, w?, h?}, seen?,
-           threads?, deletedAt?, deletedBy?}
+           createdBy, createdAt, description, tags: [tag], thumb: {state, small?, w?, h?},
+           seen?, threads?, deletedAt?, deletedBy?}
+tag     = {name, value, known, person?}
+found   = file + {trail: [{id, name}], inName?, line?}
 version = {id, version, size, sha256, by, at, madeFrom?, thumb}
 upload  = {id, file, size, partBytes, parts, received: [n], state}
 link    = {id, kind, file, version, by, at, until, url?}   kind "download" | "view"
@@ -263,14 +283,24 @@ share   = {id, kind, name, by, owner, people, file?}   kind "folder" | "file"
 - `version` is the current version's number; `seen` the caller's (a person
   only; absent for an agent, `null` when they saw none); `threads` the
   comment threads not resolved (from phase 15).
+- `tags` is on every answer that carries a file (phase 17), in the list's
+  order: each listed tag the file has a row of, named as the list spells it,
+  `known` as a note's (`noteTagOf`, `src/tags.ts`), `person` the member id a
+  person tag's row holds. A row whose name the list no longer has is not
+  shown, and stays. The automatic four are never in `tags`: they are the
+  file's own fields.
+- `found` is a search's row: `trail` the folders it is in, in its section;
+  `inName` when its name holds the text; `line` the first line of its
+  description that holds it, when the description matched.
 - A `share` is a Drive share: `by` who made it, `owner` whose My files it is
   in at the end of its chain (`""` in a private library), `people` the
   member ids it is shared with, and for a shared file `file`, its row.
 - An agent's answers also carry `path`, the literal path that starts with the
   section, and `byName`, `createdByName` (*Agents*).
-- These are `wire.ts` types (`DriveFile`…) mirrored by the engine
-  (`engine/src/cloud/drive.rs`), the app (`src/drive.ts`), the iPhone
-  (`Models/Drive.swift`) and the CLI (`cli/src/drive.rs`): **change all**.
+- These are `wire.ts` types (`DriveFile`, `DriveTag`, `DriveFound`…)
+  mirrored by the engine (`engine/src/cloud/drive.rs`), the app
+  (`src/drive.ts`), the iPhone (`Models/Drive.swift`) and the CLI
+  (`cli/src/drive.rs`): **change all**.
 
 ## Routes for a device and a browser (`src/drive.ts`…)
 
@@ -307,8 +337,11 @@ GET    D/files/<id>  {file, trail, usedIn: [{space, file, path}], usedInMore?, l
 GET    D/files/<id>/versions[?after=]  {versions: [version], next?}: newest first, 100 a page
 GET    D/files/<id>/bytes[?v=<n>]  the bytes (Downloads)
 GET    D/files/<id>/preview[?v=<n>]  the larger thumbnail, image/webp; 404 none (phase 9)
-PATCH  D/files/<id>  {name?, folder?} → {file, links?}: rename, or move inside the section;
-       409 {code: "exists"}; links = the first round of a rename's links (phase 14)
+PATCH  D/files/<id>  {name?, folder?, description?} → {file, links?}: rename, or move inside the
+       section; 409 {code: "exists"}; links = the first round of a rename's links (phase 14);
+       description (phase 17) its new one, "" none
+POST   D/files/<id>/tags  {set: [{name, value | null, person?}], today?} → {file, told?}
+       (phase 17, Tags, descriptions and search)
 DELETE D/files/<id>  → {file}, in Recently deleted
 POST   D/files/<id>/restore  → {file, rest?}: where it was, under its name or, when that is
        taken, a "Keep both" name; a file that is not deleted is answered as it is
@@ -330,6 +363,10 @@ POST   D/links/words  {file, from, to, after?} → {rewritten, left, next?, skip
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes, also HEAD (Links for other
        tools)
 GET    /api/drive/places  {sections, shared}: the Drive's places (Sharing a folder or a file)
+GET    /api/drive/search?…  {files: [found], more, where}: Drive files by text, tags, kind and type
+       (phase 17)
+POST   /api/drive/tags/rename  {name, to?, value?, toValue?} → 204: a tag or a value renamed on
+       every Drive file (phase 17)
 GET    /api/drive/storage  superadmin (`workspace.manage`): the storage view (Limits)
 PUT    /api/settings/drive  superadmin (`workspace.manage`); {maxFileBytes?, capBytes?} →
        {limits}; 400 with a sentence outside the bounds
@@ -373,6 +410,8 @@ GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [fil
      descended into (deep lists those beneath, by path, too); deep = everything beneath, by path, `after` then a count of files;
      `folders` rides the first page alone; deleted = that section's Recently deleted (`dir` is
      the section alone), each with its id, the path it had and `deletedByName`
+GET  ls?dir=&(where=|kind=|type=|sort=)…[&deep=1][&after=]  {dir, where, folders?, files: [file],
+     next?} (phase 17, Tags, descriptions and search)
 GET  info?path=[&v=<n>][&after=<n>]  {file, versions: [version] (newest 20), next?, usedIn:
      [{path}], usedInMore?, links: [link], link, thumbnail?}: link = its Copy link (pinned with v; `link`
      and `v` from phase 14); thumbnail = its small one's data: address (phase 9); `next` =
@@ -390,6 +429,9 @@ POST   uploads  {path, size, sha256?, ifRev?, force?, dryRun?} → as D/uploads;
        doklin drive mkdir."
 GET|DELETE uploads/<id> · PUT uploads/<id>/parts/<n> · POST uploads/<id>/commit {sha256, ifRev?,
        force?}
+POST   tag  {path, set: {<tag>: <value> | null}, today?, dryRun?} → {path, tags, set, removed,
+       told?} (phase 17)
+POST   describe  {path, description, dryRun?} → {path, description} (phase 17)
 POST   folder  {path, dryRun?} → 201 {folder}: every folder of the path that is missing;
        409 {code: "exists"} when none is
 POST   move  {from, to, dryRun?} → {kind: "file"|"folder", from, to, links?, nowSeenBy?};
@@ -414,6 +456,9 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
   scope.
 - `GET find` (`agentDocs.ts`) takes a Drive file's id too and answers
   `{path, drive: true}` (*Links*).
+- `GET info`'s file carries `tags`; `GET search` (the documents' route)
+  answers Drive files beside documents, and `GET tags` and `POST tags` are
+  the one list (*Tags, descriptions and search*).
 - An agent has no *seen*: it replaces with `ifRev` or `force`, and is never
   asked `keepBoth` or `restore`. Its uploads are `by` the agent, and never
   move its person's *seen*.
@@ -427,11 +472,21 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
 `drive`, word for word as below (the approved design). `doklin help` gains a
 Drive block listing the commands, and `doklin help agent` three lines: the
 Drive is where files that are not documents go, replace with `--if-rev`, make
-a download address only when asked.
+a download address only when asked. Phase 17: `doklin help`'s `search` line
+becomes
+
+```
+  search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
+                               [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
+```
+
+and `doklin help tags` gains one sentence: "A Drive file takes the same
+tags: doklin help drive."
 
 | Command | Route | Notes |
 | --- | --- | --- |
 | `drive ls [folder] [--deep] [--deleted]` | `ls` | No folder: the sections. It reads every page. `--deleted` needs a section |
+| `drive ls [folder] [--deep] [--where tag=value]… [--kind k] [--type ext] [--sort tag]` | `ls` with `where`, `kind`, `type`, `sort` | Phase 17. No folder with `--deep`: the whole Drive. `--where` and `--sort` as the documents' `ls` |
 | `drive info <file>` | `info` | |
 | `drive versions <file>` | `info`'s `versions`, then the pages | |
 | `drive get <file\|folder> [-o <file\|folder/\|->] [--version n] [--force]` | `get`; a folder: `ls?deep=1`, then each | Into the current folder under its name. A folder comes as itself: `-o kit/` makes `kit/Brand/…`. `-o -` writes one file to stdout, its facts to stderr |
@@ -445,6 +500,9 @@ a download address only when asked.
 | `drive link <file> --download [--hours n] [--version n]` | `link` | The address alone on stdout |
 | `drive link rm <file> <id>` | `DELETE link` | |
 | `drive comments <file>` · `drive comment <file> -m` · `drive reply <file> <thread> -m` · `drive resolve <file> <thread> [--reopen]` | `comments`, `comments/resolve` | Phase 15 |
+| `drive tag <file> <tag>=<value>…` | `tag` | Phase 17. `<tag>=` removes it. `doklin tag` stays the documents': one path may name a folder of each |
+| `drive describe <file> -m "…"` | `describe` | Phase 17. `-m ""` clears it |
+| `search <text> [--docs \| --drive] [--kind k] [--type ext]` | the documents' `search` | Phase 17: documents and Drive files, documents first; `--kind` and `--type` mean `--drive`. Its JSON gains `drive` and `driveMore` and loses nothing |
 
 - **A destination's last slash decides.** `to` ending in `/`, or a
   section's own name, is a folder to put into under the local name;
@@ -494,8 +552,11 @@ a download address only when asked.
   `cp` → `put`; `download`, `cat` → `get`; `list` → `ls`; `delete`, `del`
   → `rm`; `move`, `rename` → `mv`; `undelete` → `restore`; `rollback`,
   `current` → `revert`; `history` → `versions`; `stat`, `show` → `info`;
-  `share` → `link`. "There is no doklin drive upload. Did you mean doklin
-  drive put? (doklin help drive)"
+  `share` → `link`; `label`, `tags` → `tag`; `desc`, `description`, `note`
+  → `describe`. "There is no doklin drive upload. Did you mean doklin
+  drive put? (doklin help drive)" `find` and `search` are told the
+  documents' command: "There is no doklin drive search. Did you mean
+  doklin search … --drive? (doklin help drive)"
 - **A shared folder or file itself** is not removed or moved to another
   section by an agent (`409 {code: "shared"}`, exit `5`): "Brand kit is
   shared with your person. Only its people remove it or leave it, in the
@@ -507,7 +568,20 @@ a download address only when asked.
   modified time (*Uploading*, 3), "Going on from 350 MB of 1.2 GB."
 - **Words for a terminal** (`cli/src/text.rs`): a file's row is `version n
   · size · who, ago`; a time in a sentence is the machine's clock, "today
-  10:02", "yesterday 10:02", else the date. `size` gains GB.
+  10:02", "yesterday 10:02", else the date. `size` gains GB. A file's row
+  gains two lines beneath it when it has them (phase 17): its tags, `status:
+  Final · owner: Maya Chen`, then its description. A listing with `--where`
+  ends "3 files under Library/Brand have status: Final." or "No file under
+  Library/Brand has status: Final."
+- **`drive tag`** says "Library/Brand/logo.svg: status Final, owner
+  Sherin." (what it set, then "channel removed"), and whom it told: "Sherin
+  is told." A refusal is the documents' sentence, with their code.
+  **`drive describe`** says "Library/Brand/hero-loop.mp4 is described." or
+  "… has no description now."
+- **`doklin search`** lists two groups when both have something, Documents
+  then Drive, each under its name: a Drive file's line is its path and its
+  row, `Library/Brand/logo.svg · version 5 · 24 KB · Maya, 12 minutes ago`,
+  then its description's matching line.
 - No prompt anywhere, and no confirmation: everything `rm` does is undone
   by `restore` for `DELETED_KEPT_MS`.
 
@@ -537,7 +611,9 @@ A command that takes a file also takes its link (doklin drive link).
 Looking
   drive ls [folder]             what a folder holds; with no folder, your sections
                                 [--deep] everything beneath   [--deleted] Recently deleted
-  drive info <file>             size, type, who, versions, the documents that use it, links
+                                [--where tag=value] [--kind image] [--type svg] [--sort tag]
+  drive info <file>             size, type, who, versions, tags, description, the documents
+                                that use it, links
   drive versions <file>         every version: number, who, when, size
   drive get <file|folder>       download into the folder you are in   [-o <file|folder/|->]
                                 [--version n] an older one   [--force] replace a local file
@@ -556,6 +632,8 @@ Changing
   drive comment <file> -m "…"   start a thread on a file
   drive reply <file> <thread> -m "…"
   drive resolve <file> <thread> mark a thread done            [--reopen]
+  drive tag <file> <tag>=<value>…   set a file's tags; <tag>= removes one
+  drive describe <file> -m "…"      say what a file is, for people and for search; -m "" clears it
 
 Uploading
   doklin drive put logo.svg Library/Brand/              a new file, version 1
@@ -600,6 +678,31 @@ Links
   tool outside Doklin that has to fetch the file. It is of one version, and is
   shown once: info lists it by its id, never its address again. Make one only
   when asked; `link rm` switches it off.
+
+Tags and descriptions
+  A Drive file takes the workspace's tags as a document does (doklin help tags): the
+  same list, the same values, days and people, the same --where and --sort.
+    doklin drive tag Library/Brand/logo.svg status=Final owner=me
+    doklin drive tag Library/Brand/logo.svg due=friday channel=
+    doklin drive ls Library/Brand --deep --where status=Final --kind image
+    doklin drive ls --deep --where "edited>=monday" --where "edited by=me" --sort -edited
+  A file holds its tags beside it, never inside it: a new version keeps them, and so
+  does a rename or a move. Created and Created by are its first version's, Edited and
+  Edited by its newest's. Tagging or describing a file changes neither, and makes no
+  version.
+  --kind is what a file is: image, vector, pdf, video, audio, design, text, sheet,
+  slides, archive, font or file. --type is its extension. Neither is a tag.
+
+  A description is a sentence or two saying what the file is. People read it under
+  the file's name, and search finds the file by it. Write one when you upload
+  something whose name does not say what it is. Nothing writes it for you.
+    doklin drive describe Library/Brand/logo.svg -m "The primary mark. Blue on light."
+
+  doklin search finds documents and Drive files together: a file by its name, its
+  description and its tags, never by what is inside it.
+    doklin search logo                          both, documents first
+    doklin search logo --drive --kind image     Drive files alone
+    doklin search logo --docs                   documents alone
 
 Who sees it
   A file is seen by whoever sees its section or the shared folder it is in.
@@ -1154,6 +1257,36 @@ client holds one icon per `kind` and one viewer per `view`.
   Drive holds up to" and "The largest file it takes", in GB, with their
   bounds said beneath and **Save limits**; "Lock the bucket", tagged
   Recommended, with **Show me how**.
+- **Tags and a description** (phase 17) in the panel, the viewer's Details
+  and the iPhone's Details sheet, under the name and kind: the description
+  ("Add a description" when there is none; a click edits it in place, with
+  **Save** and **Cancel** and "86 of 1,000"), then the tags row — the
+  documents' chips, menus, **New tag…** and **Edit…** (`TagsRow`, made to
+  serve a file, never forked), and a file's own "+ Tag" — then the buttons.
+  Below them **Created** and **Edited**, each with who, always shown: they
+  are the file's Info; Edited says its version. The automatic four are
+  these rows only, never chips.
+- **The list view** gains a Tags column; a tile shows no tags.
+- **The filter bar** (phase 17), under a folder's header: a box "Filter
+  Brand" (words, and the search's typed tokens) and four chips, **Type**,
+  **Tag**, **Person** (last edited by) and **Edited** (last edited). A filter
+  looks in the folder and everything beneath it, as one flat grid or list
+  with each file's place; a switch widens it to "The whole Drive". "3
+  files", **Clear filters**; "No file here matches." with **Look in the
+  whole Drive**. Nothing is saved: leaving the folder clears it.
+- **Workspace search** lists two groups, Documents and Drive, each with its
+  count, the group of the side it was opened from first; a switch **All |
+  Documents | Drive**; one order menu. A Drive row: thumbnail, name, the
+  description's matching line, "Library / Brand · v5 · 24 KB", "Edited 12
+  min ago by Maya". It opens the viewer, whose Back says Search. Under them:
+  "A Drive file is found by its name, its description and its tags. Words
+  inside a file are not read." Offline the Drive group says "Drive files
+  can't be searched offline."
+- **The iPhone and iPad**: the Drive's folders gain the search box and the
+  chips in one row (In Brand, Type, Tag, Person, Edited), each a sheet; the
+  Search tab gains the Drive group and **All | Documents | Drive**.
+- **A person tag on a file** tells the person once (*Tags, descriptions and
+  search*), "Maya made you Owner of “logo.svg”", and opens the viewer.
 - These words are the apps' own (`src/driveWords.ts` ⇄ `DriveWords.swift`:
   **change both**).
 
@@ -1168,7 +1301,9 @@ client holds one icon per `kind` and one viewer per `view`.
   folder's name, the file's name, a Versions menu, "1 of 8", **Copy
   link**, download, on the Mac **Open**, and the side panel's switch), the
   stage, and a side panel 320 px wide that is **Comments** or **Details**:
-  what the grid's panel holds, without its thumbnail.
+  what the grid's panel holds, without its thumbnail — the description,
+  the tags row, Created and Edited among it (phase 17). Opened from
+  Workspace search, Back says Search and returns there.
 - **Beside it.** ← and → and the two round buttons go to the previous and
   next file of the folder, in the order the folder shows. They never seek.
   The neighbours' previews are fetched ahead.
@@ -1222,7 +1357,8 @@ client holds one icon per `kind` and one viewer per `view`.
   comment's composer): none of the viewer's keys act there, and Esc puts
   the box away, never the viewer. **I** shows Details, **C** writes a
   comment.
-- The viewer needs no new route and no new field. These words are the apps'
+- The viewer needs no route of its own: its Details change a file through
+  the panel's (phase 17's `PATCH` and `tags` too). These words are the apps'
   own (`src/driveWords.ts` ⇄ `DriveWords.swift`: **change both**).
 
 ## Limits and settings (`limits.ts`)
@@ -1249,7 +1385,7 @@ drive: {maxFileBytes, capBytes, partBytes}
   default.
 - Every other number of the Drive is in `limits.ts` too (`DRIVE_MAX_FOLDERS`,
   `DRIVE_PAGE_ROWS`, the uploads' and the links' times, `DRIVE_SWEEP_CALLS`,
-  `DRIVE_SWEEP_QUERIES`;
+  `DRIVE_SWEEP_QUERIES`; from phase 17 `DRIVE_DESC_MAX`;
   from phase 9 `DRIVE_SVG_SELF_BYTES` and the thumbnails' sizes), the
   Worker's to apply; no client reads them (rule 8).
 - They ride the read `limits` already makes of `settings`; D1 down → the
@@ -1433,6 +1569,99 @@ DELETE D/comments/<thread>  → {removed: <thread>}: the thread and every commen
 - `POST /api/notifications/mentions` passes over a `d-` id: a Drive file's
   mentions are the worker's to tell.
 
+## Tags, descriptions and search (phase 17)
+
+**The rule over all of it**: a Drive file takes the workspace's tags exactly
+as a document does — the same list, kinds, values, `where` grammar, chips,
+menus and sentences (`src/tags.ts` and its two ports) — and differs in one
+thing only: a note's tags are lines of its text, a file's are rows (*D1*).
+Not in this phase: saved views or smart folders, tags on folders, tagging
+several files at once, reading the words inside a file, a generated
+description.
+
+```
+PATCH D/files/<id>  {description} → {file}
+POST  D/files/<id>/tags  {set: [{name, value | null, person?}], today?} → {file, told?: [member id]}
+GET   /api/drive/search?q=&where=…&kind=&type=&in=<space>[:<folder>]&sort=&limit=&after=&today=&zone=
+      → {files: [found], more, where}
+POST  /api/drive/tags/rename  {name, to?, value?, toValue?} → 204
+```
+
+- **A description** is plain text, trimmed, newlines kept, at most
+  `DRIVE_DESC_MAX` (1,000, `limits.ts`) characters; `""` clears it. Past it
+  is `400` "A description is at most 1,000 characters; this one has 1,042."
+  It may come with a rename in one `PATCH`. A deleted file is `404`.
+- **`tags`** sets each named tag, or removes it (`null`), in one batch, as
+  `POST tag` sets a note's (`cloud-people-agents.md`, *Tags*): a listed tag
+  (`no_tag`), one of its values (`tag_value`), a date tag's day from any
+  words `dayNamed` reads on `today`, written `2026-12-20`; a person tag's
+  person by `person` (the member id the app's menu picked) or by a name
+  exactly one person here has (`personRefusal`), or `me`; the automatic four
+  refused. The refusals and their sentences are the documents' own. A deleted
+  file is `404`. The file's row is answered as it is after.
+- **Told once**: whom the change newly puts in a person tag (another person
+  than the row named, or a new row) gets a `tagged` notification with the
+  tag as the list spells it and `file_id` the file's `d-` id, in the change's
+  batch (`tellOfFile`), by the rules of a mention on a file: never the
+  caller (an agent's own person is told like anybody), never somebody who
+  cannot open the file's section, nothing in a My files; again while unread
+  moves its `at`. `told` is whom it told. Its words are the documents': "Maya
+  made you Owner of “logo.svg”" (`notificationWords.ts`, "a file" where a
+  document's says "a document"; the relay's line, the engine's `named`, the
+  browser's list: **change all**); it shows while the file is live and its
+  section open to the reader, as a Drive mention does (`DRIVE_MENTION`,
+  `unread.ts`), and opens the file in the viewer.
+- **The search** (`driveTags.ts`, as the rest of this) reads D1 alone: no
+  catch-up, never `202`. It looks in every section with a Drive the caller can open (Library, their
+  private libraries, their My files, the Drive shares they are on and what
+  sits in all of those), or with `in` in that section's folder (`""` its top)
+  and everything beneath it, the Drive shares sitting there and beneath
+  included. Live files only.
+  - `q` (one line) is found in the file's `search_text` row: its name or its
+    description, folded. `where` is the documents' (repeatable, ≤ 8, ANDed,
+    `listedFilters`' and `filterProblem`'s refusals, `me`, days on `today`
+    and `zone`); Created, Created by, Edited and Edited by are held to the
+    file's columns. `kind` (`DriveKind`, a word `driveTypes.ts` knows, else
+    `400`) and `type` (an extension, any case, a leading dot or none) are
+    parameters of their own, never `where` names, since a workspace may have
+    a tag called Type. With none of `q`, `where`, `kind`, `type` and `in` it
+    is `400` "Say what to search for.".
+  - `sort` is `name`, `created`, `edited`, `size` or a listed tag (a choice
+    tag by its values' order, a date by day, anything else by its words),
+    `-` before it the other way; files without the tag last either way, then
+    by name. Without it: the files whose name holds `q` first, then by name.
+  - `limit` (default 50, at most `DRIVE_PAGE_ROWS`), `after` the files the
+    pages before carried; `more` how many matched past this page. `where`
+    says back how the filters were read, as the documents' (`[]` with none).
+- **A browser's document search** (`GET /api/web/search`) takes `only=docs`
+  or `only=drive` and `kind=`, `type=` (which mean `only=drive`), and answers
+  `drive: [found]` and `driveMore` beside its documents on its first page
+  (`after` absent), from the same `q` and `tag=` filters: with `only=drive`
+  it catches no document index up and is never `202`. The Mac and the iPhone,
+  which search documents on the device, ask `/api/drive/search` for the Drive
+  part; offline they say "Drive files can't be searched offline."
+- **Renaming a tag or a value** (`tags/rename`, a person's): the Drive
+  files' rows of tag `name` (any case) are renamed `to`, and of its value
+  `value` (any case) `toValue`, in every section, in D1 alone, one statement
+  each, disclosing nothing. The apps' rename calls it between rewriting the
+  notes and changing the list. Removing a tag or a value from the list
+  rewrites nothing: the rows stay, unshown, as a note keeps its line.
+- **Agents** (`agentDrive.ts`): `ls` with `where`, `kind`, `type` or `sort`
+  lists the files of `dir` (with `deep=1` everything beneath; `dir` `""`
+  with `deep=1` the whole Drive) through the search, `DRIVE_PAGE_ROWS` a
+  page, `next` the count to pass as `after`; with `where`, `kind` or `type`
+  it lists files only, with `sort` alone the folders too (on the first page).
+  `where` is answered back. `tag` is `edit`, answered `{path, tags, set:
+  [names set], removed: [names removed], told?: [names]}`; `describe` is
+  `edit`, `{path, description}`; each with `dryRun` refuses what the change
+  would and writes nothing. `info`'s file has `tags` and `description`.
+- **The documents' `GET search`** (`agentDocs.ts`) answers `drive: [found +
+  path, byName, createdByName]` and `driveMore` on its first page (`after`
+  absent), from the same `q`, `dir` and `where` (`dir` read as a Drive
+  path; one that is no Drive folder finds no file), `limit` each; `only=docs`
+  or `only=drive` keeps to one, `kind=` and `type=` mean `only=drive`.
+  `GET tags` and `POST tags` do not change: one list.
+
 ## Files in notes (phase 18)
 
 A Drive file shows in a note in one of two forms, and the markdown says
@@ -1583,7 +1812,7 @@ on the next day from where it stopped:
    own `at` checked, and the folder that took it with it. Bucket first, rows
    after: the objects its versions name that no other file's version names,
    its thumbnails, then its versions, thumbnail rows, comments, *seen* rows,
-   links and its own row, and the section's bytes go down (its
+   links, its `tags` and `search_text` rows and its own row, and the section's bytes go down (its
    notifications from phase 15). One call to the bucket removes up to 500
    versions of one section, through `removeStored`, the one function that
    removes the Drive's stored bytes; R2 takes 1,000 keys a delete. A round
@@ -1706,7 +1935,7 @@ it changes a route, a shape, a table, a limit or a sentence.
 | 14 | Links | *Links*, above; in the apps' Drive, Copy link, Used in and the questions before replacing or deleting a file documents use | the address set; `engine/src/links/`, `src/docLinks.ts`, `noteLinks.ts`, `Markdown/Links.swift`, `verify-harness/links-fixture.json`; `search.ts`, `agentLinks.ts`, `agentDocs.ts`, `linkRewrite.ts`; its engine commands (`engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs`); the apps' Drive panel |
 | 15 | Comments: worker and CLI | *Comments*, above | `driveComments.ts`; `notifications.ts`, `notificationWords.ts`, `push.ts`, `agentPeople.ts`; `cli/src/drive.rs` |
 | 16 | Comments in the apps | the panel beside the viewer; Drive mentions opening from the Notifications list; the engine's comment commands | `src/DriveComments.tsx`, `src/Notifications.tsx`; `ios/Doklin/`; `engine/src/cloud/drive.rs`, `engine/src/command.rs`, `src-tauri/src/cloud.rs` |
-| 17 | Search and tags | after *Person, date and automatic tags* is on `main`, and a design pass: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where` | `search.ts`, `tagList.ts`, `agentTags.ts`, `webTags.ts`; the apps' search |
+| 17 | Search and tags | *Tags, descriptions and search*: the workspace's tags, kinds and filters on Drive files, descriptions, the four automatic properties, search, `ls --where`, `drive tag`, `drive describe`; the panel's and the viewer's Details, the filter bar, Workspace search's Drive group, the iPhone's | `driveTags.ts` (new), `search.ts`, `tagList.ts`, `agentDrive.ts`, `agentDocs.ts`, `webDocs.ts`, `drive.ts`, `driveFiles.ts`, `driveMoves.ts`, `driveShares.ts`, `driveUploads.ts`, `driveDeleted.ts`, `driveSweep.ts`, `notifications.ts`, `notificationWords.ts`, `push.ts`, `unread.ts`, `limits.ts`, `wire.ts`, `api.ts`; `cli/src/drive.rs`, `commands.rs`, `help.rs`; `engine/src/cloud/drive.rs`, `command.rs`, `src-tauri/src/cloud.rs`; `src/DriveDetails.tsx`, `DriveFilterBar.tsx` (new), `Drive*.tsx`, `WorkspaceSearch.tsx`, `TagsRow.tsx`, `src/drive.ts`, `src/web/drive.ts`, `driveWords.ts`; `ios/Doklin/Drive*.swift`, `SearchView.swift`, `TagsRow.swift`, `Models/Drive.swift`, `Models/Search.swift`, `DriveWords.swift` |
 | 18 | Files in notes | *Files in notes*; `view: audio` and the viewers' audio; the reserved id (*Uploading*) | `driveTypes.ts`, `driveUploads.ts`, `noteLinks.ts` ⇄ `engine/src/links/written.rs`; `engine/src/cloud/drive_uploads.rs`, `src/web/drive.ts`; the editor (`src/driveEmbed*.ts`), the viewer; `ios/Doklin/`, `Markdown/Block.swift`, `src/ios-editor/` |
 | 19 | Published pages with Drive files | *Published pages* | `pageFiles.ts`, `public.ts`, `pages.ts`, `render.ts` |
 | 20 | Wrap-up | the lasting rules into the area docs, this file deleted, `main` merged, the release's `MINIMUM_APP` and `MINIMUM_IOS` raised to it (a required update), the stack landed | `docs/`, the minimums |

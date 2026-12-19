@@ -71,10 +71,13 @@ import type {
   DriveFileInfo,
   DriveFolder,
   DriveFolderAnswer,
+  DriveFound,
   DriveListing,
   DriveLoading,
   DrivePerson,
   DrivePlaces,
+  DriveSearch,
+  DriveSearchAnswer,
   DriveShown,
   DriveSource,
   DriveState,
@@ -83,10 +86,12 @@ import type {
   DriveVersionsPage,
   DriveStorage,
   DriveLimits,
+  DriveTagSet,
+  DriveTagged,
   DriveThread,
   LinksAnswer,
 } from "./drive";
-import type { TagDef, TagFilter } from "./tags";
+import type { DocFacts, TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
 import type {
   DeletedFile,
@@ -189,11 +194,22 @@ export type TreeNode =
 /** `line`: null in a document whose lines are not numbered (html, searched
  *  as the text it shows). */
 export type SearchMatch = { line: number | null; column: number; preview: string };
-/** `named`: the document's name holds the query. */
-export type FileMatches = { path: string; name: string; named: boolean; matches: SearchMatch[] };
+/** `named`: the document's name holds the query. `facts`: when the
+ *  document was made and last changed, and by whom; none where the backend
+ *  cannot say (a folder that doesn't sync). */
+export type FileMatches = { path: string; name: string; named: boolean; matches: SearchMatch[]; facts?: DocFacts | null };
 /** `more`: documents that matched and are not among `files`, where the
  *  backend lists only the first of many. */
-export type SearchResults = { files: FileMatches[]; more: number };
+export type SearchResults = {
+  files: FileMatches[];
+  more: number;
+  /** The Drive files the same words and filters find, and how many more
+   *  matched: only where the backend's one search answers both (a browser,
+   *  asked with `drive`). A Mac searches documents on the device, and the
+   *  Drive is asked on its own (`Drive.search`). */
+  drive?: DriveFound[];
+  driveMore?: number;
+};
 
 export interface Documents {
   /** Everything a document is shown from. Rejects when there is none at `path`. */
@@ -263,11 +279,24 @@ export interface Documents {
   onChange(cb: (change: DocumentChange) => void): Unsubscribe;
   /** The documents whose name or text holds `query`, among the notes that
    *  have every one of `tags` (src/tags.ts: tokens split off the text, spelled
-   *  as the tag list spells them). With tags and no query, every note that
-   *  has them, with no lines. */
-  search(root: string, query: string, caseSensitive: boolean, tags: TagFilter[]): Promise<SearchResults>;
+   *  as the tag list spells them), and the documents whose facts hold an
+   *  automatic tag's. With tags and no query, every such document, with no
+   *  lines. A filter of Created or Edited carries its day's span where this
+   *  device is (`withSpans`), which a browser sends as its time zone.
+   *  `drive`: the workspace's search asks, which lists Drive files too
+   *  (`SearchResults.drive`). */
+  search(root: string, query: string, caseSensitive: boolean, tags: TagFilter[], opts?: { drive?: boolean }): Promise<SearchResults>;
+  /** Each document's automatic tags in the workspace at `root` (`DocFacts`,
+   *  src/tags.ts), under the absolute path of every file it is made of: on a
+   *  Mac as its engine holds the lists (`cloud_facts`), with what is not
+   *  synced yet this device's person's; in a browser as its lists are. Empty
+   *  for a folder that doesn't sync. */
+  facts(root: string): Promise<Map<string, DocFacts>>;
   /** Whether a search can be told to match case. */
   readonly searchByCase: boolean;
+  /** Whether its search answers the Drive's files too (`SearchResults.drive`):
+   *  a browser's. Where it does not, the Drive is asked beside it. */
+  readonly searchesDrive?: boolean;
 }
 
 /* ---------- Boards ---------- */
@@ -689,9 +718,28 @@ export interface Drive {
   folderRestore(root: string, space: string, id: string): Promise<DriveFolderAnswer>;
   /** Move a folder to another section (`to.space` "" Library). */
   folderMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFolder>;
-  /** Rename a file, or move it inside its section. A rename answers the
-   *  first round of its links' words too (`links`). */
-  fileChange(root: string, space: string, id: string, change: { name?: string; folder?: string }): Promise<DriveFileAnswer>;
+  /** Rename a file, move it inside its section, or write its description
+   *  ("" clears it; no edit: the file's version stays). A rename answers
+   *  the first round of its links' words too (`links`). */
+  fileChange(
+    root: string,
+    space: string,
+    id: string,
+    change: { name?: string; folder?: string; description?: string },
+  ): Promise<DriveFileAnswer>;
+  /** Set a file's tags, or remove them (`value` null), in one change, held
+   *  to the workspace's list as a note's are. Answers the file as it is
+   *  now, and whom the change told (`told`, member ids). No edit either. */
+  tags(root: string, space: string, id: string, set: DriveTagSet[]): Promise<DriveTagged>;
+  /** Search the Drive: a page of the files found, each with where it is.
+   *  A Mac that cannot reach the domain throws "Drive files can't be
+   *  searched offline." */
+  search(root: string, ask: DriveSearch): Promise<DriveSearchAnswer>;
+  /** A tag of the list was renamed (`from` → `to`), or with `value` one of
+   *  its values (`[old, new]`, `to` then the tag's name as it is): the
+   *  Drive files' rows follow, in every section. A tag's rename calls it
+   *  between rewriting the notes and changing the list. */
+  renameTag(root: string, from: string, to: string, value?: [string, string]): Promise<void>;
   /** The next round of a rename's links: the named links that showed
    *  `from` say `to`. `after` is the round before's `next`. */
   linksWords(root: string, space: string, file: string, from: string, to: string, after?: string): Promise<LinksAnswer>;

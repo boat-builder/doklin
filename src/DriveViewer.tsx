@@ -87,6 +87,8 @@ export type DriveViewerProps = {
   comments?: boolean;
   /** The page of a PDF to open at (its block in a note was turned to it). */
   page?: number;
+  /** Opened from a person tag's notification: the panel shows Details. */
+  details?: boolean;
   /** Back's label. */
   folderName: string;
   onIndex: (index: number) => void;
@@ -119,6 +121,7 @@ function Viewer({
   version,
   comments,
   page,
+  details,
   folderName,
   onIndex,
   onClose,
@@ -140,6 +143,7 @@ function Viewer({
 
   const [panel, setPanel] = useState<Panel>(() => {
     if (comments) return "comments";
+    if (details) return "details";
     const was = kept("panel");
     return was === "none" || was === "comments" ? was : "details";
   });

@@ -4,6 +4,13 @@ import SwiftUI
 /// The Search tab: documents by their names, then notes by their words,
 /// on this iPhone's copy. A note found by its words opens at them; a press
 /// and hold shows the document without leaving.
+///
+/// Where the workspace has a Drive, what is found is in two groups,
+/// Documents and then Drive (docs/drive-plan.md, *Tags, descriptions and
+/// search*), with All, Documents and Drive to keep to one. A Drive file is
+/// found by the domain, by its name, its description and its tags; it shows
+/// its thumbnail and its place, and opens in the viewer, whose Back says
+/// Search. Offline the Drive's group says it can't be searched.
 struct SearchView: View {
     let workspace: Workspace
     @Binding var path: [Route]
@@ -12,6 +19,9 @@ struct SearchView: View {
     @State private var model: SearchModel
     @State private var query = ""
     @State private var recents: [String] = []
+    /// A Drive file found, to open in the viewer over this screen.
+    @State private var driveLink: DriveLinkAsk?
+    @Environment(Toaster.self) private var toaster
 
     init(workspace: Workspace, path: Binding<[Route]>) {
         self.workspace = workspace
@@ -52,32 +62,11 @@ struct SearchView: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
-                if !model.tagged.isEmpty {
-                    Section("With \(TagWords.filters(model.tags)) · \(model.tagged.count)") {
-                        ForEach(model.tagged) { result in
-                            row(result, opens: .document(result.path)) {
-                                NameResult(result: result, workspace: workspace)
-                            }
-                        }
-                    }
+                if model.showsDocuments, !model.isEmpty {
+                    documents
                 }
-                if !model.named.isEmpty {
-                    Section("Names · \(model.named.count)") {
-                        ForEach(model.named) { result in
-                            row(result, opens: .document(result.path)) {
-                                NameResult(result: result, workspace: workspace)
-                            }
-                        }
-                    }
-                }
-                if !model.inText.isEmpty {
-                    Section("In the text of notes · \(model.inText.count)") {
-                        ForEach(model.inText) { result in
-                            row(result, opens: .match(result.path, query: model.query, line: result.hits.first?.line)) {
-                                TextResult(result: result, query: model.query)
-                            }
-                        }
-                    }
+                if model.showsDrive {
+                    driveGroup
                 }
             }
         }
@@ -97,6 +86,112 @@ struct SearchView: View {
             await model.run(query)
         }
         .onChange(of: workspace.changes) { Task { await model.run(query) } }
+        // A found file's place names its section, which the Drive lists.
+        .task(id: model.drive.isEmpty) {
+            if !model.drive.isEmpty, workspace.drive.places == nil { await workspace.drive.load() }
+        }
+        .modifier(DriveLinkOpening(workspace: workspace, ask: $driveLink, back: DriveWords.searchBack))
+    }
+
+    /* ---------- The groups ---------- */
+
+    /// The documents found. With a Drive beside them they are one group,
+    /// names first; alone they are headed by how each was found, as ever.
+    @ViewBuilder private var documents: some View {
+        if model.hasDrive {
+            Section("\(DriveWords.searchDocuments) · \(model.tagged.count + model.named.count + model.inText.count)") {
+                taggedRows
+                namedRows
+                textRows
+            }
+        } else {
+            if !model.tagged.isEmpty {
+                Section("With \(TagWords.filters(model.tags)) · \(model.tagged.count)") { taggedRows }
+            }
+            if !model.named.isEmpty {
+                Section("Names · \(model.named.count)") { namedRows }
+            }
+            if !model.inText.isEmpty {
+                Section("In the text of notes · \(model.inText.count)") { textRows }
+            }
+        }
+    }
+
+    private var taggedRows: some View {
+        ForEach(model.tagged) { result in
+            row(result, opens: .document(result.path)) {
+                NameResult(result: result, workspace: workspace, created: model.order.byCreated)
+            }
+        }
+    }
+
+    private var namedRows: some View {
+        ForEach(model.named) { result in
+            row(result, opens: .document(result.path)) {
+                NameResult(result: result, workspace: workspace, created: model.order.byCreated)
+            }
+        }
+    }
+
+    private var textRows: some View {
+        ForEach(model.inText) { result in
+            row(result, opens: .match(result.path, query: model.query, line: result.hits.first?.line)) {
+                TextResult(result: result, query: model.query, workspace: workspace, created: model.order.byCreated)
+            }
+        }
+    }
+
+    /// The Drive files found: each opens in the viewer. Why there are none
+    /// when the domain could not be asked; nothing at all when it found none.
+    @ViewBuilder private var driveGroup: some View {
+        if let problem = model.driveProblem {
+            Section(DriveWords.searchDrive) {
+                Text(problem)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text2)
+                    .accessibilityIdentifier("search-drive-problem")
+            }
+        } else if !model.drive.isEmpty {
+            Section {
+                ForEach(model.drive) { found in
+                    Button {
+                        remember()
+                        driveLink = DriveLinkAsk(space: found.file.space, file: found.file.id, version: nil)
+                    } label: {
+                        DriveResult(found: found, query: model.query, workspace: workspace)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("result-\(found.file.name)")
+                }
+                if model.driveMore > 0 {
+                    Button(DriveWords.showMoreFiles(model.driveMore)) {
+                        Task { await moreDrive() }
+                    }
+                    .accessibilityIdentifier("search-drive-more")
+                }
+            } header: {
+                Text("\(DriveWords.searchDrive) · \(model.driveCount)")
+            } footer: {
+                Text(DriveWords.searchDriveNote)
+            }
+        } else if model.drivePhase == .loading {
+            Section(DriveWords.searchDrive) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(DriveWords.searching)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.text2)
+                }
+            }
+        }
+    }
+
+    private func moreDrive() async {
+        do {
+            try await model.moreDrive()
+        } catch {
+            toaster.show(DriveModel.words(error), tone: .error)
+        }
     }
 
     private func remember() {
@@ -131,25 +226,59 @@ struct SearchView: View {
         }
     }
 
+    /// The chips under the box: which side to list, where a Drive is; then,
+    /// for the documents, which of them and in what order.
     private var scopes: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach([SearchScope.all, .notes, .pages], id: \.self) { scope in
-                    chip(scope.label, on: model.scope == scope) { model.scope = scope }
-                }
-                Menu {
-                    Button("Anywhere") { model.scope = .all }
-                    ForEach(workspace.files.everyFolder().filter { workspace.place(of: $0) != .nowhere }, id: \.self) { folder in
-                        Button(folder) { model.scope = .folder(folder) }
+                if model.hasDrive {
+                    ForEach(SearchOnly.allCases, id: \.self) { only in
+                        chip(only.label, on: model.only == only) { model.only = only }
+                            .accessibilityIdentifier("search-only-\(only.rawValue)")
                     }
-                } label: {
-                    if case .folder(let folder) = model.scope {
-                        chipLabel("In \(DocLinks.name(of: folder))", on: true, chevron: true)
-                    } else {
-                        chipLabel("Anywhere", on: false, chevron: true)
+                } else {
+                    ForEach([SearchScope.all, .notes, .pages], id: \.self) { scope in
+                        chip(scope.label, on: model.scope == scope) { model.scope = scope }
                     }
                 }
-                .accessibilityIdentifier("scope-folder")
+                if model.showsDocuments {
+                    Menu {
+                        Button("Anywhere") { model.scope = .all }
+                        if model.hasDrive {
+                            // All is taken by both sides: which documents is here.
+                            Button(SearchScope.notes.label) { model.scope = .notes }
+                            Button(SearchScope.pages.label) { model.scope = .pages }
+                            Divider()
+                        }
+                        ForEach(workspace.files.everyFolder().filter { workspace.place(of: $0) != .nowhere }, id: \.self) { folder in
+                            Button(folder) { model.scope = .folder(folder) }
+                        }
+                    } label: {
+                        if case .folder(let folder) = model.scope {
+                            chipLabel("In \(DocLinks.name(of: folder))", on: true, chevron: true)
+                        } else if model.hasDrive, model.scope != .all {
+                            chipLabel(model.scope.label, on: true, chevron: true)
+                        } else {
+                            chipLabel("Anywhere", on: false, chevron: true)
+                        }
+                    }
+                    .accessibilityIdentifier("scope-folder")
+                    // Only what says when it was made or changed can be put in
+                    // that order.
+                    if model.hasFacts {
+                        Menu {
+                            Picker("Order", selection: $model.order) {
+                                ForEach(SearchOrder.allCases, id: \.self) { order in
+                                    Text(order.label).tag(order)
+                                }
+                            }
+                        } label: {
+                            chipLabel(model.order.label, on: model.order != .found, chevron: true)
+                        }
+                        .accessibilityLabel("Order results, \(model.order.label)")
+                        .accessibilityIdentifier("search-order")
+                    }
+                }
             }
             .padding(.horizontal, 16)
         }
@@ -183,13 +312,10 @@ struct SearchView: View {
                 )
             }
         } else {
-            switch model.phase {
-            case .loading where model.results.isEmpty:
+            if model.phase == .loading, model.results.isEmpty, model.drive.isEmpty {
                 ProgressView()
-            case .loaded where model.isEmpty:
+            } else if model.foundNothing {
                 ContentUnavailableView.search(text: query)
-            default:
-                EmptyView()
             }
         }
     }
@@ -199,6 +325,8 @@ struct SearchView: View {
 private struct NameResult: View {
     let result: SearchResult
     let workspace: Workspace
+    /// Whether the list goes by when documents were made: its line says that.
+    let created: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -231,11 +359,49 @@ private struct NameResult: View {
     }
 
     private var place: String {
-        let folder = DocLinks.directory(of: result.path)
-        let where_ = folder.replacingOccurrences(of: "/", with: " › ")
-        guard let changed = workspace.recentItem(result.path)?.changed else { return where_ }
-        let when = Date(timeIntervalSince1970: Double(changed) / 1000).formatted(.relative(presentation: .named))
-        return "\(where_) · edited \(when)"
+        let folder = DocLinks.directory(of: result.path).replacingOccurrences(of: "/", with: " › ")
+        return ([folder] + [FactWords.line(result.facts, created: created, workspace: workspace)].compactMap { $0 })
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+}
+
+/// A Drive file found: its thumbnail, its name, the line of its
+/// description the words are in, and where it is, "Library / Brand · v5 ·
+/// 24 KB".
+private struct DriveResult: View {
+    let found: DriveFound
+    let query: String
+    let workspace: Workspace
+
+    @Environment(DriveDesk.self) private var desk
+
+    var body: some View {
+        HStack(spacing: 12) {
+            DriveSmallThumb(file: found.file)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(found.file.name)
+                    .foregroundStyle(Theme.text1)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let line = found.line, !line.isEmpty {
+                    let snippet = SearchSnippet.around(query, in: line)
+                    (Text(snippet.before) + Text(snippet.match).bold().foregroundColor(Theme.text1) + Text(snippet.after))
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text2)
+                        .lineLimit(2)
+                }
+                Text(DrivePlaceWords.line(found, workspace: workspace, desk: desk))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text3)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -243,6 +409,9 @@ private struct NameResult: View {
 private struct TextResult: View {
     let result: SearchResult
     let query: String
+    let workspace: Workspace
+    /// Whether the list goes by when documents were made: its line says that.
+    let created: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -254,9 +423,12 @@ private struct TextResult: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.text3)
             }
-            let folder = DocLinks.directory(of: result.path)
-            if !folder.isEmpty {
-                Text(folder.replacingOccurrences(of: "/", with: " › "))
+            let folder = DocLinks.directory(of: result.path).replacingOccurrences(of: "/", with: " › ")
+            let place = ([folder] + [FactWords.line(result.facts, created: created, workspace: workspace)].compactMap { $0 })
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            if !place.isEmpty {
+                Text(place)
                     .font(.caption)
                     .foregroundStyle(Theme.text3)
             }
@@ -302,14 +474,15 @@ struct DocumentPeek: View {
 
 /// Tags in the search's words.
 enum TagWords {
-    /// What a search's tags are, as a heading says them: "status: Doing".
+    /// What a search's tags are, as a heading says them: "status: Doing",
+    /// "due: <2026-12-20".
     static func filters(_ tags: [TagFilter]) -> String {
-        tags.map { tag in tag.value.map { "\(tag.name): \($0)" } ?? tag.name }.joined(separator: ", ")
+        tags.map { tag in tag.value.map { "\(tag.name): \(tag.op?.rawValue ?? "")\($0)" } ?? tag.name }.joined(separator: ", ")
     }
 
     /// What can be searched for, with a tag the workspace has to show how.
     static func searchHint(_ list: [TagDef]) -> String {
-        guard let def = list.first, let value = def.values.first else {
+        guard let def = list.first(where: { !$0.values.isEmpty }), let value = def.values.first else {
             return "Type part of a name, or a few words that are in a note."
         }
         let quote = { (s: String) in s.contains(" ") ? "\"\(s)\"" : s }

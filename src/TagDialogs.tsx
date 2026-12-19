@@ -1,8 +1,9 @@
-// The forms a tag is made and changed in. *New tag* asks for a name, the
-// values one per line, what they mean, and (from a note) which value the
-// note gets. *Edit* renames the tag, renames, adds, removes and reorders its
-// values (drag a value's handle, or ⌥↑ ⌥↓ in its field), says what they
-// mean, and deletes the tag. From a note's tags each is a dialog of its own
+// The forms a tag is made and changed in. *New tag* asks for a name, what
+// it takes — values, one per line, a day, or a person — what they mean, and
+// (from a note) which value, day or person the note gets. *Edit* renames the tag, renames,
+// adds, removes and reorders its values (drag a value's handle, or ⌥↑ ⌥↓
+// in its field), says what they mean, and deletes the tag. A tag's kind is
+// never changed: the notes' lines would all turn marked. From a note's tags each is a dialog of its own
 // (`NewTagDialog`, `EditTagDialog`); in Settings' *Tags* each is a page of
 // that one (TagsSettings.tsx).
 //
@@ -13,7 +14,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fillQuestion } from "./boards";
 import { useDismiss } from "./dismiss";
-import { TAGS_MAX, tagProblem, type TagDef } from "./tags";
+import { WEEKDAYS, dateWords, dayNamed, isoDay, todayHere, weekdayOf } from "./docDates";
+import { peopleFor, type Person } from "./docPeople";
+import { TAGS_MAX, isChoiceTag, tagProblem, type TagDef, type TagKind } from "./tags";
 
 /** What *Edit* saves: the tag that was `from`, now `def`, with the values
  *  renamed old → new. */
@@ -30,10 +33,33 @@ function CloseIcon() {
 
 /** A tag as the form holds it: trimmed, and what its values mean left out
  *  when nothing is written there. */
-function typed(name: string, values: string[], desc: string): TagDef {
+function typed(name: string, values: string[], desc: string, kind?: TagKind): TagDef {
   const meaning = desc.trim();
-  return { name: name.trim(), values, ...(meaning ? { desc: meaning } : {}) };
+  return { name: name.trim(), values, ...(meaning ? { desc: meaning } : {}), ...(kind ? { kind } : {}) };
 }
+
+/** What a tag the forms make can take. */
+const TAKES: { kind: TagKind | undefined; label: string }[] = [
+  { kind: undefined, label: "Values" },
+  { kind: "date", label: "A day" },
+  { kind: "person", label: "A person" },
+];
+
+/** What a tag of a kind holds, said under the forms' fields. */
+const HOLDS: Partial<Record<TagKind, string>> = {
+  date: "A note holds one day for it, written in the note as 2026-12-20. Search finds the days before or after one: due:<today.",
+  person: "A note holds one person of the workspace for it, written in the note as their name. Search finds a person's notes: owner:me.",
+};
+
+/** Whom a person tag made from a note can name: the workspace's people,
+ *  and who can open the note (null: everyone). */
+export type TagPeople = { list: Person[]; readers: ReadonlySet<string> | null };
+
+/** A day typed in words, said back: "Friday, December 18, 2026". */
+const daySaid = (words: string): string | null => {
+  const day = dayNamed(words, todayHere());
+  return day && `${WEEKDAYS[weekdayOf(day)]}, ${dateWords(day)}`;
+};
 
 /** A form's busy state, told to the card it is in: nothing closes while the
  *  list is being changed. */
@@ -48,15 +74,35 @@ function useBusy(onBusy?: (busy: boolean) => void): [boolean, (busy: boolean) =>
   ];
 }
 
-function DescField({ value, busy, onChange, testId }: { value: string; busy: boolean; onChange: (v: string) => void; testId: string }) {
+function DescField({
+  value,
+  busy,
+  onChange,
+  testId,
+  kind,
+}: {
+  value: string;
+  busy: boolean;
+  onChange: (v: string) => void;
+  testId: string;
+  kind?: TagKind;
+}) {
   return (
     <div className="modal-field">
-      <div className="modal-field-label">What the values mean</div>
+      <div className="modal-field-label">
+        {kind === "date" ? "What its day means" : kind === "person" ? "What the person is for" : "What the values mean"}
+      </div>
       <textarea
         className="modal-field-input tag-values-text"
         data-testid={testId}
         value={value}
-        placeholder={"Todo: nobody has started. Doing: somebody is on it. Done: finished."}
+        placeholder={
+          kind === "date"
+            ? "The day it must be done by."
+            : kind === "person"
+              ? "Who answers for it."
+              : "Todo: nobody has started. Doing: somebody is on it. Done: finished."
+        }
         rows={3}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
@@ -230,6 +276,8 @@ export function ShowAsBoardDialog({
     if (names.length > 0) setAsking({ def, names });
     else await made(def, []);
   };
+  // A board's columns are a tag's values: a date tag has none.
+  const choices = list.filter(isChoiceTag);
   return (
     <TagShell title="Show as Board" busy={busy} onClose={onClose} testId="board-show-dialog">
       {asking ? (
@@ -246,13 +294,13 @@ export function ShowAsBoardDialog({
       ) : (
         <>
           <p className="cloud-hint">
-            {list.length === 0
+            {choices.length === 0
               ? `A board's columns are a tag's values. Make a tag, and ${folder} shows its notes by it.`
               : `Its columns are the values of the tag you pick, and each note in ${folder} sits in the column of its value. Everyone who can open the folder sees the board.`}
           </p>
-          {list.length > 0 && (
+          {choices.length > 0 && (
             <ul className="board-tag-picks">
-              {list.map((def) => (
+              {choices.map((def) => (
                 <li key={def.name}>
                   <button className="board-tag-pick" data-testid="board-tag-pick" onClick={() => void pick(def)} disabled={busy}>
                     <span className="board-tag-pick-name">{def.name}</span>
@@ -280,6 +328,8 @@ export function ShowAsBoardDialog({
 export function NewTagForm({
   list,
   forNote,
+  forFile = false,
+  people,
   onSubmit,
   onCancel,
   onBusy,
@@ -287,14 +337,27 @@ export function NewTagForm({
   list: TagDef[];
   /** Made from a note's *+ Tag*: the note gets one of the values. */
   forNote: boolean;
-  onSubmit: (def: TagDef, value: string | null) => Promise<string | null>;
+  /** That note is a Drive file, whose panel's *+ Tag* made it: said as "file". */
+  forFile?: boolean;
+  /** Whom a person tag made from a note can give it; absent where it can
+   *  name nobody (a note in no section). */
+  people?: TagPeople;
+  /** `person`: whom a person tag's value names. */
+  onSubmit: (def: TagDef, value: string | null, person?: Person) => Promise<string | null>;
   onCancel: () => void;
   onBusy?: (busy: boolean) => void;
 }) {
+  const what = forFile ? "file" : "note";
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<TagKind | undefined>(undefined);
   const [valuesText, setValuesText] = useState("");
   const [desc, setDesc] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
+  // A person tag made from a note: whom the note gets, by id ("" nobody).
+  const [whom, setWhom] = useState("");
+  const offered = useMemo(() => (people ? peopleFor("", people.list, people.readers) : []), [people]);
+  // A date tag made from a note: the day the note gets, in words.
+  const [dayWords, setDayWords] = useState("today");
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useBusy(onBusy);
@@ -302,17 +365,29 @@ export function NewTagForm({
     () => valuesText.split("\n").map((v) => v.trim()).filter((v) => v !== ""),
     [valuesText],
   );
-  const def = typed(name, values, desc);
-  const problem = tagProblem(def, list) ?? (list.length >= TAGS_MAX ? `A workspace can have ${TAGS_MAX} tags at most.` : null);
-  // The note gets the first value until another is picked.
-  const gets = chosen !== null && values.includes(chosen) ? chosen : (values[0] ?? null);
+  const def = typed(name, kind === undefined ? values : [], desc, kind);
+  const day = dayWords.trim() === "" ? null : dayNamed(dayWords, todayHere());
+  const noDay = forNote && kind === "date" && dayWords.trim() !== "" && !day ? "No day in that: try “dec 20” or 2026-12-20." : null;
+  const problem =
+    tagProblem(def, list) ?? (list.length >= TAGS_MAX ? `A workspace can have ${TAGS_MAX} tags at most.` : null) ?? noDay;
+  // The note gets the first value until another is picked; a date tag's,
+  // the day typed, if any.
+  const person = kind === "person" ? offered.find((o) => o.person.id === whom)?.person : undefined;
+  const gets =
+    kind === "date"
+      ? day && isoDay(day)
+      : kind === "person"
+        ? (person?.name ?? null)
+        : chosen !== null && values.includes(chosen)
+          ? chosen
+          : (values[0] ?? null);
 
   const submit = async () => {
     setTried(true);
     if (problem || busy) return;
     setBusy(true);
     setError(null);
-    const failed = await onSubmit(def, forNote ? gets : null);
+    const failed = await onSubmit(def, forNote ? gets : null, forNote ? person : undefined);
     setBusy(false);
     if (failed) setError(failed);
   };
@@ -320,7 +395,8 @@ export function NewTagForm({
   return (
     <>
       <p className="cloud-hint">
-        A tag is a name and the values a note can have, one at a time. Everyone in the workspace sees the same tags.
+        A tag is a name and what a {what} can have for it: one of its values, a day, or a person. Everyone in the workspace sees the
+        same tags.
       </p>
       <div className="modal-field">
         <div className="modal-field-label">Name</div>
@@ -336,22 +412,78 @@ export function NewTagForm({
         />
       </div>
       <div className="modal-field">
-        <div className="modal-field-label">Values, one per line</div>
-        <textarea
-          className="modal-field-input tag-values-text"
-          data-testid="tag-new-values"
-          value={valuesText}
-          placeholder={"Todo\nDoing\nDone"}
-          rows={4}
-          spellCheck={false}
-          disabled={busy}
-          onChange={(e) => setValuesText(e.target.value)}
-        />
+        <div className="modal-field-label">It takes</div>
+        <div className="tag-kinds" role="radiogroup" aria-label="It takes">
+          {TAKES.map((t) => (
+            <button
+              key={t.label}
+              role="radio"
+              aria-checked={kind === t.kind}
+              className={`tag-kind ${kind === t.kind ? "is-on" : ""}`}
+              data-testid={`tag-new-kind-${t.kind ?? "values"}`}
+              disabled={busy}
+              onClick={() => setKind(t.kind)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
-      <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-new-desc" />
-      {forNote && values.length > 0 && (
+      {kind === undefined ? (
         <div className="modal-field">
-          <div className="modal-field-label">This note gets</div>
+          <div className="modal-field-label">Values, one per line</div>
+          <textarea
+            className="modal-field-input tag-values-text"
+            data-testid="tag-new-values"
+            value={valuesText}
+            placeholder={"Todo\nDoing\nDone"}
+            rows={4}
+            spellCheck={false}
+            disabled={busy}
+            onChange={(e) => setValuesText(e.target.value)}
+          />
+        </div>
+      ) : (
+        <p className="cloud-hint">{HOLDS[kind]}</p>
+      )}
+      <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-new-desc" kind={kind} />
+      {forNote && kind === "date" && (
+        <div className="modal-field">
+          <div className="modal-field-label">This {what} gets</div>
+          <input
+            className="modal-field-input"
+            data-testid="tag-new-day"
+            value={dayWords}
+            placeholder="Today, friday, dec 20…"
+            spellCheck={false}
+            disabled={busy}
+            onChange={(e) => setDayWords(e.target.value)}
+          />
+          <p className="cloud-hint">{dayWords.trim() === "" ? `No day: the ${what} gets the tag later.` : (daySaid(dayWords) ?? noDay)}</p>
+        </div>
+      )}
+      {forNote && kind === "person" && (
+        <div className="modal-field">
+          <div className="modal-field-label">This {what} gets</div>
+          <select
+            className="modal-field-input"
+            data-testid="tag-new-person"
+            value={whom}
+            disabled={busy}
+            onChange={(e) => setWhom(e.target.value)}
+          >
+            <option value="">Nobody yet</option>
+            {offered.map(({ person: p, opens }) => (
+              <option key={p.id} value={p.id}>
+                {opens ? p.name : `${p.name} (can't open this ${what})`}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {forNote && kind === undefined && values.length > 0 && (
+        <div className="modal-field">
+          <div className="modal-field-label">This {what} gets</div>
           <select
             className="modal-field-input"
             data-testid="tag-new-gets"
@@ -383,18 +515,22 @@ export function NewTagForm({
 export function NewTagDialog({
   list,
   forNote,
+  forFile,
+  people,
   onSubmit,
   onClose,
 }: {
   list: TagDef[];
   forNote: boolean;
-  onSubmit: (def: TagDef, value: string | null) => Promise<string | null>;
+  forFile?: boolean;
+  people?: TagPeople;
+  onSubmit: (def: TagDef, value: string | null, person?: Person) => Promise<string | null>;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <TagShell title="New tag" busy={busy} onClose={onClose} testId="tag-new-dialog">
-      <NewTagForm list={list} forNote={forNote} onSubmit={onSubmit} onCancel={onClose} onBusy={setBusy} />
+      <NewTagForm list={list} forNote={forNote} forFile={forFile} people={people} onSubmit={onSubmit} onCancel={onClose} onBusy={setBusy} />
     </TagShell>
   );
 }
@@ -428,8 +564,9 @@ export function EditTagForm({
   const listRef = useRef<HTMLUListElement>(null);
   const [dragging, setDragging] = useState<number | null>(null);
 
+  const choice = isChoiceTag(def);
   const values = rows.map((r) => r.value.trim());
-  const next = typed(name, values, desc);
+  const next = typed(name, values, desc, def.kind);
   const problem = tagProblem(next, list, def.name);
   const renames = rows
     .filter((r) => r.from !== null && r.from !== r.value.trim())
@@ -518,76 +655,84 @@ export function EditTagForm({
           onChange={(e) => setName(e.target.value)}
         />
       </div>
-      <div className="modal-field">
-        <div className="modal-field-label">Values</div>
-        <ul className="tag-values" ref={listRef}>
-          {rows.map((r, i) => (
-            <li key={r.key} data-row className={`tag-value-row ${dragging === r.key ? "is-dragging" : ""}`}>
-              <span
-                className="tag-value-grip"
-                aria-hidden
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  setDragging(r.key);
-                }}
-              >
-                <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
-                  <circle cx="3" cy="3" r="1.2" />
-                  <circle cx="7" cy="3" r="1.2" />
-                  <circle cx="3" cy="7" r="1.2" />
-                  <circle cx="7" cy="7" r="1.2" />
-                  <circle cx="3" cy="11" r="1.2" />
-                  <circle cx="7" cy="11" r="1.2" />
-                </svg>
-              </span>
-              <input
-                className="modal-field-input"
-                data-testid={`tag-edit-value-${i}`}
-                aria-label={`Value ${i + 1}`}
-                value={r.value}
-                spellCheck={false}
-                disabled={busy}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, value } : x)));
-                }}
-                onKeyDown={(e) => {
-                  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      {choice ? (
+        <div className="modal-field">
+          <div className="modal-field-label">Values</div>
+          <ul className="tag-values" ref={listRef}>
+            {rows.map((r, i) => (
+              <li key={r.key} data-row className={`tag-value-row ${dragging === r.key ? "is-dragging" : ""}`}>
+                <span
+                  className="tag-value-grip"
+                  aria-hidden
+                  onPointerDown={(e) => {
                     e.preventDefault();
-                    move(r.key, e.key === "ArrowUp" ? -1 : 1);
-                  }
-                }}
-              />
-              <button
-                className="tag-value-remove"
-                aria-label={`Remove ${r.value || "this value"}`}
-                data-testid={`tag-edit-remove-${i}`}
-                disabled={busy}
-                onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
-              >
-                <CloseIcon />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <input
-          className="modal-field-input"
-          data-testid="tag-edit-add"
-          value={adding}
-          placeholder="Add a value"
-          spellCheck={false}
-          disabled={busy}
-          onChange={(e) => setAdding(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              add();
-            }
-          }}
-          onBlur={add}
-        />
-      </div>
-      <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-edit-desc" />
+                    setDragging(r.key);
+                  }}
+                >
+                  <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
+                    <circle cx="3" cy="3" r="1.2" />
+                    <circle cx="7" cy="3" r="1.2" />
+                    <circle cx="3" cy="7" r="1.2" />
+                    <circle cx="7" cy="7" r="1.2" />
+                    <circle cx="3" cy="11" r="1.2" />
+                    <circle cx="7" cy="11" r="1.2" />
+                  </svg>
+                </span>
+                <input
+                  className="modal-field-input"
+                  data-testid={`tag-edit-value-${i}`}
+                  aria-label={`Value ${i + 1}`}
+                  value={r.value}
+                  spellCheck={false}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, value } : x)));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                      e.preventDefault();
+                      move(r.key, e.key === "ArrowUp" ? -1 : 1);
+                    }
+                  }}
+                />
+                <button
+                  className="tag-value-remove"
+                  aria-label={`Remove ${r.value || "this value"}`}
+                  data-testid={`tag-edit-remove-${i}`}
+                  disabled={busy}
+                  onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+                >
+                  <CloseIcon />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <input
+            className="modal-field-input"
+            data-testid="tag-edit-add"
+            value={adding}
+            placeholder="Add a value"
+            spellCheck={false}
+            disabled={busy}
+            onChange={(e) => setAdding(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+            onBlur={add}
+          />
+        </div>
+      ) : (
+        <p className="cloud-hint" data-testid="tag-edit-takes">
+          {def.kind === "person"
+            ? "A note holds one person of the workspace for it, written in the note as their name."
+            : "A note holds one day for it, written in the note as 2026-12-20."}
+        </p>
+      )}
+      <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-edit-desc" kind={def.kind} />
       {(renames.length > 0 || renamedTag) && (
         <p className="cloud-hint" data-testid="tag-edit-effect">
           Every note you can open with {renamedTag ? `a ${def.name} tag` : renames.map(([o]) => o).join(" or ")} is

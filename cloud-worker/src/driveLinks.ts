@@ -16,7 +16,7 @@ import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
 import { randomHex, sha256Hex } from "./crypto";
 import { serveBytes } from "./driveBytes";
-import { driveFailed, fileById, notFound, versionOf, type DriveCaller, type DriveSection } from "./driveFiles";
+import { NOBODY, driveFailed, fileById, notFound, versionOf, type DriveCaller, type DriveSection } from "./driveFiles";
 import type { Env } from "./env";
 import { json } from "./http";
 import { DRIVE_LINK_HOURS, DRIVE_LINK_MOST_HOURS, DRIVE_VIEW_LINK_MS } from "./limits";
@@ -185,7 +185,7 @@ export async function openLink(request: Request, env: Env, url: URL, secret: str
     .first<LinkRow>();
   if (!link || link.revoked_at !== null || link.until <= now) return none();
   const section: DriveSection = { space: link.space_id, name: "" };
-  const file = await fileById(db, section, { id: "", person: null }, link.file);
+  const file = await fileById(db, section, NOBODY, link.file);
   if (!file || file.deleted_at !== null) return none();
   const version = await versionOf(db, section, link.file, link.n);
   if (!version || !(await canOpen(db, link.by_id, link.space_id))) return none();

@@ -15,6 +15,13 @@
 // file dragged out of the folder onto a tab and into its note, which writes
 // the file's link there (driveLinkChip.ts).
 //
+// With *Tags, descriptions and search*: the filter bar under the header
+// (DriveFilterBar.tsx). While it asks for something the folder shows what
+// was found, in it and beneath it, flat, each file with its place; a found
+// file is opened, tagged and deleted from there, and moved or shared from
+// its own folder (*Show in its folder*). A file the workspace's search
+// found opens in the viewer, whose Back says Search (`driveStore.openFound`).
+//
 // Files dragged in from another app are followed by the backend's `onDrag`
 // (a Mac's window gets no DOM drag events), and a move inside the Drive by
 // the pointer: both find what is under them by the `data-drive-*`
@@ -41,6 +48,7 @@ import {
 } from "./drive";
 import DriveDeleted from "./DriveDeleted";
 import DriveDetails from "./DriveDetails";
+import DriveFilterBar, { useDriveFilter } from "./DriveFilterBar";
 import DriveFolderView, { itemId, type DriveItem } from "./DriveFolderView";
 import { DriveIcon } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
@@ -71,12 +79,14 @@ import {
   type DriveHeld,
   type DriveHost,
   type DriveSpot,
+  type NewFileTag,
 } from "./driveStore";
 import DriveUploads, { ASKED_CODES, useDriveUploads } from "./DriveUploads";
 import DriveViewer from "./DriveViewer";
 import { DriveShareDialog, type DriveShareTarget } from "./ShareDialog";
 import {
   CANCEL,
+  CLEAR_FILTERS,
   COPY_LINK,
   CREATE,
   DELETE,
@@ -91,11 +101,13 @@ import {
   LINK_CANT_OPEN_BODY,
   LINK_CANT_OPEN_TITLE,
   LOADING_MORE,
+  LOOK_WHOLE_DRIVE,
   MOVE_TO,
   NEEDS_WORKER,
   NEW_FOLDER,
   NEW_FOLDER_NAME,
   NEW_FOLDER_TITLE,
+  NO_MATCH,
   OK,
   ONE_FILE_A_VERSION,
   OPEN,
@@ -104,11 +116,13 @@ import {
   RECENTLY_DELETED,
   REFRESH,
   RENAME,
+  SEARCH_BACK,
   SHARE,
   SHARED_BODY,
   SHARED_HEAD,
   SHARED_WITH_ME,
   SHOW_DELETED,
+  SHOW_IN_FOLDER,
   SHOW_VERSIONS,
   TODAY_EVERYONE,
   TODAY_ONLY_YOU,
@@ -127,6 +141,7 @@ import {
   moveToEveryone,
   moveToOnlyYou,
   moveToPeople,
+  noMatchLine,
   noteDeleted,
   noteDeletedSeveral,
   noteKeptBoth,
@@ -141,6 +156,7 @@ import {
   tooLargeTitle,
 } from "./driveWords";
 import { keys } from "./keys";
+import type { TagDef } from "./tags";
 import "./styles/drive.css";
 
 export type DriveProps = {
@@ -155,7 +171,16 @@ export type DriveProps = {
   documentPath?: (use: DriveUse) => string;
   /** Show the documents in the Drive's place. */
   onShowDocuments?: () => void;
+  /** The workspace's tags, which a file takes as a note does. */
+  tagList?: TagDef[];
+  /** A file's *New tag…* and a chip's *Edit…*: the documents' dialogs. */
+  onNewTag?: (ask: NewFileTag) => void;
+  onEditTag?: (name: string) => void;
+  /** The viewer opened from the workspace's search was closed. */
+  onBackToSearch?: () => void;
 };
+
+const NO_TAGS: TagDef[] = [];
 
 /** Grid or list, kept per device. */
 const VIEW_KEY = "doklin:drive-view";
@@ -198,7 +223,20 @@ type MoveAsk = { items: DriveItem[]; from: string; to: { space: string; folder: 
 /** `linked`: opened from a link, with the file alone until its folder's
  *  listing is here; `key` tells one such open from the next; `comments`:
  *  opened from a mention, with the file's Comments showing. */
-type Viewing = { files: DriveFile[]; index: number; version?: number; linked?: boolean; key?: number; comments?: boolean; page?: number };
+type Viewing = {
+  files: DriveFile[];
+  index: number;
+  version?: number;
+  linked?: boolean;
+  key?: number;
+  comments?: boolean;
+  /** Opened from a person tag's notification: with its Details showing. */
+  details?: boolean;
+  /** Opened from the workspace's search: Back says Search, and returns there. */
+  from?: "search";
+  /** A PDF's page to open at: its block in a note was turned to it. */
+  page?: number;
+};
 
 /** A replace of a file documents use, waiting for its answer. */
 type ReplaceAsk = { file: DriveFile; uses: number; more: boolean; run: () => void; job?: string };
@@ -212,7 +250,18 @@ const USES_AT_ONCE = 6;
  *  comes to the front. */
 const SPRING_MS = 550;
 
-export default function Drive({ root, meId, workspace, onOpenDocument, documentPath, onShowDocuments }: DriveProps) {
+export default function Drive({
+  root,
+  meId,
+  workspace,
+  onOpenDocument,
+  documentPath,
+  onShowDocuments,
+  tagList = NO_TAGS,
+  onNewTag,
+  onEditTag,
+  onBackToSearch,
+}: DriveProps) {
   const drive = backend.drive;
   const held = useDriveStore();
   const names = useDriveNames(root, meId);
@@ -250,16 +299,28 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
   const [moving, setMoving] = useState<Set<string> | null>(null);
 
   // What the window around the Drive does for it, as its panels ask.
-  const hostProps = useRef({ onOpenDocument, documentPath, onShowDocuments });
-  hostProps.current = { onOpenDocument, documentPath, onShowDocuments };
+  const hostProps = useRef({ onOpenDocument, documentPath, onShowDocuments, onNewTag, onEditTag, onBackToSearch });
+  hostProps.current = { onOpenDocument, documentPath, onShowDocuments, onNewTag, onEditTag, onBackToSearch };
+  const canTag = onNewTag !== undefined;
   const host = useMemo<DriveHost>(
     () => ({
       openDocument: (use, newTab) => hostProps.current.onOpenDocument?.(use, newTab),
       documentPath: (use) => hostProps.current.documentPath?.(use) ?? use.path,
       showDocuments: () => hostProps.current.onShowDocuments?.(),
+      tags: tagList,
+      newTag: canTag ? (ask) => hostProps.current.onNewTag?.(ask) : undefined,
+      editTag: (name) => hostProps.current.onEditTag?.(name),
+      backToSearch: () => hostProps.current.onBackToSearch?.(),
     }),
-    [],
+    [tagList, canTag],
   );
+
+  // The filter under the header, and what it finds in the folder shown.
+  const hereSpace = spot.at === "folder" ? spot.space : null;
+  const hereFolder = spot.at === "folder" ? spot.folder : "";
+  const here = useMemo(() => (hereSpace === null ? null : { space: hereSpace, folder: hereFolder }), [hereSpace, hereFolder]);
+  const filtered = useDriveFilter(root, here, tagList);
+  const flat = filtered.active;
 
   const uploads = useDriveUploads(root);
   const body = useRef<HTMLDivElement>(null);
@@ -344,13 +405,16 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
 
   /** Read again what a change here touched: the folder shown, the section's
    *  folders, and what is deleted. */
+  const askAgain = filtered.again;
   const reread = useCallback(
     (also: { folders?: string; deleted?: boolean } = {}) => {
       void readListing();
+      // What a filter found is asked again too.
+      askAgain();
       if (also.folders !== undefined) void driveStore.refreshFolders(also.folders);
       if (also.deleted) void driveStore.refreshDeleted();
     },
-    [readListing],
+    [readListing, askAgain],
   );
 
   /* ---------- What is shown ---------- */
@@ -365,6 +429,18 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
             : [],
       );
     }
+    // A filter's files, flat, each with where it is.
+    if (spot.at === "folder" && flat) {
+      return (filtered.found ?? []).map((file): DriveItem => ({
+        key: `f:${file.id}`,
+        type: "file",
+        name: file.name,
+        file,
+        place: trailTo(held, file.space, file.trail, SHARED_WITH_ME)
+          .map((step) => step.name)
+          .join(" / "),
+      }));
+    }
     if (spot.at !== "folder" || !shown) return [];
     const folders: DriveItem[] = [
       ...shown.folders.map((folder): DriveItem => ({ key: `d:${folder.id}`, type: "folder", name: folder.name, space: spot.space, folder })),
@@ -377,7 +453,16 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
     // The files come in the worker's order, a page at a time; a shared file
     // is put among them by its name.
     return [...folders, ...(sharedFiles.length > 0 ? [...files, ...sharedFiles].sort(byName) : files)];
-  }, [spot, shown, held.places]);
+    // `held` names the places a found file is in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spot, shown, held.places, held.folders, held.shares, held.seats, flat, filtered.found]);
+
+  // A filter begun or cleared: what was selected in the other list is not.
+  useEffect(() => {
+    setSelected(new Set());
+    setCursor(null);
+    anchor.current = null;
+  }, [flat]);
 
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -462,6 +547,8 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
     if (!viewing) return;
     const file = viewing.files[viewing.index];
     setViewing(null);
+    // Opened from the workspace's search: back there, not to the folder.
+    if (viewing.from === "search") return host.backToSearch();
     if (file && byKey.has(`f:${file.id}`)) {
       setSelected(new Set([`f:${file.id}`]));
       setCursor(`f:${file.id}`);
@@ -471,10 +558,15 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
   };
 
   /** A file's row as it is now, wherever this view holds it. */
-  const fileChanged = useCallback((file: DriveFile) => {
-    setListing((prev) => (prev ? { ...prev, files: prev.files.map((f) => (f.id === file.id ? file : f)) } : prev));
-    setViewing((prev) => (prev ? { ...prev, files: prev.files.map((f) => (f.id === file.id ? file : f)) } : prev));
-  }, []);
+  const foundChanged = filtered.changed;
+  const fileChanged = useCallback(
+    (file: DriveFile) => {
+      setListing((prev) => (prev ? { ...prev, files: prev.files.map((f) => (f.id === file.id ? file : f)) } : prev));
+      setViewing((prev) => (prev ? { ...prev, files: prev.files.map((f) => (f.id === file.id ? file : f)) } : prev));
+      foundChanged(file);
+    },
+    [foundChanged],
+  );
 
   /* ---------- Refusals ---------- */
 
@@ -499,11 +591,11 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
 
   /** A link's file, found: its folder behind, and the viewer over it at the
    *  version the link pins. */
-  const openLinked = useCallback((file: DriveFile, version: number | null, comments = false, page?: number) => {
+  const openLinked = useCallback((file: DriveFile, version: number | null, how: Pick<Viewing, "comments" | "details" | "from" | "page"> = {}) => {
     if (version !== null && version > file.version) driveStore.note(linkNoVersion(file.name, version));
     const older = version !== null && version < file.version ? version : undefined;
     driveStore.go(spotOfFile(driveStore.get(), file), file.id);
-    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now(), comments, page });
+    setViewing({ files: [file], index: 0, version: older, linked: true, key: Date.now(), ...how });
   }, []);
 
   // A Drive link clicked in a note, or opened from outside the app: read
@@ -520,11 +612,17 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
       if (got.state === "found" && ask.how === "folder") {
         setViewing(null);
         driveStore.go(spotOfFile(driveStore.get(), got.file), got.file.id);
-      } else if (got.state === "found") openLinked(got.file, ask.version, ask.comments === true, ask.page);
-      else if (got.state === "failed") driveStore.fail(new Error(got.error));
-      // A mention's file that is gone, deleted or closed to this person
-      // since: one sentence, and nothing to restore it for.
-      else if (ask.comments) driveStore.note(GONE);
+      } else if (got.state === "found") {
+        openLinked(got.file, ask.version, {
+          comments: ask.comments === true,
+          details: ask.told === true && !ask.comments,
+          from: ask.from,
+          page: ask.page,
+        });
+      } else if (got.state === "failed") driveStore.fail(new Error(got.error));
+      // A notification's file that is gone, deleted or closed to this
+      // person since: one sentence, and nothing to restore it for.
+      else if (ask.told) driveStore.note(GONE);
       else if (got.state === "deleted") setLinkDeleted({ file: got.file, version: ask.version });
       else setRefusal({ title: LINK_CANT_OPEN_TITLE, body: LINK_CANT_OPEN_BODY });
     });
@@ -1000,7 +1098,9 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
       anchor.current = item.key;
     }
     const one = which.length === 1;
-    const target = one ? shareTargetOf(item) : null;
+    // A found file is shared and moved from its own folder, which says who
+    // has it: here it is opened, renamed and deleted.
+    const target = one && !flat ? shareTargetOf(item) : null;
     // What was shared with this person is its owner's to delete.
     const mine = which.filter((i) => !(spot.at === "shared" && (i.type === "share" || (i.type === "file" && i.share))));
     setMenu({
@@ -1021,11 +1121,18 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
         [
           ...(one ? [{ label: RENAME, keys: backend.device === "Mac" ? "↩" : "F2", onClick: () => setNaming({ kind: "rename", item }) }] : []),
           ...(target ? [{ label: SHARE, onClick: () => setShareFor(target) }] : []),
-          ...moveMenu(which),
+          ...(flat ? [] : moveMenu(which)),
+          ...(flat && one && item.type === "file" ? [{ label: SHOW_IN_FOLDER, onClick: () => showInFolder(item.file) }] : []),
         ],
         mine.length > 0 ? [{ label: DELETE, danger: true, keys: keys("⌘⌫"), onClick: () => void removeItems(mine) }] : [],
       ],
     });
+  };
+
+  /** A found file in its own folder, selected: the filter is put away. */
+  const showInFolder = (file: DriveFile) => {
+    filtered.clear();
+    driveStore.go(spotOfFile(held, file), file.id);
   };
 
   const menuForFolder = (e: React.MouseEvent) => {
@@ -1143,6 +1250,8 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
   /* ---------- Moving by the pointer ---------- */
 
   const grab = (item: DriveItem, e: React.PointerEvent) => {
+    // What a filter found is moved from its own folder.
+    if (flat) return;
     if (e.button !== 0 || spot.at !== "folder" || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const from = { x: e.clientX, y: e.clientY };
     const carried = movable(selected.has(item.key) ? chosen : [item]);
@@ -1318,7 +1427,7 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
 
   const isFolder = spot.at === "folder";
   const sharedFileHere = hereShare?.kind === "file";
-  const empty = isFolder && shown !== null && items.length === 0 && arriving.length === 0;
+  const empty = isFolder && !flat && shown !== null && items.length === 0 && arriving.length === 0;
   const moveSays = moveAsk ? moveWords(moveAsk) : null;
   const carriedLabel = moving ? (moving.size === 1 ? (byKey.get([...moving][0])?.name ?? "") : itemsWords(moving.size)) : "";
   const askFile = asking?.question?.body.file as DriveFile | undefined;
@@ -1379,6 +1488,10 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
           )}
         </header>
 
+        {isFolder && ready && !sharedFileHere && (
+          <DriveFilterBar filtered={filtered} hereName={hereName} top={spot.folder === ""} list={tagList} names={names} />
+        )}
+
         <div
           ref={body}
           className="drive-body"
@@ -1398,7 +1511,50 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
               {listError}
             </p>
           )}
-          {ready && isFolder && !shown && !listError && <p className="drive-muted">{DRIVE_LOADING}</p>}
+          {ready && isFolder && !flat && !shown && !listError && <p className="drive-muted">{DRIVE_LOADING}</p>}
+          {ready && flat && filtered.error && (
+            <p className="drive-error-ink" role="alert" data-testid="drive-filter-error">
+              {filtered.error}
+            </p>
+          )}
+          {ready && flat && !filtered.error && filtered.found === null && <p className="drive-muted">{DRIVE_LOADING}</p>}
+          {ready && flat && !filtered.error && filtered.found !== null && items.length === 0 && (
+            <div className="drive-blank" data-testid="drive-filter-none">
+              <DriveIcon name="search" size={32} className="is-thin" />
+              <strong>{NO_MATCH}</strong>
+              <span>{noMatchLine(filtered.filter.whole ? null : hereName)}</span>
+              <div className="drive-blank-acts">
+                {!filtered.filter.whole && (
+                  <button type="button" className="drive-btn is-primary" data-testid="drive-filter-widen" onClick={() => filtered.set({ whole: true })}>
+                    {LOOK_WHOLE_DRIVE}
+                  </button>
+                )}
+                <button type="button" className="drive-btn" onClick={filtered.clear}>
+                  {CLEAR_FILTERS}
+                </button>
+              </div>
+            </div>
+          )}
+          {ready && flat && items.length > 0 && (
+            <DriveFolderView
+              root={root}
+              view={view}
+              label={hereName}
+              items={items}
+              arriving={[]}
+              uploading={uploading}
+              selected={selected}
+              cursor={cursor}
+              dropFile={dropOver?.file ?? null}
+              moving={null}
+              names={names}
+              tags={tagList}
+              onPress={press}
+              onOpen={open}
+              onMenu={menuFor}
+              onGrab={grab}
+            />
+          )}
           {ready && empty && (
             <div className="drive-blank" data-testid="drive-empty">
               <DriveIcon name="up" size={32} />
@@ -1406,12 +1562,13 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
               <span>{EMPTY_LINE}</span>
             </div>
           )}
-          {ready && isFolder && shown && !empty && (
+          {ready && isFolder && !flat && shown && !empty && (
             <DriveFolderView
               root={root}
               view={view}
               label={hereName}
               items={items}
+              tags={tagList}
               arriving={arriving}
               uploading={uploading}
               selected={selected}
@@ -1425,7 +1582,7 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
               onGrab={grab}
             />
           )}
-          {ready && isFolder && shown?.next !== undefined && (
+          {ready && isFolder && !flat && shown?.next !== undefined && (
             <div ref={more} className="drive-muted drive-more">
               {LOADING_MORE}
             </div>
@@ -1723,7 +1880,8 @@ export default function Drive({ root, meId, workspace, onOpenDocument, documentP
           version={viewing.version}
           comments={viewing.comments}
           page={viewing.page}
-          folderName={hereName}
+          details={viewing.details}
+          folderName={viewing.from === "search" ? SEARCH_BACK : hereName}
           onIndex={(index) => setViewing((prev) => (prev ? { ...prev, index, version: undefined, page: undefined } : prev))}
           onClose={closeViewer}
           onChanged={(file) => panelChanged(file, viewing.files.find((f) => f.id === file.id))}

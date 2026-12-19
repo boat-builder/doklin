@@ -79,11 +79,17 @@ pub fn home(name: &str) -> PathBuf {
 
 /// `doklin <args>`, piped (so it answers in JSON), with `home` as its HOME.
 pub fn doklin(home: &Path, args: &[&str]) -> Output {
+    doklin_with(home, args, &[])
+}
+
+/// `doklin` with more of its environment set, such as the time zone.
+pub fn doklin_with(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_doklin"))
         .args(args)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env_remove("DOKLIN_CONFIG_DIR")
+        .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap()
