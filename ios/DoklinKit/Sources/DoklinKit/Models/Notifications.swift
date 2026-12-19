@@ -6,9 +6,11 @@
 //
 // The domain's rows hold ids alone, and the engine names each as this device
 // has it (`CloudNotification`). How many are unread is the status's, so the
-// tab's badge costs no request; this list reads a page when it opens, the
-// page after on *Show older*, and the newest again when the status says
-// something moved that this list did not move itself.
+// tab's badge costs no request. The list is never blank: it shows the newest
+// page this device last read the moment it opens (`showHeld`), reads the
+// newest page at once and puts it in place, the page after on *Show older*,
+// and the newest again when the status says something moved that this list
+// did not move itself. A page that cannot be read says so above what is held.
 
 import Foundation
 import Observation
@@ -92,10 +94,11 @@ public final class NotificationsModel {
         )
     }
 
-    /// Read the newest page.
+    /// Read the newest page, showing what is held until it is here.
     public func load() async {
         asked += 1
         let mine = asked
+        await showHeld()
         do {
             let page = try await page()
             guard mine == asked else { return }
@@ -107,6 +110,19 @@ public final class NotificationsModel {
             guard mine == asked else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    /// Show the newest page this device last read, at once and asking the
+    /// domain nothing, while the list has nothing yet
+    /// (`cloud_notifications_held`).
+    public func showHeld() async {
+        guard items == nil else { return }
+        let held = try? await Engine.shared.call(
+            "cloud_notifications_held", ["root": .string(workspace.root)], as: CloudNotifications?.self
+        )
+        guard let page = held, items == nil else { return }
+        items = page.items
+        next = page.next
     }
 
     /// The status's count moved, or the list came on screen: read the

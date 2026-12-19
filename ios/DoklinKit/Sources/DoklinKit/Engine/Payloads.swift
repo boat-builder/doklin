@@ -566,7 +566,8 @@ public struct NotificationDrive: Decodable, Equatable, Hashable, Sendable {
     }
 }
 
-/// `cloud_notifications`: one page, newest first. Mirrors `Notifications`
+/// `cloud_notifications`: one page, newest first; `cloud_notifications_held`:
+/// the newest page this device last read, or null. Mirrors `Notifications`
 /// (engine/src/cloud/status.rs ⇄ `CloudNotifications`, src/cloud.ts): change
 /// all three.
 public struct CloudNotifications: Decodable, Equatable, Sendable {

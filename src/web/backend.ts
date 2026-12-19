@@ -324,6 +324,7 @@ function cloudOf(ws: Workspace, saving: Saving): Cloud {
 
     directory: (_root, fresh) => ws.directory(fresh),
     notifications: (_root, before = null) => ws.notifications(before),
+    notificationsHeld: async () => ws.heldNotifications(),
     notificationsRead: (_root, ids) => ws.notificationsRead(ids),
     onNotified: (cb) => ws.onNotified(cb),
     banners: async () => ws.banners(),

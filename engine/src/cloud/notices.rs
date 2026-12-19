@@ -12,6 +12,11 @@
 //! What only the task can do is handed to it: the directory a stranger had
 //! the list ask for (`EngineCmd::Met`), and what the domain said of this
 //! device (`EngineCmd::Heard`).
+//!
+//! The list is never blank while the domain is asked: the newest page this
+//! device last read is kept, on disk, and shown the moment the list opens
+//! (`List::held`), named as this device has things then. The domain's
+//! answer, a round trip later, replaces it in place.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,7 +29,7 @@ use tokio::time::Instant;
 use super::engine::EngineCmd;
 use super::located::Located;
 use super::manifest::Unread;
-use super::remote::{Meta, NotificationKind, NotificationRecord, Remote, RemoteError};
+use super::remote::{Meta, NotificationKind, NotificationRecord, NotificationsPage, Remote, RemoteError};
 use super::scan::{read_json, write_json};
 use super::space::split_name;
 use super::status::{emit_statuses, Events, Notification, NotificationDrive, Notifications, StatusTable};
@@ -34,6 +39,10 @@ use super::unit::lock;
 /// shared section's state.
 const NOTIFIED_FILE: &str = "notified.json";
 
+/// The newest page of the list this device last read (`Held`), beside
+/// `NOTIFIED_FILE`.
+const HELD_FILE: &str = "notifications.json";
+
 /// The newest notification this device has shown its person, by when it was
 /// written: a banner is only ever for one newer. Kept across restarts, so
 /// nothing is shown twice; a device with none has shown nothing yet, and its
@@ -41,6 +50,22 @@ const NOTIFIED_FILE: &str = "notified.json";
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Shown {
     at: u64,
+}
+
+/// The newest page of the list as this device last read it, kept across
+/// restarts: what the list shows the moment it opens, while it reads the
+/// page again (`List::held`). The domain's rows as they came, named when
+/// they are shown, as this device has things then; and what each one's
+/// actor was called when it was read, which names them until the directory
+/// is heard — at launch, not before the task's first contact.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Held {
+    rows: Vec<NotificationRecord>,
+    /// How many were unread, as the page said, and since a mark made here.
+    unread: u32,
+    next: Option<String>,
+    /// Actor id → what they were called.
+    people: BTreeMap<String, String>,
 }
 
 /// A section as a row names it.
@@ -79,7 +104,12 @@ pub(crate) struct Notices {
     /// until its first poll that could say.
     shown: Option<u64>,
     /// Where `shown` is kept.
-    file: PathBuf,
+    shown_file: PathBuf,
+    /// The newest page the list last read. None until this device has read
+    /// one.
+    held: Option<Held>,
+    /// Where `held` is kept.
+    held_file: PathBuf,
     /// Who did something this person was told of, whom the directory asked
     /// for then did not name: asked about once a run (`strangers`).
     unnamed: BTreeSet<String>,
@@ -87,11 +117,22 @@ pub(crate) struct Notices {
 }
 
 impl Notices {
-    /// As the device left them: what it showed is kept in `state_dir`.
+    /// As the device left them: what it showed, and the page it last read,
+    /// are kept in `state_dir`.
     pub(crate) fn new(state_dir: &Path) -> Self {
-        let file = state_dir.join(NOTIFIED_FILE);
-        let shown = read_json::<Shown>(&file).map(|shown| shown.at);
-        Notices { unread: Unread::default(), shown, file, unnamed: BTreeSet::new(), naming: Naming::default() }
+        let shown_file = state_dir.join(NOTIFIED_FILE);
+        let shown = read_json::<Shown>(&shown_file).map(|shown| shown.at);
+        let held_file = state_dir.join(HELD_FILE);
+        let held = read_json::<Held>(&held_file);
+        Notices {
+            unread: Unread::default(),
+            shown,
+            shown_file,
+            held,
+            held_file,
+            unnamed: BTreeSet::new(),
+            naming: Naming::default(),
+        }
     }
 
     pub(crate) fn unread(&self) -> Unread {
@@ -126,7 +167,55 @@ impl Notices {
             return;
         }
         self.shown = Some(at);
-        let _ = write_json(&self.file, &Shown { at });
+        let _ = write_json(&self.shown_file, &Shown { at });
+    }
+
+    /// The newest page was read: the list shows it at once from now on. Its
+    /// actors are called what the directory calls them now, or one it does
+    /// not name what the page held before called them.
+    pub(crate) fn hold(&mut self, page: &NotificationsPage) {
+        let people = page
+            .notifications
+            .iter()
+            .filter_map(|row| {
+                let name = self.naming.people.get(&row.actor).or_else(|| self.held.as_ref()?.people.get(&row.actor))?;
+                Some((row.actor.clone(), name.clone()))
+            })
+            .collect();
+        self.keep(Held { rows: page.notifications.clone(), unread: page.unread, next: page.next.clone(), people });
+    }
+
+    /// These were marked read — with none named, every one — and `unread`
+    /// are left: the held page says so too.
+    pub(crate) fn held_read(&mut self, ids: Option<&[String]>, unread: u32) {
+        let Some(mut held) = self.held.clone() else { return };
+        for row in &mut held.rows {
+            if ids.is_none_or(|ids| ids.contains(&row.id)) {
+                row.read = true;
+            }
+        }
+        held.unread = unread;
+        self.keep(held);
+    }
+
+    fn keep(&mut self, held: Held) {
+        if self.held.as_ref() == Some(&held) {
+            return;
+        }
+        let _ = write_json(&self.held_file, &held);
+        self.held = Some(held);
+    }
+
+    /// The page held, and what its rows are named with: the directory as
+    /// heard, and for an actor it does not name, what the page was read
+    /// with.
+    fn held(&self) -> Option<(Held, Naming)> {
+        let held = self.held.clone()?;
+        let mut naming = self.naming();
+        for (actor, name) in &held.people {
+            naming.people.entry(actor.clone()).or_insert_with(|| name.clone());
+        }
+        Some((held, naming))
     }
 
     /// What a row is named with now.
@@ -282,10 +371,25 @@ pub(crate) struct List<R: Remote> {
 }
 
 impl<R: Remote> List<R> {
+    /// The newest page this device last read, each row named as it has
+    /// things now, at once and asking the domain nothing: what the list
+    /// shows the moment it opens, while `page` reads it again. None before
+    /// this device has read one.
+    pub(crate) fn held(&self) -> Option<Notifications> {
+        let (held, naming) = lock(&self.notices).held()?;
+        let located = lock(&self.located);
+        Some(Notifications {
+            items: held.rows.iter().filter_map(|row| named(&naming, &located, row)).collect(),
+            unread: held.unread,
+            next: held.next,
+        })
+    }
+
     /// One page of what this person was told, newest first — the newest, or
     /// the one a page's `next` leads to — each row named. The newest page
     /// read is this device showing it: nothing in it is then shown as new
-    /// (`Engine::show_new`).
+    /// (`Engine::show_new`). It is also what the list shows the next time it
+    /// opens (`held`).
     pub(crate) async fn page(&self, before: Option<&str>) -> Result<Notifications, String> {
         let page = self.remote.notifications(before).await.map_err(|e| self.failed(e))?;
         if !self.stopped.load(Ordering::SeqCst) {
@@ -296,6 +400,9 @@ impl<R: Remote> List<R> {
             self.heard_unread(page.unread, newest_unread.filter(|_| before.is_none()));
         }
         self.learn_actors(&page.notifications).await;
+        if before.is_none() && !self.stopped.load(Ordering::SeqCst) {
+            lock(&self.notices).hold(&page);
+        }
         Ok(Notifications {
             items: all_named(&self.notices, &self.located, &page.notifications),
             unread: page.unread,
@@ -313,6 +420,7 @@ impl<R: Remote> List<R> {
         let unread = self.remote.read_notifications(ids).await.map_err(|e| self.failed(e))?;
         if !self.stopped.load(Ordering::SeqCst) {
             self.heard_unread(unread, None);
+            lock(&self.notices).held_read(ids, unread);
         }
         Ok(unread)
     }
@@ -411,6 +519,50 @@ mod tests {
         notices.show_up_to(10);
         assert_eq!(notices.shown(), Some(20), "a page read after a newer banner moves nothing back");
         assert_eq!(Notices::new(dir.path()).shown(), Some(20), "kept across a restart");
+    }
+
+    fn row(id: &str, actor: &str, at: u64) -> NotificationRecord {
+        NotificationRecord {
+            id: id.into(),
+            kind: "shared".into(),
+            actor: actor.into(),
+            space: "s-1".into(),
+            file: None,
+            name: None,
+            tag: None,
+            drive: None,
+            at,
+            read: false,
+        }
+    }
+
+    #[test]
+    fn the_page_last_read_is_kept_with_what_its_actors_were_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut notices = Notices::new(dir.path());
+        assert!(notices.held().is_none(), "nothing read yet");
+        notices.met(BTreeMap::from([("m-cy".to_string(), "Cy".to_string())]), Instant::now());
+        let page = NotificationsPage { notifications: vec![row("n-2", "m-cy", 20), row("n-1", "m-dee", 10)], unread: 2, next: Some("n-1".into()) };
+        notices.hold(&page);
+        notices.held_read(Some(&["n-2".to_string()]), 1);
+
+        // Restarted: the directory is not heard yet.
+        let mut again = Notices::new(dir.path());
+        let (held, naming) = again.held().expect("kept across a restart");
+        assert_eq!(held.rows.iter().map(|r| (r.id.as_str(), r.read)).collect::<Vec<_>>(), [("n-2", true), ("n-1", false)]);
+        assert_eq!((held.unread, held.next.as_deref()), (1, Some("n-1")));
+        assert_eq!(naming.people.get("m-cy").map(String::as_str), Some("Cy"), "called what they were when it was read");
+        assert_eq!(naming.people.get("m-dee"), None, "nobody could name her then");
+
+        // A page read before the directory is heard keeps the names it had;
+        // the directory, once heard, names first.
+        again.hold(&NotificationsPage { notifications: vec![row("n-3", "m-cy", 30)], unread: 1, next: None });
+        assert_eq!(again.held().unwrap().1.people.get("m-cy").map(String::as_str), Some("Cy"));
+        again.met(BTreeMap::from([("m-cy".to_string(), "Cy Twombly".to_string())]), Instant::now());
+        assert_eq!(again.held().unwrap().1.people.get("m-cy").map(String::as_str), Some("Cy Twombly"));
+        again.held_read(None, 0);
+        let (held, _) = Notices::new(dir.path()).held().unwrap();
+        assert!(held.rows.iter().all(|r| r.read) && held.unread == 0, "every one marked");
     }
 
     #[test]

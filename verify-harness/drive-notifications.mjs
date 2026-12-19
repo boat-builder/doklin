@@ -9,7 +9,8 @@
 // the list; a shared folder shown in the tree; a row whose document is not
 // on this Mac yet saying so; something new arriving while the list is open;
 // *Mark all as read*; the page after fifty; a list that cannot be read
-// saying why, and trying again; a toast for what is new while the window is
+// saying why above what it last read, and trying again; the list showing
+// what it last read the moment it opens, then the newest page; a toast for what is new while the window is
 // in front — one each, or one line for many — that opens what it is about
 // and leaves on its own, and none when the window is not in front or the
 // news is another workspace's; a banner chosen opening what it said and
@@ -250,23 +251,56 @@ step(
   `asked with before=${(await lastCall("cloud_notifications")).args.before}`,
 );
 
-/* 8 — a list that cannot be read says why, and tries again. */
+/* 8 — a list that cannot be read says why, above what it last read, and
+      tries again. */
 await backToFiles();
 await page.evaluate(() => {
   window.__notificationsError = "notes.example.com could not reach its database. Try again in a moment.";
 });
 await openList();
-await poll(async () => (await tid("notifications-error").count()) === 1);
+await poll(async () => (await tid("notifications-error").count()) === 1 && (await rows()).length === 50);
 const said = await tid("notifications-error").innerText();
+const readsBefore8 = (await calls("cloud_notifications")).length;
 await page.evaluate(() => {
   window.__notificationsError = null;
 });
 await tid("notifications-error").locator("button").click();
-await poll(async () => (await rows()).length === 50);
+await poll(async () => (await tid("notifications-error").count()) === 0);
 step(
-  "a list that cannot be read says why in a sentence, and Try again reads it",
-  said.startsWith("notes.example.com could not reach its database.") && (await tid("notifications-error").count()) === 0,
+  "a list that cannot be read says why in a sentence above what it last read, and Try again reads it",
+  said.startsWith("notes.example.com could not reach its database.") &&
+    (await rows()).length === 50 &&
+    (await calls("cloud_notifications")).length === readsBefore8 + 1,
   said,
+);
+
+/* 8b — the list shows the newest page this Mac last read the moment it
+        opens, with nothing to wait for, and the newest page in its place
+        once that is read. */
+await backToFiles();
+const since = told({ text: "Carol mentioned you in “since”", name: "since", path: "Library/since.md", section: "Library", at: NOW + 1000 });
+await page.evaluate((row) => {
+  window.__notificationsWait = new Promise((done) => (window.__letRead = done));
+  window.__told = [row, ...window.__told];
+}, since);
+await openList();
+await poll(async () => (await rows()).length === 50);
+const heldRows = await rows();
+const waited = await page.locator(".sidebar-message", { hasText: "Loading…" }).count();
+await page.evaluate(() => {
+  window.__notificationsWait = null;
+  window.__letRead();
+});
+await poll(async () => (await rows())[0]?.text === since.text);
+const freshRows = await rows();
+step(
+  "the list shows what this Mac last read the moment it opens, then the newest page in its place",
+  heldRows[0].text === "Carol mentioned you in “Note 0”" &&
+    waited === 0 &&
+    freshRows.length === 50 &&
+    freshRows[0].dot &&
+    freshRows[1].text === "Carol mentioned you in “Note 0”",
+  `before the read: ${heldRows[0].text}; after: ${freshRows[0].text}`,
 );
 await backToFiles();
 

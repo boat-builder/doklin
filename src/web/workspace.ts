@@ -219,6 +219,11 @@ export class Workspace {
   /** What is unread of this person's notifications, as the domain last
    *  said: a poll, a page read here, a mark made here. */
   private unread: Unread = { unread: 0, latest: 0 };
+  /** The newest page of the list this page last read, as the domain gave
+   *  it: what the list shows the moment it opens (`heldNotifications`). Kept
+   *  while the page is open, as nothing of a workspace is kept between
+   *  loads. */
+  private heldPage: NotificationsAnswer | null = null;
   private limits: Limits;
   private phase: CloudStatus["phase"] = "idle";
   private error: string | null = null;
@@ -1304,13 +1309,26 @@ export class Workspace {
   /** One page of what this person was told, newest first, each row named
    *  (`List::page`, engine/src/cloud/notices.rs — change both).
    *  The newest page read is this browser showing it: nothing in it is then
-   *  shown as new. */
+   *  shown as new. It is also what the list shows the next time it opens. */
   async notifications(before: string | null): Promise<CloudNotifications> {
     const at = before === null ? "/api/notifications" : `/api/notifications?before=${encodeURIComponent(before)}`;
     const page = await askJson<NotificationsAnswer>("GET", at);
     if (before === null) this.setShown(Math.max(this.shownAt() ?? 0, page.notifications[0]?.at ?? 0));
     this.heardUnread(page.unread, before === null ? page.notifications.find((n) => !n.read)?.at : undefined);
     await this.learnActors(page.notifications);
+    if (before === null) this.heldPage = page;
+    return this.namedPage(page);
+  }
+
+  /** The newest page this page last read, each row named from what is held
+   *  now, at once and asking the domain nothing: what the list shows the
+   *  moment it opens, while `notifications` reads the page again. Null
+   *  before it has read one (`List::held`, engine/src/cloud/notices.rs). */
+  heldNotifications(): CloudNotifications | null {
+    return this.heldPage === null ? null : this.namedPage(this.heldPage);
+  }
+
+  private namedPage(page: NotificationsAnswer): CloudNotifications {
     return { items: page.notifications.map((n) => this.named(n)), unread: page.unread, next: page.next ?? null };
   }
 
@@ -1332,9 +1350,9 @@ export class Workspace {
     for (const actor of strangers) if (!this.people.has(actor)) this.unnamed.add(actor);
   }
 
-  /** Mark notifications read: the ones named, or — null — every one shown
-   *  (`List::read`, engine/src/cloud/notices.rs). Resolves to how many are
-   *  unread after. */
+  /** Mark notifications read: the ones named, or — null — every one shown,
+   *  in the held page too (`List::read`, engine/src/cloud/notices.rs).
+   *  Resolves to how many are unread after. */
   async notificationsRead(ids: string[] | null): Promise<number> {
     if (ids !== null && ids.length === 0) return this.unread.unread;
     const { unread } = await askJson<{ unread: number }>("POST", "/api/notifications/read", {
@@ -1342,6 +1360,11 @@ export class Workspace {
       again: true,
     });
     this.heardUnread(unread);
+    const held = this.heldPage;
+    if (held !== null) {
+      const marked = held.notifications.map((n) => (ids === null || ids.includes(n.id) ? { ...n, read: true } : n));
+      this.heldPage = { ...held, notifications: marked, unread };
+    }
     return unread;
   }
 
@@ -1351,7 +1374,8 @@ export class Workspace {
    *  browser's first poll shows nothing, a page that cannot be read is
    *  asked for again by the next poll, and a browser that shows no banners
    *  reads no page and says nothing (`show_new`, engine.rs — change both).
-   *  Asked only by the tab that asks for its browser. */
+   *  The page read is the one the list shows the moment it opens. Asked
+   *  only by the tab that asks for its browser. */
   private async showNew(heard: Unread): Promise<void> {
     const shown = this.shownAt();
     if (shown === null || (heard.latest > shown && !this.banners())) {
@@ -1369,6 +1393,7 @@ export class Workspace {
     await this.learnActors(fresh);
     const items = fresh.map((n) => this.named(n));
     this.setShown(Math.max(heard.latest, page.notifications[0]?.at ?? 0));
+    this.heldPage = page;
     this.heardUnread(page.unread, page.notifications.find((n) => !n.read)?.at);
     if (items.length > 0) tell(this.notifiedHeard, { root: this.root, items, front: document.hasFocus() });
   }

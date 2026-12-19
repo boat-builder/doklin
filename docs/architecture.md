@@ -797,9 +797,12 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   marks the row read. The list stays in the sidebar beside a document its row opened.
 - **A row, a toast and a banner say one sentence**, the engine's (`text`):
   nothing here words a notification.
-- The list reads its newest page when it opens and again only when the
-  status says something it did not do itself (`known`): a mark made in it
-  costs no second read.
+- **The list is never blank**: it shows the newest page this device last
+  read the moment it opens (`notificationsHeld`), then reads the newest page
+  and puts it in its place. It reads again only when the status says
+  something it did not do itself (`known`, set by a read alone): a mark made
+  in it costs no second read. A page that cannot be read says why above
+  what is held.
 - **What is new is said once, by one of two**: `cloud-notified` carries
   `front` (a window of the workspace has focus; `document.hasFocus()` in a
   browser). With `front` the app says it, in a toast that leaves on its own

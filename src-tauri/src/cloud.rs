@@ -448,6 +448,13 @@ pub(crate) async fn cloud_notifications(
     cloud::cloud_notifications(&core(&app)?, root, before).await
 }
 
+/// The newest page this Mac last read, at once: what the list shows while
+/// it reads the page again.
+#[tauri::command]
+pub(crate) async fn cloud_notifications_held(app: AppHandle, root: String) -> Result<Option<Notifications>, String> {
+    cloud::cloud_notifications_held(&core(&app)?, root)
+}
+
 /// Mark notifications read: the ones named, or every one shown.
 #[tauri::command]
 pub(crate) async fn cloud_notifications_read(
