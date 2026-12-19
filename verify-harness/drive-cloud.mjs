@@ -703,6 +703,54 @@ await page.evaluate((v) => {
   window.__cloud.workerVersion = v;
 }, WORKER_VERSION);
 
+/* 12a — a worker behind this app: the card offers the update the latest
+   release brings; a latest release the worker couldn't read off GitHub is
+   said as that, never as no release having the update yet; and only a
+   latest release no newer than the worker is this app being newer than any */
+const statusesBefore = await page.evaluate(() => window.__cloud.statuses);
+const workerBefore = await page.evaluate(() => ({ ...window.__cloud.worker }));
+const cardBehind = async (latest) => {
+  await setStatuses([status({ workerVersion: WORKER_VERSION - 1 })]);
+  await page.evaluate(
+    ({ version, latest }) => {
+      window.__cloud.workerVersion = version;
+      Object.assign(window.__cloud.worker, { connected: true, latest, update: null });
+    },
+    { version: WORKER_VERSION - 1, latest },
+  );
+  if ((await tid("update-worker").count()) === 0) await tid("sync-status").click();
+  await poll(async () => (await tid("update-worker").count()) === 1);
+  await tid("update-worker").click();
+  await poll(async () => (await dialog("Update the worker").count()) === 1);
+  await poll(async () => !(await dialog("Update the worker").textContent()).includes("Asking the worker…"));
+  const seen = { text: await dialog("Update the worker").textContent(), offered: await tid("worker-update").count() };
+  await dialog("Update the worker").locator(".modal-close").click();
+  await poll(async () => (await dialog("Update the worker").count()) === 0);
+  return seen;
+};
+const released = await cardBehind({ worker: WORKER_VERSION, tag: "v0.1.300" });
+const unread = await cardBehind(null);
+const unreleased = await cardBehind({ worker: WORKER_VERSION - 1, tag: "v0.1.299" });
+await setStatuses(statusesBefore);
+await page.evaluate(
+  ({ version, worker }) => {
+    window.__cloud.workerVersion = version;
+    Object.assign(window.__cloud.worker, worker);
+  },
+  { version: WORKER_VERSION, worker: workerBefore },
+);
+step(
+  "update card, the worker behind this app: the latest release's update offered; GitHub unread said as that, not as no release having it; only a release no newer than the worker is this app being newer than any",
+  released.offered === 1 &&
+    released.text.includes(`Update to v${WORKER_VERSION}`) &&
+    unread.offered === 0 &&
+    unread.text.includes("couldn’t be read from GitHub just now") &&
+    !unread.text.includes("newer than any release") &&
+    unreleased.offered === 0 &&
+    unreleased.text.includes("this app is newer than any release"),
+  `${released.text} / ${unread.text} / ${unreleased.text}`,
+);
+
 /* 12b — Cloudflare usage: the panel's door, the account's month in charts
    with the database first, the numbers by day, and a refusal said as the
    worker said it */
