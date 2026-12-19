@@ -529,6 +529,15 @@ impl<R: Remote> Unit<R> {
         Ok(())
     }
 
+    /// The domain said this section's list is at `seq`. When that is the
+    /// number this unit applied, the list it holds is where the domain is,
+    /// and the cycle about to run reads none.
+    pub(crate) fn hold_at(&mut self, seq: u64) {
+        if self.incoming.is_none() && self.state.seq == Some(seq) {
+            self.incoming = Some((self.state.manifest.clone(), seq));
+        }
+    }
+
     /// The freshest file list this unit has seen: the one waiting to be
     /// applied, else the one it applied.
     pub(crate) fn view(&self) -> &Manifest {
