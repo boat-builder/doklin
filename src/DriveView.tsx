@@ -965,16 +965,25 @@ export default function Drive({
     setCursor(`d:${made.id}`);
   };
 
-  /** What of a selection can move: a folder and a file, never a share,
-   *  which moves as its own routes say (not from here). */
-  const movable = (which: DriveItem[]): DriveItem[] => which.filter((item) => item.type === "folder" || (item.type === "file" && !item.share));
+  /** What of a selection can move: a folder, a file, and a Drive share
+   *  where its section is shown — its people move it, never to Library,
+   *  where nothing is shared. In Shared with me nothing moves. */
+  const movable = (which: DriveItem[], to?: { space: string }): DriveItem[] =>
+    which.filter((item) =>
+      item.type === "folder" || (item.type === "file" && !item.share)
+        ? true
+        : spot.at === "folder" && sectionOf(held, spot.space) !== null && (to === undefined || to.space !== ""),
+    );
 
   const moveItems = async (which: DriveItem[], from: string, to: { space: string; folder: string }) => {
     if (!drive) return;
     let at = 0;
     try {
       for (const item of which) {
-        if (item.type === "file") {
+        const share = item.type === "share" ? item.share : item.type === "file" ? item.share : undefined;
+        if (share) {
+          await drive.sharePlace(root, share.id, to);
+        } else if (item.type === "file") {
           if (to.space === from) await drive.fileChange(root, from, item.file.id, { folder: to.folder });
           else await drive.fileMove(root, from, item.file.id, to);
         } else if (item.type === "folder") {
@@ -991,13 +1000,14 @@ export default function Drive({
     for (const item of which) if (item.type === "file") driveLinks.forget(item.file.id);
     reread({ folders: from });
     if (to.space !== from) void driveStore.refreshFolders(to.space);
+    if (which.some((item) => item.type === "share" || (item.type === "file" && item.share))) void driveStore.refreshPlaces();
   };
 
   /** Move a selection to a folder: at once inside its section, after the
    *  question when other people will see it there. */
   const moveTo = (which: DriveItem[], to: { space: string; folder: string }) => {
     if (spot.at !== "folder") return;
-    const going = movable(which).filter((item) => !(item.type === "folder" && item.folder.id === to.folder));
+    const going = movable(which, to).filter((item) => !(item.type === "folder" && item.folder.id === to.folder));
     if (going.length === 0 || (to.space === spot.space && to.folder === spot.folder)) return;
     if (to.space === spot.space) void moveItems(going, spot.space, to);
     else setMoveAsk({ items: going, from: spot.space, to });
@@ -1083,7 +1093,7 @@ export default function Drive({
 
   const moveMenu = (which: DriveItem[]): ContextMenuItem[] => {
     if (spot.at !== "folder" || movable(which).length === 0) return [];
-    const others = (held.places?.sections ?? []).filter((s) => s.space !== spot.space);
+    const others = (held.places?.sections ?? []).filter((s) => s.space !== spot.space && movable(which, s).length > 0);
     if (others.length === 0) return [];
     return [{ label: MOVE_TO, more: others.map((s) => ({ label: s.name, onClick: () => moveTo(which, { space: s.space, folder: "" }) })) }];
   };

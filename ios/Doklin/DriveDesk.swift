@@ -51,9 +51,6 @@ enum DriveItem: Identifiable, Hashable {
         }
     }
 
-    /// What can move from a folder's menu: a folder and a file, never a
-    /// share, which moves as its own routes say.
-    var movable: Bool { asShare == nil }
 }
 
 /// A name taken in the folder shown, asked about before its upload starts

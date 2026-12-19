@@ -784,6 +784,10 @@ export interface Drive {
   share(root: string, parent: string, item: { folder: string } | { file: string }, members: string[]): Promise<void>;
   shareMember(root: string, id: string, memberId: string, add: boolean): Promise<void>;
   shareRename(root: string, id: string, name: string): Promise<void>;
+  /** Put a Drive share in a folder of a section, its own or another it may
+   *  sit in (a My files, a private library, a shared Drive folder): the
+   *  people of the section it sits in move it. */
+  sharePlace(root: string, id: string, to: { space: string; folder: string }): Promise<void>;
   shareDelete(root: string, id: string): Promise<void>;
   shareRestore(root: string, id: string): Promise<void>;
 

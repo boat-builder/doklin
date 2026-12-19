@@ -439,10 +439,13 @@ const drive: DriveBackend = {
     const goneFolders = [...folders.values()].filter((f) => f.space === space && f.deletedAt !== undefined && !f.deletedWith);
     const goneFiles = [...files.values()].filter((f) => f.space === space && f.deletedAt !== undefined && !f.deletedWith);
     const where = [...new Set([...goneFolders.map((f) => f.parent), ...goneFiles.map((f) => f.folder)])];
+    // The Drive shares deleted from it: restored whole.
+    const goneShares = [...shares.values()].filter((s) => s.parent === `gone:${space}`);
     return {
       folders: goneFolders.map(({ space: _s, deletedWith: _w, ...f }) => f),
       files: goneFiles.map(plain),
-      trails: Object.fromEntries(where.map((w) => [w, trailOf(w)])),
+      trails: Object.fromEntries([...where, ...goneShares.map((s) => s.folder)].map((w) => [w, trailOf(w)])),
+      ...(goneShares.length > 0 ? { shares: goneShares.map((s) => ({ ...shareOut(s), folder: s.folder, deletedAt: Date.now() - 3_600_000 })) } : {}),
     };
   },
   file: async (_r, _space, fileId) => {
@@ -558,6 +561,9 @@ const drive: DriveBackend = {
   shareRename: async (_r, shareId, name) => {
     shares.get(shareId)!.name = name;
   },
+  sharePlace: async (_r, shareId, to) => {
+    Object.assign(shares.get(shareId)!, { parent: to.space, folder: to.folder });
+  },
   shareDelete: async (_r, shareId) => {
     const s = shares.get(shareId)!;
     (s as { deleted?: boolean }).deleted = true;
@@ -565,6 +571,7 @@ const drive: DriveBackend = {
   },
   shareRestore: async (_r, shareId) => {
     const s = shares.get(shareId)!;
+    delete (s as { deleted?: boolean }).deleted;
     s.parent = s.parent.replace(/^gone:/, "");
   },
   uploads: async () => jobs.map((j) => ({ ...j })),
@@ -653,6 +660,8 @@ const src = (name: string, size: number): DriveSource => ({ name, size, handle: 
 Object.assign(window, {
   __drive: {
     src,
+    /** Where a Drive share sits now, by its name. */
+    shareParent: (name: string) => [...shares.values()].find((s) => s.name === name)?.parent,
     /** Files dragged from another app: over a point, then dropped there. */
     over: (x: number, y: number) => dragHeard.forEach((cb) => cb({ type: "over", x, y })),
     drop: (x: number, y: number, list: DriveSource[], dropped = 0) => dragHeard.forEach((cb) => cb({ type: "drop", x, y, sources: list, folders: dropped })),

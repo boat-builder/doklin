@@ -1341,6 +1341,15 @@ public struct DriveClient: Sendable {
         _ = try await told("cloud_drive_share_delete", ["id": .string(id)], as: DriveNothing.self)
     }
 
+    /// Put a Drive share in a folder (`folder` "" the top) of a section it
+    /// may sit in: its own, or a My files, a private library or a shared
+    /// Drive folder (`space`). The people of the section it sits in move it.
+    public func sharePlace(id: String, space: String, folder: String) async throws {
+        _ = try await told(
+            "cloud_drive_share_place", ["id": .string(id), "folder": .string(folder), "parent": .string(space)], as: DriveNothing.self
+        )
+    }
+
     public func shareRestore(id: String) async throws {
         _ = try await told("cloud_drive_share_restore", ["id": .string(id)], as: DriveNothing.self)
     }

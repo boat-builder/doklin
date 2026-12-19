@@ -598,6 +598,7 @@ export function driveOf(limits: () => DriveLimits | undefined, workspace: () => 
     shareMember: (_root, id, memberId, add) =>
       done(add ? "PUT" : "DELETE", `/api/spaces/${at(id)}/members/${at(memberId)}`, undefined, true),
     shareRename: (_root, id, name) => done("PATCH", `/api/spaces/${at(id)}`, { name }, true),
+    sharePlace: (_root, id, to) => done("PATCH", `/api/spaces/${at(id)}`, { folder: to.folder, parent: to.space }, true),
     async shareDelete(_root, id) {
       // One that holds nothing is erased a request's worth at a time.
       for (let remaining = true; remaining; ) {

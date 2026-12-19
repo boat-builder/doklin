@@ -263,6 +263,32 @@ for (const theme of ["light", "dark"]) {
   await page.click('[data-testid="drive-share-stop"] >> text=Cancel');
   await page.keyboard.press("Escape");
 
+  /* A share is moved by the people of its section, never to Library. */
+  await page.click(item("pricing.pdf"), { button: "right" });
+  await page.click('[role="menuitem"]:has-text("Move to")');
+  const targets = await page.locator(".sidebar-menu-more [role=menu] [role=menuitem], .sidebar-menu-more [role=menuitem]").allInnerTexts();
+  step(`${theme}: a shared file can move, but not to Library`, targets.includes("Growth team") && !targets.includes("Library"), targets.join(" | "));
+  await page.click('[role="menuitem"]:has-text("Growth team")');
+  await page.waitForSelector('[data-testid="drive-q-move"]');
+  await page.click('[data-testid="drive-q-move"] .is-primary');
+  await page.waitForSelector(item("pricing.pdf"), { state: "detached" });
+  step(`${theme}: moved, it sits in Growth team`, await page.evaluate(() => window.__drive?.shareParent?.("pricing.pdf") === "t-growth00"));
+
+  /* A deleted share is in Recently deleted, and restored whole. */
+  await page.click('[data-testid="drive-side-section-t-growth00"] button');
+  await page.waitForSelector(item("pricing.pdf"));
+  await page.click(item("pricing.pdf"), { button: "right" });
+  await page.click('[role="menuitem"]:has-text("Delete")');
+  await page.waitForSelector(item("pricing.pdf"), { state: "detached" });
+  await page.click('[data-testid="drive-side-deleted"]');
+  await page.waitForSelector('[data-testid="drive-gone-pricing.pdf"]');
+  step(`${theme}: a deleted share is listed`, (await text(page, '[data-testid="drive-gone-pricing.pdf"]')).includes("Growth team"));
+  await page.click('[data-testid="drive-gone-pricing.pdf"] >> text=Restore');
+  await page.waitForSelector('[data-testid="drive-gone-pricing.pdf"]', { state: "detached" });
+  step(`${theme}: restored, it leaves the list`, await page.evaluate(() => window.__drive?.shareParent?.("pricing.pdf") === "t-growth00"));
+  await page.click('[data-testid="drive-side-section-p-sherin00"] button');
+  await page.waitForSelector(item("Partner kit"));
+
   /* A shared folder is a section of its own. */
   await page.dblclick(item("Partner kit"));
   await page.waitForSelector(item("one-pager.pdf"));

@@ -215,7 +215,9 @@ struct DriveItemMenu: View {
                     Label(DriveWords.share, systemImage: "person.badge.plus")
                 }
             }
-            if delete != nil, item.movable {
+            // Whoever may delete it may move it: a Drive share too, by the
+            // people of the section it sits in (never to Library).
+            if delete != nil {
                 Button {
                     acting.moving = item
                 } label: {
@@ -370,13 +372,13 @@ struct DriveActions: ViewModifier {
     private func move(_ item: DriveItem, from: String, to: DriveMoveTo) async {
         let client = workspace.drive.client
         do {
-            switch item {
-            case .file(let file, _):
+            if let share = item.asShare {
+                try await client.sharePlace(id: share.id, space: to.space, folder: to.folder)
+                await workspace.drive.load()
+            } else if case .file(let file, _) = item {
                 _ = try await client.moveFile(space: from, id: file.id, toSpace: to.space, toFolder: to.folder)
-            case .folder(let folder, _):
+            } else if case .folder(let folder, _) = item {
                 _ = try await client.moveFolder(space: from, id: folder.id, toSpace: to.space, toFolder: to.folder)
-            case .share:
-                break
             }
         } catch {
             desk.refused(error, about: item.name, toaster: toaster)
@@ -446,7 +448,9 @@ struct DriveMoveSheet: View {
 
     /// The sections, and the shared folder this is in when it is in one.
     private var places: [Level] {
-        var all = DriveLook.ordered(workspace.drive.places?.sections ?? []).map {
+        // Nothing is shared in Library: a share never goes there.
+        let sections = (workspace.drive.places?.sections ?? []).filter { item.asShare == nil || $0.kind != DriveLook.library }
+        var all = DriveLook.ordered(sections).map {
             Level(space: $0.space, folder: "", name: $0.name, placeName: $0.name, symbol: DriveLook.symbol(place: $0.kind))
         }
         if !all.contains(where: { $0.space == from.space }) {

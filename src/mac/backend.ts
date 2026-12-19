@@ -856,6 +856,9 @@ const drive: Drive = {
   shareRename: async (root, id, name) => {
     await told<unknown>("cloud_drive_share_rename", { root, id, name });
   },
+  sharePlace: async (root, id, to) => {
+    await told<unknown>("cloud_drive_share_place", { root, id, folder: to.folder, parent: to.space });
+  },
   shareDelete: async (root, id) => {
     await told<unknown>("cloud_drive_share_delete", { root, id });
   },
