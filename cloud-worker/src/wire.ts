@@ -567,6 +567,8 @@ export type DriveShare = {
   owner: string;
   people: string[];
   file?: DriveFile;
+  /** In a section's Recently deleted (`GET D/deleted`): when it was deleted. */
+  deletedAt?: number;
 };
 
 /** A section with a Drive, as the Drive lists its places. */

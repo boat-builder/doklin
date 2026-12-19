@@ -280,6 +280,24 @@ public struct DriveShare: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let owner: String
     public let people: [String]
     public let file: DriveFile?
+    /// In a section's Recently deleted: when it was deleted.
+    public let deletedAt: Int?
+}
+
+/// A Drive share in a section's Recently deleted (`DriveDeletedPage.shares`):
+/// the share, and the folder of the section it sat in ("" the top).
+public struct DriveDeletedShare: Decodable, Equatable, Hashable, Sendable, Identifiable {
+    public let share: DriveShare
+    public let folder: String
+
+    public var id: String { share.id }
+
+    enum CodingKeys: String, CodingKey { case folder }
+
+    public init(from decoder: Decoder) throws {
+        share = try DriveShare(from: decoder)
+        folder = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .folder)
+    }
 }
 
 /// A section with a Drive, as the Drive lists its places: `kind` `library`
@@ -368,17 +386,23 @@ public struct DriveListing: Codable, Equatable, Sendable {
 
 /// `GET D/deleted`: Recently deleted, newest first, and where each was: its
 /// folder's id ("" the top) → the way down to it.
-public struct DriveDeletedPage: Codable, Equatable, Sendable {
+public struct DriveDeletedPage: Decodable, Equatable, Sendable {
     public let folders: [DriveFolder]
     public let files: [DriveFile]
     public let trails: [String: [DriveCrumb]]
+    /// The Drive shares deleted from the section (its first page alone),
+    /// each restored whole (`shareRestore`).
+    public let shares: [DriveDeletedShare]
     public let next: DriveCursor?
+
+    enum CodingKeys: String, CodingKey { case folders, files, trails, shares, next }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         folders = try c.decodeIfPresent([DriveFolder].self, forKey: .folders) ?? []
         files = try c.decodeIfPresent([DriveFile].self, forKey: .files) ?? []
         trails = try c.decodeIfPresent([String: [DriveCrumb]].self, forKey: .trails) ?? [:]
+        shares = try c.decodeIfPresent([DriveDeletedShare].self, forKey: .shares) ?? []
         next = try c.decodeIfPresent(DriveCursor.self, forKey: .next)
     }
 }

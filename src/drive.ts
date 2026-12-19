@@ -111,11 +111,14 @@ export type DriveListing = {
 };
 
 /** `GET D/deleted`: Recently deleted, newest first, and where each was:
- *  its folder's id ("" the top) → the way down to it. */
+ *  its folder's id ("" the top) → the way down to it. `shares`: the Drive
+ *  shares deleted there (on the first page), each with the folder it sat
+ *  in and `deletedAt`, restored whole by `Drive.shareRestore`. */
 export type DriveDeletedPage = {
   folders: DriveFolder[];
   files: DriveFile[];
   trails: Record<string, DriveCrumb[]>;
+  shares?: (DriveShare & { folder: string })[];
   next?: string | number;
 };
 

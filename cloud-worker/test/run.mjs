@@ -14130,11 +14130,19 @@ await test("drive: a Drive share is deleted, kept and restored as a document's s
   assert.equal((await driveIn(ELI.token, KIT.id)("/list?folder=")).status, 404);
   assert.ok(!(await mine("/list?folder=")).json.shares.some((s) => s.id === KIT.id));
   assert.ok(!(await call("/api/drive/places", { token: ELI.token })).json.shared.some((s) => s.id === KIT.id));
+  // Its section's Recently deleted lists it, on the first page only, with where it sat.
+  const inDeleted = (await mine("/deleted")).json;
+  const listedGone = (inDeleted.shares ?? []).find((s) => s.id === KIT.id);
+  assert.deepEqual([listedGone?.kind, listedGone?.name, typeof listedGone?.deletedAt, listedGone?.folder], ["folder", "Partner kit", "number", ""]);
+  assert.deepEqual(inDeleted.trails[""], []);
+  assert.equal((await mine("/deleted?after=1.d-000000000000")).json.shares, undefined);
+  assert.equal((await driveIn(ELI.token, hers)("/deleted")).status, 404, "only whoever opens its section sees it there");
   // Its name is free while it is deleted; back, it takes a “Keep both” name.
   const taken = await mkdir(mine, "", "Partner kit");
   const back = await call(`/api/spaces/${KIT.id}/restore`, { method: "POST", token: DANA.token });
   assert.deepEqual([back.status, back.json.space.name], [200, "Partner kit 2"]);
   assert.equal(db.value("SELECT name_key FROM drive_mounts WHERE space_id = ?", KIT.id), "partner kit 2");
+  assert.ok(!((await mine("/deleted")).json.shares ?? []).some((s) => s.id === KIT.id), "restored, it leaves Recently deleted");
   assert.deepEqual((await driveIn(ELI.token, KIT.id)("/list?folder=")).json.files.map((f) => f.name), ["brief.txt", "notes.txt"]);
   await mine(`/folders/${taken.id}`, { method: "DELETE" });
 

@@ -373,9 +373,18 @@ export async function placedAgain(db: D1Database, share: Space<"drive">, now = D
 
 /* ---------- Listing ---------- */
 
-type ShareRow = { id: string; name: string; created_by: string; item: string; folder: string; members: string | null; root: string | null };
+type ShareRow = {
+  id: string;
+  name: string;
+  created_by: string;
+  item: string;
+  folder: string;
+  members: string | null;
+  root: string | null;
+  deleted_at: number | null;
+};
 
-const SHARE_COLS = `s.id, s.name, s.created_by, m.item, m.folder,
+const SHARE_COLS = `s.id, s.name, s.created_by, m.item, m.folder, s.deleted_at,
        (SELECT group_concat(x.member_id) FROM space_members x WHERE x.space_id = s.id) AS members`;
 
 const toShare = (r: ShareRow, root: string | null, files: ReadonlyMap<string, FileRow>, caller: DriveCaller): DriveShare => {
@@ -388,6 +397,7 @@ const toShare = (r: ShareRow, root: string | null, files: ReadonlyMap<string, Fi
     owner: root?.startsWith("p-") ? `m-${root.slice(2)}` : "",
     people: (r.members ?? "").split(",").filter((id) => MEMBER_ID_RE.test(id)).sort(),
     ...(file ? { file: toFile(file, caller) } : {}),
+    ...(r.deleted_at !== null ? { deletedAt: Number(r.deleted_at) } : {}),
   };
 };
 
@@ -396,16 +406,26 @@ export type Sitting = DriveShare & { folder: string };
 
 /**
  * The live Drive shares sitting in a section's Drive: in the folder
- * `folder` ("" the top), or in any folder of it (null). One round trip.
+ * `folder` ("" the top), or in any folder of it (null). With `deleted`, the
+ * deleted ones instead, newest first: its Recently deleted's, each restored
+ * whole by `POST /api/spaces/<id>/restore`. One round trip.
  */
-export async function sharesIn(db: D1Database, section: DriveSection, caller: DriveCaller, folder: string | null): Promise<Sitting[]> {
+export async function sharesIn(
+  db: D1Database,
+  section: DriveSection,
+  caller: DriveCaller,
+  folder: string | null,
+  deleted = false,
+): Promise<Sitting[]> {
   if (section.space === "" || section.file !== undefined) return [];
   const one = folder === null ? "" : "AND m.folder = ?3";
+  const state = deleted ? "s.deleted_at IS NOT NULL" : "s.deleted_at IS NULL";
+  const order = deleted ? "s.deleted_at DESC, s.id DESC" : "m.name_key";
   const [rows, root, files] = await db.batch<ShareRow | { id: string } | FileRow>([
     db
       .prepare(
         `SELECT ${SHARE_COLS}, NULL AS root FROM drive_mounts m INDEXED BY drive_mounts_place JOIN spaces s ON s.id = m.space_id
-          WHERE m.parent = ?1 ${one.replace("?3", "?2")} AND s.deleted_at IS NULL ORDER BY m.name_key`,
+          WHERE m.parent = ?1 ${one.replace("?3", "?2")} AND ${state} ORDER BY ${order}`,
       )
       .bind(section.space, ...(folder === null ? [] : [folder])),
     db
@@ -421,7 +441,7 @@ export async function sharesIn(db: D1Database, section: DriveSection, caller: Dr
       .prepare(
         `${FILE_READ}
           WHERE (f.space_id, f.id) IN (SELECT m.space_id, m.item FROM drive_mounts m INDEXED BY drive_mounts_place JOIN spaces s ON s.id = m.space_id
-                                        WHERE m.parent = ?1 ${one} AND m.item LIKE 'd-%' AND s.deleted_at IS NULL)
+                                        WHERE m.parent = ?1 ${one} AND m.item LIKE 'd-%' AND ${state})
             AND f.deleted_at IS NULL`,
       )
       .bind(section.space, caller.person ?? "", ...(folder === null ? [] : [folder])),

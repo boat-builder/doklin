@@ -1,12 +1,14 @@
 import DoklinKit
 import SwiftUI
 
-/// Something in Recently deleted: a file or a folder, the section it was
-/// deleted in, and the way down to where it was.
+/// Something in Recently deleted: a file, a folder or a Drive share, the
+/// section it was deleted in, and the way down to where it was.
 struct DriveGone: Identifiable {
     enum What {
         case file(DriveFile)
         case folder(DriveFolder)
+        /// Restored whole, its people with it.
+        case share(DriveShare)
     }
 
     let space: String
@@ -17,6 +19,7 @@ struct DriveGone: Identifiable {
         switch what {
         case .file(let file): "file:\(file.id)"
         case .folder(let folder): "folder:\(folder.id)"
+        case .share(let share): "share:\(share.id)"
         }
     }
 
@@ -24,6 +27,7 @@ struct DriveGone: Identifiable {
         switch what {
         case .file(let file): file.name
         case .folder(let folder): folder.name
+        case .share(let share): share.name
         }
     }
 
@@ -32,6 +36,7 @@ struct DriveGone: Identifiable {
         switch what {
         case .file(let file): file.deletedAt ?? 0
         case .folder(let folder): folder.deletedAt ?? 0
+        case .share(let share): share.deletedAt ?? 0
         }
     }
 
@@ -39,6 +44,8 @@ struct DriveGone: Identifiable {
         switch what {
         case .file(let file): file.deletedBy ?? ""
         case .folder(let folder): folder.deletedBy ?? ""
+        // Who deleted a share is not kept, as for a document's.
+        case .share: ""
         }
     }
 }
@@ -120,10 +127,15 @@ struct DriveDeletedScreen: View {
     private func line(_ gone: DriveGone, names: DriveNames) -> some View {
         let days = DriveWords.daysLeft(gone.at)
         return HStack(spacing: 12) {
-            if case .file(let file) = gone.what {
-                DriveSmallThumb(file: file)
-            } else {
-                DriveSmallIcon(symbol: "folder.fill")
+            switch gone.what {
+            case .file(let file): DriveSmallThumb(file: file)
+            case .share(let share):
+                if let file = share.file {
+                    DriveSmallThumb(file: file)
+                } else {
+                    DriveSmallIcon(symbol: "folder.fill.badge.person.crop")
+                }
+            case .folder: DriveSmallIcon(symbol: "folder.fill")
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(gone.name)
@@ -223,6 +235,7 @@ struct DriveDeletedScreen: View {
     private static func gone(_ page: DriveDeletedPage, in space: String) -> [DriveGone] {
         page.folders.map { DriveGone(space: space, what: .folder($0), place: page.trails[$0.parent] ?? []) }
             + page.files.map { DriveGone(space: space, what: .file($0), place: page.trails[$0.folder] ?? []) }
+            + page.shares.map { DriveGone(space: space, what: .share($0.share), place: page.trails[$0.folder] ?? []) }
     }
 
     /* ---------- Restoring ---------- */
@@ -255,6 +268,12 @@ struct DriveDeletedScreen: View {
                 let answer = try await drive.client.restoreFolder(space: gone.space, id: folder.id)
                 let now = await path(gone.space, answer.folder.parent)
                 toaster.show(DriveWords.noteRestored(answer.folder.name, now))
+            case .share(let share):
+                // Back where it sat, or at its section's top when that
+                // folder is gone by then.
+                try await drive.client.shareRestore(id: share.id)
+                let now = await path(gone.space, gone.place.last?.id ?? "")
+                toaster.show(DriveWords.noteRestored(share.name, now))
             }
             drive.touched()
             await desk.countDeleted(drive)

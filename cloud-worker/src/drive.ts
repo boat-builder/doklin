@@ -19,7 +19,8 @@
 //                                    a time; the folders and the Drive shares sitting there
 //                                    (driveShares.ts) on the first page. A deleted folder's: what
 //                                    its delete took
-//   GET    D/deleted[?after=]        {folders, files, next?}: Recently deleted, newest first
+//   GET    D/deleted[?after=]        {folders, files, trails, shares?, next?}: Recently deleted, newest
+//                                    first; the Drive shares deleted there on the first page
 //   GET    D/files/<id>              {file, trail, usedIn, usedInMore?, links}: usedIn = the documents
 //                                    the caller can open that link to it (driveUsedIn.ts)
 //   PATCH  D/files/<id>              {name?, folder?, description?} → {file, links?}: rename, or move
@@ -270,15 +271,19 @@ async function route(
 
   if (what === "deleted" && rest.length === 1) {
     if (method !== "GET") return methodNotAllowed();
-    const listing = await listDeleted(db, section, caller, url.searchParams.get("after"));
+    const after = url.searchParams.get("after");
+    const listing = await listDeleted(db, section, caller, after);
     if (listing instanceof Refusal) return listing;
+    // The Drive shares deleted from here, which no other list names: restored whole.
+    const shares = after === null ? await sharesIn(db, section, caller, null, true) : [];
     // Where each was: the folders above it, deleted or not, by the folder it sat in.
-    const where = [...listing.folders.map((f) => f.parent), ...listing.files.map((f) => f.folder)];
+    const where = [...listing.folders.map((f) => f.parent), ...listing.files.map((f) => f.folder), ...shares.map((s) => s.folder)];
     const trails = await trailsOf(db, section, where);
     return json({
       folders: listing.folders.map(toFolder),
       files: listing.files.map((f) => toFile(f, caller)),
       trails: Object.fromEntries(where.map((id) => [id, trails.get(id) ?? []])),
+      ...(shares.length > 0 ? { shares } : {}),
       ...(listing.next === undefined ? {} : { next: listing.next }),
     });
   }

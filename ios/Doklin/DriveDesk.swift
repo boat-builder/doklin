@@ -192,7 +192,7 @@ final class DriveDesk {
         var more = false
         for section in sections {
             guard let page = try? await drive.client.deleted(space: section.space) else { continue }
-            count += page.folders.count + page.files.count
+            count += page.folders.count + page.files.count + page.shares.count
             if page.next != nil { more = true }
         }
         deleted = DeletedCount(count: count, more: more)

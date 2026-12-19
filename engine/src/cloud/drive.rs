@@ -258,6 +258,10 @@ pub struct DriveDeleted {
     pub files: Vec<DriveFile>,
     #[serde(default)]
     pub trails: BTreeMap<String, Vec<DriveCrumb>>,
+    /// The Drive shares deleted from the section, on the first page, as the
+    /// worker says them: each restored whole (`POST spaces/<id>/restore`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shares: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<Value>,
 }

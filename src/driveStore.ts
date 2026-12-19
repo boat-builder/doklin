@@ -155,7 +155,7 @@ async function readDeleted(root: string, sections: DrivePlace[]): Promise<{ coun
   if (!drive) return { count: 0, more: false };
   const pages = await Promise.all(sections.map((s) => drive.deleted(root, s.space).catch(() => null)));
   return {
-    count: pages.reduce((n, p) => n + (p ? p.folders.length + p.files.length : 0), 0),
+    count: pages.reduce((n, p) => n + (p ? p.folders.length + p.files.length + (p.shares?.length ?? 0) : 0), 0),
     more: pages.some((p) => p?.next !== undefined),
   };
 }

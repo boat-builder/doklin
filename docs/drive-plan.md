@@ -326,7 +326,7 @@ GET    D/list?folder=<id>[&after=]  {folder: {id, name, trail: [{id, name}]}, fo
        top), files by name, DRIVE_PAGE_ROWS (100) a page, each with its small thumbnail;
        `after` is the page before's `next`, and `folders` and `shares` (the Drive shares
        sitting in it) ride the first page alone
-GET    D/deleted[?after=]  {folders: [folder], files: [file], trails, next?}: Recently deleted, newest
+GET    D/deleted[?after=]  {folders: [folder], files: [file], trails, shares?, next?}: Recently deleted, newest
        first: what was deleted itself, never what a folder's delete took with it;
        DRIVE_PAGE_ROWS a page, folders and files together, `after` the page before's `next`;
        trails = where each was: its folder's id (`""` the top) → [{id, name}] down to it,
@@ -991,7 +991,10 @@ number the history showed.
   files stay in it, 0 when it was the last. A deleted folder's restore
   answers `restored: {folders, files}`, itself among the folders.
 - `GET D/deleted` and an agent's `ls?deleted=1` list only what was deleted
-  itself. A file inside a deleted folder is reached by its path (an agent) or
+  itself. Its first page also carries `shares`: the Drive shares deleted
+  from the section (`share` + `folder` it sat in + `deletedAt`), which no
+  other list names; the apps list them with **Restore**
+  (`POST /api/spaces/<id>/restore`, *Sharing a folder or a file*). A file inside a deleted folder is reached by its path (an agent) or
   from the deleted folder's own listing (the apps: `GET D/list?folder=<deleted
   folder id>` lists what its delete took).
 - An upload aimed at a deleted file is row 3 above; its restore remakes the
