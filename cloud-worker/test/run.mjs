@@ -14420,6 +14420,9 @@ await test("drive comments: threads on a whole file, written, answered, resolved
   const second = await say(alice, "And the colour?");
   const second2 = await alice(`/files/${file.id}/comments`, { method: "POST", body: { body: "And the colour?" }, headers: sentAgainHeader });
   assert.deepEqual([second2.status, second2.json.thread, second2.json.comment], [201, second.json.thread, second.json.comment], "a new thread's one comment, too");
+  // Requests this near can read the same millisecond, and threads of one
+  // millisecond are in no order a person would call oldest.
+  await new Promise((r) => setTimeout(r, 5));
   const anew = await say(alice, "And the colour?");
   assert.notEqual(anew.json.thread, second.json.thread, "asked anew, it is said anew");
   assert.equal((await comments(owner)).json.threads.length, 3);
