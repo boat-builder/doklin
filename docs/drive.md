@@ -134,7 +134,7 @@ drive-thumbs/<file id>/<version id>   the larger thumbnail (WebP) of drive/<file
   version that names another's bytes (*Make current*) has that one's, and
   it is removed with its object, in the same call.
 - **The bucket lock is optional and never checked** (the Worker cannot see
-  it). Setup and the Cloud panel recommend a 30-day R2 lock on the prefix
+  it). Setup and Drive storage recommend a 30-day R2 lock on the prefix
   `drive/`, which covers every section's files.
 - A delete a lock refuses is never an error to the caller: the key is noted
   (`drive_leftovers`, with when its object was stored) and the sweep tries
@@ -1244,7 +1244,8 @@ client holds one icon per `kind` and one viewer per `view`.
   name; a pinned one adds "v1". Hovering shows a card: thumbnail, name,
   "Version 5 · Library / Brand", **Show in Drive**; a pinned link whose file
   has moved on adds "A newer version exists."
-- **The Cloud panel's Drive part** (the superadmin): "42.6 GB of 100 GB
+- **Drive storage**, a page of the Cloud window and a row of the iPhone's
+  Settings (the superadmin): "42.6 GB of 100 GB
   used" over one bar in three parts, Current versions, Older versions and
   Recently deleted (`states`), told apart by lightness; "Every version is
   kept. Deleted files leave on their own after 30 days."; **By section**
@@ -1369,14 +1370,15 @@ drive: {maxFileBytes, capBytes, partBytes}
 - `maxFileBytes` (settings `drive.maxFile`, default `DRIVE_MAX_FILE_BYTES`,
   10,000,000,000) and `capBytes` (settings `drive.cap`, default
   `DRIVE_CAP_BYTES`, 100,000,000,000) are the superadmin's to set, in the
-  Cloud panel on the Mac and in a browser and in Settings on the iPhone:
+  Cloud window's Drive storage on the Mac and in a browser, and in Settings
+  on the iPhone:
   `PUT /api/settings/drive`, either or both, whole numbers of bytes. Bounds:
   `partBytes ≤ maxFileBytes ≤ DRIVE_MOST_PARTS (10,000) × partBytes`,
   `capBytes ≥ DRIVE_MIN_CAP_BYTES` (1,000,000,000); outside them `400` and
   nothing is set: "The largest file the Drive takes is set between 50 MB and
   500 GB.", "The Drive holds at least 1 GB: set its limit to that or more.",
   and with neither "Say maxFileBytes, capBytes or both, in bytes." The first
-  two are shown as they are in the Cloud panel, where sizes are typed in GB,
+  two are shown as they are on Drive storage, where sizes are typed in GB,
   so they name no unit to type in. A cap below what is stored is taken: uploads are refused until
   the Drive is under it. A stored value outside the bounds reads as the
   default.
@@ -1398,7 +1400,7 @@ drive: {maxFileBytes, capBytes, partBytes}
     holds 99.2 GB of 100 GB. Its superadmin, Sherin, can raise the limit, and
     files in Recently deleted still count."
 - **The storage view** (`GET /api/drive/storage`, the superadmin; beside
-  Cloudflare usage in the Cloud panel):
+  Cloudflare usage in the Cloud window, each a link to the other):
 
   ```
   {used, capBytes, states: {current, older, deleted},
@@ -1791,8 +1793,8 @@ note shows them in the app, drawn by the worker with no script of its own
   view. A page shows at most 40 Drive files (`PAGE_FILES_MAX`); the rest are
   their words.
 - **Cost**: one request a file a visitor loads, and one a range a player
-  asks for. Nothing preloads. There is no new limit; the Cloud panel's usage
-  shows the day's requests.
+  asks for. Nothing preloads. There is no new limit; Cloudflare usage shows
+  the day's requests.
 
 ## The sweep, erasing and the wipe
 

@@ -1,13 +1,13 @@
 import DoklinKit
 import SwiftUI
 
-/// The Drive's limits, the superadmin's to set (docs/drive.md, *Limits
-/// and settings*): what the Drive holds in all, and the largest file it
-/// takes, in GB, over how much it holds now. The Mac sets them in its Cloud
-/// panel, in the same words (`DriveWords` ⇄ src/driveWords.ts). The bounds
-/// are the worker's (rule 8): a number outside them is refused in its
-/// sentence, shown as it is.
-struct DriveLimitsView: View {
+/// Drive storage, the superadmin's: how much the Drive holds now, and its
+/// limits to set (docs/drive.md, *Limits and settings*) — what it holds in
+/// all, and the largest file it takes, in GB. The Mac's Drive storage page,
+/// in the same words (`DriveWords` ⇄ src/driveWords.ts). The bounds are the
+/// worker's (rule 8): a number outside them is refused in its sentence, shown
+/// as it is.
+struct DriveStorageView: View {
     let workspace: Workspace
 
     @State private var limits: DriveLimits?
@@ -53,8 +53,17 @@ struct DriveLimitsView: View {
                 .disabled(saving || limits == nil || changes == (nil, nil))
                 .accessibilityIdentifier("drive-limits-save")
             }
+            // What Cloudflare counts for this storage against the plan.
+            if workspace.may("usage.see") {
+                Section {
+                    NavigationLink(value: Route.usage) {
+                        Label(UsageWords.title, systemImage: "chart.bar.xaxis")
+                    }
+                    .accessibilityIdentifier("drive-to-usage")
+                }
+            }
         }
-        .navigationTitle(DriveWords.limitsTitle)
+        .navigationTitle(DriveWords.storageTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }

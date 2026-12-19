@@ -1,5 +1,5 @@
-/* ---------- The Drive's part of the Cloud panel (DriveCloud.tsx) ----------
-   It sits in the panel's own cards (.cloud-card, App.css). Rules here consume
+/* ---------- The Cloud window's Drive storage page (DriveCloud.tsx) ----------
+   It sits in the window's own cards (.cloud-card, App.css). Rules here consume
    tokens (tokens.css); a theme-specific literal is a bug. The bar's three
    parts are told apart by lightness: the accent, a tint of it, a grey. */
 

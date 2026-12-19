@@ -1416,7 +1416,7 @@ async function driveRest(name) {
   await page.locator(".settings-fab").click();
   await page.locator('[data-testid="settings-cloud"]').click();
   const listed = answered.length;
-  await page.locator('[data-testid="published-pages"]').click();
+  await page.locator('[data-testid="cloud-page-pages"]').click();
   const pageRow = (slug) => page.locator(`[data-testid="published-row"][data-slug="${slug}"]`);
   await pageRow(SLUG).waitFor({ timeout: 10_000 });
   say("the list of pages has both", (await pageRow(BETA_SLUG).count()) === 1);
@@ -1466,28 +1466,38 @@ async function driveRest(name) {
     (await until(async () => (await publicPage(`/${BETA_SLUG}`)).status === 404, 15_000)) && !(await ownerList()).public[BETA_SLUG],
   );
 
-  /* 6 — the panel, and the way out */
-  stage = "the panel, and the way out";
+  /* 6 — the Cloud window, and the way out */
+  stage = "the Cloud window, and the way out";
   await page.locator(".settings-fab").click();
   await page.locator('[data-testid="settings-cloud"]').click();
-  const panel = page.locator(".cloud-modal");
-  await panel.locator('[data-testid="usage-line"]').waitFor({ timeout: 10_000 });
-  const panelText = (await panel.innerText()).replace(/\s+/g, " ");
-  const absent = ["sync-now", "pause-toggle", "disconnect", "wipe-open", "versions-line", "plan-free"];
+  const panel = page.locator('[data-testid="cloud-window"]');
+  await panel.locator('[data-testid="phase-row"]').waitFor({ timeout: 10_000 });
+  const syncText = (await panel.locator('.cloud-page-body[data-page="sync"]').innerText()).replace(/\s+/g, " ");
+  // A browser keeps no copy and no versions of its own, and leaves the
+  // domain's plan and its deletion to the Mac.
+  const absent = ["sync-now", "pause-toggle", "disconnect", "cloud-page-history", "cloud-page-delete"];
   const drawn = [];
   for (const id of absent) if ((await panel.locator(`[data-testid="${id}"]`).count()) > 0) drawn.push(id);
+  // The superadmin updates the worker from here too (worker.ts), and adds a device.
+  const rail = ["cloud-page-devices", "cloud-page-worker", "cloud-page-usage"];
+  const missing = [];
+  for (const id of rail) if ((await panel.locator(`[data-testid="${id}"]`).count()) === 0) missing.push(id);
+  await panel.locator('[data-testid="cloud-page-usage"]').click();
+  await panel.locator('[data-testid="usage-line"]').waitFor({ timeout: 10_000 });
+  const usageText = (await panel.locator('[data-testid="usage-line"]').innerText()).replace(/\s+/g, " ");
+  const planSwitch = await panel.locator('[data-testid="plan-free"]').count();
   say(
-    "the Cloud panel speaks of this browser, offers nothing a browser has not got, and offers the superadmin the worker's update",
+    "the Cloud window speaks of this browser, offers nothing a browser has not got, and offers the superadmin the worker's update",
     // Whoever else is here is named as their device names itself, a Mac among them.
     drawn.length === 0 &&
-      /This browser today: /.test(panelText) &&
-      !/this Mac|other Macs/i.test(panelText) &&
-      (await panel.locator('[data-testid="sign-out"]').count()) === 1 &&
-      (await panel.locator('[data-testid="add-device"]').count()) === 1 &&
-      // The superadmin updates the worker from here too (worker.ts).
-      (await panel.locator('[data-testid="update-worker-quiet"]').count()) === 1,
-    drawn.length > 0 ? `drawn: ${drawn.join(", ")}` : panelText.slice(0, 300),
+      missing.length === 0 &&
+      planSwitch === 0 &&
+      /This browser today: /.test(usageText) &&
+      !/this Mac|other Macs/i.test(syncText) &&
+      (await panel.locator('[data-testid="sign-out"]').count()) === 1,
+    drawn.length > 0 ? `drawn: ${drawn.join(", ")}` : missing.length > 0 ? `missing: ${missing.join(", ")}` : `${syncText.slice(0, 200)} | ${usageText}`,
   );
+  await panel.locator('[data-testid="cloud-page-sync"]').click();
   await page.keyboard.press("Escape");
 
   // Typed, and signed out before its turn to be sent comes.

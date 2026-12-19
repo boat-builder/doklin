@@ -11,8 +11,8 @@
 //! an account past today's requests stops at once. Either is exit 8.
 //!
 //! Cloudflare's page for a request it cut off (error 1102: on Workers Free,
-//! past 10 ms of CPU) is asked again after a pause, three times at most, and
-//! counted (`x-doklin-cut`). Every request this program makes can be sent
+//! past 10 ms of CPU) is asked again after a pause, three times at most.
+//! Every request this program makes can be sent
 //! twice: a change cut off once it had landed is answered, sent again
 //! (`x-doklin-again: 1`), as it was (cloud-worker/README.md *Sent again*) —
 //! all but a login, whose code is spent once.
@@ -189,8 +189,6 @@ impl Client {
                 }
                 Answer::Refusal => return Err(self.refusal(reply)),
                 Answer::CutOff => {
-                    // Counted whatever comes next: the domain's Cloud panel says how often.
-                    let _ = usage::count_cut_off(self.domain());
                     let pause = CUT_OFF_PAUSES.get(cut).filter(|_| route != "login");
                     let Some(&pause) = pause else {
                         return Err(Failure {
@@ -202,7 +200,7 @@ impl Client {
                                 )
                             } else {
                                 format!(
-                                    "Cloudflare cut this request to {} off {} times — on Workers Free a request may use 10 ms of CPU. A change may have gone through before it was cut off: look before running the command again. If it keeps happening, the workspace's Cloud panel counts it.",
+                                    "Cloudflare cut this request to {} off {} times — on Workers Free a request may use 10 ms of CPU. A change may have gone through before it was cut off: look before running the command again. If it keeps happening, the Doklin app shows how often under Cloud → Cloudflare usage.",
                                     self.domain(),
                                     cut + 1
                                 )
@@ -251,14 +249,15 @@ impl Client {
     }
 
     /// The request itself, once, and whatever the domain answered to it.
-    /// `report` is the counts it carries, when it is the one that does.
+    /// `report` is this machine's requests today, when it is the one that
+    /// carries them.
     fn once(
         &self,
         method: &str,
         url: &str,
         headers: &[(&str, &str)],
         body: Option<Body>,
-        report: Option<usage::Report>,
+        report: Option<u64>,
     ) -> Result<ureq::http::Response<ureq::Body>, Failure> {
         let mut req = ureq::http::Request::builder()
             .method(method)
@@ -267,11 +266,8 @@ impl Client {
         if let Some(token) = &self.token {
             req = req.header("authorization", format!("Bearer {}", token));
         }
-        if let Some(report) = report {
-            req = req.header("x-doklin-used", report.used.to_string());
-            if let Some(cut) = report.cut {
-                req = req.header("x-doklin-cut", cut);
-            }
+        if let Some(used) = report {
+            req = req.header("x-doklin-used", used.to_string());
         }
         for (name, value) in headers {
             req = req.header(*name, *value);
@@ -338,7 +334,7 @@ pub fn too_old(domain: &str) -> Failure {
     Failure {
         exit: 7,
         message: format!(
-            "the worker on {} is too old for this command — the workspace's superadmin updates it with Update the worker, in the Doklin app's Cloud panel or the iPhone's Settings",
+            "the worker on {} is too old for this command — the workspace's superadmin updates it in the Doklin app, under Cloud → Worker, or on the iPhone, under Settings → Worker",
             domain
         ),
         status: None,

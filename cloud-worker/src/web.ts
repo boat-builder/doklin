@@ -227,7 +227,7 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   // The Drive (drive.ts), whole, in Library and in every space that has
   // one: a browser shows it as a Mac does. Its GETs change nothing: what a
   // person has seen of a file is a POST of its own. And its limits, the
-  // superadmin's to set in the Cloud panel.
+  // superadmin's to set in the Cloud window's Drive storage.
   ["GET", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
   ["POST", /^(?:spaces\/[^/]+\/)?drive\/.+$/],
   ["PUT", /^(?:spaces\/[^/]+\/)?drive\/.+$/],

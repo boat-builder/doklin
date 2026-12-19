@@ -430,10 +430,8 @@ const STEPS: readonly Step[] = [
     // latest move there, kept a day. A wipe empties it: a move of a
     // workspace gone is nobody's.
     //
-    // `cut_offs` holds each credential's own report of its requests
-    // Cloudflare cut off (`x-doklin-cut`, limits.ts): a row per token and
-    // UTC day, replaced by the next report, kept a week. Like `usage` it is
-    // the account's, so a wipe leaves it.
+    // `cut_offs` held each credential's own report of its requests
+    // Cloudflare cut off: a row per token and UTC day. Step 24 drops it.
     to: 17,
     tables: ["moves"],
     sql: [
@@ -857,6 +855,14 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS drive_leftovers_made ON drive_leftovers(made)`,
     ],
   },
+  {
+    // `cut_offs` (step 17): each client's own count of its requests
+    // Cloudflare cut off. Cloudflare usage reads Cloudflare's count instead
+    // (usage.ts), and no client reports one any more.
+    to: 24,
+    tables: [],
+    sql: ["DROP TABLE IF EXISTS cut_offs"],
+  },
 ];
 
 /** What a fully migrated database reports. */
@@ -864,7 +870,7 @@ export const SCHEMA_VERSION = STEPS.at(-1)?.to ?? BASE_VERSION;
 
 /** Every table the steps list. The wipe empties these and leaves `meta`,
  *  which is the runner's own bookkeeping, and `spent_keys`, `settings`,
- *  `usage` and `cut_offs`, which are the domain's and its account's rather
+ *  `usage`, which are the domain's and its account's rather
  *  than anyone's. */
 export const DATA_TABLES: readonly string[] = STEPS.flatMap((s) => s.tables);
 

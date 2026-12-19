@@ -15,7 +15,6 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - Engine sends `x-doklin-device: <deviceId>` (presence, `createdBy`; must match `ID_RE`) and `x-doklin-client: <app version>`. CLI sends `x-doklin-client: cli/<version>`; the iPhone's engine sends `ios/<version>+<build>`, `+dev` from a build run from Xcode; the browser version sends `web/<release>`, the `package.json` version it was built in.
 - Minimums, first on every `/api` request, before the routes that take no bearer and before the key (`src/clients.ts`): a client older than `MINIMUM_APP` (a Mac, `cli/`) or `MINIMUM_IOS` (`ios/`, compared by version, then build when the minimum names one; no build is older than any) → `410 {error}`, a sentence saying how to update. A `web/` release other than the worker's own (its `package.json` version) is refused the same way, whatever the minimums: the page is the worker's, so it is a tab left open across an update, and a reload fixes it. No header, a header that reads as none of these, and `+dev` are answered. `410` is this refusal's only use.
 - `x-doklin-used: <integer>` — the caller's requests today (UTC day) on this domain; any authenticated route, at most every 15 min. Upserted after the answer (`ctx.waitUntil`) into `usage` under the caller's `tokenId`, replacing its last report; a report within a minute of the last is not written; a malformed header is ignored. `fleetToday` = today's sum.
-- `x-doklin-cut: <day>:<n>[,<day>:<n>…]` — the caller's requests Cloudflare cut off (*Sent again*), by UTC day (`floor(ms / 86400000)`), the last `CUT_OFF_DAYS` (7) days; sent with `x-doklin-used`, and on the request right after a cut-off. Upserted after the answer into `cut_offs` under the caller's `tokenId`, each day replacing its last report; days outside the week are passed over, and a header with a malformed pair is ignored whole.
 - `x-doklin-again: 1` — this request is one its client sends again because Cloudflare cut the one before it off (*Sent again*).
 - Loop catchers, right after `authenticate`: `DEVICE_LIMIT` (a person's device) and `AGENT_LIMIT` (an agent's machine), keyed by `tokenId`, numbers in `wrangler.toml`'s `[[ratelimits]]`. Over → `429 {error: "This device is sending too many requests — it will slow down by itself."}` + `Retry-After: 60`, before anything else is done (its `x-doklin-used` included). Approximate, a loop catcher only: the refused request has been counted against the account already. A binding the env lacks is not checked.
 - Bearer kinds (`src/auth.ts`): `OWNER_TOKEN` → **the key**, nobody's sign-in: `GET /api/meta` and `POST /api/auth/recover` only, `403` elsewhere (`handleKey`, `api.ts`). `dka_…` → `agent_tokens` → `agent`; `dkw_…` → a browser's sign-in, `401` as a bearer (*Browser version*); else `tokens` → the person's role, read every request: `superadmin` when the `superadmin` row names them, else `members.role` (`owner` | `member`).
@@ -71,7 +70,7 @@ GET|PUT|DELETE /api/versions/snapshots/<id>  PUT create-only ({existed: true} on
 GET  /api/versions/blobs[?cursor=c]  {blobs: [{hash, size, uploaded}], cursor?} — one page
 GET|PUT|DELETE /api/versions/blobs/<hash>  PUT create-only; 413 > 25 MB
 POST /api/admin/wipe  superadmin; {"confirm":"wipe"}; batched, repeat until remaining:false; the
-     last round empties every D1 table but meta, spent_keys, settings, usage and cut_offs (the
+     last round empties every D1 table but meta, spent_keys, settings and usage (the
      account's, not the workspace's). Frees the domain.
 ```
 
@@ -133,7 +132,7 @@ answer:
 
 ```
 {plan: "free"|"paid", cap, bulkPerSecond, deviceBulk, deviceCeiling, fleetBulkWaits,
- fleetSlow, cliDaily, manyNew, fleetToday, cutOffsToday, cutOffsWeek}
+ fleetSlow, cliDaily, manyNew, fleetToday}
 ```
 
 `null` = no such limit on this plan. `deviceBulk` and `deviceCeiling` count all
@@ -141,10 +140,6 @@ of a device's requests today. `fleetToday` = everyone's reported requests today
 (`usage`), `null` when D1 could not say; public page views and other Workers on
 the account are not in it. The plan is `settings.plan`, `free` until the
 superadmin says otherwise; D1 down → the Free numbers and `fleetToday: null`.
-`cutOffsToday` and `cutOffsWeek` = everyone's reported cut-offs (`cut_offs`),
-today and over the last 7 UTC days, `null` when D1 could not say: the Cloud
-panel's "Cut off by Cloudflare" line on a Mac and in a browser, and a row in
-the iPhone's workspace settings, shown in a week that had some.
 
 ## Sent again (`src/moves.ts`, `src/changes.ts`; a request Cloudflare cut off)
 
@@ -156,8 +151,8 @@ of its own (`names_code`, `engine/src/cloud/remote.rs` and `cli/src/http.rs`
 same way). The request may have landed before it was stopped, so `doklin`
 sends every request again after 1, 2 and 4 s (a login excepted), a browser
 its reads and the changes below (`Ask.again`), each marked `x-doklin-again:
-1`, and the engine's next pass sends what it owes. Each client counts its
-cut-offs (`x-doklin-cut`).
+1`, and the engine's next pass sends what it owes. How many Cloudflare cut off
+is Cloudflare's own count, in Cloudflare usage (`src/usage.ts`).
 
 A change sent again is answered as it was the first time. The rules for a
 move, a delete and a comment read what the try before may have done, so they
@@ -1027,9 +1022,6 @@ settings      (key PK, value)           key plan: free | paid; key push: on | of
                                         worker found itself; release.latest; a wipe keeps it
 usage         (who PK, day, requests, at)  who = tokenId, day = floor(ms / 86400000); one report a
                                         credential, yesterday's swept by the next; a wipe keeps it
-cut_offs      ((who, day) PK, count)    who = tokenId; its requests Cloudflare cut off that UTC day,
-                                        as it last reported them; older than a week swept by the
-                                        next report; a wipe keeps it
 moves         ((to_space, to_key) PK, to_path, from_space, from_key, from_path, kind, by, answer,
                pages, at, after, done)  a browser's or an agent's move, noted before it is stored
                                         (*Sent again*); to_key = to_path lowercased; by (from_space,

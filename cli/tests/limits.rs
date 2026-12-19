@@ -106,12 +106,8 @@ fn cloudflare_s_daily_limit_is_exit_8_at_once() {
 
 const CUT_OFF: &str = "error code: 1102";
 
-fn cut(head: &str) -> Option<&str> {
-    head.lines().find_map(|l| l.strip_prefix("x-doklin-cut:")).map(str::trim)
-}
-
 #[test]
-fn a_request_cloudflare_cut_off_is_asked_again_after_a_pause_counted_and_said() {
+fn a_request_cloudflare_cut_off_is_asked_again_after_a_pause_and_counted() {
     let home = home("cut-off");
     let worker = Fake::serve(vec![
         (201, "", login_answer_with(100, &["read", "edit"])),
@@ -126,18 +122,11 @@ fn a_request_cloudflare_cut_off_is_asked_again_after_a_pause_counted_and_said() 
     let heads = worker.heads();
     assert_eq!(heads.len(), 4, "cut off twice, and answered the third time");
     assert!(heads[1..].iter().all(|h| h.starts_with("get /api/agent/tree")));
-    let day = usage_of(&home)[worker.domain()]["day"].as_u64().unwrap();
-    assert_eq!(usage_of(&home)[worker.domain()]["cutOffs"][day.to_string()], 2);
     assert_eq!(usage_of(&home)[worker.domain()]["requests"], 4, "each try is a request");
-    assert_eq!(cut(&heads[1]), None, "nothing cut off yet");
-    assert_eq!(cut(&heads[2]), Some(format!("{}:1", day).as_str()), "said with the next request");
-    assert_eq!(cut(&heads[3]), Some(format!("{}:2", day).as_str()));
-    assert_eq!(used(&heads[3]), Some("4"));
+    assert_eq!(used(&heads[1]), Some("2"), "the first signed-in request reports");
+    assert_eq!(used(&heads[2]), None, "then every 15 minutes, a cut-off or not");
     let again = |head: &str| head.lines().any(|l| l.trim() == "x-doklin-again: 1");
     assert!(!again(&heads[1]) && again(&heads[2]) && again(&heads[3]), "a request sent again says so");
-    // Said again with the counts, every 15 minutes, for the rest of the week.
-    assert_eq!(doklin(&home, &["ls"]).status.code(), Some(0));
-    assert_eq!(cut(&worker.heads()[4]), None, "within 15 minutes, nothing is reported");
     let _ = std::fs::remove_dir_all(&home);
 }
 

@@ -2,8 +2,8 @@
 // "Synced", "Syncing…", "Offline", "2 deletions to confirm", and what the
 // day's Cloudflare limits are doing — "412 held until 05:30". The full line
 // (a mode's whole words, then describeCloud: the phase, when it last synced,
-// the domain) is the tooltip, and a click opens the Cloud panel, where a wait
-// is lifted.
+// the domain) is the tooltip, and a click opens the Cloud window, whose Sync
+// page lifts a wait.
 
 import { useEffect, useState } from "react";
 import { describeCloud, syncWords, usageState, usageWords, type CloudStatus, type SyncTone } from "./cloud";

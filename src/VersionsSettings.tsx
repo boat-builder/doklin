@@ -1,8 +1,8 @@
-// The two horizons, where the disk goes, and the export.
-// One modal rather
-// than a section of the gear popover: five controls, two of them lists, do
-// not belong in a menu — and both the popover and the Cloud panel's *This
-// Mac* need something they can open.
+// The two horizons, where the disk goes, and the export: `VersionsBody`,
+// drawn by the Cloud window's Version history page (CloudPanel.tsx) and by
+// the modal the gear popover's *Version history…* opens, which a folder
+// that does not sync has too. Not a section of the popover: five controls,
+// two of them lists, do not belong in a menu.
 //
 // Everything here is a setting or a read; the one long operation is the
 // export, and it reports itself through `versions-progress`.
@@ -57,12 +57,11 @@ export function storeLine(store: StoreInfo): string {
   return `${versions} · ${formatBytes(store.bytes)}`;
 }
 
-export default function VersionsSettings({
+export function VersionsBody({
   store,
   root,
   statuses,
   cloud,
-  onClose,
   onError,
 }: {
   /** The version store: what this reads and restores from. */
@@ -74,7 +73,6 @@ export default function VersionsSettings({
   /** The open folder's cloud status, when it is connected: the second
    *  horizon lives in the bucket, not here. */
   cloud: CloudStatus | null;
-  onClose: () => void;
   onError?: (message: string) => void;
 }) {
   const [stores, setStores] = useState<StoreInfo[]>([]);
@@ -103,12 +101,8 @@ export default function VersionsSettings({
     void load();
   }, [load]);
 
-  // Esc takes back a pending "forget" first; a press outside just closes.
-  const cardRef = useRef<HTMLDivElement>(null);
-  useDismiss((how) => {
-    if (how === "escape" && forgetting) setForgetting(null);
-    else onClose();
-  }, cardRef);
+  // Esc takes back a pending "forget" before it closes anything.
+  useDismiss(() => setForgetting(null), null, forgetting !== null);
 
   // Only while an export is running: the event fires per file and there is
   // no reason to hold a listener open for the life of the modal.
@@ -151,6 +145,183 @@ export default function VersionsSettings({
   }, [root, act, load, store]);
 
   return (
+    <>
+      {here == null ? (
+        <p className="cloud-hint" data-testid="vs-no-folder">
+          Open a folder to set how far back it keeps history.
+        </p>
+      ) : (
+        <>
+          <div className="cloud-section-label">On this Mac · {basename(here.root)}</div>
+          <p className="cloud-hint" data-testid="vs-here">
+            {storeLine({
+              key: here.key,
+              root: here.root,
+              exists: true,
+              bytes: here.bytes.blobs + here.bytes.snapshots,
+              snapshots: here.snapshots,
+              newestMs: here.newestMs,
+            })}
+            {" · kept "}
+            {horizonLabel(here.horizonDays)}
+          </p>
+          <div className="vs-choices" data-testid="vs-local-horizon" role="group" aria-label="How far back this folder keeps">
+            {HORIZONS.map((h) => (
+              <button
+                key={h.label}
+                className={`modal-btn ${here.horizonDays === h.days ? "is-primary" : ""}`}
+                data-testid="vs-horizon"
+                data-days={h.days ?? "forever"}
+                aria-pressed={here.horizonDays === h.days}
+                disabled={busy}
+                onClick={() => void act(() => store.setHorizon(here.root, h.days))}
+              >
+                {h.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {mirror != null && root != null && (
+        <>
+          <div className="cloud-section-label">In the cloud</div>
+          <p className="cloud-hint" data-testid="vs-cloud">
+            {cloudKnown
+              ? `${mirror.cloud} version${mirror.cloud === 1 ? "" : "s"} in the bucket · kept ${horizonLabel(mirror.horizonDays)}`
+              : "Waiting for the first mirror to say what the bucket keeps."}
+          </p>
+          <div className="vs-choices" data-testid="vs-cloud-horizon" role="group" aria-label="How far back the cloud keeps">
+            {HORIZONS.map((h) => (
+              <button
+                key={h.label}
+                className={`modal-btn ${cloudKnown && mirror.horizonDays === h.days ? "is-primary" : ""}`}
+                data-testid="vs-cloud-horizon-option"
+                data-days={h.days ?? "forever"}
+                aria-pressed={cloudKnown && mirror.horizonDays === h.days}
+                disabled={busy}
+                onClick={() => void act(() => store.setCloudHorizon(root, h.days))}
+              >
+                {h.label}
+              </button>
+            ))}
+          </div>
+          <p className="cloud-hint">Every Mac here reads the same answer.</p>
+        </>
+      )}
+
+      {root != null && backend.localFiles && (
+        <>
+          <div className="cloud-section-label">A copy you keep</div>
+          <p className="cloud-hint">
+            One archive holding this folder as it is now and its whole history. Plain tar.gz — nothing needs Doklin
+            to open it.
+          </p>
+          <div className="cloud-actions">
+            <button className="modal-btn" data-testid="vs-export" disabled={busy} onClick={() => void exportHere()}>
+              {busy && progress ? "Exporting…" : "Export…"}
+            </button>
+            {progress && progress.total > 0 && (
+              <span className="cloud-hint" data-testid="vs-progress">
+                {progress.done} of {progress.total} files
+              </span>
+            )}
+            {exported && !busy && (
+              <span className="cloud-hint" data-testid="vs-exported">
+                Wrote {exported.files} file{exported.files === 1 ? "" : "s"} · {formatBytes(exported.bytes)}
+              </span>
+            )}
+          </div>
+        </>
+      )}
+
+      <div className="cloud-section-label">Other folders</div>
+      {stores.length === 0 ? (
+        <p className="cloud-hint" data-testid="vs-no-stores">
+          No history has been kept on this Mac yet.
+        </p>
+      ) : (
+        <ul className="vs-stores" data-testid="vs-stores">
+          {stores.map((other) => (
+            <li className="vs-store" key={other.key} data-testid="vs-store" data-key={other.key}>
+              <span className="vs-store-name" title={other.root}>
+                {basename(other.root) || other.key}
+              </span>
+              <span className="vs-store-sub">
+                {storeLine(other)}
+                {!other.exists && " · that folder is gone"}
+              </span>
+              <span className="vs-store-actions">
+                {open.has(other.key) ? (
+                  <span className="cloud-hint" data-testid="vs-store-open">
+                    open
+                  </span>
+                ) : forgetting === other.key ? (
+                  <>
+                    <button
+                      className="modal-btn is-danger-solid"
+                      data-testid="vs-forget-yes"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await store.forget(other.key);
+                          setForgetting(null);
+                          await load();
+                        })
+                      }
+                    >
+                      Forget
+                    </button>
+                    <button className="modal-btn" data-testid="vs-forget-cancel" onClick={() => setForgetting(null)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="modal-btn"
+                    data-testid="vs-forget"
+                    onClick={() => {
+                      setError(null);
+                      setForgetting(other.key);
+                    }}
+                  >
+                    Forget
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {forgetting && (
+        <p className="cloud-hint" data-testid="vs-forget-warn">
+          Forgetting deletes that folder's history for good. The folder itself is never touched.
+        </p>
+      )}
+      {error && (
+        <div className="modal-error" data-testid="vs-error">
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The gear popover's *Version history…*: the body in a modal of its own. */
+export default function VersionsSettings({
+  onClose,
+  ...body
+}: {
+  store: Versions;
+  root: string | null;
+  statuses: VersionsStatus[];
+  cloud: CloudStatus | null;
+  onClose: () => void;
+  onError?: (message: string) => void;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDismiss(onClose, cardRef);
+  return (
     <div className="modal-overlay">
       <div
         ref={cardRef}
@@ -170,163 +341,7 @@ export default function VersionsSettings({
           </button>
         </div>
         <div className="cloud-body">
-          {here == null ? (
-            <p className="cloud-hint" data-testid="vs-no-folder">
-              Open a folder to set how far back it keeps history.
-            </p>
-          ) : (
-            <>
-              <div className="cloud-section-label">On this Mac · {basename(here.root)}</div>
-              <p className="cloud-hint" data-testid="vs-here">
-                {storeLine({
-                  key: here.key,
-                  root: here.root,
-                  exists: true,
-                  bytes: here.bytes.blobs + here.bytes.snapshots,
-                  snapshots: here.snapshots,
-                  newestMs: here.newestMs,
-                })}
-                {" · kept "}
-                {horizonLabel(here.horizonDays)}
-              </p>
-              <div className="vs-choices" data-testid="vs-local-horizon" role="group" aria-label="How far back this folder keeps">
-                {HORIZONS.map((h) => (
-                  <button
-                    key={h.label}
-                    className={`modal-btn ${here.horizonDays === h.days ? "is-primary" : ""}`}
-                    data-testid="vs-horizon"
-                    data-days={h.days ?? "forever"}
-                    aria-pressed={here.horizonDays === h.days}
-                    disabled={busy}
-                    onClick={() => void act(() => store.setHorizon(here.root, h.days))}
-                  >
-                    {h.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
-          {mirror != null && root != null && (
-            <>
-              <div className="cloud-section-label">In the cloud</div>
-              <p className="cloud-hint" data-testid="vs-cloud">
-                {cloudKnown
-                  ? `${mirror.cloud} version${mirror.cloud === 1 ? "" : "s"} in the bucket · kept ${horizonLabel(mirror.horizonDays)}`
-                  : "Waiting for the first mirror to say what the bucket keeps."}
-              </p>
-              <div className="vs-choices" data-testid="vs-cloud-horizon" role="group" aria-label="How far back the cloud keeps">
-                {HORIZONS.map((h) => (
-                  <button
-                    key={h.label}
-                    className={`modal-btn ${cloudKnown && mirror.horizonDays === h.days ? "is-primary" : ""}`}
-                    data-testid="vs-cloud-horizon-option"
-                    data-days={h.days ?? "forever"}
-                    aria-pressed={cloudKnown && mirror.horizonDays === h.days}
-                    disabled={busy}
-                    onClick={() => void act(() => store.setCloudHorizon(root, h.days))}
-                  >
-                    {h.label}
-                  </button>
-                ))}
-              </div>
-              <p className="cloud-hint">Every Mac here reads the same answer.</p>
-            </>
-          )}
-
-          {root != null && backend.localFiles && (
-            <>
-              <div className="cloud-section-label">A copy you keep</div>
-              <p className="cloud-hint">
-                One archive holding this folder as it is now and its whole history. Plain tar.gz — nothing needs Doklin
-                to open it.
-              </p>
-              <div className="cloud-actions">
-                <button className="modal-btn" data-testid="vs-export" disabled={busy} onClick={() => void exportHere()}>
-                  {busy && progress ? "Exporting…" : "Export…"}
-                </button>
-                {progress && progress.total > 0 && (
-                  <span className="cloud-hint" data-testid="vs-progress">
-                    {progress.done} of {progress.total} files
-                  </span>
-                )}
-                {exported && !busy && (
-                  <span className="cloud-hint" data-testid="vs-exported">
-                    Wrote {exported.files} file{exported.files === 1 ? "" : "s"} · {formatBytes(exported.bytes)}
-                  </span>
-                )}
-              </div>
-            </>
-          )}
-
-          <div className="cloud-section-label">Other folders</div>
-          {stores.length === 0 ? (
-            <p className="cloud-hint" data-testid="vs-no-stores">
-              No history has been kept on this Mac yet.
-            </p>
-          ) : (
-            <ul className="vs-stores" data-testid="vs-stores">
-              {stores.map((other) => (
-                <li className="vs-store" key={other.key} data-testid="vs-store" data-key={other.key}>
-                  <span className="vs-store-name" title={other.root}>
-                    {basename(other.root) || other.key}
-                  </span>
-                  <span className="vs-store-sub">
-                    {storeLine(other)}
-                    {!other.exists && " · that folder is gone"}
-                  </span>
-                  <span className="vs-store-actions">
-                    {open.has(other.key) ? (
-                      <span className="cloud-hint" data-testid="vs-store-open">
-                        open
-                      </span>
-                    ) : forgetting === other.key ? (
-                      <>
-                        <button
-                          className="modal-btn is-danger-solid"
-                          data-testid="vs-forget-yes"
-                          disabled={busy}
-                          onClick={() =>
-                            void act(async () => {
-                              await store.forget(other.key);
-                              setForgetting(null);
-                              await load();
-                            })
-                          }
-                        >
-                          Forget
-                        </button>
-                        <button className="modal-btn" data-testid="vs-forget-cancel" onClick={() => setForgetting(null)}>
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        className="modal-btn"
-                        data-testid="vs-forget"
-                        onClick={() => {
-                          setError(null);
-                          setForgetting(other.key);
-                        }}
-                      >
-                        Forget
-                      </button>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {forgetting && (
-            <p className="cloud-hint" data-testid="vs-forget-warn">
-              Forgetting deletes that folder's history for good. The folder itself is never touched.
-            </p>
-          )}
-          {error && (
-            <div className="modal-error" data-testid="vs-error">
-              {error}
-            </div>
-          )}
+          <VersionsBody {...body} />
         </div>
       </div>
     </div>

@@ -11,9 +11,8 @@
 // requests are capped a day, and a request it refuses has been counted
 // already.
 //
-// So is every request Cloudflare cut off before the worker could answer (on
-// Workers Free, past 10 ms of CPU), and the domain is told (`x-doklin-cut`),
-// for the Cloud panel. One that is safe to send twice — a read, and the
+// A request Cloudflare cut off before the worker could answer (on Workers
+// Free, past 10 ms of CPU) that is safe to send twice — a read, and the
 // changes the worker answers sent again as it answered them once (`again`) —
 // is sent again after a pause, three times at most, saying so
 // (`x-doklin-again: 1`), as doklin does (cli/src/http.rs).
@@ -28,15 +27,11 @@ import { version as RELEASE } from "../../package.json";
 /** Where this browser keeps its device id: what presence, leases and the
  *  Devices list know it by. One per browser, shared by its tabs. */
 const DEVICE_KEY = "doklin:web:device";
-/** Today's requests and this week's cut-offs: `{ day, sent, told, cut }`.
- *  Shared by this browser's tabs. */
+/** Today's requests: `{ day, sent, told }`. Shared by this browser's tabs. */
 const USED_KEY = "doklin:web:used";
 /** How often a request carries the count (`x-doklin-used`): `REPORT_EVERY_MS`, pace.rs. */
 const REPORT_EVERY_MS = 15 * 60 * 1000;
 const DAY_MS = 86_400_000;
-/** How many UTC days of cut-offs are kept and reported: today and the six
- *  before (`CUT_OFF_DAYS`, cloud-worker/src/limits.ts). Change all. */
-const CUT_OFF_DAYS = 7;
 /** The pauses before a request Cloudflare cut off is sent again
  *  (`CUT_OFF_PAUSES`, cli/src/http.rs). */
 const CUT_OFF_PAUSES_MS = [1000, 2000, 4000];
@@ -93,9 +88,7 @@ export function deviceName(): string {
   return system ? `${browser} on ${system}` : browser;
 }
 
-/** `cut` is this browser's requests Cloudflare cut off, by UTC day: the
- *  last week's, kept across days. */
-type Used = { day: number; sent: number; told: number; cut: Record<string, number> };
+type Used = { day: number; sent: number; told: number };
 
 function readUsed(now: number): Used {
   const day = Math.floor(now / DAY_MS);
@@ -105,24 +98,10 @@ function readUsed(now: number): Used {
   } catch {
     // unreadable: the day starts over
   }
-  const cut: Record<string, number> = {};
-  for (const [d, n] of Object.entries(u?.cut ?? {})) {
-    const at = Number(d);
-    if (Number.isInteger(at) && at <= day && at + CUT_OFF_DAYS > day && Number.isInteger(n) && n > 0) cut[d] = n;
-  }
   if (u && u.day === day && typeof u.sent === "number" && typeof u.told === "number") {
-    return { day, sent: u.sent, told: u.told, cut };
+    return { day, sent: u.sent, told: u.told };
   }
-  return { day, sent: 0, told: 0, cut };
-}
-
-/** One more of this browser's requests cut off by Cloudflare. The next
- *  request says so at once, not in 15 minutes. */
-function countCutOff(now: number): void {
-  const used = readUsed(now);
-  used.cut[used.day] = (used.cut[used.day] ?? 0) + 1;
-  used.told = 0;
-  store(USED_KEY, JSON.stringify(used));
+  return { day, sent: 0, told: 0 };
 }
 
 /** This browser's requests to the domain today (UTC day). */
@@ -230,13 +209,12 @@ const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** One request to the worker. The answer is returned whatever its status;
  *  `Unreachable` is thrown when there is none. One Cloudflare cut off is
- *  counted, and sent again after a pause when it is safe to (`Ask.again`). */
+ *  sent again after a pause when it is safe to (`Ask.again`). */
 export async function send(method: string, path: string, ask: Ask = {}): Promise<Response> {
   const again = !ask.keepalive && (ask.again ?? (method === "GET" || method === "HEAD"));
   for (let times = 1; ; times++) {
     const res = await sendOnce(method, path, ask, times > 1);
     if (!(await isCutOff(res))) return res;
-    countCutOff(Date.now());
     const wait = CUT_OFF_PAUSES_MS[times - 1];
     if (!again || wait === undefined) {
       cutShort.set(res, { times, again });
@@ -260,8 +238,6 @@ function counted(ask: Pick<Ask, "headers" | "sayRelease">, again: boolean): Reco
   };
   if (now - used.told >= REPORT_EVERY_MS) {
     headers["x-doklin-used"] = String(used.sent);
-    const cut = Object.entries(used.cut).map(([day, n]) => `${day}:${n}`);
-    if (cut.length > 0) headers["x-doklin-cut"] = cut.join(",");
     used.told = now;
   }
   store(USED_KEY, JSON.stringify(used));

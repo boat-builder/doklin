@@ -785,11 +785,11 @@ await page.evaluate(() => {
   window.__setStatuses([{ ...s, public: [page("notes", "Library/notes.md"), page("third", "My files/third.md")] }]);
 });
 await tid("sync-status").click();
-await poll(async () => (await tid("published-pages").count()) === 1);
-await tid("published-pages").click();
+await poll(async () => (await tid("cloud-page-pages").count()) === 1);
+await tid("cloud-page-pages").click();
 await poll(async () => (await tid("published-elsewhere-row").count()) === 1);
 const elsewhere = await tid("published-elsewhere-row").innerText();
-const elsewhereNote = await dialog("Published pages").innerText();
+const elsewhereNote = await page.locator('[data-page="pages"]').innerText();
 const homeButtons = await tid("published-home").count();
 await tid("published-takedown").click();
 await tid("published-takedown-yes").click();
@@ -805,7 +805,7 @@ step(
   elsewhere.replace(/\n/g, " "),
 );
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("Published pages").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 
 /* 13 — empty space is the list it is in. A right-click in My files' makes
        things there and offers its history; under Shared with me nothing is

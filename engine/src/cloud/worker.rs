@@ -78,7 +78,7 @@ struct Left {
     left: u64,
 }
 
-/// Where an update is, for the Cloud panel: `cloud-progress` with
+/// Where an update is, for the Cloud window's Worker page: `cloud-progress` with
 /// `kind: "worker"` and the step under way — `files`, `stage`, `check`,
 /// `switch` — `done` of `total`, which is the files and the three steps after.
 fn progress(events: &dyn Events, root: &str, step: &str, done: usize, total: usize) {
@@ -186,7 +186,7 @@ pub(crate) async fn update(remote: &HttpRemote, root: &str, events: &dyn Events,
     again(patience, || remote.worker_status()).await
 }
 
-/// A failure as the Cloud panel says it.
+/// A failure as the Worker page says it.
 pub(crate) fn describe(domain: &str, e: StepFailure) -> String {
     match e {
         StepFailure::Said(said) => said,

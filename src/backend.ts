@@ -772,7 +772,7 @@ export interface Drive {
   removeThread(root: string, space: string, thread: string): Promise<void>;
 
   /** What the Drive holds, by state, by section and by who uploaded: the
-   *  superadmin's (`workspace.manage`), for the Cloud panel. */
+   *  superadmin's (`workspace.manage`), for the Cloud window's Drive storage. */
   storage(root: string): Promise<DriveStorage>;
   /** Set the Drive's limits, either or both, in bytes: the superadmin's.
    *  Answers the limits as they are now; outside their bounds it throws

@@ -202,7 +202,7 @@ final class PeopleUITests: UITestCase {
         // Cloudflare connected once — a token Cloudflare won't place for it
         // is refused in words. (The harness reaches neither GitHub nor
         // Cloudflare.)
-        open("Update the worker")
+        open("Worker")
         let version = expect(marked("worker-version"), "what the worker runs")
         XCTAssertTrue(version.label.hasPrefix("v"), version.label)
         expect(words("be read from GitHub"), "no release to read from the harness")

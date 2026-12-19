@@ -90,12 +90,11 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 23;
+const D1_SCHEMA = 24;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
   "agents",
-  "cut_offs",
   "drive_comments",
   "drive_files",
   "drive_folders",
@@ -139,8 +138,7 @@ const D1_TABLES = [
 ];
 
 /** The numbers of the two plans (cloud-worker/src/limits.ts), as the plan
- *  fixes them. `fleetToday`, `cutOffsToday` and `cutOffsWeek` are whatever
- *  was reported (`reported`). */
+ *  fixes them. `fleetToday` is whatever was reported (`reported`). */
 /** What the Drive takes until the superadmin sets it (limits.ts). */
 const DRIVE_DEFAULTS = { maxFileBytes: 10_000_000_000, capBytes: 100_000_000_000, partBytes: 50_000_000 };
 const FREE_LIMITS = {
@@ -168,8 +166,8 @@ const PAID_LIMITS = {
   drive: DRIVE_DEFAULTS,
 };
 /** `limits` without what was reported, and what was. */
-const reported = ({ fleetToday, cutOffsToday, cutOffsWeek, ...plan }) => ({ plan, counts: { fleetToday, cutOffsToday, cutOffsWeek } });
-const NOTHING_SAID = { fleetToday: null, cutOffsToday: null, cutOffsWeek: null };
+const reported = ({ fleetToday, ...plan }) => ({ plan, counts: { fleetToday } });
+const NOTHING_SAID = { fleetToday: null };
 
 /** The test database, failing every statement that matches `pattern` — what
  *  the best-effort parts of a request do when D1 errors past the sign-in. */
@@ -339,7 +337,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(
     db.tables(),
     D1_TABLES,
-    "people and the superadmin, who is here, what they hold, what they are told and which of their phones are, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, the moves noted and the cut-offs reported, and the runner's own anchor",
+    "people and the superadmin, who is here, what they hold, what they are told and which of their phones are, the credentials taken away, the keys spent, agents and theirs, the search mirror, the plan and what was spent today, the moves noted, and the runner's own anchor",
   );
   assert.equal(db.value("SELECT schema_version FROM meta WHERE key = 'schema'"), D1_SCHEMA);
   assert.equal(db.rows("SELECT * FROM meta").length, 1, "one row, and re-running never adds another");
@@ -351,7 +349,7 @@ await test("d1: a fresh database migrates itself, once per isolate", async () =>
   assert.deepEqual(db.queries, [], "a migrated isolate's probe asks the database nothing");
 });
 
-await test("d1: a database at schema 9 takes steps 10 to 17 — settings, usage, links, tags, notifications, push_devices, moves and cut_offs made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
+await test("d1: a database at schema 9 takes steps 10 to 17 — settings, usage, links, tags, notifications, push_devices and moves made, presence made again with until, spaces given where each sits and when it was deleted, everything else kept", async () => {
   const at9 = new FakeD1();
   const probe = (isolate) =>
     isolate.fetch(new Request("https://nine.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
@@ -399,6 +397,24 @@ await test("d1: a database at schema 9 takes steps 10 to 17 — settings, usage,
   at9.run("UPDATE meta SET schema_version = 12 WHERE key = 'schema'");
   assert.equal((await (await probe(await anotherIsolate("nine-c"))).json()).d1, D1_SCHEMA);
   assert.equal(at9.rows("PRAGMA table_info(spaces)").filter((c) => c.name === "parent" || c.name === "deleted_at").length, 2);
+});
+
+await test("d1: a database at schema 23 drops cut_offs, what clients once reported of their requests Cloudflare cut off, and keeps the rest", async () => {
+  const at23 = new FakeD1();
+  const probe = (isolate) =>
+    isolate.fetch(new Request("https://twentythree.example.com/api/meta", { headers: { authorization: `Bearer ${KEY}` } }), {
+      OWNER_TOKEN: KEY,
+      DATA: new FakeR2(),
+      DB: at23,
+    });
+  assert.equal((await (await probe(await anotherIsolate("twentythree-a"))).json()).d1, D1_SCHEMA);
+  at23.run("CREATE TABLE cut_offs (who TEXT NOT NULL, day INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (who, day))");
+  at23.run("INSERT INTO cut_offs (who, day, count) VALUES ('t-1', 1, 3)");
+  at23.run("INSERT INTO usage (who, day, requests, at) VALUES ('t-1', 1, 40, 1)");
+  at23.run("UPDATE meta SET schema_version = 23 WHERE key = 'schema'");
+  assert.equal((await (await probe(await anotherIsolate("twentythree-b"))).json()).d1, D1_SCHEMA);
+  assert.deepEqual(at23.tables(), D1_TABLES, "cut_offs is gone");
+  assert.equal(at23.value("SELECT requests FROM usage WHERE who = 't-1'"), 40, "what was spent is kept");
 });
 
 await test("d1: a database at schema 15 moves what each mirror row was read from onto the row — nothing is read again, and the map of every row goes", async () => {
@@ -8880,50 +8896,6 @@ await test("usage: x-doklin-used is the caller's own count of today — one row 
   // A bearer nobody holds reports nothing.
   await call("/api/poll", { token: "nobody", headers: used(999) });
   assert.equal(db.value("SELECT COUNT(*) FROM usage"), 3);
-});
-
-await test("cut-offs: x-doklin-cut is the caller's own count of its requests Cloudflare cut off, by UTC day — a row a credential and day, replaced, never added to, kept a week — and cutOffsToday and cutOffsWeek are everyone's sums; one that says nothing countable is ignored", async () => {
-  db.run("DELETE FROM cut_offs");
-  const bot = await addAgent("Cut short", ["read"]);
-  const ownerTid = await tokenIdOf(OWNER);
-  const botTid = db.value("SELECT id FROM agent_tokens WHERE agent_id = ?", bot.id);
-  const cut = (raw) => ({ "x-doklin-cut": raw });
-  const counts = (limits) => [limits.cutOffsToday, limits.cutOffsWeek];
-
-  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [0, 0], "none reported: none");
-  const first = await call("/api/poll", { token: OWNER, headers: cut(`${TODAY}:3,${TODAY - 2}:1`) });
-  assert.equal(first.status, 200);
-  assert.deepEqual(db.rows("SELECT who, day, count FROM cut_offs ORDER BY day"), [
-    { who: ownerTid, day: TODAY - 2, count: 1 },
-    { who: ownerTid, day: TODAY, count: 3 },
-  ]);
-  assert.deepEqual(counts(first.json.limits), [3, 4], "today's, and the week's with it");
-  const agentMe = await as(bot)("/api/agent/me", { headers: cut(`${TODAY}:2`) });
-  assert.deepEqual(counts(agentMe.json.limits), [5, 6], "a device's and an agent machine's, together");
-  assert.equal(db.value("SELECT count FROM cut_offs WHERE who = ?", botTid), 2);
-
-  // A report replaces the last one for its day, and is said again as often as it likes.
-  await call("/api/poll", { token: OWNER, headers: cut(`${TODAY}:4,${TODAY - 2}:1`) });
-  await call("/api/poll", { token: OWNER, headers: cut(`${TODAY}:4,${TODAY - 2}:1`) });
-  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [6, 7]);
-
-  // A day outside the week, or one still to come, is not counted.
-  await call("/api/poll", { token: OWNER, headers: cut(`${TODAY - 7}:9,${TODAY + 1}:9`) });
-  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [6, 7]);
-  // Not a count: ignored, and the request answered as ever.
-  for (const bad of ["lots", `${TODAY}`, `${TODAY}:-1`, `${TODAY}:1.5`, `${TODAY}:1:2`, `x:${TODAY}`, `${TODAY}:1234567`]) {
-    const res = await call("/api/poll", { token: OWNER, headers: cut(bad) });
-    assert.equal(res.status, 200, bad);
-  }
-  assert.deepEqual(counts((await call("/api/poll", { token: OWNER })).json.limits), [6, 7]);
-
-  // Past the week a row goes, with the next report.
-  db.run("INSERT INTO cut_offs (who, day, count) VALUES ('t-long-ago', ?, 50)", TODAY - 8);
-  await as(bot)("/api/agent/me", { headers: cut(`${TODAY}:2`) });
-  assert.equal(db.value("SELECT COUNT(*) FROM cut_offs WHERE who = 't-long-ago'"), 0);
-  // A bearer nobody holds reports nothing.
-  await call("/api/poll", { token: "nobody", headers: cut(`${TODAY}:99`) });
-  assert.equal(db.value("SELECT COUNT(*) FROM cut_offs"), 3);
 });
 
 /** A rate-limit binding that lets `n` requests a key through: the shape of

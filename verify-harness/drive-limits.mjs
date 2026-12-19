@@ -1,14 +1,15 @@
 // Drives the REAL App's surfaces for the day's Cloudflare limits (cloud.html
 // boots <App/> over the scripted fake engine): the sidebar footer's words
-// for each mode and for the two new phases, the Cloud panel's cards — this
-// Mac's own wait with Send them now and what it says after, everyone's wait
-// with no button (and, for the superadmin, the line pointing at the plan),
-// the slow mode, the used-up day — the quiet line of today's requests, the
-// plan row (the superadmin's control behind a confirmation, plain words for
-// everyone else), the switch for phones whose app is closed (the
-// superadmin's too), the many-new-documents question on a notice and in the
-// panel with both answers, and the greyed row of a file that stays on this
-// Mac. `PORT` picks the vite server (default 1420).
+// for each mode and for the two new phases, the Cloud window's Sync page —
+// this Mac's own wait with Send them now and what it says after, everyone's
+// wait with no button (and, for the superadmin, the link to the plan), the
+// slow mode, the used-up day — Cloudflare usage's plan card (the superadmin's
+// control behind a confirmation, plain words for the owners, nothing for a
+// member) with the quiet line of today's requests, the Notifications page's
+// switch for phones whose app is closed (the superadmin's too), the
+// many-new-documents question on a notice and on the Sync page with both
+// answers, and the greyed row of a file that stays on this Mac. `PORT` picks
+// the vite server (default 1420).
 import { chromium } from "playwright";
 
 import { existsSync, mkdirSync } from "node:fs";
@@ -67,7 +68,7 @@ const RESUMES = (() => {
 const CLOCK = await page.evaluate((ms) => new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" }), RESUMES);
 const n = (x) => x.toLocaleString();
 
-const NORMAL = { mode: "normal", cause: null, today: 1240, fleetToday: 8900, cap: 100000, plan: "free", resumesAt: null, waiting: 0, liftable: false, lifted: false, cutOffsToday: 0, cutOffsWeek: 0 };
+const NORMAL = { mode: "normal", cause: null, today: 1240, fleetToday: 8900, cap: 100000, plan: "free", resumesAt: null, waiting: 0, liftable: false, lifted: false };
 const status = (over = {}, usage = {}) => ({
   root: "/docs",
   domain: "notes.example.com",
@@ -110,6 +111,11 @@ const closePanel = async () => {
   await page.keyboard.press("Escape");
   await poll(async () => (await dialog("Cloud").count()) === 0);
 };
+/** One of the window's pages, from its rail. */
+const toPage = async (name) => {
+  await tid(`cloud-page-${name}`).click();
+  await poll(async () => (await tid(`cloud-page-${name}`).getAttribute("aria-current")) === "page");
+};
 
 /* 1 — a file Doklin does not sync: its greyed row says so once the workspace
    is connected — which moves the folder's files into Library (the engine's
@@ -136,7 +142,7 @@ step(
   `${rowBefore} / ${rowAfter}`,
 );
 
-/* 2 — this Mac's own wait: the footer, then the panel's card and Send them now */
+/* 2 — this Mac's own wait: the footer, then the Sync page's card and Send them now */
 await setStatuses([status({}, { mode: "bulk-waits", cause: "device", resumesAt: RESUMES, waiting: 412, liftable: true })]);
 await poll(async () => (await tid("sync-status").getAttribute("data-usage")) === "waits");
 const waitsFooter = await footer();
@@ -166,10 +172,13 @@ await setStatuses([status({}, { mode: "bulk-waits", cause: "device", resumesAt: 
 await openPanel();
 await poll(async () => (await tid("usage-waits").count()) === 1);
 const waitsCard = await text("usage-waits");
-const usageLine = await text("usage-line");
 await dialog("Cloud").screenshot({ path: SHOTS + "limits-02-panel-waits.png" });
+await toPage("usage");
+await poll(async () => (await tid("usage-line").count()) === 1);
+const usageLine = await text("usage-line");
+await toPage("sync");
 step(
-  "panel: this Mac's share is spent, the rest go out after <05:30>, Send them now; the quiet line of today's requests",
+  "Sync page: this Mac's share is spent, the rest go out after <05:30>, Send them now; Cloudflare usage: the quiet line of today's requests",
   waitsCard.includes(`412 changes wait until ${CLOCK}`) &&
     waitsCard.includes("This Mac has sent its share of big changes for today.") &&
     waitsCard.includes(`The rest go out after ${CLOCK}, so nothing else on this workspace slows down.`) &&
@@ -200,26 +209,41 @@ step(
   `${sendingCard} / ${sendingFooter.text} (${sendingFooter.tone})`,
 );
 
-/* 3 — everyone's wait: no button; the superadmin is pointed at the plan, a member is not */
+/* 3 — everyone's wait: no button; the superadmin is pointed at the plan, a
+   member is not; an owner reads the plan on Cloudflare usage, a member has no
+   such page */
 await setStatuses([status({}, { mode: "bulk-waits", cause: "fleet", resumesAt: RESUMES, waiting: 30, fleetToday: 61000 })]);
 await poll(async () => (await tid("usage-waits").getAttribute("data-cause")) === "fleet");
 const fleetAdmin = await text("usage-waits");
 const adminLift = await tid("lift-wait").count();
+// The link goes to the plan, on Cloudflare usage.
+await tid("sync-to-plan").click();
+await poll(async () => (await tid("plan-free").count()) === 1);
+const linkedToPlan = (await tid("cloud-page-usage").getAttribute("aria-current")) === "page";
+await toPage("sync");
+const OWNER_CAN = [...MEMBER_CAN, "usage.see"];
+await setStatuses([status({ can: OWNER_CAN, me: "Cy", meId: "m-cy" }, { mode: "bulk-waits", cause: "fleet", resumesAt: RESUMES, waiting: 30, fleetToday: 61000 })]);
+await toPage("usage");
+await poll(async () => (await tid("plan-value").count()) === 1);
+const ownerPlan = await text("plan-row");
+const ownerSwitch = await tid("plan-free").count();
+await toPage("sync");
 await setStatuses([status({ can: MEMBER_CAN, me: "Bob", meId: "m-bob" }, { mode: "bulk-waits", cause: "fleet", resumesAt: RESUMES, waiting: 30, fleetToday: 61000 })]);
-await poll(async () => (await tid("plan-free").count()) === 0);
+await poll(async () => (await tid("cloud-page-usage").count()) === 0);
 const fleetMember = await text("usage-waits");
-const memberPlan = await text("plan-row");
 await dialog("Cloud").screenshot({ path: SHOTS + "limits-03-panel-fleet-member.png" });
 step(
-  "everyone's wait: same words with 'Everyone on this workspace together…', no button; the plan pointer for the superadmin only; a member reads the plan",
+  "everyone's wait: same words with 'Everyone on this workspace together…', no button; the link to the plan for the superadmin only; an owner reads the plan, a member has no Cloudflare usage",
   fleetAdmin.includes("30 changes wait until") &&
     fleetAdmin.includes("Everyone on this workspace together is near today’s Cloudflare limit.") &&
-    fleetAdmin.includes("say so under Cloudflare plan below") &&
+    fleetAdmin.includes("say so under Cloudflare usage and these limits lift") &&
+    linkedToPlan &&
     adminLift === 0 &&
-    !fleetMember.includes("Cloudflare plan below") &&
+    !fleetMember.includes("Cloudflare usage") &&
     (await tid("lift-wait").count()) === 0 &&
-    memberPlan === "Cloudflare plan:Free",
-  `${fleetMember} | ${memberPlan}`,
+    ownerPlan === "Cloudflare planFree" &&
+    ownerSwitch === 0,
+  `${fleetMember} | ${ownerPlan}`,
 );
 
 /* 4 — slow: the footer's few words and the panel's sentence */
@@ -230,7 +254,7 @@ await holds(async () => (await tid("sync-status").getAttribute("data-usage")) ==
 const slowFooter = await footer();
 const slowLine = await text("usage-slow");
 step(
-  "slow: 'Sync is slower today' in the footer; the panel says edits still go out, about once a minute",
+  "slow: 'Sync is slower today' in the footer; the Sync page says edits still go out, about once a minute",
   slowFooter.text === "Sync is slower today" &&
     slowFooter.tone === "is-warn" &&
     slowLine === "Sync is slower for the rest of today to stay inside Cloudflare’s free requests — edits still go out, about once a minute.",
@@ -247,18 +271,21 @@ const limitedPhase = await text("phase-text");
 const limitedLine = await text("limited");
 await dialog("Cloud").screenshot({ path: SHOTS + "limits-04-panel-limited.png" });
 step(
-  "limited: footer 'Cloudflare's requests are used up until <05:30>' in amber; the panel's phase line, amber dot and the engine's sentence",
+  "limited: footer 'Cloudflare's requests are used up until <05:30>' in amber; the Sync page's phase line, amber dot and the engine's sentence",
   limitedFooter.text === `Cloudflare’s requests are used up until ${CLOCK}` &&
     limitedFooter.tone === "is-warn" &&
     limitedPhase === `Cloudflare’s requests are used up until ${CLOCK}` &&
-    (await page.locator(".cloud-dot.phase-limited").count()) === 1 &&
+    (await tid("phase-row").locator(".cloud-dot.phase-limited").count()) === 1 &&
+    (await tid("cloud-page-sync").locator(".cloud-dot.phase-limited").count()) === 1 &&
     limitedLine.startsWith(LIMITED) &&
     limitedLine.includes("Workers Paid lifts it within half an hour"),
   `${limitedFooter.text} | ${limitedLine}`,
 );
 
-/* 6 — the plan row: the superadmin's, behind a confirmation */
+/* 6 — the plan, on Cloudflare usage: the superadmin's, behind a confirmation */
 await setStatuses([status()]);
+await poll(async () => (await tid("cloud-page-usage").count()) === 1);
+await toPage("usage");
 await poll(async () => (await tid("plan-free").count()) === 1);
 const freeActive = (await tid("plan-free").getAttribute("aria-checked")) === "true";
 await tid("plan-paid").click();
@@ -284,15 +311,16 @@ step(
   `${confirmText} | ${paidLine}`,
 );
 
-/* 6b — phones: whether the domain tells them while their app is closed is
-   the superadmin's switch, and plain words for everyone else */
-const pushOnFirst = (await tid("push-on").getAttribute("aria-checked")) === "true";
+/* 6b — phones, on the Notifications page: whether the domain tells them
+   while their app is closed is the superadmin's switch, and plain words for
+   everyone else */
+await toPage("notify");
+await poll(async () => (await tid("push-switch").count()) === 1);
+const pushOnFirst = (await tid("push-switch").getAttribute("aria-checked")) === "true";
 const pushHintOn = await text("push-hint");
-await tid("push-on").click();
-const saidAgain = (await calls("cloud_set_workspace_push")).length;
-await tid("push-off").click();
+await tid("push-switch").click();
 await poll(async () => (await calls("cloud_set_workspace_push")).length === 1);
-await poll(async () => (await tid("push-off").getAttribute("aria-checked")) === "true");
+await poll(async () => (await tid("push-switch").getAttribute("aria-checked")) === "false");
 const pushCall = (await calls("cloud_set_workspace_push"))[0].args;
 await dialog("Cloud").screenshot({ path: SHOTS + "limits-06-push-off.png" });
 // Somebody who cannot change it reads what it is, and whose it is to change.
@@ -300,16 +328,16 @@ await setStatuses([status({ can: MEMBER_CAN, me: "Bob", meId: "m-bob", push: { o
 await poll(async () => (await tid("push-value").count()) === 1);
 const pushValue = await text("push-value");
 const pushHintOff = await text("push-hint");
-const noSwitch = (await tid("push-off").count()) === 0;
+const noSwitch = (await tid("push-switch").count()) === 0;
 // A worker from before the switch says nothing of it: no row.
 await setStatuses([status({ push: { on: null, signedUp: false } })]);
 const noRow = await holds(async () => (await tid("push-row").count()) === 0);
 step(
-  "phones: On / Off for the superadmin, cloud_set_workspace_push {root, on}, and what is on is not said again; everyone else reads it and whom to ask; a worker without it has no row",
+  "phones: a switch for the superadmin, cloud_set_workspace_push {root, on}, for everyone in the workspace; everyone else reads it and whom to ask; a worker without it has no row",
   pushOnFirst &&
+    pushHintOn.startsWith("For everyone in docs. ") &&
     pushHintOn.includes("sealed for the device it goes to") &&
     pushHintOn.includes("push.doklin.cc") &&
-    saidAgain === 0 &&
     pushCall.root === "/docs" &&
     pushCall.on === false &&
     pushValue === "Off" &&
@@ -399,25 +427,6 @@ step(
     (await calls("cloud_confirm_adds"))[2].args.sync === true &&
     noEventCard === "300 new documents appeared. Sync them?",
   `${manyToast} | ${noEventCard}`,
-);
-
-/* 9 — requests Cloudflare cut off: everyone's, today and this week, in the
-   panel only in a week that had some */
-await setStatuses([status()]);
-await openPanel();
-await poll(async () => (await tid("usage-line").count()) === 1);
-const noneShown = (await tid("cut-off-line").count()) === 0;
-await setStatuses([status({}, { cutOffsToday: 2, cutOffsWeek: 1240 })]);
-await poll(async () => (await tid("cut-off-line").count()) === 1);
-const cutLine = await text("cut-off-line");
-await dialog("Cloud").screenshot({ path: SHOTS + "limits-09-cut-offs.png" });
-await setStatuses([status({}, { cutOffsToday: null, cutOffsWeek: null })]);
-const unsaid = await holds(async () => (await tid("cut-off-line").count()) === 0);
-await closePanel();
-step(
-  "panel: 'Cut off by Cloudflare: 2 today, 1,240 in the last 7 days' only in a week that had some, and not when the domain could not say",
-  noneShown && cutLine === `Cut off by Cloudflare: 2 today, ${n(1240)} in the last 7 days` && unsaid,
-  cutLine,
 );
 
 await browser.close();

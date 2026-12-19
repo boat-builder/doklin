@@ -156,12 +156,13 @@ enum Route: Hashable {
     case hereNow
     case publishedPages
     case tags
-    /// Update the worker (`WorkerUpdateView`), the superadmin's.
+    /// The domain's worker and its update (`WorkerUpdateView`), the superadmin's.
     case worker
     /// Cloudflare usage (`UsageView`), the superadmin's and the owners'.
     case usage
-    /// The Drive's limits (`DriveLimitsView`), the superadmin's.
-    case driveLimits
+    /// Drive storage (`DriveStorageView`): what the Drive holds and its
+    /// limits, the superadmin's.
+    case driveStorage
     /// A screen of the Drive: a folder, Shared with me, Recently deleted.
     case drive(DriveSpot)
 }

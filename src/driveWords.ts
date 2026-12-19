@@ -865,11 +865,11 @@ export const SEARCH_OFFLINE = "Drive files can't be searched offline.";
 
 /* The end of the block the iPhone says too. */
 
-/* ---------- The Cloud panel ---------- */
+/* ---------- The Cloud window's Drive storage ---------- */
 
-// The Drive's part of the Cloud panel, the superadmin's (docs/drive.md,
-// *What the apps show*): the Mac's and the browser's. The iPhone says its
-// own in Settings.
+// The Cloud window's Drive storage page, the superadmin's (docs/drive.md,
+// *What the apps show*): the Mac's and the browser's. The iPhone's Settings
+// has a Drive storage screen of its own (`DriveWords.storageTitle`).
 
 const GB = 1_000_000_000;
 const count = (n: number): string => n.toLocaleString("en-US");
@@ -879,7 +879,8 @@ const count = (n: number): string => n.toLocaleString("en-US");
 export const storedWords = (n: number): string =>
   n >= GB ? `${count(Math.round(n / (GB / 10)) / 10)} GB` : sizeWords(n);
 
-export const STORAGE_TITLE = "Drive";
+/** The page's name, the iPhone's screen's too (`DriveWords.storageTitle`): change both. */
+export const STORAGE_TITLE = "Drive storage";
 /** Under the big number: "of 100 GB used". */
 export const storageOf = (capBytes: number): string => `of ${storedWords(capBytes)} used`;
 export const STATE_CURRENT = "Current versions";
@@ -891,6 +892,8 @@ export const storageBarLabel = (parts: { label: string; bytes: number }[]): stri
   parts.map((p) => `${storedWords(p.bytes)} ${p.label.toLowerCase()}`).join(", ");
 export const STORAGE_KEPT = `Every version is kept. Deleted files leave on their own after ${KEPT_DAYS} days.`;
 export const STORAGE_READING = "Reading what the Drive holds…";
+/** A worker from before the Drive has none to show. */
+export const STORAGE_NEEDS_WORKER = "This domain’s worker is from before the Drive. Update it on the Worker page, and the Drive shows here.";
 
 export const BY_SECTION = "By section";
 export const BY_PERSON = "By who uploaded";

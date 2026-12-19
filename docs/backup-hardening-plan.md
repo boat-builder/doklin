@@ -88,7 +88,7 @@ What can erase history today:
   - Today the sweep only logs unreadable snapshots (`eprintln!`), and it
     silently leaves referenced blobs that no Mac could put back.
   - Add both counts to `VersionsMirror` (`engine/src/cloud/status.rs` ⇄
-    `src/cloud.ts`), and show them in the Cloud panel when they aren't zero.
+    `src/cloud.ts`), and show them on the Cloud window's Version history page when they aren't zero.
   - Done when: a test removes a referenced blob that no store holds and the
     status reports it.
 

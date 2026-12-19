@@ -1,6 +1,7 @@
 // What the day's Cloudflare limits do to a workspace's sync, and the
-// many-new-documents question, in the Mac's words (the Cloud panel's and the
-// footer tooltip's — `waitWords`, `usageWords`, src/cloud.ts) — change both.
+// many-new-documents question, in the Mac's words (the Cloud window's and the
+// footer tooltip's — `waitWords`, `usageLine`, `planNote`, src/cloud.ts) —
+// change both.
 // The sync line spans the screen, so it keeps the whole words the Mac's
 // footer shortens. Every number is the engine's (`CloudStatus.usage`, from
 // the domain's `limits`); none is typed here.
@@ -65,24 +66,31 @@ public enum LimitWords {
         return "This \(device) has sent its share of big changes for today. The rest go out \(after), so nothing else on this workspace slows down."
     }
 
-    /// What the settings call requests Cloudflare cut off, beside how many
-    /// (`cutOffs`): the Mac's Cloud panel line, "Cut off by Cloudflare: 2
-    /// today, 9 in the last 7 days" (`cutOffLine`, src/cloud.ts) — change both.
-    public static let cutOffsLabel = "Cut off by Cloudflare"
-
-    /// How many: "2 today, 9 in the last 7 days". None in a week with none,
-    /// or when the domain could not say.
-    public static func cutOffs(_ usage: CloudUsage, locale: Locale = .current) -> String? {
-        guard let week = usage.cutOffsWeek, week > 0 else { return nil }
-        return "\(count(usage.cutOffsToday ?? 0, locale: locale)) today, \(count(week, locale: locale)) in the last 7 days"
-    }
-
     /// What a plan is called: `Free`, `Workers Paid`.
     public static func plan(_ plan: CloudPlan) -> String {
         switch plan {
         case .free: return "Free"
         case .paid: return "Workers Paid"
         }
+    }
+
+    /// What the plan means for sync, under it on Cloudflare usage (`planNote`,
+    /// src/cloud.ts — change both).
+    public static func planNote(_ plan: CloudPlan?) -> String {
+        plan == .paid
+            ? "Workers Paid lifts the daily limits; the worker still slows a device that loops."
+            : "Doklin paces sync to stay inside Cloudflare’s free daily allowances. Workers Paid lifts the daily limits."
+    }
+
+    /// The quiet line under the plan: "This iPhone today: 1,240 requests ·
+    /// everyone ≈ 8,900 of 100,000". A number the domain could not give is
+    /// left out (`usageLine`, src/cloud.ts — change both). `device`: `iPhone`,
+    /// `iPad`.
+    public static func usageLine(_ usage: CloudUsage, device: String, locale: Locale = .current) -> String {
+        let mine = "This \(device) today: \(count(usage.today, locale: locale)) \(usage.today == 1 ? "request" : "requests")"
+        guard let fleet = usage.fleetToday else { return mine }
+        let of = usage.cap.map { " of \(count($0, locale: locale))" } ?? ""
+        return "\(mine) · everyone ≈ \(count(fleet, locale: locale))\(of)"
     }
 
     /// What changes when the workspace's plan becomes `plan`, asked first.

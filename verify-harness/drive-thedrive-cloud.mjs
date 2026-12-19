@@ -1,10 +1,11 @@
-// Drives the Drive's part of the Cloud panel in Chromium (cloud.html boots
+// Drives the Cloud window's Drive storage page in Chromium (cloud.html boots
 // <App/> over an IPC stub; its `__cloud.drive` scripts the Drive's answers):
 // the storage view's three cards for the superadmin, a failed read and Try
 // again, the limits (only what changed is sent, in whole bytes; the worker's
-// sentence on a refusal), the bucket lock's prompt, the wipe's sentence about
-// a lock, the teardown's words when a lock held Drive files, and nothing of
-// it for a member or on a workspace without a Drive. Light and dark.
+// sentence on a refusal), the bucket lock's prompt, the links to and from
+// Cloudflare usage, the wipe's sentence about a lock, the teardown's words
+// when a lock held Drive files, the update's sentence on a worker from before
+// the Drive, and no page for a member. Light and dark.
 import { chromium } from "playwright";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 
@@ -123,13 +124,18 @@ const closePanel = async () => {
   await page.locator(".cloud-modal .modal-close").click();
   await poll(async () => (await page.locator(".cloud-modal").count()) === 0);
 };
+/** One of the window's pages, from its rail. */
+const toPage = async (name) => {
+  await tid(`cloud-page-${name}`).click();
+  await poll(async () => (await tid(`cloud-page-${name}`).getAttribute("aria-current")) === "page");
+};
 let tall = false;
 const shot = async (name) => {
-  // The whole panel, not what its scroll shows.
+  // The whole page, not what its scroll shows.
   if (!tall) {
     await page.addStyleTag({
       content:
-        ".cloud-modal{max-height:none !important}.cloud-body{overflow:visible !important}.modal-overlay{position:absolute !important;height:auto !important;min-height:100% !important;align-items:flex-start !important}",
+        ".modal.cloud-window{height:auto !important}.cloud-page-scroll{overflow:visible !important}.modal-overlay{position:absolute !important;height:auto !important;min-height:100% !important;align-items:flex-start !important}",
     });
     tall = true;
   }
@@ -138,22 +144,30 @@ const shot = async (name) => {
 
 await poll(async () => (await page.locator(".milkdown .ProseMirror").count()) === 1);
 
-/* 1 — a workspace with no Drive: nothing of it in the panel */
+/* 1 — a worker from before the Drive: the page says to update it, and reads nothing */
+await setDrive(drive({ state: { state: "needs-worker" } }));
 await setStatuses([status()]);
 await poll(async () => (await tid("sync-status").count()) === 1);
 await openPanel();
-await settle(400);
-step("no Drive: the panel shows nothing of it", (await tid("drive-cloud").count()) === 0 && (await tid("wipe-open").count()) === 1);
+await toPage("drive");
+await poll(async () => (await tid("drive-cloud-none").count()) === 1);
+step(
+  "a worker from before the Drive: Drive storage says to update it on the Worker page, and reads nothing",
+  (await text("drive-cloud-none")).includes("Update it on the Worker page") &&
+    (await tid("drive-cloud").count()) === 0 &&
+    (await calls("cloud_drive_storage")).length === 0,
+  await text("drive-cloud-none"),
+);
 await closePanel();
 
-/* 2 — a member: nothing of it, and the storage view is never asked for */
+/* 2 — a member: no Drive storage page, and the storage view is never asked for */
 await setDrive(drive());
 await setStatuses([status({ can: ["work", "people.see", "devices.own"] })]);
 await openPanel();
 await settle(400);
 step(
-  "a member: no Drive part, no read of the storage view",
-  (await tid("drive-cloud").count()) === 0 && (await calls("cloud_drive_storage")).length === 0,
+  "a member: no Drive storage page, no read of the storage view",
+  (await tid("cloud-page-drive").count()) === 0 && (await tid("drive-cloud").count()) === 0 && (await calls("cloud_drive_storage")).length === 0,
 );
 await closePanel();
 
@@ -161,6 +175,7 @@ await closePanel();
 await setDrive(drive({ storage: "Couldn’t reach notes.example.com." }));
 await setStatuses([status()]);
 await openPanel();
+await toPage("drive");
 await poll(async () => (await tid("drive-cloud-failed").count()) === 1);
 const failed = await text("drive-cloud-failed");
 await setDrive(drive());
@@ -200,7 +215,7 @@ step(
 // StrictMode mounts twice, so the count is not one; it must not grow.
 const reads = (await calls("cloud_drive_storage")).length;
 await settle(1500);
-step("the storage view is read with the panel, never by a timer", reads >= 1 && (await calls("cloud_drive_storage")).length === reads, String(reads));
+step("the storage view is read with the page, never by a timer", reads >= 1 && (await calls("cloud_drive_storage")).length === reads, String(reads));
 await shot("thedrive-cloud-01-light.png");
 
 /* 5 — limits: Save is off until something changes; only that is sent, in bytes */
@@ -255,13 +270,13 @@ await page.evaluate(() => document.documentElement.setAttribute("data-theme", "l
 /* 8 — Lock the bucket → Show me how: the prompt, copied, and back */
 const lock = await text("drive-cloud-lock");
 await tid("drive-lock-show").click();
-await poll(async () => (await dialog("Lock the bucket").count()) === 1);
+await poll(async () => (await tid("drive-lock-step").count()) === 1);
 const lockPrompt = await tid("lock-prompt").textContent();
 await tid("lock-copy").click();
 await poll(async () => (await tid("lock-copy").textContent()).includes("Copied"));
 const clip = await page.evaluate(() => navigator.clipboard.readText());
 await shot("thedrive-cloud-04-lock.png");
-await page.locator(".cloud-modal .modal-buttons .modal-btn", { hasText: "Back" }).click();
+await tid("lock-back").click();
 await poll(async () => (await tid("drive-cloud-lock").count()) === 1);
 step(
   "lock: recommended, Show me how hands over the prompt for this workspace's bucket, Copy prompt copies it, Back returns",
@@ -271,9 +286,60 @@ step(
     clip === lockPrompt,
 );
 
+/* 8b — Drive storage and Cloudflare usage lead to each other */
+// A month of Cloudflare's counts, small: what the usage page draws its Files part from.
+await page.evaluate(() => {
+  const now = Date.now();
+  const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const pair = (n) => ({ domain: n, account: n });
+  const days = [2, 1, 0].map((i) => ({
+    day: ymd(now - i * 86_400_000),
+    requests: pair(1800),
+    cutOff: 0,
+    cpuMedian: 2,
+    cpuSlowest: 18,
+    rowsRead: pair(26000),
+    rowsWritten: pair(1200),
+  }));
+  window.__cloud.usage_ = {
+    error: null,
+    answer: {
+      plan: "free",
+      at: now,
+      days,
+      database: pair(7467008),
+      bucket: pair(86217994),
+      objects: 2708,
+      month: `${ymd(now).slice(0, 7)}-01`,
+      classA: pair(11264),
+      classB: pair(57730),
+      allowances: {
+        requests: { amount: 100_000, per: "day" },
+        rowsRead: { amount: 5_000_000, per: "day" },
+        rowsWritten: { amount: 100_000, per: "day" },
+        database: 500e6,
+        databases: 5e9,
+        bucket: 10e9,
+        classA: 1_000_000,
+        classB: 10_000_000,
+        cpuMs: 10,
+      },
+    },
+  };
+});
+await tid("drive-to-usage").click();
+await poll(async () => (await tid("cloud-page-usage").getAttribute("aria-current")) === "page");
+await poll(async () => (await tid("usage-to-drive").count()) === 1);
+await tid("usage-to-drive").click();
+await poll(async () => (await tid("cloud-page-drive").getAttribute("aria-current")) === "page");
+step(
+  "Drive storage links to Cloudflare usage, and Cloudflare usage back to it, in the same window",
+  (await tid("drive-cloud").isVisible()) && (await tid("cloud-page-title").textContent()) === "Drive storage",
+);
+
 /* 9 — Delete everything: the lock's sentence, always; a lock that held files
        changes what the teardown says */
-await tid("wipe-open").click();
+await toPage("delete");
 await poll(async () => (await tid("wipe-button").count()) === 1);
 const lockNote = await text("wipe-lock-note");
 await shot("thedrive-cloud-05-wipe.png");

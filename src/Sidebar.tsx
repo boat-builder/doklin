@@ -169,7 +169,7 @@ type Props = {
   // Drag-resize of the sidebar itself (right-edge handle); the app owns the
   // width (a CSS variable on the grid) and persists it.
   onResizeWidth?: (w: number) => void;
-  // Open the Cloud panel — "Cloud…" in the workspace menu. (The footer's
+  // Open the Cloud window — "Cloud…" in the workspace menu. (The footer's
   // sync line is the other way in; App owns the footer.)
   onOpenCloud?: () => void;
   // Who is in the workspace, and its agents — the workspace menu's own

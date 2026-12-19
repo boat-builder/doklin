@@ -270,7 +270,7 @@ class UITestCase: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         // Settings, done arriving: a row below its edge, which a list
         // doesn't make until it is scrolled to, is revealed.
-        _ = app.staticTexts["People and access"].waitForExistence(timeout: 5)
+        _ = app.staticTexts["Pages and history"].waitForExistence(timeout: 5)
         reveal(row, "\(item) in Settings").tap()
     }
 
@@ -459,7 +459,7 @@ class UITestCase: XCTestCase {
         let remove = app.buttons.matching(named).firstMatch
         // Settings, done arriving: the button is at its foot, which a list
         // doesn't make until it is scrolled to, and is revealed.
-        _ = app.staticTexts["People and access"].waitForExistence(timeout: 5)
+        _ = app.staticTexts["Pages and history"].waitForExistence(timeout: 5)
         reveal(remove, "Remove from this device in Settings").tap()
         let confirm = app.sheets.buttons.matching(named).firstMatch
         if confirm.waitForExistence(timeout: 5) {

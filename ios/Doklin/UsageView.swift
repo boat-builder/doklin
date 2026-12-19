@@ -2,10 +2,12 @@ import Charts
 import DoklinKit
 import SwiftUI
 
-/// Cloudflare usage: what the domain's Cloudflare account used, as
-/// Cloudflare's analytics count it, against what its plan allows — the
-/// Mac's view (src/UsageView.tsx), in its words (`UsageWords`). The
-/// superadmin's and the owners': Settings offers it to nobody else.
+/// Cloudflare usage: the plan first — the superadmin's to change, from any
+/// device of theirs; the owners read it — then what the domain's Cloudflare
+/// account used, as Cloudflare's analytics count it, against what its plan
+/// allows. The Mac's page (src/UsageView.tsx), in its words (`UsageWords`,
+/// `LimitWords`). The superadmin's and the owners': Settings offers it to
+/// nobody else.
 ///
 /// The database leads: D1's rows written are the allowance a workspace comes
 /// nearest. The allowances are the account's, so each chart is the
@@ -14,7 +16,10 @@ import SwiftUI
 struct UsageView: View {
     let workspace: Workspace
 
+    @Environment(Workspaces.self) private var device
     @State private var model: UsageModel
+    @State private var question: Question?
+    @State private var failure: String?
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -23,6 +28,7 @@ struct UsageView: View {
 
     var body: some View {
         List {
+            plan
             Section {
                 Text(UsageWords.intro(workspace.domain, plan: model.answer?.plan) + asOf)
                     .font(.footnote)
@@ -55,6 +61,59 @@ struct UsageView: View {
         .navigationTitle(UsageWords.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
+        .asking($question)
+        .alert("That did not work", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) { failure = nil }
+        } message: {
+            Text(failure ?? "")
+        }
+    }
+
+    /// The Cloudflare plan the domain's limits come from, what it means for
+    /// sync, and this device's requests today beside everyone's.
+    @ViewBuilder private var plan: some View {
+        if let status = workspace.status {
+            Section {
+                if let plan = status.usage.plan {
+                    if status.can.contains("workspace.manage") {
+                        Picker(selection: Binding(get: { plan }, set: { ask(plan: $0, from: plan) })) {
+                            ForEach(CloudPlan.allCases, id: \.self) { choice in
+                                Text(LimitWords.plan(choice)).tag(choice)
+                            }
+                        } label: {
+                            Label("Cloudflare plan", systemImage: "cloud")
+                        }
+                        .accessibilityIdentifier("usage-plan")
+                    } else {
+                        LabeledContent {
+                            Text(LimitWords.plan(plan))
+                        } label: {
+                            Label("Cloudflare plan", systemImage: "cloud")
+                        }
+                        .accessibilityIdentifier("usage-plan")
+                    }
+                }
+                Text(LimitWords.usageLine(status.usage, device: device.kind))
+                    .font(.footnote.weight(.medium))
+                    .accessibilityIdentifier("usage-line")
+            } footer: {
+                Text(LimitWords.planNote(status.usage.plan))
+            }
+        }
+    }
+
+    private func ask(plan: CloudPlan, from current: CloudPlan) {
+        guard plan != current else { return }
+        let named = LimitWords.plan(plan)
+        question = Question(
+            "Change the Cloudflare plan to \(named)?", LimitWords.planChange(to: plan), button: "Use \(named)", destructive: false
+        ) {
+            do {
+                try await workspace.setPlan(plan)
+            } catch {
+                failure = (error as? DoklinError)?.message ?? error.localizedDescription
+            }
+        }
     }
 
     /// When Cloudflare was asked, which its counts lag a few minutes behind.
@@ -91,6 +150,13 @@ struct UsageView: View {
         }
         Section {
             ForEach(UsageWords.bucketMeters(answer), id: \.title) { MeterRow(meter: $0) }
+            // What the Drive holds and its limits: the superadmin's.
+            if workspace.may("workspace.manage") {
+                NavigationLink(value: Route.driveStorage) {
+                    Label(DriveWords.storageTitle, systemImage: "externaldrive")
+                }
+                .accessibilityIdentifier("usage-to-drive")
+            }
         } header: {
             Text("Files (R2)")
         }
