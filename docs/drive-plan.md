@@ -1731,8 +1731,9 @@ sentence):
   A start over answered another id rewrites the open note's link.
 - **Without dragging**: the slash menu's "Image, video or file" (found by
   image, video, file, pdf, drive too), the block handle's + and ⌘⇧U open a
-  picker at the caret. **Drive**: a search box, Recent, then the sections
-  and their folders, with thumbnails; Enter or a click embeds, ⌥ or
+  picker at the caret. **Drive**: a search box (the whole Drive, by
+  `/api/drive/search`'s `q`: words typed take the place of the rows), Recent,
+  then the sections and their folders, with thumbnails; Enter or a click embeds, ⌥ or
   "Insert as link" writes a chip. **Upload**: "Choose files…" or a drop,
   "Uploads to Library / Marketing" (the note's place, as a drop) with
   **Change**.

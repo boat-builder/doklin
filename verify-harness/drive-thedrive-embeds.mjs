@@ -238,8 +238,25 @@ for (const theme of ["light", "dark"]) {
     step(`${theme}: the slash menu finds Image, video or file by "pdf"`, items.some((t) => t.includes("Image, video or file")));
     await page.keyboard.press("Enter");
     await page.waitForSelector(picker);
-    step(`${theme}: it opens the picker, with no search box`, (await page.locator(`${picker} input`).count()) === 0 && (await hasNot(page, "/pdf")));
+    const search = `${picker} [data-testid="drive-picker-search"]`;
+    step(
+      `${theme}: it opens the picker, typing in its search box`,
+      (await page.locator(search).count()) === 1 && (await page.evaluate((sel) => document.activeElement === document.querySelector(sel), search)) && (await hasNot(page, "/pdf")),
+    );
     await shot(page, tag("picker"));
+    // Words typed search the whole Drive; Enter puts the first found in.
+    await page.keyboard.type("guidelines");
+    await page.waitForSelector(`${picker} [data-testid="drive-picker-file-brand-guidelines.pdf"]`);
+    const foundText = await page.locator(`${picker} .drive-pick-list`).innerText();
+    step(`${theme}: a search finds a file, with where it is`, foundText.includes("Library / Brand") && !foundText.includes("launch-banner.png"), foundText.replace(/\n/g, " | ").slice(0, 120));
+    await shot(page, tag("picker-search"));
+    await page.keyboard.type("zzz");
+    await page.waitForSelector(`${picker} .drive-pick-empty:has-text("No file matches.")`);
+    step(`${theme}: one that finds nothing says so`, true);
+    // ⌫ edits the words, and never goes up a folder while there are some.
+    for (let i = 0; i < "guidelineszzz".length; i += 1) await page.keyboard.press("Backspace");
+    await page.waitForSelector(`${picker} .drive-pick-row.is-nav:has-text("Library")`);
+    step(`${theme}: cleared, it shows Recent and the sections again`, (await page.locator(picker).count()) === 1);
     await page.click(`${picker} .drive-pick-row.is-nav:has-text("Library") .drive-pick-main`);
     await page.click(`${picker} .drive-pick-row.is-nav:has-text("Brand") .drive-pick-main`);
     await page.waitForSelector('[data-testid="drive-picker-file-brand-guidelines.pdf"]');

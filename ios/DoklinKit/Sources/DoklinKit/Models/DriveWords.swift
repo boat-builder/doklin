@@ -626,6 +626,9 @@ public enum DriveWords {
     public static let pickerTitle = "Image, video or file"
     public static let pickerRecent = "Recent"
     public static let pickerBrowse = "Browse"
+    /// The picker's search box, and what it says when nothing matches.
+    public static let pickerSearch = "Search the Drive"
+    public static let pickerNoMatch = "No file matches."
     public static let insertAsLink = "Insert as link"
     public static let pickerEmpty = "Nothing here yet."
     public static let pickerNoDrive = "This workspace has no Drive yet."

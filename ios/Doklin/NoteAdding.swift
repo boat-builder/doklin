@@ -148,8 +148,9 @@ private struct NoteCamera: UIViewControllerRepresentable {
 
 /* ---------- The Drive's picker ---------- */
 
-/// A file the Drive already holds, chosen for the note: what was used
-/// lately on this iPhone, then the Drive's sections and their folders. A
+/// A file the Drive already holds, chosen for the note: a search of the
+/// whole Drive, what was used lately on this iPhone, then the Drive's
+/// sections and their folders. A
 /// tap on a file writes it into the note, as a block where the caret is on
 /// an empty line, or always as a link (the switch at the top).
 struct NoteDrivePicker: View {
@@ -170,6 +171,18 @@ struct NoteDrivePicker: View {
     @State private var recent: [DriveFile] = []
     @State private var problem: String?
     @State private var choosing = false
+    @State private var query = ""
+    /// What the words typed found, once they rested; nil while it is asked.
+    @State private var found: Found?
+
+    struct Found {
+        let query: String
+        let files: [DriveFound]
+        let more: Int
+        let problem: String?
+    }
+
+    private var words: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var drive: DriveModel { workspace.drive }
 
@@ -196,13 +209,16 @@ struct NoteDrivePicker: View {
             Button(DriveWords.ok, role: .cancel) {}
         }
         .task { await load() }
+        .task(id: words) { await search() }
         .accessibilityIdentifier("note-drive-picker")
     }
 
     private var top: some View {
         List {
             NoteAddAs(asLink: $asLink)
-            if let places = drive.places {
+            if !words.isEmpty {
+                results
+            } else if let places = drive.places {
                 if !recent.isEmpty {
                     Section(DriveWords.pickerRecent) {
                         ForEach(recent) { file in
@@ -228,6 +244,56 @@ struct NoteDrivePicker: View {
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
             }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: DriveWords.pickerSearch)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+    }
+
+    /// What the words typed found in the whole Drive, each with where it is.
+    @ViewBuilder private var results: some View {
+        if let found, found.query == words {
+            if let problem = found.problem {
+                Text(problem)
+                    .foregroundStyle(Theme.text2)
+            } else if found.files.isEmpty {
+                Text(DriveWords.pickerNoMatch)
+                    .foregroundStyle(Theme.text3)
+                    .accessibilityIdentifier("note-drive-no-match")
+            } else {
+                Section(DriveWords.foundCount(found.files.count, more: found.more)) {
+                    ForEach(found.files) { hit in
+                        NoteDriveFileRow(file: hit.file, place: DrivePlaceWords.of(hit, workspace: workspace, desk: nil)) { pick(hit.file) }
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text(DriveWords.searching)
+                    .foregroundStyle(Theme.text2)
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    /// The whole Drive searched for the words typed, once they rest, as the
+    /// Drive's other searches wait.
+    private func search() async {
+        let asked = words
+        guard !asked.isEmpty else {
+            found = nil
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        do {
+            let answer = try await drive.client.search(DriveSearchAsk(query: asked))
+            guard !Task.isCancelled else { return }
+            found = Found(query: asked, files: answer.files, more: answer.more, problem: nil)
+        } catch {
+            guard !Task.isCancelled else { return }
+            found = Found(query: asked, files: [], more: 0, problem: DriveModel.words(error))
         }
     }
 
@@ -368,9 +434,11 @@ private struct NoteDriveFolder: View {
     }
 }
 
-/// A file in the picker: its thumbnail, its name, its version and size.
+/// A file in the picker: its thumbnail, its name, its version and size,
+/// and where it is when it was found by a search.
 private struct NoteDriveFileRow: View {
     let file: DriveFile
+    var place: String = ""
     let pick: () -> Void
 
     var body: some View {
@@ -383,7 +451,7 @@ private struct NoteDriveFileRow: View {
                         .foregroundStyle(Theme.text1)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(DriveWords.fileMeta(file.version, file.size))
+                    Text(place.isEmpty ? DriveWords.fileMeta(file.version, file.size) : DriveWords.foundPlace(place, file.version, file.size))
                         .font(.caption)
                         .foregroundStyle(Theme.text3)
                 }

@@ -295,6 +295,21 @@ const drive = {
     const at = folders.get(row.file.folder);
     return { file: row.file, trail: at ? [{ id: at.id, name: at.name }] : [], usedIn: [], links: [] };
   },
+  // The Drive's search, by name alone: what the picker's search box asks.
+  search: async (_r: string, ask: { q?: string }) => {
+    calls.push({ name: "search", args: [ask.q] });
+    await wait(30);
+    const q = (ask.q ?? "").toLowerCase();
+    const files = [...rows.values()]
+      .map((r) => r.file)
+      .filter((f) => f.deletedAt === undefined && f.name.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((f) => {
+        const at = folders.get(f.folder);
+        return { ...f, trail: at ? [{ id: at.id, name: at.name }] : [], inName: true as const };
+      });
+    return { files, more: 0, where: [] };
+  },
   versions: async (_r: string, _space: string, id: string) => ({ versions: rows.get(id)?.versions ?? [] }),
   copyLink: async (_r: string, _space: string, id: string, version?: number) => linkTo(id, version ?? null),
   fileRestore: async (_r: string, _space: string, id: string) => {

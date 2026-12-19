@@ -655,6 +655,10 @@ export const PICKER_TITLE = "Image, video or file";
 export const PICKER_ALSO = ["pdf", "drive"];
 export const PICKER_RECENT = "Recent";
 export const PICKER_BROWSE = "Browse";
+/** The picker's search box, and what it says when nothing matches. */
+export const PICKER_SEARCH = "Search the Drive";
+export const PICKER_NO_MATCH = "No file matches.";
+export const SEARCHING = "Searching…";
 export const INSERT_AS_LINK = "Insert as link";
 export const PICKER_EMPTY = "Nothing here yet.";
 export const PICKER_NO_DRIVE = "This workspace has no Drive yet.";

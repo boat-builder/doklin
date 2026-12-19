@@ -2,21 +2,33 @@
 // plan.md, *Files in notes*): opened at the caret by the slash menu's
 // "Image, video or file", the block handle's + through that menu, and ⌘⇧U.
 //
-// - **Drive**: Recent (this device's own, driveLinks.ts), then the sections
-//   and their folders, with thumbnails. Enter or a click writes the file as
-//   the line says (a block on an empty line, a chip in a sentence); ⌥ with
-//   either, or "Insert as link", always a chip.
+// - **Drive**: a search box, Recent (this device's own, driveLinks.ts),
+//   then the sections and their folders, with thumbnails. Words typed search
+//   the whole Drive (`Drive.search`, *Tags, descriptions and search*): its
+//   files by name, description and tags, in place of the rows. Enter or a
+//   click writes the file as the line says (a block on an empty line, a chip
+//   in a sentence); ⌥ with either, or "Insert as link", always a chip.
 // - **Upload**: "choose files…" or a drop; "Uploads to Library / Marketing",
 //   the note's place as a drop's is (driveNoteUploads.ts), with Change.
 //
-// ↑ ↓ move, → or Enter opens a folder, ← goes back up, Esc and a press
-// outside close it. The Drive has no search yet, so there is no search box.
+// The search box holds the keys: ↑ ↓ move, Enter (or → with nothing typed)
+// opens a folder, ← or ⌫ with nothing typed goes back up, Esc and a press
+// outside close it.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { backend } from "./backend";
 import { useDismiss } from "./dismiss";
-import { extLabel, thumbSrc, type DriveCrumb, type DriveFile, type DriveListing, type DrivePlaces, type DriveSource } from "./drive";
+import {
+  extLabel,
+  thumbSrc,
+  type DriveCrumb,
+  type DriveFile,
+  type DriveFound,
+  type DriveListing,
+  type DrivePlaces,
+  type DriveSource,
+} from "./drive";
 import { insertDriveFile } from "./driveEmbed";
 import { notePlaceOf } from "./driveEmbedView";
 import { DRIVE_ICON_PATHS, noteKindIcon, type DriveIconName } from "./driveIconPaths";
@@ -32,8 +44,12 @@ import {
   PICKER_BROWSE,
   PICKER_EMPTY,
   PICKER_NO_DRIVE,
+  PICKER_NO_MATCH,
   PICKER_RECENT,
+  PICKER_SEARCH,
   PICKER_TITLE,
+  SEARCHING,
+  SHARED_WITH_ME,
   SWITCH_DRIVE,
   THIS_NOTES_FOLDER,
   UPLOAD,
@@ -43,6 +59,7 @@ import {
   UPLOAD_HINT,
   UPLOAD_TO,
   fileMeta,
+  foundCount,
   kindWords,
   pickerFootDrive,
   pickerFootUpload,
@@ -66,6 +83,19 @@ type Row =
   | { type: "nav"; key: string; icon: DriveIconName; label: string; to: NonNullable<Where> };
 
 const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** How long typing rests before the Drive is searched, as its other
+ *  searches wait (DriveFilterBar.tsx, WorkspaceSearch.tsx). */
+const SEARCH_DEBOUNCE_MS = 250;
+
+/** Where a found file is, in words: its section, or Shared with me and what
+ *  was shared, then the folders down to it ("Library / Brand / Logos"). */
+function foundPlaceOf(found: DriveFound, places: DrivePlaces | null): string {
+  const section = places?.sections.find((s) => s.space === found.space);
+  const share = places?.shared.find((s) => s.id === found.space);
+  const top = section ? [section.name] : share ? [SHARED_WITH_ME, ...(share.kind === "folder" ? [share.name] : [])] : [];
+  return [...top, ...found.trail.map((step) => step.name)].join(" / ");
+}
 
 export default function DriveEmbedPicker({
   view,
@@ -91,6 +121,10 @@ export default function DriveEmbedPicker({
   const [error, setError] = useState<string | null>(null);
   const [hot, setHot] = useState(0);
   const [, setTick] = useState(0);
+  const [query, setQuery] = useState("");
+  const words = query.trim();
+  const [found, setFound] = useState<{ words: string; files: DriveFound[]; more: number } | { words: string; error: string } | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useDismiss(() => onClose(), ref);
 
@@ -102,7 +136,7 @@ export default function DriveEmbedPicker({
     const top = below + box.offsetHeight > window.innerHeight - 8 ? Math.max(8, at.top - 8 - box.offsetHeight) : below;
     box.style.top = `${top}px`;
     box.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - box.offsetWidth - 8))}px`;
-    box.focus();
+    (searchRef.current ?? box).focus();
   }, [at]);
 
   // What is known of a recent file changed.
@@ -136,11 +170,35 @@ export default function DriveEmbedPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drive, root, whereKey]);
 
+  // The words typed, once they rest: the whole Drive searched for them.
+  useEffect(() => {
+    setHot(0);
+    if (!drive || !home || words === "") return setFound(null);
+    let live = true;
+    const handle = window.setTimeout(() => {
+      drive.search(root, { q: words }).then(
+        (answer) => live && setFound({ words, files: answer.files, more: answer.more }),
+        (e) => live && setFound({ words, error: sentence(e) }),
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(handle);
+    };
+  }, [drive, home, root, words]);
+
   // What driveLinks knows of the recent files, as it learns it.
   const [known, setKnown] = useState(0);
   useEffect(() => driveLinks.subscribe(() => setKnown((n) => n + 1)), []);
 
   const rows = useMemo<Row[]>(() => {
+    if (words !== "") {
+      if (!found || found.words !== words || "error" in found || found.files.length === 0) return [];
+      return [
+        { type: "head", key: "h:found", text: foundCount(found.files.length, found.more) },
+        ...found.files.map((file): Row => ({ type: "file", key: `q:${file.id}`, file, place: foundPlaceOf(file, places) })),
+      ];
+    }
     if (!where) {
       const recent = driveLinks.recent().flatMap((target): Row[] => {
         const linked = driveLinks.want(target);
@@ -177,7 +235,7 @@ export default function DriveEmbedPicker({
     ];
     // `known` stands for what driveLinks knows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [where, whereKey, places, listing, known]);
+  }, [where, whereKey, places, listing, known, words, found]);
 
   const picks = useMemo(() => rows.flatMap((row, i) => (row.type === "head" ? [] : [i])), [rows]);
   const hotRow = rows[picks[Math.min(hot, picks.length - 1)] ?? -1];
@@ -261,6 +319,8 @@ export default function DriveEmbedPicker({
   /* ---------- Keys ---------- */
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // What is typed is the search box's own to edit.
+    const typing = e.target instanceof HTMLInputElement && e.target.value !== "";
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -272,11 +332,11 @@ export default function DriveEmbedPicker({
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (picks.length > 0) setHot((h) => (Math.min(h, picks.length - 1) + (e.key === "ArrowDown" ? 1 : -1) + picks.length) % picks.length);
-    } else if (e.key === "Enter" || (e.key === "ArrowRight" && hotRow?.type === "nav")) {
+    } else if (e.key === "Enter" || (e.key === "ArrowRight" && !typing && hotRow?.type === "nav")) {
       e.preventDefault();
       if (hotRow?.type === "nav") go(hotRow.to);
       else if (hotRow?.type === "file") void insert(hotRow.file, hotRow.place, e.altKey);
-    } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && where) {
+    } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && !typing && where) {
       e.preventDefault();
       const trail = where.trail.slice(0, -1);
       go(where.trail.length === 0 ? null : { ...where, trail, folder: trail[trail.length - 1]?.id ?? "" });
@@ -288,8 +348,12 @@ export default function DriveEmbedPicker({
     ref.current?.querySelector(".drive-pick-row.is-on")?.scrollIntoView({ block: "nearest" });
   }, [hot, rows]);
 
-  const loading = where !== null && listing?.key !== whereKey && error === null;
-  const empty = !loading && error === null && rows.length === 0;
+  const searching = words !== "";
+  const searchedNow = found !== null && found.words === words ? found : null;
+  const searchError = searchedNow && "error" in searchedNow ? searchedNow.error : null;
+  const loading = searching ? searchedNow === null : where !== null && listing?.key !== whereKey && error === null;
+  const empty = !searching && !loading && error === null && rows.length === 0;
+  const noMatch = searching && searchedNow !== null && searchError === null && rows.length === 0;
   const open = keys("⌘⇧U");
 
   return (
@@ -324,8 +388,22 @@ export default function DriveEmbedPicker({
 
       {tab === "drive" ? (
         <>
+          <label className="drive-pick-search">
+            <Ic name="search" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              placeholder={PICKER_SEARCH}
+              aria-label={PICKER_SEARCH}
+              spellCheck={false}
+              autoComplete="off"
+              data-testid="drive-picker-search"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
           <div className="drive-pick-list">
-            {where && (
+            {where && !searching && (
               <div className="drive-pick-crumbs">
                 <button type="button" onClick={() => go(null)}>
                   {SWITCH_DRIVE}
@@ -394,7 +472,7 @@ export default function DriveEmbedPicker({
                       <span className="drive-pick-name">{file.name}</span>
                       <span className="drive-pick-meta">
                         {kindWords(file.kind, file.type)} · {fileMeta(file.version, file.size)}
-                        {where ? "" : ` · ${row.place}`}
+                        {where && !searching ? "" : row.place ? ` · ${row.place}` : ""}
                       </span>
                     </span>
                   </button>
@@ -407,10 +485,11 @@ export default function DriveEmbedPicker({
                 </div>
               );
             })}
-            {loading && <div className="drive-pick-empty">{DRIVE_LOADING}</div>}
-            {error !== null && (
+            {loading && <div className="drive-pick-empty">{searching ? SEARCHING : DRIVE_LOADING}</div>}
+            {noMatch && <div className="drive-pick-empty">{PICKER_NO_MATCH}</div>}
+            {(searching ? searchError : error) !== null && (
               <div className="drive-pick-empty" role="alert">
-                {error}
+                {searching ? searchError : error}
               </div>
             )}
             {empty && (

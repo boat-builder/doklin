@@ -369,7 +369,7 @@ struct DriveFilterSheet: View {
 /// what was shared — then the folders down to it, "Library / Brand / Logos".
 @MainActor
 enum DrivePlaceWords {
-    static func of(_ found: DriveFound, workspace: Workspace, desk: DriveDesk) -> String {
+    static func of(_ found: DriveFound, workspace: Workspace, desk: DriveDesk?) -> String {
         let drive = workspace.drive
         let space = found.file.space
         var steps: [String] = []
@@ -381,14 +381,14 @@ enum DrivePlaceWords {
             if share.kind == .folder { steps.append(share.name) }
         } else {
             // A Drive share sitting in a folder this person opens.
-            let name = desk.spaceName(space, in: drive)
+            let name = desk?.spaceName(space, in: drive) ?? ""
             if !name.isEmpty { steps.append(name) }
         }
         return (steps + found.trail.map(\.name)).joined(separator: " / ")
     }
 
     /// A found file's line: "Library / Brand · v5 · 24 KB".
-    static func line(_ found: DriveFound, workspace: Workspace, desk: DriveDesk) -> String {
+    static func line(_ found: DriveFound, workspace: Workspace, desk: DriveDesk?) -> String {
         let place = of(found, workspace: workspace, desk: desk)
         let file = found.file
         return place.isEmpty ? DriveWords.fileMeta(file.version, file.size) : DriveWords.foundPlace(place, file.version, file.size)
