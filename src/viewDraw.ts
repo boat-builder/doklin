@@ -364,6 +364,8 @@ export function viewDrawPlugin(host: IslandHost) {
           },
         },
         view(editor) {
+          // SPIKE: the harness reaches the editor's view to select by position.
+          if (import.meta.env.DEV) (window as unknown as { __pm: unknown }).__pm = { view: editor, TextSelection };
           const style = document.createElement("style");
           style.dataset.dkView = id;
           document.head.append(style);

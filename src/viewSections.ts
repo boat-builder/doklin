@@ -28,6 +28,7 @@ import { NodeRange, Slice } from "@milkdown/kit/prose/model";
 import {
   EditorState,
   Plugin,
+  Selection,
   PluginKey,
   type Command,
   type Transaction,
@@ -419,16 +420,45 @@ function flatly(command: Command): Command {
     if (!command(flatState, (t) => (done = t))) return false;
     if (!dispatch) return true;
     const result = done as Transaction | null;
+    const whole = state.tr;
+    for (const step of flat.steps) whole.step(step);
+    if (result) for (const step of result.steps) whole.step(step);
+    fold(whole, state.schema);
+    const sel = (result ? result.selection : flatState.selection).map(whole.doc, whole.mapping.slice(flat.steps.length + (result?.steps.length ?? 0)));
+    // What the key changed, as one step over just the part of the folded
+    // note that differs: history then groups it with the typing around it,
+    // and everything outside it keeps its place.
     const tr = state.tr;
-    for (const step of flat.steps) tr.step(step);
-    if (result) for (const step of result.steps) tr.step(step);
-    fold(tr, state.schema);
-    const sel = result ? result.selection : flatState.selection;
-    const mapped = sel.map(tr.doc, tr.mapping.slice(flat.steps.length + (result?.steps.length ?? 0)));
-    tr.setSelection(mapped);
+    const step = difference(state.doc, whole.doc);
+    if (step === undefined) for (const s of whole.steps) tr.step(s);
+    else if (step) tr.step(step);
+    // The two documents are equal, so the selection's places hold in both.
+    tr.setSelection(Selection.fromJSON(tr.doc, sel.toJSON()));
     dispatch(tr.scrollIntoView());
     return true;
   };
+}
+
+/** One step from `a` to `b` over the range where they differ: null when
+ *  they are the same, undefined when no single step makes `b` exactly. */
+function difference(a: ProseNode, b: ProseNode): Step | null | undefined {
+  const start = a.content.findDiffStart(b.content);
+  if (start == null) return null;
+  const end = a.content.findDiffEnd(b.content);
+  if (!end) return undefined;
+  let { a: endA, b: endB } = end;
+  const overlap = start - Math.min(endA, endB);
+  if (overlap > 0) {
+    endA += overlap;
+    endB += overlap;
+  }
+  try {
+    const step = new ReplaceStep(start, endA, b.slice(start, endB));
+    const applied = step.apply(a);
+    return applied.doc && applied.doc.eq(b) ? step : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the caret stands where a section's edge would get in the way of the key. */
