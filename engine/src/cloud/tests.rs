@@ -49,6 +49,9 @@ struct FakeWorker {
     bound: Option<WorkspaceRecord>,
     /// The names of the Drive files a mention is on, by their `d-` id.
     drive_names: HashMap<String, String>,
+    /// The Drive shares a person may be told of, by id: their name, and a
+    /// shared file's `d-` id (none for a folder). The poll never lists one.
+    drive_shares: HashMap<String, (String, Option<String>)>,
     /// The shared workspace. `FakeWorker` derefs to it, so `be.manifest` is
     /// the shared manifest, as it was when there was no other.
     shared: Section,
@@ -503,7 +506,7 @@ impl FakeWorker {
                     && match t.kind {
                         // While the library still has nobody (`UNOWNED_SQL`, spaces.ts).
                         NotificationKind::Unowned => self.unowned(&t.space),
-                        _ => t.space.is_empty() || self.opens(&t.space, person),
+                        _ => t.space.is_empty() || self.opens(&t.space, person) || self.drive_shares.contains_key(&t.space),
                     }
             })
             .collect();
@@ -1070,9 +1073,17 @@ impl Remote for FakeRemote {
                         kind: serde_json::to_value(t.kind).unwrap().as_str().unwrap().to_string(),
                         actor: t.actor.clone(),
                         space: t.space.clone(),
-                        file: t.file.clone(),
+                        file: match (t.kind, b.drive_shares.get(&t.space)) {
+                            (NotificationKind::Shared, Some((_, file))) => file.clone(),
+                            _ => t.file.clone(),
+                        },
+                        drive: match (t.kind, b.drive_shares.get(&t.space)) {
+                            (NotificationKind::Shared, Some((_, file))) => Some(if file.is_some() { "file" } else { "folder" }.to_string()),
+                            _ => None,
+                        },
                         name: match t.kind {
                             NotificationKind::Unowned => b.spaces.get(&t.space).map(|sp| sp.name.clone()),
+                            NotificationKind::Shared => b.drive_shares.get(&t.space).map(|(name, _)| name.clone()),
                             // A Drive mention's file, by the name the worker reads from drive_files.
                             _ => t.file.as_ref().and_then(|f| b.drive_names.get(f).cloned()),
                         },
@@ -9734,7 +9745,7 @@ async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
     let (gone, logo) = (&page.items[0], &page.items[1]);
     assert_eq!(logo.text, "Alice mentioned you on logo.svg");
     assert_eq!((logo.name.as_deref(), logo.path.as_deref(), logo.dir), (Some("logo.svg"), None, false));
-    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: "d-0a1b2c3d4e5f".into() }));
+    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: Some("d-0a1b2c3d4e5f".into()) }));
     assert_eq!(gone.text, "Alice mentioned you on a file in Library", "a row the worker named nothing says where");
     // As the apps are told it.
     let told = serde_json::to_value(logo).unwrap();
@@ -9744,6 +9755,34 @@ async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
     let page = ada.notifications(None).await.unwrap();
     assert_eq!((page.items[0].drive.as_ref(), serde_json::to_value(&page.items[0]).unwrap()["drive"].is_null()), (None, true));
     assert_eq!(page.items[0].text, "Alice mentioned you in a document in Library", "a document's is as it was");
+}
+
+/// Something shared that is a Drive share is named by the row, which the
+/// poll never lists: its name, and what to open in the Drive — a folder as
+/// a folder, a file in the viewer.
+#[tokio::test]
+async fn a_drive_share_is_named_by_the_row_and_says_what_to_open() {
+    let be = fake_worker();
+    let alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let writer = member_of(&alice);
+    {
+        let mut b = be.lock().unwrap();
+        b.drive_shares.insert("s-0000000000a1".into(), ("Partner kit".into(), None));
+        b.drive_shares.insert("s-0000000000a2".into(), ("logo.svg".into(), Some("d-0a1b2c3d4e5f".into())));
+        b.tell(ADA, NotificationKind::Shared, &writer, "s-0000000000a1", None);
+        b.tell(ADA, NotificationKind::Shared, &writer, "s-0000000000a2", None);
+    }
+    let page = ada.notifications(None).await.unwrap();
+    let (file, folder) = (&page.items[0], &page.items[1]);
+    assert_eq!(folder.text, "Alice shared “Partner kit” with you");
+    assert_eq!((folder.name.as_deref(), folder.path.as_deref(), folder.library), (Some("Partner kit"), None, false));
+    assert_eq!(folder.drive, Some(NotificationDrive { space: "s-0000000000a1".into(), file: None }));
+    assert_eq!(file.text, "Alice shared “logo.svg” with you");
+    assert_eq!(file.drive, Some(NotificationDrive { space: "s-0000000000a2".into(), file: Some("d-0a1b2c3d4e5f".into()) }));
+    // As the apps are told it.
+    assert_eq!(serde_json::to_value(folder).unwrap()["drive"], serde_json::json!({ "space": "s-0000000000a1", "file": null }));
 }
 
 /// A person tag of a Drive file is named by the row too: the documents'
@@ -9766,7 +9805,7 @@ async fn a_person_tag_of_a_drive_file_is_named_by_its_file_and_says_which_to_ope
     let (gone, logo) = (&page.items[0], &page.items[1]);
     assert_eq!(logo.text, "Alice made you Owner of “logo.svg”");
     assert_eq!((logo.kind, logo.name.as_deref(), logo.path.as_deref()), (NotificationKind::Tagged, Some("logo.svg"), None));
-    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: "d-0a1b2c3d4e5f".into() }));
+    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: Some("d-0a1b2c3d4e5f".into()) }));
     assert_eq!(gone.text, "Alice made you Owner of a file in Library", "a row the worker named nothing says where");
 }
 

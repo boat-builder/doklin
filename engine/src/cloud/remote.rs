@@ -142,7 +142,7 @@ pub struct NotificationRecord {
     /// in — `""` the shared workspace.
     #[serde(default)]
     pub space: String,
-    /// A mention's document, by its file's id.
+    /// A mention's document, by its file's id; a shared Drive file's `d-` id.
     #[serde(default)]
     pub file: Option<String>,
     /// An `unowned` one's library, by name: its reader cannot open it, so
@@ -152,6 +152,10 @@ pub struct NotificationRecord {
     /// A `tagged` one's tag, by the name it had then.
     #[serde(default)]
     pub tag: Option<String>,
+    /// A `shared` one about a Drive share: what it shares, `folder` or
+    /// `file`. Its name is `name`, and a file's id `file`.
+    #[serde(default)]
+    pub drive: Option<String>,
     pub at: u64,
     #[serde(default)]
     pub read: bool,

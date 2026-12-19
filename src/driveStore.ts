@@ -52,10 +52,11 @@ export type DriveHeld = {
    *  clicked in a note, or opened from outside the app (*Links*). `seq`
    *  tells one ask from the next. `told`: the file of a notification, which
    *  says one sentence when it is gone; `comments`: a mention's, opened with
-   *  its Comments showing (*Comments*). `from`: opened from the workspace's
+   *  its Comments showing (*Comments*); `details`: a person tag's, with its
+   *  Details showing. `from`: opened from the workspace's
    *  search, which the viewer's Back then says and returns to. `page`: a
    *  PDF's page to open at (an embed's, *Files in notes*). */
-  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean; told?: boolean; from?: "search"; page?: number }) | null;
+  opening: (DriveTarget & { seq: number; how: "viewer" | "folder"; comments?: boolean; details?: boolean; told?: boolean; from?: "search"; page?: number }) | null;
   /** The file whose Used in the panel is to bring into view (Show the
    *  documents). */
   showUses: string | null;
@@ -248,6 +249,12 @@ export const driveStore = {
     if (held.root) writeSpot(held.root, spot);
     set({ spot, select });
   },
+  /** Show `spot` of `root`'s Drive: now when it is the one held, else once
+   *  it is shown (a shared folder a notification is about). */
+  show(root: string, spot: DriveSpot): void {
+    writeSpot(root, spot);
+    if (held.root === root) set({ spot, select: null });
+  },
 
   /** The folder shown changed from somewhere else: read it again. */
   touch(): void {
@@ -285,10 +292,12 @@ export const driveStore = {
   },
   /** Open the file a notification is about in the viewer, once the Drive
    *  shows: a mention's with its Comments showing, a person tag's with its
-   *  Details. */
-  openTold(space: string, file: string, comments: boolean): void {
+   *  Details, a shared file's with neither. */
+  openTold(space: string, file: string, panel: "comments" | "details" | null): void {
     openSeq += 1;
-    set({ opening: { space, file, version: null, seq: openSeq, how: "viewer", comments, told: true } });
+    set({
+      opening: { space, file, version: null, seq: openSeq, how: "viewer", comments: panel === "comments", details: panel === "details", told: true },
+    });
   },
   /** Open a file the workspace's search found in the viewer, once the
    *  Drive shows. */

@@ -615,7 +615,7 @@ export default function Drive({
       } else if (got.state === "found") {
         openLinked(got.file, ask.version, {
           comments: ask.comments === true,
-          details: ask.told === true && !ask.comments,
+          details: ask.details === true,
           from: ask.from,
           page: ask.page,
         });

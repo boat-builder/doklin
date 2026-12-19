@@ -540,8 +540,9 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     /// A mention in a comment on a Drive file ("Maya mentioned you on
     /// logo.svg"), or a person tag set on one (`tagged`: "Maya made you
     /// Owner of “logo.svg”"): the file to open in the Drive's viewer, with
-    /// its comments or its Details. Nil for every other row, whose `path`
-    /// says where it is.
+    /// its comments or its Details. Something shared that is a Drive share
+    /// ("Maya shared “Partner kit” with you"): the share, and its file when
+    /// it shares one. Nil for every other row, whose `path` says where it is.
     public let drive: NotificationDrive?
     public let at: Int
     /// Read by this person, here or on another device of theirs. The list
@@ -549,11 +550,20 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     public internal(set) var read: Bool
 }
 
-/// The Drive file a mention is on: `space` the section it is in now (""
-/// Library), `file` its `d-` id. Mirrored with `CloudNotification`.
+/// What in the Drive a notification opens: for a mention or a person tag
+/// the file, `space` the section it is in now ("" Library) and `file` its
+/// `d-` id; for a Drive share `space` the share, and `file` its file when it
+/// shares one (nil for a folder). Mirrors `NotificationDrive`
+/// (engine/src/cloud/status.rs) and `CloudNotification` (src/cloud.ts):
+/// change all three.
 public struct NotificationDrive: Decodable, Equatable, Hashable, Sendable {
     public let space: String
-    public let file: String
+    public let file: String?
+
+    public init(space: String, file: String?) {
+        self.space = space
+        self.file = file
+    }
 }
 
 /// `cloud_notifications`: one page, newest first. Mirrors `Notifications`

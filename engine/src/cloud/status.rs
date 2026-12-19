@@ -494,19 +494,24 @@ pub struct Notification {
     /// or one left with nobody. A row says so where it would say `Shared
     /// with me` of something shared.
     pub library: bool,
-    /// A mention in a comment on a Drive file: the file to open in the
-    /// Drive's viewer, with its comments. Null for every other row.
+    /// A mention in a comment on a Drive file, or a person tag of one: the
+    /// file to open in the Drive's viewer. Something shared that is a Drive
+    /// share: the share, and a shared file its file. Null for every other row.
     pub drive: Option<NotificationDrive>,
     pub at: u64,
     pub read: bool,
 }
 
-/// The Drive file a mention is on: `space` the section it is in now ("" the
-/// shared workspace), `file` its `d-` id. Mirrored with `Notification`.
+/// What in the Drive a notification opens: for a mention or a person tag
+/// the file, `space` the section it is in now ("" the shared workspace) and
+/// `file` its `d-` id; for a Drive share, `space` the share, and `file` its
+/// file when it shares one (none for a folder, which opens as a folder).
+/// Mirrored with `CloudNotification` (src/cloud.ts) and `NotificationDrive`
+/// (Payloads.swift): change all three.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NotificationDrive {
     pub space: String,
-    pub file: String,
+    pub file: Option<String>,
 }
 
 /// Another Mac here now. Resolved by the engine like every other `by`: the

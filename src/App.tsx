@@ -2875,13 +2875,16 @@ export default function App() {
       }
       // A mention in a comment on a Drive file, or a person tag of one: the
       // Drive in the documents' place, the file in its viewer — a mention's
-      // with its Comments showing, a tag's with its Details. A file that is
+      // with its Comments showing, a tag's with its Details. A Drive share:
+      // a shared file in the viewer, a shared folder shown. A file that is
       // gone says so there. The iPhone opens one the same way
       // (`Shell.open`, ios/Doklin/NotificationsView.swift) — change both.
       if (item.drive) {
         if (backend.drive === undefined) return;
         setMainMode("drive");
-        driveStore.openTold(item.drive.space, item.drive.file, item.kind === "mention");
+        const { space, file } = item.drive;
+        if (file !== null) driveStore.openTold(space, file, item.kind === "mention" ? "comments" : item.kind === "tagged" ? "details" : null);
+        else driveStore.show(root, { at: "folder", space, folder: "" });
         return;
       }
       if (item.path === null) {

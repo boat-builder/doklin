@@ -171,13 +171,18 @@ extension Shell {
     /// in a comment on a Drive file (`drive`) opens the file in the Drive's
     /// viewer, its folder under it, with its comments showing; a person tag
     /// set on a Drive file (`tagged`, with `drive`) opens the file the same
-    /// way, its Details showing, where its tags are; one whose
+    /// way, its Details showing, where its tags are; a Drive share opens its
+    /// file in the viewer, or shows its folder; one whose
     /// file is gone says so there (`DriveLinkOpening`). As a Mac opens one
     /// (`openNotification`, src/App.tsx: change both).
     func open(_ item: CloudNotification, in workspace: Workspace, on device: String, toaster: Toaster) {
         if let drive = item.drive {
+            guard let file = drive.file else {
+                showDrive(.folder(space: drive.space, folder: "", name: item.name ?? ""))
+                return
+            }
             showDrive()
-            driveLink = DriveLinkAsk(space: drive.space, file: drive.file, version: nil, comments: item.kind != .tagged, details: item.kind == .tagged)
+            driveLink = DriveLinkAsk(space: drive.space, file: file, version: nil, comments: item.kind == .mention, details: item.kind == .tagged)
             return
         }
         if item.kind == .unowned, workspace.recoversLibraries {

@@ -267,11 +267,15 @@ export type CloudNotification = {
   /** What it is about is a private library: one this person was added to,
    *  or one left with nobody. */
   library: boolean;
-  /** A mention in a comment on a Drive file ("Maya mentioned you on
-   *  logo.svg"): the file to open in the Drive's viewer, with its comments
-   *  (`space` the section it is in now, "" Library; `file` its `d-` id).
-   *  Null for every other row, whose `path` says where it is. */
-  drive: { space: string; file: string } | null;
+  /** What in the Drive it opens. A mention in a comment on a Drive file
+   *  ("Maya mentioned you on logo.svg") or a person tag of one: the file, in
+   *  the viewer (`space` the section it is in now, "" Library; `file` its
+   *  `d-` id). Something shared that is a Drive share ("Maya shared “Partner
+   *  kit” with you"): `space` the share, `file` its file when it shares one,
+   *  null for a folder. Null for every other row, whose `path` says where it
+   *  is. Mirrors `NotificationDrive` (engine/src/cloud/status.rs,
+   *  Payloads.swift): change all three. */
+  drive: { space: string; file: string | null } | null;
   at: number;
   read: boolean;
 };

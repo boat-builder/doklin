@@ -3,8 +3,9 @@
 // Four kinds. `shared`: something was shared with them, or they were added
 // to a private library, written by the people routes in the batch that puts
 // them on it (spaces.ts, driveShares.ts). One about a Drive share carries
-// its name and what it shares (`drive`): the poll never lists a Drive share,
-// so no app could name it. `mention`: they were mentioned in a document, said
+// its name and what it shares (`drive`), and a shared file's `d-` id
+// (`file`): the poll never lists a Drive share, so no app could name it or
+// open its file. `mention`: they were mentioned in a document, said
 // by whoever wrote the mention (`tellMentioned`), or in a comment on a Drive
 // file, written in the batch that writes the comment (`tellOfFile`): its
 // `file_id` is the file's `d-` id, and the list answers the section the file
@@ -126,7 +127,10 @@ async function listNotifications(
       db
         .prepare(
           `${OPEN}
-           SELECT id, kind, actor, at, read_at, file_id, tag,
+           SELECT id, kind, actor, at, read_at, tag,
+                  CASE kind WHEN 'shared' THEN (SELECT m.item FROM drive_mounts m
+                                                 WHERE m.space_id = notifications.space_id AND m.item LIKE 'd-%')
+                            ELSE file_id END AS file_id,
                   CASE WHEN ${DRIVE_MENTION} THEN (SELECT f.space_id FROM drive_files f WHERE f.id = notifications.file_id)
                        ELSE space_id END AS place,
                   CASE kind WHEN 'shared' THEN (SELECT CASE WHEN m.item LIKE 'd-%' THEN 'file' ELSE 'folder' END

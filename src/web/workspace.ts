@@ -1238,12 +1238,15 @@ export class Workspace {
     const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
     // A mention in a comment on a Drive file, or a person tag of one: its
     // `file` a `d-` id, its name the worker's (docs/drive-plan.md,
-    // *Comments* and *Tags, descriptions and search*).
+    // *Comments* and *Tags, descriptions and search*). A Drive share, which
+    // no list held names: the worker's name, and its file when it shares one.
+    const onFile = (row.kind === "mention" || row.kind === "tagged") && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file);
+    const driveShare = row.kind === "shared" && row.drive !== undefined;
     const drive =
-      (row.kind === "mention" || row.kind === "tagged") && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file)
-        ? { space: row.space, file: row.file }
+      onFile || driveShare
+        ? { space: row.space, file: row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file) ? row.file : null }
         : null;
-    if (row.kind === "unowned") {
+    if (row.kind === "unowned" || driveShare) {
       name = row.name ?? null;
     } else if (row.kind === "shared") {
       const section = this.sections.get(row.space);
@@ -1266,7 +1269,7 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text = notificationText(row.kind, by, name, section, library, row.tag ?? null, drive !== null);
+    const text = notificationText(row.kind, by, name, section, library, row.tag ?? null, onFile);
     return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, drive, at: row.at, read: row.read };
   }
 

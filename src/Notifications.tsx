@@ -169,7 +169,7 @@ export default function Notifications({
                   data-testid="notification"
                   data-kind={item.kind}
                   data-read={item.read}
-                  data-drive={item.drive ? item.drive.file : undefined}
+                  data-drive={item.drive ? (item.drive.file ?? item.drive.space) : undefined}
                   onClick={() => open(item)}
                 >
                   <Avatar name={item.by} size={22} />

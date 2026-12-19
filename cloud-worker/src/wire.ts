@@ -210,7 +210,8 @@ export type Notification = {
   name?: string;
   /** A `shared` one about a Drive share: what it shares. */
   drive?: DriveShareKind;
-  /** A `mention`'s or a `tagged` one's document, by its file's id. */
+  /** A `mention`'s or a `tagged` one's document, by its file's id; a
+   *  shared Drive file's `d-` id. */
   file?: string;
   /** A `tagged` one's tag, by the name it had then. */
   tag?: string;

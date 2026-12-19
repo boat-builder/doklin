@@ -680,9 +680,9 @@ Object.assign(window, {
     /** A mention's row chosen in the Notifications list, as the app opens
      *  it (src/App.tsx `openNotification`): the Drive, the file's viewer,
      *  its Comments. */
-    openMention: (file: string, space = "") => driveStore.openTold(space, file, true),
+    openMention: (file: string, space = "") => driveStore.openTold(space, file, "comments"),
     /** A *tagged* row chosen there: the file's viewer, its panel open. */
-    openTagged: (file: string, space = "") => driveStore.openTold(space, file, false),
+    openTagged: (file: string, space = "") => driveStore.openTold(space, file, "details"),
     /** What the tags' and the search's calls were asked. */
     tagCalls,
     searches,

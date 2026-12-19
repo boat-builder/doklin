@@ -85,4 +85,15 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(NotificationWords.banner([item]), "Maya mentioned you on logo.svg")
         XCTAssertNil(try notification(.mention).drive, "a document's mention names no Drive file")
     }
+
+    func testADriveShareSaysWhatToOpen() throws {
+        let folder = """
+            {"id":"n-2","kind":"shared","actor":"m-maya","by":"Maya","text":"Maya shared “Partner kit” with you","name":"Partner kit",
+             "path":null,"dir":false,"section":null,"library":false,"drive":{"space":"s-0000000000a1","file":null},"at":2,"read":false}
+            """
+        let item = try JSONDecoder().decode(CloudNotification.self, from: Data(folder.utf8))
+        XCTAssertEqual(item.drive, NotificationDrive(space: "s-0000000000a1", file: nil))
+        XCTAssertNil(item.path)
+        XCTAssertEqual(NotificationWords.banner([item]), "Maya shared “Partner kit” with you")
+    }
 }

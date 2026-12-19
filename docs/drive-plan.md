@@ -1085,8 +1085,11 @@ shared on its own: everyone has it.
   with `space_id` the share's id; its words are "Sherin shared “logo.svg”
   with you" or "Sherin shared “Brand” with you", and it opens in the Drive.
   The apps cannot name a Drive share from the poll, which never lists one,
-  so `GET /api/notifications` gives such a row `name` and `drive: "folder" |
-  "file"`, and a phone's sealed push `drive` the same.
+  so `GET /api/notifications` gives such a row `name`, `drive: "folder" |
+  "file"` and a shared file's `d-` id as `file`, and a phone's sealed push
+  `drive` the same. The apps' row carries `drive: {space, file}` (`file`
+  null for a folder): a shared file opens in the viewer, a shared folder is
+  shown (`NotificationDrive`, engine ⇄ src/cloud.ts ⇄ Payloads.swift).
 - A person removed from the workspace is off every Drive share; what they
   shared stays for the people it is shared with, as a document's does.
 - **The dialog** is the documents' Share dialog (`ShareDialog.tsx` /

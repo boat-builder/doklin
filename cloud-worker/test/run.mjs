@@ -13997,7 +13997,7 @@ await test("drive: a folder or a file of a Drive is shared as a space of kind dr
 
   // Told once, by name, opening in the Drive.
   const told = (await call("/api/notifications", { token: ELI.token })).json.notifications.find((n) => n.space === KIT.id);
-  assert.deepEqual([told.kind, told.name, told.drive, told.actor], ["shared", "Partner kit", "folder", DANA.member.id]);
+  assert.deepEqual([told.kind, told.name, told.drive, told.actor, told.file], ["shared", "Partner kit", "folder", DANA.member.id, undefined]);
   assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE space_id = ?", KIT.id), 1);
 
   // Nothing that lists places for documents names it: the poll, the spaces, sync, an agent's tree.
@@ -14047,6 +14047,9 @@ await test("drive: a folder or a file of a Drive is shared as a space of kind dr
   KIT_LOGO = one.json.space;
   const listed = (await mine("/list?folder=")).json.shares.find((s) => s.id === KIT_LOGO.id);
   assert.deepEqual([listed.kind, listed.name, listed.file.id, listed.file.space], ["file", "logo.svg", logo.id, KIT_LOGO.id]);
+  // Told with the file to open, which no app could find: the poll never lists the share.
+  const toldOfOne = (await call("/api/notifications", { token: ELI.token })).json.notifications.find((n) => n.space === KIT_LOGO.id);
+  assert.deepEqual([toldOfOne.kind, toldOfOne.name, toldOfOne.drive, toldOfOne.file], ["shared", "logo.svg", "file", logo.id]);
   const onIt = driveIn(ELI.token, KIT_LOGO.id);
   const oneFile = { error: "A shared file holds that one file and nothing else." };
   assert.deepEqual((await onIt("/uploads", { method: "POST", body: { folder: "", name: "other.txt", size: 3 } })).json, oneFile);
