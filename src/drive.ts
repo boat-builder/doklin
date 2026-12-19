@@ -24,6 +24,7 @@ import type {
   DriveShare,
   DriveThumb,
   DriveVersion,
+  DriveView,
   LinksAnswer,
 } from "../cloud-worker/src/wire";
 
@@ -290,6 +291,11 @@ export const thumbSrc = (thumb: DriveThumb): string | null =>
 
 /** The extension as a tile shows it under the icon: "SVG". */
 export const extLabel = (file: Pick<DriveFile, "type">): string => file.type.toUpperCase();
+
+/** How a file's block in a note shows it (*Files in notes*): as the viewer
+ *  does, but an HTML file's page is the viewer's alone, and its block is
+ *  its card (`none`), which opens the viewer. */
+export const viewInNote = (view: DriveView): DriveView => (view === "html" ? "none" : view);
 
 /** Whether a file's type can be see-through, for the viewer's Backdrop. */
 export const seeThrough = (file: Pick<DriveFile, "type" | "view">): boolean =>

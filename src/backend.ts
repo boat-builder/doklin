@@ -829,6 +829,11 @@ export interface Drive {
   /** A version, ready to show in an `<img>` or a `<video>`: downloaded
    *  first where this device keeps a copy (`onLoading`). */
   show(root: string, at: DriveAt): Promise<DriveShown>;
+  /** A version of an HTML file, as the address its page is framed from
+   *  (`view` `html`): served as a page, under the sandbox its frame has
+   *  too (src/drivePage.ts). Downloaded first where this device keeps a
+   *  copy, as `show` is. */
+  page(root: string, at: DriveAt): Promise<string>;
   /** Bytes `start` to `end` (exclusive) of a version: what the PDF reader
    *  reads it by. */
   read(root: string, at: DriveAt, start: number, end: number): Promise<Uint8Array>;

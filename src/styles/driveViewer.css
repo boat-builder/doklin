@@ -1075,6 +1075,21 @@
   opacity: 1;
 }
 
+/* ---------- An HTML file's page (DriveViewerHtml.tsx) ---------- */
+
+/* A sheet over the stage, clear of the buttons beside it, and white behind
+   the page as a browser's is: a page that paints no background of its own
+   was written for one. */
+.dv-html {
+  flex: 1;
+  min-width: 0;
+  margin: 16px 56px;
+  border: 0;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--border), 0 8px 28px rgba(0, 0, 0, 0.08);
+}
+
 /* ---------- What cannot be shown here ---------- */
 
 .dv-none {

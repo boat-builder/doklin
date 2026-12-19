@@ -64,9 +64,10 @@ const TYPES: ReadonlyMap<string, Type> = new Map([
     rtf: "application/rtf",
     txt: "text/plain; charset=utf-8",
     md: "text/markdown; charset=utf-8",
-    // Never as a page: these bytes are served from the origin people sign in on.
-    html: "text/plain; charset=utf-8",
   }),
+  // Its page, in a frame under the sandbox it is served under too
+  // (driveBytes.ts): its scripts run under an origin that is nobody's.
+  ...of("text", "html", null, { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8" }),
   ...of("sheet", "none", null, {
     xls: "application/vnd.ms-excel",
     xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

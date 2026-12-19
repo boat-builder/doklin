@@ -96,7 +96,12 @@ const server = createServer(async (req, res) => {
     if (typeof v === "string") headers.set(k, v);
     else if (Array.isArray(v)) for (const one of v) headers.append(k, one);
   }
-  const request = new Request(`http://localhost:${PORT}${req.url}`, {
+  // A driver's front (drive-web.mjs's https) says the origin the browser
+  // asked on, which a deployed worker hears as its domain: an address the
+  // worker makes (a Drive file's view link) is then on that origin.
+  const origin = headers.get("x-harness-origin") ?? `http://localhost:${PORT}`;
+  headers.delete("x-harness-origin");
+  const request = new Request(`${origin}${req.url}`, {
     method: req.method,
     headers,
     ...(body.length > 0 ? { body, duplex: "half" } : {}),

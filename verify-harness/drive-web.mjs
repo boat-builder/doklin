@@ -210,8 +210,9 @@ let refusing = null;
 /** What the front tells the worker a page's release is, in the page's place:
  *  a tab of another release than the worker's, when a part of the drive wants one. */
 let staleAs = null;
-/** The worker behind a front of this file's own, which writes down what passes. */
-function front(listen) {
+/** The worker behind a front of this file's own, which writes down what
+ *  passes, and tells the worker the origin it was asked on (serve-worker.mjs). */
+function front(listen, origin) {
   return listen((req, res) => {
     const refusal = refusing?.(req) ?? null;
     if (refusal) {
@@ -238,7 +239,7 @@ function front(listen) {
         port: WORKER_PORT,
         method: req.method,
         path: req.url,
-        headers: staleAs && req.headers["x-doklin-client"] ? { ...req.headers, "x-doklin-client": staleAs } : req.headers,
+        headers: { ...req.headers, ...(staleAs && req.headers["x-doklin-client"] ? { "x-doklin-client": staleAs } : {}), "x-harness-origin": origin },
       },
       (answer) => {
         let parts;
@@ -269,13 +270,13 @@ function front(listen) {
 }
 const PORT = await freePort();
 const ORIGIN = `https://localhost:${PORT}`;
-servers.push(front((handle) => createHttpsServer(tls, handle).listen(PORT)));
+servers.push(front((handle) => createHttpsServer(tls, handle).listen(PORT), ORIGIN));
 /** The same worker over plain http, for the one thing a certificate made
  *  for the run gets in the way of: a browser caches nothing it read over a
  *  certificate it was told to overlook. */
 const PLAIN_PORT = await freePort();
 const PLAIN = `http://localhost:${PLAIN_PORT}`;
-servers.push(front((handle) => createHttpServer(handle).listen(PLAIN_PORT)));
+servers.push(front((handle) => createHttpServer(handle).listen(PLAIN_PORT), PLAIN));
 /** Another origin of the same site: a page somebody else serves on a host
  *  beside the workspace's. */
 const OTHER_PORT = await freePort();
@@ -509,8 +510,8 @@ async function driveFiles() {
   );
   say("/app is the page, asked for again on every visit", page.status === 200 && /text\/html/.test(page.headers.get("content-type") ?? "") && page.headers.get("cache-control") === "no-cache");
   say(
-    "script runs from the domain's own files and nowhere else, and the page talks to the domain alone",
-    policy["default-src"] === "'none'" && policy["script-src"] === "'self'" && policy["connect-src"] === "'self'" && policy["base-uri"] === "'none'" && policy["form-action"] === "'none'",
+    "script runs from the domain's own files and nowhere else (and WebAssembly that ships with them), and the page talks to the domain alone",
+    policy["default-src"] === "'none'" && policy["script-src"] === "'self' 'wasm-unsafe-eval'" && policy["connect-src"] === "'self'" && policy["base-uri"] === "'none'" && policy["form-action"] === "'none'",
     JSON.stringify(policy),
   );
   say("nothing may frame it", policy["frame-ancestors"] === "'none'" && page.headers.get("x-frame-options") === "DENY");
@@ -658,6 +659,31 @@ async function driveApp(name) {
   await page.waitForTimeout(300);
   trouble.length = untroubled;
   say("under an origin that is nobody's, with no sign-in to send", inside.origin === "null" && inside.api !== 200, JSON.stringify(inside));
+
+  /* 5b — an HTML file of the Drive: its page, in the viewer */
+  stage = "an HTML file of the Drive";
+  const pageBytes = Buffer.from(`<!doctype html><meta charset="utf-8"><title>Tracker</title><h1>Launch tracker, ${name}</h1><p id="ran">no</p><script>document.getElementById("ran").textContent = "yes";</script>`);
+  const started = await (await owner("/api/drive/uploads", { method: "POST", json: { folder: "", name: `tracker ${name}.html`, size: pageBytes.length } })).json();
+  await owner(`/api/drive/uploads/${started.upload.id}/parts/1`, { method: "PUT", body: pageBytes, headers: { "content-length": String(pageBytes.length) } });
+  const committed = await (await owner(`/api/drive/uploads/${started.upload.id}/commit`, { method: "POST", json: { sha256: createHash("sha256").update(pageBytes).digest("hex") } })).json();
+  await page.evaluate((hash) => (location.hash = hash), `w=${wsId}&f=${committed.file.id}`);
+  const drivePage = page.frameLocator('[data-testid="dv-html"]');
+  const heading = await drivePage.locator("h1").innerText({ timeout: 30_000 }).catch((e) => `nothing: ${String(e).split("\n")[0]}`);
+  const frameSrc = (await page.getAttribute('[data-testid="dv-html"]', "src").catch(() => null)) ?? "";
+  say("a Drive link to an HTML file opens the viewer on its page, framed from its view link", heading === `Launch tracker, ${name}` && /^https?:\/\/[^/]+\/api\/drive\/open\/[A-Za-z0-9_-]{43}\/tracker%20/.test(frameSrc), `${heading} · ${frameSrc.replace(/open\/[^/]+/, "open/…")}`);
+  say("its own script runs there", (await drivePage.locator("#ran").innerText().catch(() => "")) === "yes");
+  const quiet = trouble.length;
+  const reached = await drivePage.locator("body").evaluate(async () => ({
+    origin: self.origin,
+    web: await fetch("/api/web/search?q=Welcome", { credentials: "include" }).then((r) => r.status, () => "blocked"),
+    meta: await fetch("/api/meta", { credentials: "include" }).then((r) => r.status, () => "blocked"),
+  }));
+  await page.waitForTimeout(300);
+  trouble.length = quiet;
+  say("under an origin that is nobody's, with no sign-in to send", reached.origin === "null" && reached.web !== 200 && reached.meta !== 200, JSON.stringify(reached));
+  await page.locator(".dv-back").click();
+  await page.locator(".dv").waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
+  if ((await page.locator('[data-testid="switch-documents"]').count()) > 0) await page.click('[data-testid="switch-documents"]');
 
   await row("Comments.md").click();
   await page.getByText("Say it plainer.").first().waitFor({ timeout: 30_000 });

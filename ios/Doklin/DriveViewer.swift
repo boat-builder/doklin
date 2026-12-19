@@ -691,11 +691,11 @@ final class DriveViewerModel {
     var index: Int? { files.firstIndex { $0.id == current } }
     var file: DriveFile? { index.map { files[$0] } }
 
-    /// A PDF, a video and an audio file keep the bars: their taps are Quick
-    /// Look's and the player's own.
+    /// A PDF, a video, an audio file and a page keep the bars: their taps
+    /// are Quick Look's, the player's and the page's own.
     var bars: Bool {
         guard chrome == false, let view = file?.view else { return true }
-        return view == .pdf || view == .video || view == .audio
+        return view == .pdf || view == .video || view == .audio || view == .html
     }
 
     func shown(_ file: DriveFile) -> DriveViewerShown {

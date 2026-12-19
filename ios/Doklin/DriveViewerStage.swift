@@ -13,8 +13,9 @@ import UIKit
 /// SVG or a moving picture in a web view (`DriveViewerWebPicture`), a
 /// preview alone, a PDF in Quick Look, a video in Apple's player on a
 /// `view` link (a WebM in a web view on the same link), an audio file under
-/// Apple's controls on the same kind of link, or the file's card with Open
-/// in… for what cannot be shown here.
+/// Apple's controls on the same kind of link, an HTML file's page in a web
+/// view (`DriveViewerWebPage`), or the file's card with Open in… for what
+/// cannot be shown here.
 ///
 /// Only the file on screen fetches its file; the ones beside it stop at
 /// their previews.
@@ -32,6 +33,7 @@ struct DriveViewerStage: View {
         /// `picture` is the file itself, or all there is to show of it.
         case picture
         case web(URL)
+        case page(URL)
         case pdf(URL)
         case video
         case audio
@@ -132,6 +134,11 @@ struct DriveViewerStage: View {
             case .pdf(let url):
                 DriveViewerQuickLook(url: url)
                     .padding(insets)
+            case .page(let url):
+                DriveViewerWebPage(file: url, name: file.name) {
+                    if active { model.show(shown) }
+                }
+                .padding(insets)
             case .video:
                 if let playback {
                     ZStack {
@@ -376,7 +383,7 @@ struct DriveViewerStage: View {
                 cant = DriveWords.cantPreview(file.name, .phone)
             }
             model.show(shown)
-        case .image, .svg, .pdf:
+        case .image, .svg, .pdf, .html:
             guard content == .waiting else {
                 model.show(shown)
                 return
@@ -406,6 +413,9 @@ struct DriveViewerStage: View {
             case .pdf:
                 content = .pdf(url)
                 model.show(shown)
+            case .html:
+                // Seen once the page has loaded (`DriveViewerWebPage`).
+                content = .page(url)
             case .svg:
                 content = .web(url)
             default:

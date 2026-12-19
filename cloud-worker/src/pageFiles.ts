@@ -240,11 +240,13 @@ export function embedHtml(f: PageFile, words: string, title: string, pagePath: s
 }
 
 /** The file card: its kind's tile, its name, what it is and its size, Open
- *  (a PDF, in the browser's own viewer) and Download. No person is named:
- *  a visitor is not in the workspace. */
+ *  (a PDF, in the browser's own viewer; an HTML file, as its page, under the
+ *  Drive's sandbox) and Download. No person is named: a visitor is not in
+ *  the workspace. */
 function cardHtml(f: PageFile, at: ReturnType<typeof addresses>, fig: (cls: string, inner: string) => string): string {
   const ext = escapeHtml(f.ext.toUpperCase().slice(0, 5));
-  const open = f.view === "pdf" ? `<a class="dk-drive-btn" href="${escapeHtml(at.bytes)}" target="_blank" rel="noopener">${OPEN}</a>` : "";
+  const opens = f.view === "pdf" || f.view === "html";
+  const open = opens ? `<a class="dk-drive-btn" href="${escapeHtml(at.bytes)}" target="_blank" rel="noopener">${OPEN}</a>` : "";
   return fig(
     `dk-drive-card k-${f.kind}`,
     `<span class="dk-drive-tile">${icon(f.kind)}<span class="dk-drive-ext">${ext}</span></span>` +

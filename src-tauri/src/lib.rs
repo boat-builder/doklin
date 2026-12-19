@@ -405,7 +405,8 @@ fn spawn_window(
     )
     .title("Doklin")
     .inner_size(960.0, 720.0)
-    .min_inner_size(480.0, 320.0);
+    .min_inner_size(480.0, 320.0)
+    .on_new_window(windows_go_outside(app));
     match geometry {
         Some(g) if geometry_visible(app, &g) => {
             builder = builder.position(g.x, g.y).inner_size(g.width, g.height);
@@ -1814,6 +1815,24 @@ fn device_name() -> String {
     doklin_engine::cloud::device_display_name()
 }
 
+/// What a window does when a page in it asks for another (`target="_blank"`,
+/// `window.open`): an HTML file of the Drive, whose page may (docs/drive.md,
+/// *The viewer*). The app opens no window of the web: the address goes where
+/// a link in a note goes (`open_external`), and nothing opens here.
+fn windows_go_outside(
+    app: &AppHandle,
+) -> impl Fn(tauri::Url, tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<tauri::Wry>
+       + Send
+       + 'static {
+    let app = app.clone();
+    move |url, _| {
+        if let Err(e) = open_external(app.clone(), url.to_string()) {
+            eprintln!("a page's new window: {e}");
+        }
+        tauri::webview::NewWindowResponse::Deny
+    }
+}
+
 /// Opens a URL with the system handler: http(s) in the default browser (links
 /// followed inside a note, the releases page) and mailto: in the mail client. Every
 /// other scheme is refused — `open` would happily launch a local app for a
@@ -1963,6 +1982,8 @@ pub fn run() {
 
     let app = builder
         .plugin(tauri_plugin_dialog::init())
+        // An HTML file's page in the Drive's viewer, from the engine's cache.
+        .register_asynchronous_uri_scheme_protocol(cloud::DRIVE_PAGE_SCHEME, cloud::drive_page)
         .manage(QuitFlush::default())
         .manage(PendingOpen::default())
         .manage(external_open::PendingShows::default())
@@ -2150,6 +2171,13 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            // The window of tauri.conf.json ("main", `create: false`), built
+            // here so it takes the same handler as every other window.
+            for config in app.config().app.windows.iter().filter(|w| !w.create) {
+                tauri::WebviewWindowBuilder::from_config(&handle, config)?
+                    .on_new_window(windows_go_outside(&handle))
+                    .build()?;
+            }
             // The cloud engines start with the app: one per connected
             // workspace, from cloud.json.
             engine::init(&handle);

@@ -12,7 +12,8 @@
 // and a video the player cannot play show their card; an older version is
 // shown in place and made current; a file that went meanwhile says so, with
 // Try again; Esc goes back. Then the same on a Mac: Open, and a file
-// arriving.
+// arriving. Then an HTML file: its page in a sandboxed frame, whose script
+// reaches nothing of the app.
 //
 // `PORT` picks the vite server (default 1420). The video is made here with
 // ffmpeg when there is one; the page records a few frames when there is not.
@@ -481,6 +482,66 @@ await attempt("a sound file plays in the viewer, under its own controls", async 
   expect((await page.evaluate(() => document.querySelector(".dv-audio audio").playbackRate)) === 1.5, "the speed goes up a step");
   await shot(page, "audio");
   return words.replace(/\n/g, " | ");
+});
+
+/* ---------- An HTML file ---------- */
+
+await attempt("an HTML file is its page, framed under the sandbox: its script runs and reaches nothing of the app", async () => {
+  await page.close();
+  page = await open("?page=1&file=7");
+  const frame = page.locator('[data-testid="dv-html"]');
+  await frame.waitFor();
+  expect((await frame.getAttribute("sandbox")) === "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox", await frame.getAttribute("sandbox"));
+  expect((await frame.getAttribute("title")) === "launch-tracker.html", "the frame is named by the file");
+  const inside = page.frameLocator('[data-testid="dv-html"]');
+  const reached = await poll(async () => {
+    const words = await inside.locator("#reached").innerText();
+    return words.startsWith("parent") ? words : null;
+  });
+  expect(reached === "parent: walled · storage: walled · cookie: walled · origin: null", reached);
+  expect((await inside.locator("h1").innerText()) === "Launch tracker — “Q3”", "its own words, in UTF-8");
+  expect((await calls(page, "page")).some((p) => p[0] === "tracker" && p[1] === 2), "asked for as a page");
+  expect(!(await calls(page, "show")).some((p) => p[0] === "tracker"), "never as a picture");
+  const box = await frame.boundingBox();
+  const stage = await page.locator(".dv-stage").boundingBox();
+  const next = await page.getByRole("button", { name: "Next file" }).boundingBox();
+  expect(box.x + box.width <= next.x && box.width > stage.width - 140, "a sheet over the stage, clear of the buttons beside it");
+  await shot(page, "html");
+  return reached;
+});
+
+await attempt("the page on the screen sends seen, once", async () => {
+  const seen = await poll(async () => {
+    const s = (await calls(page, "seen")).filter((c) => c[0] === "tracker");
+    return s.length ? s : null;
+  });
+  await settle(300);
+  expect(seen.length === 1 && seen[0][1] === 2, JSON.stringify(seen));
+});
+
+await attempt("a press in the page puts the Versions menu away, and Download is in the bar", async () => {
+  await page.locator(".dv-version").click();
+  await poll(() => page.locator(".dv-menu").count());
+  await page.frameLocator('[data-testid="dv-html"]').locator("h1").click();
+  await poll(async () => (await page.locator(".dv-menu").count()) === 0);
+  expect((await page.locator(".dv").count()) === 1, "and the viewer stays");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await poll(async () => (await calls(page, "download")).some((d) => d[0] === "tracker" && d[1] === 2));
+});
+
+await attempt("← from the bar goes to the file before, and the page goes with its stage", async () => {
+  await page.evaluate(() => document.querySelector(".dv").focus());
+  await page.keyboard.press("ArrowLeft");
+  await poll(async () => (await text(page, ".dv-name")) === "intro.mov");
+  expect((await page.locator('[data-testid="dv-html"]').count()) === 0, "no frame left");
+});
+
+await attempt("a Mac asks for the page from its copy, and has Open", async () => {
+  await page.close();
+  page = await open("?mac=1&page=1&file=7");
+  await page.frameLocator('[data-testid="dv-html"]').locator("h1").waitFor();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await poll(async () => (await calls(page, "openInApp")).some((o) => o[0] === "tracker" && o[1] === 2));
 });
 
 await attempt("an older version to show first is shown first", async () => {
